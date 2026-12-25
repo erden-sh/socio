@@ -35,14 +35,17 @@ name: factory-screens
 - assertVisible: 'Keep them'
 - waitForAnimationToEnd
 - takeScreenshot: 01-inbox
-# A session's permission (I3 for a session): its folder and command, then Deny and Approve.
+# A session's permission (I3 for a session): what it asks in words, its command and folder, then Deny
+# and Approve; never the tool input's JSON (factory-330).
 - tapOn:
     text: 'Approve…'
-    below: '.*git push origin main.*'
+    below: 'git push origin main'
 - extendedWaitUntil:
     visible: 'Deny'
     timeout: 30000
-- assertVisible: 'Folder'
+- assertVisible: 'Push 2 commits to main'
+- assertVisible: 'Folder: /home/ada/code/web'
+- assertNotVisible: '.*"command".*'
 - waitForAnimationToEnd
 - takeScreenshot: 03b-session-permission
 - swipe:
