@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { fieldLabel, formAnswer, formFillable, typedText } from '../../src/factory/form-view';
+import {
+    fieldLabel,
+    formAnswer,
+    formFillable,
+    readNumber,
+    typedText,
+    withoutValue,
+    withValue,
+} from '../../src/factory/form-view';
 import type { AskedField, AskedForm } from '../../src/net/factory/waiting';
 
 // An MCP form as the phone fills it in: which forms it can, and the content it sends (the broker's
@@ -56,5 +64,42 @@ describe('an MCP form on the phone', () => {
             kind: 'missing',
             line: 'Ratio must be a number.',
         });
+    });
+
+    it('takes negative numbers and a comma for the decimal point (Sol r1 on #462)', () => {
+        expect(readNumber('-3')).toBe(-3);
+        expect(readNumber('\u22122')).toBe(-2);
+        expect(readNumber(' 1,5 ')).toBe(1.5);
+        expect(readNumber('1.5')).toBe(1.5);
+        expect(readNumber('1,000.5')).toBeNull();
+        expect(readNumber('')).toBeNull();
+        expect(readNumber('1e3')).toBe(1000);
+        expect(formAnswer([field('count', 'integer')], { count: '-4' })).toEqual({
+            kind: 'ready',
+            content: { count: -4 },
+        });
+        expect(formAnswer([field('ratio', 'number')], { ratio: '0,25' })).toEqual({
+            kind: 'ready',
+            content: { ratio: 0.25 },
+        });
+    });
+
+    it("sends a choice of '' as picked, required or not", () => {
+        const fields = [field('mode', 'enum', true, ['', 'full']), field('tier', 'enum', false, ['', 'gold'])];
+        expect(formAnswer(fields, { mode: '', tier: '' })).toEqual({ kind: 'ready', content: { mode: '', tier: '' } });
+        expect(formAnswer(fields, {})).toEqual({ kind: 'missing', line: 'Fill in Mode.' });
+    });
+
+    it("reads field names such as constructor and __proto__ as the form's own, and sends them", () => {
+        const fields = [field('constructor', 'string', true), field('__proto__', 'string')];
+        expect(formAnswer(fields, {})).toEqual({ kind: 'missing', line: 'Fill in Constructor.' });
+        expect(typedText({}, 'constructor')).toBe('');
+        const values = withValue(withValue({}, 'constructor', 'a'), '__proto__', 'b');
+        const answer = formAnswer(fields, values);
+        expect(answer.kind).toBe('ready');
+        const content = answer.kind === 'ready' ? answer.content : {};
+        expect(Object.keys(content)).toEqual(['constructor', '__proto__']);
+        expect(JSON.parse(JSON.stringify(content))).toEqual(JSON.parse('{"constructor":"a","__proto__":"b"}'));
+        expect(Object.keys(withoutValue(values, '__proto__'))).toEqual(['constructor']);
     });
 });

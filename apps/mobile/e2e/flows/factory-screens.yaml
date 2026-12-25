@@ -67,10 +67,27 @@ name: factory-screens
     visible: 'Decline'
     timeout: 15000
 # Its fields: the folder to type, Rebuild now's Yes and No; Send waits for the folder.
+- assertVisible:
+    id: 'session-form-folder'
 - assertVisible: 'Rebuild now \(optional\)'
+- assertVisible:
+    id: 'session-form-rebuild-Yes'
+- assertVisible:
+    id: 'session-form-rebuild-No'
 - assertVisible: 'Fill in Folder\.'
+- assertVisible:
+    id: 'session-form-send'
+    enabled: false
 - waitForAnimationToEnd
 - takeScreenshot: 03d-session-form
+# Typing the folder turns Send on (nothing is sent: the sheet is swiped away).
+- tapOn:
+    id: 'session-form-folder'
+- inputText: 'docs/index'
+- assertVisible:
+    id: 'session-form-send'
+    enabled: true
+- hideKeyboard
 - swipe:
     start: 50%, 45%
     end: 50%, 98%

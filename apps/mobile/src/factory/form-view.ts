@@ -6,9 +6,41 @@ import type { AskedField, AskedForm } from '../net/factory/waiting';
 // one the broker cut short, is filled in at the terminal. The broker checks the answer against the
 // whole schema (lengths, formats, ranges) and says why it refuses, so the phone checks only what it
 // must to build the answer: required fields filled in, numbers that are numbers.
+//
+// Field names are the server's: one may be `constructor` or `__proto__`, so values are read as own
+// properties only, and the answer is built on an object with no prototype.
 
 /** What the person has put in each field so far: text as typed, a yes/no, or a choice; absent when untouched. */
 export type FormValues = Readonly<Record<string, string | boolean>>;
+
+/** A field's value, only when it is the form's own: never one an object inherits. */
+export function fieldValue(values: FormValues, name: string): string | boolean | undefined {
+    return Object.hasOwn(values, name) ? values[name] : undefined;
+}
+
+/** The values with one field set. */
+export function withValue(values: FormValues, name: string, value: string | boolean): FormValues {
+    return Object.fromEntries([...Object.entries(values).filter(([key]) => key !== name), [name, value]]);
+}
+
+/** The values with one field taken back to untouched (an optional choice tapped again). */
+export function withoutValue(values: FormValues, name: string): FormValues {
+    return Object.fromEntries(Object.entries(values).filter(([key]) => key !== name));
+}
+
+/**
+ * A number as typed on a phone: a comma for the decimal point (the decimal pad's in many locales) and a
+ * typographic minus are taken; anything else that isn't a number is null.
+ */
+export function readNumber(text: string): number | null {
+    const plain = text.trim().replace(/^[\u2212\u2012\u2013]/, '-');
+    const decimal = plain.includes('.') ? plain : plain.replace(',', '.');
+    if (!/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(decimal)) {
+        return null;
+    }
+    const number = Number(decimal);
+    return Number.isFinite(number) ? number : null;
+}
 
 /** The kinds of field the phone fills in. */
 const SHOWN = new Set(['string', 'number', 'integer', 'boolean', 'enum']);
@@ -20,7 +52,7 @@ export function formFillable(form: AskedForm): boolean {
 
 /** What a text or number field shows: what was typed, or nothing. */
 export function typedText(values: FormValues, name: string): string {
-    const value = values[name];
+    const value = fieldValue(values, name);
     return typeof value === 'string' ? value : '';
 }
 
@@ -35,14 +67,19 @@ export type FormAnswer =
 
 /**
  * The form's content as the broker takes it (each field's name to its value), or what is missing.
- * Untouched and empty fields are left out: absent is not the same as empty, and an optional field
- * left blank is not filled in.
+ * A choice picked is sent as it is, an empty option included. A text box left blank is left out: a
+ * text box can't tell an empty answer from none, so a required one waits for text, and an optional
+ * one isn't filled in.
  */
 export function formAnswer(fields: readonly AskedField[], values: FormValues): FormAnswer {
-    const content: Record<string, string | number | boolean> = {};
+    const content: Record<string, string | number | boolean> = Object.create(null) as Record<
+        string,
+        string | number | boolean
+    >;
     for (const field of fields) {
-        const value = values[field.name];
-        const blank = value === undefined || (typeof value === 'string' && value.trim() === '');
+        const value = fieldValue(values, field.name);
+        const typed = field.type === 'string' || field.type === 'number' || field.type === 'integer';
+        const blank = value === undefined || (typed && typeof value === 'string' && value.trim() === '');
         if (blank) {
             if (field.required) {
                 return { kind: 'missing', line: `Fill in ${field.title}.` };
@@ -52,8 +89,8 @@ export function formAnswer(fields: readonly AskedField[], values: FormValues): F
         if (field.type === 'boolean') {
             content[field.name] = value === true;
         } else if (field.type === 'number' || field.type === 'integer') {
-            const number = Number(String(value).trim());
-            if (!Number.isFinite(number) || (field.type === 'integer' && !Number.isInteger(number))) {
+            const number = readNumber(String(value));
+            if (number === null || (field.type === 'integer' && !Number.isInteger(number))) {
                 return {
                     kind: 'missing',
                     line: `${field.title} must be ${field.type === 'integer' ? 'a whole number' : 'a number'}.`,

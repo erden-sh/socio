@@ -252,6 +252,23 @@ describe("a session request's sheet", () => {
         expect(view.banners()).toContain('This request was already answered.');
     });
 
+    it("fills a form in: says each pick, takes an optional pick back, and sends what's filled in (Sol r1 on #462)", async () => {
+        const view = await sheet(44);
+        expect(view.byTestID('session-form-send').props.disabled).toBe(true);
+        view.type('session-form-folder', 'docs/index');
+        await view.press('session-form-rebuild-Yes');
+        expect(view.byTestID('session-form-rebuild-Yes').props.selected).toBe(true);
+        expect(view.byTestID('session-form-rebuild-No').props.selected).toBe(false);
+        // Rebuild now is optional: Yes tapped again leaves it out.
+        await view.press('session-form-rebuild-Yes');
+        expect(view.byTestID('session-form-rebuild-Yes').props.selected).toBe(false);
+        expect(view.byTestID('session-form-send').props.disabled).toBe(false);
+        await view.press('session-form-send');
+        expect(posts().map((call) => call.body)).toEqual([
+            { id: 44, decision: 'allow', reason: 'answered on the phone', answers: { folder: 'docs/index' } },
+        ]);
+    });
+
     it("opens the session's live page in the sheet's place", async () => {
         const view = await sheet(43);
         await act(() => view.tree.root.findByProps({ label: 'Open session' }).props.onPress());

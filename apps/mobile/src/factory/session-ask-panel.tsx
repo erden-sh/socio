@@ -17,7 +17,8 @@ import { ago } from './waiting-view';
 
 // A request the session waits on, at the end of its transcript (board S2's "Needs your approval"
 // card): a permission with Deny and Approve and their reason, a question with its choices, or a form
-// to decline. The same bodies as the Inbox's sheet; here the card stays, and the transcript and the
+// to fill in and send (or, with a field the phone can't fill in, to fill in at the terminal), each one
+// declinable. The same bodies as the Inbox's sheet; here the card stays, and the transcript and the
 // waiting list are read again after the answer, which takes the card away.
 
 export const NEEDS_APPROVAL = 'Needs your approval';
