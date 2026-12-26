@@ -184,8 +184,8 @@ const liveSession = (id: string, name: string, state = 'working') => ({
 });
 // The Sessions tab's row inside and P1's tile, as P4's live Session row reuses them.
 vi.mock('../../src/factory/sessions-screen', () => ({
-    RowBody: ({ row }: { row: { title: string; state: string; preview: string | null } }) =>
-        h('row-body', { title: row.title, state: row.state, preview: row.preview }),
+    RowBody: ({ row, now }: { row: { title: string; state: string; preview: string | null }; now: number }) =>
+        h('row-body', { title: row.title, state: row.state, preview: row.preview, now }),
 }));
 vi.mock('../../src/factory/projects-screen', () => ({
     ProjectTile: ({ name, size }: { name: string; size?: number }) => h('tile', { name, size }),
@@ -385,6 +385,18 @@ describe('an item page (P4)', () => {
             'Working · Claude main',
             'Wiring it into app.config…',
         ]);
+        // Its time is on the broker's clock (the list's `now`), as the Sessions tab's, never this phone's.
+        live.sessions = [{ ...liveSession('s-1', 'factory-app', 'working'), since: NOW - 4 * 60_000 }];
+        vi.useFakeTimers({ now: NOW + 60 * 60_000 });
+        try {
+            const timed = render(h(ItemPage, { route: { params: { item: 'factory-231' } } } as never)).root.find(
+                (node) => node.props.testID === 'item-session-row' && (node.type as unknown) === 'tap-row',
+            );
+            expect(timed.props.label).toBe('Session: factory-app. Working. Ada. 4 min');
+            expect(timed.find((node) => (node.type as unknown) === 'row-body').props.now).toBe(NOW);
+        } finally {
+            vi.useRealTimers();
+        }
         // Without a last line, none shows; without an account, the state alone.
         live.sessions = [liveSession('s-1', 'factory-app', 'needs-you')];
         const quiet = render(h(ItemPage, { route: { params: { item: 'factory-231' } } } as never))

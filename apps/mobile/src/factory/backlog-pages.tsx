@@ -92,10 +92,12 @@ export function ProjectPage({ route }: ProjectProps) {
  */
 function useLiveSessions(connection: BrokerConnection, active: boolean) {
     const read = useFactoryResource(connection, 'sessions', { active });
-    const sessions: readonly FactorySession[] | null =
-        read.state.kind === 'loading' ? null : (read.state.list?.sessions ?? null);
+    const list = read.state.kind === 'loading' ? null : read.state.list;
+    const sessions: readonly FactorySession[] | null = list?.sessions ?? null;
     return {
         sessions,
+        /** The broker's clock the list came with, which its sessions' times are on (as the Sessions tab uses). */
+        now: list?.now ?? null,
         states: active ? [read.state] : [],
         refresh: active ? read.refresh : () => Promise.resolve(),
     };
@@ -391,6 +393,7 @@ function ConnectedItem({ connection, id }: { readonly connection: BrokerConnecti
                     statement={statement.text}
                     statementNote={statement.failed ? STATEMENT_CUT : null}
                     session={session}
+                    sessionsNow={live.now}
                     openSession={openSession(session)}
                 />
             )}
@@ -471,11 +474,14 @@ function ItemBody({
     statement,
     statementNote,
     session,
+    sessionsNow,
     openSession,
 }: {
     readonly item: BacklogItem;
     /** The live session that holds it, by the holder's name, or null. */
     readonly session: FactorySession | null;
+    /** The sessions list's broker clock, for the session's time. */
+    readonly sessionsNow: number | null;
     readonly openSession: (() => void) | null;
     readonly place: string;
     readonly statement: string;
@@ -530,7 +536,7 @@ function ItemBody({
                             </Text>
                         </TapRow>
                     ) : (
-                        <LiveSessionRow session={session} open={openSession} />
+                        <LiveSessionRow session={session} open={openSession} now={sessionsNow} />
                     )}
                 </GroupedCard>
             </View>
@@ -593,8 +599,17 @@ function ItemBody({
  * A holder's live session as board P4's Session row: its avatar letter, then the Sessions tab's row inside (its name
  * and time, "state · account", and the last thing it said when the push has it), opening the session.
  */
-function LiveSessionRow({ session, open }: { readonly session: FactorySession; readonly open: (() => void) | null }) {
-    const now = Date.now();
+function LiveSessionRow({
+    session,
+    open,
+    now: brokerNow,
+}: {
+    readonly session: FactorySession;
+    readonly open: (() => void) | null;
+    /** The sessions list's broker clock: `since` is on it. This phone's clock only when there is none. */
+    readonly now: number | null;
+}) {
+    const now = brokerNow ?? Date.now();
     const row = holderSessionRow(session);
     return (
         <TapRow
