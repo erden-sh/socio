@@ -8,9 +8,10 @@ import { BrokerError, type BrokerConnection, call } from './waiting';
 // Through the Factory plugin (`GET /api/live` on the plugin's origin, its README "Live") the answer is the plugin's
 // board instead: every linked machine's latest reading, `{ now, machines: [{ host, at, load, slots, stale }] }`, with
 // no memory and no remote runners. `readMachines` takes either; a plugin machine's id is its name there.
-// The plugin's own machines read (`GET /api/app/machines`, plan: /mnt/fast/tmp/factory-capacity-machines) lists every
-// machine this person keeps from the plugin's records, not only those that push to the phone, each with its kind,
-// whether it is online and its last reading; `loadMachines` asks it first and goes on to Live while it isn't there.
+// The plugin's own machines read (`GET /api/app/machines`, socio-plugins#293) lists every machine this person keeps
+// from the plugin's records, not only those that push to the phone: its host name, its kind (null until the plugin
+// knows it), whether it is online, when it was last seen (ISO), and its last reading's load, gates and sessions (null
+// while offline, or without a current reading); `loadMachines` asks it first and goes on to Live while it isn't there.
 // Node-only, like waiting.ts. Live's snapshot changes every 30 s and carries no signal on
 // `/api/events`, so the app reads it on a timer (`MACHINES_REFRESH_MS`) rather than holding a second stream.
 
@@ -198,7 +199,8 @@ function readAppMachine(raw: unknown): Machine {
     };
 }
 
-/** The plugin's machines read (`{ now?, machines: [...] }`); a row it can't read is left out. */
+/** The plugin's machines read (`{ machines: [...] }`, no clock of its own: read at the phone's time); a row it can't
+ * read is left out. */
 export function readAppMachines(raw: unknown, nowMs: number = Date.now()): MachinesAnswer {
     if (!isRecord(raw) || !Array.isArray(raw.machines)) {
         throw new TypeError("The plugin's machines read isn't a list of machines.");
@@ -211,7 +213,7 @@ export function readAppMachines(raw: unknown, nowMs: number = Date.now()): Machi
             // One unreadable row doesn't hide the rest.
         }
     }
-    return { shown: true, machines, at: timeOrNull(raw.now) ?? nowMs };
+    return { shown: true, machines, at: nowMs };
 }
 
 export async function loadMachines(connection: BrokerConnection, signal?: AbortSignal): Promise<MachinesAnswer> {

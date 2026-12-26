@@ -241,6 +241,8 @@ describe("Capacity's layout (factory-328)", () => {
                             sessions: null,
                         },
                         machine('mini'),
+                        // Online with no current reading: no sessions part, never "0 sessions".
+                        { ...machine('spare'), kind: null, sessions: null, gatesRunning: null, gatesQueued: null },
                     ],
                     at: NOW,
                 },
@@ -255,12 +257,14 @@ describe("Capacity's layout (factory-328)", () => {
             'server-cog',
             'laptop',
             'server-cog',
+            'server-cog',
         ]);
         const lines = group
             .findAll((node) => (node.type as unknown) === 'text')
             .map((node) => String(node.props.children));
         expect(lines.some((line) => line.startsWith('3 sessions'))).toBe(true);
         expect(lines).toContain('Offline · last seen just now');
+        expect(lines).toContain('load OK');
     });
 
     it('draws no empty card when there are no accounts or machines to show', () => {

@@ -221,9 +221,9 @@ describe('the machines', () => {
 });
 
 // The plugin's machines read (`GET /api/app/machines`, the capacity-machines plan): every machine this person keeps,
-// from the plugin's records. Fixtures in the plan's fields.
+// from the plugin's records. Fixtures in socio-plugins#293's fields (no clock of its own; kind null for now).
+const READ_AT = Date.parse('2026-12-26T12:00:00.000Z');
 const appRead = {
-    now: '2026-12-26T12:00:00.000Z',
     machines: [
         {
             id: 'm-beastie',
@@ -266,9 +266,9 @@ const appRead = {
 
 describe("the plugin's machines read", () => {
     it('reads every machine kept, with its kind, whether it is online and its last reading', () => {
-        expect(readAppMachines(appRead)).toEqual({
+        expect(readAppMachines(appRead, READ_AT)).toEqual({
             shown: true,
-            at: Date.parse('2026-12-26T12:00:00.000Z'),
+            at: READ_AT,
             machines: [
                 {
                     id: 'm-beastie',
@@ -317,7 +317,6 @@ describe("the plugin's machines read", () => {
     it("hides an offline machine's old numbers, takes millisecond times, and leaves out what it can't read", () => {
         const answer = readAppMachines(
             {
-                now: 9_000,
                 machines: [
                     {
                         id: 'a',
@@ -334,7 +333,7 @@ describe("the plugin's machines read", () => {
                     'junk',
                 ],
             },
-            1,
+            9_000,
         );
         expect(answer).toEqual({
             shown: true,
@@ -361,9 +360,9 @@ describe("the plugin's machines read", () => {
                 }),
             ],
         });
-        // No time from the plugin: the phone's.
+        // The read has no clock: the phone's time.
         expect(readAppMachines({ machines: [] }, 42)).toEqual({ shown: true, machines: [], at: 42 });
-        expect(() => readAppMachines({ now: 1 })).toThrow(TypeError);
+        expect(() => readAppMachines({})).toThrow(TypeError);
     });
 
     it('asks the machines read first and reads Live only when the plugin has none', async () => {

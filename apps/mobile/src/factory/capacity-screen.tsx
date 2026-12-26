@@ -139,9 +139,12 @@ function ConnectedCapacity({ connection }: { readonly connection: BrokerConnecti
                         <MachineRow
                             key={machine.id}
                             machine={machine}
+                            // The plugin's machines read counts sessions itself (null: no current reading, so no count);
+                            // Live's snapshot doesn't, so its tasks on the machine are counted here.
                             sessions={
-                                machine.sessions ??
-                                machineSessions(machine, work.state.kind === 'ready' ? work.state.list : null)
+                                machine.sessions !== undefined
+                                    ? machine.sessions
+                                    : machineSessions(machine, work.state.kind === 'ready' ? work.state.list : null)
                             }
                             now={machineAnswer.at}
                             separated={index > 0}
