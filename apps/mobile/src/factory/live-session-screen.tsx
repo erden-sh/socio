@@ -105,16 +105,18 @@ export function freshest(
     return { ...session, name: head.name === '' ? session.name : head.name, state: head.state, since: head.since };
 }
 
-/** The transcript read as a resource state, for the failure banners (offline with the copy's time). */
-export function transcriptState(view: TranscriptView): ResourceState<unknown> {
+/** The transcript read as a resource state, for the failure banners (offline with the copy's time; Retry reads again). */
+export function transcriptState(view: TranscriptView, retry?: () => Promise<void>): ResourceState<unknown> {
     return view.problem === null
         ? { kind: 'loading' }
         : {
               kind: 'failed',
               message: view.problem.message,
               unreachable: view.problem.unreachable,
+              temporary: view.problem.temporary,
               list: view.readAt === null ? null : view.items,
               readAt: view.readAt,
+              ...(retry === undefined ? {} : { retry }),
           };
 }
 
@@ -275,7 +277,9 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
                 testID="live-session-status"
             >
                 {/* A session that ended answers the transcript with a refusal: "ended" says it. */}
-                <FailureBanners states={gone ? [state] : [state, transcriptState(view), waiting.state]} />
+                <FailureBanners
+                    states={gone ? [state] : [state, transcriptState(view, reader.refresh), waiting.state]}
+                />
                 {/* No list read yet: the session may still wait on something, which isn't "nothing". */}
                 {!gone && waiting.state.kind === 'failed' && waiting.state.list === null ? (
                     <Banner tone="warning">{ASKS_UNREAD}</Banner>

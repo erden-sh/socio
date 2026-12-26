@@ -217,6 +217,65 @@ export class BrokerUnreachableError extends Error {
     }
 }
 
+/** A read that took longer than the app waits (resource.ts READ_TIMEOUT_MS): it may answer next time. */
+export class ReadTimeoutError extends Error {
+    constructor() {
+        super(NOT_ANSWERED);
+        this.name = 'ReadTimeoutError';
+    }
+}
+
+// What a refusal says on the phone (owner, build 6023): a server's own words for a 5xx ("Check server logs and
+// database access") are for its admins and never show; a read that may pass by itself (no answer, a 5xx, a
+// timeout, 408 or 429) is temporary: a screen offers Retry, never a red error. A lasting refusal keeps the
+// broker's own words, which it writes for people, or plain ones when it gave none.
+
+/** A read the factory couldn't answer just now (a 5xx, a timeout). */
+export const NOT_ANSWERED = "The factory didn't answer just now.";
+/** An action the factory didn't answer: it may still have been done, so never "try again" blindly. */
+export const NOT_ANSWERED_ACTION = "The factory didn't answer. Pull to refresh to see whether it went through.";
+/**
+ * Set on an answer this app wrote itself (plugin-transport.ts: a machine that didn't answer, Factory restarted):
+ * its words are for people already, so they show as they are, whatever the status.
+ */
+export const APP_WORDS_HEADER = 'x-factory-app-words';
+/** A read the workspace refused this person (403). */
+export const NOT_ALLOWED = "You don't have access to this. A workspace admin can give it to you.";
+/** A read the factory has no such route for (404 with no words): an older Factory plugin. */
+export const NOT_THERE = "This workspace's Factory doesn't have this yet. Its plugin may need an update.";
+/** A refusal with no words of its own. */
+export const REFUSED = "The factory couldn't do that.";
+
+const temporaryStatus = (status: number) => status >= 500 || status === 408 || status === 429;
+
+/** A failure that may pass by itself (no answer, a 5xx, a timeout): worth a Retry, never an error. */
+export function isTemporary(error: unknown): boolean {
+    return (
+        error instanceof BrokerUnreachableError ||
+        error instanceof ReadTimeoutError ||
+        (error instanceof BrokerError && temporaryStatus(error.status))
+    );
+}
+
+/** The words a refusal shows: the app's own as they are; never a 5xx's own; a read's 403 and an empty 404 plainly. */
+function refusalWords(method: 'GET' | 'POST', status: number, answer: unknown, appWords: boolean): string {
+    const said =
+        isRecord(answer) && typeof answer.error === 'string' && answer.error.trim() !== '' ? answer.error : null;
+    if (appWords && said !== null) {
+        return said;
+    }
+    if (temporaryStatus(status)) {
+        return method === 'GET' ? NOT_ANSWERED : NOT_ANSWERED_ACTION;
+    }
+    if (method === 'GET' && status === 403) {
+        return NOT_ALLOWED;
+    }
+    if (said !== null) {
+        return said;
+    }
+    return method === 'GET' && status === 404 ? NOT_THERE : REFUSED;
+}
+
 type Json = Readonly<Record<string, unknown>>;
 
 const isRecord = (value: unknown): value is Json =>
@@ -500,11 +559,8 @@ export async function call(
         });
     const answer = await readJson(response, signal).catch(() => null);
     if (!response.ok) {
-        const message =
-            isRecord(answer) && typeof answer.error === 'string'
-                ? answer.error
-                : `The broker answered ${response.status}.`;
-        throw new BrokerError(response.status, message);
+        const appWords = response.headers?.get(APP_WORDS_HEADER) === '1';
+        throw new BrokerError(response.status, refusalWords(method, response.status, answer, appWords));
     }
     // A success is the broker's own JSON object. Anything else (a sign-in page served with a 200
     // after the session expired, a proxy's page) reached no broker, so nothing the person did went through.

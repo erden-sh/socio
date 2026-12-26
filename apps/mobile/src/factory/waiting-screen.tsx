@@ -14,6 +14,7 @@ import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
 import { useConnection } from './connection';
 import { DecideButtons } from './decide-buttons';
+import { FailureBanners } from './failure-banners';
 import { sessionsNeedingYou } from './inbox-view';
 import { FactoryButton, FactoryCard, FactoryField, SectionTitle } from './phone-ui';
 import { RequestDetail, RequestSummary } from './request-summary';
@@ -66,7 +67,7 @@ function ConnectedWaiting({
     return (
         <Screen testID="waiting-screen" edges={EDGES} refreshControl={refreshControl}>
             {header}
-            {state.kind === 'failed' ? <Banner tone="error">{state.message}</Banner> : null}
+            <FailureBanners states={[state]} />
             {state.kind === 'ready' &&
             groups.length === 0 &&
             sessionAsks.length === 0 &&

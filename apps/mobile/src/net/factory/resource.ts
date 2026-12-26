@@ -1,5 +1,5 @@
 import { debounced } from './debounce';
-import { type BrokerConnection, BrokerUnreachableError, type Change } from './waiting';
+import { type BrokerConnection, BrokerUnreachableError, type Change, isTemporary, ReadTimeoutError } from './waiting';
 
 // One broker read the app keeps live: loaded when something starts watching it, read again on a timer
 // and when the broker's change signal names a type this resource cares about, and stopped when the last
@@ -14,6 +14,8 @@ export type ResourceState<T> =
     /**
      * The last read failed; `list` is the last one that didn't, or null, and `readAt` when it was read
      * (this device's clock). `unreachable`: no answer at all, so the phone is offline or the factory down.
+     * `temporary`: it may pass by itself (no answer, a 5xx, a timeout), so a screen offers `retry` and keeps
+     * what it shows, never a red error (owner, build 6023).
      */
     | {
           readonly kind: 'failed';
@@ -21,10 +23,16 @@ export type ResourceState<T> =
           readonly list: T | null;
           readonly readAt?: number | null;
           readonly unreachable?: boolean;
+          readonly temporary?: boolean;
+          /** Reads again now (the resource's refresh). */
+          readonly retry?: () => Promise<void>;
       };
 
 /** A burst of signals (a task's events come in dozens) reads once, this long after the last. */
 export const CHANGE_DELAY_MS = 600;
+
+/** A read still out after this long is given up as temporary (a Retry), so no screen waits on it forever. */
+export const READ_TIMEOUT_MS = 20_000;
 
 const UNREACHABLE = 'The factory could not be reached.';
 
@@ -78,10 +86,34 @@ export function createResource<T>(options: ResourceOptions<T>): Resource<T> {
     let queued: Queued | null = null;
     let generation = 0;
 
+    const fail = (error: unknown) =>
+        set({
+            kind: 'failed',
+            message: error instanceof Error ? error.message : UNREACHABLE,
+            list: last,
+            readAt: last === null ? null : lastAt,
+            unreachable: error instanceof BrokerUnreachableError,
+            temporary: isTemporary(error) || !(error instanceof Error),
+            retry: refresh,
+        });
+
+    // A read that hangs (a request that never answers) is given up after READ_TIMEOUT_MS: aborted, shown as a
+    // temporary failure, and whatever it answers later is dropped. The next read may start at once.
     const read = (): Promise<void> => {
         const entry: Read = { controller: new AbortController(), done: Promise.resolve() };
         reading = entry;
-        entry.done = (async () => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const timeout = new Promise<void>((resolve) => {
+            timer = setTimeout(() => {
+                entry.controller.abort();
+                if (reading === entry) {
+                    reading = null;
+                }
+                fail(new ReadTimeoutError());
+                resolve();
+            }, READ_TIMEOUT_MS);
+        });
+        const body = (async () => {
             const { signal } = entry.controller;
             try {
                 const value = await options.load(signal);
@@ -95,19 +127,15 @@ export function createResource<T>(options: ResourceOptions<T>): Resource<T> {
                 if (signal.aborted) {
                     return;
                 }
-                set({
-                    kind: 'failed',
-                    message: error instanceof Error ? error.message : UNREACHABLE,
-                    list: last,
-                    readAt: last === null ? null : lastAt,
-                    unreachable: error instanceof BrokerUnreachableError,
-                });
+                fail(error);
             } finally {
+                clearTimeout(timer);
                 if (reading === entry) {
                     reading = null;
                 }
             }
         })();
+        entry.done = Promise.race([body, timeout]);
         return entry.done;
     };
 

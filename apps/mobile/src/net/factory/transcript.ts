@@ -1,5 +1,5 @@
 import type { SessionState } from './sessions';
-import { type BrokerConnection, BrokerUnreachableError, call } from './waiting';
+import { type BrokerConnection, BrokerUnreachableError, call, isTemporary } from './waiting';
 
 // The factory app's transcript client: one interactive session's whole conversation, a page at a time
 // (`GET /api/session/transcript?id=&after=|&before=&limit=`, socio-plugins factory/broker/docs/BROKER.md,
@@ -261,7 +261,8 @@ export interface TranscriptView {
     /** Items left out because this app could not read them, over every page read. */
     readonly unreadable: number;
     /** The last read failed: the broker's words, or `unreachable` when no answer came at all. */
-    readonly problem: { readonly message: string; readonly unreachable: boolean } | null;
+    /** The last read's failure; `temporary`: it may pass by itself (offline, a 5xx, a timeout), so a Retry. */
+    readonly problem: { readonly message: string; readonly unreachable: boolean; readonly temporary: boolean } | null;
     /** When the items shown were last read, on this device's clock. */
     readonly readAt: number | null;
 }
@@ -309,6 +310,7 @@ export function createTranscriptReader(
             problem: {
                 message: error instanceof Error ? error.message : 'The factory could not be reached.',
                 unreachable: error instanceof BrokerUnreachableError,
+                temporary: isTemporary(error) || !(error instanceof Error),
             },
             loadingEarlier: false,
         });

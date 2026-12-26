@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { NOTHING } from '../../src/factory/use-resource';
-import { CHANGE_DELAY_MS, createResource } from '../../src/net/factory/resource';
+import { CHANGE_DELAY_MS, createResource, READ_TIMEOUT_MS } from '../../src/net/factory/resource';
 import type { Change } from '../../src/net/factory/waiting';
-import { BrokerUnreachableError } from '../../src/net/factory/waiting';
+import { BrokerError, BrokerUnreachableError, NOT_ANSWERED } from '../../src/net/factory/waiting';
 
 const flush = () => vi.advanceTimersByTimeAsync(0);
 
@@ -105,6 +105,48 @@ describe('a factory resource', () => {
         h.answer(() => Promise.reject(new BrokerUnreachableError()));
         await h.resource.refresh();
         expect(h.resource.get()).toMatchObject({ kind: 'failed', list: 1, readAt, unreachable: true });
+    });
+
+    // Owner, build 6023: a failure that may pass by itself (no answer, a 5xx, a timeout) is temporary, a Retry.
+    it('marks a temporary failure as such, with a Retry that reads again', async () => {
+        const h = harness();
+        h.resource.subscribe(() => {});
+        await flush();
+        h.answer(() => Promise.reject(new BrokerError(503, NOT_ANSWERED)));
+        await h.resource.refresh();
+        const state = h.resource.get();
+        expect(state).toMatchObject({ kind: 'failed', message: NOT_ANSWERED, list: 1, temporary: true });
+        h.answer(() => Promise.resolve(3));
+        await (state as { retry: () => Promise<void> }).retry();
+        expect(h.resource.get()).toEqual({ kind: 'ready', list: 3 });
+        h.answer(() => Promise.reject(new BrokerError(403, 'Not allowed.')));
+        await h.resource.refresh();
+        expect(h.resource.get()).toMatchObject({ kind: 'failed', message: 'Not allowed.', temporary: false });
+    });
+
+    it('gives up a read that never answers after READ_TIMEOUT_MS, as temporary, and drops its late answer', async () => {
+        const h = harness();
+        let late: (value: number) => void = () => {};
+        const signals: AbortSignal[] = [];
+        h.load.mockImplementationOnce((signal) => {
+            signals.push(signal);
+            return new Promise<number>((resolve) => {
+                late = resolve;
+            });
+        });
+        h.resource.subscribe(() => {});
+        await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS - 1);
+        expect(h.resource.get()).toEqual({ kind: 'loading' });
+        await vi.advanceTimersByTimeAsync(1);
+        expect(signals[0]?.aborted).toBe(true);
+        expect(h.resource.get()).toMatchObject({ kind: 'failed', message: NOT_ANSWERED, list: null, temporary: true });
+        // The next read starts at once, and the one given up never shows.
+        h.answer(() => Promise.resolve(2));
+        await h.resource.refresh();
+        expect(h.load).toHaveBeenCalledTimes(2);
+        late(1);
+        await flush();
+        expect(h.resource.get()).toEqual({ kind: 'ready', list: 2 });
     });
 
     it('has no read time without a copy', async () => {

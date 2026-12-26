@@ -220,11 +220,15 @@ describe('the transcript reader', () => {
         await reader.refresh();
         clock = 2;
         await reader.refresh();
-        expect(reader.get().problem).toEqual({ message: 'The factory could not be reached.', unreachable: true });
+        expect(reader.get().problem).toEqual({
+            message: 'The factory could not be reached.',
+            unreachable: true,
+            temporary: true,
+        });
         expect(texts(reader.get().items)).toEqual(['one']);
         expect(reader.get().readAt).toBe(1);
         await reader.refresh();
-        expect(reader.get().problem).toEqual({ message: 'no session s-1', unreachable: false });
+        expect(reader.get().problem).toEqual({ message: 'no session s-1', unreachable: false, temporary: false });
     });
 
     it('keeps the pages it read and its cursor together when a later page fails, and reads them again', async () => {
