@@ -846,6 +846,11 @@ export function createPluginConnection({
                 { headers: { accept: 'application/json' }, signal },
             );
         }
+        if (pathname === '/api/machines') {
+            // Capacity's machines from the plugin's own records (machines.ts `readAppMachines`): every machine this
+            // person keeps, online or not. An older plugin answers 404, and machines.ts reads Live instead.
+            return session.fetch('/api/app/machines', { headers: { accept: 'application/json' }, signal });
+        }
         if (pathname === '/api/live') {
             // Capacity's live status: the plugin's own board, every linked machine's latest reading, as the plugin
             // answers it (machines.ts `readMachines` reads either that or a broker's Live snapshot).

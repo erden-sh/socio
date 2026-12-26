@@ -8,6 +8,9 @@ import { BrokerError, type BrokerConnection, call } from './waiting';
 // Through the Factory plugin (`GET /api/live` on the plugin's origin, its README "Live") the answer is the plugin's
 // board instead: every linked machine's latest reading, `{ now, machines: [{ host, at, load, slots, stale }] }`, with
 // no memory and no remote runners. `readMachines` takes either; a plugin machine's id is its name there.
+// The plugin's own machines read (`GET /api/app/machines`, plan: /mnt/fast/tmp/factory-capacity-machines) lists every
+// machine this person keeps from the plugin's records, not only those that push to the phone, each with its kind,
+// whether it is online and its last reading; `loadMachines` asks it first and goes on to Live while it isn't there.
 // Node-only, like waiting.ts. Live's snapshot changes every 30 s and carries no signal on
 // `/api/events`, so the app reads it on a timer (`MACHINES_REFRESH_MS`) rather than holding a second stream.
 
@@ -17,7 +20,12 @@ export const MACHINES_REFRESH_MS = 30_000;
 /** The broker's own machine: Live's snapshot gives it no id or name. */
 export const LOCAL_MACHINE_ID = 'local';
 
-export type MachineState = 'ok' | 'unreachable' | 'unknown';
+/** `offline`: the plugin's machines read says no reading came lately (the machine may just be off, unlike a runner
+ * the broker can't reach). */
+export type MachineState = 'ok' | 'unreachable' | 'offline' | 'unknown';
+
+/** What the machine is, from its hardware record (the plugin's machines read only); null when unknown. */
+export type MachineKind = 'server' | 'laptop';
 
 export interface Machine {
     /** `local` for the broker's own machine, else the broker's id for it (`rog`). */
@@ -35,6 +43,10 @@ export interface Machine {
     readonly gatesQueued: number | null;
     /** When it was last read well, in milliseconds since the epoch, or null. */
     readonly readAt: number | null;
+    /** Server or laptop, when the plugin's machines read knows it; absent or null otherwise. */
+    readonly kind?: MachineKind | null;
+    /** The sessions its last reading counted (the plugin's machines read); absent or null when it doesn't say. */
+    readonly sessions?: number | null;
 }
 
 export type MachinesAnswer =
@@ -148,7 +160,70 @@ export function readMachines(raw: unknown): MachinesAnswer {
     return { shown: true, machines: [readLocal(raw.host, at), ...remote], at };
 }
 
+/** A time as the plugin sends it: milliseconds since the epoch, or an ISO date; null when neither. */
+function timeOrNull(value: unknown): number | null {
+    if (typeof value === 'string') {
+        const ms = Date.parse(value);
+        return Number.isNaN(ms) ? null : ms;
+    }
+    return numOrNull(value);
+}
+
+/** A count the plugin sends, or null: never negative, never a fraction. */
+const countOrNull = (value: unknown): number | null => {
+    const n = numOrNull(value);
+    return n === null || n < 0 ? null : Math.floor(n);
+};
+
+/** One row of the plugin's machines read: a machine this person keeps, online or not, with its last reading. */
+function readAppMachine(raw: unknown): Machine {
+    if (!isRecord(raw) || typeof raw.id !== 'string' || raw.id === '') {
+        throw new TypeError("A machine in the plugin's machines read has no id.");
+    }
+    const name = typeof raw.name === 'string' && raw.name.trim() !== '' ? raw.name : raw.id;
+    const online = raw.online === true;
+    return {
+        id: raw.id,
+        label: name,
+        state: online ? 'ok' : 'offline',
+        // An offline machine's old numbers aren't shown, only when it was last read (as Live's stale ones).
+        load5: online ? numOrNull(raw.load5) : null,
+        cores: online ? numOrNull(raw.cores) : null,
+        memoryUsed: null,
+        gatesRunning: online ? countOrNull(raw.gatesRunning) : null,
+        gatesQueued: online ? countOrNull(raw.gatesQueued) : null,
+        readAt: timeOrNull(raw.seenAt),
+        kind: raw.kind === 'server' || raw.kind === 'laptop' ? raw.kind : null,
+        sessions: online ? countOrNull(raw.sessions) : null,
+    };
+}
+
+/** The plugin's machines read (`{ now?, machines: [...] }`); a row it can't read is left out. */
+export function readAppMachines(raw: unknown, nowMs: number = Date.now()): MachinesAnswer {
+    if (!isRecord(raw) || !Array.isArray(raw.machines)) {
+        throw new TypeError("The plugin's machines read isn't a list of machines.");
+    }
+    const machines: Machine[] = [];
+    for (const row of raw.machines) {
+        try {
+            machines.push(readAppMachine(row));
+        } catch {
+            // One unreadable row doesn't hide the rest.
+        }
+    }
+    return { shown: true, machines, at: timeOrNull(raw.now) ?? nowMs };
+}
+
 export async function loadMachines(connection: BrokerConnection, signal?: AbortSignal): Promise<MachinesAnswer> {
+    // The plugin's machines read first: every machine kept, from its records. Without it (a 404: an older plugin, or
+    // a broker reached directly), Live's snapshot, as before.
+    try {
+        return readAppMachines(await call(connection, 'GET', '/api/machines', undefined, signal));
+    } catch (error) {
+        if (!(error instanceof BrokerError && error.status === 404)) {
+            throw error;
+        }
+    }
     try {
         return readMachines(await call(connection, 'GET', '/api/live', undefined, signal));
     } catch (error) {

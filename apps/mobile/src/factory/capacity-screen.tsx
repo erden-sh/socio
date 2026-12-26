@@ -10,6 +10,7 @@ import { cx } from '../ui/cx';
 
 import { percent } from './accounts-view';
 import {
+    machineIcon,
     machineRowLine,
     machineSessions,
     machineName,
@@ -138,7 +139,10 @@ function ConnectedCapacity({ connection }: { readonly connection: BrokerConnecti
                         <MachineRow
                             key={machine.id}
                             machine={machine}
-                            sessions={machineSessions(machine, work.state.kind === 'ready' ? work.state.list : null)}
+                            sessions={
+                                machine.sessions ??
+                                machineSessions(machine, work.state.kind === 'ready' ? work.state.list : null)
+                            }
                             now={machineAnswer.at}
                             separated={index > 0}
                             onPress={() => navigation.navigate('CapacityMachine', { id: machine.id })}
@@ -259,8 +263,8 @@ function MachineRow({
 }) {
     const name = machineName(machine);
     const line = machineRowLine(machine, sessions, now);
-    // Board C1: its tile, its name, sessions and load, and a chevron to its page (C3). The broker doesn't say
-    // whether a machine is a server or a laptop, so every machine has the one computer tile.
+    // Board C1: its tile by kind (server or laptop, from the plugin's machines read; a rack when unknown), its name,
+    // sessions and load, and a chevron to its page (C3).
     return (
         <TapRow
             onPress={onPress}
@@ -272,7 +276,7 @@ function MachineRow({
             testID={`capacity-machine-${machine.id}`}
         >
             <View className="flex-row items-center gap-3">
-                <ToneTile tone="slate" icon="server-cog" surface="card" size={ROW_TILE_PT} />
+                <ToneTile tone="slate" icon={machineIcon(machine)} surface="card" size={ROW_TILE_PT} />
                 <View className="min-w-0 flex-1 gap-0.5">
                     <Text variant="row-title" numberOfLines={1}>
                         {name}

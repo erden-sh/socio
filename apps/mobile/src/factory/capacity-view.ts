@@ -298,7 +298,11 @@ export function machineName(machine: Machine): string {
 export type MachineTone = 'ok' | 'down' | 'unknown';
 
 export function machineTone(machine: Machine): MachineTone {
-    return machine.state === 'ok' ? 'ok' : machine.state === 'unreachable' ? 'down' : 'unknown';
+    return machine.state === 'ok'
+        ? 'ok'
+        : machine.state === 'unreachable' || machine.state === 'offline'
+          ? 'down'
+          : 'unknown';
 }
 
 /** "Load 2.8 of 32": the 5-minute load average against the cores, or null when unknown. */
@@ -326,8 +330,10 @@ export function machineLine(machine: Machine, nowMs: number): string {
     switch (machineTone(machine)) {
         case 'ok':
             return ['Online', loadLine(machine), gatesLine(machine)].filter((part) => part !== null).join(' · ');
-        case 'down':
-            return machine.readAt === null ? 'Unreachable' : `Unreachable · last seen ${ago(machine.readAt, nowMs)}`;
+        case 'down': {
+            const word = machine.state === 'offline' ? 'Offline' : 'Unreachable';
+            return machine.readAt === null ? word : `${word} · last seen ${ago(machine.readAt, nowMs)}`;
+        }
         case 'unknown':
             return 'State unknown';
     }
@@ -414,3 +420,6 @@ export function machineRowLine(machine: Machine, sessions: number | null, nowMs:
     ].filter((part) => part !== null);
     return parts.length === 0 ? 'Online' : parts.join(' · ');
 }
+
+/** A machine row's tile (board C1): a laptop for a laptop, a rack for a server or a machine of unknown kind. */
+export const machineIcon = (machine: Machine): SymbolName => (machine.kind === 'laptop' ? 'laptop' : 'server-cog');

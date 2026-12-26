@@ -223,6 +223,46 @@ describe("Capacity's layout (factory-328)", () => {
         ]);
     });
 
+    it("draws each machine's tile by its kind and takes its sessions from the plugin's reading (C1)", () => {
+        Object.assign(states, {
+            accounts: ACCOUNTS,
+            machines: {
+                kind: 'ready',
+                list: {
+                    shown: true,
+                    machines: [
+                        { ...machine('beastie'), kind: 'server', sessions: 3 },
+                        {
+                            ...machine('rog'),
+                            kind: 'laptop',
+                            state: 'offline',
+                            load5: null,
+                            cores: null,
+                            sessions: null,
+                        },
+                        machine('mini'),
+                    ],
+                    at: NOW,
+                },
+            },
+            work: READY_WORK,
+            sessions: READY_SESSIONS,
+            waiting: READY_WAITING,
+        });
+        const tree = render(h(CapacityScreen));
+        const group = tree.root.find((node) => node.props.testID === 'capacity-machines');
+        expect(group.findAll((node) => (node.type as unknown) === 'tone-tile').map((node) => node.props.icon)).toEqual([
+            'server-cog',
+            'laptop',
+            'server-cog',
+        ]);
+        const lines = group
+            .findAll((node) => (node.type as unknown) === 'text')
+            .map((node) => String(node.props.children));
+        expect(lines.some((line) => line.startsWith('3 sessions'))).toBe(true);
+        expect(lines).toContain('Offline · last seen just now');
+    });
+
     it('draws no empty card when there are no accounts or machines to show', () => {
         Object.assign(states, {
             accounts: { kind: 'ready', list: { ...ACCOUNTS.list, accounts: [] } },
