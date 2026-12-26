@@ -9,6 +9,7 @@ import type { WorkList } from '../../src/net/factory/work';
 // and the hand-over to the chat. Socio's components are stood in for by plain elements.
 
 const startAnswer = { resolve: (_task: string) => {} };
+vi.mock('../../src/factory/tab-bar', () => ({ useTabRootBar: () => {} }));
 vi.mock('../../src/net/factory/work', () => ({
     startTask: () =>
         new Promise<string>((resolve) => {
@@ -26,6 +27,7 @@ vi.mock('../../src/ui', () => ({
     usePullToRefresh: () => undefined,
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
+    SectionTitle: ({ children }: { children: ReactNode }) => h('text', null, children),
     FactoryCard: (props: Record<string, unknown>) => h('factory-card', props),
     FactoryButton: (props: Record<string, unknown>) => h('factory-button', props),
     FactoryField: (props: Record<string, unknown>) => h('factory-field', props),

@@ -8,6 +8,7 @@ import { NO_PROJECTS, PROJECTS_UNAVAILABLE } from '../../src/factory/projects-vi
 
 const state = { projects: { kind: 'loading' } as unknown };
 const ready = (list: unknown) => ({ state: { kind: 'ready', list }, refresh: () => Promise.resolve() });
+vi.mock('../../src/factory/tab-bar', () => ({ useTabRootBar: () => {} }));
 vi.mock('../../src/factory/use-projects', () => ({
     useProjects: () => ({ state: state.projects, refresh: () => Promise.resolve() }),
 }));
@@ -27,6 +28,7 @@ vi.mock('../../src/ui', () => ({
     usePullToRefresh: () => null,
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
+    SectionTitle: ({ children }: { children: ReactNode }) => h('text', null, children),
     FactoryCard: (props: Record<string, unknown>) => h('factory-card', props),
     TapRow: ({ children, label, testID }: { children: ReactNode; label: string; testID: string }) =>
         h('tap-row', { label, testID }, children),

@@ -37,7 +37,7 @@ import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { Meter } from './meter';
-import { FactoryCard, TapRow } from './phone-ui';
+import { FactoryCard, TapRow, SectionTitle } from './phone-ui';
 import { RowBody } from './sessions-screen';
 import { attentionNote, rowLabel, type SessionRow } from './sessions-view';
 import { useAccounts } from './use-accounts';
@@ -154,7 +154,7 @@ function ConnectedAccount({
             {limit === null ? null : <Banner tone="warning">{limit}</Banner>}
             {account.parked.length === 0 ? null : (
                 <>
-                    <Text variant="section">Parked</Text>
+                    <SectionTitle>Parked</SectionTitle>
                     {account.parked.map((parked) => (
                         <Text key={parked.task} testID={`account-parked-${parked.task}`}>
                             {parkedLine(names.displayName('task', parked.task), parked.reason, parked.until, now)}
@@ -162,7 +162,7 @@ function ConnectedAccount({
                     ))}
                 </>
             )}
-            <Text variant="section">Running on it</Text>
+            <SectionTitle>Running on it</SectionTitle>
             {running.ambiguous ? <Text tone="muted">{ambiguousNote(account.account)}</Text> : null}
             {running.complete && !running.ambiguous && running.rows.length === 0 ? (
                 <Text tone="muted">{NO_ACCOUNT_SESSIONS}</Text>

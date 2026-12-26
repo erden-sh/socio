@@ -35,6 +35,14 @@ name: factory-screens
 - assertVisible: 'Keep them'
 - waitForAnimationToEnd
 - takeScreenshot: 01-inbox
+# The bar's filter (I1) narrows Needs you to one kind, over what was read; Everything brings all back.
+- tapOn: 'Show in Needs you'
+- tapOn: 'Approvals'
+- waitForAnimationToEnd
+- takeScreenshot: 01c-inbox-filtered
+- tapOn: 'Show in Needs you'
+- tapOn: 'Everything'
+- waitForAnimationToEnd
 # An idle session's finished report (docs-search) is a Sessions row, never a Needs you card (board I1, S1).
 - scrollUntilVisible:
     element:
@@ -530,6 +538,18 @@ name: factory-screens
 - assertVisible: 'Weekly: 84%, near its limit'
 - waitForAnimationToEnd
 - takeScreenshot: 06-capacity
+# Its machines (C1): a tile, the name, its sessions and load in a word, and a chevron to the machine's page.
+- scrollUntilVisible:
+    element:
+      id: 'capacity-machine-local'
+    direction: DOWN
+    centerElement: true
+- assertVisible: '.*sessions? · load OK.*'
+- waitForAnimationToEnd
+- takeScreenshot: 06b-capacity-machines
+- scrollUntilVisible:
+    element: '3 of 5 accounts with room'
+    direction: UP
 # An account (C2): its windows with their resets, what its limit means, what is parked on it.
 - tapOn:
     id: 'capacity-account-claude-Claude team'

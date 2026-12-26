@@ -18,6 +18,7 @@ import {
 import { SwipeGroupProvider, SwipeRow, useSwipeGroup } from '../screens/swipe-row';
 import { AppSymbol, Banner, RowSeparator, Screen, Text, useCardSurface, usePullToRefresh } from '../ui';
 
+import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { KindHead, ResultTile } from './inbox-kind';
@@ -56,6 +57,8 @@ import { RequestSummary } from './request-summary';
 import { requestWords, taskRequest } from './request-view';
 import { ENDED_NOT_ANSWERED, ENDED_NOT_DECIDED, taskEnded } from './sessions-view';
 import { SigninCard } from './signin-card';
+import { useTabRootBar } from './tab-bar';
+import { INBOX_SHOW, type InboxShow, NOTHING_SHOWN, showCards } from './tab-bar-view';
 import { useWaiting } from './use-waiting';
 import { useWork } from './use-work';
 import { SIGN_IN_NEEDED, ago } from './waiting-view';
@@ -80,17 +83,27 @@ const EDGES = ['right', 'bottom', 'left'] as const;
 
 export function InboxScreen() {
     const connection = useConnection();
-    return connection === null ? (
+    return connection === null ? <SignedOutInbox /> : <ConnectedInbox connection={connection} />;
+}
+
+function SignedOutInbox() {
+    useTabRootBar({});
+    return (
         <Screen testID="inbox-screen" edges={EDGES} grouped centered>
             <Banner tone="info">{SIGN_IN_NEEDED}</Banner>
         </Screen>
-    ) : (
-        <ConnectedInbox connection={connection} />
     );
 }
 
 function ConnectedInbox({ connection }: { readonly connection: BrokerConnection }) {
     const navigation = useNavigation<Navigation>();
+    const root = useNavigation<NativeStackNavigationProp<FactoryStack>>();
+    // The bar (board I1): the avatar, ⊕ for New session (as Sessions' ⊕), and a filter over Needs you.
+    const [show, setShow] = useState<InboxShow>('all');
+    useTabRootBar({
+        add: { id: 'inbox-new', label: 'New session', onPress: () => root.navigate('NewSession') },
+        filter: { id: 'inbox', label: 'Show in Needs you', choices: INBOX_SHOW, value: show, onChange: setShow },
+    });
     const { state, refresh } = useWaiting(connection);
     // Which tasks have ended: their open questions and approvals can't be answered any more.
     const work = useWork(connection);
@@ -109,7 +122,8 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
     // Finished's rows swipe as one group: one open at a time, and a scroll closes it (as Chats' rows).
     const swipes = useSwipeGroup();
     const now = list?.now ?? Date.now();
-    const cards = sections === null ? [] : needsYouCards(sections);
+    const allCards = sections === null ? [] : needsYouCards(sections);
+    const cards = showCards(allCards, show);
     const unreadable = sections === null ? null : unreadableLine(sections);
     const endedNote = endedCheckNote(work.state, sections);
     return (
@@ -136,6 +150,11 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
                         {INBOX_EMPTY_NEXT}
                     </Text>
                 </View>
+            ) : null}
+            {allCards.length > 0 && cards.length === 0 ? (
+                <Text tone="muted" testID="inbox-filtered-empty">
+                    {NOTHING_SHOWN}
+                </Text>
             ) : null}
             {cards.length > 0 ? (
                 <View className="gap-3">

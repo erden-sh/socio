@@ -104,6 +104,18 @@ export function ShownText({
 }
 
 /**
+ * A section's heading over its list (board C1's "Accounts", "Machines"): the words as written, in title case,
+ * not iOS's uppercase grouped header, inset to the rows' text.
+ */
+export function SectionTitle({ children, testID }: { readonly children: ReactNode; readonly testID?: string }) {
+    return (
+        <Text variant="subheadline" weight="semibold" tone="muted" className="px-4" testID={testID}>
+            {children}
+        </Text>
+    );
+}
+
+/**
  * A row a person taps to open (a Sessions row), with nothing else to press inside it: one element for
  * screen readers, a button that says what it holds (`label`) and where it leads (`hint`). A row with a
  * button inside is a TapCard instead.
@@ -117,12 +129,15 @@ export function TapRow({
     bare = false,
     separated = false,
     inset = 16,
+    chevron = false,
 }: {
     readonly onPress: (() => void) | null;
     readonly label: string;
     readonly hint?: string;
     readonly children: ReactNode;
     readonly testID?: string;
+    /** A chevron at its end, for a row that pushes a page (board P1, C1). */
+    readonly chevron?: boolean;
 } & RowPlace) {
     const card = useCardSurface();
     const surface = bare ? null : card;
@@ -139,7 +154,18 @@ export function TapRow({
             className={bare ? 'active:opacity-80' : 'rounded-3xl active:opacity-80'}
         >
             {separated ? <RowSeparator inset={inset} /> : null}
-            <View className={bare && inset === 0 ? 'gap-1 py-3' : 'gap-1 p-4'}>{children}</View>
+            {chevron ? (
+                <View
+                    className={
+                        bare && inset === 0 ? 'flex-row items-center gap-3 py-3' : 'flex-row items-center gap-3 p-4'
+                    }
+                >
+                    <View className="min-w-0 flex-1 gap-1">{children}</View>
+                    <AppSymbol name="chevron-right" size={14} color="muted-foreground" />
+                </View>
+            ) : (
+                <View className={bare && inset === 0 ? 'gap-1 py-3' : 'gap-1 p-4'}>{children}</View>
+            )}
         </Pressable>
     );
 }
@@ -223,6 +249,42 @@ export function TapImage({
                     ? 'self-end overflow-hidden rounded-2xl bg-muted active:opacity-80'
                     : 'self-start overflow-hidden rounded-2xl bg-muted active:opacity-80'
             }
+        >
+            {children}
+        </Pressable>
+    );
+}
+
+/**
+ * A small round or squircle target, a bar's avatar (board I1's workspace): a button the size of what it
+ * shows, its touch area grown to 48 pt.
+ */
+export function TapAvatar({
+    onPress,
+    label,
+    hint,
+    size,
+    children,
+    testID,
+}: {
+    readonly onPress: () => void;
+    readonly label: string;
+    readonly hint: string;
+    readonly size: number;
+    readonly children: ReactNode;
+    readonly testID?: string;
+}) {
+    return (
+        <Pressable
+            accessible
+            accessibilityRole="button"
+            accessibilityLabel={label}
+            accessibilityHint={hint}
+            onPress={onPress}
+            hitSlop={slopTo(size)}
+            testID={testID}
+            style={{ width: size, height: size }}
+            className="active:opacity-70"
         >
             {children}
         </Pressable>

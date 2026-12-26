@@ -3,6 +3,7 @@ import { LOCAL_MACHINE_ID, type Machine } from '../net/factory/machines';
 import type { ResourceState } from '../net/factory/resource';
 import type { FactorySession } from '../net/factory/sessions';
 import type { SessionsList } from '../net/factory/sessions';
+import { taskMachine } from '../net/factory/task-ids';
 import type { WaitingList } from '../net/factory/waiting';
 import type { WorkList, WorkTask } from '../net/factory/work';
 import type { ToneName } from '../theme/theme';
@@ -362,3 +363,44 @@ export const NO_MACHINES = 'Machines show here while Factory Live is on for this
 export const ACCOUNT_GONE = "This account isn't in the factory's list anymore.";
 export const MACHINE_GONE = "This machine isn't in Factory Live's snapshot anymore.";
 export const NO_ACCOUNT_SESSIONS = 'Nothing runs on it now.';
+
+/** Task states that hold a session on a machine now (a queued task has none yet). */
+const ON_A_MACHINE: ReadonlySet<string> = new Set(['running', 'waiting']);
+
+/**
+ * How many sessions a machine runs (board C1's "3 sessions"): the tasks running or waiting there, by the machine
+ * their id names (a task id with none is the broker's own machine's); null while the tasks aren't read.
+ */
+export function machineSessions(machine: Machine, work: WorkList | null): number | null {
+    if (work === null) {
+        return null;
+    }
+    return work.tasks.filter(
+        (task) => ON_A_MACHINE.has(task.state) && (taskMachine(task.id) ?? LOCAL_MACHINE_ID) === machine.id,
+    ).length;
+}
+
+/** "load OK", "load busy" or "overloaded", by the load against the cores; null when either is unknown. */
+export function loadWord(machine: Machine): string | null {
+    const pct = loadPct(machine);
+    if (pct === null) {
+        return null;
+    }
+    const tone = meterTone(pct, 100);
+    return tone === 'full' ? LOAD_WORDS.full : tone === 'near' ? `load ${LOAD_WORDS.near}` : 'load OK';
+}
+
+/**
+ * A machine's row line on Capacity (board C1): "3 sessions · load OK" when it answers; why not when it doesn't.
+ * Its page (C3) keeps the whole reading.
+ */
+export function machineRowLine(machine: Machine, sessions: number | null, nowMs: number): string {
+    if (machineTone(machine) !== 'ok') {
+        return machineLine(machine, nowMs);
+    }
+    const parts = [
+        sessions === null ? null : `${sessions} ${sessions === 1 ? 'session' : 'sessions'}`,
+        loadWord(machine) ?? loadLine(machine),
+    ].filter((part) => part !== null);
+    return parts.length === 0 ? 'Online' : parts.join(' · ');
+}

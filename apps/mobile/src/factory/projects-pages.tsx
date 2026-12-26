@@ -13,7 +13,7 @@ import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { Meter } from './meter';
-import { FactoryCard, TapRow } from './phone-ui';
+import { FactoryCard, TapRow, SectionTitle } from './phone-ui';
 import type { ProjectsStack } from './projects-screen';
 import {
     findGoal,
@@ -137,7 +137,7 @@ function ConnectedProject({ connection, id }: { readonly connection: BrokerConne
             {project === null ? null : (
                 <>
                     {state === null ? null : <Text tone="muted">{state}</Text>}
-                    <Text variant="section">Goals</Text>
+                    <SectionTitle>Goals</SectionTitle>
                     {project.goals.length === 0 ? <Text tone="muted">{NO_GOALS}</Text> : null}
                     {orderGoals(project.goals).map((goal) => (
                         <GoalRow
@@ -149,7 +149,7 @@ function ConnectedProject({ connection, id }: { readonly connection: BrokerConne
                     ))}
                     {open.length === 0 ? null : (
                         <>
-                            <Text variant="section">Working on it</Text>
+                            <SectionTitle>Working on it</SectionTitle>
                             <TaskRows
                                 tasks={open}
                                 waiting={reads.waitingList}
@@ -292,13 +292,13 @@ function GoalBody({
             </FactoryCard>
             {toDo.length === 0 ? null : (
                 <>
-                    <Text variant="section">To do</Text>
+                    <SectionTitle>To do</SectionTitle>
                     <TaskRows tasks={toDo} waiting={waiting} now={now} onPress={openTask} testID="goal-task" />
                 </>
             )}
             {finished.length === 0 ? null : (
                 <>
-                    <Text variant="section">Finished</Text>
+                    <SectionTitle>Finished</SectionTitle>
                     <TaskRows tasks={finished} waiting={waiting} now={now} onPress={openTask} testID="goal-task" />
                 </>
             )}
