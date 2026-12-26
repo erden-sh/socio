@@ -1479,6 +1479,32 @@ describe('plugin volumes are matched exactly, not by prefix (foo vs foo-bar)', (
         volumes: ['socio-plugin-foo-bar-data'],
     };
 
+    it('takes only the runtime’s start-first update order, and never with a volume (socio-194)', () => {
+        const plain = pluginBody('foo', []);
+        expect(plain.UpdateConfig?.Order).toBe('start-first');
+        expect(pluginServiceErrors(plain, fooPolicy())).toEqual([]);
+        // Swarm's default order (none given) stays allowed.
+        const none = structuredClone(plain);
+        delete none.UpdateConfig;
+        expect(pluginServiceErrors(none, fooPolicy())).toEqual([]);
+        const changed = (patch: (body: Record<string, Record<string, unknown>>) => void) => {
+            const body = structuredClone(plain) as unknown as Record<string, Record<string, unknown>>;
+            patch(body);
+            return pluginServiceErrors(body, fooPolicy()).join(' ');
+        };
+        expect(changed((body) => void (body.UpdateConfig!.Parallelism = 0))).toMatch(/UpdateConfig must be/);
+        // The engine's own rollback would restore a spec this check never saw.
+        expect(changed((body) => void (body.UpdateConfig!.FailureAction = 'rollback'))).toMatch(/UpdateConfig/);
+        expect(changed((body) => void (body.RollbackConfig = { Order: 'start-first' }))).toMatch(/not allowed/);
+        expect(changed((body) => void (body.UpdateConfig!.Monitor = 3600e9))).toMatch(/UpdateConfig/);
+        expect(changed((body) => void (body.UpdateConfig!.order = 'stop-first'))).toMatch(/UpdateConfig must be/);
+        // A volume under start-first: two tasks would share it.
+        const stateful = pluginBody('foo', ['data']);
+        expect(stateful).not.toHaveProperty('UpdateConfig');
+        stateful.UpdateConfig = plain.UpdateConfig;
+        expect(pluginServiceErrors(stateful, fooPolicy()).join(' ')).toMatch(/volume: two tasks would share it/);
+    });
+
     it('lets a plugin mount its own declared volumes, also while another plugin is installed', () => {
         expect(pluginServiceErrors(pluginBody('foo', ['data', 'cache']), fooPolicy())).toEqual([]);
         expect(pluginServiceErrors(pluginBody('foo', ['data']), fooPolicy([fooBarClaim]))).toEqual([]);
