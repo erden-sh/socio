@@ -23,7 +23,6 @@ import {
     itemFacts,
     itemLine,
     itemPlace,
-    liveStateWord,
     moreLine,
     NO_ITEMS,
     NOBODY_YET,
@@ -32,6 +31,7 @@ import {
     projectHolders,
     projectSection,
     projectSections,
+    projectTone,
     SECTION_EMPTY,
     SECTION_SHOWN,
     stateChip,
@@ -47,7 +47,9 @@ import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { FactoryCard, SectionTitle, TapRow } from './phone-ui';
-import type { ProjectsStack } from './projects-screen';
+import { ProjectTile, type ProjectsStack } from './projects-screen';
+import { RowBody } from './sessions-screen';
+import { holderSessionRow, rowLabel } from './sessions-view';
 import { useBacklog } from './use-backlog';
 import { useFactoryResource } from './use-resource';
 
@@ -90,10 +92,12 @@ export function ProjectPage({ route }: ProjectProps) {
  */
 function useLiveSessions(connection: BrokerConnection, active: boolean) {
     const read = useFactoryResource(connection, 'sessions', { active });
-    const sessions: readonly FactorySession[] | null =
-        read.state.kind === 'loading' ? null : (read.state.list?.sessions ?? null);
+    const list = read.state.kind === 'loading' ? null : read.state.list;
+    const sessions: readonly FactorySession[] | null = list?.sessions ?? null;
     return {
         sessions,
+        /** The broker's clock the list came with, which its sessions' times are on (as the Sessions tab uses). */
+        now: list?.now ?? null,
         states: active ? [read.state] : [],
         refresh: active ? read.refresh : () => Promise.resolve(),
     };
@@ -389,6 +393,7 @@ function ConnectedItem({ connection, id }: { readonly connection: BrokerConnecti
                     statement={statement.text}
                     statementNote={statement.failed ? STATEMENT_CUT : null}
                     session={session}
+                    sessionsNow={live.now}
                     openSession={openSession(session)}
                 />
             )}
@@ -469,11 +474,14 @@ function ItemBody({
     statement,
     statementNote,
     session,
+    sessionsNow,
     openSession,
 }: {
     readonly item: BacklogItem;
     /** The live session that holds it, by the holder's name, or null. */
     readonly session: FactorySession | null;
+    /** The sessions list's broker clock, for the session's time. */
+    readonly sessionsNow: number | null;
     readonly openSession: (() => void) | null;
     readonly place: string;
     readonly statement: string;
@@ -512,46 +520,26 @@ function ItemBody({
             <View className="gap-2" testID="item-session">
                 <SectionTitle>{SESSION}</SectionTitle>
                 <GroupedCard>
-                    <TapRow
-                        bare
-                        chevron={openSession !== null}
-                        onPress={openSession}
-                        label={
-                            item.holder === null
-                                ? `${SESSION}: ${NOBODY_YET}`
-                                : `${SESSION}: ${item.holder}${session === null ? '' : `, ${liveStateWord(session)}`}`
-                        }
-                        hint="Opens the session."
-                        testID="item-session-row"
-                    >
-                        <Text variant="row-title" tone={item.holder === null ? 'muted' : undefined} numberOfLines={1}>
-                            {item.holder ?? NOBODY_YET}
-                        </Text>
-                        {session === null ? null : (
-                            <Text variant="meta" numberOfLines={1}>
-                                {liveStateWord(session)}
+                    {session === null ? (
+                        <TapRow
+                            bare
+                            onPress={null}
+                            label={`${SESSION}: ${item.holder ?? NOBODY_YET}`}
+                            testID="item-session-row"
+                        >
+                            <Text
+                                variant="row-title"
+                                tone={item.holder === null ? 'muted' : undefined}
+                                numberOfLines={1}
+                            >
+                                {item.holder ?? NOBODY_YET}
                             </Text>
-                        )}
-                    </TapRow>
+                        </TapRow>
+                    ) : (
+                        <LiveSessionRow session={session} open={openSession} now={sessionsNow} />
+                    )}
                 </GroupedCard>
             </View>
-            <GroupedCard testID="item-facts">
-                {facts.map((entry, index) => (
-                    <Fragment key={entry.label}>
-                        {index === 0 ? null : <RowSeparator inset={ROW_INSET} />}
-                        <View
-                            accessible
-                            accessibilityLabel={`${entry.label}: ${entry.value}`}
-                            className="min-h-12 flex-row items-center justify-between gap-3 px-4 py-3"
-                        >
-                            <Text>{entry.label}</Text>
-                            <Text tone="muted" numberOfLines={1} className="min-w-0 shrink text-right">
-                                {entry.value}
-                            </Text>
-                        </View>
-                    </Fragment>
-                ))}
-            </GroupedCard>
             {prs.length === 0 ? null : (
                 // Board P4's "Pull request": its icon, title, then its state and checks, opening it in the browser.
                 <View className="gap-2" testID="item-pull-requests">
@@ -586,6 +574,60 @@ function ItemBody({
                     </GroupedCard>
                 </View>
             )}
+            <GroupedCard testID="item-facts">
+                {facts.map((entry, index) => (
+                    <Fragment key={entry.label}>
+                        {index === 0 ? null : <RowSeparator inset={ROW_INSET} />}
+                        <View
+                            accessible
+                            accessibilityLabel={`${entry.label}: ${entry.value}`}
+                            className="min-h-12 flex-row items-center justify-between gap-3 px-4 py-3"
+                        >
+                            <Text>{entry.label}</Text>
+                            <Text tone="muted" numberOfLines={1} className="min-w-0 shrink text-right">
+                                {entry.value}
+                            </Text>
+                        </View>
+                    </Fragment>
+                ))}
+            </GroupedCard>
         </>
     );
 }
+
+/**
+ * A holder's live session as board P4's Session row: its avatar letter, then the Sessions tab's row inside (its name
+ * and time, "state · account", and the last thing it said when the push has it), opening the session.
+ */
+function LiveSessionRow({
+    session,
+    open,
+    now: brokerNow,
+}: {
+    readonly session: FactorySession;
+    readonly open: (() => void) | null;
+    /** The sessions list's broker clock: `since` is on it. This phone's clock only when there is none. */
+    readonly now: number | null;
+}) {
+    const now = brokerNow ?? Date.now();
+    const row = holderSessionRow(session);
+    return (
+        <TapRow
+            bare
+            chevron
+            onPress={open}
+            label={`${SESSION}: ${rowLabel(row, now)}`}
+            hint="Opens the session."
+            testID="item-session-row"
+        >
+            <View className="flex-row items-start gap-3">
+                <ProjectTile name={session.name} tone={projectTone(session.name)} size={AVATAR_PT} />
+                <View className="min-w-0 flex-1 gap-1">
+                    <RowBody row={row} now={now} titleFirst />
+                </View>
+            </View>
+        </TapRow>
+    );
+}
+
+const AVATAR_PT = 44;
