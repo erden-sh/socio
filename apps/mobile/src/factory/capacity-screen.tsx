@@ -14,7 +14,9 @@ import {
     machineName,
     machineTone,
     meters,
+    fiveHourUnreported,
     meterWords,
+    NO_FIVE_HOUR,
     NO_MACHINES,
     LIMIT_WORDS,
     resetLine,
@@ -27,7 +29,7 @@ import {
 } from './capacity-view';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
-import { Meter } from './meter';
+import { Meter, NoMeter } from './meter';
 import { FactoryCard, FactoryGroup, TapCard, TapRow } from './phone-ui';
 import { attentionNote } from './sessions-view';
 import { useAccounts } from './use-accounts';
@@ -201,14 +203,18 @@ function AccountRow({
                         {reset === null ? null : <Text variant="meta">{reset}</Text>}
                     </View>
                     <View className="flex-row gap-4">
-                        <Meter
-                            label="5-hour"
-                            right={percent(five.pct)}
-                            note={toneWord(five.tone, LIMIT_WORDS)}
-                            pct={five.pct}
-                            tone={five.tone}
-                            words={meterWords(five)}
-                        />
+                        {fiveHourUnreported(account) ? (
+                            <NoMeter label="5-hour" words={NO_FIVE_HOUR} />
+                        ) : (
+                            <Meter
+                                label="5-hour"
+                                right={percent(five.pct)}
+                                note={toneWord(five.tone, LIMIT_WORDS)}
+                                pct={five.pct}
+                                tone={five.tone}
+                                words={meterWords(five)}
+                            />
+                        )}
                         <Meter
                             label="Weekly"
                             right={percent(week.pct)}

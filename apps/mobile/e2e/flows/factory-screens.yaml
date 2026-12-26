@@ -528,6 +528,8 @@ name: factory-screens
 - assertVisible: 'Claude team, claude. 5-hour resets in 47 min'
 - assertVisible: '5-hour: 100%, at its limit'
 - assertVisible: 'Weekly: 84%, near its limit'
+# An account whose read carried only its weekly window: no 5-hour meter, and why.
+- assertVisible: '5-hour: No 5-hour limit reported'
 - waitForAnimationToEnd
 - takeScreenshot: 06-capacity
 # An account (C2): its windows with their resets, what its limit means, what is parked on it.
