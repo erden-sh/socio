@@ -7,7 +7,7 @@ import { useNativeBar } from '../navigation/native-bar';
 import { type BacklogAnswer, type BacklogItem, loadBacklogItem } from '../net/factory/backlog';
 import type { FactorySession } from '../net/factory/sessions';
 import type { BrokerConnection } from '../net/factory/waiting';
-import { Banner, GroupedCard, RowSeparator, ROW_INSET, Screen, Text, usePullToRefresh } from '../ui';
+import { AppSymbol, Banner, GroupedCard, RowSeparator, ROW_INSET, Screen, Text, usePullToRefresh } from '../ui';
 
 import {
     BACKLOG_ADMINS_ONLY,
@@ -35,8 +35,9 @@ import {
     SECTION_EMPTY,
     SECTION_SHOWN,
     stateChip,
+    PULL_REQUEST,
     PULL_REQUESTS,
-    pullRequestName,
+    pullRequestRows,
     SESSION,
     SESSIONS,
     unreadableNote,
@@ -480,6 +481,7 @@ function ItemBody({
     readonly statementNote: string | null;
 }) {
     const facts = itemFacts(item, Date.now());
+    const prs = pullRequestRows(item);
     return (
         <>
             <View className="gap-2">
@@ -550,23 +552,35 @@ function ItemBody({
                     </Fragment>
                 ))}
             </GroupedCard>
-            {item.pullRequests.length === 0 ? null : (
+            {prs.length === 0 ? null : (
+                // Board P4's "Pull request": its icon, title, then its state and checks, opening it in the browser.
                 <View className="gap-2" testID="item-pull-requests">
-                    <SectionTitle>{PULL_REQUESTS}</SectionTitle>
+                    <SectionTitle>{prs.length === 1 ? PULL_REQUEST : PULL_REQUESTS}</SectionTitle>
                     <GroupedCard>
-                        {item.pullRequests.map((url, index) => (
+                        {prs.map((pr, index) => (
                             <TapRow
-                                key={url}
+                                key={pr.url}
                                 bare
+                                chevron
                                 separated={index > 0}
-                                onPress={() => void Linking.openURL(url).catch(() => {})}
-                                label={pullRequestName(url)}
+                                onPress={() => void Linking.openURL(pr.url).catch(() => {})}
+                                label={pr.line === null ? pr.title : `${pr.title}, ${pr.line}`}
                                 hint="Opens the pull request in the browser."
                                 testID={`item-pr-${index}`}
                             >
-                                <Text variant="row-title" numberOfLines={1}>
-                                    {pullRequestName(url)}
-                                </Text>
+                                <View className="flex-row items-center gap-3">
+                                    <AppSymbol name="git-pull-request" size={20} color="muted-foreground" />
+                                    <View className="min-w-0 flex-1 gap-0.5">
+                                        <Text variant="row-title" numberOfLines={1}>
+                                            {pr.title}
+                                        </Text>
+                                        {pr.line === null ? null : (
+                                            <Text variant="meta" numberOfLines={1}>
+                                                {pr.line}
+                                            </Text>
+                                        )}
+                                    </View>
+                                </View>
                             </TapRow>
                         ))}
                     </GroupedCard>

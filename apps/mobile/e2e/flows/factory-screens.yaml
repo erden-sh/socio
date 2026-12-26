@@ -626,7 +626,8 @@ name: factory-screens
       id: 'item-pr-0'
     direction: DOWN
     centerElement: true
-- assertVisible: 'erden-sh/socio#231'
+# Its pull request as GitHub has it: its title, then its state and checks.
+- assertVisible: '#231 Rulo icon, Draft · Checks running'
 - waitForAnimationToEnd
 - takeScreenshot: 12-task
 - swipe:

@@ -42,8 +42,24 @@ export interface BacklogItem {
     readonly holder: string | null;
     /** Its pull requests' addresses, in link order. */
     readonly pullRequests: readonly string[];
+    /**
+     * What GitHub says of those the plugin has read (plugin 0.26.3 `prs`, socio-plugins pr-info.ts): each one's number,
+     * title, state and checks. One that is pending, unread or not readable by the plugin isn't here: its address shows.
+     */
+    readonly pullRequestsRead: readonly PullRequestInfo[];
     /** When it last changed, in milliseconds since the epoch, or null. */
     readonly updatedAt: number | null;
+}
+
+/** A pull request as GitHub has it now, read by the plugin (pr-info.ts `PrInfo`). */
+export interface PullRequestInfo {
+    readonly url: string;
+    readonly number: number;
+    readonly title: string;
+    /** `draft`, `open`, `merged`, `closed`, or a newer one. */
+    readonly state: 'draft' | 'open' | 'merged' | 'closed' | (string & {});
+    /** Its head commit's checks summed up; null when GitHub gave none to read (the token may lack checks:read). */
+    readonly checks: 'passing' | 'failing' | 'pending' | 'none' | null;
 }
 
 /** Why the backlog isn't shown: the plugin has no such read (`missing`), or keeps it to admins (`refused`). */
@@ -98,6 +114,32 @@ function pullRequests(value: unknown): string[] {
     });
 }
 
+const CHECKS: ReadonlySet<string> = new Set(['passing', 'failing', 'pending', 'none']);
+
+/**
+ * The read pull requests of a task's `prs`: a pending one (`{url, pending: true}`), one with no title or number, and
+ * any that isn't a link of the task are left out, so the address shows for them. Unknown checks count as none read.
+ */
+function pullRequestsRead(value: unknown, links: readonly string[]): PullRequestInfo[] {
+    return (Array.isArray(value) ? value : []).flatMap((raw: unknown): PullRequestInfo[] => {
+        if (!isRecord(raw) || raw.pending === true) {
+            return [];
+        }
+        const url = typeof raw.url === 'string' ? raw.url.trim() : '';
+        const title = text(raw.title);
+        const state = text(raw.state);
+        const number = raw.number;
+        if (!links.includes(url) || title === null || state === null) {
+            return [];
+        }
+        if (typeof number !== 'number' || !Number.isInteger(number) || number < 1) {
+            return [];
+        }
+        const checks = typeof raw.checks === 'string' && CHECKS.has(raw.checks) ? raw.checks : null;
+        return [{ url, number, title, state, checks: checks as PullRequestInfo['checks'] }];
+    });
+}
+
 function readStream(raw: unknown): BacklogStream | null {
     if (!isRecord(raw)) {
         return null;
@@ -116,6 +158,7 @@ function readItem(raw: unknown): BacklogItem | null {
     if (id === null || title === null || stream === null) {
         return null;
     }
+    const links = pullRequests(raw.links);
     return {
         id,
         stream,
@@ -126,7 +169,8 @@ function readItem(raw: unknown): BacklogItem | null {
         state: text(raw.state) ?? 'unknown',
         category: text(raw.category) ?? 'not_started',
         holder: text(raw.holder),
-        pullRequests: pullRequests(raw.links),
+        pullRequests: links,
+        pullRequestsRead: pullRequestsRead(raw.prs, links),
         updatedAt: time(raw.updated_at),
     };
 }
