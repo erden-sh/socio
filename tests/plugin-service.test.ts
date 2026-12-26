@@ -160,7 +160,7 @@ it('publishes no host port and pins nothing to a task', () => {
     expect(body.TaskTemplate.Networks).toEqual([{ Target: 'net-apps' }]);
 });
 
-it('updates start-first with a rollback, and stop-first when the plugin has a volume (socio-194)', () => {
+it('updates start-first, paused on failure, and stop-first when the plugin has a volume (socio-194)', () => {
     const body = (volumes?: PluginServiceSpec['volumes']) =>
         swarmServiceBody({
             id: 'notes',
@@ -171,14 +171,14 @@ it('updates start-first with a rollback, and stop-first when the plugin has a vo
             proof: pluginProof(SECRET, 'notes'),
         });
     const plain = body();
-    expect(plain.UpdateConfig).toEqual({ Order: 'start-first', FailureAction: 'rollback', Monitor: 15e9 });
-    expect(plain.RollbackConfig).toEqual({ Order: 'start-first', FailureAction: 'pause', Monitor: 15e9 });
-    // Past the healthcheck's start period, so a task failing in it rolls back.
+    // Never Swarm's own rollback: it would restore the old spec past the proxy and Socio.
+    expect(plain.UpdateConfig).toEqual({ Order: 'start-first', FailureAction: 'pause', Monitor: 15e9 });
+    expect(plain).not.toHaveProperty('RollbackConfig');
+    // Past the healthcheck's start period, so a task failing in it pauses the update.
     expect(plain.UpdateConfig!.Monitor).toBeGreaterThan(plain.TaskTemplate.ContainerSpec.Healthcheck.StartPeriod);
     // Two tasks must never hold one named volume (a SQLite file) at once.
     const stateful = body([{ name: 'data', mount: '/data' }]);
     expect(stateful).not.toHaveProperty('UpdateConfig');
-    expect(stateful).not.toHaveProperty('RollbackConfig');
 });
 
 it('rejects a secret reference that has no SecretID', async () => {

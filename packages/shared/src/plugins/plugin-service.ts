@@ -709,16 +709,8 @@ export interface SwarmServiceBody {
     };
     Mode: { Replicated: { Replicas: number } };
     EndpointSpec: { Mode: 'dnsrr' };
-    /** Only for a plugin with no volumes (`swarmServiceBody`): start-first, rolled back when the new task fails. */
-    UpdateConfig?: SwarmUpdateConfig & { FailureAction: 'rollback' };
-    RollbackConfig?: SwarmUpdateConfig & { FailureAction: 'pause' };
-}
-
-/** How Swarm replaces a plugin's tasks. `Monitor` is in nanoseconds. */
-export interface SwarmUpdateConfig {
-    Order: 'start-first';
-    FailureAction: 'rollback' | 'pause';
-    Monitor: number;
+    /** Only for a plugin with no volumes (`swarmServiceBody`): start-first, paused when the new task fails. */
+    UpdateConfig?: { Order: 'start-first'; FailureAction: 'pause'; Monitor: number };
 }
 
 const NANOS = 1_000_000_000;
@@ -915,19 +907,18 @@ export function swarmServiceBody(input: {
         // socio-194: Swarm's default order stops the old task before the
         // new one starts, so every update left the plugin down until the
         // new task was healthy (26 s on ING). Start-first keeps the old task
-        // serving until the new one passes its healthcheck, and a new task
-        // that fails within the monitor window rolls back. Not with volumes:
+        // serving until the new one passes its healthcheck; a new task that
+        // fails within the monitor window pauses the update, and the old
+        // task keeps serving. Never Swarm's own rollback: it would restore
+        // the previous spec past the socket proxy's checks (its image pins)
+        // and behind Socio's back, whose install still names the new
+        // version; Socio's rollback goes through both. Not with volumes:
         // two tasks would then share a named volume (a SQLite file, say) at
         // once, so such a plugin keeps stop-first.
         ...(input.spec.volumes?.length
             ? {}
             : {
                   UpdateConfig: {
-                      Order: 'start-first' as const,
-                      FailureAction: 'rollback' as const,
-                      Monitor: PLUGIN_UPDATE_MONITOR_NANOS,
-                  },
-                  RollbackConfig: {
                       Order: 'start-first' as const,
                       FailureAction: 'pause' as const,
                       Monitor: PLUGIN_UPDATE_MONITOR_NANOS,

@@ -1299,6 +1299,9 @@ export class PluginService implements PluginsShape, PluginHostShape {
             throw new PluginError('That plugin is not installed.', 404, 'plugins.not_installed');
         }
         this.refresh();
+        // socio-194: the install this step adopted, read before anything else
+        // awaits, so a later update overtaking it is never logged as this one.
+        const adoptedRow = this.get(id);
         this.datasetsAdopted(id, next, by);
         this.ensureHostActor(id, next, by);
         // CB-527: the new version's notes, new to whoever may open it now (not an older one's).
@@ -1316,7 +1319,6 @@ export class PluginService implements PluginsShape, PluginHostShape {
         const done = rollback
             ? `Plugins: rolled ${id} back from ${from.version} to ${next.version}.`
             : `Plugins: updated ${id} from ${from.version} to ${next.version} from the catalog.`;
-        const adoptedRow = this.fresh(id);
         const runtime = this.options.runtime;
         if (adoptedRow?.enabled && runtime) {
             // socio-194: done only once the new version's tasks run healthy.

@@ -516,7 +516,7 @@ export function pluginServiceErrors(body: unknown, policy: ProxyPolicy) {
     }
     const extra = keyErrors(
         spec,
-        ['Name', 'Labels', 'TaskTemplate', 'Mode', 'EndpointSpec', 'UpdateConfig', 'RollbackConfig'],
+        ['Name', 'Labels', 'TaskTemplate', 'Mode', 'EndpointSpec', 'UpdateConfig'],
         'Service',
     );
     if (extra.length) {
@@ -595,41 +595,35 @@ export function pluginServiceErrors(body: unknown, policy: ProxyPolicy) {
 }
 
 /**
- * `UpdateConfig` and `RollbackConfig` (socio-194) are absent, or exactly
- * what `swarmServiceBody` writes: start-first, rolled back (an update) or
- * paused (a rollback) on failure, with a monitor of at most ten minutes.
- * Never for a service that mounts a named volume: two tasks would hold it
- * at once.
+ * `UpdateConfig` (socio-194) is absent, or exactly what `swarmServiceBody`
+ * writes: start-first, paused on failure, with a monitor of at most ten
+ * minutes. Never `rollback` (with no `RollbackConfig` allowed either): the
+ * engine would restore the previous spec without this check. Never for a
+ * service that mounts a named volume: two tasks would hold it at once.
  */
 function updateOrderErrors(spec: Record<string, unknown>, template: Record<string, unknown>) {
-    const errors: string[] = [];
-    const mounts = asRecord(template.ContainerSpec)?.Mounts;
-    const volumes = Array.isArray(mounts) && mounts.some((mount) => asRecord(mount)?.Type === 'volume');
-    for (const [field, failure] of [
-        ['UpdateConfig', 'rollback'],
-        ['RollbackConfig', 'pause'],
-    ] as const) {
-        if (!(field in spec)) {
-            continue;
-        }
-        const config = asRecord(spec[field]);
-        const monitor = config?.Monitor;
-        if (
-            !config ||
-            keyErrors(config, ['Order', 'FailureAction', 'Monitor'], field).length ||
-            config.Order !== 'start-first' ||
-            config.FailureAction !== failure ||
-            typeof monitor !== 'number' ||
-            !Number.isInteger(monitor) ||
-            monitor < 0 ||
-            monitor > 600e9
-        ) {
-            errors.push(`${field} must be start-first, ${failure} on failure, with a monitor of at most 10 minutes.`);
-        } else if (volumes) {
-            errors.push(`${field} can't be start-first for a service with a volume: two tasks would share it.`);
-        }
+    if (!('UpdateConfig' in spec)) {
+        return [];
     }
-    return errors;
+    const config = asRecord(spec.UpdateConfig);
+    const monitor = config?.Monitor;
+    if (
+        !config ||
+        keyErrors(config, ['Order', 'FailureAction', 'Monitor'], 'UpdateConfig').length ||
+        config.Order !== 'start-first' ||
+        config.FailureAction !== 'pause' ||
+        typeof monitor !== 'number' ||
+        !Number.isInteger(monitor) ||
+        monitor < 0 ||
+        monitor > 600e9
+    ) {
+        return ['UpdateConfig must be start-first, paused on failure, with a monitor of at most 10 minutes.'];
+    }
+    const mounts = asRecord(template.ContainerSpec)?.Mounts;
+    if (Array.isArray(mounts) && mounts.some((mount) => asRecord(mount)?.Type === 'volume')) {
+        return ["UpdateConfig can't be start-first for a service with a volume: two tasks would share it."];
+    }
+    return [];
 }
 
 /**
