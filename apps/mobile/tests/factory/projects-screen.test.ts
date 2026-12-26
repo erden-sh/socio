@@ -2,13 +2,22 @@ import { createElement as h, type ReactNode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
-import { NO_PROJECTS, PROJECTS_UNAVAILABLE } from '../../src/factory/projects-view';
+import { BACKLOG_ADMINS_ONLY, BACKLOG_CUT, NO_BACKLOG_PROJECTS } from '../../src/factory/backlog-view';
+import { PROJECTS_UNAVAILABLE } from '../../src/factory/projects-view';
+import { readBacklogPage } from '../../src/net/factory/backlog';
 
-// The Projects tab before the broker has the route (a 404, `available: false`), with none, and with some.
+import { BACKLOG_PAGE } from './fixtures/backlog-page';
 
-const state = { projects: { kind: 'loading' } as unknown };
+// The Projects tab (board P1) on the factory's backlog: with no projects, and with the backlog's projects, each
+// with its counts; kept to admins (403); and on an older plugin without the read (404), the broker's own projects.
+
+const state = {
+    backlog: { kind: 'loading' } as unknown,
+    projects: { kind: 'loading' } as unknown,
+    focused: true,
+    active: [] as boolean[],
+};
 const ready = (list: unknown) => ({ state: { kind: 'ready', list }, refresh: () => Promise.resolve() });
-vi.mock('../../src/factory/tab-bar', () => ({ useTabRootBar: () => {} }));
 vi.mock('../../src/factory/use-projects', () => ({
     useProjects: () => ({ state: state.projects, refresh: () => Promise.resolve() }),
 }));
@@ -18,11 +27,27 @@ vi.mock('../../src/factory/use-work', () => ({
 vi.mock('../../src/factory/use-waiting', () => ({
     useWaiting: () => ready({ now: 0, unreadable: 0, items: [], sessions: [], sessionApprovals: [], signins: [] }),
 }));
+vi.mock('../../src/factory/use-backlog', () => ({
+    useBacklog: (_connection: unknown, active: boolean) => {
+        state.active.push(active);
+        return { state: state.backlog, refresh: () => Promise.resolve() };
+    },
+}));
+vi.mock('../../src/factory/tab-bar', () => ({ useTabRootBar: () => {} }));
 vi.mock('../../src/factory/connection', () => ({ useConnection: () => ({ origin: 'https://factory.example' }) }));
-vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate: vi.fn() }) }));
+vi.mock('@react-navigation/native', () => ({
+    useNavigation: () => ({ navigate: vi.fn() }),
+    useIsFocused: () => state.focused,
+}));
+vi.mock('react-native', () => ({ View: (props: Record<string, unknown>) => h('view', props) }));
+vi.mock('../../src/theme/native-colors', () => ({ useToneColor: () => '#fa0' }));
+vi.mock('../../src/theme/scheme', () => ({ useScheme: () => 'dark' }));
 vi.mock('../../src/factory/failure-banners', () => ({ FailureBanners: () => null }));
 vi.mock('../../src/ui', () => ({
-    Banner: ({ children }: { children: ReactNode }) => h('banner', null, children),
+    AppSymbol: ({ name }: { name: string }) => h('icon', { name }),
+    Banner: ({ children, testID }: { children: ReactNode; testID?: string }) => h('text', { testID }, children),
+    GroupedCard: ({ children }: { children: ReactNode }) => h('grouped', null, children),
+    Squircle: ({ children }: { children: ReactNode }) => h('tile', null, children),
     Screen: ({ children }: { children: ReactNode }) => h('screen', null, children),
     Text: ({ children, testID }: { children: ReactNode; testID?: string }) => h('text', { testID }, children),
     usePullToRefresh: () => null,
@@ -37,28 +62,87 @@ vi.mock('../../src/factory/phone-ui', () => ({
 const { ProjectsScreen } = await import('../../src/factory/projects-screen');
 
 const texts = (answer: unknown) => {
-    state.projects = { kind: 'ready', list: answer };
+    state.backlog = { kind: 'ready', list: answer };
     let tree!: ReactTestRenderer;
     act(() => {
         tree = create(h(ProjectsScreen));
     });
     return {
-        texts: tree.root.findAll((node) => (node.type as unknown) === 'text').map((node) => node.props.children),
+        texts: tree.root
+            .findAll((node) => (node.type as unknown) === 'text' && node.props.testID !== undefined)
+            .map((node) => node.props.children),
         rows: tree.root.findAll((node) => (node.type as unknown) === 'tap-row').map((node) => node.props.label),
     };
 };
+const page = readBacklogPage(BACKLOG_PAGE);
 
 describe('the Projects tab', () => {
-    it("says the factory doesn't keep projects yet before the route is there", () => {
-        expect(texts({ available: false })).toEqual({ texts: [PROJECTS_UNAVAILABLE], rows: [] });
-    });
-
-    it('says how projects are added when there are none', () => {
-        expect(texts({ available: true, rev: 0, now: 0, projects: [] })).toEqual({ texts: [NO_PROJECTS], rows: [] });
-    });
-
-    it('lists each project with its line', () => {
+    it("shows the broker's own projects, as before, on a plugin without the read (404)", () => {
         const project = { id: 'p-1', name: 'Web', state: 'active', goals: [] };
-        expect(texts({ available: true, rev: 1, now: 0, projects: [project] }).rows).toEqual(['Web, No goals yet']);
+        state.projects = { kind: 'ready', list: { available: true, rev: 1, now: 0, projects: [project] } };
+        expect(texts({ available: false, why: 'missing' })).toEqual({ texts: [], rows: ['Web, No goals yet'] });
+        state.projects = { kind: 'ready', list: { available: false } };
+        expect(texts({ available: false, why: 'missing' })).toEqual({ texts: [PROJECTS_UNAVAILABLE], rows: [] });
+    });
+
+    it('says only admins see the projects when the plugin keeps the backlog to them (403)', () => {
+        expect(texts({ available: false, why: 'refused' })).toEqual({ texts: [BACKLOG_ADMINS_ONLY], rows: [] });
+    });
+
+    it('says there are no projects when the backlog has none', () => {
+        expect(texts({ available: true, streams: [], items: [], unreadable: 0, cut: false })).toEqual({
+            texts: [NO_BACKLOG_PROJECTS],
+            rows: [],
+        });
+    });
+
+    it("lists the backlog's projects, each with what's in progress and to do", () => {
+        expect(
+            texts({ available: true, streams: page.streams, items: page.items, unreadable: 0, cut: false }).rows,
+        ).toEqual([
+            'Erden, 0 in progress · 1 to do',
+            'Factory, 1 in progress · 1 to do',
+            'Socio, 1 in progress · 0 to do',
+        ]);
+    });
+
+    it('warns when the backlog was too big to read whole', () => {
+        const shown = texts({ available: true, streams: page.streams, items: page.items, unreadable: 0, cut: true });
+        expect(shown.texts).toEqual([BACKLOG_CUT]);
+        expect(shown.rows).toHaveLength(3);
+    });
+
+    it('warns when items could not be read, and does not say there are no projects', () => {
+        expect(texts({ available: true, streams: [], items: [], unreadable: 3, cut: false }).texts).toEqual([
+            "3 items in the backlog couldn't be read, so what shows here may be short.",
+        ]);
+    });
+
+    it('reads the backlog only while the tab shows', () => {
+        state.focused = false;
+        state.active.length = 0;
+        texts({ available: false, why: 'refused' });
+        state.focused = true;
+        expect(state.active).toEqual([false]);
+    });
+
+    it('puts a chevron on each row', () => {
+        state.backlog = {
+            kind: 'ready',
+            list: { available: true, streams: page.streams, items: page.items, unreadable: 0, cut: false },
+        };
+        let tree!: ReactTestRenderer;
+        act(() => {
+            tree = create(h(ProjectsScreen));
+        });
+        const socio = tree.root.find(
+            (node) => (node.type as unknown) === 'tap-row' && node.props.testID === 'projects-socio',
+        );
+        const lines = socio.findAll((node) => (node.type as unknown) === 'text').map((node) => node.props.children);
+        expect(lines).toEqual(['S', 'Socio', '1 in progress · 0 to do']);
+        const rows = tree.root.findAll((node) => (node.type as unknown) === 'tap-row');
+        expect(
+            rows.map((row) => row.findAll((node) => (node.type as unknown) === 'icon').map((icon) => icon.props.name)),
+        ).toEqual([['chevron-right'], ['chevron-right'], ['chevron-right']]);
     });
 });

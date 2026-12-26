@@ -4,7 +4,7 @@ import { fixtureAnswers, fixtureRead, fixtureWrite, type FixtureUploads } from '
 import type { AuthedFetch } from '../../src/net/authed-fetch';
 import { AbortedError } from '../../src/net/errors';
 import { loadAccounts } from '../../src/net/factory/accounts';
-import { loadBacklog } from '../../src/net/factory/backlog';
+import { loadBacklog, loadBacklogItem } from '../../src/net/factory/backlog';
 import { loadChat, sendMessage } from '../../src/net/factory/chat';
 import { clip } from '../../src/net/factory/plugin-details';
 import { createPluginSession } from '../../src/net/factory/plugin-session';
@@ -186,8 +186,8 @@ function joined(view: (typeof VIEWS)[number], machines: Readonly<Record<string, 
 }
 
 interface FakeOptions {
-    /** The plugin's backlog pages by offset (`GET /api/app/backlog`), or null for a plugin without the read. */
-    backlog: Readonly<Record<string, unknown>> | null;
+    /** The plugin's backlog pages by offset (`GET /api/app/backlog`), or null for a plugin without the read; 403 refuses it. */
+    backlog: Readonly<Record<string, unknown>> | null | 403;
     /** Calls answered 202 before their answer. */
     slowCalls: number;
     /** The plugin lets every pending call go (404 `no_call`) on its next ask. */
@@ -284,6 +284,9 @@ function fakePlugin(
             return json({ error: 'Open Factory from Socio' }, 401);
         }
         if (at.pathname === '/api/app/backlog') {
+            if (state.backlog === 403) {
+                return json({ error: 'backlog_admins_only', message: 'Only admins read the backlog here.' }, 403);
+            }
             const page = state.backlog?.[at.searchParams.get('offset') ?? '0'];
             return page === undefined ? json({ error: 'not found' }, 404) : json(page);
         }
@@ -413,21 +416,39 @@ describe("the factory's backlog, through the plugin", () => {
         const { connection, state, requests } = fakePlugin();
         state.backlog = {
             '0': {
-                streams: [{ id: 'factory', name: 'Factory' }],
+                projects: [{ id: 'factory', name: 'Factory' }],
                 tasks: [{ id: 'factory-1', stream: 'factory', title: 'One' }],
                 nextOffset: 1,
             },
-            '1': { tasks: [{ id: 'factory-2', stream: 'factory', title: 'Two' }], nextOffset: null },
+            '1': {
+                projects: [{ id: 'factory', name: 'Factory' }],
+                tasks: [{ id: 'factory-2', stream: 'factory', title: 'Two' }],
+                nextOffset: null,
+            },
         };
         const answer = await loadBacklog(connection);
         expect(answer.available && answer.items.map((item) => item.id)).toEqual(['factory-1', 'factory-2']);
         const asked = requests.filter((r) => r.url.pathname === '/api/app/backlog').map((r) => r.url.search);
-        expect(asked).toEqual(['', '?offset=1']);
+        // Only the read's own query goes on to the plugin: the closed items too, and the page.
+        expect(asked).toEqual(['?closed=1', '?closed=1&offset=1']);
     });
 
-    it('is not there when the plugin has no backlog read yet', async () => {
-        const { connection } = fakePlugin();
-        await expect(loadBacklog(connection)).resolves.toEqual({ available: false });
+    it('is not there when the plugin has no backlog read yet (404), or keeps it to admins (403)', async () => {
+        const { connection, state } = fakePlugin();
+        await expect(loadBacklog(connection)).resolves.toEqual({ available: false, why: 'missing' });
+        state.backlog = 403;
+        await expect(loadBacklog(connection)).resolves.toEqual({ available: false, why: 'refused' });
+    });
+
+    it('asks the plugin for one item by its id', async () => {
+        const { connection, state, requests } = fakePlugin();
+        state.backlog = {
+            '0': { projects: [], tasks: [{ id: 'factory-1', stream: 'factory', title: 'One', statement: 'Whole.' }] },
+        };
+        expect((await loadBacklogItem(connection, 'factory-1'))?.statement).toBe('Whole.');
+        expect(requests.filter((r) => r.url.pathname === '/api/app/backlog').map((r) => r.url.search)).toEqual([
+            '?task=factory-1',
+        ]);
     });
 });
 

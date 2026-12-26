@@ -611,7 +611,63 @@ export function fixtureAnswers(now: number) {
             ['assistant', sessionTexts['s-4']!, 120],
         ]),
     };
-    return { waiting, work, accounts, sessions, live, projects, approvals, chats, sessionTexts, transcripts };
+    // The factory's backlog as the Factory plugin answers it (`GET /api/app/backlog`, socio-plugins#296; backlog.ts):
+    // the board's projects and their items (P1, P2, P4), each with only the fields the plugin sends.
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const item = (
+        id: string,
+        stream: string,
+        title: string,
+        state: string,
+        category: string,
+        age: number,
+        extra: Record<string, unknown> = {},
+    ) => ({
+        id,
+        stream,
+        title,
+        statement: '',
+        more: false,
+        state,
+        category,
+        priority: 'P2',
+        holder: null,
+        links: [] as string[],
+        updated_at: iso(now - age * MIN),
+        ...extra,
+    });
+    const backlog = {
+        projects: [
+            { id: 'socio', name: 'Socio' },
+            { id: 'factory', name: 'Factory' },
+            { id: 'erden', name: 'Erden' },
+        ],
+        tasks: [
+            item('factory-231', 'factory', 'Rulo icon', 'doing', 'in_progress', 1, {
+                priority: 'P1',
+                holder: 'Factory Mobile',
+                statement:
+                    'Render Rulo at rest pose on charcoal, check it at 60 px, and wire it into the app config for iOS and Android.',
+                links: ['https://github.com/erden-sh/socio/pull/231'],
+            }),
+            item('factory-235', 'factory', 'Socio sign-in and plugin check', 'inbox', 'not_started', 2),
+            item('factory-236', 'factory', 'Native tabs', 'inbox', 'not_started', 3),
+            item('factory-227', 'factory', 'Sign-in screen', 'done', 'closed', 4, {
+                links: ['https://github.com/erden-sh/socio/pull/227'],
+            }),
+            item('factory-219', 'factory', 'Session list rows', 'done', 'closed', 5),
+            item('factory-224', 'factory', 'Approval cards', 'done', 'closed', 6),
+            item('socio-78', 'socio', 'Checks passing on every push', 'review', 'in_progress', 1, {
+                priority: 'P0',
+                holder: 'Socio Main',
+            }),
+            item('socio-80', 'socio', 'Data views on LAB', 'doing', 'in_progress', 2, { holder: 'Socio Data' }),
+            item('erden-12', 'erden', 'Keep the v1 tags on the old registry for 30 days?', 'inbox', 'not_started', 1),
+        ],
+        remaining: 0,
+        nextOffset: null,
+    };
+    return { waiting, work, accounts, sessions, live, projects, backlog, approvals, chats, sessionTexts, transcripts };
 }
 
 /** One transcript line: a message, a tool call with its result, or a turn's end, so many minutes ago. */
@@ -852,6 +908,17 @@ export function fixtureRead(answers: ReturnType<typeof fixtureAnswers>, url: URL
     const list = LISTS[url.pathname];
     if (list !== undefined) {
         return json(answers[list]);
+    }
+    if (url.pathname === '/api/backlog') {
+        // One item whole (`task=`), as the plugin answers it; else every project and item.
+        const task = url.searchParams.get('task');
+        if (task === null) {
+            return json(answers.backlog);
+        }
+        const found = answers.backlog.tasks.find((item) => item.id === task);
+        return found === undefined
+            ? json({ error: 'no_task', message: 'No such task.' }, 404)
+            : json({ ...answers.backlog, tasks: [found] });
     }
     const query = url.searchParams;
     switch (url.pathname) {

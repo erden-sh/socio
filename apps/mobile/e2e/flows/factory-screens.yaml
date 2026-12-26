@@ -590,51 +590,43 @@ name: factory-screens
 # Back on Capacity, where the list was left (scrolled to the machines).
 - assertVisible:
     id: 'capacity-machine-local'
-# Projects (P1): each project with its goals counted and what works on it.
+# Projects (P1): the backlog's projects, each with what's in progress and to do.
 - tapOn: 'Projects'
 - extendedWaitUntil:
-    visible: 'Web, .*'
+    visible: 'Factory, 1 in progress · 2 to do'
     timeout: 30000
-- assertVisible: 'Site, No goals yet'
+- assertVisible: 'Erden, 0 in progress · 1 to do'
 - waitForAnimationToEnd
 - takeScreenshot: 09-projects
-# A project (P2): its goals, in progress first, with progress only when every task is in view.
+# A project (P2): its items grouped by state, where the board has goals: the in-progress states first, then
+# the rest, then the latest done.
 - tapOn:
-    id: 'projects-p-web'
+    id: 'projects-factory'
 - extendedWaitUntil:
-    visible: 'Ship the sign-in screen, In progress · 1 of 2 tasks done'
+    visible: 'Rulo icon, P1 · Doing · Factory Mobile'
     timeout: 15000
-- assertVisible: 'Write the release notes, In progress · 3 tasks · 1 in progress'
+- assertVisible: 'Native tabs, P2 · Inbox'
 - waitForAnimationToEnd
 - takeScreenshot: 10-project
-# A goal (P3) whose tasks are all in view: its progress bar, then to do and finished.
+# An item (P4): what to do, its facts, and its pull request.
 - tapOn:
-    id: 'goal-g-1'
+    id: 'backlog-item-factory-231'
 - extendedWaitUntil:
-    visible: 'Progress: 1 of 2 tasks done'
+    visible: 'What to do'
     timeout: 15000
+- assertVisible: 'Held by: Factory Mobile'
+# Its top (P4): the title, the state as a chip, then What to do leading the page.
+- assertVisible: 'State: Doing'
 - waitForAnimationToEnd
-- takeScreenshot: 11-goal
-# A task (P4): its state and account, and its session's chat over the tabs.
-- tapOn:
-    id: 'goal-task-task:t-ada-1'
-- extendedWaitUntil:
-    visible: 'Open its session'
-    timeout: 15000
-- assertVisible: 'Account: Claude main'
+- takeScreenshot: 12a-task-top
+- scrollUntilVisible:
+    element:
+      id: 'item-pr-0'
+    direction: DOWN
+    centerElement: true
+- assertVisible: 'erden-sh/socio#231'
 - waitForAnimationToEnd
 - takeScreenshot: 12-task
-- tapOn:
-    id: 'task-open-session'
-- extendedWaitUntil:
-    visible: '.*ios-build is red: a signing step fails.*'
-    timeout: 30000
-- swipe:
-    start: 2%, 50%
-    end: 90%, 50%
-- waitForAnimationToEnd
-- assertVisible: 'Open its session'
-# A goal with tasks out of view says so, with no bar.
 - swipe:
     start: 2%, 50%
     end: 90%, 50%
@@ -643,13 +635,6 @@ name: factory-screens
     start: 2%, 50%
     end: 90%, 50%
 - waitForAnimationToEnd
-- tapOn:
-    id: 'goal-g-5'
-- extendedWaitUntil:
-    visible: '2 tasks not shown here: .*'
-    timeout: 15000
-- waitForAnimationToEnd
-- takeScreenshot: 11b-goal-unseen
 # A question its task left open when it ended (the broker kept it open): the Inbox sets it apart with its
 # age and no Reply, and its chat says when it was asked and offers no reply box.
 - tapOn: 'Inbox'

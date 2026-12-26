@@ -12,7 +12,14 @@ const source = (name: string) => readFileSync(join(dir, `${name}.tsx`), 'utf8');
 const screens = (name: string) => source(name).match(/<Screen\b[^>]*>/g) ?? [];
 
 // The board's bg-grouped frames: Inbox (I1, X1), Projects (P1–P4), Capacity (C1–C3).
-const GROUPED = ['inbox-screen', 'projects-screen', 'projects-pages', 'capacity-screen', 'capacity-pages'];
+const GROUPED = [
+    'inbox-screen',
+    'projects-screen',
+    'projects-pages',
+    'backlog-pages',
+    'capacity-screen',
+    'capacity-pages',
+];
 // Its bg-plain frames: Sessions (S1), a chat (S2), the live session.
 const PLAIN = ['sessions-screen', 'chat-screen', 'live-session-screen'];
 

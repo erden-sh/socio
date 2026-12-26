@@ -39,14 +39,16 @@ import { useProjects } from './use-projects';
 import { useWaiting } from './use-waiting';
 import { useWork } from './use-work';
 
-// A project (board P2), a goal (P3) and a task (P4), pushed in the Projects tab. Read only: the board's
+// The broker's own projects: a project (board P2), a goal (P3) and a task (P4), pushed in the Projects tab. A
+// plugin with the backlog read shows its projects instead (backlog-pages.tsx), so a project here is the page an
+// older plugin or a broker reached directly leads to; a goal is also reached from a session's goal chip. Read only: the board's
 // ⊕, Add a task, Mark done, Start another session and the pull requests wait on routes the broker
 // hasn't got (memos/factory-ux/SCREENS-PLAN.md). A task's session opens its chat over the tabs, as the
 // Sessions tab's rows do.
 
 const EDGES = ['right', 'bottom', 'left'] as const;
 
-type ProjectProps = Pick<NativeStackScreenProps<ProjectsStack, 'ProjectsProject'>, 'route'>;
+type ProjectProps = Pick<NativeStackScreenProps<ProjectsStack, 'ProjectsGoals'>, 'route'>;
 type GoalProps = Pick<NativeStackScreenProps<ProjectsStack, 'ProjectsGoal'>, 'route'>;
 type TaskProps = Pick<NativeStackScreenProps<ProjectsStack, 'ProjectsTask'>, 'route'>;
 
@@ -112,7 +114,7 @@ function TaskRows({
     );
 }
 
-export function ProjectPage({ route }: ProjectProps) {
+export function GoalsProjectPage({ route }: ProjectProps) {
     const connection = useConnection();
     return connection === null ? (
         <SignIn testID="projects-project" />

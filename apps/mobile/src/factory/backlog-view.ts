@@ -1,0 +1,175 @@
+import { type BacklogAnswer, type BacklogItem, type BacklogStream, itemsByCategory } from '../net/factory/backlog';
+
+import { ago } from './waiting-view';
+
+// The words of Projects backed by the factory's backlog (board P1, P2 and P4): a project is one of the
+// backlog's streams. The backlog has no goals yet, so P2 groups the items by their state where the board shows
+// goals (the lead's decision, scope: /mnt/fast/tmp/factory-projects-backlog). Under Node, like the views it reads.
+
+export const BACKLOG_UNAVAILABLE = "This workspace's Factory doesn't share its backlog yet.";
+/** A member when the plugin keeps the backlog to admins (403, BACKLOG_MEMBERS off). */
+export const BACKLOG_ADMINS_ONLY =
+    "Only the workspace's admins see the factory's projects here. An admin can share them with every member in the Factory settings.";
+/** The read stopped short: too many projects or items to read whole. */
+export const BACKLOG_CUT = "The backlog is too big to read whole here, so some projects or items aren't shown.";
+export const NO_BACKLOG_PROJECTS = 'No projects yet.';
+export const PROJECT_GONE = "This project isn't in the backlog anymore.";
+export const ITEM_GONE = "This item isn't in the backlog anymore.";
+export const NO_ITEMS = 'Nothing in this project yet.';
+/**
+ * Why what shows may be short: items the backlog sent that couldn't be read (no id, title or project), or a read
+ * that stopped before the end (too many projects or items). Null when it is whole. Wherever this shows, a page
+ * never says a project is empty or an item is gone.
+ */
+export function unreadableNote(answer: BacklogAnswer | null): string | null {
+    if (answer === null || !answer.available) {
+        return null;
+    }
+    const n = answer.unreadable;
+    if (n > 0) {
+        return `${n} ${n === 1 ? 'item' : 'items'} in the backlog couldn't be read, so what shows here may be short.`;
+    }
+    return answer.cut ? BACKLOG_CUT : null;
+}
+export const NOT_IN_WHAT_WAS_READ = "This isn't in the part of the backlog that could be read.";
+export const IN_PROGRESS = 'In progress';
+export const TO_DO = 'To do';
+export const DONE = 'Done';
+export const WHAT_TO_DO = 'What to do';
+/** Under a cut statement when reading it whole failed. */
+export const STATEMENT_CUT = "The rest of this couldn't be read. Pull down to try again.";
+export const PULL_REQUESTS = 'Pull requests';
+/** How many done items a project page shows before "N more done". */
+export const DONE_SHOWN = 5;
+
+/** One project row (P1): its name, and what's in progress and to do. */
+export interface ProjectRow {
+    readonly id: string;
+    readonly name: string;
+    /** What's in progress and to do: "1 in progress · 2 to do". */
+    readonly line: string;
+}
+
+/** The projects, in the backlog's order, each with its counts. */
+export function projectRows(answer: BacklogAnswer | null): readonly ProjectRow[] | null {
+    if (answer === null || !answer.available) {
+        return null;
+    }
+    return answer.streams.map((stream) => {
+        const groups = itemsByCategory(answer.items, stream.id);
+        const parts = [`${groups.inProgress.length} in progress`, `${groups.notStarted.length} to do`];
+        return { id: stream.id, name: stream.name, line: parts.join(' · ') };
+    });
+}
+
+/** The tones a project's tile takes, by its id: the same project keeps its tone wherever the list puts it. */
+const PROJECT_TONES = ['emerald', 'amber', 'indigo', 'sky', 'rose', 'violet', 'orange', 'mint', 'slate'] as const;
+
+export function projectTone(id: string): (typeof PROJECT_TONES)[number] {
+    let hash = 0;
+    for (const char of id) {
+        hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+    }
+    return PROJECT_TONES[hash % PROJECT_TONES.length] ?? 'slate';
+}
+
+/** A project row's words for screen readers: its name and counts. */
+export const projectRowLabel = (row: ProjectRow) => `${row.name}, ${row.line}`;
+
+/** A work item's state as a chip (board P4): its words and its tone, by what its state means. */
+export function stateChip(item: BacklogItem): { readonly words: string; readonly tone: 'working' | 'quiet' | 'done' } {
+    return {
+        words: stateWord(item.state),
+        tone: item.category === 'in_progress' ? 'working' : item.category === 'closed' ? 'done' : 'quiet',
+    };
+}
+
+export function findStream(answer: BacklogAnswer | null, id: string): BacklogStream | null {
+    return answer?.available ? (answer.streams.find((stream) => stream.id === id) ?? null) : null;
+}
+
+export function findItem(answer: BacklogAnswer | null, id: string): BacklogItem | null {
+    return answer?.available ? (answer.items.find((item) => item.id === id) ?? null) : null;
+}
+
+/** One of a project page's open groups (P2): the items in one state, in the backlog's order. */
+export interface StateGroup {
+    readonly state: string;
+    readonly title: string;
+    readonly items: readonly BacklogItem[];
+}
+
+/** The open items by state, a group per state: the in-progress states first, then the rest, each where it first comes. */
+function stateGroups(items: readonly BacklogItem[]): readonly StateGroup[] {
+    const byState = new Map<string, BacklogItem[]>();
+    for (const item of items) {
+        byState.set(item.state, [...(byState.get(item.state) ?? []), item]);
+    }
+    return [...byState].map(([state, list]) => ({ state, title: stateWord(state), items: list }));
+}
+
+/**
+ * A project page's sections (P2): its open items grouped by state (the lead's decision, in place of goals until the
+ * backlog has them), the in-progress states first; then the latest closed ones, with how many more.
+ */
+export function projectSections(
+    answer: BacklogAnswer | null,
+    stream: string,
+): {
+    readonly groups: readonly StateGroup[];
+    readonly done: readonly BacklogItem[];
+    readonly moreDone: number;
+} | null {
+    if (answer === null || !answer.available) {
+        return null;
+    }
+    const groups = itemsByCategory(answer.items, stream);
+    const done = [...groups.closed].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+    return {
+        groups: [...stateGroups(groups.inProgress), ...stateGroups(groups.notStarted)],
+        done: done.slice(0, DONE_SHOWN),
+        moreDone: Math.max(0, done.length - DONE_SHOWN),
+    };
+}
+
+export const moreDoneLine = (n: number) => `${n} more done`;
+
+/** A state as the backlog's workflow names it, in words: `in_review` → "In review". */
+export function stateWord(state: string): string {
+    const words = state.replaceAll(/[_-]+/g, ' ').trim();
+    return words === '' ? 'Unknown' : words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** An item row's second line: its priority, its state, and who holds it ("P1 · Doing · Factory Mobile"). */
+export function itemLine(item: BacklogItem): string {
+    return [
+        ...(item.priority === null ? [] : [item.priority]),
+        stateWord(item.state),
+        ...(item.holder === null ? [] : [item.holder]),
+    ].join(' · ');
+}
+
+/** An item page's line under its title (P4): its project and state. */
+export function itemPlace(item: BacklogItem, stream: BacklogStream | null): string {
+    return `${stream?.name ?? item.stream} · ${stateWord(item.state)}`;
+}
+
+/** An item page's facts (P4), each a label and its value; only the ones it has. */
+export function itemFacts(
+    item: BacklogItem,
+    now: number,
+): readonly { readonly label: string; readonly value: string }[] {
+    return [
+        { label: 'State', value: stateWord(item.state) },
+        ...(item.priority === null ? [] : [{ label: 'Priority', value: item.priority }]),
+        { label: 'Held by', value: item.holder ?? 'Nobody yet' },
+        ...(item.updatedAt === null ? [] : [{ label: 'Changed', value: ago(item.updatedAt, now) }]),
+        { label: 'Item', value: item.id },
+    ];
+}
+
+/** A pull request link's short name: `owner/repo#231`, or the address when it isn't GitHub's. */
+export function pullRequestName(url: string): string {
+    const match = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url);
+    return match === null ? url : `${match[1]}#${match[2]}`;
+}
