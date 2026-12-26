@@ -17,6 +17,7 @@ import type { FactoryStack } from './chat-screen';
 import { sessionAskKind, sessionAskWord, sessionStateWord } from './inbox-view';
 import { FactoryButton, FactoryCard } from './phone-ui';
 import { DECLINED_ON_PHONE, FormBody, PermissionBody, QuestionBody } from './session-ask-sheet';
+import { rowTitle, sessionAskTitle } from './sessions-view';
 import { ago } from './waiting-view';
 
 /** The Waiting page's section for interactive sessions' requests (Android's one-page home). */
@@ -58,7 +59,7 @@ export function WaitingSessionCard({
     const kind = sessionAskKind(item);
     return (
         <FactoryCard className="gap-3 rounded-2xl p-4" testID={`waiting-session-ask-${item.id}`}>
-            <Text variant="row-title">{item.name}</Text>
+            <Text variant="row-title">{sessionAskTitle(item)}</Text>
             <Text variant="meta">{[sessionAskWord(item), item.label, ago(item.at, now)].join(' · ')}</Text>
             {kind === 'permission' ? (
                 <PermissionBody
@@ -137,7 +138,7 @@ export function WaitingSessionStateCard({
     const id = `waiting-session-${item.session}`;
     return (
         <FactoryCard className="gap-3 rounded-2xl p-4" testID={id}>
-            <Text variant="row-title">{item.name}</Text>
+            <Text variant="row-title">{rowTitle(item.name, item.text === '' ? null : item.text, item.label)}</Text>
             <Text variant="meta">{[sessionStateWord(item), item.label, ago(item.at, now)].join(' · ')}</Text>
             {item.text === '' ? null : <Text numberOfLines={4}>{item.text}</Text>}
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}

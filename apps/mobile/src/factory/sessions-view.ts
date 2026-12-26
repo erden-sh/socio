@@ -1,10 +1,10 @@
 import type { MenuAction } from '../chat/long-press';
 import type { ResourceState } from '../net/factory/resource';
 import type { FactorySession } from '../net/factory/sessions';
-import type { WaitingList } from '../net/factory/waiting';
+import type { SessionApproval, WaitingList } from '../net/factory/waiting';
 import type { WorkTask } from '../net/factory/work';
 
-import { inboxSections, shortAge } from './inbox-view';
+import { inboxSections, sessionAskText, shortAge } from './inbox-view';
 import { taskRequest } from './request-view';
 import { whoLine } from './work-view';
 
@@ -68,6 +68,53 @@ export const ENDED_NOT_ANSWERED = 'Task ended, not answered';
 export const ENDED_NOT_DECIDED = 'Task ended, not decided';
 
 const words = (text: string) => text.replaceAll('_', ' ');
+
+/** Text compared loosely: case, runs of space and an end's punctuation or clipping ellipsis don't count. */
+const loose = (text: string) =>
+    text
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/[\s.?!:…]+$/, '');
+
+/**
+ * Whether a name says the same as the line under it: equal when compared loosely, or one the other clipped
+ * (the broker clips a goal at 160 and a name at 80, ending it with …). A row then names itself by its question,
+ * and the question would show twice (lead, 5972 side-by-sides).
+ */
+export function sameWords(name: string, line: string | null): boolean {
+    if (line === null) {
+        return false;
+    }
+    const [a, b] = [loose(name), loose(line)];
+    if (a === '' || b === '') {
+        return false;
+    }
+    const clipped = (text: string) => text.trim().endsWith('…');
+    return a === b || (clipped(name) && b.startsWith(a)) || (clipped(line) && a.startsWith(b));
+}
+
+/**
+ * A row's title (board S1: the session's or task's name, "Erden registry"): its own name, unless that only repeats
+ * the line under it (a task whose goal is the question it asks, a session named by its last words); then the
+ * profile's label, so the question shows once, as the line under it.
+ */
+export const rowTitle = (name: string, line: string | null, label: string): string =>
+    sameWords(name, line) ? label : name;
+
+/**
+ * A session request's card title: its session's name, unless that repeats anything the card says under it: the
+ * card's text, any of its questions (a card of several shows the first and counts the rest), or the form's message.
+ */
+export function sessionAskTitle(item: SessionApproval): string {
+    const said = [
+        sessionAskText(item),
+        item.text,
+        ...(item.questions ?? []).map((question) => question.question),
+        item.form?.message ?? null,
+    ];
+    return said.some((line) => sameWords(item.name, line)) ? item.label : item.name;
+}
 const capital = (text: string) => (text === '' ? text : text[0]!.toUpperCase() + text.slice(1));
 
 /**
@@ -117,12 +164,21 @@ function taskRow(task: WorkTask, asked: string | undefined, result: string | und
     };
     if (asked !== undefined && !taskEnded(task.state)) {
         const group = KNOWN_TASK_STATES.has(task.state) ? 'attention' : 'other';
-        return { ...base, state: WAITING_ON_YOU, tone: 'waiting', preview: asked, rank: 0, group };
+        return {
+            ...base,
+            title: rowTitle(task.goal, asked, task.label),
+            state: WAITING_ON_YOU,
+            tone: 'waiting',
+            preview: asked,
+            rank: 0,
+            group,
+        };
     }
     if (!task.open) {
         const failed = task.state === 'failed';
         return {
             ...base,
+            title: rowTitle(task.goal, result ?? null, task.label),
             state: capital(words(task.state)),
             tone: failed ? 'failed' : 'quiet',
             preview: result ?? null,
@@ -162,7 +218,7 @@ const SESSION_STATE: Readonly<Record<FactorySession['state'], Pick<SessionRow, '
 function sessionRow(session: FactorySession): SessionRow {
     return {
         key: `session:${session.id}`,
-        title: session.name,
+        title: rowTitle(session.name, session.text === '' ? null : session.text, session.label),
         who: session.account === null ? session.label : `${session.account} · ${session.label}`,
         ...SESSION_STATE[session.state],
         preview: session.text === '' ? null : session.text,
