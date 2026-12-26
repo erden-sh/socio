@@ -140,6 +140,8 @@ describe("an interactive session's info", () => {
         more: false,
         undelivered: [],
         reply: true,
+        harness: null,
+        project: null,
     };
 
     it('says its state, account, profile and whether the phone can reply, with no Stop', () => {

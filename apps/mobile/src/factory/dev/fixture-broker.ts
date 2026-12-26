@@ -300,6 +300,7 @@ export function fixtureAnswers(now: number) {
                 'needs-you',
                 now - 6 * MIN,
                 'Merge #245 now, or wait for the TestFlight build?',
+                { harness: 'claude', project: { id: '3f2a9c01b7de', name: 'socio', letter: 'S' } },
             ),
             session(
                 's-2',
@@ -309,6 +310,7 @@ export function fixtureAnswers(now: number) {
                 'working',
                 now - 2 * MIN,
                 'Running the gate on the arm runner.',
+                { harness: 'codex', project: { id: '9b41e07c2a55', name: 'socio-plugins', letter: 'S' } },
             ),
             session(
                 's-3',
@@ -318,6 +320,7 @@ export function fixtureAnswers(now: number) {
                 'needs-you',
                 now - 25 * MIN,
                 'Delete the 2019 tags too?',
+                { harness: 'codex', project: { id: 'c07d5e9a1f32', name: 'erden', letter: 'E' } },
             ),
             session(
                 's-4',
@@ -891,6 +894,7 @@ function account(
     };
 }
 
+/** One interactive session as the push sends it; `extra` holds its harness and project badge when it has them. */
 function session(
     id: string,
     name: string,
@@ -899,8 +903,20 @@ function session(
     state: string,
     since: number,
     text: string,
+    extra: { readonly harness?: string; readonly project?: { id: string; name: string; letter: string } } = {},
 ) {
-    return { id, name, label, account: accountName, state, since, text, more: false, reply: state !== 'working' };
+    return {
+        id,
+        name,
+        label,
+        account: accountName,
+        state,
+        since,
+        text,
+        more: false,
+        reply: state !== 'working',
+        ...extra,
+    };
 }
 
 /** The lists, by route; details are found by the identity the request names. */

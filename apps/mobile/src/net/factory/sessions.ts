@@ -17,6 +17,10 @@ export interface FactorySession {
     readonly label: string;
     /** The account's display name, or null when the broker has none. */
     readonly account: string | null;
+    /** The agent it runs (socio-plugins#294): `claude`, `codex`, or a newer one; null when the push doesn't say. */
+    readonly harness: string | null;
+    /** The repository its folder is in, as the push names it (factory-333), or null when it can't be told. */
+    readonly project: SessionProject | null;
     readonly state: SessionState;
     /** Since when it is in that state, in milliseconds since the epoch, or null. */
     readonly since: number | null;
@@ -31,6 +35,16 @@ export interface FactorySession {
      * newer one). Time and state only: the broker keeps no reply's text here.
      */
     readonly undelivered: readonly UndeliveredReply[];
+}
+
+/** A session's project badge (socio-plugins project-root.ts `projectBadge`): never a path. */
+export interface SessionProject {
+    /** A hash of the repository's path. */
+    readonly id: string;
+    /** The repository folder's name. */
+    readonly name: string;
+    /** Its avatar's letter, as the broker picked it. */
+    readonly letter: string;
 }
 
 export interface UndeliveredReply {
@@ -73,6 +87,19 @@ const str = (value: unknown, name: string): string => {
 const numOrNull = (value: unknown): number | null =>
     typeof value === 'number' && Number.isFinite(value) ? value : null;
 
+const word = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value : null);
+
+/** A project badge, or null when it is missing or not whole: one bad badge never fails the list. */
+function readProject(raw: unknown): SessionProject | null {
+    if (!isRecord(raw)) {
+        return null;
+    }
+    const id = word(raw.id);
+    const name = word(raw.name);
+    const letter = word(raw.letter);
+    return id === null || name === null || letter === null ? null : { id, name, letter };
+}
+
 function readSession(raw: unknown): FactorySession {
     if (!isRecord(raw)) {
         throw new TypeError("A session isn't an object.");
@@ -84,6 +111,8 @@ function readSession(raw: unknown): FactorySession {
         name: str(raw.name, 'session name'),
         label: str(raw.label, 'label'),
         account: typeof raw.account === 'string' ? raw.account : null,
+        harness: word(raw.harness),
+        project: readProject(raw.project),
         state,
         since: numOrNull(raw.since),
         text: typeof raw.text === 'string' ? raw.text : '',

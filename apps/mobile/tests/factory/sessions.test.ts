@@ -37,6 +37,8 @@ describe('the sessions list', () => {
                     name: 'Socio Factory',
                     label: 'Main',
                     account: 'Work',
+                    harness: null,
+                    project: null,
                     state: 'needs-you',
                     since: 100,
                     text: 'Done. Shall I merge?',
@@ -47,6 +49,21 @@ describe('the sessions list', () => {
             ],
             now: 200,
         });
+    });
+
+    it("reads a session's harness and project badge, and takes a bad badge or blank harness as unknown", () => {
+        const project = { id: '3f2a9c01b7de', name: 'socio', letter: 'S' };
+        const read = (extra: Record<string, unknown>) =>
+            readSessions({ sessions: [{ ...session, ...extra }], now: 1 }).sessions[0];
+        expect(read({ harness: 'claude', project })).toMatchObject({ harness: 'claude', project });
+        expect(read({ harness: 'codex', project: null })).toMatchObject({ harness: 'codex', project: null });
+        // A newer harness is kept as it is (the avatar shows it without a badge).
+        expect(read({ harness: 'gemini' })?.harness).toBe('gemini');
+        expect(read({ harness: '', project: { id: 'x', name: 'socio' } })).toMatchObject({
+            harness: null,
+            project: null,
+        });
+        expect(read({ harness: 7, project: 'socio' })).toMatchObject({ harness: null, project: null });
     });
 
     it('takes a missing account as null and a state it does not know as unknown', () => {

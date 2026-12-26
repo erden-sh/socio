@@ -161,6 +161,8 @@ export const SYMBOLS = {
     'shield-alert': { sf: 'exclamationmark.shield' },
     'shield-check': { sf: 'checkmark.shield' },
     'sliders-horizontal': { sf: 'slider.horizontal.3' },
+    // Claude's mark on a session's avatar (board S1's agent badge): one four-pointed star.
+    sparkle: { sf: 'sparkle' },
     sparkles: { sf: 'sparkles' },
     square: { sf: 'square' },
     'square-pen': { sf: 'square.and.pencil' },
@@ -168,7 +170,9 @@ export const SYMBOLS = {
     strikethrough: { sf: 'strikethrough' },
     table: { sf: 'tablecells' },
     target: { sf: 'target' },
-    terminal: { sf: 'terminal' },
+    // The bare `>_` prompt (Codex's badge on board S1, a command's card): SF Symbols lacks it (its `terminal` is a
+    // window), so lucide's on iOS too.
+    terminal: { sf: null },
     'thumbs-down': { sf: 'hand.thumbsdown', fill: 'hand.thumbsdown.fill' },
     'thumbs-up': { sf: 'hand.thumbsup', fill: 'hand.thumbsup.fill' },
     'trash-2': { sf: 'trash' },
