@@ -55,7 +55,7 @@ import {
 import { FactoryButton, FactoryCard, FactoryGroup, TapCard, TapRow } from './phone-ui';
 import { RequestSummary } from './request-summary';
 import { requestWords, taskRequest } from './request-view';
-import { ENDED_NOT_ANSWERED, ENDED_NOT_DECIDED, taskEnded } from './sessions-view';
+import { ENDED_NOT_ANSWERED, ENDED_NOT_DECIDED, rowTitle, taskEnded } from './sessions-view';
 import { SigninCard } from './signin-card';
 import { useTabRootBar } from './tab-bar';
 import { INBOX_SHOW, type InboxShow, NOTHING_SHOWN, showCards } from './tab-bar-view';
@@ -617,7 +617,7 @@ function SessionCard({
                 }
             />
             <Text variant="row-title" numberOfLines={1}>
-                {item.name}
+                {rowTitle(item.name, item.text === '' ? null : item.text, item.label)}
             </Text>
             <Text variant="meta" weight="semibold">
                 {sessionStateWord(item)}
@@ -680,7 +680,7 @@ export function SessionAskCard({
             <KindHead
                 look={KIND_LOOK[word === KIND_WORD.approval ? 'approval' : 'question']}
                 word={word}
-                who={item.name}
+                who={rowTitle(item.name, text, item.label)}
                 corner={
                     <Text variant="footnote" tone="muted">
                         {shortAge(item.at, now)}

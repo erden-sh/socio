@@ -89,9 +89,9 @@ describe('a meter', () => {
 
 describe("the tiles' words (board C1)", () => {
     it('say one session and one account in the singular, any other count in the plural', () => {
-        expect(workingLabel(1)).toBe('session working');
+        expect(workingLabel(1)).toBe('session running');
         for (const count of [0, 2, 12, null]) {
-            expect(workingLabel(count)).toBe('sessions working');
+            expect(workingLabel(count)).toBe('sessions running');
         }
         const list = (n: number) => ({ accounts: Array.from({ length: n }, () => usage()), thresholds: PARK }) as never;
         expect(roomLabel(list(1))).toBe('account with room');

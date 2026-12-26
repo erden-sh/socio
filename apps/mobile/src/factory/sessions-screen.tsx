@@ -137,7 +137,7 @@ function ConnectedSessions({ connection }: { readonly connection: BrokerConnecti
                                 inset={0}
                                 testID={`sessions-${row.key}`}
                             >
-                                <RowBody row={row} now={now} />
+                                <RowBody row={row} now={now} titleFirst />
                             </TapRow>
                         ) : (
                             <StoppableRow
@@ -157,19 +157,42 @@ function ConnectedSessions({ connection }: { readonly connection: BrokerConnecti
     );
 }
 
-/** A Sessions row's inside: who and when, its title, its state and the last thing said (the Account page shows it too). */
-export function RowBody({ row, now }: { readonly row: SessionRow; readonly now: number }): ReactNode {
+/**
+ * A Sessions row's inside: who and when, its title, its state and the last thing said (the Account, Machine and
+ * Project pages show it too). `titleFirst` (the Sessions tab, board S1): the title leads with the time beside it and
+ * no who line; the account and machine are on the session's page (S3), as the board has them.
+ */
+export function RowBody({
+    row,
+    now,
+    titleFirst = false,
+}: {
+    readonly row: SessionRow;
+    readonly now: number;
+    readonly titleFirst?: boolean;
+}): ReactNode {
     return (
         <>
-            <View className="flex-row items-center gap-2">
-                <Text variant="meta" numberOfLines={1} className="min-w-0 flex-1">
-                    {row.who}
-                </Text>
-                <Text variant="meta">{rowTime(row, now)}</Text>
-            </View>
-            <Text variant="row-title" numberOfLines={1}>
-                {row.title}
-            </Text>
+            {titleFirst ? (
+                <View className="flex-row items-center gap-2">
+                    <Text variant="row-title" numberOfLines={1} className="min-w-0 flex-1">
+                        {row.title}
+                    </Text>
+                    <Text variant="meta">{rowTime(row, now)}</Text>
+                </View>
+            ) : (
+                <>
+                    <View className="flex-row items-center gap-2">
+                        <Text variant="meta" numberOfLines={1} className="min-w-0 flex-1">
+                            {row.who}
+                        </Text>
+                        <Text variant="meta">{rowTime(row, now)}</Text>
+                    </View>
+                    <Text variant="row-title" numberOfLines={1}>
+                        {row.title}
+                    </Text>
+                </>
+            )}
             <RowState row={row} />
             {row.preview === null ? null : (
                 <Text tone="muted" numberOfLines={2}>
@@ -239,7 +262,7 @@ function StoppableRow({
     return (
         <View className="gap-1 py-3" testID={`sessions-${row.key}`}>
             {separated ? <RowSeparator inset={0} /> : null}
-            <RowBody row={row} now={now} />
+            <RowBody row={row} now={now} titleFirst />
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             <View className="flex-row justify-end">
                 <FactoryButton
