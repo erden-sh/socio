@@ -275,6 +275,8 @@ name: factory-screens
     element:
       id: 'sessions-task:t-ada-5'
     direction: DOWN
+    # Centered: a row at the bottom sits under the floating tab bar, and a tap there hits the bar.
+    centerElement: true
 - tapOn:
     id: 'sessions-task:t-ada-5'
 - extendedWaitUntil:
@@ -310,6 +312,8 @@ name: factory-screens
     element:
       id: 'sessions-session:s-4'
     direction: DOWN
+    # Centered: a row at the bottom sits under the floating tab bar, and a tap there hits the bar.
+    centerElement: true
 - tapOn:
     id: 'sessions-session:s-4'
 - extendedWaitUntil:
@@ -684,6 +688,8 @@ name: factory-screens
     element:
       id: 'sessions-task:t-ada-4'
     direction: DOWN
+    # Centered: a row at the bottom sits under the floating tab bar, and a tap there hits the bar.
+    centerElement: true
 - tapOn:
     id: 'sessions-task:t-ada-4'
 - extendedWaitUntil:
