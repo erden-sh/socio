@@ -114,21 +114,21 @@ describe('Capacity when a read fails', () => {
     });
 
     it('counts what is working only when the tasks and the sessions both answered', () => {
-        expect(stat(render(h(CapacityScreen)), 'capacity-working')).toBe('0 sessions working');
+        expect(stat(render(h(CapacityScreen)), 'capacity-working')).toBe('0 sessions running');
         states.sessions = FAILED;
         const tree = render(h(CapacityScreen));
-        expect(stat(tree, 'capacity-working')).toBe('– sessions working');
+        expect(stat(tree, 'capacity-working')).toBe('– sessions running');
         expect(texts(tree, 'banner')).toContain('Sessions could not be read.');
     });
 
     it('counts nothing while what waits on you is loading, failed or partial (Sol r2)', () => {
         states.waiting = { kind: 'loading' };
-        expect(stat(render(h(CapacityScreen)), 'capacity-working')).toBe('– sessions working');
+        expect(stat(render(h(CapacityScreen)), 'capacity-working')).toBe('– sessions running');
         states.waiting = { kind: 'failed', message: 'Waiting could not be read.', list: READY_WAITING.list };
-        expect(stat(render(h(CapacityScreen)), 'capacity-working')).toBe('– sessions working');
+        expect(stat(render(h(CapacityScreen)), 'capacity-working')).toBe('– sessions running');
         states.waiting = { kind: 'ready', list: { ...READY_WAITING.list, unreadable: 2 } };
         const partial = render(h(CapacityScreen));
-        expect(stat(partial, 'capacity-working')).toBe('– sessions working');
+        expect(stat(partial, 'capacity-working')).toBe('– sessions running');
         expect(texts(partial, 'banner').some((text) => text.includes('may be waiting on you'))).toBe(true);
     });
 

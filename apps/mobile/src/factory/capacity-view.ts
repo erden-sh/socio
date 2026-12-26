@@ -143,9 +143,9 @@ export function harnessLook(harness: string): { readonly tone: ToneName; readonl
     }
 }
 
-/** The working tile's words (board C1): "session working" for one, else "sessions working" (0, 2, or none read). */
+/** The working tile's words (board C1): "session running" for one, else "sessions running" (0, 2, or none read). */
 export function workingLabel(count: number | null): string {
-    return count === 1 ? 'session working' : 'sessions working';
+    return count === 1 ? 'session running' : 'sessions running';
 }
 
 /** The room tile's words: "account with room" when the phone is shown one account ("1 of 1"), else plural. */
