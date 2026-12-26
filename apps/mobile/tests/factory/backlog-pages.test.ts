@@ -379,6 +379,7 @@ describe('an item page (P4)', () => {
             'factory-app',
         ]);
         const body = row.find((node) => (node.type as unknown) === 'row-body');
+        expect(row.props.label).toBe('Session: factory-app. Working · Claude main. Ada. Wiring it into app.config…');
         expect([body.props.title, body.props.state, body.props.preview]).toEqual([
             'factory-app',
             'Working · Claude main',

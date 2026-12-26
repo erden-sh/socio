@@ -617,7 +617,7 @@ name: factory-screens
     visible: 'What to do'
     timeout: 15000
 # Its Session row as the board's: the live session's name, state · account and last line.
-- assertVisible: 'Session: factory-app\. Waiting on you\..*'
+- assertVisible: 'Session: factory-app\. Waiting on you · Claude main\. Ada · Web\..*'
 # Its top (P4): the title, the state as a chip, then What to do leading the page.
 - assertVisible: 'State: Doing'
 - waitForAnimationToEnd

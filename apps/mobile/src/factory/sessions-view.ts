@@ -234,7 +234,8 @@ function sessionRow(session: FactorySession): SessionRow {
  */
 export function holderSessionRow(session: FactorySession): SessionRow {
     const row = sessionRow(session);
-    return session.account === null ? row : { ...row, state: `${row.state} · ${session.account}` };
+    // The account moves into the state line, so the who part (read out in its label) keeps only the profile.
+    return session.account === null ? row : { ...row, state: `${row.state} · ${session.account}`, who: session.label };
 }
 
 /** Newest first; a row with no time goes last. */
