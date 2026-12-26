@@ -8,6 +8,8 @@ export interface WorkTask {
     readonly id: string;
     /** The parent task's id, or null for a top-level one. */
     readonly parent: string | null;
+    /** The backlog item the task works on (`--item`, the dispatcher), or null; in the push since socio-plugins #298. */
+    readonly item: string | null;
     readonly state: string;
     readonly kind: string | null;
     readonly goal: string;
@@ -73,6 +75,7 @@ function readTask(raw: unknown): WorkTask {
     return {
         id: str(raw.id, 'task id'),
         parent: orNull(raw.parent),
+        item: orNull(raw.item),
         state: str(raw.state, 'state'),
         kind: orNull(raw.kind),
         goal: str(raw.goal, 'goal'),

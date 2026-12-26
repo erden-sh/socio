@@ -48,6 +48,10 @@ describe('the work list', () => {
             open: true,
         });
         expect(read.profiles).toEqual([{ label: 'Main', cwds: ['/work/app'] }]);
+        // The backlog item a task works on (socio-plugins #298): null from an older broker, or when it isn't text.
+        expect(read.tasks[0]!.item).toBeNull();
+        expect(readWork({ ...work, tasks: [{ ...task, item: 'factory-231' }] }).tasks[0]!.item).toBe('factory-231');
+        expect(readWork({ ...work, tasks: [{ ...task, item: 7 }] }).tasks[0]!.item).toBeNull();
         expect(() => readWork({ ...work, tasks: [{ ...task, updated: 'x' }] })).toThrow(TypeError);
         expect(() => readWork({ ...work, profiles: 'none' })).toThrow(TypeError);
     });

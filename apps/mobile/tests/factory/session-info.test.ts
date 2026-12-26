@@ -15,6 +15,7 @@ const NOW = Date.UTC(2026, 11, 11, 12, 0);
 const TASK: WorkTask = {
     id: 't-1',
     parent: null,
+    item: null,
     state: 'running',
     kind: 'build',
     goal: 'Ship the sign-in screen',

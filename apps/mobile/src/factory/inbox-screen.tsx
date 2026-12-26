@@ -18,7 +18,7 @@ import {
 import { SwipeGroupProvider, SwipeRow, useSwipeGroup } from '../screens/swipe-row';
 import { AppSymbol, Banner, RowSeparator, Screen, Text, useCardSurface, usePullToRefresh } from '../ui';
 
-import { sessionProject, withProject } from './card-project';
+import { sessionProject, taskHeader, withProject } from './card-project';
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
@@ -120,6 +120,8 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
     });
     const sessionList = sessions.state.kind === 'loading' ? null : (sessions.state.list?.sessions ?? null);
     const backlogAnswer = backlog.state.kind === 'loading' ? null : backlog.state.list;
+    // A broker task card's header: its goal and the project of the backlog item it works on, else its label.
+    const headerOf = (item: NeedsYou) => taskHeader(item, workList?.tasks ?? null, backlogAnswer);
     const list = state.kind === 'loading' ? null : state.list;
     const workList = work.state.kind === 'loading' ? null : work.state.list;
     const ended = new Set((workList?.tasks ?? []).filter((task) => taskEnded(task.state)).map((task) => task.id));
@@ -200,6 +202,7 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
                             <NeedsYouCard
                                 key={cardKey(item)}
                                 item={item}
+                                header={headerOf(item)}
                                 now={now}
                                 navigation={navigation}
                                 connection={connection}
@@ -215,7 +218,7 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
                         Not answered
                     </Text>
                     {sections.unanswered.map((item) => (
-                        <UnansweredCard key={cardKey(item)} item={item} now={now} />
+                        <UnansweredCard key={cardKey(item)} item={item} header={headerOf(item)} now={now} />
                     ))}
                 </View>
             ) : null}
@@ -230,19 +233,28 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
 
 const cardKey = (item: NeedsYou) => (item.type === 'approval' ? `a:${item.id}` : `q:${questionKey(item)}`);
 
+/** A broker task card's header words (card-project.ts taskHeader); without one, its profile's label. */
+interface TaskCardHeader {
+    readonly who: string;
+    readonly project: string | null;
+}
+
 export function NeedsYouCard({
     item,
+    header,
     now,
     navigation,
     connection,
     done,
 }: {
     readonly item: NeedsYou;
+    readonly header?: TaskCardHeader;
     readonly now: number;
     readonly navigation: Navigation;
     readonly connection: BrokerConnection;
     readonly done: () => Promise<void>;
 }) {
+    const head = header ?? { who: item.label, project: null };
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
     // A question's offered answers (board I1's chips): a tap answers with the choice's text.
@@ -270,7 +282,8 @@ export function NeedsYouCard({
             <KindHead
                 look={KIND_LOOK[item.type]}
                 word={word}
-                who={item.label}
+                who={head.who}
+                project={head.project}
                 corner={
                     <Text variant="footnote" tone="muted">
                         {shortAge(item.at, now)}
@@ -374,21 +387,31 @@ const needsYouText = (item: NeedsYou) =>
 const sentence = (text: string) => (/[.?!]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
 
 /** A question or approval its task left open when it ended: what it asked and when, never a Reply. */
-export function UnansweredCard({ item, now }: { readonly item: NeedsYou; readonly now: number }) {
+export function UnansweredCard({
+    item,
+    header,
+    now,
+}: {
+    readonly item: NeedsYou;
+    readonly header?: TaskCardHeader;
+    readonly now: number;
+}) {
+    const head = header ?? { who: item.label, project: null };
     const word = KIND_WORD[item.type];
     const line = item.type === 'approval' ? ENDED_NOT_DECIDED : ENDED_NOT_ANSWERED;
     const text = needsYouText(item);
     return (
         <FactoryCard
             accessible
-            accessibilityLabel={`${word} from ${item.label}, ${ago(item.at, now)}. ${sentence(text)} ${line}.`}
+            accessibilityLabel={`${word} from ${withProject(head.who, head.project)}, ${ago(item.at, now)}. ${sentence(text)} ${line}.`}
             className="gap-1 rounded-3xl p-4"
             testID={`inbox-unanswered-${item.type}-${item.task}`}
         >
             <KindHead
                 look={KIND_LOOK[item.type]}
                 word={word}
-                who={item.label}
+                who={head.who}
+                project={head.project}
                 quiet
                 corner={
                     <Text variant="footnote" tone="muted">
@@ -624,7 +647,8 @@ function SessionCard({
             <KindHead
                 look={KIND_LOOK.session}
                 word={KIND_WORD.session}
-                who={withProject(item.name, project)}
+                who={item.name}
+                project={project}
                 corner={
                     <Text variant="footnote" tone="muted">
                         {shortAge(item.at, now)}
@@ -698,7 +722,8 @@ export function SessionAskCard({
             <KindHead
                 look={KIND_LOOK[word === KIND_WORD.approval ? 'approval' : 'question']}
                 word={word}
-                who={withProject(sessionAskTitle(item), project)}
+                who={sessionAskTitle(item)}
+                project={project}
                 corner={
                     <Text variant="footnote" tone="muted">
                         {shortAge(item.at, now)}
