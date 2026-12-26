@@ -9,6 +9,7 @@ import {
     loadPct,
     loadWords,
     memoryWords,
+    machineIcon,
     machineLine,
     machineName,
     meterRight,
@@ -236,6 +237,17 @@ describe('a machine', () => {
         gatesQueued: null,
         readAt: NOW,
         ...over,
+    });
+
+    it("takes its tile from its kind and says Offline when the plugin's read has no recent reading", () => {
+        expect(machineIcon(machine({ kind: 'laptop' }))).toBe('laptop');
+        expect(machineIcon(machine({ kind: 'server' }))).toBe('server-cog');
+        expect(machineIcon(machine({ kind: null }))).toBe('server-cog');
+        expect(machineIcon(machine())).toBe('server-cog');
+        expect(machineLine(machine({ state: 'offline', readAt: NOW - 2 * 3_600_000 }), NOW)).toBe(
+            'Offline · last seen 2 h ago',
+        );
+        expect(machineLine(machine({ state: 'offline', readAt: null }), NOW)).toBe('Offline');
     });
 
     it('goes by its id when Live gives a remote machine no label', () => {
