@@ -69,8 +69,16 @@ describe("a tab's filter, over the fixture broker's lists", () => {
         const queued = sessionRows([QUEUED as WorkTask], [], null);
         expect(showRows(queued, 'held')).toHaveLength(1);
         expect(showRows(queued, 'done')).toHaveLength(0);
-        const unknown = sessionRows(null, [UNKNOWN_SESSION], null);
-        expect(showRows(unknown, 'all')).toHaveLength(1);
+        const unknown = sessionRows(
+            [
+                { ...QUEUED, id: 't-open', state: 'future_state' } as WorkTask,
+                { ...QUEUED, id: 't-closed', state: 'future_state', open: false } as WorkTask,
+            ],
+            [UNKNOWN_SESSION],
+            null,
+        );
+        expect(unknown).toHaveLength(3);
+        expect(showRows(unknown, 'all')).toHaveLength(3);
         expect(
             SESSIONS_SHOW.flatMap((choice) => (choice.value === 'all' ? [] : showRows(unknown, choice.value))),
         ).toEqual([]);

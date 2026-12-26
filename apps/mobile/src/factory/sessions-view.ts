@@ -115,7 +115,8 @@ function taskRow(task: WorkTask, asked: string | undefined, result: string | und
             tone: failed ? 'failed' : 'quiet',
             preview: result ?? null,
             rank: 2,
-            group: failed ? 'failed' : 'done',
+            // The broker's closed states: done, canceled and failed; any other only under Everything.
+            group: failed ? 'failed' : task.state === 'done' || task.state === 'canceled' ? 'done' : 'other',
         };
     }
     if (task.state === 'parked') {
@@ -132,8 +133,9 @@ function taskRow(task: WorkTask, asked: string | undefined, result: string | und
         tone: 'quiet',
         preview: null,
         rank: 1,
-        // Open, not running and not parked: queued, or waiting on something other than you.
-        group: 'held',
+        // Queued (waiting for a slot or something other than you) is held; an open state the broker didn't
+        // have when this was written shows only under Everything.
+        group: task.state === 'queued' ? 'held' : 'other',
     };
 }
 
