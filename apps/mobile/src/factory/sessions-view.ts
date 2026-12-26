@@ -6,6 +6,7 @@ import type { WorkTask } from '../net/factory/work';
 
 import { inboxSections, sessionAskText, shortAge } from './inbox-view';
 import { taskRequest } from './request-view';
+import { avatarLook, type AvatarLook, sessionAvatar } from './session-avatar-view';
 import { whoLine } from './work-view';
 
 // What the Sessions tab (board S1) says, without React Native, so Node tests hold it. The tab lists
@@ -54,6 +55,11 @@ export interface SessionRow {
     /** 0 needs you, 1 working or parked, 2 the rest. */
     readonly rank: 0 | 1 | 2;
     readonly group: RowGroup;
+    /**
+     * Its avatar (board S1): a session's project letter and agent badge from the push; a task, which the work list
+     * doesn't give a project or agent, its goal's letter and no badge.
+     */
+    readonly avatar: AvatarLook;
 }
 
 export const WAITING_ON_YOU = 'Waiting on you';
@@ -158,6 +164,7 @@ function taskRow(task: WorkTask, asked: string | undefined, result: string | und
         key: `task:${task.id}`,
         title: task.goal,
         who: whoLine(task),
+        avatar: avatarLook(null, task.goal, null),
         at: task.updated,
         target: task.chat ? ({ kind: 'task', task: task.id } as const) : null,
         stop: task.open && !task.chat ? task : null,
@@ -225,6 +232,7 @@ function sessionRow(session: FactorySession): SessionRow {
         at: session.since,
         target: { kind: 'session', id: session.id },
         stop: null,
+        avatar: sessionAvatar(session),
     };
 }
 

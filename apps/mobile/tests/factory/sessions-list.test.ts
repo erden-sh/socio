@@ -22,6 +22,11 @@ vi.mock('../../src/factory/tab-bar', () => ({ useTabRootBar: () => {} }));
 vi.mock('../../src/factory/use-work', () => ({ useWork: ready(work) }));
 vi.mock('../../src/factory/use-sessions', () => ({ useSessions: ready(readSessions(answers.sessions)) }));
 vi.mock('../../src/factory/use-waiting', () => ({ useWaiting: ready(readWaiting(answers.waiting)) }));
+// The shared session avatar draws with the theme's native colors: its look is what these tests check.
+vi.mock('../../src/factory/session-avatar', () => ({
+    SessionAvatar: ({ look, surface, testID }: { look: unknown; surface?: string; testID?: string }) =>
+        h('avatar', { look, surface, testID }),
+}));
 vi.mock('../../src/factory/connection', () => ({
     useConnection: () => ({ origin: 'https://factory.example', fetch: vi.fn(), headers: () => ({}) }),
 }));
@@ -55,6 +60,30 @@ vi.mock('../../src/factory/phone-ui', () => ({
 const { SessionsScreen } = await import('../../src/factory/sessions-screen');
 
 describe('the Sessions list (factory-328)', () => {
+    it("puts the shared avatar on every row: a session's project letter and agent badge, none when not known", () => {
+        let tree!: ReactTestRenderer;
+        act(() => {
+            tree = create(h(SessionsScreen));
+        });
+        const avatars = tree.root.findAll((node) => (node.type as unknown) === 'avatar');
+        const looks = new Map(avatars.map((node) => [node.props.testID as string, node.props]));
+        expect(avatars.every((node) => node.props.surface === 'screen')).toBe(true);
+        expect(looks.get('sessions-session:s-1-avatar')?.look).toMatchObject({
+            letter: 'S',
+            badge: { icon: 'sparkle', tone: 'orange' },
+        });
+        expect(looks.get('sessions-session:s-3-avatar')?.look).toMatchObject({
+            letter: 'E',
+            badge: { icon: 'terminal', tone: 'sky' },
+        });
+        // No harness in the push: the avatar, its own letter, no badge.
+        expect(looks.get('sessions-session:s-4-avatar')?.look).toMatchObject({ letter: 'D', badge: null });
+        // A task row too, with its goal's letter and no badge (the work list names no agent).
+        const tasks = avatars.filter((node) => String(node.props.testID).startsWith('sessions-task:'));
+        expect(tasks.length).toBeGreaterThan(0);
+        expect(tasks.every((node) => (node.props.look as { badge: unknown }).badge === null)).toBe(true);
+    });
+
     it('is a plain list: bare rows, a hairline above each but the first, Stop rows too (board L2, S1)', () => {
         let tree!: ReactTestRenderer;
         act(() => {

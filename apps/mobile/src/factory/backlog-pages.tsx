@@ -31,7 +31,6 @@ import {
     projectHolders,
     projectSection,
     projectSections,
-    projectTone,
     SECTION_EMPTY,
     SECTION_SHOWN,
     stateChip,
@@ -47,7 +46,9 @@ import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { FactoryCard, SectionTitle, TapRow } from './phone-ui';
-import { ProjectTile, type ProjectsStack } from './projects-screen';
+import type { ProjectsStack } from './projects-screen';
+import { SessionAvatar } from './session-avatar';
+import { avatarLook, sessionAvatar } from './session-avatar-view';
 import { RowBody } from './sessions-screen';
 import { holderSessionRow, rowLabel } from './sessions-view';
 import { useBacklog } from './use-backlog';
@@ -272,12 +273,22 @@ function HolderSection({
                             hint="Opens the session."
                             testID={`project-session-${row.holder}`}
                         >
-                            <Text variant="row-title" numberOfLines={1}>
-                                {row.holder}
-                            </Text>
-                            <Text variant="meta" numberOfLines={1}>
-                                {line}
-                            </Text>
+                            {/* The shared session avatar: the live session's project and agent, else the holder's letter. */}
+                            <View className="flex-row items-center gap-3">
+                                <SessionAvatar
+                                    look={session === null ? avatarLook(null, row.holder, null) : sessionAvatar(session)}
+                                    surface="card"
+                                    testID={`project-session-${row.holder}-avatar`}
+                                />
+                                <View className="min-w-0 flex-1 gap-1">
+                                    <Text variant="row-title" numberOfLines={1}>
+                                        {row.holder}
+                                    </Text>
+                                    <Text variant="meta" numberOfLines={1}>
+                                        {line}
+                                    </Text>
+                                </View>
+                            </View>
                         </TapRow>
                     );
                 })}
@@ -620,14 +631,7 @@ function LiveSessionRow({
             hint="Opens the session."
             testID="item-session-row"
         >
-            <View className="flex-row items-start gap-3">
-                <ProjectTile name={session.name} tone={projectTone(session.name)} size={AVATAR_PT} />
-                <View className="min-w-0 flex-1 gap-1">
-                    <RowBody row={row} now={now} titleFirst />
-                </View>
-            </View>
+            <RowBody row={row} now={now} titleFirst avatar="card" />
         </TapRow>
     );
 }
-
-const AVATAR_PT = 44;

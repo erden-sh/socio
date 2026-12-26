@@ -161,6 +161,8 @@ export const SYMBOLS = {
     'shield-alert': { sf: 'exclamationmark.shield' },
     'shield-check': { sf: 'checkmark.shield' },
     'sliders-horizontal': { sf: 'slider.horizontal.3' },
+    // Claude's mark on a session's avatar (board S1's agent badge): one four-pointed star.
+    sparkle: { sf: 'sparkle' },
     sparkles: { sf: 'sparkles' },
     square: { sf: 'square' },
     'square-pen': { sf: 'square.and.pencil' },

@@ -33,6 +33,8 @@ const session = (over: Partial<FactorySession> = {}): FactorySession => ({
     name: 'Erden registry',
     label: 'Ada · Registry',
     account: 'Claude main',
+    harness: null,
+    project: null,
     state: 'needs-you',
     since: 1_000,
     text: 'Keep the v1 tags on the old registry for 30 days?',

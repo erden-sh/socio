@@ -12,6 +12,7 @@ import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { FactoryButton, TapRow } from './phone-ui';
+import { SessionAvatar } from './session-avatar';
 import {
     attentionNote,
     NO_SESSIONS,
@@ -137,7 +138,7 @@ function ConnectedSessions({ connection }: { readonly connection: BrokerConnecti
                                 inset={0}
                                 testID={`sessions-${row.key}`}
                             >
-                                <RowBody row={row} now={now} titleFirst />
+                                <RowBody row={row} now={now} titleFirst avatar="screen" />
                             </TapRow>
                         ) : (
                             <StoppableRow
@@ -166,10 +167,33 @@ export function RowBody({
     row,
     now,
     titleFirst = false,
+    avatar,
 }: {
     readonly row: SessionRow;
     readonly now: number;
     readonly titleFirst?: boolean;
+    /** Its avatar at the left (board S1, P4), on the page or a card; none without it (the Account and Machine pages). */
+    readonly avatar?: 'screen' | 'card';
+}): ReactNode {
+    const body = <RowLines row={row} now={now} titleFirst={titleFirst} />;
+    return avatar === undefined ? (
+        body
+    ) : (
+        <View className="flex-row items-start gap-3">
+            <SessionAvatar look={row.avatar} surface={avatar} testID={`sessions-${row.key}-avatar`} />
+            <View className="min-w-0 flex-1 gap-1">{body}</View>
+        </View>
+    );
+}
+
+function RowLines({
+    row,
+    now,
+    titleFirst,
+}: {
+    readonly row: SessionRow;
+    readonly now: number;
+    readonly titleFirst: boolean;
 }): ReactNode {
     return (
         <>
@@ -262,7 +286,7 @@ function StoppableRow({
     return (
         <View className="gap-1 py-3" testID={`sessions-${row.key}`}>
             {separated ? <RowSeparator inset={0} /> : null}
-            <RowBody row={row} now={now} titleFirst />
+            <RowBody row={row} now={now} titleFirst avatar="screen" />
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             <View className="flex-row justify-end">
                 <FactoryButton

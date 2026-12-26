@@ -182,13 +182,22 @@ const liveSession = (id: string, name: string, state = 'working') => ({
     reply: true,
     undelivered: [],
 });
-// The Sessions tab's row inside and P1's tile, as P4's live Session row reuses them.
+// The Sessions tab's row inside (with its avatar), as P4's live Session row reuses it.
 vi.mock('../../src/factory/sessions-screen', () => ({
-    RowBody: ({ row, now }: { row: { title: string; state: string; preview: string | null }; now: number }) =>
-        h('row-body', { title: row.title, state: row.state, preview: row.preview, now }),
+    RowBody: ({
+        row,
+        now,
+        avatar,
+    }: {
+        row: { title: string; state: string; preview: string | null; avatar: unknown };
+        now: number;
+        avatar?: string;
+    }) => h('row-body', { title: row.title, state: row.state, preview: row.preview, now, avatar, look: row.avatar }),
 }));
-vi.mock('../../src/factory/projects-screen', () => ({
-    ProjectTile: ({ name, size }: { name: string; size?: number }) => h('tile', { name, size }),
+// The shared session avatar draws with the theme's native colors: its look is what these tests check.
+vi.mock('../../src/factory/session-avatar', () => ({
+    SessionAvatar: ({ look, surface, testID }: { look: unknown; surface?: string; testID?: string }) =>
+        h('avatar', { look, surface, testID }),
 }));
 vi.mock('../../src/factory/connection', () => ({ useConnection: () => ({ origin: 'https://factory.example' }) }));
 vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate }), useIsFocused: () => shown.focused }));
@@ -328,6 +337,33 @@ describe('a project page (P2)', () => {
     });
 });
 
+describe('the shared session avatar on P2 and P4', () => {
+    it("gives P2's holders the live session's project letter and agent badge, else the holder's letter", () => {
+        live.sessions = [
+            {
+                ...liveSession('s-1', 'factory-app', 'working'),
+                harness: 'claude',
+                project: { id: 'p1', name: 'socio', letter: 'S' },
+            },
+        ];
+        const tree = render(h(ProjectPage, { route: { params: { project: 'factory' } } } as never));
+        const avatar = tree.root.find(
+            (node) => node.props.testID === 'project-session-factory-app-avatar' && (node.type as unknown) === 'avatar',
+        );
+        expect(avatar.props.surface).toBe('card');
+        expect(avatar.props.look).toEqual({
+            letter: 'S',
+            tone: projectTone('socio'),
+            badge: { icon: 'sparkle', tone: 'orange', filled: true, name: 'Claude' },
+        });
+        live.sessions = [];
+        const plain = render(h(ProjectPage, { route: { params: { project: 'factory' } } } as never)).root.find(
+            (node) => node.props.testID === 'project-session-factory-app-avatar' && (node.type as unknown) === 'avatar',
+        );
+        expect(plain.props.look).toEqual({ letter: 'F', tone: projectTone('factory-app'), badge: null });
+    });
+});
+
 describe('the live sessions on P2 and P4', () => {
     it('shows a failed sessions read in the banners and reads it again on a pull, only where something is held', async () => {
         live.failed = true;
@@ -375,10 +411,10 @@ describe('an item page (P4)', () => {
         const row = tree.root.find(
             (node) => node.props.testID === 'item-session-row' && (node.type as unknown) === 'tap-row',
         );
-        expect(row.findAll((node) => (node.type as unknown) === 'tile').map((node) => node.props.name)).toEqual([
-            'factory-app',
-        ]);
         const body = row.find((node) => (node.type as unknown) === 'row-body');
+        // The shared avatar on the card: the session's own letter (no project in the push here), no badge (no harness).
+        expect(body.props.avatar).toBe('card');
+        expect(body.props.look).toEqual({ letter: 'F', tone: projectTone('factory-app'), badge: null });
         expect(row.props.label).toBe('Session: factory-app. Working · Claude main. Ada. Wiring it into app.config…');
         expect([body.props.title, body.props.state, body.props.preview]).toEqual([
             'factory-app',

@@ -137,6 +137,7 @@ import ShareIcon from 'lucide-react-native/icons/share';
 import ShieldAlert from 'lucide-react-native/icons/shield-alert';
 import ShieldCheck from 'lucide-react-native/icons/shield-check';
 import SlidersHorizontal from 'lucide-react-native/icons/sliders-horizontal';
+import Sparkle from 'lucide-react-native/icons/sparkle';
 import Sparkles from 'lucide-react-native/icons/sparkles';
 import SquareIcon from 'lucide-react-native/icons/square';
 import SquarePen from 'lucide-react-native/icons/square-pen';
@@ -302,6 +303,7 @@ export const GLYPHS: Readonly<Record<SymbolName, LucideIcon>> = {
     'shield-alert': ShieldAlert,
     'shield-check': ShieldCheck,
     'sliders-horizontal': SlidersHorizontal,
+    sparkle: Sparkle,
     sparkles: Sparkles,
     square: SquareIcon,
     'square-pen': SquarePen,
