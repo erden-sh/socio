@@ -839,12 +839,20 @@ export function createPluginConnection({
             return readItem(item.op, searchParams, item.key, signal);
         }
         if (pathname === '/api/backlog') {
-            // The factory's backlog (backlog.ts): the plugin's own data, not a machine's, so no machine to pick.
-            const offset = searchParams.get('offset');
-            return session.fetch(
-                offset === null ? '/api/app/backlog' : `/api/app/backlog?offset=${encodeURIComponent(offset)}`,
-                { headers: { accept: 'application/json' }, signal },
-            );
+            // The factory's backlog (backlog.ts): the plugin's own data, not a machine's, so no machine to pick. Only
+            // the read's own query goes on: a page (`offset`), the closed items too (`closed`), or one item (`task`).
+            const query = new URLSearchParams();
+            for (const key of ['task', 'closed', 'offset']) {
+                const value = searchParams.get(key);
+                if (value !== null) {
+                    query.set(key, value);
+                }
+            }
+            const rest = query.toString();
+            return session.fetch(rest === '' ? '/api/app/backlog' : `/api/app/backlog?${rest}`, {
+                headers: { accept: 'application/json' },
+                signal,
+            });
         }
         if (pathname === '/api/machines') {
             // Capacity's machines from the plugin's own records (machines.ts `readAppMachines`): every machine this

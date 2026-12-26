@@ -1,19 +1,19 @@
 import { useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
-import { Fragment } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { Linking, View } from 'react-native';
 
 import { useNativeBar } from '../navigation/native-bar';
-import type { BacklogAnswer, BacklogItem } from '../net/factory/backlog';
+import { type BacklogAnswer, type BacklogItem, loadBacklogItem } from '../net/factory/backlog';
 import type { BrokerConnection } from '../net/factory/waiting';
 import { Banner, GroupedCard, RowSeparator, ROW_INSET, Screen, Text, usePullToRefresh } from '../ui';
 
 import {
+    BACKLOG_ADMINS_ONLY,
     BACKLOG_UNAVAILABLE,
     DONE,
     findItem,
     findStream,
-    IN_PROGRESS,
     ITEM_GONE,
     itemFacts,
     itemLine,
@@ -25,7 +25,6 @@ import {
     projectSections,
     PULL_REQUESTS,
     pullRequestName,
-    TO_DO,
     unreadableNote,
     WHAT_TO_DO,
 } from './backlog-view';
@@ -36,9 +35,9 @@ import type { ProjectsStack } from './projects-screen';
 import { useBacklog } from './use-backlog';
 
 // A project (board P2) and a work item (P4) of the factory's backlog, pushed in the Projects tab. The backlog
-// has no goals yet, so P2 lists the project's items by state where the board lists goals: in progress, to
-// do, and the latest done. P4 says what to do, who holds it, and its pull requests, which open in the browser.
-// Read only, as Projects is.
+// has no goals yet, so P2 lists the project's items by state where the board lists goals (the lead's decision):
+// a group per state, the in-progress states first, then the latest done. P4 says what to do (read whole when
+// the list cut it), who holds it, and its pull requests, which open in the browser. Read only, as Projects is.
 
 const EDGES = ['right', 'bottom', 'left'] as const;
 
@@ -72,7 +71,7 @@ function ConnectedProject({ connection, id }: { readonly connection: BrokerConne
     useNativeBar({ title: stream?.name ?? 'Project' });
     const open = (item: BacklogItem) => () => navigation.navigate('ProjectsItem', { item: item.id });
     const partial = unreadableNote(answer);
-    const empty = sections !== null && sections.inProgress.length + sections.toDo.length + sections.done.length === 0;
+    const empty = sections !== null && sections.groups.length + sections.done.length === 0;
     return (
         <Screen testID="projects-project" edges={EDGES} grouped refreshControl={refreshControl}>
             <FailureBanners states={[backlog.state]} />
@@ -80,20 +79,16 @@ function ConnectedProject({ connection, id }: { readonly connection: BrokerConne
             {empty && partial === null ? <Text tone="muted">{NO_ITEMS}</Text> : null}
             {sections === null ? null : (
                 <>
-                    <ItemSection
-                        title={IN_PROGRESS}
-                        items={sections.inProgress}
-                        count={sections.inProgress.length}
-                        open={open}
-                        testID="project-in-progress"
-                    />
-                    <ItemSection
-                        title={TO_DO}
-                        items={sections.toDo}
-                        count={sections.toDo.length}
-                        open={open}
-                        testID="project-to-do"
-                    />
+                    {sections.groups.map((group) => (
+                        <ItemSection
+                            key={group.state}
+                            title={group.title}
+                            items={group.items}
+                            count={group.items.length}
+                            open={open}
+                            testID={`project-state-${group.state}`}
+                        />
+                    ))}
                     <ItemSection
                         title={DONE}
                         items={sections.done}
@@ -128,7 +123,7 @@ function Missing({
         return null;
     }
     if (!answer.available) {
-        return <Text tone="muted">{BACKLOG_UNAVAILABLE}</Text>;
+        return <Text tone="muted">{answer.why === 'refused' ? BACKLOG_ADMINS_ONLY : BACKLOG_UNAVAILABLE}</Text>;
     }
     return (
         <>
@@ -209,16 +204,51 @@ function ConnectedItem({ connection, id }: { readonly connection: BrokerConnecti
     const answer = backlog.state.kind === 'loading' ? null : backlog.state.list;
     const item = findItem(answer, id);
     const stream = item === null ? null : findStream(answer, item.stream);
+    const statement = useWholeStatement(connection, item);
     return (
         <Screen testID="projects-item" edges={EDGES} grouped refreshControl={refreshControl}>
             <FailureBanners states={[backlog.state]} />
             <Missing answer={answer} found={item !== null} gone={ITEM_GONE} partial={unreadableNote(answer)} />
-            {item === null ? null : <ItemBody item={item} place={itemPlace(item, stream)} />}
+            {item === null ? null : <ItemBody item={item} place={itemPlace(item, stream)} statement={statement} />}
         </Screen>
     );
 }
 
-function ItemBody({ item, place }: { readonly item: BacklogItem; readonly place: string }) {
+/**
+ * The item's statement whole: the list's copy, or when the list cut it (`statementMore`), the item read alone
+ * (`task=`). Until that answers, or if it fails, the cut copy shows, which ends with "…".
+ */
+function useWholeStatement(connection: BrokerConnection, item: BacklogItem | null): string {
+    const [whole, setWhole] = useState<{ readonly id: string; readonly statement: string } | null>(null);
+    const id = item?.id ?? null;
+    const cut = item?.statementMore === true;
+    useEffect(() => {
+        if (id === null || !cut) {
+            return undefined;
+        }
+        const scope = new AbortController();
+        loadBacklogItem(connection, id, scope.signal).then(
+            (read) => {
+                if (read !== null && !scope.signal.aborted) {
+                    setWhole({ id, statement: read.statement });
+                }
+            },
+            () => {},
+        );
+        return () => scope.abort();
+    }, [connection, id, cut]);
+    return whole !== null && whole.id === id ? whole.statement : (item?.statement ?? '');
+}
+
+function ItemBody({
+    item,
+    place,
+    statement,
+}: {
+    readonly item: BacklogItem;
+    readonly place: string;
+    readonly statement: string;
+}) {
     const facts = itemFacts(item, Date.now());
     return (
         <>
@@ -226,10 +256,10 @@ function ItemBody({ item, place }: { readonly item: BacklogItem; readonly place:
                 <Text variant="title">{item.title}</Text>
                 <Text tone="muted">{place}</Text>
             </View>
-            {item.statement.trim() === '' ? null : (
+            {statement.trim() === '' ? null : (
                 <FactoryCard className="gap-1 rounded-3xl p-4" testID="item-statement">
                     <Text variant="meta">{WHAT_TO_DO}</Text>
-                    <Text>{item.statement}</Text>
+                    <Text>{statement}</Text>
                 </FactoryCard>
             )}
             <GroupedCard testID="item-facts">

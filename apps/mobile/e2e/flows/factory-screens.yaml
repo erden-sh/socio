@@ -590,15 +590,16 @@ name: factory-screens
 # Back on Capacity, where the list was left (scrolled to the machines).
 - assertVisible:
     id: 'capacity-machine-local'
-# Projects (P1): the backlog's projects, each with what's in progress, to do and waiting on you.
+# Projects (P1): the backlog's projects, each with what's in progress and to do.
 - tapOn: 'Projects'
 - extendedWaitUntil:
     visible: 'Factory, 1 in progress · 2 to do'
     timeout: 30000
-- assertVisible: 'Erden, 0 in progress · 1 to do · 1 waiting on you'
+- assertVisible: 'Erden, 0 in progress · 1 to do'
 - waitForAnimationToEnd
 - takeScreenshot: 09-projects
-# A project (P2): its items by state, where the board has goals: in progress, to do, then the latest done.
+# A project (P2): its items grouped by state, where the board has goals: the in-progress states first, then
+# the rest, then the latest done.
 - tapOn:
     id: 'projects-factory'
 - extendedWaitUntil:

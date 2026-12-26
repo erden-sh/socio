@@ -3,11 +3,15 @@ import { type BacklogAnswer, type BacklogItem, type BacklogStream, itemsByCatego
 import { ago } from './waiting-view';
 
 // The words of Projects backed by the factory's backlog (board P1, P2 and P4): a project is one of the
-// backlog's streams, its work items grouped by what their state means. The backlog has no goals yet, so P2
-// shows the items by state where the board shows goals (scope: /mnt/fast/tmp/factory-projects-backlog).
-// Under Node, like the views it reads.
+// backlog's streams. The backlog has no goals yet, so P2 groups the items by their state where the board shows
+// goals (the lead's decision, scope: /mnt/fast/tmp/factory-projects-backlog). Under Node, like the views it reads.
 
 export const BACKLOG_UNAVAILABLE = "This workspace's Factory doesn't share its backlog yet.";
+/** A member when the plugin keeps the backlog to admins (403, BACKLOG_MEMBERS off). */
+export const BACKLOG_ADMINS_ONLY =
+    "Only the workspace's admins see the factory's projects here. An admin can share them with every member in the Factory settings.";
+/** The read stopped short: too many projects or items to read whole. */
+export const BACKLOG_CUT = "The backlog is too big to read whole here, so some projects or items aren't shown.";
 export const NO_BACKLOG_PROJECTS = 'No projects yet.';
 export const PROJECT_GONE = "This project isn't in the backlog anymore.";
 export const ITEM_GONE = "This item isn't in the backlog anymore.";
@@ -34,10 +38,7 @@ export interface ProjectRow {
     readonly id: string;
     readonly name: string;
     readonly line: string;
-    readonly waiting: number;
 }
-
-const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** The projects, in the backlog's order, each with its counts. */
 export function projectRows(answer: BacklogAnswer | null): readonly ProjectRow[] | null {
@@ -46,13 +47,8 @@ export function projectRows(answer: BacklogAnswer | null): readonly ProjectRow[]
     }
     return answer.streams.map((stream) => {
         const groups = itemsByCategory(answer.items, stream.id);
-        const waiting = [...groups.inProgress, ...groups.notStarted].filter((item) => item.needsOwner).length;
-        const parts = [
-            `${groups.inProgress.length} in progress`,
-            `${groups.notStarted.length} to do`,
-            ...(waiting === 0 ? [] : [`${count(waiting, 'waiting on you', 'waiting on you')}`]),
-        ];
-        return { id: stream.id, name: stream.name, line: parts.join(' · '), waiting };
+        const parts = [`${groups.inProgress.length} in progress`, `${groups.notStarted.length} to do`];
+        return { id: stream.id, name: stream.name, line: parts.join(' · ') };
     });
 }
 
@@ -75,13 +71,31 @@ export function findItem(answer: BacklogAnswer | null, id: string): BacklogItem 
     return answer?.available ? (answer.items.find((item) => item.id === id) ?? null) : null;
 }
 
-/** A project page's sections (P2): in progress, to do, and the latest done ones with how many more. */
+/** One of a project page's open groups (P2): the items in one state, in the backlog's order. */
+export interface StateGroup {
+    readonly state: string;
+    readonly title: string;
+    readonly items: readonly BacklogItem[];
+}
+
+/** The open items by state, a group per state: the in-progress states first, then the rest, each where it first comes. */
+function stateGroups(items: readonly BacklogItem[]): readonly StateGroup[] {
+    const byState = new Map<string, BacklogItem[]>();
+    for (const item of items) {
+        byState.set(item.state, [...(byState.get(item.state) ?? []), item]);
+    }
+    return [...byState].map(([state, list]) => ({ state, title: stateWord(state), items: list }));
+}
+
+/**
+ * A project page's sections (P2): its open items grouped by state (the lead's decision, in place of goals until the
+ * backlog has them), the in-progress states first; then the latest closed ones, with how many more.
+ */
 export function projectSections(
     answer: BacklogAnswer | null,
     stream: string,
 ): {
-    readonly inProgress: readonly BacklogItem[];
-    readonly toDo: readonly BacklogItem[];
+    readonly groups: readonly StateGroup[];
     readonly done: readonly BacklogItem[];
     readonly moreDone: number;
 } | null {
@@ -91,8 +105,7 @@ export function projectSections(
     const groups = itemsByCategory(answer.items, stream);
     const done = [...groups.closed].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
     return {
-        inProgress: groups.inProgress,
-        toDo: groups.notStarted,
+        groups: [...stateGroups(groups.inProgress), ...stateGroups(groups.notStarted)],
         done: done.slice(0, DONE_SHOWN),
         moreDone: Math.max(0, done.length - DONE_SHOWN),
     };
@@ -111,7 +124,6 @@ export function itemLine(item: BacklogItem): string {
     return [
         ...(item.priority === null ? [] : [item.priority]),
         stateWord(item.state),
-        ...(item.needsOwner ? ['Waiting on you'] : []),
         ...(item.holder === null ? [] : [item.holder]),
     ].join(' · ');
 }
@@ -129,9 +141,7 @@ export function itemFacts(
     return [
         { label: 'State', value: stateWord(item.state) },
         ...(item.priority === null ? [] : [{ label: 'Priority', value: item.priority }]),
-        ...(item.kind === null ? [] : [{ label: 'Kind', value: stateWord(item.kind) }]),
         { label: 'Held by', value: item.holder ?? 'Nobody yet' },
-        ...(item.needsOwner ? [{ label: 'Waits on', value: 'You' }] : []),
         ...(item.updatedAt === null ? [] : [{ label: 'Changed', value: ago(item.updatedAt, now) }]),
         { label: 'Item', value: item.id },
     ];

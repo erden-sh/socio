@@ -2,13 +2,17 @@ import { useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { View } from 'react-native';
 
+import type { Project } from '../net/factory/projects';
+import type { WaitingList } from '../net/factory/waiting';
+import type { WorkList } from '../net/factory/work';
 import { useToneColor } from '../theme/native-colors';
 import { useScheme } from '../theme/scheme';
 import { theme, type ToneName } from '../theme/theme';
 import { Banner, GroupedCard, Screen, Squircle, Text, usePullToRefresh } from '../ui';
 
 import {
-    BACKLOG_UNAVAILABLE,
+    BACKLOG_ADMINS_ONLY,
+    BACKLOG_CUT,
     NO_BACKLOG_PROJECTS,
     type ProjectRow,
     projectRows,
@@ -18,19 +22,28 @@ import {
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { TapRow } from './phone-ui';
-import { useBacklog } from './use-backlog';
+import { NO_PROJECTS, PROJECTS_UNAVAILABLE, projectLine, shownProjects } from './projects-view';
+import { attentionNote } from './sessions-view';
 import { useTabRootBar } from './tab-bar';
+import { useBacklog } from './use-backlog';
+import { useProjects } from './use-projects';
+import { useWaiting } from './use-waiting';
+import { useWork } from './use-work';
 
 // Projects (board P1): the factory's projects, the backlog's streams (Socio, Factory, Erden), each with what
 // is in progress, what is to do and what waits on you, read through the workspace's Factory plugin
 // (backlog.ts). A project opens its page (P2), an item its page (P4). Read only: items are added and moved
 // from the factory on a computer (`factory work`), so the board's ⊕ waits on a write the app hasn't got.
 // A goal's page (P3) is still the broker's, reached from a session's goal chip, until the backlog has goals.
+// A plugin without the backlog read (404: older than 0.26.2, or a broker reached directly) shows the broker's own
+// projects, as before (GoalsProjects); a member the plugin keeps it from (403) is told so.
 
 export type ProjectsStack = {
     ProjectsRoot: undefined;
     ProjectsProject: { project: string };
     ProjectsItem: { item: string };
+    /** A project of the broker's own (without the backlog read), with its goals. */
+    ProjectsGoals: { project: string };
     ProjectsGoal: { project: string; goal: string };
     ProjectsTask: { project: string; goal: string; task: string };
 };
@@ -56,6 +69,9 @@ function ConnectedProjects({ connection }: { readonly connection: NonNullable<Re
     const backlog = useBacklog(connection, useIsFocused());
     const refreshControl = usePullToRefresh(backlog.refresh);
     const answer = backlog.state.kind === 'loading' ? null : backlog.state.list;
+    if (answer !== null && !answer.available && answer.why === 'missing') {
+        return <GoalsProjects connection={connection} />;
+    }
     const rows = projectRows(answer);
     const partial = unreadableNote(answer);
     return (
@@ -67,9 +83,14 @@ function ConnectedProjects({ connection }: { readonly connection: NonNullable<Re
                 </Banner>
             )}
             {answer !== null && !answer.available ? (
-                <Text tone="muted" testID="projects-unavailable">
-                    {BACKLOG_UNAVAILABLE}
+                <Text tone="muted" testID="projects-admins-only">
+                    {BACKLOG_ADMINS_ONLY}
                 </Text>
+            ) : null}
+            {answer?.available === true && answer.cut ? (
+                <Banner tone="warning" testID="projects-cut">
+                    {BACKLOG_CUT}
+                </Banner>
             ) : null}
             {rows !== null && rows.length === 0 && partial === null ? (
                 <Text tone="muted" testID="projects-empty">
@@ -139,3 +160,73 @@ function ProjectTile({ name, tone }: { readonly name: string; readonly tone: Ton
 }
 
 const TILE_PT = 36;
+
+/** Projects as the broker keeps them (without the backlog read): each with its goals counted and what works in it. */
+function GoalsProjects({ connection }: { readonly connection: NonNullable<ReturnType<typeof useConnection>> }) {
+    const navigation = useNavigation<NativeStackNavigationProp<ProjectsStack>>();
+    const projects = useProjects(connection);
+    const work = useWork(connection);
+    const waiting = useWaiting(connection);
+    const refreshControl = usePullToRefresh(async () => {
+        await Promise.all([projects.refresh(), work.refresh(), waiting.refresh()]);
+    });
+    const answer = projects.state.kind === 'loading' ? null : projects.state.list;
+    const shown = shownProjects(answer);
+    const workList = work.state.kind === 'loading' ? null : work.state.list;
+    const waitingList = waiting.state.kind === 'loading' ? null : waiting.state.list;
+    const attention = attentionNote(waiting.state);
+    return (
+        <Screen testID="projects-screen" edges={EDGES} grouped refreshControl={refreshControl}>
+            <FailureBanners states={[projects.state, work.state, waiting.state]} />
+            {attention === null ? null : <Banner tone="warning">{attention}</Banner>}
+            {answer !== null && !answer.available ? (
+                <Text tone="muted" testID="projects-unavailable">
+                    {PROJECTS_UNAVAILABLE}
+                </Text>
+            ) : null}
+            {shown !== null && shown.length === 0 ? (
+                <Text tone="muted" testID="projects-empty">
+                    {NO_PROJECTS}
+                </Text>
+            ) : null}
+            {shown?.map((project) => (
+                <GoalsProjectRow
+                    key={project.id}
+                    project={project}
+                    work={workList}
+                    waiting={waitingList}
+                    onPress={() => navigation.navigate('ProjectsGoals', { project: project.id })}
+                />
+            ))}
+        </Screen>
+    );
+}
+
+function GoalsProjectRow({
+    project,
+    work,
+    waiting,
+    onPress,
+}: {
+    readonly project: Project;
+    readonly work: WorkList | null;
+    readonly waiting: WaitingList | null;
+    readonly onPress: () => void;
+}) {
+    const line = projectLine(project, work, waiting);
+    return (
+        <TapRow
+            onPress={onPress}
+            label={`${project.name}, ${line}`}
+            hint="Opens its goals and what works on it."
+            testID={`projects-${project.id}`}
+        >
+            <Text variant="row-title" numberOfLines={1}>
+                {project.name}
+            </Text>
+            <Text variant="meta" numberOfLines={2}>
+                {line}
+            </Text>
+        </TapRow>
+    );
+}
