@@ -2,16 +2,19 @@ import { useHasWorkspaceScope, useWorkspaceScope } from '../live/scope-context';
 import { type BarItem, useNativeBar } from '../navigation/native-bar';
 import { useActionMenu } from '../screens/action-menu';
 import { askThenSignOut } from '../screens/sign-out-ask';
-import { useWorkspaceLogoPath, WorkspaceLogo } from '../screens/workspace-logo';
 import { workspaceName } from '../shell/account';
+import { Squircle, Text } from '../ui';
 
 import { TapAvatar } from './phone-ui';
 import {
     FILTER_SYMBOL,
+    NO_WORKSPACE_NAME,
     SIGN_OUT,
     TAB_AVATAR_PT,
     type TabFilter,
     WORKSPACE_MENU_HINT,
+    WORKSPACE_TILE,
+    workspaceLetter,
     workspaceMenuLabel,
 } from './tab-bar-view';
 
@@ -20,24 +23,41 @@ import {
 // sign-out-ask.ts). The Factory app has no workspace drawer: it is one workspace's app, so the menu has only what
 // applies to it. A tab's filter is a bar menu of choices, the chosen one checked.
 
-/** The avatar at the bar's start: the workspace's logo, which opens its menu (the mascot in the fixture build). */
+/**
+ * The avatar at the bar's start: the workspace's letter tile in the bar's glass circle (board I1, S1, P1), which
+ * opens its menu. The letter is the signed-in workspace's name's, not its logo: the board draws every workspace so.
+ */
 function workspaceItem(signature: string): BarItem {
     return {
         kind: 'custom',
         id: 'factory-workspace',
         signature,
-        bare: true,
         element: () => <WorkspaceAvatar />,
     };
 }
 
 function WorkspaceAvatar() {
-    return useHasWorkspaceScope() ? <ScopedAvatar /> : <WorkspaceLogo path={null} size={TAB_AVATAR_PT} />;
+    return useHasWorkspaceScope() ? <ScopedAvatar /> : <WorkspaceTile name={NO_WORKSPACE_NAME} />;
+}
+
+/** The board's `.ws-logo`: a teal squircle with the workspace's letter in white, bold. */
+function WorkspaceTile({ name }: { readonly name: string }) {
+    return (
+        <Squircle size={TAB_AVATAR_PT} color={WORKSPACE_TILE}>
+            <Text
+                variant="subheadline"
+                weight="bold"
+                maxFontSizeMultiplier={1}
+                style={{ color: WORKSPACE_TILE.letter }}
+            >
+                {workspaceLetter(name)}
+            </Text>
+        </Squircle>
+    );
 }
 
 function ScopedAvatar() {
     const scope = useWorkspaceScope();
-    const logo = useWorkspaceLogoPath(scope);
     const name = workspaceName(null, scope.workspace);
     const menu = useActionMenu();
     return (
@@ -58,7 +78,7 @@ function ScopedAvatar() {
                 })
             }
         >
-            <WorkspaceLogo path={logo} size={TAB_AVATAR_PT} />
+            <WorkspaceTile name={name} />
         </TapAvatar>
     );
 }

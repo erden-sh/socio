@@ -13,6 +13,8 @@ import {
     type SessionsShow,
     showCards,
     showRows,
+    WORKSPACE_TILE,
+    workspaceLetter,
 } from '../../src/factory/tab-bar-view';
 import type { Machine } from '../../src/net/factory/machines';
 import { type FactorySession, readSessions } from '../../src/net/factory/sessions';
@@ -195,9 +197,9 @@ vi.mock('../../src/screens/sign-out-ask', () => ({
         return Promise.resolve();
     },
 }));
-vi.mock('../../src/screens/workspace-logo', () => ({
-    WorkspaceLogo: () => h('logo'),
-    useWorkspaceLogoPath: () => null,
+vi.mock('../../src/ui', () => ({
+    Squircle: (props: { color: unknown; children: ReactNode }) => h('tile', { color: props.color }, props.children),
+    Text: (props: { children: ReactNode }) => h('letter', null, props.children),
 }));
 vi.mock('../../src/shell/account', () => ({
     workspaceName: (_state: unknown, workspace: { name: string }) => workspace.name,
@@ -208,6 +210,17 @@ vi.mock('../../src/factory/phone-ui', () => ({
 }));
 
 const { useTabRootBar } = await import('../../src/factory/tab-bar');
+
+describe("the workspace tile's letter", () => {
+    it("is the name's first letter or digit, upper-cased", () => {
+        expect(workspaceLetter('ING')).toBe('I');
+        expect(workspaceLetter('erden')).toBe('E');
+        expect(workspaceLetter('  (7) labs')).toBe('7');
+        expect(workspaceLetter('ñandú')).toBe('Ñ');
+        expect(workspaceLetter('ing.socio.example')).toBe('I');
+        expect(workspaceLetter(' — ')).toBe('?');
+    });
+});
 
 describe("a tab root's bar", () => {
     it('leads with the avatar, then ⊕ at the end and the filter beside it, its choice checked', () => {
@@ -271,6 +284,9 @@ describe("a tab root's bar", () => {
         });
         const avatar = tree.root.find((node) => (node.type as unknown) === 'avatar');
         expect(avatar.props.label).toBe('Ingenio, workspace');
+        // The board's tile (I1, S1, P1): the workspace name's letter on the teal gradient, not its logo.
+        expect(avatar.findByType('tile' as never).props.color).toEqual(WORKSPACE_TILE);
+        expect(avatar.findByType('letter' as never).props.children).toBe('I');
         act(() => (avatar.props.onPress as () => void)());
         const menu = menus.at(-1)!;
         expect(menu.title).toBe('Ingenio');
@@ -280,7 +296,7 @@ describe("a tab root's bar", () => {
         scope.open = false;
     });
 
-    it('shows the mascot, with no menu, where no workspace is open (the fixture build)', () => {
+    it("shows a tile, with no menu, where no workspace is open (the fixture build): the Factory's letter", () => {
         function Root() {
             useTabRootBar({});
             return null;
@@ -295,6 +311,6 @@ describe("a tab root's bar", () => {
             tree = create(item.element());
         });
         expect(tree.root.findAll((node) => (node.type as unknown) === 'avatar')).toEqual([]);
-        expect(tree.root.findAll((node) => (node.type as unknown) === 'logo')).toHaveLength(1);
+        expect(tree.root.findByType('letter' as never).props.children).toBe('F');
     });
 });
