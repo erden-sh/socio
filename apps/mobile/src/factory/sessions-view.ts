@@ -1,10 +1,10 @@
 import type { MenuAction } from '../chat/long-press';
 import type { ResourceState } from '../net/factory/resource';
 import type { FactorySession } from '../net/factory/sessions';
-import type { WaitingList } from '../net/factory/waiting';
+import type { SessionApproval, WaitingList } from '../net/factory/waiting';
 import type { WorkTask } from '../net/factory/work';
 
-import { inboxSections, shortAge } from './inbox-view';
+import { inboxSections, sessionAskText, shortAge } from './inbox-view';
 import { taskRequest } from './request-view';
 import { whoLine } from './work-view';
 
@@ -101,6 +101,20 @@ export function sameWords(name: string, line: string | null): boolean {
  */
 export const rowTitle = (name: string, line: string | null, label: string): string =>
     sameWords(name, line) ? label : name;
+
+/**
+ * A session request's card title: its session's name, unless that repeats anything the card says under it: the
+ * card's text, any of its questions (a card of several shows the first and counts the rest), or the form's message.
+ */
+export function sessionAskTitle(item: SessionApproval): string {
+    const said = [
+        sessionAskText(item),
+        item.text,
+        ...(item.questions ?? []).map((question) => question.question),
+        item.form?.message ?? null,
+    ];
+    return said.some((line) => sameWords(item.name, line)) ? item.label : item.name;
+}
 const capital = (text: string) => (text === '' ? text : text[0]!.toUpperCase() + text.slice(1));
 
 /**
