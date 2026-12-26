@@ -3,6 +3,8 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'rea
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+    BACKLOG_ADMINS_ONLY,
+    BACKLOG_CUT,
     BACKLOG_UNAVAILABLE,
     DONE_SHOWN,
     itemFacts,
@@ -18,31 +20,31 @@ import { type BacklogAnswer, readBacklogPage } from '../../src/net/factory/backl
 
 import { BACKLOG_PAGE } from './fixtures/backlog-page';
 
-// A project of the factory's backlog (board P2: its items by state, where the board has goals) and a work
-// item (P4: what to do, who holds it, its pull requests).
+// A project of the factory's backlog (board P2: its items grouped by state, where the board has goals, the lead's
+// decision) and a work item (P4: what to do, read whole when the list cut it, who holds it, its pull requests).
 
 const page = readBacklogPage(BACKLOG_PAGE);
-const answer: BacklogAnswer = { available: true, streams: page.streams, items: page.items, unreadable: 0 };
+const answer: BacklogAnswer = { available: true, streams: page.streams, items: page.items, unreadable: 0, cut: false };
+const iso = (ms: number) => new Date(ms).toISOString();
 const NOW = Date.UTC(2026, 11, 25, 22);
 
 describe("a backlog item's words", () => {
-    it('says its priority, state, whether it waits on you, and who holds it', () => {
+    it('says its priority, state, and who holds it', () => {
         expect(page.items.map(itemLine)).toEqual([
+            'P2 · Inbox',
             'P1 · Doing · Factory Mobile',
             'P2 · Done',
             'P2 · Inbox',
-            'P0 · Review · Waiting on you',
-            'P2 · Inbox',
+            'P0 · Review',
         ]);
         expect(stateWord('in_review')).toBe('In review');
         expect(stateWord('')).toBe('Unknown');
     });
 
     it('lists the facts it has, and names a pull request by its repo and number', () => {
-        expect(itemFacts(page.items[0]!, NOW)).toEqual([
+        expect(itemFacts(page.items[1]!, NOW)).toEqual([
             { label: 'State', value: 'Doing' },
             { label: 'Priority', value: 'P1' },
-            { label: 'Kind', value: 'Feature' },
             { label: 'Held by', value: 'Factory Mobile' },
             { label: 'Changed', value: '2 h ago' },
             { label: 'Item', value: 'factory-231' },
@@ -64,17 +66,51 @@ describe("a backlog item's words", () => {
             stream: 'd',
             title: `Done ${n}`,
             category: 'closed',
-            updated_at: NOW - n * 60_000,
+            updated_at: iso(NOW - n * 60_000),
         }));
-        const many = readBacklogPage({ items: done });
-        const sections = projectSections({ available: true, streams: [], items: many.items, unreadable: 0 }, 'd');
+        const many = readBacklogPage({ tasks: done });
+        const sections = projectSections(
+            { available: true, streams: [], items: many.items, unreadable: 0, cut: false },
+            'd',
+        );
         expect(sections?.done.map((item) => item.id)).toEqual(['d-0', 'd-1', 'd-2', 'd-3', 'd-4']);
         expect(sections?.moreDone).toBe(2);
         expect(moreDoneLine(2)).toBe('2 more done');
     });
+
+    it('groups the open items by state, the in-progress states first, each where it first comes', () => {
+        const items = readBacklogPage({
+            tasks: [
+                { id: 'g-1', stream: 'g', title: 'One', state: 'inbox', category: 'not_started' },
+                { id: 'g-2', stream: 'g', title: 'Two', state: 'review', category: 'in_progress' },
+                { id: 'g-3', stream: 'g', title: 'Three', state: 'ready', category: 'not_started' },
+                { id: 'g-4', stream: 'g', title: 'Four', state: 'doing', category: 'in_progress' },
+                { id: 'g-5', stream: 'g', title: 'Five', state: 'review', category: 'in_progress' },
+                { id: 'g-6', stream: 'g', title: 'Six', state: 'inbox', category: 'not_started' },
+                { id: 'g-7', stream: 'g', title: 'Seven', state: 'parked', category: 'blocked' },
+            ],
+        }).items;
+        const sections = projectSections({ available: true, streams: [], items, unreadable: 0, cut: false }, 'g');
+        expect(sections?.groups.map((group) => [group.title, group.items.map((item) => item.id)])).toEqual([
+            ['Review', ['g-2', 'g-5']],
+            ['Doing', ['g-4']],
+            ['Inbox', ['g-1', 'g-6']],
+            ['Ready', ['g-3']],
+            // A category this app doesn't know is shown with the ones not started, never dropped.
+            ['Parked', ['g-7']],
+        ]);
+    });
 });
 
 const navigate = vi.fn();
+const whole = { item: null as unknown, asked: [] as string[] };
+vi.mock('../../src/net/factory/backlog', async (original) => ({
+    ...(await original<typeof import('../../src/net/factory/backlog')>()),
+    loadBacklogItem: (_connection: unknown, id: string) => {
+        whole.asked.push(id);
+        return Promise.resolve(whole.item);
+    },
+}));
 const openURL = vi.fn((_url: string) => Promise.resolve(true));
 const shown = { answer: answer as BacklogAnswer, focused: true, active: [] as boolean[] };
 vi.mock('../../src/factory/use-backlog', () => ({
@@ -101,6 +137,7 @@ vi.mock('../../src/ui', () => ({
     usePullToRefresh: () => null,
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
+    SectionTitle: ({ children }: { children: ReactNode }) => h('text', { variant: 'section' }, children),
     FactoryCard: ({ children, testID }: { children: ReactNode; testID?: string }) => h('card', { testID }, children),
     TapRow: (props: { children: ReactNode; label: string; testID: string; onPress: () => void }) =>
         h('tap-row', { label: props.label, testID: props.testID, onPress: props.onPress }, props.children),
@@ -127,8 +164,8 @@ describe('a project page (P2)', () => {
     it("lists its items by state, in progress first, and opens an item's page", () => {
         const tree = render(h(ProjectPage, { route: { params: { project: 'factory' } } } as never));
         expect(sectionTitles(tree)).toEqual([
-            ['project-in-progress', ['Rulo icon, P1 · Doing · Factory Mobile']],
-            ['project-to-do', ['Native tabs, P2 · Inbox']],
+            ['project-state-doing', ['Rulo icon, P1 · Doing · Factory Mobile']],
+            ['project-state-inbox', ['Native tabs, P2 · Inbox']],
             ['project-done', ['Sign-in screen, P2 · Done']],
         ]);
         const row = tree.root.find(
@@ -179,6 +216,56 @@ describe('an item page (P4)', () => {
         expect(card.findAll((node) => (node.type as unknown) === 'text').map((node) => node.props.children)).toEqual([
             'Render Rulo at rest pose on charcoal, check it at 60 px, and wire it into the app config.',
         ]);
+        // Not cut: never read again alone.
+        expect(whole.asked).toEqual([]);
+    });
+
+    it('reads a cut statement whole, and keeps the cut one until that answers', async () => {
+        const full = 'Draw each row with its project letter. '.repeat(20).trim();
+        const cut = { ...page.items[1]!, statement: `${full.slice(0, 299)}…`, statementMore: true };
+        shown.answer = { ...answer, items: [cut] };
+        whole.item = { ...cut, statement: full, statementMore: false };
+        const tree = render(h(ItemPage, { route: { params: { item: 'factory-231' } } } as never));
+        const statement = () =>
+            tree.root
+                .find((node) => (node.type as unknown) === 'card')
+                .findAll((node) => (node.type as unknown) === 'text')
+                .map((node) => node.props.children)
+                .at(-1);
+        expect(statement()).toBe(cut.statement);
+        await act(async () => {
+            await Promise.resolve();
+        });
+        expect(statement()).toBe(full);
+        expect(whole.asked).toEqual(['factory-231']);
+        // Edited and no longer cut: the list's copy, never the old whole one.
+        shown.answer = { ...answer, items: [{ ...cut, statement: 'Shorter now.', statementMore: false }] };
+        act(() => tree.update(h(ItemPage, { route: { params: { item: 'factory-231' } } } as never)));
+        expect(statement()).toBe('Shorter now.');
+        // Edited and still cut: read again for the new copy.
+        const edited = { ...cut, statement: `${'x'.repeat(299)}…`, updatedAt: cut.updatedAt! + 1 };
+        shown.answer = { ...answer, items: [edited] };
+        whole.item = { ...edited, statement: 'x'.repeat(400), statementMore: false };
+        act(() => tree.update(h(ItemPage, { route: { params: { item: 'factory-231' } } } as never)));
+        expect(statement()).toBe(edited.statement);
+        await act(async () => {
+            await Promise.resolve();
+        });
+        expect(statement()).toBe('x'.repeat(400));
+        expect(whole.asked).toEqual(['factory-231', 'factory-231']);
+        shown.answer = answer;
+        whole.item = null;
+        whole.asked.length = 0;
+    });
+
+    it('reads a cut statement only while the page shows', () => {
+        const cut = { ...page.items[1]!, statement: 'Cut…', statementMore: true };
+        shown.answer = { ...answer, items: [cut] };
+        shown.focused = false;
+        render(h(ItemPage, { route: { params: { item: 'factory-231' } } } as never));
+        expect(whole.asked).toEqual([]);
+        shown.focused = true;
+        shown.answer = answer;
     });
 });
 
@@ -202,10 +289,20 @@ describe('the pages when the backlog is short or not shared', () => {
         expect(words(projectPage('factory'))[0]).toBe(partial);
     });
 
-    it('says the backlog is not shared, never that the project or item is gone', () => {
-        shown.answer = { available: false };
+    it('warns when the read stopped short, and says neither "nothing here" nor "gone"', () => {
+        shown.answer = { ...answer, items: answer.items.filter((item) => item.stream !== 'erden'), cut: true };
+        expect(words(projectPage('erden'))).toEqual([BACKLOG_CUT]);
+        expect(words(projectPage('nope'))).toEqual([BACKLOG_CUT, NOT_IN_WHAT_WAS_READ]);
+        expect(words(itemPage('erden-12'))).toEqual([BACKLOG_CUT, NOT_IN_WHAT_WAS_READ]);
+    });
+
+    it('says the backlog is not shared, or kept to admins, never that the project or item is gone', () => {
+        shown.answer = { available: false, why: 'missing' };
         expect(words(projectPage('factory'))).toEqual([BACKLOG_UNAVAILABLE]);
         expect(words(itemPage('factory-231'))).toEqual([BACKLOG_UNAVAILABLE]);
+        shown.answer = { available: false, why: 'refused' };
+        expect(words(projectPage('factory'))).toEqual([BACKLOG_ADMINS_ONLY]);
+        expect(words(itemPage('factory-231'))).toEqual([BACKLOG_ADMINS_ONLY]);
     });
 
     it('counts every done item in its heading, not only the rows shown', () => {
@@ -214,9 +311,9 @@ describe('the pages when the backlog is short or not shared', () => {
             stream: 'factory',
             title: `Done ${n}`,
             category: 'closed',
-            updated_at: NOW - n * 60_000,
+            updated_at: iso(NOW - n * 60_000),
         }));
-        shown.answer = { ...answer, items: readBacklogPage({ items: done }).items };
+        shown.answer = { ...answer, items: readBacklogPage({ tasks: done }).items };
         const tree = projectPage('factory');
         const section = tree.root.find(
             (node) => node.props.testID === 'project-done' && (node.type as unknown) === 'view',

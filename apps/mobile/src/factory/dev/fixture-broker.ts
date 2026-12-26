@@ -181,6 +181,33 @@ export function fixtureAnswers(now: number) {
                 more: false,
                 at: now - 12 * MIN,
             },
+            // Two that finished days ago: they fold into "2 finished earlier" under the recent ones (I1).
+            {
+                type: 'result',
+                task: 't-ada-6',
+                goal: 'Session list rows',
+                account: 'Claude main',
+                label: 'Ada · Web',
+                chat: true,
+                state: 'done',
+                rev: 2,
+                text: 'PR #219 merged into main.',
+                more: false,
+                at: now - 3 * 24 * 60 * MIN,
+            },
+            {
+                type: 'result',
+                task: 't-ada-7',
+                goal: 'Approval cards',
+                account: 'Claude main',
+                label: 'Ada · Web',
+                chat: true,
+                state: 'failed',
+                rev: 1,
+                text: 'The gate failed on a lint error.',
+                more: false,
+                at: now - 2 * 24 * 60 * MIN - 90 * MIN,
+            },
             // An interactive session waiting on the owner, as broker.mjs builds it: no task, its
             // name in `goal`, its state's time as `rev` and `at`.
             {
@@ -229,6 +256,20 @@ export function fixtureAnswers(now: number) {
                 parkReason: 'the 5-hour limit',
             }),
             task('t-ada-4', 'done', 'Sign-in screen', 'Ada · Web', 'Claude main', now - 12 * MIN, { open: false }),
+            task('t-ada-6', 'done', 'Session list rows', 'Ada · Web', 'Claude main', now - 3 * 24 * 60 * MIN, {
+                open: false,
+            }),
+            task(
+                't-ada-7',
+                'failed',
+                'Approval cards',
+                'Ada · Web',
+                'Claude main',
+                now - 2 * 24 * 60 * MIN - 90 * MIN,
+                {
+                    open: false,
+                },
+            ),
         ],
     };
     const accounts = {
@@ -240,7 +281,8 @@ export function fixtureAnswers(now: number) {
             ]),
             account('Codex', 'codex', 18, 9, now + 4 * HOUR, now + 6 * 24 * HOUR, 'ok', []),
             // Near its weekly limit (amber), and one the broker refuses for work (no reading).
-            account('Claude spare', 'claude', 12, 84, now + 3 * HOUR, now + 36 * HOUR, 'ok', []),
+            // Claude's answer may carry no 5-hour window (Claude main's on 2026-12-25): only the weekly one.
+            account('Claude spare', 'claude', null, 84, null, now + 36 * HOUR, 'ok', []),
             account('Codex old', 'codex', null, null, null, null, 'refused', []),
         ],
         thresholds: { five_hour: 90, weekly: 90 },
@@ -461,6 +503,12 @@ export function fixtureAnswers(now: number) {
             ['note', 'Parked: the account reached its 5-hour limit.', 40],
         ]),
         // What a start answers (fixtureWrite): the task New session hands over to.
+        't-ada-6': chatOf('t-ada-6', 'done', 'Session list rows', now, [
+            ['assistant', 'PR #219 merged into main.', 3 * 24 * 60],
+        ]),
+        't-ada-7': chatOf('t-ada-7', 'failed', 'Approval cards', now, [
+            ['assistant', 'The gate failed on a lint error.', 2 * 24 * 60 + 90],
+        ]),
         't-new-1': chatOf('t-new-1', 'queued', 'Rebuild the docs index', now, [['user', 'Rebuild the docs index', 0]]),
         't-ada-4': chatOf(
             't-ada-4',
@@ -563,8 +611,8 @@ export function fixtureAnswers(now: number) {
             ['assistant', sessionTexts['s-4']!, 120],
         ]),
     };
-    // The factory's backlog as the Factory plugin answers it (`GET /api/app/backlog`, backlog.ts): the board's
-    // projects and their items, by state (P1, P2, P4).
+    // The factory's backlog as the Factory plugin answers it (`GET /api/app/backlog`, socio-plugins#296; backlog.ts):
+    // the board's projects and their items (P1, P2, P4), each with only the fields the plugin sends.
     const iso = (ms: number) => new Date(ms).toISOString();
     const item = (
         id: string,
@@ -572,26 +620,24 @@ export function fixtureAnswers(now: number) {
         title: string,
         state: string,
         category: string,
-        rank: number,
+        age: number,
         extra: Record<string, unknown> = {},
     ) => ({
         id,
         stream,
         title,
+        statement: '',
+        more: false,
         state,
         category,
-        rank,
         priority: 'P2',
-        kind: 'feature',
-        statement: '',
         holder: null,
-        needs_owner: 0,
-        links: null,
-        updated_at: iso(now - rank * MIN),
+        links: [] as string[],
+        updated_at: iso(now - age * MIN),
         ...extra,
     });
     const backlog = {
-        streams: [
+        projects: [
             { id: 'socio', name: 'Socio' },
             { id: 'factory', name: 'Factory' },
             { id: 'erden', name: 'Erden' },
@@ -602,12 +648,12 @@ export function fixtureAnswers(now: number) {
                 holder: 'Factory Mobile',
                 statement:
                     'Render Rulo at rest pose on charcoal, check it at 60 px, and wire it into the app config for iOS and Android.',
-                links: 'https://github.com/erden-sh/socio/pull/231',
+                links: ['https://github.com/erden-sh/socio/pull/231'],
             }),
             item('factory-235', 'factory', 'Socio sign-in and plugin check', 'inbox', 'not_started', 2),
             item('factory-236', 'factory', 'Native tabs', 'inbox', 'not_started', 3),
             item('factory-227', 'factory', 'Sign-in screen', 'done', 'closed', 4, {
-                links: 'https://github.com/erden-sh/socio/pull/227',
+                links: ['https://github.com/erden-sh/socio/pull/227'],
             }),
             item('factory-219', 'factory', 'Session list rows', 'done', 'closed', 5),
             item('factory-224', 'factory', 'Approval cards', 'done', 'closed', 6),
@@ -616,11 +662,9 @@ export function fixtureAnswers(now: number) {
                 holder: 'Socio Main',
             }),
             item('socio-80', 'socio', 'Data views on LAB', 'doing', 'in_progress', 2, { holder: 'Socio Data' }),
-            item('erden-12', 'erden', 'Keep the v1 tags on the old registry for 30 days?', 'inbox', 'not_started', 1, {
-                kind: 'decision',
-                needs_owner: 1,
-            }),
+            item('erden-12', 'erden', 'Keep the v1 tags on the old registry for 30 days?', 'inbox', 'not_started', 1),
         ],
+        remaining: 0,
         nextOffset: null,
     };
     return { waiting, work, accounts, sessions, live, projects, backlog, approvals, chats, sessionTexts, transcripts };
@@ -866,7 +910,15 @@ export function fixtureRead(answers: ReturnType<typeof fixtureAnswers>, url: URL
         return json(answers[list]);
     }
     if (url.pathname === '/api/backlog') {
-        return json(answers.backlog);
+        // One item whole (`task=`), as the plugin answers it; else every project and item.
+        const task = url.searchParams.get('task');
+        if (task === null) {
+            return json(answers.backlog);
+        }
+        const found = answers.backlog.tasks.find((item) => item.id === task);
+        return found === undefined
+            ? json({ error: 'no_task', message: 'No such task.' }, 404)
+            : json({ ...answers.backlog, tasks: [found] });
     }
     const query = url.searchParams;
     switch (url.pathname) {

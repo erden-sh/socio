@@ -80,6 +80,7 @@ const goBack = vi.fn();
 const refresh = vi.fn(() => Promise.resolve());
 
 // The sheet closes only while it still shows (inbox-view.ts submitThenClose).
+vi.mock('../../src/factory/tab-bar', () => ({ useTabRootBar: () => {} }));
 vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate, goBack, isFocused: () => true }) }));
 vi.mock('../../src/factory/connection', () => ({ useConnection: () => broker }));
 vi.mock('../../src/factory/use-waiting', () => ({
@@ -87,6 +88,8 @@ vi.mock('../../src/factory/use-waiting', () => ({
 }));
 vi.mock('../../src/factory/use-work', () => ({ useWork: () => ({ state: { kind: 'loading' }, refresh }) }));
 vi.mock('../../src/factory/failure-banners', () => ({ FailureBanners: () => null }));
+// Finished's swipe rows load gesture-handler and Reanimated: stood in for by their row.
+vi.mock('../../src/screens/swipe-row', () => ({ SwipeRow: ({ children }: { children: ReactNode }) => children }));
 vi.mock('react-native', () => ({
     View: ({ children }: { children?: ReactNode }) => h('view', null, children),
     ScrollView: ({ children }: { children?: ReactNode }) => h('scroll', null, children),
@@ -105,6 +108,7 @@ vi.mock('../../src/factory/sheet-parts', () => ({
     SheetHead: ({ title }: { title: string }) => h('head', { title }),
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
+    SectionTitle: ({ children }: { children: ReactNode }) => h('text', null, children),
     FactoryCard: ({ children, ...props }: { children: ReactNode }) => h('factory-card', props, children),
     FactoryButton: (props: Record<string, unknown>) => h('button', props),
     FactoryField: (props: Record<string, unknown>) => h('field', props),

@@ -3,6 +3,7 @@ import { LOCAL_MACHINE_ID, type Machine } from '../net/factory/machines';
 import type { ResourceState } from '../net/factory/resource';
 import type { FactorySession } from '../net/factory/sessions';
 import type { SessionsList } from '../net/factory/sessions';
+import { taskMachine } from '../net/factory/task-ids';
 import type { WaitingList } from '../net/factory/waiting';
 import type { WorkList, WorkTask } from '../net/factory/work';
 import type { ToneName } from '../theme/theme';
@@ -54,6 +55,16 @@ export function meters(account: AccountUsage, thresholds: ParkThresholds): reado
         reading('Weekly', account.pct7d, thresholds.weekly, account.resets7d),
     ];
 }
+
+/**
+ * What an account shows for its 5-hour window when the usage read carries only the weekly one: Claude's answer
+ * has no 5-hour window for some accounts (Claude main's, 2026-12-25). "Unknown" stays for an account with no
+ * reading at all, and a failed read shows its own banner.
+ */
+export const NO_FIVE_HOUR = 'No 5-hour limit reported';
+
+/** Whether the read reported a weekly window and no 5-hour one: no meter, `NO_FIVE_HOUR` in its place. */
+export const fiveHourUnreported = (account: AccountUsage) => account.pct5h === null && account.pct7d !== null;
 
 /** What a tone means, in the words a meter shows beside its value and says aloud. */
 export interface ToneWords {
@@ -132,9 +143,9 @@ export function harnessLook(harness: string): { readonly tone: ToneName; readonl
     }
 }
 
-/** The working tile's words (board C1): "session working" for one, else "sessions working" (0, 2, or none read). */
+/** The working tile's words (board C1): "session running" for one, else "sessions running" (0, 2, or none read). */
 export function workingLabel(count: number | null): string {
-    return count === 1 ? 'session working' : 'sessions working';
+    return count === 1 ? 'session running' : 'sessions running';
 }
 
 /** The room tile's words: "account with room" when the phone is shown one account ("1 of 1"), else plural. */
@@ -287,7 +298,11 @@ export function machineName(machine: Machine): string {
 export type MachineTone = 'ok' | 'down' | 'unknown';
 
 export function machineTone(machine: Machine): MachineTone {
-    return machine.state === 'ok' ? 'ok' : machine.state === 'unreachable' ? 'down' : 'unknown';
+    return machine.state === 'ok'
+        ? 'ok'
+        : machine.state === 'unreachable' || machine.state === 'offline'
+          ? 'down'
+          : 'unknown';
 }
 
 /** "Load 2.8 of 32": the 5-minute load average against the cores, or null when unknown. */
@@ -315,8 +330,10 @@ export function machineLine(machine: Machine, nowMs: number): string {
     switch (machineTone(machine)) {
         case 'ok':
             return ['Online', loadLine(machine), gatesLine(machine)].filter((part) => part !== null).join(' · ');
-        case 'down':
-            return machine.readAt === null ? 'Unreachable' : `Unreachable · last seen ${ago(machine.readAt, nowMs)}`;
+        case 'down': {
+            const word = machine.state === 'offline' ? 'Offline' : 'Unreachable';
+            return machine.readAt === null ? word : `${word} · last seen ${ago(machine.readAt, nowMs)}`;
+        }
         case 'unknown':
             return 'State unknown';
     }
@@ -362,3 +379,47 @@ export const NO_MACHINES = 'Machines show here while Factory Live is on for this
 export const ACCOUNT_GONE = "This account isn't in the factory's list anymore.";
 export const MACHINE_GONE = "This machine isn't in Factory Live's snapshot anymore.";
 export const NO_ACCOUNT_SESSIONS = 'Nothing runs on it now.';
+
+/** Task states that hold a session on a machine now (a queued task has none yet). */
+const ON_A_MACHINE: ReadonlySet<string> = new Set(['running', 'waiting']);
+
+/**
+ * How many sessions a machine runs (board C1's "3 sessions"): the tasks running or waiting there, by the machine
+ * their id names (a task id with none is the broker's own machine's); null while the tasks aren't read.
+ */
+export function machineSessions(machine: Machine, work: WorkList | null): number | null {
+    if (work === null) {
+        return null;
+    }
+    return work.tasks.filter(
+        (task) => ON_A_MACHINE.has(task.state) && (taskMachine(task.id) ?? LOCAL_MACHINE_ID) === machine.id,
+    ).length;
+}
+
+/** "load OK", "load busy" or "overloaded", by the load against the cores; null when either is unknown. */
+export function loadWord(machine: Machine): string | null {
+    const pct = loadPct(machine);
+    if (pct === null) {
+        return null;
+    }
+    const tone = meterTone(pct, 100);
+    return tone === 'full' ? LOAD_WORDS.full : tone === 'near' ? `load ${LOAD_WORDS.near}` : 'load OK';
+}
+
+/**
+ * A machine's row line on Capacity (board C1): "3 sessions · load OK" when it answers; why not when it doesn't.
+ * Its page (C3) keeps the whole reading.
+ */
+export function machineRowLine(machine: Machine, sessions: number | null, nowMs: number): string {
+    if (machineTone(machine) !== 'ok') {
+        return machineLine(machine, nowMs);
+    }
+    const parts = [
+        sessions === null ? null : `${sessions} ${sessions === 1 ? 'session' : 'sessions'}`,
+        loadWord(machine) ?? loadLine(machine),
+    ].filter((part) => part !== null);
+    return parts.length === 0 ? 'Online' : parts.join(' · ');
+}
+
+/** A machine row's tile (board C1): a laptop for a laptop, a rack for a server or a machine of unknown kind. */
+export const machineIcon = (machine: Machine): SymbolName => (machine.kind === 'laptop' ? 'laptop' : 'server-cog');

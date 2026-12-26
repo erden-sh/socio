@@ -1,5 +1,11 @@
 import type { ReactElement, ReactNode } from 'react';
-import { Platform, type RefreshControlProps, View } from 'react-native';
+import {
+    type NativeScrollEvent,
+    type NativeSyntheticEvent,
+    Platform,
+    type RefreshControlProps,
+    View,
+} from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { type Edge, useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -10,7 +16,7 @@ import { cx } from './cx';
 import type { EmptyFill } from './empty-state';
 import { GroupedPage, useGroupedColor } from './grouped';
 import { keyboardFollow, keyboardScroll } from './keyboard-scroll';
-import { nearEnd, type ScrollMetrics } from './near-end';
+import { nearEnd } from './near-end';
 import { fillCovers, keyboardInset, uikitInsets } from './screen-insets';
 
 // A screen's frame: the scheme's screen color edge to edge, its content inside
@@ -39,6 +45,17 @@ export const KEYBOARD_GAP = 16;
 
 const ALL_EDGES: readonly Edge[] = ['top', 'right', 'bottom', 'left'];
 
+type ScrollEvent = NativeSyntheticEvent<NativeScrollEvent>;
+
+/** The scroll events a list of swipe rows follows (swipe-row.tsx's `useSwipeGroup`). */
+export interface ScrollHandlers {
+    readonly scrollEventThrottle: number;
+    readonly onScrollBeginDrag: (event: ScrollEvent) => void;
+    readonly onScroll: (event: ScrollEvent) => void;
+    readonly onScrollEndDrag: (event: ScrollEvent) => void;
+    readonly onMomentumScrollEnd: (event: ScrollEvent) => void;
+}
+
 export interface ScreenProps {
     readonly children: ReactNode;
     readonly testID?: string;
@@ -55,6 +72,8 @@ export interface ScreenProps {
     readonly onScrollY?: (y: number) => void;
     /** Called as a scroll comes near the content's end (`nearEnd`): the next page of a long list. */
     readonly onNearEnd?: () => void;
+    /** A list's scroll handlers (`useSwipeGroup().handlers`): its swipe rows close as a scroll begins. */
+    readonly scrollHandlers?: ScrollHandlers;
     /** An inset grouped page: the system's grouped background, its sections' rows on the grouped cell color. */
     readonly grouped?: boolean;
     /** Pull to refresh: a `RefreshControl` from `usePullToRefresh`, for a page that syncs. */
@@ -83,6 +102,7 @@ export function Screen({
     keyboardAware = true,
     onScrollY,
     onNearEnd,
+    scrollHandlers,
     grouped = false,
     refreshControl,
     barKeyboard,
@@ -128,11 +148,19 @@ export function Screen({
                     // first in the screen's first-child chain; set it here so it never depends on that.
                     // Under a native bar, UIKit insets it by the bar too (CB-420).
                     contentInsetAdjustmentBehavior={uikit || !edges.includes('bottom') ? 'automatic' : 'never'}
-                    {...(onScrollY === undefined && onNearEnd === undefined
+                    {...(scrollHandlers === undefined
                         ? {}
                         : {
-                              scrollEventThrottle: 32,
-                              onScroll: (event: { nativeEvent: ScrollMetrics }) => {
+                              onScrollBeginDrag: scrollHandlers.onScrollBeginDrag,
+                              onScrollEndDrag: scrollHandlers.onScrollEndDrag,
+                              onMomentumScrollEnd: scrollHandlers.onMomentumScrollEnd,
+                          })}
+                    {...(onScrollY === undefined && onNearEnd === undefined && scrollHandlers === undefined
+                        ? {}
+                        : {
+                              scrollEventThrottle: scrollHandlers?.scrollEventThrottle ?? 32,
+                              onScroll: (event: ScrollEvent) => {
+                                  scrollHandlers?.onScroll(event);
                                   onScrollY?.(event.nativeEvent.contentOffset.y);
                                   if (onNearEnd !== undefined && nearEnd(event.nativeEvent)) {
                                       onNearEnd();

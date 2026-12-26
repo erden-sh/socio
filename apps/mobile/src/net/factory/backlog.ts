@@ -1,15 +1,17 @@
 import { BrokerError, type BrokerConnection, call } from './waiting';
 
-// The factory app's backlog client: the factory's projects (the backlog's streams) and their work items,
-// as `factory work list` shows them, read through the Factory plugin (`GET /api/app/backlog`, socio-plugins
-// factory/plugin, the read the lead's broker agent is adding; scope: /mnt/fast/tmp/factory-projects-backlog).
-// The backlog lives in the plugin's own data, not on a machine, so it has no `machine`, and a broker behind
-// Cloudflare Access has none: there it answers 404, read as `available: false`, never as an error, and the
-// app shows no Projects (2026-12-25, the lead). Node-only, like waiting.ts.
+// The factory app's backlog client: the factory's projects (the backlog's streams) and their work items, read
+// through the Factory plugin's `GET /api/app/backlog` (socio-plugins#296, factory/plugin/src/server/api.ts). The
+// backlog lives in the plugin's own data, not on a machine, so it has no `machine`. Node-only, like waiting.ts.
 //
-// The answer is paged as the plugin's work list pages (`nextOffset`, null on the last page). An item this app
-// can't read (no id or title) is left out and counted, never fails the rest. A state, category, kind or
-// priority this app doesn't know is kept as the plugin wrote it.
+// The plugin answers `{ projects: [{ id, name }], projectsMore?, tasks: [...], remaining, nextOffset }`: every project
+// (past 10,000 it says `projectsMore`), and a page of 100 tasks in the backlog's order (project, then rank), open ones
+// only unless `closed=1`. A task's statement is cut at 300 characters in a list (`more: true`); `task=<id>` answers that
+// one task whole. Admins read it; members only when an admin turns on BACKLOG_MEMBERS, else 403. An older plugin, or a
+// broker reached directly, has no such read: 404. Both are `available: false` with the reason, never an error.
+//
+// A task this app can't read (no id, title or project) is left out and counted, never fails the rest. A state, category
+// or priority this app doesn't know is kept as the plugin wrote it.
 
 export type BacklogCategory = 'not_started' | 'in_progress' | 'closed';
 export type BacklogPriority = 'P0' | 'P1' | 'P2' | 'P3';
@@ -26,49 +28,52 @@ export interface BacklogItem {
     /** Its project's stream id. */
     readonly stream: string;
     readonly title: string;
-    /** What to do, as the item says it ('' when it says nothing). */
+    /** What to do, as the item says it ('' when it says nothing); cut in a list when `statementMore`. */
     readonly statement: string;
-    /** `feature`, `bug`, `chore`, `decision`, or a newer one; null when absent. */
-    readonly kind: string | null;
+    /** The list cut the statement: `loadBacklogItem` reads it whole. */
+    readonly statementMore: boolean;
     /** `P0`–`P3`, or a newer one; null when absent. */
     readonly priority: BacklogPriority | (string & {}) | null;
     /** The workflow's own state (`inbox`, `doing`, `review`, …), as the plugin wrote it. */
     readonly state: string;
     /** What the state means: `not_started`, `in_progress`, `closed`, or a newer one. */
     readonly category: BacklogCategory | (string & {});
-    /** The rank within its stream, lower first; null when absent. */
-    readonly rank: number | null;
     /** Who holds it now (a session's name), or null when nobody does. */
     readonly holder: string | null;
     /** Its pull requests' addresses, in link order. */
     readonly pullRequests: readonly string[];
-    /** Whether it waits on a person. */
-    readonly needsOwner: boolean;
     /** When it last changed, in milliseconds since the epoch, or null. */
     readonly updatedAt: number | null;
 }
+
+/** Why the backlog isn't shown: the plugin has no such read (`missing`), or keeps it to admins (`refused`). */
+export type BacklogUnavailable = 'missing' | 'refused';
 
 export type BacklogAnswer =
     | {
           readonly available: true;
           readonly streams: readonly BacklogStream[];
-          /** Every page's items, in the plugin's order (stream, then rank). */
+          /** Every page's items, in the plugin's order (project, then rank), closed ones too. */
           readonly items: readonly BacklogItem[];
           /** Items left out because this app couldn't read them. */
           readonly unreadable: number;
+          /** The plugin named only its first 10,000 projects, or this app stopped after MAX_PAGES pages of items. */
+          readonly cut: boolean;
       }
-    | { readonly available: false };
+    | { readonly available: false; readonly why: BacklogUnavailable };
 
 /** One page as the plugin answers it. */
 export interface BacklogPage {
     readonly streams: readonly BacklogStream[];
     readonly items: readonly BacklogItem[];
     readonly unreadable: number;
+    /** The plugin named only some of its projects. */
+    readonly projectsMore: boolean;
     /** Where the next page starts, or null on the last. */
     readonly nextOffset: number | null;
 }
 
-/** The most pages read for one answer: a backlog past this many is cut, not read forever. */
+/** The most pages read for one answer (100 items each): a backlog past this many is cut, not read forever. */
 export const MAX_PAGES = 20;
 
 type Json = Readonly<Record<string, unknown>>;
@@ -76,22 +81,18 @@ const isRecord = (value: unknown): value is Json =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
 const text = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value : null);
 
-/** An ISO time or milliseconds, as milliseconds; null for anything else. */
+/** An ISO time as milliseconds; null for anything else. */
 function time(value: unknown): number | null {
-    if (typeof value === 'number' && Number.isFinite(value)) {
-        return value;
+    if (typeof value !== 'string') {
+        return null;
     }
-    if (typeof value === 'string') {
-        const at = Date.parse(value);
-        return Number.isFinite(at) ? at : null;
-    }
-    return null;
+    const at = Date.parse(value);
+    return Number.isFinite(at) ? at : null;
 }
 
-/** The pull request links: a list, or one per line as the plugin's `links` column keeps them; only http(s) ones. */
+/** The pull request links, as the plugin lists them; only http(s) ones. */
 function pullRequests(value: unknown): string[] {
-    const raw = Array.isArray(value) ? value : typeof value === 'string' ? value.split('\n') : [];
-    return raw.flatMap((each: unknown) => {
+    return (Array.isArray(value) ? value : []).flatMap((each: unknown) => {
         const url = typeof each === 'string' ? each.trim() : '';
         return /^https?:\/\/\S+$/.test(url) ? [url] : [];
     });
@@ -120,55 +121,64 @@ function readItem(raw: unknown): BacklogItem | null {
         stream,
         title,
         statement: typeof raw.statement === 'string' ? raw.statement : '',
-        kind: text(raw.kind),
+        statementMore: raw.more === true,
         priority: text(raw.priority),
         state: text(raw.state) ?? 'unknown',
         category: text(raw.category) ?? 'not_started',
-        rank: typeof raw.rank === 'number' && Number.isFinite(raw.rank) ? raw.rank : null,
         holder: text(raw.holder),
-        pullRequests: pullRequests(raw.pull_requests ?? raw.links),
-        needsOwner: raw.needs_owner === true || raw.needs_owner === 1,
+        pullRequests: pullRequests(raw.links),
         updatedAt: time(raw.updated_at),
     };
 }
 
-/** One page of the plugin's answer: its streams and items (`tasks`, as the work list names them, or `items`). */
+/** One page of the plugin's answer: its projects and a page of their tasks. */
 export function readBacklogPage(raw: unknown): BacklogPage {
     if (!isRecord(raw)) {
         throw new TypeError("The backlog isn't an object.");
     }
-    const rawItems = raw.items ?? raw.tasks;
-    if (!Array.isArray(rawItems)) {
-        throw new TypeError("The backlog's items aren't a list.");
+    if (!Array.isArray(raw.tasks)) {
+        throw new TypeError("The backlog's tasks aren't a list.");
     }
-    const items = rawItems.map(readItem);
+    const items = raw.tasks.map(readItem);
     const read = items.filter((item): item is BacklogItem => item !== null);
-    const streams = (Array.isArray(raw.streams) ? raw.streams : [])
+    const streams = (Array.isArray(raw.projects) ? raw.projects : [])
         .map(readStream)
         .filter((stream): stream is BacklogStream => stream !== null);
-    const next = raw.nextOffset ?? raw.next_offset;
+    const next = raw.nextOffset;
     return {
         streams,
         items: read,
         unreadable: items.length - read.length,
+        projectsMore: raw.projectsMore === true,
         nextOffset: typeof next === 'number' && Number.isInteger(next) && next > 0 ? next : null,
     };
 }
 
-/** The whole backlog, page after page; 404 (no such read, as on the Access path) is `available: false`. */
+/** A refusal that means "not shown here" rather than a failure: 404 (no such read) or 403 (admins only). */
+function unavailable(error: unknown): BacklogUnavailable | null {
+    if (!(error instanceof BrokerError)) {
+        return null;
+    }
+    return error.status === 404 ? 'missing' : error.status === 403 ? 'refused' : null;
+}
+
+/** The whole backlog, closed items too (P2's Done), page after page. */
 export async function loadBacklog(connection: BrokerConnection, signal?: AbortSignal): Promise<BacklogAnswer> {
     const streams = new Map<string, BacklogStream>();
     const items: BacklogItem[] = [];
     let unreadable = 0;
+    let projectsMore = false;
     let offset: number | null = 0;
-    for (let page = 0; offset !== null && page < MAX_PAGES; page += 1) {
+    let page = 0;
+    for (; offset !== null && page < MAX_PAGES; page += 1) {
         let answer: BacklogPage;
         try {
-            const path = offset === 0 ? '/api/backlog' : `/api/backlog?offset=${offset}`;
+            const path = offset === 0 ? '/api/backlog?closed=1' : `/api/backlog?closed=1&offset=${offset}`;
             answer = readBacklogPage(await call(connection, 'GET', path, undefined, signal));
         } catch (error) {
-            if (page === 0 && error instanceof BrokerError && error.status === 404) {
-                return { available: false };
+            const why = page === 0 ? unavailable(error) : null;
+            if (why !== null) {
+                return { available: false, why };
             }
             throw error;
         }
@@ -177,13 +187,34 @@ export async function loadBacklog(connection: BrokerConnection, signal?: AbortSi
         }
         items.push(...answer.items);
         unreadable += answer.unreadable;
+        projectsMore ||= answer.projectsMore;
         // A page that doesn't move on ends the read rather than asking for it again.
         offset = answer.nextOffset !== null && answer.nextOffset > offset ? answer.nextOffset : null;
     }
-    return { available: true, streams: [...streams.values()], items, unreadable };
+    return { available: true, streams: [...streams.values()], items, unreadable, cut: projectsMore || offset !== null };
 }
 
-/** The items of one project, grouped by what their state means, each group in rank order (P2's lists). */
+/** One item whole (`task=<id>`): its statement uncut. Null when the backlog has no such item now. */
+export async function loadBacklogItem(
+    connection: BrokerConnection,
+    id: string,
+    signal?: AbortSignal,
+): Promise<BacklogItem | null> {
+    let answer: BacklogPage;
+    try {
+        answer = readBacklogPage(
+            await call(connection, 'GET', `/api/backlog?task=${encodeURIComponent(id)}`, undefined, signal),
+        );
+    } catch (error) {
+        if (error instanceof BrokerError && error.status === 404) {
+            return null;
+        }
+        throw error;
+    }
+    return answer.items.find((item) => item.id === id) ?? null;
+}
+
+/** The items of one project, grouped by what their state means, each in the backlog's order (P1's counts). */
 export function itemsByCategory(
     items: readonly BacklogItem[],
     stream: string,
@@ -192,9 +223,7 @@ export function itemsByCategory(
     readonly notStarted: readonly BacklogItem[];
     readonly closed: readonly BacklogItem[];
 } {
-    const mine = items
-        .filter((item) => item.stream === stream)
-        .sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.id.localeCompare(b.id));
+    const mine = items.filter((item) => item.stream === stream);
     return {
         inProgress: mine.filter((item) => item.category === 'in_progress'),
         // A category this app doesn't know reads as not started: it's shown, never dropped.

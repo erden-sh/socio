@@ -3,7 +3,6 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { type ReactNode, useState } from 'react';
 import { View } from 'react-native';
 
-import { useNativeBar } from '../navigation/native-bar';
 import type { BrokerConnection } from '../net/factory/waiting';
 import { cancelTask, type WorkTask } from '../net/factory/work';
 import { useToneColor } from '../theme/native-colors';
@@ -23,6 +22,8 @@ import {
     type SessionRow,
     sessionRows,
 } from './sessions-view';
+import { useTabRootBar } from './tab-bar';
+import { NOTHING_SHOWN, SESSIONS_SHOW, type SessionsShow, showRows } from './tab-bar-view';
 import { useSessions } from './use-sessions';
 import { useWaiting } from './use-waiting';
 import { useWork } from './use-work';
@@ -51,29 +52,32 @@ const TONE: Readonly<Record<RowTone, 'primary' | 'destructive' | 'muted' | 'defa
 
 export function SessionsScreen() {
     const connection = useConnection();
+    return connection === null ? <SignedOutSessions /> : <ConnectedSessions connection={connection} />;
+}
+
+/** The bar's ⊕ (board S1, N2): New session, a page sheet over the tabs. */
+function useNewSession() {
     const navigation = useNavigation<NativeStackNavigationProp<FactoryStack>>();
-    useNativeBar({
-        right: [
-            {
-                id: 'sessions-new',
-                label: 'New session',
-                symbol: 'plus',
-                iconOnly: true,
-                onPress: () => navigation.navigate('NewSession'),
-            },
-        ],
-    });
-    return connection === null ? (
+    return { id: 'sessions-new', label: 'New session', onPress: () => navigation.navigate('NewSession') };
+}
+
+function SignedOutSessions() {
+    useTabRootBar({ add: useNewSession() });
+    return (
         <Screen testID="sessions-screen" edges={EDGES} centered>
             <Banner tone="info">Sign in to the factory to see your sessions.</Banner>
         </Screen>
-    ) : (
-        <ConnectedSessions connection={connection} />
     );
 }
 
 function ConnectedSessions({ connection }: { readonly connection: BrokerConnection }) {
     const navigation = useNavigation<NativeStackNavigationProp<FactoryStack>>();
+    // The bar (board S1): the avatar, ⊕ and a filter by state over the rows already read.
+    const [show, setShow] = useState<SessionsShow>('all');
+    useTabRootBar({
+        add: useNewSession(),
+        filter: { id: 'sessions', label: 'Show', choices: SESSIONS_SHOW, value: show, onChange: setShow },
+    });
     const work = useWork(connection);
     const sessions = useSessions(connection);
     const waiting = useWaiting(connection);
@@ -83,7 +87,8 @@ function ConnectedSessions({ connection }: { readonly connection: BrokerConnecti
     const workList = work.state.kind === 'loading' ? null : work.state.list;
     const sessionList = sessions.state.kind === 'loading' ? null : sessions.state.list;
     const waitingList = waiting.state.kind === 'loading' ? null : waiting.state.list;
-    const rows = sessionRows(workList?.tasks ?? null, sessionList?.sessions ?? null, waitingList);
+    const allRows = sessionRows(workList?.tasks ?? null, sessionList?.sessions ?? null, waitingList);
+    const rows = showRows(allRows, show);
     const now = workList?.now ?? sessionList?.now ?? Date.now();
     // Each list's own failure; and when what waits on you can't be read, the list says a task may wait.
     const attention = attentionNote(waiting.state);
@@ -102,7 +107,12 @@ function ConnectedSessions({ connection }: { readonly connection: BrokerConnecti
         <Screen testID="sessions-screen" edges={EDGES} refreshControl={refreshControl}>
             <FailureBanners states={[work.state, sessions.state, waiting.state]} />
             {attention === null ? null : <Banner tone="warning">{attention}</Banner>}
-            {loaded && rows.length === 0 ? (
+            {allRows.length > 0 && rows.length === 0 ? (
+                <Text tone="muted" testID="sessions-filtered-empty">
+                    {NOTHING_SHOWN}
+                </Text>
+            ) : null}
+            {loaded && allRows.length === 0 ? (
                 <View className="items-center gap-1 py-10">
                     <Text weight="semibold">{NO_SESSIONS}</Text>
                     <Text tone="muted">{NO_SESSIONS_NEXT}</Text>
@@ -127,7 +137,7 @@ function ConnectedSessions({ connection }: { readonly connection: BrokerConnecti
                                 inset={0}
                                 testID={`sessions-${row.key}`}
                             >
-                                <RowBody row={row} now={now} />
+                                <RowBody row={row} now={now} titleFirst />
                             </TapRow>
                         ) : (
                             <StoppableRow
@@ -147,19 +157,42 @@ function ConnectedSessions({ connection }: { readonly connection: BrokerConnecti
     );
 }
 
-/** A Sessions row's inside: who and when, its title, its state and the last thing said (the Account page shows it too). */
-export function RowBody({ row, now }: { readonly row: SessionRow; readonly now: number }): ReactNode {
+/**
+ * A Sessions row's inside: who and when, its title, its state and the last thing said (the Account, Machine and
+ * Project pages show it too). `titleFirst` (the Sessions tab, board S1): the title leads with the time beside it and
+ * no who line; the account and machine are on the session's page (S3), as the board has them.
+ */
+export function RowBody({
+    row,
+    now,
+    titleFirst = false,
+}: {
+    readonly row: SessionRow;
+    readonly now: number;
+    readonly titleFirst?: boolean;
+}): ReactNode {
     return (
         <>
-            <View className="flex-row items-center gap-2">
-                <Text variant="meta" numberOfLines={1} className="min-w-0 flex-1">
-                    {row.who}
-                </Text>
-                <Text variant="meta">{rowTime(row, now)}</Text>
-            </View>
-            <Text variant="row-title" numberOfLines={1}>
-                {row.title}
-            </Text>
+            {titleFirst ? (
+                <View className="flex-row items-center gap-2">
+                    <Text variant="row-title" numberOfLines={1} className="min-w-0 flex-1">
+                        {row.title}
+                    </Text>
+                    <Text variant="meta">{rowTime(row, now)}</Text>
+                </View>
+            ) : (
+                <>
+                    <View className="flex-row items-center gap-2">
+                        <Text variant="meta" numberOfLines={1} className="min-w-0 flex-1">
+                            {row.who}
+                        </Text>
+                        <Text variant="meta">{rowTime(row, now)}</Text>
+                    </View>
+                    <Text variant="row-title" numberOfLines={1}>
+                        {row.title}
+                    </Text>
+                </>
+            )}
             <RowState row={row} />
             {row.preview === null ? null : (
                 <Text tone="muted" numberOfLines={2}>
@@ -229,7 +262,7 @@ function StoppableRow({
     return (
         <View className="gap-1 py-3" testID={`sessions-${row.key}`}>
             {separated ? <RowSeparator inset={0} /> : null}
-            <RowBody row={row} now={now} />
+            <RowBody row={row} now={now} titleFirst />
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             <View className="flex-row justify-end">
                 <FactoryButton

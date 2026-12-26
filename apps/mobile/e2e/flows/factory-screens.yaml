@@ -35,6 +35,14 @@ name: factory-screens
 - assertVisible: 'Keep them'
 - waitForAnimationToEnd
 - takeScreenshot: 01-inbox
+# The bar's filter (I1) narrows Needs you to one kind, over what was read; Everything brings all back.
+- tapOn: 'Show in Needs you'
+- tapOn: 'Approvals'
+- waitForAnimationToEnd
+- takeScreenshot: 01c-inbox-filtered
+- tapOn: 'Show in Needs you'
+- tapOn: 'Everything'
+- waitForAnimationToEnd
 # An idle session's finished report (docs-search) is a Sessions row, never a Needs you card (board I1, S1).
 - scrollUntilVisible:
     element:
@@ -42,8 +50,35 @@ name: factory-screens
     direction: DOWN
     timeout: 30000
 - assertNotVisible: 'The index rebuilds in 40 s now. Want me to open a PR?'
+- scrollUntilVisible:
+    element:
+      id: 'inbox-finished-earlier'
+    direction: DOWN
+    centerElement: true
+    timeout: 30000
+- assertVisible: '2 finished earlier'
+- assertNotVisible: '.*PR #219 merged into main.*'
 - waitForAnimationToEnd
 - takeScreenshot: 01a-inbox-finished
+# Items finished over a day ago fold into one line (I1), opened on a tap.
+- tapOn:
+    id: 'inbox-finished-earlier-toggle'
+- scrollUntilVisible:
+    element:
+      text: '.*PR #219 merged into main.*'
+    direction: DOWN
+    centerElement: true
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: 01a2-inbox-finished-open
+- scrollUntilVisible:
+    element:
+      id: 'inbox-finished-earlier-toggle'
+    direction: UP
+    centerElement: true
+    timeout: 30000
+- tapOn:
+    id: 'inbox-finished-earlier-toggle'
 - scrollUntilVisible:
     element:
       text: 'Delete the 2019 tags too?'
@@ -240,6 +275,8 @@ name: factory-screens
     element:
       id: 'sessions-task:t-ada-5'
     direction: DOWN
+    # Centered: a row at the bottom sits under the floating tab bar, and a tap there hits the bar.
+    centerElement: true
 - tapOn:
     id: 'sessions-task:t-ada-5'
 - extendedWaitUntil:
@@ -275,6 +312,8 @@ name: factory-screens
     element:
       id: 'sessions-session:s-4'
     direction: DOWN
+    # Centered: a row at the bottom sits under the floating tab bar, and a tap there hits the bar.
+    centerElement: true
 - tapOn:
     id: 'sessions-session:s-4'
 - extendedWaitUntil:
@@ -501,8 +540,22 @@ name: factory-screens
 - assertVisible: 'Claude team, claude. 5-hour resets in 47 min'
 - assertVisible: '5-hour: 100%, at its limit'
 - assertVisible: 'Weekly: 84%, near its limit'
+# An account whose read carried only its weekly window: no 5-hour meter, and why.
+- assertVisible: '5-hour: No 5-hour limit reported'
 - waitForAnimationToEnd
 - takeScreenshot: 06-capacity
+# Its machines (C1): a tile, the name, its sessions and load in a word, and a chevron to the machine's page.
+- scrollUntilVisible:
+    element:
+      id: 'capacity-machine-local'
+    direction: DOWN
+    centerElement: true
+- assertVisible: '.*sessions? · load OK.*'
+- waitForAnimationToEnd
+- takeScreenshot: 06b-capacity-machines
+- scrollUntilVisible:
+    element: '3 of 5 accounts with room'
+    direction: UP
 # An account (C2): its windows with their resets, what its limit means, what is parked on it.
 - tapOn:
     id: 'capacity-account-claude-Claude team'
@@ -537,15 +590,16 @@ name: factory-screens
 # Back on Capacity, where the list was left (scrolled to the machines).
 - assertVisible:
     id: 'capacity-machine-local'
-# Projects (P1): the backlog's projects, each with what's in progress, to do and waiting on you.
+# Projects (P1): the backlog's projects, each with what's in progress and to do.
 - tapOn: 'Projects'
 - extendedWaitUntil:
     visible: 'Factory, 1 in progress · 2 to do'
     timeout: 30000
-- assertVisible: 'Erden, 0 in progress · 1 to do · 1 waiting on you'
+- assertVisible: 'Erden, 0 in progress · 1 to do'
 - waitForAnimationToEnd
 - takeScreenshot: 09-projects
-# A project (P2): its items by state, where the board has goals: in progress, to do, then the latest done.
+# A project (P2): its items grouped by state, where the board has goals: the in-progress states first, then
+# the rest, then the latest done.
 - tapOn:
     id: 'projects-factory'
 - extendedWaitUntil:
@@ -619,6 +673,8 @@ name: factory-screens
     element:
       id: 'sessions-task:t-ada-4'
     direction: DOWN
+    # Centered: a row at the bottom sits under the floating tab bar, and a tap there hits the bar.
+    centerElement: true
 - tapOn:
     id: 'sessions-task:t-ada-4'
 - extendedWaitUntil:

@@ -44,6 +44,7 @@ const resource = (key: string) => () => ({
         return Promise.resolve();
     },
 });
+vi.mock('../../src/factory/tab-bar', () => ({ useTabRootBar: () => {} }));
 vi.mock('../../src/factory/use-accounts', () => ({ useAccounts: resource('accounts') }));
 vi.mock('../../src/factory/use-machines', () => ({ useMachines: resource('machines') }));
 vi.mock('../../src/factory/use-work', () => ({ useWork: resource('work') }));
@@ -75,6 +76,7 @@ vi.mock('../../src/ui', () => ({
 }));
 vi.mock('../../src/ui/cx', () => ({ cx: (...names: string[]) => names.filter(Boolean).join(' ') }));
 vi.mock('../../src/factory/phone-ui', () => ({
+    SectionTitle: ({ children }: { children: ReactNode }) => h('text', null, children),
     FactoryCard: (props: Record<string, unknown>) => h('factory-card', props),
     TapRow: ({ children, ...props }: { children: ReactNode }) => h('tap-row', props, children),
     TapCard: ({ children, ...props }: { children: ReactNode }) => h('tap-card', props, children),
@@ -112,21 +114,21 @@ describe('Capacity when a read fails', () => {
     });
 
     it('counts what is working only when the tasks and the sessions both answered', () => {
-        expect(stat(render(h(CapacityScreen)), 'capacity-working')).toBe('0 sessions working');
+        expect(stat(render(h(CapacityScreen)), 'capacity-working')).toBe('0 sessions running');
         states.sessions = FAILED;
         const tree = render(h(CapacityScreen));
-        expect(stat(tree, 'capacity-working')).toBe('– sessions working');
+        expect(stat(tree, 'capacity-working')).toBe('– sessions running');
         expect(texts(tree, 'banner')).toContain('Sessions could not be read.');
     });
 
     it('counts nothing while what waits on you is loading, failed or partial (Sol r2)', () => {
         states.waiting = { kind: 'loading' };
-        expect(stat(render(h(CapacityScreen)), 'capacity-working')).toBe('– sessions working');
+        expect(stat(render(h(CapacityScreen)), 'capacity-working')).toBe('– sessions running');
         states.waiting = { kind: 'failed', message: 'Waiting could not be read.', list: READY_WAITING.list };
-        expect(stat(render(h(CapacityScreen)), 'capacity-working')).toBe('– sessions working');
+        expect(stat(render(h(CapacityScreen)), 'capacity-working')).toBe('– sessions running');
         states.waiting = { kind: 'ready', list: { ...READY_WAITING.list, unreadable: 2 } };
         const partial = render(h(CapacityScreen));
-        expect(stat(partial, 'capacity-working')).toBe('– sessions working');
+        expect(stat(partial, 'capacity-working')).toBe('– sessions running');
         expect(texts(partial, 'banner').some((text) => text.includes('may be waiting on you'))).toBe(true);
     });
 
@@ -221,6 +223,50 @@ describe("Capacity's layout (factory-328)", () => {
         ]);
     });
 
+    it("draws each machine's tile by its kind and takes its sessions from the plugin's reading (C1)", () => {
+        Object.assign(states, {
+            accounts: ACCOUNTS,
+            machines: {
+                kind: 'ready',
+                list: {
+                    shown: true,
+                    machines: [
+                        { ...machine('beastie'), kind: 'server', sessions: 3 },
+                        {
+                            ...machine('rog'),
+                            kind: 'laptop',
+                            state: 'offline',
+                            load5: null,
+                            cores: null,
+                            sessions: null,
+                        },
+                        machine('mini'),
+                        // Online with no current reading: no sessions part, never "0 sessions".
+                        { ...machine('spare'), kind: null, sessions: null, gatesRunning: null, gatesQueued: null },
+                    ],
+                    at: NOW,
+                },
+            },
+            work: READY_WORK,
+            sessions: READY_SESSIONS,
+            waiting: READY_WAITING,
+        });
+        const tree = render(h(CapacityScreen));
+        const group = tree.root.find((node) => node.props.testID === 'capacity-machines');
+        expect(group.findAll((node) => (node.type as unknown) === 'tone-tile').map((node) => node.props.icon)).toEqual([
+            'server-cog',
+            'laptop',
+            'server-cog',
+            'server-cog',
+        ]);
+        const lines = group
+            .findAll((node) => (node.type as unknown) === 'text')
+            .map((node) => String(node.props.children));
+        expect(lines.some((line) => line.startsWith('3 sessions'))).toBe(true);
+        expect(lines).toContain('Offline · last seen just now');
+        expect(lines).toContain('load OK');
+    });
+
     it('draws no empty card when there are no accounts or machines to show', () => {
         Object.assign(states, {
             accounts: { kind: 'ready', list: { ...ACCOUNTS.list, accounts: [] } },
@@ -231,5 +277,39 @@ describe("Capacity's layout (factory-328)", () => {
         });
         const tree = render(h(CapacityScreen));
         expect(tree.root.findAll((node) => (node.type as unknown) === 'factory-group')).toHaveLength(0);
+    });
+});
+
+describe('an account whose read carries no 5-hour window', () => {
+    const withUsage = (pct5h: number | null, pct7d: number | null) => {
+        const [main] = ACCOUNTS.list.accounts;
+        Object.assign(states, {
+            accounts: { kind: 'ready', list: { ...ACCOUNTS.list, accounts: [{ ...main, pct5h, pct7d }] } },
+            machines: { kind: 'ready', list: { shown: false } },
+            work: READY_WORK,
+            sessions: READY_SESSIONS,
+            waiting: READY_WAITING,
+        });
+    };
+    const fiveHour = (tree: ReactTestRenderer) =>
+        tree.root
+            .findAll(
+                (node) =>
+                    (node.type as unknown) === 'view' &&
+                    /^(5-hour|5-hour window): /.test(String(node.props.accessibilityLabel ?? '')),
+            )
+            .map((node) => [node.props.accessibilityRole ?? null, node.props.accessibilityLabel]);
+    const page = () => render(h(AccountPage, { route: { params: { harness: 'claude', account: 'Main' } } } as never));
+
+    it('says no 5-hour limit was reported, with no meter, when the weekly one is there', () => {
+        withUsage(null, 40);
+        expect(fiveHour(render(h(CapacityScreen)))).toEqual([[null, '5-hour: No 5-hour limit reported']]);
+        expect(fiveHour(page())).toEqual([[null, '5-hour window: No 5-hour limit reported']]);
+    });
+
+    it('keeps the meter, reading unknown, when neither window was reported', () => {
+        withUsage(null, null);
+        expect(fiveHour(render(h(CapacityScreen)))).toEqual([['progressbar', '5-hour: unknown']]);
+        expect(fiveHour(page())).toEqual([['progressbar', '5-hour: unknown']]);
     });
 });

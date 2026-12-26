@@ -14,7 +14,7 @@ import { CapacityScreen } from './capacity-screen';
 import { ChatScreen } from './chat-screen';
 import { InboxScreen } from './inbox-screen';
 import { AnswerSheet, ApprovalSheet } from './inbox-sheets';
-import { GoalPage, TaskPage } from './projects-pages';
+import { GoalPage, GoalsProjectPage, TaskPage } from './projects-pages';
 import { ProjectsScreen } from './projects-screen';
 import { SessionAskSheet } from './session-ask-sheet';
 import { SessionsScreen } from './sessions-screen';
@@ -61,6 +61,10 @@ const MORE: Readonly<Partial<Record<FactoryScreenId, Readonly<Record<string, Tab
     projects: {
         ProjectsProject: {
             screen: ProjectPage,
+            options: () => onPlatform(page({ title: 'Project', header: 'large' }), Platform.OS, glass()),
+        },
+        ProjectsGoals: {
+            screen: GoalsProjectPage,
             options: () => onPlatform(page({ title: 'Project', header: 'large' }), Platform.OS, glass()),
         },
         ProjectsItem: { screen: ItemPage, options: () => onPlatform(page({ title: 'Task' }), Platform.OS, glass()) },

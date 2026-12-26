@@ -13,7 +13,7 @@ import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { Meter } from './meter';
-import { FactoryCard, TapRow } from './phone-ui';
+import { FactoryCard, TapRow, SectionTitle } from './phone-ui';
 import type { ProjectsStack } from './projects-screen';
 import {
     findGoal,
@@ -23,6 +23,11 @@ import {
     goalSections,
     goalStateWord,
     goalUnseen,
+    NO_GOALS,
+    orderGoals,
+    PROJECT_GONE,
+    projectStateWord,
+    projectTasks,
     taskPlace,
     unseenLine,
 } from './projects-view';
@@ -34,14 +39,16 @@ import { useProjects } from './use-projects';
 import { useWaiting } from './use-waiting';
 import { useWork } from './use-work';
 
-// A goal (board P3) and its task (P4), pushed in the Projects tab from a session's goal chip: the broker's
-// own goals, until the factory's backlog has goals (a project and its items are backlog-pages.tsx). Read only: the board's
+// The broker's own projects: a project (board P2), a goal (P3) and a task (P4), pushed in the Projects tab. A
+// plugin with the backlog read shows its projects instead (backlog-pages.tsx), so a project here is the page an
+// older plugin or a broker reached directly leads to; a goal is also reached from a session's goal chip. Read only: the board's
 // ⊕, Add a task, Mark done, Start another session and the pull requests wait on routes the broker
 // hasn't got (memos/factory-ux/SCREENS-PLAN.md). A task's session opens its chat over the tabs, as the
 // Sessions tab's rows do.
 
 const EDGES = ['right', 'bottom', 'left'] as const;
 
+type ProjectProps = Pick<NativeStackScreenProps<ProjectsStack, 'ProjectsGoals'>, 'route'>;
 type GoalProps = Pick<NativeStackScreenProps<ProjectsStack, 'ProjectsGoal'>, 'route'>;
 type TaskProps = Pick<NativeStackScreenProps<ProjectsStack, 'ProjectsTask'>, 'route'>;
 
@@ -104,6 +111,95 @@ function TaskRows({
                 </TapRow>
             ))}
         </>
+    );
+}
+
+export function GoalsProjectPage({ route }: ProjectProps) {
+    const connection = useConnection();
+    return connection === null ? (
+        <SignIn testID="projects-project" />
+    ) : (
+        <ConnectedProject connection={connection} id={route.params.project} />
+    );
+}
+
+function ConnectedProject({ connection, id }: { readonly connection: BrokerConnection; readonly id: string }) {
+    const navigation = useNavigation<NativeStackNavigationProp<ProjectsStack>>();
+    const reads = useProjectReads(connection);
+    const project = findProject(reads.answer, id);
+    useNativeBar({ title: project?.name ?? 'Project' });
+    const now = reads.workList?.now ?? Date.now();
+    const state = project === null ? null : projectStateWord(project.state);
+    const open = project === null ? [] : projectTasks(project, reads.workList).filter((task) => task.open);
+    return (
+        <Screen testID="projects-project" edges={EDGES} grouped refreshControl={reads.refreshControl}>
+            <FailureBanners states={[reads.projects.state, reads.work.state, reads.waiting.state]} />
+            {reads.attention === null ? null : <Banner tone="warning">{reads.attention}</Banner>}
+            {reads.answer !== null && project === null ? <Text tone="muted">{PROJECT_GONE}</Text> : null}
+            {project === null ? null : (
+                <>
+                    {state === null ? null : <Text tone="muted">{state}</Text>}
+                    <SectionTitle>Goals</SectionTitle>
+                    {project.goals.length === 0 ? <Text tone="muted">{NO_GOALS}</Text> : null}
+                    {orderGoals(project.goals).map((goal) => (
+                        <GoalRow
+                            key={goal.id}
+                            goal={goal}
+                            work={reads.workList}
+                            onPress={() => navigation.navigate('ProjectsGoal', { project: project.id, goal: goal.id })}
+                        />
+                    ))}
+                    {open.length === 0 ? null : (
+                        <>
+                            <SectionTitle>Working on it</SectionTitle>
+                            <TaskRows
+                                tasks={open}
+                                waiting={reads.waitingList}
+                                now={now}
+                                testID="project-task"
+                                onPress={(row) => {
+                                    const task = taskIdOf(row);
+                                    const goal = project.goals.find(
+                                        (candidate) => task !== null && candidate.taskIds.includes(task),
+                                    );
+                                    return task === null || goal === undefined
+                                        ? null
+                                        : () =>
+                                              navigation.navigate('ProjectsTask', {
+                                                  project: project.id,
+                                                  goal: goal.id,
+                                                  task,
+                                              });
+                                }}
+                            />
+                        </>
+                    )}
+                </>
+            )}
+        </Screen>
+    );
+}
+
+function GoalRow({
+    goal,
+    work,
+    onPress,
+}: {
+    readonly goal: Goal;
+    readonly work: WorkList | null;
+    readonly onPress: () => void;
+}) {
+    const progress = goalProgress(goal, work);
+    const line = `${goalStateWord(goal.state)} · ${progress.line}`;
+    return (
+        <TapRow onPress={onPress} label={`${goal.title}, ${line}`} hint="Opens its tasks." testID={`goal-${goal.id}`}>
+            <Text variant="row-title" numberOfLines={2}>
+                {goal.title}
+            </Text>
+            <Text variant="meta" numberOfLines={1}>
+                {line}
+            </Text>
+        </TapRow>
     );
 }
 
@@ -198,13 +294,13 @@ function GoalBody({
             </FactoryCard>
             {toDo.length === 0 ? null : (
                 <>
-                    <Text variant="section">To do</Text>
+                    <SectionTitle>To do</SectionTitle>
                     <TaskRows tasks={toDo} waiting={waiting} now={now} onPress={openTask} testID="goal-task" />
                 </>
             )}
             {finished.length === 0 ? null : (
                 <>
-                    <Text variant="section">Finished</Text>
+                    <SectionTitle>Finished</SectionTitle>
                     <TaskRows tasks={finished} waiting={waiting} now={now} onPress={openTask} testID="goal-task" />
                 </>
             )}
