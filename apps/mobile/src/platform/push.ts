@@ -236,6 +236,11 @@ export function startPush(launched: Store): void {
         randomBytes,
         now: Date.now,
         onError: warn,
+        onSubscribed: (workspaceId) => {
+            for (const listener of [...subscribedListeners]) {
+                listener(workspaceId);
+            }
+        },
     });
     manager = push;
     for (const listener of [...listeners]) {
@@ -308,6 +313,19 @@ export function setPushBadge(count: number): void {
 
 const listeners = new Set<() => void>();
 const UNKNOWN: PushStatus = { kind: 'unknown' };
+
+const subscribedListeners = new Set<(workspaceId: string) => void>();
+
+/**
+ * Hears each workspace subscription just made or made again (the push manager's `onSubscribed`): the Factory app
+ * then tells its plugin it can get notices (src/factory/plugin-connection.tsx). Returns the unsubscribe.
+ */
+export function onPushSubscribed(listener: (workspaceId: string) => void): () => void {
+    subscribedListeners.add(listener);
+    return () => {
+        subscribedListeners.delete(listener);
+    };
+}
 
 /** Where workspace `id`'s push stands, for Technical details. */
 export function usePushStatus(id: string): PushStatus {
