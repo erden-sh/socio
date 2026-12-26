@@ -226,6 +226,17 @@ export function createNotificationAsk(deps: NotificationAskDeps): NotificationAs
     let state = INITIAL;
     const listeners = new Set<() => void>();
     const onError = deps.onError ?? (() => {});
+    // An answer still being dealt with (the system prompt after Allow, Not now being kept): no trigger asks
+    // until it lands, though the explanation has closed, so another trigger never shows it a second time.
+    let answering = false;
+    // This run's Not now, kept before the registry has it (or when it couldn't keep it).
+    let declinedHere: number | null = null;
+
+    const notify = () => {
+        for (const listener of [...listeners]) {
+            listener();
+        }
+    };
 
     const set = (change: Partial<NotificationAskState>) => {
         const next = { ...state, ...change };
@@ -282,7 +293,7 @@ export function createNotificationAsk(deps: NotificationAskDeps): NotificationAs
             await refresh();
             let declinedAt: number | null = null;
             try {
-                declinedAt = (await deps.registry.pushDevice()).askDeclinedAt;
+                declinedAt = (await deps.registry.pushDevice()).askDeclinedAt ?? declinedHere;
             } catch (error) {
                 onError(error);
                 return skip('unknown');
@@ -293,7 +304,7 @@ export function createNotificationAsk(deps: NotificationAskDeps): NotificationAs
                 availability: state.availability,
                 permission: state.permission,
                 declinedAt,
-                showing: state.showing !== null,
+                showing: state.showing !== null || answering,
                 now: deps.now(),
                 trigger,
             });
@@ -306,21 +317,34 @@ export function createNotificationAsk(deps: NotificationAskDeps): NotificationAs
             if (state.showing === null) {
                 return;
             }
-            set({ showing: null });
-            if (state.permission === 'undetermined') {
-                await prompt();
+            answering = true;
+            try {
+                set({ showing: null });
+                if (state.permission === 'undetermined') {
+                    await prompt();
+                }
+            } finally {
+                answering = false;
             }
+            // Listeners poke their triggers again: they now see the phone's answer.
+            notify();
         },
         async notNow() {
             if (state.showing === null) {
                 return;
             }
-            set({ showing: null });
+            const at = deps.now();
+            declinedHere = at;
+            answering = true;
             try {
-                await deps.registry.setPushDevice({ askDeclinedAt: deps.now() });
+                set({ showing: null });
+                await deps.registry.setPushDevice({ askDeclinedAt: at });
             } catch (error) {
                 onError(error);
+            } finally {
+                answering = false;
             }
+            notify();
         },
         async turnOn() {
             await refresh();

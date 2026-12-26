@@ -339,3 +339,77 @@ describe('createNotificationAsk', () => {
         expect(h.device().askDeclinedAt).toBeNull();
     });
 });
+
+// Sol r1 on #522: two Factory triggers, one explanation. While an answer is still being dealt with (the system
+// prompt after Allow, Not now being kept), the explanation has closed but no trigger may show it again.
+describe('the Factory app’s two triggers, while an answer lands', () => {
+    function deferred<T>() {
+        let resolve: (value: T) => void = () => {};
+        const promise = new Promise<T>((settle) => {
+            resolve = settle;
+        });
+        return { promise, resolve };
+    }
+
+    function slowHarness() {
+        let device: PushDevice = { showText: true, refreshedAt: null, askDeclinedAt: null, askPromptedAt: null };
+        let permission: PushPermission = 'undetermined';
+        const prompt = deferred<void>();
+        const kept = deferred<void>();
+        let holdDecline = true;
+        const ask = createNotificationAsk({
+            registry: {
+                pushDevice: async () => device,
+                setPushDevice: async (change) => {
+                    if (change.askDeclinedAt !== undefined && holdDecline) {
+                        await kept.promise;
+                    }
+                    device = { ...device, ...change };
+                },
+            },
+            permission: async () => ({ status: permission, canAskAgain: true }),
+            requestPermission: async () => {
+                await prompt.promise;
+                permission = 'granted';
+                return { status: permission, canAskAgain: true };
+            },
+            canRegister: async () => true,
+            foreground: () => true,
+            firstLaunch: false,
+            now: () => T0,
+        });
+        return {
+            ask,
+            answerPrompt: () => prompt.resolve(),
+            keepDecline: () => {
+                holdDecline = false;
+                kept.resolve();
+            },
+        };
+    }
+
+    it('never shows it again while the system prompt after Allow is up, and not after it', async () => {
+        const h = slowHarness();
+        expect(await h.ask.request('factory-signin')).toEqual({ kind: 'ask' });
+        const allowing = h.ask.allow();
+        expect(h.ask.get().showing).toBeNull();
+        expect(await h.ask.request('factory-waiting')).toEqual({ kind: 'skip', reason: 'showing' });
+        h.answerPrompt();
+        await allowing;
+        expect(await h.ask.request('factory-waiting')).toEqual({ kind: 'skip', reason: 'granted' });
+        expect(h.ask.get().showing).toBeNull();
+    });
+
+    it('never shows it again while Not now is being kept, and not after it', async () => {
+        const h = slowHarness();
+        expect(await h.ask.request('factory-signin')).toEqual({ kind: 'ask' });
+        const declining = h.ask.notNow();
+        expect(h.ask.get().showing).toBeNull();
+        expect(await h.ask.request('factory-waiting')).toMatchObject({ kind: 'skip' });
+        expect(h.ask.get().showing).toBeNull();
+        h.keepDecline();
+        await declining;
+        expect(await h.ask.request('factory-waiting')).toEqual({ kind: 'skip', reason: 'not-now' });
+        expect(h.ask.get().showing).toBeNull();
+    });
+});
