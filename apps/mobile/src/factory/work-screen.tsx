@@ -9,6 +9,7 @@ import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
+import { FailureBanners } from './failure-banners';
 import { FactoryButton, FactoryCard, FactoryField, SectionTitle } from './phone-ui';
 import { useStart } from './use-start';
 import { useWork } from './use-work';
@@ -39,7 +40,7 @@ function ConnectedWork({ connection, header }: { readonly connection: BrokerConn
     return (
         <Screen testID="work-screen" edges={EDGES} refreshControl={refreshControl}>
             {header}
-            {state.kind === 'failed' ? <Banner tone="error">{state.message}</Banner> : null}
+            <FailureBanners states={[state]} />
             {list === null ? null : <StartTask connection={connection} list={list} done={refresh} />}
             {state.kind === 'ready' && list?.tasks.length === 0 ? (
                 <Text tone="muted" className="text-center">

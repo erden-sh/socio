@@ -63,14 +63,14 @@ describe("a chat's notices", () => {
 
     it("drops the resume time and says so when the accounts read failed, though the chat's answered", () => {
         expect(banners({ kind: 'ready', list: WORK }, unreachable(ACCOUNTS, NOW - 60 * MIN))).toEqual([
-            ['warning', 'Offline. Showing what was read 1 h ago.'],
+            ['info', 'Offline. Showing what was read 1 h ago.'],
             ['warning', 'Parked: the 5-hour limit.'],
         ]);
     });
 
     it('says a failed work read, which the bar and the note rest on', () => {
         expect(banners(unreachable(WORK, NOW - 5 * MIN), { kind: 'ready', list: ACCOUNTS })).toEqual([
-            ['warning', 'Offline. Showing what was read 5 min ago.'],
+            ['info', 'Offline. Showing what was read 5 min ago.'],
             ['warning', 'Parked: the 5-hour limit. It resumes in 47 min.'],
         ]);
     });

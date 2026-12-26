@@ -64,7 +64,7 @@ function ConnectedInfo({ connection, task }: { readonly connection: BrokerConnec
     if (list === null || listed === undefined) {
         return (
             <SheetBody testID="session-info">
-                {work.state.kind === 'failed' ? <Banner tone="error">{work.state.message}</Banner> : null}
+                <FailureBanners states={[work.state]} />
                 {list === null ? null : (
                     <Text tone="muted" className="text-center">
                         {SESSION_GONE}
@@ -87,8 +87,9 @@ function ConnectedInfo({ connection, task }: { readonly connection: BrokerConnec
         setBusy(false);
         setProblem(failure);
     };
+    // A read that failed since says so over the rows this phone last read, with when it read them.
     return (
-        <InfoBody info={info}>
+        <InfoBody info={info} notice={<FailureBanners states={[work.state, accounts.state, waiting.state]} />}>
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             {info.canStop ? (
                 <FactoryButton
@@ -124,7 +125,7 @@ function ConnectedLiveInfo({
     if (list === null || listed === undefined) {
         return (
             <SheetBody testID="session-info">
-                {sessions.state.kind === 'failed' ? <Banner tone="error">{sessions.state.message}</Banner> : null}
+                <FailureBanners states={[sessions.state]} />
                 {list === null ? null : (
                     <Text tone="muted" className="text-center">
                         {LIVE_SESSION_GONE}

@@ -4,7 +4,7 @@ import { readJson } from '../read-body';
 import { askedForm, askedQuestions, clip, readRequest, requestText } from './plugin-details';
 import { bind, type PluginSession, waitOn } from './plugin-session';
 import { brokerTaskId, qualifiedTaskId, taskMachine } from './task-ids';
-import { type BrokerConnection, steadyNow } from './waiting';
+import { APP_WORDS_HEADER, APP_WORDS_LASTING, type BrokerConnection, steadyNow } from './waiting';
 
 // The Factory app's reads through the Factory plugin on the workspace (socio-78 PR 6), in place of the broker's own
 // phone API that the app once reached through Cloudflare Access. Every screen's client (waiting.ts, work.ts, …) still asks for the broker's
@@ -126,7 +126,20 @@ type Json = Record<string, unknown>;
 const isRecord = (value: unknown): value is Json =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
 
+// An answer this transport makes itself: its words are the app's, for people, so `call` shows them as they are.
 const json = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json', [APP_WORDS_HEADER]: '1' },
+    });
+/** The app's own words for an answer it could not read: a lasting failure, whatever its 502 (not a Retry). */
+const unreadable = (error: string) =>
+    new Response(JSON.stringify({ error }), {
+        status: 502,
+        headers: { 'content-type': 'application/json', [APP_WORDS_HEADER]: APP_WORDS_LASTING },
+    });
+/** A machine's or the plugin's own answer, passed on (its ids made the phone's): its words are not the app's. */
+const relay = (status: number, body: unknown) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 const NOT_PLACED = 'That isn’t on a machine you keep in Factory. Pull to refresh.';
@@ -457,7 +470,7 @@ export function createPluginConnection({
             const pending = await readJson(answer, signal).catch(rethrowAbortElse(null));
             const id = isRecord(pending) && typeof pending.pending === 'string' ? pending.pending : null;
             if (id === null) {
-                return json(502, { error: 'Factory’s answer wasn’t one the app reads.' });
+                return unreadable('Factory’s answer wasn’t one the app reads.');
             }
             answer = await session.fetch(`/api/app/call?id=${encodeURIComponent(id)}`, { headers: accept, signal });
             if (answer.status === 404) {
@@ -466,7 +479,7 @@ export function createPluginConnection({
                 if (isRecord(gone) && gone.error === 'no_call') {
                     return timedOut(machine);
                 }
-                return json(404, gone);
+                return relay(404, gone);
             }
         }
         return answer.status === 202 ? timedOut(machine) : answer;
@@ -711,7 +724,7 @@ export function createPluginConnection({
         }
         const body = await readJson(answer, signal).catch(rethrowAbortElse(null));
         if (!isRecord(body)) {
-            return json(502, { error: 'Factory’s answer wasn’t a view.' });
+            return unreadable('Factory’s answer wasn’t a view.');
         }
         let counted: boolean;
         try {
@@ -745,7 +758,7 @@ export function createPluginConnection({
         }
         const answer = await callOn(held.machine, 'approval', new URLSearchParams({ id: String(held.id) }), signal);
         const body = await objectOf(answer.clone(), signal);
-        return body === null ? answer : json(answer.status, { ...withTaskId(held.machine, body), id: mine });
+        return body === null ? answer : relay(answer.status, { ...withTaskId(held.machine, body), id: mine });
     };
 
     /** One item's read on its machine: a task's by its id's, with the broker's own id; a chat as the screens hold it. */
@@ -775,7 +788,7 @@ export function createPluginConnection({
                   isRecord(each) && typeof each.id === 'number' ? { ...each, id: approvalId(machine, each.id) } : each,
               )
             : body.approvals;
-        return json(answer.status, { ...withTaskId(machine, body), approvals });
+        return relay(answer.status, { ...withTaskId(machine, body), approvals });
     };
 
     /** One action on the machine that holds what it acts on, sent once. */
@@ -797,7 +810,7 @@ export function createPluginConnection({
                 // The new task's id with its machine, so its chat opens there before Work is read.
                 const started = await objectOf(answer.clone(), signal);
                 if (started !== null) {
-                    return json(answer.status, withTaskId(machine, started));
+                    return relay(answer.status, withTaskId(machine, started));
                 }
             }
             return answer;

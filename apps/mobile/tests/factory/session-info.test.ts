@@ -182,8 +182,9 @@ vi.mock('../../src/factory/use-work', () => ({
         refresh: work.refresh,
     }),
 }));
+const waitingRead: { state: unknown } = { state: { kind: 'loading' } };
 vi.mock('../../src/factory/use-waiting', () => ({
-    useWaiting: () => ({ state: { kind: 'loading' }, refresh: vi.fn() }),
+    useWaiting: () => ({ state: waitingRead.state, refresh: vi.fn() }),
 }));
 const live: { state: unknown } = { state: { kind: 'loading' } };
 vi.mock('../../src/factory/use-sessions', () => ({
@@ -250,6 +251,22 @@ describe('The info sheet', () => {
         menu.request = null;
         nav.focused = true;
         nav.goBack.mockClear();
+        waitingRead.state = { kind: 'loading' };
+    });
+
+    // Sol r1 on #524: a task still in the work list says what failed to read since, with a Retry.
+    it('says a read that failed since over the rows it shows, for a task still listed', () => {
+        waitingRead.state = {
+            kind: 'failed',
+            message: 'The factory didn’t answer just now.',
+            list: null,
+            readAt: null,
+            temporary: true,
+            retry: () => Promise.resolve(),
+        };
+        const tree = render();
+        expect(stopButtons(tree)).toHaveLength(1);
+        expect(banners(tree)).toEqual(["Couldn't load this just now."]);
     });
 
     it('asks before it stops, and closes once the stop went through', async () => {

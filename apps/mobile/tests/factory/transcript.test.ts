@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { READ_TIMEOUT_MS } from '../../src/net/factory/deadline';
 import {
     appendItems,
     createTranscriptReader,
@@ -51,6 +52,10 @@ function connection(answers: readonly (unknown | ((url: string) => unknown))[]) 
     };
     return { conn, urls };
 }
+
+afterEach(() => {
+    vi.useRealTimers();
+});
 
 const texts = (items: readonly TranscriptItem[]) =>
     items.map((item) => ('text' in item ? item.text : item.kind === 'tool' ? item.name : item.kind));
@@ -220,11 +225,15 @@ describe('the transcript reader', () => {
         await reader.refresh();
         clock = 2;
         await reader.refresh();
-        expect(reader.get().problem).toEqual({ message: 'The factory could not be reached.', unreachable: true });
+        expect(reader.get().problem).toEqual({
+            message: 'The factory could not be reached.',
+            unreachable: true,
+            temporary: true,
+        });
         expect(texts(reader.get().items)).toEqual(['one']);
         expect(reader.get().readAt).toBe(1);
         await reader.refresh();
-        expect(reader.get().problem).toEqual({ message: 'no session s-1', unreachable: false });
+        expect(reader.get().problem).toEqual({ message: 'no session s-1', unreachable: false, temporary: false });
     });
 
     it('keeps the pages it read and its cursor together when a later page fails, and reads them again', async () => {
@@ -298,6 +307,56 @@ describe('the transcript reader', () => {
         expect(third).toBe(second);
         await Promise.all([first, second, third]);
         expect(most).toBe(1);
+    });
+
+    // Sol r1 on #524: a Retry asks again for the read that failed, the earlier page included.
+    it('retries the earlier page when that was the read that failed', async () => {
+        const { conn, urls } = connection([
+            page({ items: [say('c', 'three')], next: 'c-3', prev: 'p-3' }),
+            page(), // never read: the second request answers 503 below
+            page({ items: [say('a', 'one')], prev: null }),
+        ]);
+        const failing = conn.fetch;
+        let calls = 0;
+        const conn503: BrokerConnection = {
+            ...conn,
+            fetch: (url, init) => {
+                calls += 1;
+                return calls === 2
+                    ? (urls.push(url), Promise.resolve(new Response('{"error":"busy"}', { status: 503 })))
+                    : failing(url, init);
+            },
+        };
+        const reader = createTranscriptReader(conn503, 's-1');
+        await reader.refresh();
+        await reader.loadEarlier();
+        expect(reader.get().problem).toMatchObject({ temporary: true });
+        await reader.retry();
+        expect(urls.map((url) => url.split('?')[1])).toEqual(['id=s-1', 'id=s-1&before=p-3', 'id=s-1&before=p-3']);
+        expect(texts(reader.get().items)).toEqual(['one', 'three']);
+        expect(reader.get().problem).toBeNull();
+    });
+
+    it('gives up a page that never answers after READ_TIMEOUT_MS, as temporary, and reads again after', async () => {
+        vi.useFakeTimers();
+        let hang = true;
+        const conn: BrokerConnection = {
+            origin: 'https://factory.example',
+            headers: () => ({}),
+            fetch: () =>
+                hang
+                    ? new Promise<Response>(() => {})
+                    : Promise.resolve(new Response(JSON.stringify(page({ items: [say('a', 'one')] })))),
+        };
+        const reader = createTranscriptReader(conn, 's-1');
+        const first = reader.refresh();
+        await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
+        await first;
+        expect(reader.get().problem).toMatchObject({ temporary: true });
+        hang = false;
+        await reader.retry();
+        expect(texts(reader.get().items)).toEqual(['one']);
+        expect(reader.get().problem).toBeNull();
     });
 
     it('tells its listeners each change, and stops when they leave', async () => {
