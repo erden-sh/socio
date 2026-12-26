@@ -36,6 +36,8 @@ export const IN_PROGRESS = 'In progress';
 export const TO_DO = 'To do';
 export const DONE = 'Done';
 export const WHAT_TO_DO = 'What to do';
+/** Under a cut statement when reading it whole failed. */
+export const STATEMENT_CUT = "The rest of this couldn't be read. Pull down to try again.";
 export const PULL_REQUESTS = 'Pull requests';
 /** How many done items a project page shows before "N more done". */
 export const DONE_SHOWN = 5;
@@ -44,6 +46,7 @@ export const DONE_SHOWN = 5;
 export interface ProjectRow {
     readonly id: string;
     readonly name: string;
+    /** What's in progress and to do: "1 in progress · 2 to do". */
     readonly line: string;
 }
 
@@ -68,6 +71,17 @@ export function projectTone(id: string): (typeof PROJECT_TONES)[number] {
         hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
     }
     return PROJECT_TONES[hash % PROJECT_TONES.length] ?? 'slate';
+}
+
+/** A project row's words for screen readers: its name and counts. */
+export const projectRowLabel = (row: ProjectRow) => `${row.name}, ${row.line}`;
+
+/** A work item's state as a chip (board P4): its words and its tone, by what its state means. */
+export function stateChip(item: BacklogItem): { readonly words: string; readonly tone: 'working' | 'quiet' | 'done' } {
+    return {
+        words: stateWord(item.state),
+        tone: item.category === 'in_progress' ? 'working' : item.category === 'closed' ? 'done' : 'quiet',
+    };
 }
 
 export function findStream(answer: BacklogAnswer | null, id: string): BacklogStream | null {

@@ -8,12 +8,13 @@ import type { WorkList } from '../net/factory/work';
 import { useToneColor } from '../theme/native-colors';
 import { useScheme } from '../theme/scheme';
 import { theme, type ToneName } from '../theme/theme';
-import { Banner, GroupedCard, Screen, Squircle, Text, usePullToRefresh } from '../ui';
+import { AppSymbol, Banner, GroupedCard, Screen, Squircle, Text, usePullToRefresh } from '../ui';
 
 import {
     BACKLOG_ADMINS_ONLY,
     NO_BACKLOG_PROJECTS,
     type ProjectRow,
+    projectRowLabel,
     projectRows,
     projectTone,
     unreadableNote,
@@ -121,7 +122,7 @@ function ProjectRowView({
             bare
             separated={separated}
             onPress={onPress}
-            label={`${row.name}, ${row.line}`}
+            label={projectRowLabel(row)}
             hint="Opens what's in progress and to do."
             testID={`projects-${row.id}`}
         >
@@ -135,6 +136,7 @@ function ProjectRowView({
                         {row.line}
                     </Text>
                 </View>
+                <AppSymbol name="chevron-right" size={14} color="muted-foreground" />
             </View>
         </TapRow>
     );
@@ -221,6 +223,7 @@ function GoalsProjectRow({
             label={`${project.name}, ${line}`}
             hint="Opens its goals and what works on it."
             testID={`projects-${project.id}`}
+            chevron
         >
             <Text variant="row-title" numberOfLines={1}>
                 {project.name}
