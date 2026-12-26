@@ -5,6 +5,7 @@ import { Linking, View } from 'react-native';
 
 import { useNativeBar } from '../navigation/native-bar';
 import { type BacklogAnswer, type BacklogItem, loadBacklogItem } from '../net/factory/backlog';
+import type { FactorySession } from '../net/factory/sessions';
 import type { BrokerConnection } from '../net/factory/waiting';
 import { Banner, GroupedCard, RowSeparator, ROW_INSET, Screen, Text, usePullToRefresh } from '../ui';
 
@@ -15,14 +16,20 @@ import {
     DONE,
     findItem,
     findStream,
+    holderLine,
+    type HolderRow,
+    holderSession,
     ITEM_GONE,
     itemFacts,
     itemLine,
     itemPlace,
+    liveStateWord,
     moreLine,
     NO_ITEMS,
+    NOBODY_YET,
     NOT_IN_WHAT_WAS_READ,
     PROJECT_GONE,
+    projectHolders,
     projectSection,
     projectSections,
     SECTION_EMPTY,
@@ -30,20 +37,26 @@ import {
     stateChip,
     PULL_REQUESTS,
     pullRequestName,
+    SESSION,
+    SESSIONS,
     unreadableNote,
     WHAT_TO_DO,
 } from './backlog-view';
+import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { FactoryCard, SectionTitle, TapRow } from './phone-ui';
 import type { ProjectsStack } from './projects-screen';
 import { useBacklog } from './use-backlog';
+import { useFactoryResource } from './use-resource';
 
 // A project (board P2) and a work item (P4) of the factory's backlog, pushed in the Projects tab. The backlog
 // has no goals yet, so P2 lists the project's items by state where the board lists goals (the lead's decision):
 // a group per state, the in-progress states first, then the latest done, each section's first five and an "N more" row
 // that opens the whole section on its own page (a project's Inbox can hold over a hundred). P4 says what to do (read whole when
 // the list cut it), who holds it, and its pull requests, which open in the browser. Read only, as Projects is.
+// Sessions (factory-372): P2 lists who holds the project's in-progress items, and P4's Session row who holds the item;
+// each opens its live session when the phone push has one by exactly that name (backlog-view.ts holderSession).
 
 const EDGES = ['right', 'bottom', 'left'] as const;
 
@@ -68,13 +81,42 @@ export function ProjectPage({ route }: ProjectProps) {
     );
 }
 
+/**
+ * The live sessions, read only while `active` (the page shows and something is held): a holder's row opens one only
+ * when its name is the holder's. `sessions` is null until read, or when the read failed with nothing kept; `states`
+ * holds the read for the page's failure banners while it matters (something is held), and `refresh` reads it again
+ * on a pull then.
+ */
+function useLiveSessions(connection: BrokerConnection, active: boolean) {
+    const read = useFactoryResource(connection, 'sessions', { active });
+    const sessions: readonly FactorySession[] | null =
+        read.state.kind === 'loading' ? null : (read.state.list?.sessions ?? null);
+    return {
+        sessions,
+        states: active ? [read.state] : [],
+        refresh: active ? read.refresh : () => Promise.resolve(),
+    };
+}
+
+/** What opens a holder's live session, or null when the push has none by its name. */
+function useOpenSession(): (session: FactorySession | null) => (() => void) | null {
+    const navigation = useNavigation<NativeStackNavigationProp<FactoryStack>>();
+    return (session) => (session === null ? null : () => navigation.navigate('LiveSession', { id: session.id }));
+}
+
 function ConnectedProject({ connection, id }: { readonly connection: BrokerConnection; readonly id: string }) {
     const navigation = useNavigation<NativeStackNavigationProp<ProjectsStack>>();
-    const backlog = useBacklog(connection, useIsFocused());
-    const refreshControl = usePullToRefresh(backlog.refresh);
+    const focused = useIsFocused();
+    const backlog = useBacklog(connection, focused);
     const answer = backlog.state.kind === 'loading' ? null : backlog.state.list;
     const stream = findStream(answer, id);
     const sections = stream === null ? null : projectSections(answer, stream.id);
+    const holders = stream === null ? [] : projectHolders(answer, stream.id);
+    const live = useLiveSessions(connection, focused && holders.length > 0);
+    const refreshControl = usePullToRefresh(async () => {
+        await Promise.all([backlog.refresh(), live.refresh()]);
+    });
+    const openSession = useOpenSession();
     useNativeBar({ title: stream?.name ?? 'Project' });
     const open = (item: BacklogItem) => () => navigation.navigate('ProjectsItem', { item: item.id });
     const more = (state: string | null) => () => navigation.navigate('ProjectsSection', { project: id, state });
@@ -82,7 +124,7 @@ function ConnectedProject({ connection, id }: { readonly connection: BrokerConne
     const empty = sections !== null && sections.groups.length + sections.done.length === 0;
     return (
         <Screen testID="projects-project" edges={EDGES} grouped refreshControl={refreshControl}>
-            <FailureBanners states={[backlog.state]} />
+            <FailureBanners states={[backlog.state, ...live.states]} />
             <Missing answer={answer} found={stream !== null} gone={PROJECT_GONE} partial={partial} />
             {empty && partial === null ? <Text tone="muted">{NO_ITEMS}</Text> : null}
             {sections === null ? null : (
@@ -97,6 +139,7 @@ function ConnectedProject({ connection, id }: { readonly connection: BrokerConne
                             testID={`project-state-${group.state}`}
                         />
                     ))}
+                    <HolderSection holders={holders} live={live.sessions} openSession={openSession} />
                     <ItemSection
                         title={DONE}
                         items={sections.done}
@@ -193,6 +236,51 @@ function Missing({
     );
 }
 
+/** A project's sessions (P2, board "Sessions"): each holder of its in-progress items, opening its live session if any. */
+function HolderSection({
+    holders,
+    live,
+    openSession,
+}: {
+    readonly holders: readonly HolderRow[];
+    readonly live: readonly FactorySession[] | null;
+    readonly openSession: (session: FactorySession | null) => (() => void) | null;
+}) {
+    if (holders.length === 0) {
+        return null;
+    }
+    return (
+        <View className="gap-2" testID="project-sessions">
+            <SectionTitle>{SESSIONS}</SectionTitle>
+            <GroupedCard>
+                {holders.map((row, index) => {
+                    const session = holderSession(row.holder, live);
+                    const line = holderLine(row, session);
+                    return (
+                        <TapRow
+                            key={row.holder}
+                            bare
+                            separated={index > 0}
+                            chevron={session !== null}
+                            onPress={openSession(session)}
+                            label={`${row.holder}, ${line}`}
+                            hint="Opens the session."
+                            testID={`project-session-${row.holder}`}
+                        >
+                            <Text variant="row-title" numberOfLines={1}>
+                                {row.holder}
+                            </Text>
+                            <Text variant="meta" numberOfLines={1}>
+                                {line}
+                            </Text>
+                        </TapRow>
+                    );
+                })}
+            </GroupedCard>
+        </View>
+    );
+}
+
 /**
  * One section of a project's items, as one grouped card of rows, its heading counting all it holds; nothing when it has
  * none. With `more`, only the first `SECTION_SHOWN` rows show, then an "N more" row that opens the whole section.
@@ -275,19 +363,23 @@ export function ItemPage({ route }: ItemProps) {
 function ConnectedItem({ connection, id }: { readonly connection: BrokerConnection; readonly id: string }) {
     const focused = useIsFocused();
     const backlog = useBacklog(connection, focused);
-    // A pull reads the backlog and, for a cut statement, the item whole again (a failed read recovers there).
     const [attempt, setAttempt] = useState(0);
-    const refreshControl = usePullToRefresh(async () => {
-        setAttempt((n) => n + 1);
-        await backlog.refresh();
-    });
     const answer = backlog.state.kind === 'loading' ? null : backlog.state.list;
     const item = findItem(answer, id);
     const stream = item === null ? null : findStream(answer, item.stream);
     const statement = useWholeStatement(connection, item, focused, attempt);
+    const live = useLiveSessions(connection, focused && item?.holder != null);
+    const session = holderSession(item?.holder ?? null, live.sessions);
+    const openSession = useOpenSession();
+    // A pull reads the backlog, the live sessions when the item is held, and, for a cut statement, the item whole
+    // again (a failed read recovers there).
+    const refreshControl = usePullToRefresh(async () => {
+        setAttempt((n) => n + 1);
+        await Promise.all([backlog.refresh(), live.refresh()]);
+    });
     return (
         <Screen testID="projects-item" edges={EDGES} grouped refreshControl={refreshControl}>
-            <FailureBanners states={[backlog.state]} />
+            <FailureBanners states={[backlog.state, ...live.states]} />
             <Missing answer={answer} found={item !== null} gone={ITEM_GONE} partial={unreadableNote(answer)} />
             {item === null ? null : (
                 <ItemBody
@@ -295,6 +387,8 @@ function ConnectedItem({ connection, id }: { readonly connection: BrokerConnecti
                     place={itemPlace(item, stream)}
                     statement={statement.text}
                     statementNote={statement.failed ? STATEMENT_CUT : null}
+                    session={session}
+                    openSession={openSession(session)}
                 />
             )}
         </Screen>
@@ -373,8 +467,13 @@ function ItemBody({
     place,
     statement,
     statementNote,
+    session,
+    openSession,
 }: {
     readonly item: BacklogItem;
+    /** The live session that holds it, by the holder's name, or null. */
+    readonly session: FactorySession | null;
+    readonly openSession: (() => void) | null;
     readonly place: string;
     readonly statement: string;
     /** Under a cut statement whose whole read failed: that it is cut, and a pull tries again. */
@@ -407,6 +506,33 @@ function ItemBody({
                     </FactoryCard>
                 </View>
             )}
+            {/* Board P4's Session: who holds it (its worker seat's session), opening that session when it is live. */}
+            <View className="gap-2" testID="item-session">
+                <SectionTitle>{SESSION}</SectionTitle>
+                <GroupedCard>
+                    <TapRow
+                        bare
+                        chevron={openSession !== null}
+                        onPress={openSession}
+                        label={
+                            item.holder === null
+                                ? `${SESSION}: ${NOBODY_YET}`
+                                : `${SESSION}: ${item.holder}${session === null ? '' : `, ${liveStateWord(session)}`}`
+                        }
+                        hint="Opens the session."
+                        testID="item-session-row"
+                    >
+                        <Text variant="row-title" tone={item.holder === null ? 'muted' : undefined} numberOfLines={1}>
+                            {item.holder ?? NOBODY_YET}
+                        </Text>
+                        {session === null ? null : (
+                            <Text variant="meta" numberOfLines={1}>
+                                {liveStateWord(session)}
+                            </Text>
+                        )}
+                    </TapRow>
+                </GroupedCard>
+            </View>
             <GroupedCard testID="item-facts">
                 {facts.map((entry, index) => (
                     <Fragment key={entry.label}>

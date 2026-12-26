@@ -34,7 +34,7 @@ describe("a backlog item's words", () => {
     it('says its priority, state, and who holds it', () => {
         expect(page.items.map(itemLine)).toEqual([
             'P2 · Inbox',
-            'P1 · Doing · Factory Mobile',
+            'P1 · Doing · factory-app',
             'P2 · Done',
             'P2 · Inbox',
             'P0 · Review',
@@ -47,7 +47,6 @@ describe("a backlog item's words", () => {
         expect(itemFacts(page.items[1]!, NOW)).toEqual([
             { label: 'State', value: 'Doing' },
             { label: 'Priority', value: 'P1' },
-            { label: 'Held by', value: 'Factory Mobile' },
             { label: 'Changed', value: '2 h ago' },
             { label: 'Item', value: 'factory-231' },
         ]);
@@ -126,10 +125,46 @@ vi.mock('../../src/factory/use-backlog', () => ({
         return { state: { kind: 'ready', list: shown.answer }, refresh: () => Promise.resolve() };
     },
 }));
+// The phone push's live sessions, as useFactoryResource('sessions') gives them; `asked` is each read's `active`.
+const live = { sessions: [] as unknown[], asked: [] as boolean[], failed: false, refreshed: 0 };
+vi.mock('../../src/factory/use-resource', () => ({
+    useFactoryResource: (_connection: unknown, key: string, options: { active?: boolean } = {}) => {
+        if (key !== 'sessions') {
+            throw new Error(`unexpected read: ${key}`);
+        }
+        live.asked.push(options.active ?? true);
+        const list = { sessions: live.sessions, now: NOW };
+        return {
+            state: live.failed ? { kind: 'failed', list: null, error: 'offline' } : { kind: 'ready', list },
+            refresh: () => {
+                live.refreshed += 1;
+                return Promise.resolve();
+            },
+        };
+    },
+}));
+const liveSession = (id: string, name: string, state = 'working') => ({
+    id,
+    name,
+    label: 'Ada',
+    account: null,
+    state,
+    since: null,
+    text: '',
+    more: false,
+    reply: true,
+    undelivered: [],
+});
 vi.mock('../../src/factory/connection', () => ({ useConnection: () => ({ origin: 'https://factory.example' }) }));
 vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate }), useIsFocused: () => shown.focused }));
 vi.mock('../../src/navigation/native-bar', () => ({ useNativeBar: () => {} }));
-vi.mock('../../src/factory/failure-banners', () => ({ FailureBanners: () => null }));
+const banners = { states: [] as unknown[] };
+vi.mock('../../src/factory/failure-banners', () => ({
+    FailureBanners: ({ states }: { states: unknown[] }) => {
+        banners.states = states;
+        return null;
+    },
+}));
 vi.mock('react-native', () => ({
     View: (props: Record<string, unknown>) => h('view', props),
     Linking: { openURL: (url: string) => openURL(url) },
@@ -150,8 +185,12 @@ vi.mock('../../src/ui', () => ({
 vi.mock('../../src/factory/phone-ui', () => ({
     SectionTitle: ({ children }: { children: ReactNode }) => h('text', { variant: 'section' }, children),
     FactoryCard: ({ children, testID }: { children: ReactNode; testID?: string }) => h('card', { testID }, children),
-    TapRow: (props: { children: ReactNode; label: string; testID: string; onPress: () => void }) =>
-        h('tap-row', { label: props.label, testID: props.testID, onPress: props.onPress }, props.children),
+    TapRow: (props: { children: ReactNode; label: string; testID: string; onPress: () => void; chevron?: boolean }) =>
+        h(
+            'tap-row',
+            { label: props.label, testID: props.testID, onPress: props.onPress, chevron: props.chevron },
+            props.children,
+        ),
 }));
 
 const { ItemPage, ProjectPage, SectionPage } = await import('../../src/factory/backlog-pages');
@@ -175,8 +214,9 @@ describe('a project page (P2)', () => {
     it("lists its items by state, in progress first, and opens an item's page", () => {
         const tree = render(h(ProjectPage, { route: { params: { project: 'factory' } } } as never));
         expect(sectionTitles(tree)).toEqual([
-            ['project-state-doing', ['Rulo icon, P1 · Doing · Factory Mobile']],
+            ['project-state-doing', ['Rulo icon, P1 · Doing · factory-app']],
             ['project-state-inbox', ['Native tabs, P2 · Inbox']],
+            ['project-sessions', ['factory-app, Working · Rulo icon']],
             ['project-done', ['Sign-in screen, P2 · Done']],
         ]);
         const row = tree.root.find(
@@ -184,6 +224,64 @@ describe('a project page (P2)', () => {
         );
         act(() => (row.props.onPress as () => void)());
         expect(navigate).toHaveBeenCalledWith('ProjectsItem', { item: 'factory-231' });
+    });
+
+    it('lists who holds its in-progress items, opening the live session of exactly that name', () => {
+        navigate.mockClear();
+        live.asked.length = 0;
+        const holderRow = (tree: ReactTestRenderer) =>
+            tree.root.find(
+                (node) => node.props.testID === 'project-session-factory-app' && (node.type as unknown) === 'tap-row',
+            );
+        // No live session by that name: the row says what it holds, and isn't a link.
+        live.sessions = [liveSession('s-9', 'Factory App')];
+        const plain = holderRow(render(h(ProjectPage, { route: { params: { project: 'factory' } } } as never)));
+        expect(plain.props.label).toBe('factory-app, Working · Rulo icon');
+        expect(plain.props.onPress).toBeNull();
+        expect(plain.props.chevron).toBe(false);
+        // One by exactly that name: its state, and the row opens it.
+        live.sessions = [liveSession('s-9', 'Factory App'), liveSession('s-1', 'factory-app', 'needs-you')];
+        const linked = holderRow(render(h(ProjectPage, { route: { params: { project: 'factory' } } } as never)));
+        expect(linked.props.label).toBe('factory-app, Needs you · Rulo icon');
+        expect(linked.props.chevron).toBe(true);
+        act(() => (linked.props.onPress as () => void)());
+        expect(navigate).toHaveBeenCalledWith('LiveSession', { id: 's-1' });
+        // The sessions are read only while something is held: Socio's items have no holder here.
+        live.asked.length = 0;
+        const socio = render(h(ProjectPage, { route: { params: { project: 'socio' } } } as never));
+        expect(socio.root.findAll((node) => node.props.testID === 'project-sessions')).toEqual([]);
+        expect(live.asked.every((active) => !active)).toBe(true);
+        live.sessions = [];
+    });
+
+    it('names each holder once, with how many items it holds', () => {
+        const tasks = [
+            {
+                id: 'h-1',
+                stream: 'factory',
+                title: 'One',
+                state: 'doing',
+                category: 'in_progress',
+                holder: 'factory-app',
+            },
+            {
+                id: 'h-2',
+                stream: 'factory',
+                title: 'Two',
+                state: 'review',
+                category: 'in_progress',
+                holder: 'factory-app',
+            },
+            { id: 'h-3', stream: 'factory', title: 'Three', state: 'doing', category: 'in_progress', holder: 'gates' },
+            { id: 'h-4', stream: 'factory', title: 'Four', state: 'inbox', category: 'not_started', holder: 'later' },
+        ];
+        shown.answer = { ...answer, items: readBacklogPage({ tasks }).items };
+        const tree = render(h(ProjectPage, { route: { params: { project: 'factory' } } } as never));
+        expect(sectionTitles(tree).find(([id]) => id === 'project-sessions')).toEqual([
+            'project-sessions',
+            ['factory-app, Working · One and 1 more', 'gates, Working · Three'],
+        ]);
+        shown.answer = answer;
     });
 
     it("says the project is gone when the backlog doesn't have it", () => {
@@ -194,7 +292,65 @@ describe('a project page (P2)', () => {
     });
 });
 
+describe('the live sessions on P2 and P4', () => {
+    it('shows a failed sessions read in the banners and reads it again on a pull, only where something is held', async () => {
+        live.failed = true;
+        const held = [
+            [ProjectPage, { project: 'factory' }],
+            [ItemPage, { item: 'factory-231' }],
+        ] as const;
+        for (const [page, params] of held) {
+            live.refreshed = 0;
+            render(h(page as never, { route: { params } } as never));
+            expect(banners.states).toContainEqual({ kind: 'failed', list: null, error: 'offline' });
+            await act(async () => {
+                await pull.refresh!();
+            });
+            expect(live.refreshed).toBe(1);
+        }
+        // Nothing held: the sessions read isn't shown or read again.
+        const unheld = [
+            [ProjectPage, { project: 'socio' }],
+            [ItemPage, { item: 'factory-227' }],
+        ] as const;
+        for (const [page, params] of unheld) {
+            live.refreshed = 0;
+            render(h(page as never, { route: { params } } as never));
+            expect(banners.states).toHaveLength(1);
+            await act(async () => {
+                await pull.refresh!();
+            });
+            expect(live.refreshed).toBe(0);
+        }
+        live.failed = false;
+    });
+});
+
 describe('an item page (P4)', () => {
+    it('shows who holds it as its Session, opening the live session of exactly that name, or Nobody yet', () => {
+        navigate.mockClear();
+        const sessionRow = (item: string) =>
+            render(h(ItemPage, { route: { params: { item } } } as never)).root.find(
+                (node) => node.props.testID === 'item-session-row' && (node.type as unknown) === 'tap-row',
+            );
+        live.sessions = [];
+        const plain = sessionRow('factory-231');
+        expect(plain.props.label).toBe('Session: factory-app');
+        expect(plain.props.onPress).toBeNull();
+        live.sessions = [liveSession('s-1', 'factory-app', 'idle')];
+        const linked = sessionRow('factory-231');
+        expect(linked.props.label).toBe('Session: factory-app, Idle');
+        expect(linked.props.chevron).toBe(true);
+        act(() => (linked.props.onPress as () => void)());
+        expect(navigate).toHaveBeenCalledWith('LiveSession', { id: 's-1' });
+        live.asked.length = 0;
+        const nobody = sessionRow('factory-227');
+        expect(nobody.props.label).toBe('Session: Nobody yet');
+        expect(nobody.props.onPress).toBeNull();
+        expect(live.asked.every((active) => !active)).toBe(true);
+        live.sessions = [];
+    });
+
     it('says what to do, its facts, and opens each pull request in the browser', () => {
         const tree = render(h(ItemPage, { route: { params: { item: 'factory-227' } } } as never));
         const words = tree.root.findAll((node) => (node.type as unknown) === 'text').map((node) => node.props.children);

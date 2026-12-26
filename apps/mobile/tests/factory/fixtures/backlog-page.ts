@@ -31,7 +31,7 @@ export const BACKLOG_TASKS = [
         state: 'doing',
         category: 'in_progress',
         priority: 'P1',
-        holder: 'Factory Mobile',
+        holder: 'factory-app',
         links: ['https://github.com/example/socio/pull/231'],
     }),
     item({

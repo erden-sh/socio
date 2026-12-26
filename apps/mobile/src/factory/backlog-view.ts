@@ -1,4 +1,5 @@
 import { type BacklogAnswer, type BacklogItem, type BacklogStream, itemsByCategory } from '../net/factory/backlog';
+import type { FactorySession } from '../net/factory/sessions';
 
 import { ago } from './waiting-view';
 
@@ -42,11 +43,73 @@ export const PULL_REQUESTS = 'Pull requests';
 /** How many rows each of a project page's sections shows before its "N more" row, which opens the whole section. */
 export const SECTION_SHOWN = 5;
 
+// Sessions on a project (factory-372, the lead's decision): who holds its in-progress items. A holder is the plugin's
+// `holder`, the agent name of the session in the item's worker seat (`work.agent` or a dispatch worker's agent, as
+// its key was issued: lowercase letters, digits, `.`, `_`, `-`). It links to a live session from the phone push only
+// when that session's name is the holder's exactly; nothing else is guessed.
+export const SESSIONS = 'Sessions';
+export const SESSION = 'Session';
+export const NOBODY_YET = 'Nobody yet';
+
+/** P1's count of a project's sessions: "1 session working", "2 sessions working". */
+export const sessionsWorkingLine = (n: number) => `${n} ${n === 1 ? 'session' : 'sessions'} working`;
+
+/** Who holds some of these items, each once, in the items' order. */
+function holdersOf(items: readonly BacklogItem[]): readonly string[] {
+    return [...new Set(items.flatMap((item) => (item.holder === null ? [] : [item.holder])))];
+}
+
+/** One of a project's sessions (P2): a holder of its in-progress items, and the items it holds. */
+export interface HolderRow {
+    readonly holder: string;
+    readonly items: readonly BacklogItem[];
+}
+
+/** A project's sessions (P2): the distinct holders of its in-progress items, in the backlog's order. */
+export function projectHolders(answer: BacklogAnswer | null, stream: string): readonly HolderRow[] {
+    if (answer === null || !answer.available) {
+        return [];
+    }
+    const working = itemsByCategory(answer.items, stream).inProgress;
+    return holdersOf(working).map((holder) => ({ holder, items: working.filter((item) => item.holder === holder) }));
+}
+
+/**
+ * A holder row's second line: its state, then what it holds ("Working · Rulo icon", "Idle · Rulo icon and 1 more").
+ * The state is its live session's when it has one, else "Working" (it holds in-progress work).
+ */
+export function holderLine(row: HolderRow, session: FactorySession | null): string {
+    const first = row.items[0]?.title ?? '';
+    const more = row.items.length - 1;
+    const state = session === null ? 'Working' : liveStateWord(session);
+    return more > 0 ? `${state} · ${first} and ${more} more` : `${state} · ${first}`;
+}
+
+/** The live session a holder names: the phone push's session whose name is exactly the holder's, else null. */
+export function holderSession(
+    holder: string | null,
+    sessions: readonly FactorySession[] | null,
+): FactorySession | null {
+    if (holder === null || sessions === null) {
+        return null;
+    }
+    return sessions.find((session) => session.name === holder) ?? null;
+}
+
+const SESSION_STATE_WORDS: Readonly<Record<string, string>> = {
+    'needs-you': 'Needs you',
+    working: 'Working',
+    idle: 'Idle',
+};
+
+/** A live session's state in words, for the row that opens it. */
+export const liveStateWord = (session: FactorySession) => SESSION_STATE_WORDS[session.state] ?? 'Live';
+
 /** One project row (P1): its name, and what's in progress and to do. */
 export interface ProjectRow {
     readonly id: string;
     readonly name: string;
-    /** What's in progress and to do: "1 in progress · 2 to do". */
+    /** What's in progress, to do, and its sessions: "1 in progress · 2 to do · 1 session working". */
     readonly line: string;
 }
 
@@ -57,7 +120,12 @@ export function projectRows(answer: BacklogAnswer | null): readonly ProjectRow[]
     }
     return answer.streams.map((stream) => {
         const groups = itemsByCategory(answer.items, stream.id);
-        const parts = [`${groups.inProgress.length} in progress`, `${groups.notStarted.length} to do`];
+        const working = holdersOf(groups.inProgress).length;
+        const parts = [
+            `${groups.inProgress.length} in progress`,
+            `${groups.notStarted.length} to do`,
+            ...(working === 0 ? [] : [sessionsWorkingLine(working)]),
+        ];
         return { id: stream.id, name: stream.name, line: parts.join(' · ') };
     });
 }
@@ -173,7 +241,7 @@ export function itemPlace(item: BacklogItem, stream: BacklogStream | null): stri
     return `${stream?.name ?? item.stream} · ${stateWord(item.state)}`;
 }
 
-/** An item page's facts (P4), each a label and its value; only the ones it has. */
+/** An item page's facts (P4), each a label and its value; only the ones it has. Who holds it is its Session row. */
 export function itemFacts(
     item: BacklogItem,
     now: number,
@@ -181,7 +249,6 @@ export function itemFacts(
     return [
         { label: 'State', value: stateWord(item.state) },
         ...(item.priority === null ? [] : [{ label: 'Priority', value: item.priority }]),
-        { label: 'Held by', value: item.holder ?? 'Nobody yet' },
         ...(item.updatedAt === null ? [] : [{ label: 'Changed', value: ago(item.updatedAt, now) }]),
         { label: 'Item', value: item.id },
     ];

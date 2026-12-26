@@ -645,7 +645,7 @@ export function fixtureAnswers(now: number) {
         tasks: [
             item('factory-231', 'factory', 'Rulo icon', 'doing', 'in_progress', 1, {
                 priority: 'P1',
-                holder: 'Factory Mobile',
+                holder: 'factory-app',
                 statement:
                     'Render Rulo at rest pose on charcoal, check it at 60 px, and wire it into the app config for iOS and Android.',
                 links: ['https://github.com/erden-sh/socio/pull/231'],
@@ -659,9 +659,9 @@ export function fixtureAnswers(now: number) {
             item('factory-224', 'factory', 'Approval cards', 'done', 'closed', 6),
             item('socio-78', 'socio', 'Checks passing on every push', 'review', 'in_progress', 1, {
                 priority: 'P0',
-                holder: 'Socio Main',
+                holder: 'socio-factory',
             }),
-            item('socio-80', 'socio', 'Data views on LAB', 'doing', 'in_progress', 2, { holder: 'Socio Data' }),
+            item('socio-80', 'socio', 'Data views on LAB', 'doing', 'in_progress', 2, { holder: 'socio-data' }),
             item('erden-12', 'erden', 'Keep the v1 tags on the old registry for 30 days?', 'inbox', 'not_started', 1),
         ],
         remaining: 0,
