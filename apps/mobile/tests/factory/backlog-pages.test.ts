@@ -120,16 +120,20 @@ vi.mock('../../src/factory/use-backlog', () => ({
     },
 }));
 // The phone push's live sessions, as useFactoryResource('sessions') gives them; `asked` is each read's `active`.
-const live = { sessions: [] as unknown[], asked: [] as boolean[] };
+const live = { sessions: [] as unknown[], asked: [] as boolean[], failed: false, refreshed: 0 };
 vi.mock('../../src/factory/use-resource', () => ({
     useFactoryResource: (_connection: unknown, key: string, options: { active?: boolean } = {}) => {
         if (key !== 'sessions') {
             throw new Error(`unexpected read: ${key}`);
         }
         live.asked.push(options.active ?? true);
+        const list = { sessions: live.sessions, now: NOW };
         return {
-            state: { kind: 'ready', list: { sessions: live.sessions, now: NOW } },
-            refresh: () => Promise.resolve(),
+            state: live.failed ? { kind: 'failed', list: null, error: 'offline' } : { kind: 'ready', list },
+            refresh: () => {
+                live.refreshed += 1;
+                return Promise.resolve();
+            },
         };
     },
 }));
@@ -148,7 +152,13 @@ const liveSession = (id: string, name: string, state = 'working') => ({
 vi.mock('../../src/factory/connection', () => ({ useConnection: () => ({ origin: 'https://factory.example' }) }));
 vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate }), useIsFocused: () => shown.focused }));
 vi.mock('../../src/navigation/native-bar', () => ({ useNativeBar: () => {} }));
-vi.mock('../../src/factory/failure-banners', () => ({ FailureBanners: () => null }));
+const banners = { states: [] as unknown[] };
+vi.mock('../../src/factory/failure-banners', () => ({
+    FailureBanners: ({ states }: { states: unknown[] }) => {
+        banners.states = states;
+        return null;
+    },
+}));
 vi.mock('react-native', () => ({
     View: (props: Record<string, unknown>) => h('view', props),
     Linking: { openURL: (url: string) => openURL(url) },
@@ -273,6 +283,40 @@ describe('a project page (P2)', () => {
         expect(
             tree.root.findAll((node) => (node.type as unknown) === 'text').map((node) => node.props.children),
         ).toEqual(["This project isn't in the backlog anymore."]);
+    });
+});
+
+describe('the live sessions on P2 and P4', () => {
+    it('shows a failed sessions read in the banners and reads it again on a pull, only where something is held', async () => {
+        live.failed = true;
+        const held = [
+            [ProjectPage, { project: 'factory' }],
+            [ItemPage, { item: 'factory-231' }],
+        ] as const;
+        for (const [page, params] of held) {
+            live.refreshed = 0;
+            render(h(page as never, { route: { params } } as never));
+            expect(banners.states).toContainEqual({ kind: 'failed', list: null, error: 'offline' });
+            await act(async () => {
+                await pull.refresh!();
+            });
+            expect(live.refreshed).toBe(1);
+        }
+        // Nothing held: the sessions read isn't shown or read again.
+        const unheld = [
+            [ProjectPage, { project: 'socio' }],
+            [ItemPage, { item: 'factory-227' }],
+        ] as const;
+        for (const [page, params] of unheld) {
+            live.refreshed = 0;
+            render(h(page as never, { route: { params } } as never));
+            expect(banners.states).toHaveLength(1);
+            await act(async () => {
+                await pull.refresh!();
+            });
+            expect(live.refreshed).toBe(0);
+        }
+        live.failed = false;
     });
 });
 

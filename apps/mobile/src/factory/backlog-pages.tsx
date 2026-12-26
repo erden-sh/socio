@@ -78,11 +78,19 @@ export function ProjectPage({ route }: ProjectProps) {
 
 /**
  * The live sessions, read only while `active` (the page shows and something is held): a holder's row opens one only
- * when its name is the holder's. Null until read, or when the read failed with nothing kept.
+ * when its name is the holder's. `sessions` is null until read, or when the read failed with nothing kept; `states`
+ * holds the read for the page's failure banners while it matters (something is held), and `refresh` reads it again
+ * on a pull then.
  */
-function useLiveSessions(connection: BrokerConnection, active: boolean): readonly FactorySession[] | null {
-    const sessions = useFactoryResource(connection, 'sessions', { active });
-    return sessions.state.kind === 'loading' ? null : (sessions.state.list?.sessions ?? null);
+function useLiveSessions(connection: BrokerConnection, active: boolean) {
+    const read = useFactoryResource(connection, 'sessions', { active });
+    const sessions: readonly FactorySession[] | null =
+        read.state.kind === 'loading' ? null : (read.state.list?.sessions ?? null);
+    return {
+        sessions,
+        states: active ? [read.state] : [],
+        refresh: active ? read.refresh : () => Promise.resolve(),
+    };
 }
 
 /** What opens a holder's live session, or null when the push has none by its name. */
@@ -95,12 +103,14 @@ function ConnectedProject({ connection, id }: { readonly connection: BrokerConne
     const navigation = useNavigation<NativeStackNavigationProp<ProjectsStack>>();
     const focused = useIsFocused();
     const backlog = useBacklog(connection, focused);
-    const refreshControl = usePullToRefresh(backlog.refresh);
     const answer = backlog.state.kind === 'loading' ? null : backlog.state.list;
     const stream = findStream(answer, id);
     const sections = stream === null ? null : projectSections(answer, stream.id);
     const holders = stream === null ? [] : projectHolders(answer, stream.id);
     const live = useLiveSessions(connection, focused && holders.length > 0);
+    const refreshControl = usePullToRefresh(async () => {
+        await Promise.all([backlog.refresh(), live.refresh()]);
+    });
     const openSession = useOpenSession();
     useNativeBar({ title: stream?.name ?? 'Project' });
     const open = (item: BacklogItem) => () => navigation.navigate('ProjectsItem', { item: item.id });
@@ -108,7 +118,7 @@ function ConnectedProject({ connection, id }: { readonly connection: BrokerConne
     const empty = sections !== null && sections.groups.length + sections.done.length === 0;
     return (
         <Screen testID="projects-project" edges={EDGES} grouped refreshControl={refreshControl}>
-            <FailureBanners states={[backlog.state]} />
+            <FailureBanners states={[backlog.state, ...live.states]} />
             <Missing answer={answer} found={stream !== null} gone={PROJECT_GONE} partial={partial} />
             {empty && partial === null ? <Text tone="muted">{NO_ITEMS}</Text> : null}
             {sections === null ? null : (
@@ -123,7 +133,7 @@ function ConnectedProject({ connection, id }: { readonly connection: BrokerConne
                             testID={`project-state-${group.state}`}
                         />
                     ))}
-                    <HolderSection holders={holders} live={live} openSession={openSession} />
+                    <HolderSection holders={holders} live={live.sessions} openSession={openSession} />
                     <ItemSection
                         title={DONE}
                         items={sections.done}
@@ -281,22 +291,23 @@ export function ItemPage({ route }: ItemProps) {
 function ConnectedItem({ connection, id }: { readonly connection: BrokerConnection; readonly id: string }) {
     const focused = useIsFocused();
     const backlog = useBacklog(connection, focused);
-    // A pull reads the backlog and, for a cut statement, the item whole again (a failed read recovers there).
     const [attempt, setAttempt] = useState(0);
-    const refreshControl = usePullToRefresh(async () => {
-        setAttempt((n) => n + 1);
-        await backlog.refresh();
-    });
     const answer = backlog.state.kind === 'loading' ? null : backlog.state.list;
     const item = findItem(answer, id);
     const stream = item === null ? null : findStream(answer, item.stream);
     const statement = useWholeStatement(connection, item, focused, attempt);
     const live = useLiveSessions(connection, focused && item?.holder != null);
-    const session = holderSession(item?.holder ?? null, live);
+    const session = holderSession(item?.holder ?? null, live.sessions);
     const openSession = useOpenSession();
+    // A pull reads the backlog, the live sessions when the item is held, and, for a cut statement, the item whole
+    // again (a failed read recovers there).
+    const refreshControl = usePullToRefresh(async () => {
+        setAttempt((n) => n + 1);
+        await Promise.all([backlog.refresh(), live.refresh()]);
+    });
     return (
         <Screen testID="projects-item" edges={EDGES} grouped refreshControl={refreshControl}>
-            <FailureBanners states={[backlog.state]} />
+            <FailureBanners states={[backlog.state, ...live.states]} />
             <Missing answer={answer} found={item !== null} gone={ITEM_GONE} partial={unreadableNote(answer)} />
             {item === null ? null : (
                 <ItemBody
