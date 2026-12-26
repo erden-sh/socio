@@ -95,6 +95,17 @@ function resultByTask(waiting: WaitingList | null): ReadonlyMap<string, string> 
     return byTask;
 }
 
+/** The task states the broker had when the filter's groups were written; any other is `other`. */
+const KNOWN_TASK_STATES: ReadonlySet<string> = new Set([
+    'queued',
+    'waiting',
+    'running',
+    'parked',
+    'done',
+    'canceled',
+    'failed',
+]);
+
 function taskRow(task: WorkTask, asked: string | undefined, result: string | undefined): SessionRow {
     const base = {
         key: `task:${task.id}`,
@@ -105,7 +116,8 @@ function taskRow(task: WorkTask, asked: string | undefined, result: string | und
         stop: task.open && !task.chat ? task : null,
     };
     if (asked !== undefined && !taskEnded(task.state)) {
-        return { ...base, state: WAITING_ON_YOU, tone: 'waiting', preview: asked, rank: 0, group: 'attention' };
+        const group = KNOWN_TASK_STATES.has(task.state) ? 'attention' : 'other';
+        return { ...base, state: WAITING_ON_YOU, tone: 'waiting', preview: asked, rank: 0, group };
     }
     if (!task.open) {
         const failed = task.state === 'failed';
@@ -133,9 +145,9 @@ function taskRow(task: WorkTask, asked: string | undefined, result: string | und
         tone: 'quiet',
         preview: null,
         rank: 1,
-        // Queued (waiting for a slot or something other than you) is held; an open state the broker didn't
+        // Queued, or waiting with no ask of yours in view, is held; an open state the broker didn't
         // have when this was written shows only under Everything.
-        group: task.state === 'queued' ? 'held' : 'other',
+        group: task.state === 'queued' || task.state === 'waiting' ? 'held' : 'other',
     };
 }
 

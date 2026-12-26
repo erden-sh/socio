@@ -79,6 +79,32 @@ describe("a tab's filter, over the fixture broker's lists", () => {
         );
         expect(unknown).toHaveLength(3);
         expect(showRows(unknown, 'all')).toHaveLength(3);
+        // With an ask of yours open on each, an unknown state still stays out of Waiting on you.
+        const waiting = readWaiting({
+            now: 0,
+            items: ['t-open', 't-closed'].map((task, index) => ({
+                type: 'question',
+                task,
+                goal: 'Goal',
+                question: 'q-1',
+                text: 'Which?',
+                account: null,
+                label: 'Ada',
+                at: index,
+            })),
+        });
+        const asked = sessionRows(
+            [
+                { ...QUEUED, id: 't-open', state: 'future_state' } as WorkTask,
+                { ...QUEUED, id: 't-closed', state: 'future_state', open: false } as WorkTask,
+            ],
+            [],
+            waiting,
+        );
+        expect(asked.map((row) => row.state)).toEqual(['Waiting on you', 'Waiting on you']);
+        expect(showRows(asked, 'attention')).toEqual([]);
+        // A known waiting task with no ask in view (the waiting list unread) is held.
+        expect(showRows(sessionRows([{ ...QUEUED, state: 'waiting' } as WorkTask], [], null), 'held')).toHaveLength(1);
         expect(
             SESSIONS_SHOW.flatMap((choice) => (choice.value === 'all' ? [] : showRows(unknown, choice.value))),
         ).toEqual([]);
