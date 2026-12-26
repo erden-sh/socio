@@ -838,6 +838,14 @@ export function createPluginConnection({
         if (item !== undefined) {
             return readItem(item.op, searchParams, item.key, signal);
         }
+        if (pathname === '/api/backlog') {
+            // The factory's backlog (backlog.ts): the plugin's own data, not a machine's, so no machine to pick.
+            const offset = searchParams.get('offset');
+            return session.fetch(
+                offset === null ? '/api/app/backlog' : `/api/app/backlog?offset=${encodeURIComponent(offset)}`,
+                { headers: { accept: 'application/json' }, signal },
+            );
+        }
         if (pathname === '/api/live') {
             // Capacity's live status: the plugin's own board, every linked machine's latest reading, as the plugin
             // answers it (machines.ts `readMachines` reads either that or a broker's Live snapshot).
