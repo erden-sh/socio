@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { View } from 'react-native';
 import type { ImageSourcePropType } from 'react-native';
-import Svg, { ClipPath, Defs, Image as SvgImage, Path } from 'react-native-svg';
+import Svg, { ClipPath, Defs, Image as SvgImage, LinearGradient, Path, Stop } from 'react-native-svg';
 
 import { squirclePath } from './squircle-path';
 
@@ -14,12 +14,14 @@ import { squirclePath } from './squircle-path';
 
 export interface SquircleProps {
     readonly size: number;
-    readonly color: string;
+    /** The fill: one color, or a gradient at CSS's 140° (from the top left toward the bottom right). */
+    readonly color: string | { readonly from: string; readonly to: string };
     readonly children?: ReactNode;
     readonly testID?: string;
 }
 
 export function Squircle({ size, color, children, testID }: SquircleProps) {
+    const gradientId = `squircle-fill-${size}`;
     return (
         <View
             testID={testID}
@@ -29,7 +31,15 @@ export function Squircle({ size, color, children, testID }: SquircleProps) {
             style={{ width: size, height: size }}
         >
             <Svg width={size} height={size} style={{ position: 'absolute' }}>
-                <Path d={squirclePath(size)} fill={color} />
+                {typeof color === 'string' ? null : (
+                    <Defs>
+                        <LinearGradient id={gradientId} x1="0.18" y1="0.12" x2="0.82" y2="0.88">
+                            <Stop offset="0" stopColor={color.from} />
+                            <Stop offset="1" stopColor={color.to} />
+                        </LinearGradient>
+                    </Defs>
+                )}
+                <Path d={squirclePath(size)} fill={typeof color === 'string' ? color : `url(#${gradientId})`} />
             </Svg>
             {children}
         </View>

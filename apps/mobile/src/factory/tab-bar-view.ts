@@ -4,7 +4,19 @@ import type { RowGroup, SessionRow } from './sessions-view';
 // The words and filters of the Factory tabs' bars (tab-bar.tsx). A filter only narrows what a tab already
 // read: nothing is read again, and the tab's badge still counts everything. Under Node, like the views.
 
-export const TAB_AVATAR_PT = 32;
+/** The workspace tile at a tab root's bar start (board I1, S1, P1: `.ws-logo`), 28 pt in the bar's glass circle. */
+export const TAB_AVATAR_PT = 28;
+/** The tile's fill, the board's teal gradient (140°), and its letter's color: the same in light and dark. */
+export const WORKSPACE_TILE = { from: '#4f9d90', to: '#2b6b62', letter: '#ffffff' } as const;
+/** The name the tile's letter comes from where no workspace is open (the fixture build only). */
+export const NO_WORKSPACE_NAME = 'Factory';
+
+/** The tile's letter: the workspace name's first letter or digit, upper-cased ("ING" → "I"); "?" for none. */
+export function workspaceLetter(name: string): string {
+    const first = Array.from(name).find((char) => /[\p{L}\p{N}]/u.test(char));
+    return first === undefined ? '?' : first.toLocaleUpperCase();
+}
+
 export const FILTER_SYMBOL = 'line.3.horizontal.decrease';
 export const SIGN_OUT = 'Sign out';
 export const WORKSPACE_MENU_HINT = 'Opens the workspace menu, with Sign out.';
