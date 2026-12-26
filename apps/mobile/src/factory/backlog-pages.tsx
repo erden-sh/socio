@@ -24,13 +24,16 @@ import {
     itemLine,
     itemPlace,
     liveStateWord,
-    moreDoneLine,
+    moreLine,
     NO_ITEMS,
     NOBODY_YET,
     NOT_IN_WHAT_WAS_READ,
     PROJECT_GONE,
     projectHolders,
+    projectSection,
     projectSections,
+    SECTION_EMPTY,
+    SECTION_SHOWN,
     stateChip,
     PULL_REQUESTS,
     pullRequestName,
@@ -49,7 +52,8 @@ import { useFactoryResource } from './use-resource';
 
 // A project (board P2) and a work item (P4) of the factory's backlog, pushed in the Projects tab. The backlog
 // has no goals yet, so P2 lists the project's items by state where the board lists goals (the lead's decision):
-// a group per state, the in-progress states first, then the latest done. P4 says what to do (read whole when
+// a group per state, the in-progress states first, then the latest done, each section's first five and an "N more" row
+// that opens the whole section on its own page (a project's Inbox can hold over a hundred). P4 says what to do (read whole when
 // the list cut it), who holds it, and its pull requests, which open in the browser. Read only, as Projects is.
 // Sessions (factory-372): P2 lists who holds the project's in-progress items, and P4's Session row who holds the item;
 // each opens its live session when the phone push has one by exactly that name (backlog-view.ts holderSession).
@@ -57,6 +61,7 @@ import { useFactoryResource } from './use-resource';
 const EDGES = ['right', 'bottom', 'left'] as const;
 
 type ProjectProps = Pick<NativeStackScreenProps<ProjectsStack, 'ProjectsProject'>, 'route'>;
+type SectionProps = Pick<NativeStackScreenProps<ProjectsStack, 'ProjectsSection'>, 'route'>;
 type ItemProps = Pick<NativeStackScreenProps<ProjectsStack, 'ProjectsItem'>, 'route'>;
 
 function SignIn({ testID }: { readonly testID: string }) {
@@ -114,6 +119,7 @@ function ConnectedProject({ connection, id }: { readonly connection: BrokerConne
     const openSession = useOpenSession();
     useNativeBar({ title: stream?.name ?? 'Project' });
     const open = (item: BacklogItem) => () => navigation.navigate('ProjectsItem', { item: item.id });
+    const more = (state: string | null) => () => navigation.navigate('ProjectsSection', { project: id, state });
     const partial = unreadableNote(answer);
     const empty = sections !== null && sections.groups.length + sections.done.length === 0;
     return (
@@ -128,8 +134,8 @@ function ConnectedProject({ connection, id }: { readonly connection: BrokerConne
                             key={group.state}
                             title={group.title}
                             items={group.items}
-                            count={group.items.length}
                             open={open}
+                            more={more(group.state)}
                             testID={`project-state-${group.state}`}
                         />
                     ))}
@@ -137,12 +143,60 @@ function ConnectedProject({ connection, id }: { readonly connection: BrokerConne
                     <ItemSection
                         title={DONE}
                         items={sections.done}
-                        count={sections.done.length + sections.moreDone}
                         open={open}
+                        more={more(null)}
                         testID="project-done"
                     />
-                    {sections.moreDone === 0 ? null : <Text tone="muted">{moreDoneLine(sections.moreDone)}</Text>}
                 </>
+            )}
+        </Screen>
+    );
+}
+
+export function SectionPage({ route }: SectionProps) {
+    const connection = useConnection();
+    return connection === null ? (
+        <SignIn testID="projects-section" />
+    ) : (
+        <ConnectedSection connection={connection} project={route.params.project} state={route.params.state} />
+    );
+}
+
+/** One section of a project page whole (P2's "N more"): every item in one state, or every done one, the latest first. */
+function ConnectedSection({
+    connection,
+    project,
+    state,
+}: {
+    readonly connection: BrokerConnection;
+    readonly project: string;
+    readonly state: string | null;
+}) {
+    const navigation = useNavigation<NativeStackNavigationProp<ProjectsStack>>();
+    const backlog = useBacklog(connection, useIsFocused());
+    const refreshControl = usePullToRefresh(backlog.refresh);
+    const answer = backlog.state.kind === 'loading' ? null : backlog.state.list;
+    const stream = findStream(answer, project);
+    const section = stream === null ? null : projectSection(answer, stream.id, state);
+    useNativeBar({ title: section === null ? 'Project' : `${section.title} · ${stream?.name ?? ''}` });
+    const open = (item: BacklogItem) => () => navigation.navigate('ProjectsItem', { item: item.id });
+    const partial = unreadableNote(answer);
+    return (
+        <Screen testID="projects-section" edges={EDGES} grouped refreshControl={refreshControl}>
+            <FailureBanners states={[backlog.state]} />
+            <Missing answer={answer} found={stream !== null} gone={PROJECT_GONE} partial={partial} />
+            {section === null ? null : section.items.length === 0 ? (
+                partial === null ? (
+                    <Text tone="muted">{SECTION_EMPTY}</Text>
+                ) : null
+            ) : (
+                <ItemSection
+                    title={section.title}
+                    items={section.items}
+                    open={open}
+                    more={null}
+                    testID="section-items"
+                />
             )}
         </Screen>
     );
@@ -227,32 +281,37 @@ function HolderSection({
     );
 }
 
-/** One section of a project's items, as one grouped card of rows; nothing when it has none. */
+/**
+ * One section of a project's items, as one grouped card of rows, its heading counting all it holds; nothing when it has
+ * none. With `more`, only the first `SECTION_SHOWN` rows show, then an "N more" row that opens the whole section.
+ */
 function ItemSection({
     title,
     items,
-    count,
     open,
+    more,
     testID,
 }: {
     readonly title: string;
     readonly items: readonly BacklogItem[];
-    /** All the section holds, which may be more than its rows (Done shows the latest few). */
-    readonly count: number;
     readonly open: (item: BacklogItem) => () => void;
+    /** Opens the whole section; null on that page, which shows every row. */
+    readonly more: (() => void) | null;
     readonly testID: string;
 }) {
     if (items.length === 0) {
         return null;
     }
+    const shown = more === null ? items : items.slice(0, SECTION_SHOWN);
+    const rest = items.length - shown.length;
     return (
         <View className="gap-2" testID={testID}>
             <View className="flex-row items-baseline justify-between">
                 <SectionTitle>{title}</SectionTitle>
-                <Text tone="muted">{String(count)}</Text>
+                <Text tone="muted">{String(items.length)}</Text>
             </View>
             <GroupedCard>
-                {items.map((item, index) => {
+                {shown.map((item, index) => {
                     const line = itemLine(item);
                     return (
                         <TapRow
@@ -273,6 +332,19 @@ function ItemSection({
                         </TapRow>
                     );
                 })}
+                {rest === 0 || more === null ? null : (
+                    <TapRow
+                        bare
+                        separated
+                        chevron
+                        onPress={more}
+                        label={`${moreLine(rest)}, ${title}`}
+                        hint="Opens the whole list."
+                        testID={`${testID}-more`}
+                    >
+                        <Text tone="muted">{moreLine(rest)}</Text>
+                    </TapRow>
+                )}
             </GroupedCard>
         </View>
     );
