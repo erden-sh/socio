@@ -12,6 +12,15 @@ export const NO_BACKLOG_PROJECTS = 'No projects yet.';
 export const PROJECT_GONE = "This project isn't in the backlog anymore.";
 export const ITEM_GONE = "This item isn't in the backlog anymore.";
 export const NO_ITEMS = 'Nothing in this project yet.';
+/** Items the backlog sent that couldn't be read (no id, title or project): counts and lists may be short. */
+export function unreadableNote(answer: BacklogAnswer | null): string | null {
+    if (answer === null || !answer.available || answer.unreadable === 0) {
+        return null;
+    }
+    const n = answer.unreadable;
+    return `${n} ${n === 1 ? 'item' : 'items'} in the backlog couldn't be read, so what shows here may be short.`;
+}
+export const NOT_IN_WHAT_WAS_READ = "This isn't in the part of the backlog that could be read.";
 export const IN_PROGRESS = 'In progress';
 export const TO_DO = 'To do';
 export const DONE = 'Done';

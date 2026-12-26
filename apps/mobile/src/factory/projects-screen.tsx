@@ -1,4 +1,4 @@
-import { useNavigation } from '@react-navigation/native';
+import { useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { View } from 'react-native';
 
@@ -7,7 +7,14 @@ import { useScheme } from '../theme/scheme';
 import { theme, type ToneName } from '../theme/theme';
 import { Banner, GroupedCard, Screen, Squircle, Text, usePullToRefresh } from '../ui';
 
-import { BACKLOG_UNAVAILABLE, NO_BACKLOG_PROJECTS, type ProjectRow, projectRows, projectTone } from './backlog-view';
+import {
+    BACKLOG_UNAVAILABLE,
+    NO_BACKLOG_PROJECTS,
+    type ProjectRow,
+    projectRows,
+    projectTone,
+    unreadableNote,
+} from './backlog-view';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { TapRow } from './phone-ui';
@@ -43,19 +50,25 @@ export function ProjectsScreen() {
 
 function ConnectedProjects({ connection }: { readonly connection: NonNullable<ReturnType<typeof useConnection>> }) {
     const navigation = useNavigation<NativeStackNavigationProp<ProjectsStack>>();
-    const backlog = useBacklog(connection);
+    const backlog = useBacklog(connection, useIsFocused());
     const refreshControl = usePullToRefresh(backlog.refresh);
     const answer = backlog.state.kind === 'loading' ? null : backlog.state.list;
     const rows = projectRows(answer);
+    const partial = unreadableNote(answer);
     return (
         <Screen testID="projects-screen" edges={EDGES} grouped refreshControl={refreshControl}>
             <FailureBanners states={[backlog.state]} />
+            {partial === null ? null : (
+                <Banner tone="warning" testID="projects-partial">
+                    {partial}
+                </Banner>
+            )}
             {answer !== null && !answer.available ? (
                 <Text tone="muted" testID="projects-unavailable">
                     {BACKLOG_UNAVAILABLE}
                 </Text>
             ) : null}
-            {rows !== null && rows.length === 0 ? (
+            {rows !== null && rows.length === 0 && partial === null ? (
                 <Text tone="muted" testID="projects-empty">
                     {NO_BACKLOG_PROJECTS}
                 </Text>

@@ -1,12 +1,14 @@
 import { createElement as h, type ReactNode } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+    BACKLOG_UNAVAILABLE,
     DONE_SHOWN,
     itemFacts,
     itemLine,
     moreDoneLine,
+    NOT_IN_WHAT_WAS_READ,
     projectSections,
     projectTone,
     pullRequestName,
@@ -74,11 +76,15 @@ describe("a backlog item's words", () => {
 
 const navigate = vi.fn();
 const openURL = vi.fn((_url: string) => Promise.resolve(true));
+const shown = { answer: answer as BacklogAnswer, focused: true, active: [] as boolean[] };
 vi.mock('../../src/factory/use-backlog', () => ({
-    useBacklog: () => ({ state: { kind: 'ready', list: answer }, refresh: () => Promise.resolve() }),
+    useBacklog: (_connection: unknown, active: boolean) => {
+        shown.active.push(active);
+        return { state: { kind: 'ready', list: shown.answer }, refresh: () => Promise.resolve() };
+    },
 }));
 vi.mock('../../src/factory/connection', () => ({ useConnection: () => ({ origin: 'https://factory.example' }) }));
-vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate }) }));
+vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate }), useIsFocused: () => shown.focused }));
 vi.mock('../../src/navigation/native-bar', () => ({ useNativeBar: () => {} }));
 vi.mock('../../src/factory/failure-banners', () => ({ FailureBanners: () => null }));
 vi.mock('react-native', () => ({
@@ -86,7 +92,7 @@ vi.mock('react-native', () => ({
     Linking: { openURL: (url: string) => openURL(url) },
 }));
 vi.mock('../../src/ui', () => ({
-    Banner: ({ children }: { children: ReactNode }) => h('banner', null, children),
+    Banner: ({ children }: { children: ReactNode }) => h('banner', null, h('text', null, children)),
     GroupedCard: ({ children }: { children: ReactNode }) => h('grouped', null, children),
     RowSeparator: () => h('separator'),
     ROW_INSET: 16,
@@ -160,5 +166,56 @@ describe('an item page (P4)', () => {
             'What to do',
             'Render Rulo at rest pose on charcoal, check it at 60 px, and wire it into the app config.',
         ]);
+    });
+});
+
+const words = (tree: ReactTestRenderer) =>
+    tree.root.findAll((node) => (node.type as unknown) === 'text').map((node) => node.props.children as string);
+const projectPage = (project: string) => render(h(ProjectPage, { route: { params: { project } } } as never));
+const itemPage = (item: string) => render(h(ItemPage, { route: { params: { item } } } as never));
+
+describe('the pages when the backlog is short or not shared', () => {
+    beforeEach(() => {
+        shown.answer = answer;
+        shown.focused = true;
+        shown.active.length = 0;
+    });
+
+    it('warns when items could not be read, and says neither "nothing here" nor "gone"', () => {
+        shown.answer = { ...answer, items: answer.items.filter((item) => item.stream !== 'erden'), unreadable: 2 };
+        const partial = "2 items in the backlog couldn't be read, so what shows here may be short.";
+        expect(words(projectPage('erden'))).toEqual([partial]);
+        expect(words(itemPage('erden-12'))).toEqual([partial, NOT_IN_WHAT_WAS_READ]);
+        expect(words(projectPage('factory'))[0]).toBe(partial);
+    });
+
+    it('says the backlog is not shared, never that the project or item is gone', () => {
+        shown.answer = { available: false };
+        expect(words(projectPage('factory'))).toEqual([BACKLOG_UNAVAILABLE]);
+        expect(words(itemPage('factory-231'))).toEqual([BACKLOG_UNAVAILABLE]);
+    });
+
+    it('counts every done item in its heading, not only the rows shown', () => {
+        const done = Array.from({ length: DONE_SHOWN + 2 }, (_, n) => ({
+            id: `d-${n}`,
+            stream: 'factory',
+            title: `Done ${n}`,
+            category: 'closed',
+            updated_at: NOW - n * 60_000,
+        }));
+        shown.answer = { ...answer, items: readBacklogPage({ items: done }).items };
+        const tree = projectPage('factory');
+        const section = tree.root.find(
+            (node) => node.props.testID === 'project-done' && (node.type as unknown) === 'view',
+        );
+        expect(words({ root: section } as never).slice(0, 2)).toEqual(['Done', '7']);
+        expect(section.findAll((node) => (node.type as unknown) === 'tap-row')).toHaveLength(DONE_SHOWN);
+    });
+
+    it('reads the backlog only while the page shows', () => {
+        shown.focused = false;
+        projectPage('factory');
+        itemPage('factory-231');
+        expect(shown.active).toEqual([false, false]);
     });
 });

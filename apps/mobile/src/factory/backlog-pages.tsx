@@ -1,14 +1,15 @@
-import { useNavigation } from '@react-navigation/native';
+import { useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Fragment } from 'react';
 import { Linking, View } from 'react-native';
 
 import { useNativeBar } from '../navigation/native-bar';
-import type { BacklogItem } from '../net/factory/backlog';
+import type { BacklogAnswer, BacklogItem } from '../net/factory/backlog';
 import type { BrokerConnection } from '../net/factory/waiting';
 import { Banner, GroupedCard, RowSeparator, ROW_INSET, Screen, Text, usePullToRefresh } from '../ui';
 
 import {
+    BACKLOG_UNAVAILABLE,
     DONE,
     findItem,
     findStream,
@@ -19,11 +20,13 @@ import {
     itemPlace,
     moreDoneLine,
     NO_ITEMS,
+    NOT_IN_WHAT_WAS_READ,
     PROJECT_GONE,
     projectSections,
     PULL_REQUESTS,
     pullRequestName,
     TO_DO,
+    unreadableNote,
     WHAT_TO_DO,
 } from './backlog-view';
 import { useConnection } from './connection';
@@ -61,29 +64,43 @@ export function ProjectPage({ route }: ProjectProps) {
 
 function ConnectedProject({ connection, id }: { readonly connection: BrokerConnection; readonly id: string }) {
     const navigation = useNavigation<NativeStackNavigationProp<ProjectsStack>>();
-    const backlog = useBacklog(connection);
+    const backlog = useBacklog(connection, useIsFocused());
     const refreshControl = usePullToRefresh(backlog.refresh);
     const answer = backlog.state.kind === 'loading' ? null : backlog.state.list;
     const stream = findStream(answer, id);
     const sections = stream === null ? null : projectSections(answer, stream.id);
     useNativeBar({ title: stream?.name ?? 'Project' });
     const open = (item: BacklogItem) => () => navigation.navigate('ProjectsItem', { item: item.id });
+    const partial = unreadableNote(answer);
     const empty = sections !== null && sections.inProgress.length + sections.toDo.length + sections.done.length === 0;
     return (
         <Screen testID="projects-project" edges={EDGES} grouped refreshControl={refreshControl}>
             <FailureBanners states={[backlog.state]} />
-            {answer !== null && stream === null ? <Text tone="muted">{PROJECT_GONE}</Text> : null}
-            {empty ? <Text tone="muted">{NO_ITEMS}</Text> : null}
+            <Missing answer={answer} found={stream !== null} gone={PROJECT_GONE} partial={partial} />
+            {empty && partial === null ? <Text tone="muted">{NO_ITEMS}</Text> : null}
             {sections === null ? null : (
                 <>
                     <ItemSection
                         title={IN_PROGRESS}
                         items={sections.inProgress}
+                        count={sections.inProgress.length}
                         open={open}
                         testID="project-in-progress"
                     />
-                    <ItemSection title={TO_DO} items={sections.toDo} open={open} testID="project-to-do" />
-                    <ItemSection title={DONE} items={sections.done} open={open} testID="project-done" />
+                    <ItemSection
+                        title={TO_DO}
+                        items={sections.toDo}
+                        count={sections.toDo.length}
+                        open={open}
+                        testID="project-to-do"
+                    />
+                    <ItemSection
+                        title={DONE}
+                        items={sections.done}
+                        count={sections.done.length + sections.moreDone}
+                        open={open}
+                        testID="project-done"
+                    />
                     {sections.moreDone === 0 ? null : <Text tone="muted">{moreDoneLine(sections.moreDone)}</Text>}
                 </>
             )}
@@ -91,15 +108,52 @@ function ConnectedProject({ connection, id }: { readonly connection: BrokerConne
     );
 }
 
+/**
+ * What a page shows when the backlog answered without its project or item: that the backlog isn't shared (an
+ * unavailable answer is never "gone"), the partial read's warning (with no claim it's gone when items couldn't be
+ * read), or that it's gone.
+ */
+function Missing({
+    answer,
+    found,
+    gone,
+    partial,
+}: {
+    readonly answer: BacklogAnswer | null;
+    readonly found: boolean;
+    readonly gone: string;
+    readonly partial: string | null;
+}) {
+    if (answer === null) {
+        return null;
+    }
+    if (!answer.available) {
+        return <Text tone="muted">{BACKLOG_UNAVAILABLE}</Text>;
+    }
+    return (
+        <>
+            {partial === null ? null : (
+                <Banner tone="warning" testID="backlog-partial">
+                    {partial}
+                </Banner>
+            )}
+            {found ? null : <Text tone="muted">{partial === null ? gone : NOT_IN_WHAT_WAS_READ}</Text>}
+        </>
+    );
+}
+
 /** One section of a project's items, as one grouped card of rows; nothing when it has none. */
 function ItemSection({
     title,
     items,
+    count,
     open,
     testID,
 }: {
     readonly title: string;
     readonly items: readonly BacklogItem[];
+    /** All the section holds, which may be more than its rows (Done shows the latest few). */
+    readonly count: number;
     readonly open: (item: BacklogItem) => () => void;
     readonly testID: string;
 }) {
@@ -110,7 +164,7 @@ function ItemSection({
         <View className="gap-2" testID={testID}>
             <View className="flex-row items-baseline justify-between">
                 <Text variant="section">{title}</Text>
-                <Text tone="muted">{String(items.length)}</Text>
+                <Text tone="muted">{String(count)}</Text>
             </View>
             <GroupedCard>
                 {items.map((item, index) => {
@@ -150,7 +204,7 @@ export function ItemPage({ route }: ItemProps) {
 }
 
 function ConnectedItem({ connection, id }: { readonly connection: BrokerConnection; readonly id: string }) {
-    const backlog = useBacklog(connection);
+    const backlog = useBacklog(connection, useIsFocused());
     const refreshControl = usePullToRefresh(backlog.refresh);
     const answer = backlog.state.kind === 'loading' ? null : backlog.state.list;
     const item = findItem(answer, id);
@@ -158,7 +212,7 @@ function ConnectedItem({ connection, id }: { readonly connection: BrokerConnecti
     return (
         <Screen testID="projects-item" edges={EDGES} grouped refreshControl={refreshControl}>
             <FailureBanners states={[backlog.state]} />
-            {answer !== null && item === null ? <Text tone="muted">{ITEM_GONE}</Text> : null}
+            <Missing answer={answer} found={item !== null} gone={ITEM_GONE} partial={unreadableNote(answer)} />
             {item === null ? null : <ItemBody item={item} place={itemPlace(item, stream)} />}
         </Screen>
     );

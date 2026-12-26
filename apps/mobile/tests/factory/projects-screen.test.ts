@@ -10,18 +10,24 @@ import { BACKLOG_PAGE } from './fixtures/backlog-page';
 // The Projects tab (board P1) on the factory's backlog: without the plugin's read, with no projects, and with
 // the backlog's streams, each with its counts.
 
-const state = { backlog: { kind: 'loading' } as unknown };
+const state = { backlog: { kind: 'loading' } as unknown, focused: true, active: [] as boolean[] };
 vi.mock('../../src/factory/use-backlog', () => ({
-    useBacklog: () => ({ state: state.backlog, refresh: () => Promise.resolve() }),
+    useBacklog: (_connection: unknown, active: boolean) => {
+        state.active.push(active);
+        return { state: state.backlog, refresh: () => Promise.resolve() };
+    },
 }));
 vi.mock('../../src/factory/connection', () => ({ useConnection: () => ({ origin: 'https://factory.example' }) }));
-vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate: vi.fn() }) }));
+vi.mock('@react-navigation/native', () => ({
+    useNavigation: () => ({ navigate: vi.fn() }),
+    useIsFocused: () => state.focused,
+}));
 vi.mock('react-native', () => ({ View: (props: Record<string, unknown>) => h('view', props) }));
 vi.mock('../../src/theme/native-colors', () => ({ useToneColor: () => '#fa0' }));
 vi.mock('../../src/theme/scheme', () => ({ useScheme: () => 'dark' }));
 vi.mock('../../src/factory/failure-banners', () => ({ FailureBanners: () => null }));
 vi.mock('../../src/ui', () => ({
-    Banner: ({ children }: { children: ReactNode }) => h('banner', null, children),
+    Banner: ({ children, testID }: { children: ReactNode; testID?: string }) => h('text', { testID }, children),
     GroupedCard: ({ children }: { children: ReactNode }) => h('grouped', null, children),
     Squircle: ({ children }: { children: ReactNode }) => h('tile', null, children),
     Screen: ({ children }: { children: ReactNode }) => h('screen', null, children),
@@ -68,5 +74,19 @@ describe('the Projects tab', () => {
             'Factory, 1 in progress · 1 to do',
             'Socio, 1 in progress · 0 to do · 1 waiting on you',
         ]);
+    });
+
+    it('warns when items could not be read, and does not say there are no projects', () => {
+        expect(texts({ available: true, streams: [], items: [], unreadable: 3 }).texts).toEqual([
+            "3 items in the backlog couldn't be read, so what shows here may be short.",
+        ]);
+    });
+
+    it('reads the backlog only while the tab shows', () => {
+        state.focused = false;
+        state.active.length = 0;
+        texts({ available: false });
+        state.focused = true;
+        expect(state.active).toEqual([false]);
     });
 });
