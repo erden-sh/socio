@@ -1,5 +1,6 @@
+import { withDeadline } from './deadline';
 import { debounced } from './debounce';
-import { type BrokerConnection, BrokerUnreachableError, type Change, isTemporary, ReadTimeoutError } from './waiting';
+import { type BrokerConnection, BrokerUnreachableError, type Change, isTemporary } from './waiting';
 
 // One broker read the app keeps live: loaded when something starts watching it, read again on a timer
 // and when the broker's change signal names a type this resource cares about, and stopped when the last
@@ -31,8 +32,7 @@ export type ResourceState<T> =
 /** A burst of signals (a task's events come in dozens) reads once, this long after the last. */
 export const CHANGE_DELAY_MS = 600;
 
-/** A read still out after this long is given up as temporary (a Retry), so no screen waits on it forever. */
-export const READ_TIMEOUT_MS = 20_000;
+export { READ_TIMEOUT_MS } from './deadline';
 
 const UNREACHABLE = 'The factory could not be reached.';
 
@@ -97,26 +97,16 @@ export function createResource<T>(options: ResourceOptions<T>): Resource<T> {
             retry: refresh,
         });
 
-    // A read that hangs (a request that never answers) is given up after READ_TIMEOUT_MS: aborted, shown as a
-    // temporary failure, and whatever it answers later is dropped. The next read may start at once.
+    // A read that hangs (a request that never answers) is given up after READ_TIMEOUT_MS (deadline.ts): it fails as
+    // temporary, and whatever it answers later is dropped. When the last watcher leaves, the abort ends it at once,
+    // with no timer left to publish anything over a newer read.
     const read = (): Promise<void> => {
         const entry: Read = { controller: new AbortController(), done: Promise.resolve() };
         reading = entry;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const timeout = new Promise<void>((resolve) => {
-            timer = setTimeout(() => {
-                entry.controller.abort();
-                if (reading === entry) {
-                    reading = null;
-                }
-                fail(new ReadTimeoutError());
-                resolve();
-            }, READ_TIMEOUT_MS);
-        });
-        const body = (async () => {
+        entry.done = (async () => {
             const { signal } = entry.controller;
             try {
-                const value = await options.load(signal);
+                const value = await withDeadline(options.load, signal);
                 if (signal.aborted) {
                     return;
                 }
@@ -124,18 +114,17 @@ export function createResource<T>(options: ResourceOptions<T>): Resource<T> {
                 lastAt = Date.now();
                 set({ kind: 'ready', list: value });
             } catch (error) {
+                // Stopped (the last watcher left): nothing shows it. The deadline aborts only its own signal.
                 if (signal.aborted) {
                     return;
                 }
                 fail(error);
             } finally {
-                clearTimeout(timer);
                 if (reading === entry) {
                     reading = null;
                 }
             }
         })();
-        entry.done = Promise.race([body, timeout]);
         return entry.done;
     };
 

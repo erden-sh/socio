@@ -149,6 +149,21 @@ describe('a factory resource', () => {
         expect(h.resource.get()).toEqual({ kind: 'ready', list: 2 });
     });
 
+    // Sol r1 on #524: a read stopped as its last watcher left must not publish its deadline over a newer read.
+    it('leaves no deadline behind a read stopped as its watcher left, so a newer answer stays', async () => {
+        const h = harness();
+        h.load.mockImplementationOnce(() => new Promise<number>(() => {}));
+        const stop = h.resource.subscribe(() => {});
+        await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS / 2);
+        stop();
+        h.answer(() => Promise.resolve(7));
+        h.resource.subscribe(() => {});
+        await flush();
+        expect(h.resource.get()).toEqual({ kind: 'ready', list: 7 });
+        await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
+        expect(h.resource.get()).toEqual({ kind: 'ready', list: 7 });
+    });
+
     it('has no read time without a copy', async () => {
         const h = harness();
         h.answer(() => Promise.reject(new BrokerUnreachableError()));

@@ -277,9 +277,7 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
                 testID="live-session-status"
             >
                 {/* A session that ended answers the transcript with a refusal: "ended" says it. */}
-                <FailureBanners
-                    states={gone ? [state] : [state, transcriptState(view, reader.refresh), waiting.state]}
-                />
+                <FailureBanners states={gone ? [state] : [state, transcriptState(view, reader.retry), waiting.state]} />
                 {/* No list read yet: the session may still wait on something, which isn't "nothing". */}
                 {!gone && waiting.state.kind === 'failed' && waiting.state.list === null ? (
                     <Banner tone="warning">{ASKS_UNREAD}</Banner>

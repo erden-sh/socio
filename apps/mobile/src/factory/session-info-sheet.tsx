@@ -87,8 +87,9 @@ function ConnectedInfo({ connection, task }: { readonly connection: BrokerConnec
         setBusy(false);
         setProblem(failure);
     };
+    // A read that failed since says so over the rows this phone last read, with when it read them.
     return (
-        <InfoBody info={info}>
+        <InfoBody info={info} notice={<FailureBanners states={[work.state, accounts.state, waiting.state]} />}>
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             {info.canStop ? (
                 <FactoryButton

@@ -5,6 +5,7 @@ import { Platform, View } from 'react-native';
 
 import { useNativeBar } from '../navigation/native-bar';
 import { type ChatItem, type ChatPage, loadChat, sendMessage } from '../net/factory/chat';
+import { withDeadline } from '../net/factory/deadline';
 import { type BrokerConnection, BrokerUnreachableError, isTemporary } from '../net/factory/waiting';
 import { cancelTask } from '../net/factory/work';
 import { Banner, Screen, Text, usePullToRefresh } from '../ui';
@@ -74,7 +75,7 @@ function ConnectedChat({ connection, task }: { readonly connection: BrokerConnec
     /** When the chat shown was last read, on this device's clock (board X2). */
     const [readAt, setReadAt] = useState<number | null>(null);
     const refresh = useCallback(async () => {
-        const next = await loadChat(connection, task, last.current).then(
+        const next = await withDeadline((signal) => loadChat(connection, task, last.current, signal)).then(
             (read) => ({ read, message: null, unreachable: false, temporary: false }),
             (error: unknown) => ({
                 read: null,

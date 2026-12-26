@@ -66,7 +66,7 @@ function ConnectedDetails({
     const view = useSyncExternalStore(reader.subscribe, reader.get);
     const found = findGroup(transcriptRows(view.items), group);
     // A read that failed since says so over what this phone last read, with when it read it.
-    const failure = <FailureBanners states={[transcriptState(view, reader.refresh)]} />;
+    const failure = <FailureBanners states={[transcriptState(view, reader.retry)]} />;
     if (found === null) {
         return (
             <SheetBody testID="tool-details">

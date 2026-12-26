@@ -5,6 +5,7 @@ import { Linking, View } from 'react-native';
 
 import { useNativeBar } from '../navigation/native-bar';
 import { type BacklogAnswer, type BacklogItem, loadBacklogItem } from '../net/factory/backlog';
+import { withDeadline } from '../net/factory/deadline';
 import type { FactorySession } from '../net/factory/sessions';
 import type { BrokerConnection } from '../net/factory/waiting';
 import { AppSymbol, Banner, GroupedCard, RowSeparator, ROW_INSET, Screen, Text, usePullToRefresh } from '../ui';
@@ -462,7 +463,7 @@ function useWholeStatement(
             return undefined;
         }
         const scope = new AbortController();
-        loadBacklogItem(connection, id, scope.signal).then(
+        withDeadline((signal) => loadBacklogItem(connection, id, signal), scope.signal).then(
             (read) => {
                 if (read !== null && !scope.signal.aborted) {
                     setWhole({ key, statement: read.statement });

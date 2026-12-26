@@ -200,12 +200,17 @@ export interface WaitingList {
 }
 
 /** The broker refused or failed: its own message, which says why in plain words. */
+const temporaryStatus = (status: number) => status >= 500 || status === 408 || status === 429;
+
 export class BrokerError extends Error {
     readonly status: number;
-    constructor(status: number, message: string) {
+    /** It may pass by itself (a 5xx, 408 or 429), so a Retry; false for the app's own lasting words at any status. */
+    readonly temporary: boolean;
+    constructor(status: number, message: string, temporary: boolean = temporaryStatus(status)) {
         super(message);
         this.name = 'BrokerError';
         this.status = status;
+        this.temporary = temporary;
     }
 }
 
@@ -236,9 +241,11 @@ export const NOT_ANSWERED = "The factory didn't answer just now.";
 export const NOT_ANSWERED_ACTION = "The factory didn't answer. Pull to refresh to see whether it went through.";
 /**
  * Set on an answer this app wrote itself (plugin-transport.ts: a machine that didn't answer, Factory restarted):
- * its words are for people already, so they show as they are, whatever the status.
+ * its words are for people already, so they show as they are, whatever the status. `1`: temporary or not by its
+ * status; `lasting`: an answer the app could not read, which trying again won't change (APP_WORDS_LASTING).
  */
 export const APP_WORDS_HEADER = 'x-factory-app-words';
+export const APP_WORDS_LASTING = 'lasting';
 /** A read the workspace refused this person (403). */
 export const NOT_ALLOWED = "You don't have access to this. A workspace admin can give it to you.";
 /** A read the factory has no such route for (404 with no words): an older Factory plugin. */
@@ -246,14 +253,12 @@ export const NOT_THERE = "This workspace's Factory doesn't have this yet. Its pl
 /** A refusal with no words of its own. */
 export const REFUSED = "The factory couldn't do that.";
 
-const temporaryStatus = (status: number) => status >= 500 || status === 408 || status === 429;
-
 /** A failure that may pass by itself (no answer, a 5xx, a timeout): worth a Retry, never an error. */
 export function isTemporary(error: unknown): boolean {
     return (
         error instanceof BrokerUnreachableError ||
         error instanceof ReadTimeoutError ||
-        (error instanceof BrokerError && temporaryStatus(error.status))
+        (error instanceof BrokerError && error.temporary)
     );
 }
 
@@ -559,8 +564,13 @@ export async function call(
         });
     const answer = await readJson(response, signal).catch(() => null);
     if (!response.ok) {
-        const appWords = response.headers?.get(APP_WORDS_HEADER) === '1';
-        throw new BrokerError(response.status, refusalWords(method, response.status, answer, appWords));
+        const marked = response.headers?.get(APP_WORDS_HEADER) ?? null;
+        const lasting = marked === APP_WORDS_LASTING;
+        throw new BrokerError(
+            response.status,
+            refusalWords(method, response.status, answer, marked === '1' || lasting),
+            !lasting && temporaryStatus(response.status),
+        );
     }
     // A success is the broker's own JSON object. Anything else (a sign-in page served with a 200
     // after the session expired, a proxy's page) reached no broker, so nothing the person did went through.

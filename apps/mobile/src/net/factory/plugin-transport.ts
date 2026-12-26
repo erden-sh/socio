@@ -4,7 +4,7 @@ import { readJson } from '../read-body';
 import { askedForm, askedQuestions, clip, readRequest, requestText } from './plugin-details';
 import { bind, type PluginSession, waitOn } from './plugin-session';
 import { brokerTaskId, qualifiedTaskId, taskMachine } from './task-ids';
-import { APP_WORDS_HEADER, type BrokerConnection, steadyNow } from './waiting';
+import { APP_WORDS_HEADER, APP_WORDS_LASTING, type BrokerConnection, steadyNow } from './waiting';
 
 // The Factory app's reads through the Factory plugin on the workspace (socio-78 PR 6), in place of the broker's own
 // phone API that the app once reached through Cloudflare Access. Every screen's client (waiting.ts, work.ts, …) still asks for the broker's
@@ -131,6 +131,12 @@ const json = (status: number, body: unknown) =>
     new Response(JSON.stringify(body), {
         status,
         headers: { 'content-type': 'application/json', [APP_WORDS_HEADER]: '1' },
+    });
+/** The app's own words for an answer it could not read: a lasting failure, whatever its 502 (not a Retry). */
+const unreadable = (error: string) =>
+    new Response(JSON.stringify({ error }), {
+        status: 502,
+        headers: { 'content-type': 'application/json', [APP_WORDS_HEADER]: APP_WORDS_LASTING },
     });
 /** A machine's or the plugin's own answer, passed on (its ids made the phone's): its words are not the app's. */
 const relay = (status: number, body: unknown) =>
@@ -464,7 +470,7 @@ export function createPluginConnection({
             const pending = await readJson(answer, signal).catch(rethrowAbortElse(null));
             const id = isRecord(pending) && typeof pending.pending === 'string' ? pending.pending : null;
             if (id === null) {
-                return json(502, { error: 'Factory’s answer wasn’t one the app reads.' });
+                return unreadable('Factory’s answer wasn’t one the app reads.');
             }
             answer = await session.fetch(`/api/app/call?id=${encodeURIComponent(id)}`, { headers: accept, signal });
             if (answer.status === 404) {
@@ -718,7 +724,7 @@ export function createPluginConnection({
         }
         const body = await readJson(answer, signal).catch(rethrowAbortElse(null));
         if (!isRecord(body)) {
-            return json(502, { error: 'Factory’s answer wasn’t a view.' });
+            return unreadable('Factory’s answer wasn’t a view.');
         }
         let counted: boolean;
         try {

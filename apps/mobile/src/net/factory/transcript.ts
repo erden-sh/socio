@@ -1,3 +1,4 @@
+import { withDeadline } from './deadline';
 import type { SessionState } from './sessions';
 import { type BrokerConnection, BrokerUnreachableError, call, isTemporary } from './waiting';
 
@@ -274,6 +275,8 @@ export interface TranscriptReader {
     readonly refresh: () => Promise<void>;
     /** Reads the page before the first item shown. */
     readonly loadEarlier: () => Promise<void>;
+    /** Tries the read that failed again: the earlier page when that was the one, else what came since (a Retry). */
+    readonly retry: () => Promise<void>;
 }
 
 /** How many pages one refresh or one earlier read asks for at most, `more` or not: the rest comes next time. */
@@ -305,6 +308,8 @@ export function createTranscriptReader(
             listener();
         }
     };
+    /** Which read the shown problem is from, so a Retry asks for that one again. */
+    let failedRead: 'since' | 'earlier' = 'since';
     const failed = (error: unknown) =>
         set({
             problem: {
@@ -328,7 +333,9 @@ export function createTranscriptReader(
         let resets = 0;
         for (let round = 0; round < MAX_ROUNDS; round += 1) {
             const newest = after === null;
-            const page = await loadTranscriptPage(connection, session, newest ? null : { after: after ?? '' });
+            const page: TranscriptPage = await withDeadline((signal) =>
+                loadTranscriptPage(connection, session, newest ? null : { after: after ?? '' }, signal),
+            );
             head = headOf(page);
             if (page.reset) {
                 // The cursor fits nothing in the transcript as it is now: what shows is stale.
@@ -366,7 +373,10 @@ export function createTranscriptReader(
         let unreadable = view.unreadable;
         let cursor: string | null = prev;
         for (let round = 0; round < MAX_ROUNDS && cursor !== null; round += 1) {
-            const page = await loadTranscriptPage(connection, session, { before: cursor });
+            const at: string = cursor;
+            const page: TranscriptPage = await withDeadline((signal) =>
+                loadTranscriptPage(connection, session, { before: at }, signal),
+            );
             if (page.reset) {
                 next = null;
                 prev = null;
@@ -396,11 +406,25 @@ export function createTranscriptReader(
     // One read at a time, in the order asked; a refresh asked while another waits joins that one.
     let chain: Promise<void> = Promise.resolve();
     let waiting: Promise<void> | null = null;
-    const queue = (run: () => Promise<void>) => {
-        const done = chain.then(run).catch(failed);
+    const queue = (run: () => Promise<void>, read: 'since' | 'earlier') => {
+        const done = chain.then(run).catch((error: unknown) => {
+            failedRead = read;
+            failed(error);
+        });
         chain = done;
         return done;
     };
+    const refresh = () => {
+        if (waiting === null) {
+            const mine = queue(async () => {
+                waiting = null;
+                await catchUp();
+            }, 'since');
+            waiting = mine;
+        }
+        return waiting;
+    };
+    const loadEarlier = () => (view.loadingEarlier || prev === null ? Promise.resolve() : queue(before, 'earlier'));
     return {
         get: () => view,
         subscribe: (listener) => {
@@ -409,17 +433,9 @@ export function createTranscriptReader(
                 listeners.delete(listener);
             };
         },
-        refresh: () => {
-            if (waiting === null) {
-                const mine = queue(async () => {
-                    waiting = null;
-                    await catchUp();
-                });
-                waiting = mine;
-            }
-            return waiting;
-        },
-        loadEarlier: () => (view.loadingEarlier || prev === null ? Promise.resolve() : queue(before)),
+        refresh,
+        loadEarlier,
+        retry: () => (view.problem !== null && failedRead === 'earlier' ? loadEarlier() : refresh()),
     };
 }
 
