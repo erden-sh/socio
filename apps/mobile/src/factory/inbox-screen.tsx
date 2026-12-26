@@ -1,4 +1,4 @@
-import { useNavigation } from '@react-navigation/native';
+import { useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
@@ -111,9 +111,10 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
     // Which tasks have ended: their open questions and approvals can't be answered any more.
     const work = useWork(connection);
     // A session card's project (board I1, "Factory Mobile · Factory"): the backlog's for the item the session holds,
-    // else the push's. Neither read fails the Inbox: a header without its project only drops " · <project>".
+    // else the push's. Neither read fails the Inbox: a header without its project only drops " · <project>". The
+    // backlog (every page, closed items too) is read only while the Inbox shows, as Projects reads it.
     const sessions = useSessions(connection);
-    const backlog = useBacklog(connection);
+    const backlog = useBacklog(connection, useIsFocused());
     const refreshControl = usePullToRefresh(async () => {
         await Promise.all([refresh(), work.refresh(), sessions.refresh(), backlog.refresh()]);
     });
@@ -623,7 +624,7 @@ function SessionCard({
             <KindHead
                 look={KIND_LOOK.session}
                 word={KIND_WORD.session}
-                who={withProject(item.label, project)}
+                who={withProject(item.name, project)}
                 corner={
                     <Text variant="footnote" tone="muted">
                         {shortAge(item.at, now)}

@@ -72,7 +72,26 @@ vi.mock('../../src/net/factory/waiting', async (original) => ({
         return refusing.has(item.task) ? Promise.reject(new Error('the result changed')) : Promise.resolve();
     },
 }));
-vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ getParent: () => undefined }) }));
+const focus = { shown: true };
+vi.mock('@react-navigation/native', () => ({
+    useNavigation: () => ({ getParent: () => undefined }),
+    useIsFocused: () => focus.shown,
+}));
+// Whether the Inbox holds the backlog read open: only while it shows (a hidden tab stays mounted).
+const backlogActive: boolean[] = [];
+vi.mock('../../src/factory/use-backlog', () => ({
+    useBacklog: (_connection: unknown, active = true) => {
+        backlogActive.push(active);
+        return { state: { kind: 'loading' }, refresh: () => Promise.resolve() };
+    },
+}));
+const pushed: { sessions: unknown[] | null } = { sessions: null };
+vi.mock('../../src/factory/use-sessions', () => ({
+    useSessions: () => ({
+        state: pushed.sessions === null ? { kind: 'loading' } : { kind: 'ready', list: { sessions: pushed.sessions } },
+        refresh: () => Promise.resolve(),
+    }),
+}));
 vi.mock('react-native', () => ({ View: (props: Record<string, unknown>) => h('view', props) }));
 vi.mock('../../src/ui', () => ({
     AppSymbol: ({ name }: { name: string }) => h('icon', { name }),
@@ -102,7 +121,10 @@ vi.mock('../../src/factory/phone-ui', () => ({
     FactoryButton: (props: { label: string; onPress: () => void; testID?: string; busy?: boolean }) =>
         h('button', { label: props.label, onPress: props.onPress, testID: props.testID, busy: props.busy }),
 }));
-vi.mock('../../src/factory/inbox-kind', () => ({ KindHead: () => null, ResultTile: () => h('tile') }));
+vi.mock('../../src/factory/inbox-kind', () => ({
+    KindHead: ({ who }: { who: string }) => h('kind-head', { who }),
+    ResultTile: () => h('tile'),
+}));
 const signedIn = { connection: null as BrokerConnection | null };
 vi.mock('../../src/factory/connection', () => ({ useConnection: () => signedIn.connection }));
 vi.mock('../../src/factory/failure-banners', () => ({ FailureBanners: () => null }));
@@ -112,7 +134,7 @@ const waitingList = {
     now: NOW,
     unreadable: 0,
     items: [result('new', 2), result('old-1', 30, 4)],
-    sessions: [],
+    sessions: [] as unknown[],
     sessionApprovals: [],
     signins: [],
 };
@@ -286,5 +308,57 @@ describe("the Inbox's swipe rows", () => {
         const group = tree.root.find((node) => (node.type as unknown) === 'swipe-group');
         expect(group.props.value).toBe(swipeGroup.value);
         expect(group.findAll((node) => (node.type as unknown) === 'swipe').length).toBeGreaterThan(0);
+    });
+});
+
+describe("the Inbox's backlog read", () => {
+    it('is held open only while the Inbox shows, and let go when its tab is hidden', async () => {
+        signedIn.connection = connection;
+        const screen = () => h(InboxScreen);
+        let tree!: ReactTestRenderer;
+        backlogActive.length = 0;
+        focus.shown = true;
+        await act(async () => {
+            tree = create(screen());
+        });
+        expect(backlogActive.at(-1)).toBe(true);
+        focus.shown = false;
+        await act(async () => {
+            tree.update(screen());
+        });
+        expect(backlogActive.at(-1)).toBe(false);
+        focus.shown = true;
+        signedIn.connection = null;
+    });
+});
+
+describe("a session's Got it card", () => {
+    it('heads with the session and its project, not the profile label (board I1)', async () => {
+        waitingList.sessions = [
+            {
+                type: 'session',
+                session: 's-3',
+                name: 'registry-cleanup',
+                state: 'needs-you',
+                rev: 1,
+                account: 'Codex',
+                label: 'Alice · Registry',
+                text: '',
+                more: false,
+                at: NOW - 60_000,
+            },
+        ];
+        pushed.sessions = [{ id: 's-3', name: 'registry-cleanup', project: { id: 'p', name: 'erden', letter: 'E' } }];
+        signedIn.connection = connection;
+        let tree!: ReactTestRenderer;
+        await act(async () => {
+            tree = create(h(InboxScreen));
+        });
+        const heads = tree.root.findAll((node) => (node.type as unknown) === 'kind-head').map((node) => node.props.who);
+        expect(heads).toContain('registry-cleanup · Erden');
+        expect(heads.some((who) => String(who).includes('Alice'))).toBe(false);
+        waitingList.sessions = [];
+        pushed.sessions = null;
+        signedIn.connection = null;
     });
 });
