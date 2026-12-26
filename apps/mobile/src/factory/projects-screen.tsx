@@ -42,6 +42,8 @@ export type ProjectsStack = {
     ProjectsRoot: undefined;
     ProjectsProject: { project: string };
     ProjectsItem: { item: string };
+    /** One section of a project page whole: the open items in `state`, or with `state` null, the done ones. */
+    ProjectsSection: { project: string; state: string | null };
     /** A project of the broker's own (without the backlog read), with its goals. */
     ProjectsGoals: { project: string };
     ProjectsGoal: { project: string; goal: string };

@@ -6,12 +6,14 @@ import {
     BACKLOG_ADMINS_ONLY,
     BACKLOG_CUT,
     BACKLOG_UNAVAILABLE,
-    DONE_SHOWN,
     itemFacts,
     itemLine,
-    moreDoneLine,
+    moreLine,
     NOT_IN_WHAT_WAS_READ,
+    projectSection,
     projectSections,
+    SECTION_EMPTY,
+    SECTION_SHOWN,
     projectTone,
     pullRequestName,
     stateWord,
@@ -60,8 +62,8 @@ describe("a backlog item's words", () => {
         expect(new Set(['socio', 'factory', 'erden'].map(projectTone)).size).toBeGreaterThan(1);
     });
 
-    it('shows the latest done ones and counts the rest', () => {
-        const done = Array.from({ length: DONE_SHOWN + 2 }, (_, n) => ({
+    it('keeps every done one, the latest first, and finds one section whole', () => {
+        const done = Array.from({ length: SECTION_SHOWN + 2 }, (_, n) => ({
             id: `d-${n}`,
             stream: 'd',
             title: `Done ${n}`,
@@ -73,9 +75,13 @@ describe("a backlog item's words", () => {
             { available: true, streams: [], items: many.items, unreadable: 0, cut: false },
             'd',
         );
-        expect(sections?.done.map((item) => item.id)).toEqual(['d-0', 'd-1', 'd-2', 'd-3', 'd-4']);
-        expect(sections?.moreDone).toBe(2);
-        expect(moreDoneLine(2)).toBe('2 more done');
+        expect(sections?.done.map((item) => item.id)).toEqual(['d-0', 'd-1', 'd-2', 'd-3', 'd-4', 'd-5', 'd-6']);
+        const all = { available: true, streams: [], items: many.items, unreadable: 0, cut: false } as const;
+        expect(projectSection(all, 'd', null)?.title).toBe('Done');
+        expect(projectSection(all, 'd', null)?.items).toHaveLength(SECTION_SHOWN + 2);
+        expect(projectSection(all, 'd', 'inbox')).toEqual({ title: 'Inbox', items: [] });
+        expect(projectSection(null, 'd', null)).toBeNull();
+        expect(moreLine(2)).toBe('2 more');
     });
 
     it('groups the open items by state, the in-progress states first, each where it first comes', () => {
@@ -148,7 +154,7 @@ vi.mock('../../src/factory/phone-ui', () => ({
         h('tap-row', { label: props.label, testID: props.testID, onPress: props.onPress }, props.children),
 }));
 
-const { ItemPage, ProjectPage } = await import('../../src/factory/backlog-pages');
+const { ItemPage, ProjectPage, SectionPage } = await import('../../src/factory/backlog-pages');
 
 const render = (element: ReturnType<typeof h>) => {
     let tree!: ReactTestRenderer;
@@ -348,8 +354,8 @@ describe('the pages when the backlog is short or not shared', () => {
         expect(words(itemPage('factory-231'))).toEqual([BACKLOG_ADMINS_ONLY]);
     });
 
-    it('counts every done item in its heading, not only the rows shown', () => {
-        const done = Array.from({ length: DONE_SHOWN + 2 }, (_, n) => ({
+    it('counts every done item in its heading, shows five, and opens the rest from "N more"', () => {
+        const done = Array.from({ length: SECTION_SHOWN + 2 }, (_, n) => ({
             id: `d-${n}`,
             stream: 'factory',
             title: `Done ${n}`,
@@ -362,13 +368,69 @@ describe('the pages when the backlog is short or not shared', () => {
             (node) => node.props.testID === 'project-done' && (node.type as unknown) === 'view',
         );
         expect(words({ root: section } as never).slice(0, 2)).toEqual(['Done', '7']);
-        expect(section.findAll((node) => (node.type as unknown) === 'tap-row')).toHaveLength(DONE_SHOWN);
+        const rows = section.findAll((node) => (node.type as unknown) === 'tap-row');
+        expect(rows.map((row) => row.props.testID)).toEqual([
+            ...done.slice(0, SECTION_SHOWN).map((item) => `backlog-item-${item.id}`),
+            'project-done-more',
+        ]);
+        expect(rows.at(-1)?.props.label).toBe('2 more, Done');
+        navigate.mockClear();
+        act(() => (rows.at(-1)!.props.onPress as () => void)());
+        expect(navigate).toHaveBeenCalledWith('ProjectsSection', { project: 'factory', state: null });
+    });
+
+    it('caps each open state at five, with no "N more" row on a section that fits', () => {
+        const inbox = Array.from({ length: 133 }, (_, n) => ({
+            id: `i-${n}`,
+            stream: 'factory',
+            title: `Inbox ${n}`,
+            state: 'inbox',
+            category: 'not_started',
+        }));
+        const doing = [{ id: 'w-1', stream: 'factory', title: 'Working', state: 'doing', category: 'in_progress' }];
+        shown.answer = { ...answer, items: readBacklogPage({ tasks: [...doing, ...inbox] }).items };
+        const tree = projectPage('factory');
+        const rowsOf = (id: string) =>
+            tree.root
+                .find((node) => node.props.testID === id && (node.type as unknown) === 'view')
+                .findAll((node) => (node.type as unknown) === 'tap-row');
+        expect(rowsOf('project-state-doing').map((row) => row.props.testID)).toEqual(['backlog-item-w-1']);
+        const rows = rowsOf('project-state-inbox');
+        expect(rows).toHaveLength(SECTION_SHOWN + 1);
+        expect(rows.at(-1)?.props.label).toBe('128 more, Inbox');
+        navigate.mockClear();
+        act(() => (rows.at(-1)!.props.onPress as () => void)());
+        expect(navigate).toHaveBeenCalledWith('ProjectsSection', { project: 'factory', state: 'inbox' });
+    });
+
+    it("lists a whole section on its own page, every row, and says so when it's empty", () => {
+        const inbox = Array.from({ length: 133 }, (_, n) => ({
+            id: `i-${n}`,
+            stream: 'factory',
+            title: `Inbox ${n}`,
+            state: 'inbox',
+            category: 'not_started',
+        }));
+        shown.answer = { ...answer, items: readBacklogPage({ tasks: inbox }).items };
+        const tree = render(h(SectionPage, { route: { params: { project: 'factory', state: 'inbox' } } } as never));
+        const rows = tree.root.findAll((node) => (node.type as unknown) === 'tap-row');
+        expect(rows).toHaveLength(133);
+        expect(words(tree).slice(0, 2)).toEqual(['Inbox', '133']);
+        navigate.mockClear();
+        act(() => (rows[40]!.props.onPress as () => void)());
+        expect(navigate).toHaveBeenCalledWith('ProjectsItem', { item: 'i-40' });
+        const empty = render(h(SectionPage, { route: { params: { project: 'factory', state: 'review' } } } as never));
+        expect(words(empty)).toEqual([SECTION_EMPTY]);
+        shown.answer = { available: false, why: 'refused' };
+        const refused = render(h(SectionPage, { route: { params: { project: 'factory', state: null } } } as never));
+        expect(words(refused)).toEqual([BACKLOG_ADMINS_ONLY]);
     });
 
     it('reads the backlog only while the page shows', () => {
         shown.focused = false;
         projectPage('factory');
         itemPage('factory-231');
-        expect(shown.active).toEqual([false, false]);
+        render(h(SectionPage, { route: { params: { project: 'factory', state: null } } } as never));
+        expect(shown.active).toEqual([false, false, false]);
     });
 });

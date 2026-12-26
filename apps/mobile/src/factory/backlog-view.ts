@@ -39,8 +39,8 @@ export const WHAT_TO_DO = 'What to do';
 /** Under a cut statement when reading it whole failed. */
 export const STATEMENT_CUT = "The rest of this couldn't be read. Pull down to try again.";
 export const PULL_REQUESTS = 'Pull requests';
-/** How many done items a project page shows before "N more done". */
-export const DONE_SHOWN = 5;
+/** How many rows each of a project page's sections shows before its "N more" row, which opens the whole section. */
+export const SECTION_SHOWN = 5;
 
 /** One project row (P1): its name, and what's in progress and to do. */
 export interface ProjectRow {
@@ -109,8 +109,9 @@ function stateGroups(items: readonly BacklogItem[]): readonly StateGroup[] {
 }
 
 /**
- * A project page's sections (P2): its open items grouped by state (the lead's decision, in place of goals until the
- * backlog has them), the in-progress states first; then the latest closed ones, with how many more.
+ * A project page's sections (P2), whole: its open items grouped by state (the lead's decision, in place of goals until
+ * the backlog has them), the in-progress states first; then its closed ones, the latest first. The page shows the first
+ * `SECTION_SHOWN` of each, and a section's own page (`projectSection`) shows all of it.
  */
 export function projectSections(
     answer: BacklogAnswer | null,
@@ -118,21 +119,39 @@ export function projectSections(
 ): {
     readonly groups: readonly StateGroup[];
     readonly done: readonly BacklogItem[];
-    readonly moreDone: number;
 } | null {
     if (answer === null || !answer.available) {
         return null;
     }
     const groups = itemsByCategory(answer.items, stream);
-    const done = [...groups.closed].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
     return {
         groups: [...stateGroups(groups.inProgress), ...stateGroups(groups.notStarted)],
-        done: done.slice(0, DONE_SHOWN),
-        moreDone: Math.max(0, done.length - DONE_SHOWN),
+        done: [...groups.closed].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)),
     };
 }
 
-export const moreDoneLine = (n: number) => `${n} more done`;
+/**
+ * One section of a project page, whole: the open items in `state`, or with `state` null, the closed ones (Done), the
+ * latest first. Null when the backlog isn't read; a section with no items left is empty, not null.
+ */
+export function projectSection(
+    answer: BacklogAnswer | null,
+    stream: string,
+    state: string | null,
+): { readonly title: string; readonly items: readonly BacklogItem[] } | null {
+    const sections = projectSections(answer, stream);
+    if (sections === null) {
+        return null;
+    }
+    if (state === null) {
+        return { title: DONE, items: sections.done };
+    }
+    return { title: stateWord(state), items: sections.groups.find((group) => group.state === state)?.items ?? [] };
+}
+
+/** The row under a section's first rows that opens the rest: "128 more". */
+export const moreLine = (n: number) => `${n} more`;
+export const SECTION_EMPTY = 'Nothing here anymore.';
 
 /** A state as the backlog's workflow names it, in words: `in_review` → "In review". */
 export function stateWord(state: string): string {
