@@ -68,6 +68,34 @@ describe('askDecision', () => {
     it('a clock set back since Not now never holds the ask forever', () => {
         expect(askDecision({ ...ready, declinedAt: T0, now: T0 - DAY })).toEqual({ kind: 'ask' });
     });
+
+    // Lead, 2026-12-26: the Factory app asks once, ever, right after sign-in (on the launch that made the store).
+    it('lets only the Factory sign-in ask on the launch that made the store', () => {
+        expect(askDecision({ ...ready, firstLaunch: true, trigger: 'factory-signin' })).toEqual({ kind: 'ask' });
+        for (const trigger of ['factory-waiting', 'room-turn', 'invite'] as const) {
+            expect(askDecision({ ...ready, firstLaunch: true, trigger })).toEqual({
+                kind: 'skip',
+                reason: 'first-launch',
+            });
+        }
+    });
+
+    it("makes a Factory trigger's Not now final, however long ago", () => {
+        for (const trigger of ['factory-signin', 'factory-waiting'] as const) {
+            expect(askDecision({ ...ready, declinedAt: T0, now: T0 + 10 * NOT_NOW_MS, trigger })).toEqual({
+                kind: 'skip',
+                reason: 'not-now',
+            });
+            expect(askDecision({ ...ready, declinedAt: T0, now: T0 - DAY, trigger })).toEqual({
+                kind: 'skip',
+                reason: 'not-now',
+            });
+        }
+        // A room's ask still comes back after NOT_NOW_MS.
+        expect(askDecision({ ...ready, declinedAt: T0, now: T0 + NOT_NOW_MS, trigger: 'room-turn' })).toEqual({
+            kind: 'ask',
+        });
+    });
 });
 
 describe('settingsRow', () => {
@@ -230,6 +258,40 @@ describe('createNotificationAsk', () => {
         expect(await h.ask.request('invite')).toEqual({ kind: 'skip', reason: 'not-now' });
         h.advance(1);
         expect(await h.ask.request('invite')).toEqual({ kind: 'ask' });
+    });
+
+    it('asks the Factory app once: right after sign-in, and never again after Not now or an answer', async () => {
+        const declined = harness({ firstLaunch: true });
+        expect(await declined.ask.request('factory-signin')).toEqual({ kind: 'ask' });
+        expect(declined.ask.get().showing).toBe('factory-signin');
+        // The fallback never asks on the launch that made the store, and past it waits while the sign-in's is up.
+        expect(await declined.ask.request('factory-waiting')).toEqual({ kind: 'skip', reason: 'first-launch' });
+        const later = harness();
+        await later.ask.request('factory-signin');
+        expect(await later.ask.request('factory-waiting')).toEqual({ kind: 'skip', reason: 'showing' });
+        await declined.ask.notNow();
+        declined.advance(10 * NOT_NOW_MS);
+        expect(await declined.ask.request('factory-signin')).toEqual({ kind: 'skip', reason: 'not-now' });
+        expect(await declined.ask.request('factory-waiting')).toMatchObject({ kind: 'skip' });
+        expect(declined.prompts).toEqual([]);
+        // On a later launch, the fallback holds back for the Not now, however long ago.
+        const next = harness();
+        await next.ask.request('factory-signin');
+        await next.ask.notNow();
+        next.advance(10 * NOT_NOW_MS);
+        expect(await next.ask.request('factory-waiting')).toEqual({ kind: 'skip', reason: 'not-now' });
+        // Allowed and then refused at the phone's own prompt: denied, so neither asks again either.
+        const refused = harness({ firstLaunch: true, answer: 'denied' });
+        await refused.ask.request('factory-signin');
+        await refused.ask.allow();
+        expect(refused.prompts).toHaveLength(1);
+        expect(await refused.ask.request('factory-waiting')).toEqual({ kind: 'skip', reason: 'denied' });
+        // Allowed and granted: the push manager is told, and nothing asks again.
+        const allowed = harness({ firstLaunch: true });
+        await allowed.ask.request('factory-signin');
+        await allowed.ask.allow();
+        expect(allowed.granted()).toBe(1);
+        expect(await allowed.ask.request('factory-waiting')).toEqual({ kind: 'skip', reason: 'granted' });
     });
 
     it('never asks on the first launch, nor in the background', async () => {
