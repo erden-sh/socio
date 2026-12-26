@@ -129,7 +129,7 @@ export function roomCount(list: AccountsList): string {
 /**
  * An account row's tile (board C1): the harness it is for, as a generic glyph in a tone, never a
  * provider's logo (no trademark assets in the app): Claude a sparkle in orange, Codex a terminal in
- * indigo, any other harness a neutral bot in slate. The row's name and its screen-reader label carry the
+ * sky (the board's, and the session avatar's Codex badge), any other harness a neutral bot in slate. The row's name and its screen-reader label carry the
  * harness's name.
  */
 export function harnessLook(harness: string): { readonly tone: ToneName; readonly icon: SymbolName } {
@@ -137,7 +137,7 @@ export function harnessLook(harness: string): { readonly tone: ToneName; readonl
         case 'claude':
             return { tone: 'orange', icon: 'sparkles' };
         case 'codex':
-            return { tone: 'indigo', icon: 'terminal' };
+            return { tone: 'sky', icon: 'terminal' };
         default:
             return { tone: 'slate', icon: 'bot' };
     }

@@ -157,6 +157,25 @@ beforeEach(() => {
 });
 
 describe("a session question's card", () => {
+    it('heads with the session, then its project when it has one (board I1\'s "Factory Mobile · Factory")', async () => {
+        const texts = (tree: ReactTestRenderer) =>
+            tree.root.findAllByType('text' as never).map((node) => node.props.children as unknown);
+        const withOne = await mount(
+            h(SessionAskCard, {
+                item: ask(43),
+                project: 'Erden',
+                now: NOW,
+                navigation: { navigate } as never,
+                connection: broker,
+                done: vi.fn(),
+            }),
+        );
+        expect(texts(withOne.tree)).toContain('registry-cleanup · Erden');
+        const without = await card(43);
+        expect(texts(without.tree)).toContain('registry-cleanup');
+        expect(texts(without.tree).some((text) => String(text).includes(' · '))).toBe(false);
+    });
+
     it('answers with the chip tapped, and reads the list again', async () => {
         const done = vi.fn(() => Promise.resolve());
         const view = await card(43, done);
