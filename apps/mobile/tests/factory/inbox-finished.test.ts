@@ -122,7 +122,8 @@ vi.mock('../../src/factory/phone-ui', () => ({
         h('button', { label: props.label, onPress: props.onPress, testID: props.testID, busy: props.busy }),
 }));
 vi.mock('../../src/factory/inbox-kind', () => ({
-    KindHead: ({ who }: { who: string }) => h('kind-head', { who }),
+    KindHead: ({ who, project = null }: { who: string; project?: string | null }) =>
+        h('kind-head', { who: project === null ? who : `${who} · ${project}` }),
     ResultTile: () => h('tile'),
 }));
 const signedIn = { connection: null as BrokerConnection | null };

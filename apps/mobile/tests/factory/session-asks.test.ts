@@ -170,7 +170,9 @@ describe("a session question's card", () => {
                 done: vi.fn(),
             }),
         );
-        expect(texts(withOne.tree)).toContain('registry-cleanup · Erden');
+        // The project in a text of its own, after the session's name: a long name gives way, never the project.
+        expect(texts(withOne.tree)).toContain('registry-cleanup');
+        expect(texts(withOne.tree)).toContain(' · Erden');
         const without = await card(43);
         expect(texts(without.tree)).toContain('registry-cleanup');
         expect(texts(without.tree).some((text) => String(text).includes(' · '))).toBe(false);
@@ -392,6 +394,31 @@ describe("a task's approval (factory-332)", () => {
         view.type('approval-41-decide-reason', 'Checked');
         await view.press('approval-41-decide-confirm');
         expect(posts().map((call) => call.body)).toEqual([{ id: 41, decision: 'allow', reason: 'Checked' }]);
+    });
+});
+
+describe("a broker task card's header (board I1)", () => {
+    const texts = (tree: ReactTestRenderer) =>
+        tree.root.findAllByType('text' as never).map((node) => node.props.children as unknown);
+    const task = list.items.find((entry) => entry.type === 'approval' && entry.id === 41)!;
+    const props = { now: NOW, navigation: { navigate } as never, connection: broker, done: vi.fn() };
+
+    it("reads its goal, then its item's project in a text of its own", async () => {
+        const view = await mount(
+            h(NeedsYouCard, {
+                ...props,
+                item: task as never,
+                header: { who: 'Move images to arm64', project: 'Socio' },
+            }),
+        );
+        expect(texts(view.tree)).toContain('Move images to arm64');
+        expect(texts(view.tree)).toContain(' · Socio');
+    });
+
+    it('keeps its profile label alone without a header', async () => {
+        const view = await mount(h(NeedsYouCard, { ...props, item: task as never }));
+        expect(texts(view.tree)).toContain(task.label);
+        expect(texts(view.tree).some((text) => String(text).startsWith(' · '))).toBe(false);
     });
 });
 

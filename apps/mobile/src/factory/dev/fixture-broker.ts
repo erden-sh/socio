@@ -245,11 +245,14 @@ export function fixtureAnswers(now: number) {
         kinds: ['feature', 'fix', 'review'],
         profiles: [{ label: 'Ada', cwds: ['/home/ada/code/web', '/home/ada/code/gates'] }],
         tasks: [
+            // A task names the backlog item it works on (`item`): its Inbox cards then name the item's project.
             task('t-ada-1', 'running', 'Ship the sign-in screen', 'Ada · Web', 'Claude main', now - 4 * MIN, {
                 pct5h: 62,
+                item: 'factory-235',
             }),
             task('t-bob-2', 'running', 'Move images to arm64', 'Bob · Gates', 'Claude team', now - 12 * MIN, {
                 pct5h: 81,
+                item: 'socio-78',
             }),
             task('t-alice-3', 'waiting', 'Retire the old registry', 'Alice · Registry', 'Codex', now - 18 * MIN, {}),
             task('t-ada-5', 'parked', 'Draft the release notes', 'Ada · Docs', 'Claude team', now - 40 * MIN, {
@@ -847,11 +850,12 @@ function task(
     label: string,
     accountName: string,
     updated: number,
-    extra: { pct5h?: number; parkReason?: string; open?: boolean },
+    extra: { pct5h?: number; parkReason?: string; open?: boolean; item?: string },
 ) {
     return {
         id,
         parent: null,
+        item: extra.item ?? null,
         state,
         kind: 'feature',
         goal,

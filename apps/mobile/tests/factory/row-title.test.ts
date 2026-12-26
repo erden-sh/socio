@@ -11,6 +11,7 @@ import type { WorkTask } from '../../src/net/factory/work';
 const task = (over: Partial<WorkTask> = {}): WorkTask => ({
     id: 't-1',
     parent: null,
+    item: null,
     state: 'waiting',
     kind: null,
     goal: 'Ship the sign-in screen',

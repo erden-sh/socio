@@ -17,12 +17,15 @@ export function KindHead({
     look,
     word,
     who,
+    project = null,
     corner,
     quiet = false,
 }: {
     readonly look: KindLook;
     readonly word: string;
     readonly who: string;
+    /** Its project, after " · ": never cut, so a long `who` gives way to it (card-project.ts). */
+    readonly project?: string | null;
     readonly corner: ReactNode;
     readonly quiet?: boolean;
 }) {
@@ -33,9 +36,16 @@ export function KindHead({
             <Text variant="footnote" weight="semibold" tone="muted" style={quiet ? undefined : { color }}>
                 {word}
             </Text>
-            <Text variant="footnote" tone="muted" className="min-w-0 flex-1" numberOfLines={1}>
-                {who}
-            </Text>
+            <View className="min-w-0 flex-1 flex-row">
+                <Text variant="footnote" tone="muted" className="min-w-0 shrink" numberOfLines={1}>
+                    {who}
+                </Text>
+                {project === null ? null : (
+                    <Text variant="footnote" tone="muted" className="shrink-0" numberOfLines={1}>
+                        {` · ${project}`}
+                    </Text>
+                )}
+            </View>
             {corner}
         </View>
     );
