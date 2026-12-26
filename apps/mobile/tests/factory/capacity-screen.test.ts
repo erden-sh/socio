@@ -235,3 +235,37 @@ describe("Capacity's layout (factory-328)", () => {
         expect(tree.root.findAll((node) => (node.type as unknown) === 'factory-group')).toHaveLength(0);
     });
 });
+
+describe('an account whose read carries no 5-hour window', () => {
+    const withUsage = (pct5h: number | null, pct7d: number | null) => {
+        const [main] = ACCOUNTS.list.accounts;
+        Object.assign(states, {
+            accounts: { kind: 'ready', list: { ...ACCOUNTS.list, accounts: [{ ...main, pct5h, pct7d }] } },
+            machines: { kind: 'ready', list: { shown: false } },
+            work: READY_WORK,
+            sessions: READY_SESSIONS,
+            waiting: READY_WAITING,
+        });
+    };
+    const fiveHour = (tree: ReactTestRenderer) =>
+        tree.root
+            .findAll(
+                (node) =>
+                    (node.type as unknown) === 'view' &&
+                    /^(5-hour|5-hour window): /.test(String(node.props.accessibilityLabel ?? '')),
+            )
+            .map((node) => [node.props.accessibilityRole ?? null, node.props.accessibilityLabel]);
+    const page = () => render(h(AccountPage, { route: { params: { harness: 'claude', account: 'Main' } } } as never));
+
+    it('says no 5-hour limit was reported, with no meter, when the weekly one is there', () => {
+        withUsage(null, 40);
+        expect(fiveHour(render(h(CapacityScreen)))).toEqual([[null, '5-hour: No 5-hour limit reported']]);
+        expect(fiveHour(page())).toEqual([[null, '5-hour window: No 5-hour limit reported']]);
+    });
+
+    it('keeps the meter, reading unknown, when neither window was reported', () => {
+        withUsage(null, null);
+        expect(fiveHour(render(h(CapacityScreen)))).toEqual([['progressbar', '5-hour: unknown']]);
+        expect(fiveHour(page())).toEqual([['progressbar', '5-hour: unknown']]);
+    });
+});

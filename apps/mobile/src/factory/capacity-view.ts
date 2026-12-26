@@ -56,6 +56,16 @@ export function meters(account: AccountUsage, thresholds: ParkThresholds): reado
     ];
 }
 
+/**
+ * What an account shows for its 5-hour window when the usage read carries only the weekly one: Claude's answer
+ * has no 5-hour window for some accounts (Claude main's, 2026-12-25). "Unknown" stays for an account with no
+ * reading at all, and a failed read shows its own banner.
+ */
+export const NO_FIVE_HOUR = 'No 5-hour limit reported';
+
+/** Whether the read reported a weekly window and no 5-hour one: no meter, `NO_FIVE_HOUR` in its place. */
+export const fiveHourUnreported = (account: AccountUsage) => account.pct5h === null && account.pct7d !== null;
+
 /** What a tone means, in the words a meter shows beside its value and says aloud. */
 export interface ToneWords {
     readonly near: string;

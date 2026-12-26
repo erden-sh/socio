@@ -27,7 +27,9 @@ import {
     meterRight,
     meters,
     meterTone,
+    fiveHourUnreported,
     meterWords,
+    NO_FIVE_HOUR,
     NO_ACCOUNT_SESSIONS,
     NO_MACHINES,
     statusNote,
@@ -36,8 +38,8 @@ import {
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
-import { Meter } from './meter';
-import { FactoryCard, TapRow, SectionTitle } from './phone-ui';
+import { Meter, NoMeter } from './meter';
+import { FactoryCard, SectionTitle, TapRow } from './phone-ui';
 import { RowBody } from './sessions-screen';
 import { attentionNote, rowLabel, type SessionRow } from './sessions-view';
 import { useAccounts } from './use-accounts';
@@ -133,14 +135,18 @@ function ConnectedAccount({
                         {account.paidRisk ? `${account.harness} · could cost extra` : account.harness}
                     </Text>
                 </View>
-                <Meter
-                    label="5-hour window"
-                    right={meterRight(five, now)}
-                    pct={five.pct}
-                    tone={five.tone}
-                    words={meterWords(five)}
-                    testID="account-meter-5h"
-                />
+                {fiveHourUnreported(account) ? (
+                    <NoMeter label="5-hour window" words={NO_FIVE_HOUR} testID="account-meter-5h" />
+                ) : (
+                    <Meter
+                        label="5-hour window"
+                        right={meterRight(five, now)}
+                        pct={five.pct}
+                        tone={five.tone}
+                        words={meterWords(five)}
+                        testID="account-meter-5h"
+                    />
+                )}
                 <Meter
                     label="Weekly"
                     right={meterRight(week, now)}

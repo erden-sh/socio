@@ -21,6 +21,28 @@ const FILL: Readonly<Record<MeterTone, string>> = {
     unknown: 'bg-transparent',
 };
 
+/** In a meter's place, a window the read didn't report: its label and what it says instead, no bar. */
+export function NoMeter({
+    label,
+    words,
+    testID,
+}: {
+    readonly label: string;
+    readonly words: string;
+    readonly testID?: string;
+}) {
+    return (
+        <View accessible accessibilityLabel={`${label}: ${words}`} testID={testID} className="min-w-0 flex-1 gap-1">
+            <Text variant="meta" numberOfLines={1}>
+                {label}
+            </Text>
+            <Text variant="meta" tone="muted" numberOfLines={2}>
+                {words}
+            </Text>
+        </View>
+    );
+}
+
 export function Meter({
     label,
     right,
