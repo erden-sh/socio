@@ -101,8 +101,67 @@ describe('the Projects tab', () => {
             texts({ available: true, streams: page.streams, items: page.items, unreadable: 0, cut: false }).rows,
         ).toEqual([
             'Erden, 0 in progress · 1 to do',
-            'Factory, 1 in progress · 1 to do',
+            'Factory, 1 in progress · 1 to do · 1 session working',
             'Socio, 1 in progress · 0 to do',
+        ]);
+    });
+
+    it('counts the distinct holders of the in-progress items as sessions working, and none when nobody holds one', () => {
+        const items = readBacklogPage({
+            tasks: [
+                {
+                    id: 's-1',
+                    stream: 'socio',
+                    title: 'One',
+                    state: 'doing',
+                    category: 'in_progress',
+                    holder: 'socio-main',
+                },
+                {
+                    id: 's-2',
+                    stream: 'socio',
+                    title: 'Two',
+                    state: 'review',
+                    category: 'in_progress',
+                    holder: 'socio-main',
+                },
+                {
+                    id: 's-3',
+                    stream: 'socio',
+                    title: 'Three',
+                    state: 'doing',
+                    category: 'in_progress',
+                    holder: 'socio-data',
+                },
+                { id: 's-4', stream: 'socio', title: 'Four', state: 'doing', category: 'in_progress' },
+                // Held but not in progress: not working on it.
+                {
+                    id: 's-5',
+                    stream: 'socio',
+                    title: 'Five',
+                    state: 'inbox',
+                    category: 'not_started',
+                    holder: 'socio-cloud',
+                },
+                {
+                    id: 'e-1',
+                    stream: 'erden',
+                    title: 'Six',
+                    state: 'doing',
+                    category: 'in_progress',
+                    holder: 'erden-1',
+                },
+            ],
+        }).items;
+        const streams = [
+            { id: 'erden', name: 'Erden' },
+            { id: 'factory', name: 'Factory' },
+            { id: 'socio', name: 'Socio' },
+        ];
+        expect(texts({ available: true, streams, items, unreadable: 0, cut: false }).rows).toEqual([
+            'Erden, 1 in progress · 0 to do · 1 session working',
+            'Factory, 0 in progress · 0 to do',
+            'Socio, 4 in progress · 1 to do · 2 sessions working',
         ]);
     });
 

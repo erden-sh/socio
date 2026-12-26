@@ -593,7 +593,7 @@ name: factory-screens
 # Projects (P1): the backlog's projects, each with what's in progress and to do.
 - tapOn: 'Projects'
 - extendedWaitUntil:
-    visible: 'Factory, 1 in progress · 2 to do'
+    visible: 'Factory, 1 in progress · 2 to do · 1 session working'
     timeout: 30000
 - assertVisible: 'Erden, 0 in progress · 1 to do'
 - waitForAnimationToEnd
@@ -603,9 +603,11 @@ name: factory-screens
 - tapOn:
     id: 'projects-factory'
 - extendedWaitUntil:
-    visible: 'Rulo icon, P1 · Doing · Factory Mobile'
+    visible: 'Rulo icon, P1 · Doing · factory-app'
     timeout: 15000
 - assertVisible: 'Native tabs, P2 · Inbox'
+# Its sessions: who holds its in-progress items, opening the live session of that name.
+- assertVisible: 'factory-app, Needs you · Rulo icon'
 - waitForAnimationToEnd
 - takeScreenshot: 10-project
 # An item (P4): what to do, its facts, and its pull request.
@@ -614,7 +616,7 @@ name: factory-screens
 - extendedWaitUntil:
     visible: 'What to do'
     timeout: 15000
-- assertVisible: 'Held by: Factory Mobile'
+- assertVisible: 'Session: factory-app, Needs you'
 # Its top (P4): the title, the state as a chip, then What to do leading the page.
 - assertVisible: 'State: Doing'
 - waitForAnimationToEnd

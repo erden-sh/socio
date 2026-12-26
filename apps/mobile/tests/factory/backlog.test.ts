@@ -50,7 +50,7 @@ describe("a page of the plugin's backlog", () => {
             priority: 'P1',
             state: 'doing',
             category: 'in_progress',
-            holder: 'Factory Mobile',
+            holder: 'factory-app',
             pullRequests: ['https://github.com/example/socio/pull/231'],
             updatedAt: Date.UTC(2026, 11, 25, 20),
         });
