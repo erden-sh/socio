@@ -219,7 +219,11 @@ function ConnectedItem({ connection, id }: { readonly connection: BrokerConnecti
     );
 }
 
-const CHIP_DOT = { working: 'bg-tone-emerald', quiet: 'bg-muted-foreground', done: 'bg-muted-foreground' } as const;
+const CHIP_DOT = {
+    working: 'size-2 rounded-full bg-tone-emerald',
+    quiet: 'size-2 rounded-full bg-muted-foreground',
+    done: 'size-2 rounded-full bg-muted-foreground',
+} as const;
 
 /** The item's state as a chip (board P4's "● In progress"): a dot by what the state means, and its words. */
 function StateChip({ item }: { readonly item: BacklogItem }) {
@@ -228,10 +232,10 @@ function StateChip({ item }: { readonly item: BacklogItem }) {
         <View
             accessible
             accessibilityLabel={`State: ${chip.words}`}
-            className="h-7 flex-row items-center gap-1.5 self-start rounded-full bg-muted px-2.5"
+            className="flex-row items-center gap-1.5 self-start rounded-full bg-muted px-2.5 py-1"
             testID="item-state-chip"
         >
-            <View className={`size-2 rounded-full ${CHIP_DOT[chip.tone]}`} />
+            <View className={CHIP_DOT[chip.tone]} />
             <Text variant="meta" weight="medium" numberOfLines={1}>
                 {chip.words}
             </Text>
