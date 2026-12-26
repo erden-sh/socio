@@ -31,7 +31,7 @@ import {
 } from './backlog-view';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
-import { FactoryCard, TapRow } from './phone-ui';
+import { FactoryCard, SectionTitle, TapRow } from './phone-ui';
 import type { ProjectsStack } from './projects-screen';
 import { useBacklog } from './use-backlog';
 
@@ -163,7 +163,7 @@ function ItemSection({
     return (
         <View className="gap-2" testID={testID}>
             <View className="flex-row items-baseline justify-between">
-                <Text variant="section">{title}</Text>
+                <SectionTitle>{title}</SectionTitle>
                 <Text tone="muted">{String(count)}</Text>
             </View>
             <GroupedCard>
@@ -251,7 +251,7 @@ function ItemBody({ item, place }: { readonly item: BacklogItem; readonly place:
             </GroupedCard>
             {item.pullRequests.length === 0 ? null : (
                 <View className="gap-2" testID="item-pull-requests">
-                    <Text variant="section">{PULL_REQUESTS}</Text>
+                    <SectionTitle>{PULL_REQUESTS}</SectionTitle>
                     <GroupedCard>
                         {item.pullRequests.map((url, index) => (
                             <TapRow

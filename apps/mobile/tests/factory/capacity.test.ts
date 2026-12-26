@@ -9,6 +9,7 @@ import {
     loadPct,
     loadWords,
     memoryWords,
+    machineIcon,
     machineLine,
     machineName,
     meterRight,
@@ -89,9 +90,9 @@ describe('a meter', () => {
 
 describe("the tiles' words (board C1)", () => {
     it('say one session and one account in the singular, any other count in the plural', () => {
-        expect(workingLabel(1)).toBe('session working');
+        expect(workingLabel(1)).toBe('session running');
         for (const count of [0, 2, 12, null]) {
-            expect(workingLabel(count)).toBe('sessions working');
+            expect(workingLabel(count)).toBe('sessions running');
         }
         const list = (n: number) => ({ accounts: Array.from({ length: n }, () => usage()), thresholds: PARK }) as never;
         expect(roomLabel(list(1))).toBe('account with room');
@@ -236,6 +237,17 @@ describe('a machine', () => {
         gatesQueued: null,
         readAt: NOW,
         ...over,
+    });
+
+    it("takes its tile from its kind and says Offline when the plugin's read has no recent reading", () => {
+        expect(machineIcon(machine({ kind: 'laptop' }))).toBe('laptop');
+        expect(machineIcon(machine({ kind: 'server' }))).toBe('server-cog');
+        expect(machineIcon(machine({ kind: null }))).toBe('server-cog');
+        expect(machineIcon(machine())).toBe('server-cog');
+        expect(machineLine(machine({ state: 'offline', readAt: NOW - 2 * 3_600_000 }), NOW)).toBe(
+            'Offline · last seen 2 h ago',
+        );
+        expect(machineLine(machine({ state: 'offline', readAt: null }), NOW)).toBe('Offline');
     });
 
     it('goes by its id when Live gives a remote machine no label', () => {

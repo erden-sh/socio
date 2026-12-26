@@ -48,6 +48,8 @@ describe('the Sessions list (S1)', () => {
             '1 Draft the release notes',
             '2 Sign-in screen',
             '2 docs-search',
+            '2 Approval cards',
+            '2 Session list rows',
         ]);
     });
 

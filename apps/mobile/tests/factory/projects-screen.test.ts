@@ -17,6 +17,7 @@ vi.mock('../../src/factory/use-backlog', () => ({
         return { state: state.backlog, refresh: () => Promise.resolve() };
     },
 }));
+vi.mock('../../src/factory/tab-bar', () => ({ useTabRootBar: () => {} }));
 vi.mock('../../src/factory/connection', () => ({ useConnection: () => ({ origin: 'https://factory.example' }) }));
 vi.mock('@react-navigation/native', () => ({
     useNavigation: () => ({ navigate: vi.fn() }),
@@ -35,6 +36,8 @@ vi.mock('../../src/ui', () => ({
     usePullToRefresh: () => null,
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
+    SectionTitle: ({ children }: { children: ReactNode }) => h('text', null, children),
+    FactoryCard: (props: Record<string, unknown>) => h('factory-card', props),
     TapRow: ({ children, label, testID }: { children: ReactNode; label: string; testID: string }) =>
         h('tap-row', { label, testID }, children),
 }));

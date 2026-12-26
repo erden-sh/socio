@@ -9,7 +9,7 @@ import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
-import { FactoryButton, FactoryCard, FactoryField } from './phone-ui';
+import { FactoryButton, FactoryCard, FactoryField, SectionTitle } from './phone-ui';
 import { useStart } from './use-start';
 import { useWork } from './use-work';
 import { NO_WORK, orderTasks, startProblem, stateLine, usageLine, workMetaLine } from './work-view';
@@ -141,7 +141,7 @@ export function StartTask({
     return (
         <FactoryCard className="gap-2 rounded-2xl p-4" testID="work-start">
             <Text variant="row-title">Start a task</Text>
-            <Text variant="section">Account profile</Text>
+            <SectionTitle>Account profile</SectionTitle>
             <View className="flex-row flex-wrap gap-2">
                 {list.profiles.map((candidate) => (
                     <FactoryButton
@@ -155,7 +155,7 @@ export function StartTask({
                     />
                 ))}
             </View>
-            {folders.length === 0 ? null : <Text variant="section">Folder</Text>}
+            {folders.length === 0 ? null : <SectionTitle>Folder</SectionTitle>}
             <View className="gap-2">
                 {folders.map((folder) => (
                     <FactoryButton

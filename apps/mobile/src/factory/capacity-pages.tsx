@@ -27,7 +27,9 @@ import {
     meterRight,
     meters,
     meterTone,
+    fiveHourUnreported,
     meterWords,
+    NO_FIVE_HOUR,
     NO_ACCOUNT_SESSIONS,
     NO_MACHINES,
     statusNote,
@@ -36,8 +38,8 @@ import {
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
-import { Meter } from './meter';
-import { FactoryCard, TapRow } from './phone-ui';
+import { Meter, NoMeter } from './meter';
+import { FactoryCard, SectionTitle, TapRow } from './phone-ui';
 import { RowBody } from './sessions-screen';
 import { attentionNote, rowLabel, type SessionRow } from './sessions-view';
 import { useAccounts } from './use-accounts';
@@ -133,14 +135,18 @@ function ConnectedAccount({
                         {account.paidRisk ? `${account.harness} · could cost extra` : account.harness}
                     </Text>
                 </View>
-                <Meter
-                    label="5-hour window"
-                    right={meterRight(five, now)}
-                    pct={five.pct}
-                    tone={five.tone}
-                    words={meterWords(five)}
-                    testID="account-meter-5h"
-                />
+                {fiveHourUnreported(account) ? (
+                    <NoMeter label="5-hour window" words={NO_FIVE_HOUR} testID="account-meter-5h" />
+                ) : (
+                    <Meter
+                        label="5-hour window"
+                        right={meterRight(five, now)}
+                        pct={five.pct}
+                        tone={five.tone}
+                        words={meterWords(five)}
+                        testID="account-meter-5h"
+                    />
+                )}
                 <Meter
                     label="Weekly"
                     right={meterRight(week, now)}
@@ -154,7 +160,7 @@ function ConnectedAccount({
             {limit === null ? null : <Banner tone="warning">{limit}</Banner>}
             {account.parked.length === 0 ? null : (
                 <>
-                    <Text variant="section">Parked</Text>
+                    <SectionTitle>Parked</SectionTitle>
                     {account.parked.map((parked) => (
                         <Text key={parked.task} testID={`account-parked-${parked.task}`}>
                             {parkedLine(names.displayName('task', parked.task), parked.reason, parked.until, now)}
@@ -162,7 +168,7 @@ function ConnectedAccount({
                     ))}
                 </>
             )}
-            <Text variant="section">Running on it</Text>
+            <SectionTitle>Running on it</SectionTitle>
             {running.ambiguous ? <Text tone="muted">{ambiguousNote(account.account)}</Text> : null}
             {running.complete && !running.ambiguous && running.rows.length === 0 ? (
                 <Text tone="muted">{NO_ACCOUNT_SESSIONS}</Text>

@@ -13,7 +13,7 @@ import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { Meter } from './meter';
-import { FactoryCard, TapRow } from './phone-ui';
+import { FactoryCard, TapRow, SectionTitle } from './phone-ui';
 import type { ProjectsStack } from './projects-screen';
 import {
     findGoal,
@@ -198,13 +198,13 @@ function GoalBody({
             </FactoryCard>
             {toDo.length === 0 ? null : (
                 <>
-                    <Text variant="section">To do</Text>
+                    <SectionTitle>To do</SectionTitle>
                     <TaskRows tasks={toDo} waiting={waiting} now={now} onPress={openTask} testID="goal-task" />
                 </>
             )}
             {finished.length === 0 ? null : (
                 <>
-                    <Text variant="section">Finished</Text>
+                    <SectionTitle>Finished</SectionTitle>
                     <TaskRows tasks={finished} waiting={waiting} now={now} onPress={openTask} testID="goal-task" />
                 </>
             )}

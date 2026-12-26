@@ -1,10 +1,10 @@
 import type { MenuAction } from '../chat/long-press';
 import type { ResourceState } from '../net/factory/resource';
 import type { FactorySession } from '../net/factory/sessions';
-import type { WaitingList } from '../net/factory/waiting';
+import type { SessionApproval, WaitingList } from '../net/factory/waiting';
 import type { WorkTask } from '../net/factory/work';
 
-import { inboxSections, shortAge } from './inbox-view';
+import { inboxSections, sessionAskText, shortAge } from './inbox-view';
 import { taskRequest } from './request-view';
 import { whoLine } from './work-view';
 
@@ -19,6 +19,13 @@ export const NO_SESSIONS_NEXT = 'Start a session with + at the top.';
 
 /** How a row's state reads: waiting on you or parked, working, failed, or at rest. */
 export type RowTone = 'waiting' | 'working' | 'failed' | 'quiet';
+
+/**
+ * What a row is, for Sessions' filter (tab-bar-view.ts): it waits on you, works, is held (parked on a limit,
+ * queued, or waiting on something other than you), failed, or is idle or done; `other` for a state the app
+ * doesn't know, shown only under Everything. Its tone is how it looks; this is what it is.
+ */
+export type RowGroup = 'attention' | 'working' | 'held' | 'failed' | 'done' | 'other';
 
 /** Where a row leads: a task's chat, an interactive session's page, or nowhere (a chat the phone may not open). */
 export type RowTarget =
@@ -46,6 +53,7 @@ export interface SessionRow {
     readonly stop: WorkTask | null;
     /** 0 needs you, 1 working or parked, 2 the rest. */
     readonly rank: 0 | 1 | 2;
+    readonly group: RowGroup;
 }
 
 export const WAITING_ON_YOU = 'Waiting on you';
@@ -60,6 +68,53 @@ export const ENDED_NOT_ANSWERED = 'Task ended, not answered';
 export const ENDED_NOT_DECIDED = 'Task ended, not decided';
 
 const words = (text: string) => text.replaceAll('_', ' ');
+
+/** Text compared loosely: case, runs of space and an end's punctuation or clipping ellipsis don't count. */
+const loose = (text: string) =>
+    text
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/[\s.?!:…]+$/, '');
+
+/**
+ * Whether a name says the same as the line under it: equal when compared loosely, or one the other clipped
+ * (the broker clips a goal at 160 and a name at 80, ending it with …). A row then names itself by its question,
+ * and the question would show twice (lead, 5972 side-by-sides).
+ */
+export function sameWords(name: string, line: string | null): boolean {
+    if (line === null) {
+        return false;
+    }
+    const [a, b] = [loose(name), loose(line)];
+    if (a === '' || b === '') {
+        return false;
+    }
+    const clipped = (text: string) => text.trim().endsWith('…');
+    return a === b || (clipped(name) && b.startsWith(a)) || (clipped(line) && a.startsWith(b));
+}
+
+/**
+ * A row's title (board S1: the session's or task's name, "Erden registry"): its own name, unless that only repeats
+ * the line under it (a task whose goal is the question it asks, a session named by its last words); then the
+ * profile's label, so the question shows once, as the line under it.
+ */
+export const rowTitle = (name: string, line: string | null, label: string): string =>
+    sameWords(name, line) ? label : name;
+
+/**
+ * A session request's card title: its session's name, unless that repeats anything the card says under it: the
+ * card's text, any of its questions (a card of several shows the first and counts the rest), or the form's message.
+ */
+export function sessionAskTitle(item: SessionApproval): string {
+    const said = [
+        sessionAskText(item),
+        item.text,
+        ...(item.questions ?? []).map((question) => question.question),
+        item.form?.message ?? null,
+    ];
+    return said.some((line) => sameWords(item.name, line)) ? item.label : item.name;
+}
 const capital = (text: string) => (text === '' ? text : text[0]!.toUpperCase() + text.slice(1));
 
 /**
@@ -87,6 +142,17 @@ function resultByTask(waiting: WaitingList | null): ReadonlyMap<string, string> 
     return byTask;
 }
 
+/** The task states the broker had when the filter's groups were written; any other is `other`. */
+const KNOWN_TASK_STATES: ReadonlySet<string> = new Set([
+    'queued',
+    'waiting',
+    'running',
+    'parked',
+    'done',
+    'canceled',
+    'failed',
+]);
+
 function taskRow(task: WorkTask, asked: string | undefined, result: string | undefined): SessionRow {
     const base = {
         key: `task:${task.id}`,
@@ -97,24 +163,36 @@ function taskRow(task: WorkTask, asked: string | undefined, result: string | und
         stop: task.open && !task.chat ? task : null,
     };
     if (asked !== undefined && !taskEnded(task.state)) {
-        return { ...base, state: WAITING_ON_YOU, tone: 'waiting', preview: asked, rank: 0 };
+        const group = KNOWN_TASK_STATES.has(task.state) ? 'attention' : 'other';
+        return {
+            ...base,
+            title: rowTitle(task.goal, asked, task.label),
+            state: WAITING_ON_YOU,
+            tone: 'waiting',
+            preview: asked,
+            rank: 0,
+            group,
+        };
     }
     if (!task.open) {
         const failed = task.state === 'failed';
         return {
             ...base,
+            title: rowTitle(task.goal, result ?? null, task.label),
             state: capital(words(task.state)),
             tone: failed ? 'failed' : 'quiet',
             preview: result ?? null,
             rank: 2,
+            // The broker's closed states: done, canceled and failed; any other only under Everything.
+            group: failed ? 'failed' : task.state === 'done' || task.state === 'canceled' ? 'done' : 'other',
         };
     }
     if (task.state === 'parked') {
         const why = task.parkReason === null ? '' : `: ${words(task.parkReason)}`;
-        return { ...base, state: `Parked${why}`, tone: 'waiting', preview: null, rank: 1 };
+        return { ...base, state: `Parked${why}`, tone: 'waiting', preview: null, rank: 1, group: 'held' };
     }
     if (task.state === 'running') {
-        return { ...base, state: 'Working', tone: 'working', preview: null, rank: 1 };
+        return { ...base, state: 'Working', tone: 'working', preview: null, rank: 1, group: 'working' };
     }
     const why = task.waitReason ?? task.sessionState;
     return {
@@ -123,20 +201,24 @@ function taskRow(task: WorkTask, asked: string | undefined, result: string | und
         tone: 'quiet',
         preview: null,
         rank: 1,
+        // Queued, or waiting with no ask of yours in view, is held; an open state the broker didn't
+        // have when this was written shows only under Everything.
+        group: task.state === 'queued' || task.state === 'waiting' ? 'held' : 'other',
     };
 }
 
-const SESSION_STATE: Readonly<Record<FactorySession['state'], Pick<SessionRow, 'state' | 'tone' | 'rank'>>> = {
-    'needs-you': { state: WAITING_ON_YOU, tone: 'waiting', rank: 0 },
-    working: { state: 'Working', tone: 'working', rank: 1 },
-    idle: { state: 'Idle', tone: 'quiet', rank: 2 },
-    unknown: { state: 'State unknown', tone: 'quiet', rank: 2 },
-};
+const SESSION_STATE: Readonly<Record<FactorySession['state'], Pick<SessionRow, 'state' | 'tone' | 'rank' | 'group'>>> =
+    {
+        'needs-you': { state: WAITING_ON_YOU, tone: 'waiting', rank: 0, group: 'attention' },
+        working: { state: 'Working', tone: 'working', rank: 1, group: 'working' },
+        idle: { state: 'Idle', tone: 'quiet', rank: 2, group: 'done' },
+        unknown: { state: 'State unknown', tone: 'quiet', rank: 2, group: 'other' },
+    };
 
 function sessionRow(session: FactorySession): SessionRow {
     return {
         key: `session:${session.id}`,
-        title: session.name,
+        title: rowTitle(session.name, session.text === '' ? null : session.text, session.label),
         who: session.account === null ? session.label : `${session.account} · ${session.label}`,
         ...SESSION_STATE[session.state],
         preview: session.text === '' ? null : session.text,

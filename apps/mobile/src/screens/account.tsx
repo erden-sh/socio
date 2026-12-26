@@ -8,7 +8,7 @@ import { useCollections, useHasWorkspaceScope, useLiveQuery, useWorkspaceScope }
 import { hostParts } from '../net/address';
 import type { AuthedFetch } from '../net/authed-fetch';
 import { listWorkspaces, startAdding, switchTo } from '../platform/active-scope';
-import { leave, signOut, unsentItems } from '../platform/sign-out';
+import { leave, unsentItems } from '../platform/sign-out';
 import {
     ACCOUNT_LINKS,
     type AccountLink,
@@ -18,7 +18,6 @@ import {
     leaveQuestion,
     leaveRow,
     OPENS_ON_THE_WEB,
-    signOutQuestion,
     type SwitcherRow,
     switcherRows,
 } from '../shell/account';
@@ -29,6 +28,7 @@ import type { SymbolName } from '../ui/symbols';
 
 import { useOpenLink } from './open-link';
 import { CountBadge, Section } from './shell-parts';
+import { askThenSignOut } from './sign-out-ask';
 import { UnsentList } from './unsent-list';
 
 // The account sheet: the open workspace, its host, and the person signed in
@@ -234,28 +234,6 @@ async function askThenLeave(id: string, name: string, fetch: AuthedFetch): Promi
     }
     Alert.alert(LEAVE_REFUSED_TITLE, outcome.message);
     return outcome.kind === 'refused' ? outcome.message : null;
-}
-
-/** Signs out of workspace `id`, asking first when it has unsent items. Cancel, back and a tap outside keep it. */
-async function askThenSignOut(id: string): Promise<void> {
-    const question = signOutQuestion(await unsentItems(id));
-    if (question !== null) {
-        const confirmed = await new Promise<boolean>((resolve) => {
-            Alert.alert(
-                question.title,
-                question.message,
-                [
-                    { text: question.cancel, style: 'cancel', onPress: () => resolve(false) },
-                    { text: question.confirm, style: 'destructive', onPress: () => resolve(true) },
-                ],
-                { cancelable: true, onDismiss: () => resolve(false) },
-            );
-        });
-        if (!confirmed) {
-            return;
-        }
-    }
-    await signOut(id);
 }
 
 /**

@@ -19,6 +19,7 @@ import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { TapRow } from './phone-ui';
 import { useBacklog } from './use-backlog';
+import { useTabRootBar } from './tab-bar';
 
 // Projects (board P1): the factory's projects, the backlog's streams (Socio, Factory, Erden), each with what
 // is in progress, what is to do and what waits on you, read through the workspace's Factory plugin
@@ -38,6 +39,8 @@ const EDGES = ['right', 'bottom', 'left'] as const;
 
 export function ProjectsScreen() {
     const connection = useConnection();
+    // The bar (board P1): the avatar. The frame's ⊕ (add a project) has no write to call yet, so it isn't shown.
+    useTabRootBar({});
     if (connection === null) {
         return (
             <Screen testID="projects-screen" edges={EDGES} grouped centered>

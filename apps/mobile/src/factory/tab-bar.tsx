@@ -1,0 +1,113 @@
+import { useHasWorkspaceScope, useWorkspaceScope } from '../live/scope-context';
+import { type BarItem, useNativeBar } from '../navigation/native-bar';
+import { useActionMenu } from '../screens/action-menu';
+import { askThenSignOut } from '../screens/sign-out-ask';
+import { useWorkspaceLogoPath, WorkspaceLogo } from '../screens/workspace-logo';
+import { workspaceName } from '../shell/account';
+
+import { TapAvatar } from './phone-ui';
+import {
+    FILTER_SYMBOL,
+    SIGN_OUT,
+    TAB_AVATAR_PT,
+    type TabFilter,
+    WORKSPACE_MENU_HINT,
+    workspaceMenuLabel,
+} from './tab-bar-view';
+
+// A Factory tab root's bar (board I1, S1, P1, C1): the workspace's avatar at its start, as Socio's tab roots have,
+// and the frame's buttons at its end. The avatar opens the workspace's menu, where Sign out is (Account's own ask,
+// sign-out-ask.ts). The Factory app has no workspace drawer: it is one workspace's app, so the menu has only what
+// applies to it. A tab's filter is a bar menu of choices, the chosen one checked.
+
+/** The avatar at the bar's start: the workspace's logo, which opens its menu (the mascot in the fixture build). */
+function workspaceItem(signature: string): BarItem {
+    return {
+        kind: 'custom',
+        id: 'factory-workspace',
+        signature,
+        bare: true,
+        element: () => <WorkspaceAvatar />,
+    };
+}
+
+function WorkspaceAvatar() {
+    return useHasWorkspaceScope() ? <ScopedAvatar /> : <WorkspaceLogo path={null} size={TAB_AVATAR_PT} />;
+}
+
+function ScopedAvatar() {
+    const scope = useWorkspaceScope();
+    const logo = useWorkspaceLogoPath(scope);
+    const name = workspaceName(null, scope.workspace);
+    const menu = useActionMenu();
+    return (
+        <TapAvatar
+            testID="factory-workspace"
+            size={TAB_AVATAR_PT}
+            label={workspaceMenuLabel(name)}
+            hint={WORKSPACE_MENU_HINT}
+            onPress={() =>
+                menu.open({
+                    title: name,
+                    actions: [{ name: 'sign-out', label: SIGN_OUT, destructive: true }],
+                    onAction: (action) => {
+                        if (action === 'sign-out') {
+                            void askThenSignOut(scope.workspace.id);
+                        }
+                    },
+                })
+            }
+        >
+            <WorkspaceLogo path={logo} size={TAB_AVATAR_PT} />
+        </TapAvatar>
+    );
+}
+
+/** A tab's filter as a bar button: a menu of its choices, the chosen one checked. */
+function filterItem<T extends string>(filter: TabFilter<T>): BarItem {
+    return {
+        id: `${filter.id}-filter`,
+        label: filter.label,
+        symbol: FILTER_SYMBOL,
+        icon: 'list-filter',
+        iconOnly: true,
+        onPress: () => {},
+        menu: {
+            title: filter.label,
+            actions: filter.choices.map((choice) => ({
+                name: choice.value,
+                label: choice.label,
+                checked: choice.value === filter.value,
+            })),
+            onAction: (name) => {
+                const choice = filter.choices.find((candidate) => candidate.value === name);
+                if (choice !== undefined) {
+                    filter.onChange(choice.value);
+                }
+            },
+        },
+    };
+}
+
+/** Sets a tab root's bar: the avatar, then (from the bar's end inward) `add` and the filter, each when given. */
+export function useTabRootBar<T extends string>(bar: {
+    readonly add?: { readonly id: string; readonly label: string; readonly onPress: () => void };
+    readonly filter?: TabFilter<T>;
+}): void {
+    const right: BarItem[] = [
+        ...(bar.add === undefined
+            ? []
+            : [
+                  {
+                      id: bar.add.id,
+                      label: bar.add.label,
+                      symbol: 'plus',
+                      icon: 'plus' as const,
+                      iconOnly: true,
+                      onPress: bar.add.onPress,
+                  },
+              ]),
+        ...(bar.filter === undefined ? [] : [filterItem(bar.filter)]),
+    ];
+    useNativeBar({ left: [workspaceItem('avatar')], right });
+}
