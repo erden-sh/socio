@@ -134,7 +134,8 @@ vi.mock('../../src/ui', () => ({
     RowSeparator: () => h('separator'),
     ROW_INSET: 16,
     Screen: ({ children }: { children: ReactNode }) => h('screen', null, children),
-    Text: ({ children }: { children: ReactNode }) => h('text', null, children),
+    Text: ({ children, variant, testID }: { children: ReactNode; variant?: string; testID?: string }) =>
+        h('text', { variant, testID }, children),
     usePullToRefresh: (refresh: () => Promise<void>) => {
         pull.refresh = refresh;
         return null;
@@ -216,6 +217,9 @@ describe('an item page (P4)', () => {
             (node) => node.props.testID === 'item-state-chip' && (node.type as unknown) === 'view',
         );
         expect(chip.props.accessibilityLabel).toBe('State: Doing');
+        // Board P4: the title sits under the bar at a heading's size, not as a large title.
+        const title = tree.root.find((node) => node.props.testID === 'item-title' && (node.type as unknown) === 'text');
+        expect(title.props.variant).toBe('heading');
         const card = tree.root.find((node) => (node.type as unknown) === 'card');
         expect(card.findAll((node) => (node.type as unknown) === 'text').map((node) => node.props.children)).toEqual([
             'Render Rulo at rest pose on charcoal, check it at 60 px, and wire it into the app config.',
@@ -271,7 +275,9 @@ describe('an item page (P4)', () => {
         await act(async () => {
             await Promise.resolve();
         });
-        const note = () => tree.root.findAll((node) => node.props.testID === 'item-statement-cut').length;
+        const note = () =>
+            tree.root.findAll((node) => node.props.testID === 'item-statement-cut' && (node.type as unknown) === 'text')
+                .length;
         expect(note()).toBe(1);
         whole.fail = false;
         whole.item = { ...cut, statement: full, statementMore: false };

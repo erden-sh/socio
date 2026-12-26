@@ -312,8 +312,11 @@ function ItemBody({
     return (
         <>
             <View className="gap-2">
-                <View accessible className="gap-0.5">
-                    <Text variant="title">{item.title}</Text>
+                {/* Board P4: the title under the bar at a heading's size (26 pt there), not the bar's large title. */}
+                <View accessible accessibilityRole="header" className="gap-0.5">
+                    <Text variant="heading" testID="item-title">
+                        {item.title}
+                    </Text>
                     <Text tone="muted">{place}</Text>
                 </View>
                 <StateChip item={item} />
