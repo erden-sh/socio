@@ -276,7 +276,9 @@ function HolderSection({
                             {/* The shared session avatar: the live session's project and agent, else the holder's letter. */}
                             <View className="flex-row items-center gap-3">
                                 <SessionAvatar
-                                    look={session === null ? avatarLook(null, row.holder, null) : sessionAvatar(session)}
+                                    look={
+                                        session === null ? avatarLook(null, row.holder, null) : sessionAvatar(session)
+                                    }
                                     surface="card"
                                     testID={`project-session-${row.holder}-avatar`}
                                 />
