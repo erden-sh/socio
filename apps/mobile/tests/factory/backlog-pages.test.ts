@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
     BACKLOG_ADMINS_ONLY,
+    BACKLOG_CUT,
     BACKLOG_UNAVAILABLE,
     DONE_SHOWN,
     itemFacts,
@@ -223,9 +224,34 @@ describe('an item page (P4)', () => {
         });
         expect(statement()).toBe(full);
         expect(whole.asked).toEqual(['factory-231']);
+        // Edited and no longer cut: the list's copy, never the old whole one.
+        shown.answer = { ...answer, items: [{ ...cut, statement: 'Shorter now.', statementMore: false }] };
+        act(() => tree.update(h(ItemPage, { route: { params: { item: 'factory-231' } } } as never)));
+        expect(statement()).toBe('Shorter now.');
+        // Edited and still cut: read again for the new copy.
+        const edited = { ...cut, statement: `${'x'.repeat(299)}…`, updatedAt: cut.updatedAt! + 1 };
+        shown.answer = { ...answer, items: [edited] };
+        whole.item = { ...edited, statement: 'x'.repeat(400), statementMore: false };
+        act(() => tree.update(h(ItemPage, { route: { params: { item: 'factory-231' } } } as never)));
+        expect(statement()).toBe(edited.statement);
+        await act(async () => {
+            await Promise.resolve();
+        });
+        expect(statement()).toBe('x'.repeat(400));
+        expect(whole.asked).toEqual(['factory-231', 'factory-231']);
         shown.answer = answer;
         whole.item = null;
         whole.asked.length = 0;
+    });
+
+    it('reads a cut statement only while the page shows', () => {
+        const cut = { ...page.items[1]!, statement: 'Cut…', statementMore: true };
+        shown.answer = { ...answer, items: [cut] };
+        shown.focused = false;
+        render(h(ItemPage, { route: { params: { item: 'factory-231' } } } as never));
+        expect(whole.asked).toEqual([]);
+        shown.focused = true;
+        shown.answer = answer;
     });
 });
 
@@ -247,6 +273,13 @@ describe('the pages when the backlog is short or not shared', () => {
         expect(words(projectPage('erden'))).toEqual([partial]);
         expect(words(itemPage('erden-12'))).toEqual([partial, NOT_IN_WHAT_WAS_READ]);
         expect(words(projectPage('factory'))[0]).toBe(partial);
+    });
+
+    it('warns when the read stopped short, and says neither "nothing here" nor "gone"', () => {
+        shown.answer = { ...answer, items: answer.items.filter((item) => item.stream !== 'erden'), cut: true };
+        expect(words(projectPage('erden'))).toEqual([BACKLOG_CUT]);
+        expect(words(projectPage('nope'))).toEqual([BACKLOG_CUT, NOT_IN_WHAT_WAS_READ]);
+        expect(words(itemPage('erden-12'))).toEqual([BACKLOG_CUT, NOT_IN_WHAT_WAS_READ]);
     });
 
     it('says the backlog is not shared, or kept to admins, never that the project or item is gone', () => {

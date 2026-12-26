@@ -16,13 +16,20 @@ export const NO_BACKLOG_PROJECTS = 'No projects yet.';
 export const PROJECT_GONE = "This project isn't in the backlog anymore.";
 export const ITEM_GONE = "This item isn't in the backlog anymore.";
 export const NO_ITEMS = 'Nothing in this project yet.';
-/** Items the backlog sent that couldn't be read (no id, title or project): counts and lists may be short. */
+/**
+ * Why what shows may be short: items the backlog sent that couldn't be read (no id, title or project), or a read
+ * that stopped before the end (too many projects or items). Null when it is whole. Wherever this shows, a page
+ * never says a project is empty or an item is gone.
+ */
 export function unreadableNote(answer: BacklogAnswer | null): string | null {
-    if (answer === null || !answer.available || answer.unreadable === 0) {
+    if (answer === null || !answer.available) {
         return null;
     }
     const n = answer.unreadable;
-    return `${n} ${n === 1 ? 'item' : 'items'} in the backlog couldn't be read, so what shows here may be short.`;
+    if (n > 0) {
+        return `${n} ${n === 1 ? 'item' : 'items'} in the backlog couldn't be read, so what shows here may be short.`;
+    }
+    return answer.cut ? BACKLOG_CUT : null;
 }
 export const NOT_IN_WHAT_WAS_READ = "This isn't in the part of the backlog that could be read.";
 export const IN_PROGRESS = 'In progress';
@@ -33,7 +40,7 @@ export const PULL_REQUESTS = 'Pull requests';
 /** How many done items a project page shows before "N more done". */
 export const DONE_SHOWN = 5;
 
-/** One project row (P1): its name, and what's in progress and to do, and what waits on you. */
+/** One project row (P1): its name, and what's in progress and to do. */
 export interface ProjectRow {
     readonly id: string;
     readonly name: string;

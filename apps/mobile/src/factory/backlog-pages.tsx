@@ -199,12 +199,13 @@ export function ItemPage({ route }: ItemProps) {
 }
 
 function ConnectedItem({ connection, id }: { readonly connection: BrokerConnection; readonly id: string }) {
-    const backlog = useBacklog(connection, useIsFocused());
+    const focused = useIsFocused();
+    const backlog = useBacklog(connection, focused);
     const refreshControl = usePullToRefresh(backlog.refresh);
     const answer = backlog.state.kind === 'loading' ? null : backlog.state.list;
     const item = findItem(answer, id);
     const stream = item === null ? null : findStream(answer, item.stream);
-    const statement = useWholeStatement(connection, item);
+    const statement = useWholeStatement(connection, item, focused);
     return (
         <Screen testID="projects-item" edges={EDGES} grouped refreshControl={refreshControl}>
             <FailureBanners states={[backlog.state]} />
@@ -215,29 +216,33 @@ function ConnectedItem({ connection, id }: { readonly connection: BrokerConnecti
 }
 
 /**
- * The item's statement whole: the list's copy, or when the list cut it (`statementMore`), the item read alone
- * (`task=`). Until that answers, or if it fails, the cut copy shows, which ends with "…".
+ * The item's statement whole: the list's copy when it is whole, or when the list cut it (`statementMore`), the item
+ * read alone (`task=`), only while the page shows. A whole copy is kept only for the list's copy it was read for (the
+ * same cut text and change time): an edited item reads again, and a statement no longer cut shows the list's.
+ * Until that answers, or if it fails, the cut copy shows, which ends with "…".
  */
-function useWholeStatement(connection: BrokerConnection, item: BacklogItem | null): string {
-    const [whole, setWhole] = useState<{ readonly id: string; readonly statement: string } | null>(null);
+function useWholeStatement(connection: BrokerConnection, item: BacklogItem | null, active: boolean): string {
+    const [whole, setWhole] = useState<{ readonly key: string; readonly statement: string } | null>(null);
     const id = item?.id ?? null;
     const cut = item?.statementMore === true;
+    const listed = item?.statement ?? '';
+    const key = `${id ?? ''}\n${String(item?.updatedAt ?? '')}\n${listed}`;
     useEffect(() => {
-        if (id === null || !cut) {
+        if (id === null || !cut || !active) {
             return undefined;
         }
         const scope = new AbortController();
         loadBacklogItem(connection, id, scope.signal).then(
             (read) => {
                 if (read !== null && !scope.signal.aborted) {
-                    setWhole({ id, statement: read.statement });
+                    setWhole({ key, statement: read.statement });
                 }
             },
             () => {},
         );
         return () => scope.abort();
-    }, [connection, id, cut]);
-    return whole !== null && whole.id === id ? whole.statement : (item?.statement ?? '');
+    }, [connection, id, cut, key, active]);
+    return cut && whole !== null && whole.key === key ? whole.statement : listed;
 }
 
 function ItemBody({

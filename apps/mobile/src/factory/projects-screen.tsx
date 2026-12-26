@@ -12,7 +12,6 @@ import { Banner, GroupedCard, Screen, Squircle, Text, usePullToRefresh } from '.
 
 import {
     BACKLOG_ADMINS_ONLY,
-    BACKLOG_CUT,
     NO_BACKLOG_PROJECTS,
     type ProjectRow,
     projectRows,
@@ -31,7 +30,7 @@ import { useWaiting } from './use-waiting';
 import { useWork } from './use-work';
 
 // Projects (board P1): the factory's projects, the backlog's streams (Socio, Factory, Erden), each with what
-// is in progress, what is to do and what waits on you, read through the workspace's Factory plugin
+// is in progress and what is to do, read through the workspace's Factory plugin
 // (backlog.ts). A project opens its page (P2), an item its page (P4). Read only: items are added and moved
 // from the factory on a computer (`factory work`), so the board's ⊕ waits on a write the app hasn't got.
 // A goal's page (P3) is still the broker's, reached from a session's goal chip, until the backlog has goals.
@@ -70,7 +69,7 @@ function ConnectedProjects({ connection }: { readonly connection: NonNullable<Re
     const refreshControl = usePullToRefresh(backlog.refresh);
     const answer = backlog.state.kind === 'loading' ? null : backlog.state.list;
     if (answer !== null && !answer.available && answer.why === 'missing') {
-        return <GoalsProjects connection={connection} />;
+        return <GoalsProjects connection={connection} backlog={backlog} />;
     }
     const rows = projectRows(answer);
     const partial = unreadableNote(answer);
@@ -86,11 +85,6 @@ function ConnectedProjects({ connection }: { readonly connection: NonNullable<Re
                 <Text tone="muted" testID="projects-admins-only">
                     {BACKLOG_ADMINS_ONLY}
                 </Text>
-            ) : null}
-            {answer?.available === true && answer.cut ? (
-                <Banner tone="warning" testID="projects-cut">
-                    {BACKLOG_CUT}
-                </Banner>
             ) : null}
             {rows !== null && rows.length === 0 && partial === null ? (
                 <Text tone="muted" testID="projects-empty">
@@ -162,13 +156,20 @@ function ProjectTile({ name, tone }: { readonly name: string; readonly tone: Ton
 const TILE_PT = 36;
 
 /** Projects as the broker keeps them (without the backlog read): each with its goals counted and what works in it. */
-function GoalsProjects({ connection }: { readonly connection: NonNullable<ReturnType<typeof useConnection>> }) {
+function GoalsProjects({
+    connection,
+    backlog,
+}: {
+    readonly connection: NonNullable<ReturnType<typeof useConnection>>;
+    /** The backlog read that answered 404: a pull asks it again, and a later failure of it still shows. */
+    readonly backlog: ReturnType<typeof useBacklog>;
+}) {
     const navigation = useNavigation<NativeStackNavigationProp<ProjectsStack>>();
     const projects = useProjects(connection);
     const work = useWork(connection);
     const waiting = useWaiting(connection);
     const refreshControl = usePullToRefresh(async () => {
-        await Promise.all([projects.refresh(), work.refresh(), waiting.refresh()]);
+        await Promise.all([backlog.refresh(), projects.refresh(), work.refresh(), waiting.refresh()]);
     });
     const answer = projects.state.kind === 'loading' ? null : projects.state.list;
     const shown = shownProjects(answer);
@@ -177,7 +178,7 @@ function GoalsProjects({ connection }: { readonly connection: NonNullable<Return
     const attention = attentionNote(waiting.state);
     return (
         <Screen testID="projects-screen" edges={EDGES} grouped refreshControl={refreshControl}>
-            <FailureBanners states={[projects.state, work.state, waiting.state]} />
+            <FailureBanners states={[backlog.state, projects.state, work.state, waiting.state]} />
             {attention === null ? null : <Banner tone="warning">{attention}</Banner>}
             {answer !== null && !answer.available ? (
                 <Text tone="muted" testID="projects-unavailable">
