@@ -8,7 +8,7 @@ import { ScreenBoundary } from '../navigation/screen-boundary';
 import type { NativeTabIcon } from '../navigation/tabs';
 import { hasLiquidGlass } from '../ui';
 
-import { ItemPage, ProjectPage } from './backlog-pages';
+import { ItemPage, ProjectPage, SectionPage } from './backlog-pages';
 import { AccountPage, MachinePage } from './capacity-pages';
 import { CapacityScreen } from './capacity-screen';
 import { ChatScreen } from './chat-screen';
@@ -66,6 +66,10 @@ const MORE: Readonly<Partial<Record<FactoryScreenId, Readonly<Record<string, Tab
         ProjectsGoals: {
             screen: GoalsProjectPage,
             options: () => onPlatform(page({ title: 'Project', header: 'large' }), Platform.OS, glass()),
+        },
+        ProjectsSection: {
+            screen: SectionPage,
+            options: () => onPlatform(page({ title: 'Project' }), Platform.OS, glass()),
         },
         ProjectsItem: { screen: ItemPage, options: () => onPlatform(page({ title: 'Task' }), Platform.OS, glass()) },
         ProjectsGoal: { screen: GoalPage, options: () => onPlatform(page({ title: 'Goal' }), Platform.OS, glass()) },
