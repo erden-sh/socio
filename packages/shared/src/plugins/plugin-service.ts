@@ -908,8 +908,9 @@ export function swarmServiceBody(input: {
         // new one starts, so every update left the plugin down until the
         // new task was healthy (26 s on ING). Start-first keeps the old task
         // serving until the new one passes its healthcheck; a new task that
-        // fails within the monitor window pauses the update, and the old
-        // task keeps serving. Never Swarm's own rollback: it would restore
+        // fails within the monitor window pauses the update (a task already
+        // replaced stays stopped: only one still starting keeps its old task
+        // serving). Never Swarm's own rollback: it would restore
         // the previous spec past the socket proxy's checks (its image pins)
         // and behind Socio's back, whose install still names the new
         // version; Socio's rollback goes through both. Not with volumes:

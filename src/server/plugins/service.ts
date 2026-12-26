@@ -1331,7 +1331,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
                         ? done
                         : `Plugins: ${id} ${next.version} isn’t running and healthy ${Math.round(wait.timeoutMs / 1000)} s after its ${
                               rollback ? 'rollback' : 'update'
-                          } from ${from.version}; its service may still be starting, or Swarm rolled it back.`,
+                          } from ${from.version}; its rollout may still be starting or paused on a failing task; Roll back returns to the version before.`,
                 ),
             );
         } else {
