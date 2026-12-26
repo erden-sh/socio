@@ -104,7 +104,7 @@ it('logs an update as done only once the new version runs, and says so when it d
     await update('1.2.0');
     await vi.waitFor(() =>
         expect(lines).toContain(
-            'Plugins: plain 1.2.0 isn’t running and healthy 1 s after its update from 1.1.0; its rollout may still be starting or paused on a failing task; Roll back returns to the version before.',
+            'Plugins: plain 1.2.0 isn’t running and healthy 1 s after its update from 1.1.0; its rollout may still be starting, or paused on a failing task.',
         ),
     );
     expect(lines.join('\n')).not.toContain('updated plain from 1.1.0');
