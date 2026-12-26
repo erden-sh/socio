@@ -228,6 +228,15 @@ function sessionRow(session: FactorySession): SessionRow {
     };
 }
 
+/**
+ * A live session as a backlog item's Session row (board P4): the Sessions row, its state line naming the account as
+ * the board's does ("Working · Claude main").
+ */
+export function holderSessionRow(session: FactorySession): SessionRow {
+    const row = sessionRow(session);
+    return session.account === null ? row : { ...row, state: `${row.state} · ${session.account}` };
+}
+
 /** Newest first; a row with no time goes last. */
 const newestFirst = (a: SessionRow, b: SessionRow) => (b.at ?? -Infinity) - (a.at ?? -Infinity);
 

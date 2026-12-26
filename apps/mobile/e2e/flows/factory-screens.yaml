@@ -616,10 +616,14 @@ name: factory-screens
 - extendedWaitUntil:
     visible: 'What to do'
     timeout: 15000
-- assertVisible: 'Session: factory-app, Needs you'
+# Its Session row as the board's: the live session's name, state · account and last line.
+- assertVisible: 'Session: factory-app\. Waiting on you\..*'
 # Its top (P4): the title, the state as a chip, then What to do leading the page.
 - assertVisible: 'State: Doing'
 - waitForAnimationToEnd
+# The pull request shows without scrolling, right under the session (board P4).
+- assertVisible:
+    id: 'item-pr-0'
 - takeScreenshot: 12a-task-top
 - scrollUntilVisible:
     element:

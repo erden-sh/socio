@@ -248,13 +248,15 @@ export function itemPlace(item: BacklogItem, stream: BacklogStream | null): stri
     return `${stream?.name ?? item.stream} · ${stateWord(item.state)}`;
 }
 
-/** An item page's facts (P4), each a label and its value; only the ones it has. Who holds it is its Session row. */
+/**
+ * An item page's facts (P4), each a label and its value; only the ones it has. Its state is the chip under its title
+ * and who holds it is its Session row, so neither repeats here.
+ */
 export function itemFacts(
     item: BacklogItem,
     now: number,
 ): readonly { readonly label: string; readonly value: string }[] {
     return [
-        { label: 'State', value: stateWord(item.state) },
         ...(item.priority === null ? [] : [{ label: 'Priority', value: item.priority }]),
         ...(item.updatedAt === null ? [] : [{ label: 'Changed', value: ago(item.updatedAt, now) }]),
         { label: 'Item', value: item.id },

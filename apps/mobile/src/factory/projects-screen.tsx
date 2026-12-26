@@ -144,12 +144,23 @@ function ProjectRowView({
     );
 }
 
-/** A project's tile (board P1): its first letter in its tone, on the tone's tint over the card. */
-function ProjectTile({ name, tone }: { readonly name: string; readonly tone: ToneName }) {
+/**
+ * A project's tile (board P1): its first letter in its tone, on the tone's tint over the card. A backlog item's
+ * Session row (P4) uses it too, as its session's avatar.
+ */
+export function ProjectTile({
+    name,
+    tone,
+    size = TILE_PT,
+}: {
+    readonly name: string;
+    readonly tone: ToneName;
+    readonly size?: number;
+}) {
     const { tiles } = theme[useScheme()].tones[tone];
     const color = useToneColor(tone);
     return (
-        <Squircle size={TILE_PT} color={tiles.card}>
+        <Squircle size={size} color={tiles.card}>
             <Text variant="row-title" style={{ color }}>
                 {name.trim().charAt(0).toUpperCase()}
             </Text>

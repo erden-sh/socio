@@ -45,8 +45,8 @@ describe("a backlog item's words", () => {
     });
 
     it('lists the facts it has, and names a pull request by its repo and number', () => {
+        // No State (the chip under the title says it) and no holder (the Session row says it).
         expect(itemFacts(page.items[1]!, NOW)).toEqual([
-            { label: 'State', value: 'Doing' },
             { label: 'Priority', value: 'P1' },
             { label: 'Changed', value: '2 h ago' },
             { label: 'Item', value: 'factory-231' },
@@ -182,6 +182,14 @@ const liveSession = (id: string, name: string, state = 'working') => ({
     reply: true,
     undelivered: [],
 });
+// The Sessions tab's row inside and P1's tile, as P4's live Session row reuses them.
+vi.mock('../../src/factory/sessions-screen', () => ({
+    RowBody: ({ row }: { row: { title: string; state: string; preview: string | null } }) =>
+        h('row-body', { title: row.title, state: row.state, preview: row.preview }),
+}));
+vi.mock('../../src/factory/projects-screen', () => ({
+    ProjectTile: ({ name, size }: { name: string; size?: number }) => h('tile', { name, size }),
+}));
 vi.mock('../../src/factory/connection', () => ({ useConnection: () => ({ origin: 'https://factory.example' }) }));
 vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate }), useIsFocused: () => shown.focused }));
 vi.mock('../../src/navigation/native-bar', () => ({ useNativeBar: () => {} }));
@@ -199,7 +207,7 @@ vi.mock('react-native', () => ({
 vi.mock('../../src/ui', () => ({
     AppSymbol: ({ name }: { name: string }) => h('icon', { name }),
     Banner: ({ children }: { children: ReactNode }) => h('banner', null, h('text', null, children)),
-    GroupedCard: ({ children }: { children: ReactNode }) => h('grouped', null, children),
+    GroupedCard: ({ children, testID }: { children: ReactNode; testID?: string }) => h('grouped', { testID }, children),
     RowSeparator: () => h('separator'),
     ROW_INSET: 16,
     Screen: ({ children }: { children: ReactNode }) => h('screen', null, children),
@@ -355,6 +363,49 @@ describe('the live sessions on P2 and P4', () => {
 });
 
 describe('an item page (P4)', () => {
+    it("shows a live holder like the board's Session row: avatar letter, name, state · account, last line", () => {
+        live.sessions = [
+            {
+                ...liveSession('s-1', 'factory-app', 'working'),
+                account: 'Claude main',
+                text: 'Wiring it into app.config…',
+            },
+        ];
+        const tree = render(h(ItemPage, { route: { params: { item: 'factory-231' } } } as never));
+        const row = tree.root.find(
+            (node) => node.props.testID === 'item-session-row' && (node.type as unknown) === 'tap-row',
+        );
+        expect(row.findAll((node) => (node.type as unknown) === 'tile').map((node) => node.props.name)).toEqual([
+            'factory-app',
+        ]);
+        const body = row.find((node) => (node.type as unknown) === 'row-body');
+        expect([body.props.title, body.props.state, body.props.preview]).toEqual([
+            'factory-app',
+            'Working · Claude main',
+            'Wiring it into app.config…',
+        ]);
+        // Without a last line, none shows; without an account, the state alone.
+        live.sessions = [liveSession('s-1', 'factory-app', 'needs-you')];
+        const quiet = render(h(ItemPage, { route: { params: { item: 'factory-231' } } } as never))
+            .root.find((node) => node.props.testID === 'item-session-row' && (node.type as unknown) === 'tap-row')
+            .find((node) => (node.type as unknown) === 'row-body');
+        expect([quiet.props.state, quiet.props.preview]).toEqual(['Waiting on you', null]);
+        live.sessions = [];
+    });
+
+    it('puts the pull request right after the session, and the facts last, as the board leads with them', () => {
+        const tree = render(h(ItemPage, { route: { params: { item: 'factory-231' } } } as never));
+        const order = tree.root
+            .findAll(
+                (node) =>
+                    ['item-statement', 'item-session', 'item-pull-requests', 'item-facts'].includes(
+                        String(node.props.testID),
+                    ) && ['view', 'grouped'].includes(node.type as unknown as string),
+            )
+            .map((node) => node.props.testID);
+        expect([...new Set(order)]).toEqual(['item-statement', 'item-session', 'item-pull-requests', 'item-facts']);
+    });
+
     it('shows who holds it as its Session, opening the live session of exactly that name, or Nobody yet', () => {
         navigate.mockClear();
         const sessionRow = (item: string) =>
@@ -367,7 +418,7 @@ describe('an item page (P4)', () => {
         expect(plain.props.onPress).toBeNull();
         live.sessions = [liveSession('s-1', 'factory-app', 'idle')];
         const linked = sessionRow('factory-231');
-        expect(linked.props.label).toBe('Session: factory-app, Idle');
+        expect(linked.props.label).toBe('Session: factory-app. Idle. Ada');
         expect(linked.props.chevron).toBe(true);
         act(() => (linked.props.onPress as () => void)());
         expect(navigate).toHaveBeenCalledWith('LiveSession', { id: 's-1' });
