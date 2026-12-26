@@ -561,6 +561,10 @@ name: factory-screens
     visible: 'What to do'
     timeout: 15000
 - assertVisible: 'Held by: Factory Mobile'
+# Its top (P4): the title, the state as a chip, then What to do leading the page.
+- assertVisible: 'State: Doing'
+- waitForAnimationToEnd
+- takeScreenshot: 12a-task-top
 - scrollUntilVisible:
     element:
       id: 'item-pr-0'
