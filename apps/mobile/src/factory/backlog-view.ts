@@ -33,8 +33,11 @@ export const DONE_SHOWN = 5;
 export interface ProjectRow {
     readonly id: string;
     readonly name: string;
+    /** What's in progress and to do: "1 in progress · 2 to do". */
     readonly line: string;
     readonly waiting: number;
+    /** "1 waiting on you", its own amber line (board P1), or null when nothing waits. */
+    readonly waitingLine: string | null;
 }
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -47,12 +50,9 @@ export function projectRows(answer: BacklogAnswer | null): readonly ProjectRow[]
     return answer.streams.map((stream) => {
         const groups = itemsByCategory(answer.items, stream.id);
         const waiting = [...groups.inProgress, ...groups.notStarted].filter((item) => item.needsOwner).length;
-        const parts = [
-            `${groups.inProgress.length} in progress`,
-            `${groups.notStarted.length} to do`,
-            ...(waiting === 0 ? [] : [`${count(waiting, 'waiting on you', 'waiting on you')}`]),
-        ];
-        return { id: stream.id, name: stream.name, line: parts.join(' · '), waiting };
+        const line = `${groups.inProgress.length} in progress · ${groups.notStarted.length} to do`;
+        const waitingLine = waiting === 0 ? null : count(waiting, 'waiting on you', 'waiting on you');
+        return { id: stream.id, name: stream.name, line, waiting, waitingLine };
     });
 }
 
@@ -65,6 +65,18 @@ export function projectTone(id: string): (typeof PROJECT_TONES)[number] {
         hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
     }
     return PROJECT_TONES[hash % PROJECT_TONES.length] ?? 'slate';
+}
+
+/** A project row's words for screen readers: its name, counts and what waits on you. */
+export const projectRowLabel = (row: ProjectRow) =>
+    `${row.name}, ${row.waitingLine === null ? row.line : `${row.line} · ${row.waitingLine}`}`;
+
+/** A work item's state as a chip (board P4): its words and its tone, by what its state means. */
+export function stateChip(item: BacklogItem): { readonly words: string; readonly tone: 'working' | 'quiet' | 'done' } {
+    return {
+        words: stateWord(item.state),
+        tone: item.category === 'in_progress' ? 'working' : item.category === 'closed' ? 'done' : 'quiet',
+    };
 }
 
 export function findStream(answer: BacklogAnswer | null, id: string): BacklogStream | null {

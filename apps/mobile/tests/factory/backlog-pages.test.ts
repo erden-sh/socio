@@ -159,11 +159,24 @@ describe('an item page (P4)', () => {
         expect(openURL).toHaveBeenCalledWith('https://github.com/example/socio/pull/229');
     });
 
-    it('shows its statement under What to do', () => {
+    it('leads with What to do, then the state as a chip under the title', () => {
         const tree = render(h(ItemPage, { route: { params: { item: 'factory-231' } } } as never));
+        const texts = tree.root
+            .findAll((node) => (node.type as unknown) === 'text')
+            .map((node) => node.props.children as string);
+        expect(texts.slice(0, 5)).toEqual([
+            'Rulo icon',
+            'Factory · Doing',
+            'Doing',
+            'What to do',
+            'Render Rulo at rest pose on charcoal, check it at 60 px, and wire it into the app config.',
+        ]);
+        const chip = tree.root.find(
+            (node) => node.props.testID === 'item-state-chip' && (node.type as unknown) === 'view',
+        );
+        expect(chip.props.accessibilityLabel).toBe('State: Doing');
         const card = tree.root.find((node) => (node.type as unknown) === 'card');
         expect(card.findAll((node) => (node.type as unknown) === 'text').map((node) => node.props.children)).toEqual([
-            'What to do',
             'Render Rulo at rest pose on charcoal, check it at 60 px, and wire it into the app config.',
         ]);
     });

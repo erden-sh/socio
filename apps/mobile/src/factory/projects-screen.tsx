@@ -5,12 +5,13 @@ import { View } from 'react-native';
 import { useToneColor } from '../theme/native-colors';
 import { useScheme } from '../theme/scheme';
 import { theme, type ToneName } from '../theme/theme';
-import { Banner, GroupedCard, Screen, Squircle, Text, usePullToRefresh } from '../ui';
+import { AppSymbol, Banner, GroupedCard, Screen, Squircle, Text, usePullToRefresh } from '../ui';
 
 import {
     BACKLOG_UNAVAILABLE,
     NO_BACKLOG_PROJECTS,
     type ProjectRow,
+    projectRowLabel,
     projectRows,
     projectTone,
     unreadableNote,
@@ -103,7 +104,7 @@ function ProjectRowView({
             bare
             separated={separated}
             onPress={onPress}
-            label={`${row.name}, ${row.line}`}
+            label={projectRowLabel(row)}
             hint="Opens what's in progress and to do."
             testID={`projects-${row.id}`}
         >
@@ -116,9 +117,24 @@ function ProjectRowView({
                     <Text variant="meta" numberOfLines={2}>
                         {row.line}
                     </Text>
+                    {row.waitingLine === null ? null : <WaitingLine words={row.waitingLine} />}
                 </View>
+                <AppSymbol name="chevron-right" size={14} color="muted-foreground" />
             </View>
         </TapRow>
+    );
+}
+
+/** "● 1 waiting on you" in amber, as board P1 draws it: the dot and the words say it, not color alone. */
+function WaitingLine({ words }: { readonly words: string }) {
+    const amber = useToneColor('amber');
+    return (
+        <View className="flex-row items-center gap-1.5" testID="project-waiting">
+            <View className="size-2 rounded-full" style={{ backgroundColor: amber }} />
+            <Text variant="meta" numberOfLines={1} style={{ color: amber }}>
+                {words}
+            </Text>
+        </View>
     );
 }
 

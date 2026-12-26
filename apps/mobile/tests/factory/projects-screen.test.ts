@@ -27,6 +27,7 @@ vi.mock('../../src/theme/native-colors', () => ({ useToneColor: () => '#fa0' }))
 vi.mock('../../src/theme/scheme', () => ({ useScheme: () => 'dark' }));
 vi.mock('../../src/factory/failure-banners', () => ({ FailureBanners: () => null }));
 vi.mock('../../src/ui', () => ({
+    AppSymbol: ({ name }: { name: string }) => h('icon', { name }),
     Banner: ({ children, testID }: { children: ReactNode; testID?: string }) => h('text', { testID }, children),
     GroupedCard: ({ children }: { children: ReactNode }) => h('grouped', null, children),
     Squircle: ({ children }: { children: ReactNode }) => h('tile', null, children),
@@ -88,5 +89,28 @@ describe('the Projects tab', () => {
         texts({ available: false });
         state.focused = true;
         expect(state.active).toEqual([false]);
+    });
+
+    it('puts what waits on you on its own amber line, and a chevron on each row', () => {
+        state.backlog = {
+            kind: 'ready',
+            list: { available: true, streams: page.streams, items: page.items, unreadable: 0 },
+        };
+        let tree!: ReactTestRenderer;
+        act(() => {
+            tree = create(h(ProjectsScreen));
+        });
+        const socio = tree.root.find(
+            (node) => (node.type as unknown) === 'tap-row' && node.props.testID === 'projects-socio',
+        );
+        const lines = socio.findAll((node) => (node.type as unknown) === 'text').map((node) => node.props.children);
+        expect(lines).toEqual(['S', 'Socio', '1 in progress · 0 to do', '1 waiting on you']);
+        expect(socio.findAll((node) => node.props.testID === 'project-waiting')).not.toHaveLength(0);
+        const rows = tree.root.findAll((node) => (node.type as unknown) === 'tap-row');
+        expect(
+            rows.map((row) => row.findAll((node) => (node.type as unknown) === 'icon').map((icon) => icon.props.name)),
+        ).toEqual([['chevron-right'], ['chevron-right'], ['chevron-right']]);
+        const erden = rows.find((row) => row.props.testID === 'projects-erden')!;
+        expect(erden.findAll((node) => node.props.testID === 'project-waiting')).toHaveLength(0);
     });
 });

@@ -23,6 +23,7 @@ import {
     NOT_IN_WHAT_WAS_READ,
     PROJECT_GONE,
     projectSections,
+    stateChip,
     PULL_REQUESTS,
     pullRequestName,
     TO_DO,
@@ -218,19 +219,47 @@ function ConnectedItem({ connection, id }: { readonly connection: BrokerConnecti
     );
 }
 
+const CHIP_DOT = { working: 'bg-tone-emerald', quiet: 'bg-muted-foreground', done: 'bg-muted-foreground' } as const;
+
+/** The item's state as a chip (board P4's "● In progress"): a dot by what the state means, and its words. */
+function StateChip({ item }: { readonly item: BacklogItem }) {
+    const chip = stateChip(item);
+    return (
+        <View
+            accessible
+            accessibilityLabel={`State: ${chip.words}`}
+            className="h-7 flex-row items-center gap-1.5 self-start rounded-full bg-muted px-2.5"
+            testID="item-state-chip"
+        >
+            <View className={`size-2 rounded-full ${CHIP_DOT[chip.tone]}`} />
+            <Text variant="meta" weight="medium" numberOfLines={1}>
+                {chip.words}
+            </Text>
+        </View>
+    );
+}
+
 function ItemBody({ item, place }: { readonly item: BacklogItem; readonly place: string }) {
     const facts = itemFacts(item, Date.now());
     return (
         <>
-            <View accessible className="gap-0.5">
-                <Text variant="title">{item.title}</Text>
-                <Text tone="muted">{place}</Text>
+            <View className="gap-2">
+                <View accessible className="gap-0.5">
+                    <Text variant="title">{item.title}</Text>
+                    <Text tone="muted">{place}</Text>
+                </View>
+                <StateChip item={item} />
             </View>
             {item.statement.trim() === '' ? null : (
-                <FactoryCard className="gap-1 rounded-3xl p-4" testID="item-statement">
-                    <Text variant="meta">{WHAT_TO_DO}</Text>
-                    <Text>{item.statement}</Text>
-                </FactoryCard>
+                // Board P4: what to do leads the page, under the title and its state.
+                <View className="gap-2" testID="item-statement">
+                    <Text variant="subheadline" weight="semibold" tone="muted" className="px-4">
+                        {WHAT_TO_DO}
+                    </Text>
+                    <FactoryCard className="rounded-3xl p-4">
+                        <Text>{item.statement}</Text>
+                    </FactoryCard>
+                </View>
             )}
             <GroupedCard testID="item-facts">
                 {facts.map((entry, index) => (
