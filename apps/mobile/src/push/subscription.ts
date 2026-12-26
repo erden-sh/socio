@@ -165,6 +165,11 @@ export interface PushManagerDeps {
     /** The device clock. */
     readonly now: () => number;
     readonly onError?: (error: unknown) => void;
+    /**
+     * A workspace's subscription was just made or made again (its POST answered): the Factory app tells its
+     * plugin it can get notices now (src/factory/plugin-connection.tsx). Never awaited; a throw is only reported.
+     */
+    readonly onSubscribed?: (workspaceId: string) => void;
     /** How long `forgetWorkspace` waits for the queue; `FORGET_WAIT_MS` unless a test sets it. */
     readonly forgetWaitMs?: number;
 }
@@ -577,7 +582,13 @@ export function createPushManager(deps: PushManagerDeps): PushManager {
         live(workspaceId);
         await store.registry.setPush(workspaceId, { subscriptionId: saved.id });
         checkedAt.set(workspaceId, deps.now());
-        return setStatus(workspaceId, { kind: 'subscribed', subscriptionId: saved.id });
+        const status = setStatus(workspaceId, { kind: 'subscribed', subscriptionId: saved.id });
+        try {
+            deps.onSubscribed?.(workspaceId);
+        } catch (error) {
+            onError(error);
+        }
+        return status;
     };
 
     /**

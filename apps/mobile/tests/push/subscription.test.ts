@@ -240,6 +240,8 @@ interface Bench {
         canRegister?: boolean;
         forgetWaitMs?: number;
         serverApp?: string;
+        onSubscribed?: (workspaceId: string) => void;
+        onError?: (error: unknown) => void;
     }): PushManager;
 }
 
@@ -262,6 +264,8 @@ async function bench({ relayTimeoutMs }: { relayTimeoutMs?: number } = {}): Prom
             canRegister = true,
             forgetWaitMs,
             serverApp,
+            onSubscribed,
+            onError,
         }: Parameters<Bench['manager']>[0] = {}) =>
             createPushManager({
                 store: { ...store, registry },
@@ -274,6 +278,8 @@ async function bench({ relayTimeoutMs }: { relayTimeoutMs?: number } = {}): Prom
                 relayOrigin: withRelay ? RELAY : null,
                 app: APP,
                 ...(serverApp === undefined ? {} : { serverApp }),
+                ...(onSubscribed === undefined ? {} : { onSubscribed }),
+                ...(onError === undefined ? {} : { onError }),
                 randomBytes: nodeRandomBytes,
                 now: () => clock.now,
                 forgetWaitMs,
@@ -352,6 +358,50 @@ describe('registering', () => {
         const posts = server.requests.filter(({ path, init }) => path === SUBSCRIPTIONS_PATH && init.method === 'POST');
         expect(posts.length).toBeGreaterThan(1);
         expect(posts.every(({ init }) => (init.json as { app?: string }).app === 'factory')).toBe(true);
+    });
+
+    // The Factory app then tells its plugin the phone can get notices (notify-ready.ts), on each one made.
+    it('says each subscription made or made again, only once its POST answered, and survives a listener that throws', async () => {
+        const b = await bench();
+        const ada = await addWorkspace(b.store, 'https://brain.example.test', 'u-ada');
+        const server = fakeServer();
+        const heard: string[] = [];
+        const errors: unknown[] = [];
+        const manager = b.manager({
+            serverApp: 'factory',
+            onSubscribed: (id) => {
+                heard.push(id);
+                throw new Error('listener broke');
+            },
+            onError: (error) => errors.push(error),
+        });
+        expect(await manager.ensure(scopeOf(ada, server))).toMatchObject({ kind: 'subscribed' });
+        expect(heard).toEqual([ada.id]);
+        expect(errors).toHaveLength(1);
+        // Checked again within the day: no POST, so nothing said.
+        await manager.ensure(scopeOf(ada, server));
+        expect(heard).toEqual([ada.id]);
+        // Made again (the daily check posts): said again.
+        b.clock.now += 2 * 24 * 60 * 60 * 1000;
+        await manager.ensure(scopeOf(ada, server), { force: true });
+        expect(heard).toEqual([ada.id, ada.id]);
+    });
+
+    it('says nothing when the subscription failed', async () => {
+        const b = await bench();
+        const ada = await addWorkspace(b.store, 'https://brain.example.test', 'u-ada');
+        const heard: string[] = [];
+        const failing: PushScope = {
+            workspaceId: ada.id,
+            name: 'Acme',
+            fetch: (async (path: string) =>
+                path === SUBSCRIPTIONS_PATH
+                    ? new Response('{}', { status: 500 })
+                    : fakeServer().fetch(path as never)) as unknown as PushScope['fetch'],
+        };
+        const status = await b.manager({ onSubscribed: (id) => heard.push(id) }).ensure(failing);
+        expect(status.kind).not.toBe('subscribed');
+        expect(heard).toEqual([]);
     });
 
     it('sends nothing personal to the relay: no cookie, Origin, workspace origin, email, name or user id', async () => {

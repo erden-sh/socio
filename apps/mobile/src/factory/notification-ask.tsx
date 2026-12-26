@@ -9,22 +9,26 @@ import { createAskTrigger, endedTasks, FACTORY_ASK_COPY, waitsOnYou } from './no
 import { useFactoryResource } from './use-resource';
 import { useWaiting } from './use-waiting';
 
-// The Factory app's notification ask (src/push/permission-ask.ts' rules: never on the launch that
-// made the store, the explanation before the system prompt, Not now for 30 days). It asks when
-// something the person can act on waits on them, the moment a notification would have helped: the
-// Factory plugin then tells this phone when an agent needs them (socio-78). A skip that can change
-// (the app in the background, the permission not read yet) tries again (notification-ask-view.ts).
+// The Factory app's notification ask (src/push/permission-ask.ts' rules: the explanation before the
+// system prompt). It asks once, ever (lead, 2026-12-26): right after sign-in, which is when this layout
+// first shows, even on the launch that made the store; and, as a fallback, when something the person
+// can act on waits on them. Not now, or the phone's own No, is final for both: neither asks again, and
+// Settings can still turn it on. Allowed, the push manager subscribes this phone (device-store.ts), and
+// the Factory plugin then tells it when an agent needs them (socio-78). A skip that can change (the
+// app in the background, the permission not read yet, the other trigger's explanation up) tries again
+// (notification-ask-view.ts).
 
 export function FactoryNotificationAskSheet() {
     return <NotificationAskSheet copy={FACTORY_ASK_COPY} />;
 }
 
-/** Asks once something the person can act on waits on them, and opens the explanation when the rules say so. */
+/** Asks right after sign-in, else once something the person can act on waits on them; opens the explanation. */
 function FactoryNotificationAsk() {
     const connection = useConnection();
     const waitingState = useWaiting(connection).state;
     const workState = useFactoryResource(connection, 'work').state;
     const askState = useNotificationAsk();
+    const [signedIn] = useState(() => createAskTrigger(() => askForNotifications('factory-signin')));
     const [trigger] = useState(() => createAskTrigger(() => askForNotifications('factory-waiting')));
     const [foreground, setForeground] = useState(0);
     useEffect(
@@ -41,8 +45,9 @@ function FactoryNotificationAsk() {
     const workList = workState.kind === 'loading' ? null : workState.list;
     const waiting = waitingList !== null && workList !== null && waitsOnYou(waitingList, endedTasks(workList));
     useEffect(() => {
+        signedIn.poke(true);
         trigger.poke(waiting);
-    }, [trigger, waiting, foreground, askState.availability, askState.permission, askState.showing]);
+    }, [signedIn, trigger, waiting, foreground, askState.availability, askState.permission, askState.showing]);
     return <NotificationAskWatcher />;
 }
 

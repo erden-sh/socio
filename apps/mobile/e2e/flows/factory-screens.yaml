@@ -23,6 +23,17 @@ name: factory-screens
           end: 6%, 72%
           duration: 800
       - waitForAnimationToEnd
+# The notification ask, right after sign-in (the fixture build is signed in at launch): one plain line of
+# why, then Not now, which is final (lead, 2026-12-26). Only where the phone can still prompt: a simulator
+# that already answered never shows it.
+- runFlow:
+    when:
+      visible: 'Get a notification when a session needs you.'
+    commands:
+      - waitForAnimationToEnd
+      - takeScreenshot: 00-notify-ask
+      - tapOn: 'Not now'
+      - waitForAnimationToEnd
 # Each capture waits for the fixtures' own words, so a screen still loading (or showing an error) never
 # passes as a picture: Waiting's approval only shows its command once its detail has loaded.
 # Inbox (I1): what needs you, newest first.

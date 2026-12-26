@@ -125,7 +125,9 @@ describe('the ask’s trigger', () => {
 
 describe('the Factory app’s ask', () => {
     it('says what the person gets, in plain words, and is the sheet the Factory app shows', () => {
-        expect(FACTORY_ASK_COPY.title).toBe('Know when an agent needs you');
+        expect(FACTORY_ASK_COPY.title).toBe('Turn on notifications');
+        // One plain line of why (lead, 2026-12-26).
+        expect(FACTORY_ASK_COPY.body).toBe('Get a notification when a session needs you.');
         for (const line of Object.values(FACTORY_ASK_COPY)) {
             expect(line).not.toMatch(/@|\bDots?\b|Socio|push|relay|token/i);
         }
@@ -136,5 +138,9 @@ describe('the Factory app’s ask', () => {
         const ask = readFileSync(join(__dirname, '../../src/factory/notification-ask.tsx'), 'utf8');
         expect(ask).toContain('appState.subscribe');
         expect(ask).toMatch(/foreground, askState\.availability, askState\.permission/);
+        // It asks right after sign-in (this layout shows only once signed in), with the waiting trigger as a fallback.
+        expect(ask).toContain("askForNotifications('factory-signin')");
+        expect(ask).toContain("askForNotifications('factory-waiting')");
+        expect(ask).toContain('signedIn.poke(true)');
     });
 });
