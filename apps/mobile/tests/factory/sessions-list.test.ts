@@ -18,6 +18,7 @@ const read = readWork(answers.work);
 const work = { ...read, tasks: [...read.tasks, { ...read.tasks[0]!, id: 't-hidden', chat: false, open: true }] };
 const ready = (list: unknown) => () => ({ state: { kind: 'ready', list }, refresh: () => Promise.resolve() });
 
+vi.mock('../../src/factory/tab-bar', () => ({ useTabRootBar: () => {} }));
 vi.mock('../../src/factory/use-work', () => ({ useWork: ready(work) }));
 vi.mock('../../src/factory/use-sessions', () => ({ useSessions: ready(readSessions(answers.sessions)) }));
 vi.mock('../../src/factory/use-waiting', () => ({ useWaiting: ready(readWaiting(answers.waiting)) }));
@@ -47,6 +48,7 @@ vi.mock('../../src/ui', () => ({
     usePullToRefresh: () => undefined,
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
+    SectionTitle: ({ children }: { children: ReactNode }) => h('text', null, children),
     FactoryButton: (props: Record<string, unknown>) => h('button', props),
     TapRow: ({ children, ...props }: { children: ReactNode }) => h('tap-row', props, children),
 }));

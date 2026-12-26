@@ -61,6 +61,7 @@ const acks: { task: string; rev: number }[] = [];
 const refusing = new Set<string>();
 // Acks held open until the test lets them go, for overlapping dismissals.
 const held: { hold: boolean; release: (() => void)[] } = { hold: false, release: [] };
+vi.mock('../../src/factory/tab-bar', () => ({ useTabRootBar: () => {} }));
 vi.mock('../../src/net/factory/waiting', async (original) => ({
     ...(await original<object>()),
     acknowledgeResult: (_connection: unknown, item: WaitingResult) => {
@@ -92,6 +93,7 @@ vi.mock('../../src/screens/swipe-row', () => ({
         h('swipe', { trailing: props.trailing, testID: props.testID }, props.children),
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
+    SectionTitle: ({ children }: { children: ReactNode }) => h('text', null, children),
     FactoryCard: ({ children, testID }: { children: ReactNode; testID?: string }) => h('card', { testID }, children),
     FactoryGroup: ({ children, testID }: { children: ReactNode; testID?: string }) => h('group', { testID }, children),
     TapCard: ({ children }: { children: ReactNode }) => h('tap-card', null, children),

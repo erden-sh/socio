@@ -10,7 +10,8 @@ import { cx } from '../ui/cx';
 
 import { percent } from './accounts-view';
 import {
-    machineLine,
+    machineRowLine,
+    machineSessions,
     machineName,
     machineTone,
     meters,
@@ -30,8 +31,9 @@ import {
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { Meter, NoMeter } from './meter';
-import { FactoryCard, FactoryGroup, TapCard, TapRow } from './phone-ui';
+import { FactoryCard, FactoryGroup, SectionTitle, TapCard, TapRow } from './phone-ui';
 import { attentionNote } from './sessions-view';
+import { useTabRootBar } from './tab-bar';
 import { useAccounts } from './use-accounts';
 import { useMachines } from './use-machines';
 import { useSessions } from './use-sessions';
@@ -54,6 +56,8 @@ const EDGES = ['right', 'bottom', 'left'] as const;
 
 export function CapacityScreen() {
     const connection = useConnection();
+    // The bar (board C1): the avatar. The frame's ⊕ (add a machine or an account) isn't built, so it isn't shown.
+    useTabRootBar({});
     return connection === null ? (
         <Screen testID="capacity-screen" edges={EDGES} grouped centered>
             <Banner tone="info">Sign in to the factory to see its capacity.</Banner>
@@ -102,7 +106,7 @@ function ConnectedCapacity({ connection }: { readonly connection: BrokerConnecti
                     testID="capacity-room"
                 />
             </View>
-            <Text variant="section">Accounts</Text>
+            <SectionTitle>Accounts</SectionTitle>
             {accountList === null || accountList.accounts.length === 0 ? null : (
                 // One card for every account, rows split by hairlines (board L4, C1).
                 <FactoryGroup testID="capacity-accounts">
@@ -126,7 +130,7 @@ function ConnectedCapacity({ connection }: { readonly connection: BrokerConnecti
             {accountList !== null && accountList.accounts.length === 0 ? (
                 <Text tone="muted">No accounts are shown to this phone.</Text>
             ) : null}
-            <Text variant="section">Machines</Text>
+            <SectionTitle>Machines</SectionTitle>
             {machineAnswer !== null && !machineAnswer.shown ? <Text tone="muted">{NO_MACHINES}</Text> : null}
             {machineAnswer?.shown === true && machineAnswer.machines.length > 0 ? (
                 <FactoryGroup testID="capacity-machines">
@@ -134,6 +138,7 @@ function ConnectedCapacity({ connection }: { readonly connection: BrokerConnecti
                         <MachineRow
                             key={machine.id}
                             machine={machine}
+                            sessions={machineSessions(machine, work.state.kind === 'ready' ? work.state.list : null)}
                             now={machineAnswer.at}
                             separated={index > 0}
                             onPress={() => navigation.navigate('CapacityMachine', { id: machine.id })}
@@ -241,17 +246,21 @@ const DOT: Readonly<Record<ReturnType<typeof machineTone>, string>> = {
 
 function MachineRow({
     machine,
+    sessions,
     now,
     separated,
     onPress,
 }: {
     readonly machine: Machine;
+    readonly sessions: number | null;
     readonly now: number;
     readonly separated: boolean;
     readonly onPress: () => void;
 }) {
     const name = machineName(machine);
-    const line = machineLine(machine, now);
+    const line = machineRowLine(machine, sessions, now);
+    // Board C1: its tile, its name, sessions and load, and a chevron to its page (C3). The broker doesn't say
+    // whether a machine is a server or a laptop, so every machine has the one computer tile.
     return (
         <TapRow
             onPress={onPress}
@@ -259,16 +268,22 @@ function MachineRow({
             hint="Opens its load and gates."
             bare
             separated={separated}
+            chevron
             testID={`capacity-machine-${machine.id}`}
         >
-            <Text variant="row-title" numberOfLines={1}>
-                {name}
-            </Text>
-            <View className="flex-row items-center gap-2">
-                <View className={cx('size-2 rounded-full', DOT[machineTone(machine)])} />
-                <Text variant="meta" numberOfLines={1} className="min-w-0 flex-1">
-                    {line}
-                </Text>
+            <View className="flex-row items-center gap-3">
+                <ToneTile tone="slate" icon="server-cog" surface="card" size={ROW_TILE_PT} />
+                <View className="min-w-0 flex-1 gap-0.5">
+                    <Text variant="row-title" numberOfLines={1}>
+                        {name}
+                    </Text>
+                    <View className="flex-row items-center gap-2">
+                        <View className={cx('size-2 rounded-full', DOT[machineTone(machine)])} />
+                        <Text variant="meta" numberOfLines={1} className="min-w-0 flex-1">
+                            {line}
+                        </Text>
+                    </View>
+                </View>
             </View>
         </TapRow>
     );

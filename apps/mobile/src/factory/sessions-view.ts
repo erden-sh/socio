@@ -20,6 +20,13 @@ export const NO_SESSIONS_NEXT = 'Start a session with + at the top.';
 /** How a row's state reads: waiting on you or parked, working, failed, or at rest. */
 export type RowTone = 'waiting' | 'working' | 'failed' | 'quiet';
 
+/**
+ * What a row is, for Sessions' filter (tab-bar-view.ts): it waits on you, works, is held (parked on a limit,
+ * queued, or waiting on something other than you), failed, or is idle or done; `other` for a state the app
+ * doesn't know, shown only under Everything. Its tone is how it looks; this is what it is.
+ */
+export type RowGroup = 'attention' | 'working' | 'held' | 'failed' | 'done' | 'other';
+
 /** Where a row leads: a task's chat, an interactive session's page, or nowhere (a chat the phone may not open). */
 export type RowTarget =
     | { readonly kind: 'task'; readonly task: string }
@@ -46,6 +53,7 @@ export interface SessionRow {
     readonly stop: WorkTask | null;
     /** 0 needs you, 1 working or parked, 2 the rest. */
     readonly rank: 0 | 1 | 2;
+    readonly group: RowGroup;
 }
 
 export const WAITING_ON_YOU = 'Waiting on you';
@@ -87,6 +95,17 @@ function resultByTask(waiting: WaitingList | null): ReadonlyMap<string, string> 
     return byTask;
 }
 
+/** The task states the broker had when the filter's groups were written; any other is `other`. */
+const KNOWN_TASK_STATES: ReadonlySet<string> = new Set([
+    'queued',
+    'waiting',
+    'running',
+    'parked',
+    'done',
+    'canceled',
+    'failed',
+]);
+
 function taskRow(task: WorkTask, asked: string | undefined, result: string | undefined): SessionRow {
     const base = {
         key: `task:${task.id}`,
@@ -97,7 +116,8 @@ function taskRow(task: WorkTask, asked: string | undefined, result: string | und
         stop: task.open && !task.chat ? task : null,
     };
     if (asked !== undefined && !taskEnded(task.state)) {
-        return { ...base, state: WAITING_ON_YOU, tone: 'waiting', preview: asked, rank: 0 };
+        const group = KNOWN_TASK_STATES.has(task.state) ? 'attention' : 'other';
+        return { ...base, state: WAITING_ON_YOU, tone: 'waiting', preview: asked, rank: 0, group };
     }
     if (!task.open) {
         const failed = task.state === 'failed';
@@ -107,14 +127,16 @@ function taskRow(task: WorkTask, asked: string | undefined, result: string | und
             tone: failed ? 'failed' : 'quiet',
             preview: result ?? null,
             rank: 2,
+            // The broker's closed states: done, canceled and failed; any other only under Everything.
+            group: failed ? 'failed' : task.state === 'done' || task.state === 'canceled' ? 'done' : 'other',
         };
     }
     if (task.state === 'parked') {
         const why = task.parkReason === null ? '' : `: ${words(task.parkReason)}`;
-        return { ...base, state: `Parked${why}`, tone: 'waiting', preview: null, rank: 1 };
+        return { ...base, state: `Parked${why}`, tone: 'waiting', preview: null, rank: 1, group: 'held' };
     }
     if (task.state === 'running') {
-        return { ...base, state: 'Working', tone: 'working', preview: null, rank: 1 };
+        return { ...base, state: 'Working', tone: 'working', preview: null, rank: 1, group: 'working' };
     }
     const why = task.waitReason ?? task.sessionState;
     return {
@@ -123,15 +145,19 @@ function taskRow(task: WorkTask, asked: string | undefined, result: string | und
         tone: 'quiet',
         preview: null,
         rank: 1,
+        // Queued, or waiting with no ask of yours in view, is held; an open state the broker didn't
+        // have when this was written shows only under Everything.
+        group: task.state === 'queued' || task.state === 'waiting' ? 'held' : 'other',
     };
 }
 
-const SESSION_STATE: Readonly<Record<FactorySession['state'], Pick<SessionRow, 'state' | 'tone' | 'rank'>>> = {
-    'needs-you': { state: WAITING_ON_YOU, tone: 'waiting', rank: 0 },
-    working: { state: 'Working', tone: 'working', rank: 1 },
-    idle: { state: 'Idle', tone: 'quiet', rank: 2 },
-    unknown: { state: 'State unknown', tone: 'quiet', rank: 2 },
-};
+const SESSION_STATE: Readonly<Record<FactorySession['state'], Pick<SessionRow, 'state' | 'tone' | 'rank' | 'group'>>> =
+    {
+        'needs-you': { state: WAITING_ON_YOU, tone: 'waiting', rank: 0, group: 'attention' },
+        working: { state: 'Working', tone: 'working', rank: 1, group: 'working' },
+        idle: { state: 'Idle', tone: 'quiet', rank: 2, group: 'done' },
+        unknown: { state: 'State unknown', tone: 'quiet', rank: 2, group: 'other' },
+    };
 
 function sessionRow(session: FactorySession): SessionRow {
     return {

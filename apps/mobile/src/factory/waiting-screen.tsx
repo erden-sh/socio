@@ -15,7 +15,7 @@ import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 import { useConnection } from './connection';
 import { DecideButtons } from './decide-buttons';
 import { sessionsNeedingYou } from './inbox-view';
-import { FactoryButton, FactoryCard, FactoryField } from './phone-ui';
+import { FactoryButton, FactoryCard, FactoryField, SectionTitle } from './phone-ui';
 import { RequestDetail, RequestSummary } from './request-summary';
 import { taskRequest } from './request-view';
 import { SigninCard } from './signin-card';
@@ -78,7 +78,7 @@ function ConnectedWaiting({
             ) : null}
             {sessionAsks.length === 0 ? null : (
                 <View className="gap-3">
-                    <Text variant="section">{SESSION_REQUESTS_TITLE}</Text>
+                    <SectionTitle>{SESSION_REQUESTS_TITLE}</SectionTitle>
                     {sessionAsks.map((item) => (
                         <WaitingSessionCard
                             key={item.id}
@@ -92,7 +92,7 @@ function ConnectedWaiting({
             )}
             {sessions.length === 0 ? null : (
                 <View className="gap-3">
-                    <Text variant="section">{WAITING_SESSIONS_TITLE}</Text>
+                    <SectionTitle>{WAITING_SESSIONS_TITLE}</SectionTitle>
                     {sessions.map((item) => (
                         <WaitingSessionStateCard
                             key={`${item.session}:${item.rev}`}
@@ -106,7 +106,7 @@ function ConnectedWaiting({
             )}
             {signins.length === 0 ? null : (
                 <View className="gap-3">
-                    <Text variant="section">Sign-ins</Text>
+                    <SectionTitle>Sign-ins</SectionTitle>
                     {signins.map((item) => (
                         <SigninCard key={item.id} item={item} connection={connection} done={refresh} />
                     ))}
@@ -114,7 +114,7 @@ function ConnectedWaiting({
             )}
             {groups.map((group) => (
                 <View key={group.kind} className="gap-3">
-                    <Text variant="section">{group.title}</Text>
+                    <SectionTitle>{group.title}</SectionTitle>
                     {group.items.map((item) => (
                         <WaitingCard
                             key={`${item.type}:${item.task}:${item.type === 'approval' ? item.id : item.type === 'question' ? item.question : item.rev}`}

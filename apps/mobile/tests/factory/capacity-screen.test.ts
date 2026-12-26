@@ -44,6 +44,7 @@ const resource = (key: string) => () => ({
         return Promise.resolve();
     },
 });
+vi.mock('../../src/factory/tab-bar', () => ({ useTabRootBar: () => {} }));
 vi.mock('../../src/factory/use-accounts', () => ({ useAccounts: resource('accounts') }));
 vi.mock('../../src/factory/use-machines', () => ({ useMachines: resource('machines') }));
 vi.mock('../../src/factory/use-work', () => ({ useWork: resource('work') }));
@@ -75,6 +76,7 @@ vi.mock('../../src/ui', () => ({
 }));
 vi.mock('../../src/ui/cx', () => ({ cx: (...names: string[]) => names.filter(Boolean).join(' ') }));
 vi.mock('../../src/factory/phone-ui', () => ({
+    SectionTitle: ({ children }: { children: ReactNode }) => h('text', null, children),
     FactoryCard: (props: Record<string, unknown>) => h('factory-card', props),
     TapRow: ({ children, ...props }: { children: ReactNode }) => h('tap-row', props, children),
     TapCard: ({ children, ...props }: { children: ReactNode }) => h('tap-card', props, children),

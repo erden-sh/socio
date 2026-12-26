@@ -11,6 +11,7 @@ import { FailureBanners } from './failure-banners';
 import { TapRow } from './phone-ui';
 import { NO_PROJECTS, PROJECTS_UNAVAILABLE, projectLine, shownProjects } from './projects-view';
 import { attentionNote } from './sessions-view';
+import { useTabRootBar } from './tab-bar';
 import { useProjects } from './use-projects';
 import { useWaiting } from './use-waiting';
 import { useWork } from './use-work';
@@ -31,6 +32,8 @@ const EDGES = ['right', 'bottom', 'left'] as const;
 
 export function ProjectsScreen() {
     const connection = useConnection();
+    // The bar (board P1): the avatar. The frame's ⊕ (add a project) has no write to call yet, so it isn't shown.
+    useTabRootBar({});
     if (connection === null) {
         return (
             <Screen testID="projects-screen" edges={EDGES} grouped centered>
