@@ -514,7 +514,11 @@ export function pluginServiceErrors(body: unknown, policy: ProxyPolicy) {
     if (!spec) {
         return ['The service body must be an object.'];
     }
-    const extra = keyErrors(spec, ['Name', 'Labels', 'TaskTemplate', 'Mode', 'EndpointSpec'], 'Service');
+    const extra = keyErrors(
+        spec,
+        ['Name', 'Labels', 'TaskTemplate', 'Mode', 'EndpointSpec', 'UpdateConfig', 'RollbackConfig'],
+        'Service',
+    );
     if (extra.length) {
         return extra;
     }
@@ -585,6 +589,45 @@ export function pluginServiceErrors(body: unknown, policy: ProxyPolicy) {
         (Array.isArray(ports) && ports.length > 0)
     ) {
         errors.push('The endpoint mode must be dnsrr, with no published ports.');
+    }
+    errors.push(...updateOrderErrors(spec, template));
+    return errors;
+}
+
+/**
+ * `UpdateConfig` and `RollbackConfig` (socio-194) are absent, or exactly
+ * what `swarmServiceBody` writes: start-first, rolled back (an update) or
+ * paused (a rollback) on failure, with a monitor of at most ten minutes.
+ * Never for a service that mounts a named volume: two tasks would hold it
+ * at once.
+ */
+function updateOrderErrors(spec: Record<string, unknown>, template: Record<string, unknown>) {
+    const errors: string[] = [];
+    const mounts = asRecord(template.ContainerSpec)?.Mounts;
+    const volumes = Array.isArray(mounts) && mounts.some((mount) => asRecord(mount)?.Type === 'volume');
+    for (const [field, failure] of [
+        ['UpdateConfig', 'rollback'],
+        ['RollbackConfig', 'pause'],
+    ] as const) {
+        if (!(field in spec)) {
+            continue;
+        }
+        const config = asRecord(spec[field]);
+        const monitor = config?.Monitor;
+        if (
+            !config ||
+            keyErrors(config, ['Order', 'FailureAction', 'Monitor'], field).length ||
+            config.Order !== 'start-first' ||
+            config.FailureAction !== failure ||
+            typeof monitor !== 'number' ||
+            !Number.isInteger(monitor) ||
+            monitor < 0 ||
+            monitor > 600e9
+        ) {
+            errors.push(`${field} must be start-first, ${failure} on failure, with a monitor of at most 10 minutes.`);
+        } else if (volumes) {
+            errors.push(`${field} can't be start-first for a service with a volume: two tasks would share it.`);
+        }
     }
     return errors;
 }

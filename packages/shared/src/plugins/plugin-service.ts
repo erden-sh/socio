@@ -709,9 +709,23 @@ export interface SwarmServiceBody {
     };
     Mode: { Replicated: { Replicas: number } };
     EndpointSpec: { Mode: 'dnsrr' };
+    /** Only for a plugin with no volumes (`swarmServiceBody`): start-first, rolled back when the new task fails. */
+    UpdateConfig?: SwarmUpdateConfig & { FailureAction: 'rollback' };
+    RollbackConfig?: SwarmUpdateConfig & { FailureAction: 'pause' };
+}
+
+/** How Swarm replaces a plugin's tasks. `Monitor` is in nanoseconds. */
+export interface SwarmUpdateConfig {
+    Order: 'start-first';
+    FailureAction: 'rollback' | 'pause';
+    Monitor: number;
 }
 
 const NANOS = 1_000_000_000;
+/** The healthcheck's start period, in seconds: failures in it don't count. */
+const PLUGIN_HEALTH_START_SECONDS = 10;
+/** How long Swarm watches a replaced task for a failure: a few seconds past the start period. */
+export const PLUGIN_UPDATE_MONITOR_NANOS = (PLUGIN_HEALTH_START_SECONDS + 5) * NANOS;
 
 /**
  * The only healthcheck the socket proxy accepts. The port is the label
@@ -888,7 +902,7 @@ export function swarmServiceBody(input: {
                     Interval: seconds(health.intervalSeconds, 10),
                     Timeout: seconds(health.timeoutSeconds, 3),
                     Retries: 3,
-                    StartPeriod: 10 * NANOS,
+                    StartPeriod: PLUGIN_HEALTH_START_SECONDS * NANOS,
                 },
             },
             Resources: { Limits: limits },
@@ -898,5 +912,26 @@ export function swarmServiceBody(input: {
         },
         Mode: { Replicated: { Replicas: input.replicas } },
         EndpointSpec: { Mode: 'dnsrr' },
+        // socio-194: Swarm's default order stops the old task before the
+        // new one starts, so every update left the plugin down until the
+        // new task was healthy (26 s on ING). Start-first keeps the old task
+        // serving until the new one passes its healthcheck, and a new task
+        // that fails within the monitor window rolls back. Not with volumes:
+        // two tasks would then share a named volume (a SQLite file, say) at
+        // once, so such a plugin keeps stop-first.
+        ...(input.spec.volumes?.length
+            ? {}
+            : {
+                  UpdateConfig: {
+                      Order: 'start-first' as const,
+                      FailureAction: 'rollback' as const,
+                      Monitor: PLUGIN_UPDATE_MONITOR_NANOS,
+                  },
+                  RollbackConfig: {
+                      Order: 'start-first' as const,
+                      FailureAction: 'pause' as const,
+                      Monitor: PLUGIN_UPDATE_MONITOR_NANOS,
+                  },
+              }),
     };
 }

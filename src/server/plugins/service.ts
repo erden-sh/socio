@@ -2,6 +2,7 @@
 import '@socio/foundation/no-vendor-telemetry';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { defineTool, type ToolDefinition } from '@copilotkit/runtime/v2';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -328,6 +329,13 @@ export function installRevision(manifest: PluginManifest, config: Record<string,
 export const PLUGIN_SETTINGS_APPLY_DELAY_MS = 10_000;
 
 /**
+ * socio-194: how long an update or rollback waits for the new version's
+ * tasks to run and pass their healthcheck before it is logged as done, and
+ * how often it asks the runtime meanwhile.
+ */
+export const PLUGIN_READY_WAIT = { timeoutMs: 120_000, intervalMs: 2_000 };
+
+/**
  * Install, route and sign in plugins on this instance. Codes and sessions
  * are rows, so whichever Socio process handles the next request can redeem
  * them, and the plugin's own replicas never see a session.
@@ -443,6 +451,8 @@ export class PluginService implements PluginsShape, PluginHostShape {
             log?: (line: string) => void;
             /** `PLUGIN_SETTINGS_APPLY_DELAY_MS` unless set (tests). */
             applyDelayMs?: number;
+            /** `PLUGIN_READY_WAIT` unless set (tests). */
+            readyWait?: { timeoutMs: number; intervalMs: number };
             /** `PLUGIN_CATALOG_SOURCES`: where admins may add catalogs from; none: nowhere. */
             catalogSources?: CatalogSources;
             /** Why the instance-host policy refuses catalogs here (`catalogHostRefusal`). */
@@ -1303,11 +1313,28 @@ export class PluginService implements PluginsShape, PluginHostShape {
         await this.actorAccess
             ?.recheck(id, by)
             .catch(() => this.options.log?.(`Plugins: re-checking socios’ access to ${id} failed.`));
-        this.options.log?.(
-            rollback
-                ? `Plugins: rolled ${id} back from ${from.version} to ${next.version}.`
-                : `Plugins: updated ${id} from ${from.version} to ${next.version} from the catalog.`,
-        );
+        const done = rollback
+            ? `Plugins: rolled ${id} back from ${from.version} to ${next.version}.`
+            : `Plugins: updated ${id} from ${from.version} to ${next.version} from the catalog.`;
+        const adoptedRow = this.fresh(id);
+        const runtime = this.options.runtime;
+        if (adoptedRow?.enabled && runtime) {
+            // socio-194: done only once the new version's tasks run healthy.
+            // In the background: the answer, and the plugin's other work,
+            // don't wait for Swarm's rollout.
+            const wait = this.options.readyWait ?? PLUGIN_READY_WAIT;
+            void untilRunning(() => runtime.serviceStatus(id), adoptedRow.revision, wait).then((running) =>
+                this.options.log?.(
+                    running
+                        ? done
+                        : `Plugins: ${id} ${next.version} isn’t running and healthy ${Math.round(wait.timeoutMs / 1000)} s after its ${
+                              rollback ? 'rollback' : 'update'
+                          } from ${from.version}; its service may still be starting, or Swarm rolled it back.`,
+                ),
+            );
+        } else {
+            this.options.log?.(done);
+        }
         return {
             changed: true,
             from: from.version,
@@ -3252,6 +3279,37 @@ export function priorRunningOf(status: RuntimeServiceStatus | undefined, install
         return 0;
     }
     return status.runningCurrent !== undefined && status.runningCurrent > 0 ? 1 : null;
+}
+
+/**
+ * socio-194: true once the runtime shows the installed revision running on
+ * as many tasks of the service's current template as it has replicas (a
+ * Swarm task with a healthcheck runs only once it passes it), false after
+ * `timeoutMs`. Older tasks mid-rollout, a missing label or no task
+ * evidence don't count; a runtime that doesn't answer is asked again.
+ */
+export async function untilRunning(
+    read: () => Promise<RuntimeServiceStatus | undefined>,
+    installed: string | undefined,
+    wait: { timeoutMs: number; intervalMs: number },
+) {
+    const deadline = Date.now() + wait.timeoutMs;
+    for (;;) {
+        const status = await read().catch(() => undefined);
+        if (
+            status &&
+            installed &&
+            status.revision === installed &&
+            status.runningCurrent !== undefined &&
+            status.runningCurrent >= Math.max(status.replicas, 1)
+        ) {
+            return true;
+        }
+        if (Date.now() + wait.intervalMs > deadline) {
+            return false;
+        }
+        await sleep(wait.intervalMs, undefined, { ref: false });
+    }
 }
 
 /**
