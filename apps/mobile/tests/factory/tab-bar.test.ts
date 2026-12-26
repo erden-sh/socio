@@ -3,34 +3,43 @@ import { act, create } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
 import { loadWord, machineRowLine, machineSessions } from '../../src/factory/capacity-view';
-import type { NeedsYouCard } from '../../src/factory/inbox-view';
-import type { SessionRow } from '../../src/factory/sessions-view';
-import { INBOX_SHOW, showCards, showRows } from '../../src/factory/tab-bar-view';
+import { createFixtureBroker } from '../../src/factory/dev/fixture-broker';
+import { inboxSections, needsYouCards, sessionAskKind } from '../../src/factory/inbox-view';
+import { sessionRows } from '../../src/factory/sessions-view';
+import {
+    INBOX_SHOW,
+    type InboxShow,
+    SESSIONS_SHOW,
+    type SessionsShow,
+    showCards,
+    showRows,
+} from '../../src/factory/tab-bar-view';
 import type { Machine } from '../../src/net/factory/machines';
-import type { WorkList, WorkTask } from '../../src/net/factory/work';
+import { type FactorySession, readSessions } from '../../src/net/factory/sessions';
+import { readWaiting } from '../../src/net/factory/waiting';
+import { readWork, type WorkList, type WorkTask } from '../../src/net/factory/work';
 
 // The Factory tab roots' bars (board I1, S1, P1, C1): the avatar, ⊕ and a filter over what the tab read; and
 // C1's machine rows.
 
-const card = (type: string, extra: Record<string, unknown> = {}) => ({ type, ...extra }) as unknown as NeedsYouCard;
-const row = (key: string, tone: SessionRow['tone']) => ({ key, tone }) as unknown as SessionRow;
+describe("a tab's filter, over the fixture broker's lists", () => {
+    const fixture = createFixtureBroker();
+    const read = async (path: string) => {
+        const response = await fixture.fetch(`${fixture.origin}${path}`, { method: 'GET', headers: {} });
+        return response.json() as Promise<unknown>;
+    };
 
-describe("a tab's filter", () => {
-    const cards = [
-        card('question'),
-        card('approval', { interactive: false }),
-        card('approval', { interactive: true, questions: [{ question: 'Which?' }] }),
-        card('approval', { interactive: true, questions: null }),
-        card('session'),
-        card('signin'),
-    ];
-
-    it("shows Needs you's cards of one kind, a session's own question among the questions", () => {
-        expect(showCards(cards, 'all')).toHaveLength(6);
-        expect(showCards(cards, 'questions')).toEqual([cards[0], cards[2]]);
-        expect(showCards(cards, 'approvals')).toEqual([cards[1], cards[3]]);
-        expect(showCards(cards, 'sessions')).toEqual([cards[4]]);
-        expect(showCards(cards, 'signins')).toEqual([cards[5]]);
+    it("shows Needs you's cards of one kind, a session's question or form among the questions", async () => {
+        const cards = needsYouCards(inboxSections(readWaiting(await read('/api/waiting'))));
+        const kinds = (show: InboxShow) =>
+            showCards(cards, show).map((card) =>
+                card.type === 'approval' && card.interactive ? `${sessionAskKind(card)}` : card.type,
+            );
+        expect(showCards(cards, 'all')).toHaveLength(cards.length);
+        expect(new Set(kinds('questions'))).toEqual(new Set(['question', 'form']));
+        expect(new Set(kinds('approvals'))).toEqual(new Set(['approval', 'permission']));
+        expect(kinds('sessions').every((kind) => kind === 'session')).toBe(true);
+        expect(kinds('signins').every((kind) => kind === 'signin')).toBe(true);
         expect(INBOX_SHOW.map((choice) => choice.label)).toEqual([
             'Everything',
             'Questions',
@@ -40,12 +49,64 @@ describe("a tab's filter", () => {
         ]);
     });
 
-    it("shows Sessions' rows in one state", () => {
-        const rows = [row('a', 'working'), row('b', 'waiting'), row('c', 'quiet')];
-        expect(showRows(rows, 'all')).toEqual(rows);
-        expect(showRows(rows, 'waiting').map((r) => r.key)).toEqual(['b']);
+    it("shows Sessions' rows by what each is: a parked task is held, not waiting on you", async () => {
+        const rows = sessionRows(
+            readWork(await read('/api/work')).tasks,
+            readSessions(await read('/api/sessions')).sessions,
+            readWaiting(await read('/api/waiting')),
+        );
+        const states = (show: SessionsShow) => showRows(rows, show).map((row) => row.state);
+        expect(states('all')).toHaveLength(rows.length);
+        expect(new Set(states('attention'))).toEqual(new Set(['Waiting on you']));
+        expect(states('held')).toContain('Parked: the 5-hour limit');
+        expect(states('attention')).not.toContain('Parked: the 5-hour limit');
+        expect(new Set(states('working'))).toEqual(new Set(['Working']));
+        expect(states('done')).toContain('Done');
+        expect(states('done')).not.toContain('State unknown');
+    });
+
+    it('keeps a queued task out of Idle or done, and a state the app does not know only under Everything', () => {
+        const queued = sessionRows([QUEUED as WorkTask], [], null);
+        expect(showRows(queued, 'held')).toHaveLength(1);
+        expect(showRows(queued, 'done')).toHaveLength(0);
+        const unknown = sessionRows(null, [UNKNOWN_SESSION], null);
+        expect(showRows(unknown, 'all')).toHaveLength(1);
+        expect(
+            SESSIONS_SHOW.flatMap((choice) => (choice.value === 'all' ? [] : showRows(unknown, choice.value))),
+        ).toEqual([]);
     });
 });
+
+const QUEUED = {
+    id: 't-q',
+    parent: null,
+    state: 'queued',
+    kind: null,
+    goal: 'Queued work',
+    label: 'Ada',
+    account: null,
+    waitReason: null,
+    sessionState: null,
+    parkReason: null,
+    turns: 0,
+    pct5h: null,
+    pct7d: null,
+    updated: 0,
+    open: true,
+    chat: true,
+};
+const UNKNOWN_SESSION = {
+    id: 's-x',
+    name: 'Mystery',
+    label: 'Ada',
+    account: null,
+    state: 'unknown',
+    since: null,
+    text: '',
+    more: false,
+    reply: false,
+    undelivered: [],
+} as unknown as FactorySession;
 
 describe("C1's machine rows", () => {
     const machine = (over: Partial<Machine> = {}): Machine => ({
@@ -83,16 +144,33 @@ describe("C1's machine rows", () => {
 
 const bars: unknown[] = [];
 vi.mock('../../src/navigation/native-bar', () => ({ useNativeBar: (bar: unknown) => bars.push(bar) }));
-vi.mock('../../src/live/scope-context', () => ({ useHasWorkspaceScope: () => false, useWorkspaceScope: () => null }));
-vi.mock('../../src/screens/action-menu', () => ({ useActionMenu: () => ({ open: vi.fn(), element: null }) }));
-vi.mock('../../src/screens/sign-out-ask', () => ({ askThenSignOut: vi.fn() }));
+const scope = { open: false };
+const SCOPE = { id: 'scope-1', workspace: { id: 'w-1', name: 'Ingenio', origin: 'https://ingenio.example' } };
+vi.mock('../../src/live/scope-context', () => ({
+    useHasWorkspaceScope: () => scope.open,
+    useWorkspaceScope: () => SCOPE,
+}));
+const menus: { title?: string; actions: { name: string; label: string }[]; onAction: (name: string) => void }[] = [];
+vi.mock('../../src/screens/action-menu', () => ({
+    useActionMenu: () => ({ open: (request: (typeof menus)[number]) => menus.push(request), element: null }),
+}));
+const signOuts: string[] = [];
+vi.mock('../../src/screens/sign-out-ask', () => ({
+    askThenSignOut: (id: string) => {
+        signOuts.push(id);
+        return Promise.resolve();
+    },
+}));
 vi.mock('../../src/screens/workspace-logo', () => ({
     WorkspaceLogo: () => h('logo'),
     useWorkspaceLogoPath: () => null,
 }));
-vi.mock('../../src/shell/account', () => ({ workspaceName: () => 'Ingenio' }));
+vi.mock('../../src/shell/account', () => ({
+    workspaceName: (_state: unknown, workspace: { name: string }) => workspace.name,
+}));
 vi.mock('../../src/factory/phone-ui', () => ({
-    TapAvatar: ({ children }: { children: ReactNode }) => h('avatar', null, children),
+    TapAvatar: (props: { children: ReactNode; label: string; onPress: () => void }) =>
+        h('avatar', { label: props.label, onPress: props.onPress }, props.children),
 }));
 
 const { useTabRootBar } = await import('../../src/factory/tab-bar');
@@ -140,5 +218,49 @@ describe("a tab root's bar", () => {
             create(h(Root));
         });
         expect(bars.at(-1)).toMatchObject({ left: [{ id: 'factory-workspace' }], right: [] });
+    });
+
+    it("opens the workspace's menu from the avatar, and signs out of that workspace", () => {
+        function Root() {
+            useTabRootBar({});
+            return null;
+        }
+        bars.length = 0;
+        act(() => {
+            create(h(Root));
+        });
+        const item = (bars.at(-1) as { left: { element: () => ReturnType<typeof h> }[] }).left[0]!;
+        scope.open = true;
+        let tree!: ReturnType<typeof create>;
+        act(() => {
+            tree = create(item.element());
+        });
+        const avatar = tree.root.find((node) => (node.type as unknown) === 'avatar');
+        expect(avatar.props.label).toBe('Ingenio, workspace');
+        act(() => (avatar.props.onPress as () => void)());
+        const menu = menus.at(-1)!;
+        expect(menu.title).toBe('Ingenio');
+        expect(menu.actions.map((action) => action.label)).toEqual(['Sign out']);
+        menu.onAction('sign-out');
+        expect(signOuts).toEqual(['w-1']);
+        scope.open = false;
+    });
+
+    it('shows the mascot, with no menu, where no workspace is open (the fixture build)', () => {
+        function Root() {
+            useTabRootBar({});
+            return null;
+        }
+        bars.length = 0;
+        act(() => {
+            create(h(Root));
+        });
+        const item = (bars.at(-1) as { left: { element: () => ReturnType<typeof h> }[] }).left[0]!;
+        let tree!: ReturnType<typeof create>;
+        act(() => {
+            tree = create(item.element());
+        });
+        expect(tree.root.findAll((node) => (node.type as unknown) === 'avatar')).toEqual([]);
+        expect(tree.root.findAll((node) => (node.type as unknown) === 'logo')).toHaveLength(1);
     });
 });

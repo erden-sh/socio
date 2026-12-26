@@ -1,5 +1,5 @@
-import type { NeedsYouCard } from './inbox-view';
-import type { RowTone, SessionRow } from './sessions-view';
+import { type NeedsYouCard, sessionAskKind } from './inbox-view';
+import type { RowGroup, SessionRow } from './sessions-view';
 
 // The words and filters of the Factory tabs' bars (tab-bar.tsx). A filter only narrows what a tab already
 // read: nothing is read again, and the tab's badge still counts everything. Under Node, like the views.
@@ -39,8 +39,8 @@ function cardShow(card: NeedsYouCard): Exclude<InboxShow, 'all'> {
         case 'session':
             return 'sessions';
         case 'approval':
-            // A session's own ask that asks questions (AskUserQuestion) is a question; any other ask an approval.
-            return 'questions' in card && card.questions !== null ? 'questions' : 'approvals';
+            // A session's own ask is a question when it asks questions or a form (its card says Question), else an approval.
+            return card.interactive && sessionAskKind(card) !== 'permission' ? 'questions' : 'approvals';
     }
 }
 
@@ -48,19 +48,20 @@ function cardShow(card: NeedsYouCard): Exclude<InboxShow, 'all'> {
 export const showCards = (cards: readonly NeedsYouCard[], show: InboxShow) =>
     show === 'all' ? cards : cards.filter((card) => cardShow(card) === show);
 
-export type SessionsShow = 'all' | RowTone;
+export type SessionsShow = 'all' | Exclude<RowGroup, 'other'>;
 
 export const SESSIONS_SHOW: readonly { readonly value: SessionsShow; readonly label: string }[] = [
     { value: 'all', label: 'Everything' },
-    { value: 'waiting', label: 'Waiting on you' },
+    { value: 'attention', label: 'Waiting on you' },
     { value: 'working', label: 'Working' },
+    { value: 'held', label: 'Parked or queued' },
     { value: 'failed', label: 'Failed' },
-    { value: 'quiet', label: 'Idle or done' },
+    { value: 'done', label: 'Idle or done' },
 ];
 
-/** Sessions' rows the filter shows. */
+/** Sessions' rows the filter shows, by what each is (a state the app doesn't know only under Everything). */
 export const showRows = (rows: readonly SessionRow[], show: SessionsShow) =>
-    show === 'all' ? rows : rows.filter((row) => row.tone === show);
+    show === 'all' ? rows : rows.filter((row) => row.group === show);
 
 /** What a filtered tab says when nothing matches. */
 export const NOTHING_SHOWN = 'Nothing matches this filter.';
