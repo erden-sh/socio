@@ -26,6 +26,7 @@ import {
     workingTotal,
 } from '../../src/factory/capacity-view';
 import { createFixtureBroker } from '../../src/factory/dev/fixture-broker';
+import { avatarLook } from '../../src/factory/session-avatar-view';
 import { sessionRows } from '../../src/factory/sessions-view';
 import { type AccountsList, type AccountUsage, readAccounts } from '../../src/net/factory/accounts';
 import type { Machine } from '../../src/net/factory/machines';
@@ -103,7 +104,10 @@ describe("the tiles' words (board C1)", () => {
 
     it("give each account's harness a generic glyph, and any other harness a neutral one", () => {
         expect(harnessLook('claude')).toEqual({ tone: 'orange', icon: 'sparkles' });
-        expect(harnessLook('codex')).toEqual({ tone: 'indigo', icon: 'terminal' });
+        expect(harnessLook('codex')).toEqual({ tone: 'sky', icon: 'terminal' });
+        // The same tone as the session avatar's harness badge, so one harness reads in one color everywhere.
+        expect(harnessLook('codex').tone).toBe(avatarLook(undefined, 'a', 'codex').badge?.tone);
+        expect(harnessLook('claude').tone).toBe(avatarLook(undefined, 'a', 'claude').badge?.tone);
         expect(harnessLook('gemini')).toEqual({ tone: 'slate', icon: 'bot' });
         expect(harnessLook('')).toEqual({ tone: 'slate', icon: 'bot' });
     });

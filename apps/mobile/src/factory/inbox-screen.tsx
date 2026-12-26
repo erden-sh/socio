@@ -18,6 +18,7 @@ import {
 import { SwipeGroupProvider, SwipeRow, useSwipeGroup } from '../screens/swipe-row';
 import { AppSymbol, Banner, RowSeparator, Screen, Text, useCardSurface, usePullToRefresh } from '../ui';
 
+import { sessionProject, withProject } from './card-project';
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
@@ -59,6 +60,8 @@ import { ENDED_NOT_ANSWERED, ENDED_NOT_DECIDED, rowTitle, sessionAskTitle, taskE
 import { SigninCard } from './signin-card';
 import { useTabRootBar } from './tab-bar';
 import { INBOX_SHOW, type InboxShow, NOTHING_SHOWN, showCards } from './tab-bar-view';
+import { useBacklog } from './use-backlog';
+import { useSessions } from './use-sessions';
 import { useWaiting } from './use-waiting';
 import { useWork } from './use-work';
 import { SIGN_IN_NEEDED, ago } from './waiting-view';
@@ -107,9 +110,15 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
     const { state, refresh } = useWaiting(connection);
     // Which tasks have ended: their open questions and approvals can't be answered any more.
     const work = useWork(connection);
+    // A session card's project (board I1, "Factory Mobile · Factory"): the backlog's for the item the session holds,
+    // else the push's. Neither read fails the Inbox: a header without its project only drops " · <project>".
+    const sessions = useSessions(connection);
+    const backlog = useBacklog(connection);
     const refreshControl = usePullToRefresh(async () => {
-        await Promise.all([refresh(), work.refresh()]);
+        await Promise.all([refresh(), work.refresh(), sessions.refresh(), backlog.refresh()]);
     });
+    const sessionList = sessions.state.kind === 'loading' ? null : (sessions.state.list?.sessions ?? null);
+    const backlogAnswer = backlog.state.kind === 'loading' ? null : backlog.state.list;
     const list = state.kind === 'loading' ? null : state.list;
     const workList = work.state.kind === 'loading' ? null : work.state.list;
     const ended = new Set((workList?.tasks ?? []).filter((task) => taskEnded(task.state)).map((task) => task.id));
@@ -171,6 +180,7 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
                             <SessionCard
                                 key={`s:${item.session}:${item.rev}`}
                                 item={item}
+                                project={sessionProject(item, sessionList, backlogAnswer)}
                                 now={now}
                                 connection={connection}
                                 done={refresh}
@@ -179,6 +189,7 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
                             <SessionAskCard
                                 key={`sa:${item.id}`}
                                 item={item}
+                                project={sessionProject(item, sessionList, backlogAnswer)}
                                 now={now}
                                 navigation={navigation}
                                 connection={connection}
@@ -584,11 +595,14 @@ function FinishedRow({
  */
 function SessionCard({
     item,
+    project,
     now,
     connection,
     done,
 }: {
     readonly item: WaitingSession;
+    /** The session's project for the header, or null (sessionProject). */
+    readonly project: string | null;
     readonly now: number;
     readonly connection: BrokerConnection;
     readonly done: () => Promise<void>;
@@ -609,7 +623,7 @@ function SessionCard({
             <KindHead
                 look={KIND_LOOK.session}
                 word={KIND_WORD.session}
-                who={item.label}
+                who={withProject(item.label, project)}
                 corner={
                     <Text variant="footnote" tone="muted">
                         {shortAge(item.at, now)}
@@ -644,12 +658,15 @@ function SessionCard({
  */
 export function SessionAskCard({
     item,
+    project = null,
     now,
     navigation,
     connection,
     done,
 }: {
     readonly item: SessionApproval;
+    /** The session's project for the header, or null (sessionProject). */
+    readonly project?: string | null;
     readonly now: number;
     readonly navigation: Navigation;
     readonly connection: BrokerConnection;
@@ -680,7 +697,7 @@ export function SessionAskCard({
             <KindHead
                 look={KIND_LOOK[word === KIND_WORD.approval ? 'approval' : 'question']}
                 word={word}
-                who={sessionAskTitle(item)}
+                who={withProject(sessionAskTitle(item), project)}
                 corner={
                     <Text variant="footnote" tone="muted">
                         {shortAge(item.at, now)}

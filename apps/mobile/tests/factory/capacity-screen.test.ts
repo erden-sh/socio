@@ -215,7 +215,7 @@ describe("Capacity's layout (factory-328)", () => {
         ).toEqual([
             ['orange', 'sparkles'],
             ['orange', 'sparkles'],
-            ['indigo', 'terminal'],
+            ['sky', 'terminal'],
         ]);
         expect(rows(groups[1]!, 'tap-row')).toEqual([
             [true, false],
