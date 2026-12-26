@@ -10,6 +10,7 @@ import { Banner, GroupedCard, RowSeparator, ROW_INSET, Screen, Text, usePullToRe
 
 import {
     BACKLOG_ADMINS_ONLY,
+    STATEMENT_CUT,
     BACKLOG_UNAVAILABLE,
     DONE,
     findItem,
@@ -202,16 +203,28 @@ export function ItemPage({ route }: ItemProps) {
 function ConnectedItem({ connection, id }: { readonly connection: BrokerConnection; readonly id: string }) {
     const focused = useIsFocused();
     const backlog = useBacklog(connection, focused);
-    const refreshControl = usePullToRefresh(backlog.refresh);
+    // A pull reads the backlog and, for a cut statement, the item whole again (a failed read recovers there).
+    const [attempt, setAttempt] = useState(0);
+    const refreshControl = usePullToRefresh(async () => {
+        setAttempt((n) => n + 1);
+        await backlog.refresh();
+    });
     const answer = backlog.state.kind === 'loading' ? null : backlog.state.list;
     const item = findItem(answer, id);
     const stream = item === null ? null : findStream(answer, item.stream);
-    const statement = useWholeStatement(connection, item, focused);
+    const statement = useWholeStatement(connection, item, focused, attempt);
     return (
         <Screen testID="projects-item" edges={EDGES} grouped refreshControl={refreshControl}>
             <FailureBanners states={[backlog.state]} />
             <Missing answer={answer} found={item !== null} gone={ITEM_GONE} partial={unreadableNote(answer)} />
-            {item === null ? null : <ItemBody item={item} place={itemPlace(item, stream)} statement={statement} />}
+            {item === null ? null : (
+                <ItemBody
+                    item={item}
+                    place={itemPlace(item, stream)}
+                    statement={statement.text}
+                    statementNote={statement.failed ? STATEMENT_CUT : null}
+                />
+            )}
         </Screen>
     );
 }
@@ -244,10 +257,17 @@ function StateChip({ item }: { readonly item: BacklogItem }) {
  * The item's statement whole: the list's copy when it is whole, or when the list cut it (`statementMore`), the item
  * read alone (`task=`), only while the page shows. A whole copy is kept only for the list's copy it was read for (the
  * same cut text and change time): an edited item reads again, and a statement no longer cut shows the list's.
- * Until that answers, or if it fails, the cut copy shows, which ends with "…".
+ * Until that answers, or if it fails, the cut copy shows, which ends with "…"; a failure says so, and a pull
+ * (`attempt`) reads it again.
  */
-function useWholeStatement(connection: BrokerConnection, item: BacklogItem | null, active: boolean): string {
+function useWholeStatement(
+    connection: BrokerConnection,
+    item: BacklogItem | null,
+    active: boolean,
+    attempt: number,
+): { readonly text: string; readonly failed: boolean } {
     const [whole, setWhole] = useState<{ readonly key: string; readonly statement: string } | null>(null);
+    const [failed, setFailed] = useState<string | null>(null);
     const id = item?.id ?? null;
     const cut = item?.statementMore === true;
     const listed = item?.statement ?? '';
@@ -261,23 +281,32 @@ function useWholeStatement(connection: BrokerConnection, item: BacklogItem | nul
             (read) => {
                 if (read !== null && !scope.signal.aborted) {
                     setWhole({ key, statement: read.statement });
+                    setFailed(null);
                 }
             },
-            () => {},
+            () => {
+                if (!scope.signal.aborted) {
+                    setFailed(key);
+                }
+            },
         );
         return () => scope.abort();
-    }, [connection, id, cut, key, active]);
-    return cut && whole !== null && whole.key === key ? whole.statement : listed;
+    }, [connection, id, cut, key, active, attempt]);
+    const read = cut && whole !== null && whole.key === key;
+    return { text: read ? whole.statement : listed, failed: cut && !read && failed === key };
 }
 
 function ItemBody({
     item,
     place,
     statement,
+    statementNote,
 }: {
     readonly item: BacklogItem;
     readonly place: string;
     readonly statement: string;
+    /** Under a cut statement whose whole read failed: that it is cut, and a pull tries again. */
+    readonly statementNote: string | null;
 }) {
     const facts = itemFacts(item, Date.now());
     return (
@@ -293,8 +322,13 @@ function ItemBody({
                 // Board P4: what to do leads the page, under the title and its state.
                 <View className="gap-2" testID="item-statement">
                     <SectionTitle>{WHAT_TO_DO}</SectionTitle>
-                    <FactoryCard className="rounded-3xl p-4">
+                    <FactoryCard className="gap-1 rounded-3xl p-4">
                         <Text>{statement}</Text>
+                        {statementNote === null ? null : (
+                            <Text variant="meta" tone="muted" testID="item-statement-cut">
+                                {statementNote}
+                            </Text>
+                        )}
                     </FactoryCard>
                 </View>
             )}

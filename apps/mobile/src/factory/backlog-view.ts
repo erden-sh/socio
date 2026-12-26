@@ -36,6 +36,8 @@ export const IN_PROGRESS = 'In progress';
 export const TO_DO = 'To do';
 export const DONE = 'Done';
 export const WHAT_TO_DO = 'What to do';
+/** Under a cut statement when reading it whole failed. */
+export const STATEMENT_CUT = "The rest of this couldn't be read. Pull down to try again.";
 export const PULL_REQUESTS = 'Pull requests';
 /** How many done items a project page shows before "N more done". */
 export const DONE_SHOWN = 5;

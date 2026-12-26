@@ -223,6 +223,7 @@ function GoalsProjectRow({
             label={`${project.name}, ${line}`}
             hint="Opens its goals and what works on it."
             testID={`projects-${project.id}`}
+            chevron
         >
             <Text variant="row-title" numberOfLines={1}>
                 {project.name}

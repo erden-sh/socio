@@ -103,12 +103,13 @@ describe("a backlog item's words", () => {
 });
 
 const navigate = vi.fn();
-const whole = { item: null as unknown, asked: [] as string[] };
+const whole = { item: null as unknown, asked: [] as string[], fail: false };
+const pull = { refresh: null as null | (() => Promise<void>) };
 vi.mock('../../src/net/factory/backlog', async (original) => ({
     ...(await original<typeof import('../../src/net/factory/backlog')>()),
     loadBacklogItem: (_connection: unknown, id: string) => {
         whole.asked.push(id);
-        return Promise.resolve(whole.item);
+        return whole.fail ? Promise.reject(new Error('offline')) : Promise.resolve(whole.item);
     },
 }));
 const openURL = vi.fn((_url: string) => Promise.resolve(true));
@@ -134,7 +135,10 @@ vi.mock('../../src/ui', () => ({
     ROW_INSET: 16,
     Screen: ({ children }: { children: ReactNode }) => h('screen', null, children),
     Text: ({ children }: { children: ReactNode }) => h('text', null, children),
-    usePullToRefresh: () => null,
+    usePullToRefresh: (refresh: () => Promise<void>) => {
+        pull.refresh = refresh;
+        return null;
+    },
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
     SectionTitle: ({ children }: { children: ReactNode }) => h('text', { variant: 'section' }, children),
@@ -252,6 +256,39 @@ describe('an item page (P4)', () => {
             await Promise.resolve();
         });
         expect(statement()).toBe('x'.repeat(400));
+        expect(whole.asked).toEqual(['factory-231', 'factory-231']);
+        shown.answer = answer;
+        whole.item = null;
+        whole.asked.length = 0;
+    });
+
+    it('says when the whole statement could not be read, and reads it again on a pull', async () => {
+        const full = 'Whole text. '.repeat(40).trim();
+        const cut = { ...page.items[1]!, statement: `${full.slice(0, 299)}…`, statementMore: true };
+        shown.answer = { ...answer, items: [cut] };
+        whole.fail = true;
+        const tree = render(h(ItemPage, { route: { params: { item: 'factory-231' } } } as never));
+        await act(async () => {
+            await Promise.resolve();
+        });
+        const note = () => tree.root.findAll((node) => node.props.testID === 'item-statement-cut').length;
+        expect(note()).toBe(1);
+        whole.fail = false;
+        whole.item = { ...cut, statement: full, statementMore: false };
+        await act(async () => {
+            await pull.refresh!();
+        });
+        await act(async () => {
+            await Promise.resolve();
+        });
+        expect(note()).toBe(0);
+        expect(
+            tree.root
+                .find((node) => (node.type as unknown) === 'card')
+                .findAll((node) => (node.type as unknown) === 'text')
+                .map((node) => node.props.children)
+                .at(0),
+        ).toBe(full);
         expect(whole.asked).toEqual(['factory-231', 'factory-231']);
         shown.answer = answer;
         whole.item = null;
