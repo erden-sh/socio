@@ -76,6 +76,13 @@ describe('the Sessions list (factory-328)', () => {
             letter: 'E',
             badge: { icon: 'terminal', tone: 'sky' },
         });
+        // Each row's label says the agent its badge shows, which screen readers don't see there (Sol r1 on #518).
+        const label = (key: string) =>
+            tree.root.find((node) => node.props.testID === `sessions-${key}` && (node.type as unknown) === 'tap-row')
+                .props.label as string;
+        expect(label('session:s-3')).toContain('. Codex.');
+        expect(label('session:s-1')).toContain('. Claude.');
+        expect(label('session:s-4')).not.toMatch(/\. (Claude|Codex)\./);
         // No harness in the push: the avatar, its own letter, no badge.
         expect(looks.get('sessions-session:s-4-avatar')?.look).toMatchObject({ letter: 'D', badge: null });
         // A task row too, with its goal's letter and no badge (the work list names no agent).

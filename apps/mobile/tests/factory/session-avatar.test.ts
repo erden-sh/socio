@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
 import { projectTone } from '../../src/factory/backlog-view';
-import { avatarLook, sessionAvatar } from '../../src/factory/session-avatar-view';
+import { agentWords, avatarLook, sessionAvatar } from '../../src/factory/session-avatar-view';
 
 // The one session avatar (board S1's `.c-av` and `.c-agent`): the project's letter in its tone, and the agent's
 // badge at its lower right, Claude's star on orange or Codex's prompt on sky; no badge for an agent not known.
@@ -45,6 +45,12 @@ describe("a session avatar's look", () => {
             name: 'Codex',
         });
         expect(avatarLook(null, 'x', 'gemini').badge).toBeNull();
+        // Names an object inherits are agents it doesn't know too, never a badge (Sol r1 on #518).
+        for (const inherited of ['constructor', 'toString', '__proto__', 'hasOwnProperty', 'valueOf']) {
+            expect(avatarLook(null, 'x', inherited).badge, inherited).toBeNull();
+        }
+        expect(agentWords(avatarLook(null, 'x', 'codex'))).toBe('Codex');
+        expect(agentWords(avatarLook(null, 'x', null))).toBeNull();
         expect(
             sessionAvatar({
                 id: 's',
@@ -65,15 +71,20 @@ describe("a session avatar's look", () => {
 });
 
 vi.mock('react-native', () => ({ View: (props: Record<string, unknown>) => h('view', props) }));
-vi.mock('../../src/theme/native-colors', () => ({ useToneColor: (tone: string) => `tone:${tone}` }));
-vi.mock('../../src/theme/scheme', () => ({
-    useScheme: () => 'dark',
-    useColors: () => ({ background: 'page-color' }),
+// iOS's system colors are objects (PlatformColor), not strings: the mocks hand them over in that shape.
+const { PAGE, CARD } = vi.hoisted(() => ({
+    PAGE: { semantic: ['systemBackground'] },
+    CARD: { semantic: ['secondarySystemGroupedBackground'] },
 }));
+vi.mock('../../src/theme/native-colors', () => ({
+    useToneColor: (tone: string) => `tone:${tone}`,
+    useColorValue: (token: string) => (token === 'screen' ? PAGE : { token }),
+}));
+vi.mock('../../src/theme/scheme', () => ({ useScheme: () => 'dark' }));
 vi.mock('../../src/ui', () => ({
     AppSymbol: (props: Record<string, unknown>) => h('symbol', props),
     Text: ({ children, ...props }: { children: ReactNode }) => h('text', props, children),
-    useCardSurface: () => ({ backgroundColor: 'card-color' }),
+    useCardSurface: () => ({ backgroundColor: CARD }),
 }));
 const { AVATAR_PT, SessionAvatar } = await import('../../src/factory/session-avatar');
 
@@ -108,7 +119,7 @@ describe('the session avatar', () => {
             height: 27,
             borderRadius: 13.5,
             borderWidth: 2.5,
-            borderColor: 'card-color',
+            borderColor: CARD,
         });
         const mark = tree.root.find((node) => (node.type as unknown) === 'symbol');
         expect(mark.props).toMatchObject({ name: 'sparkle', size: 12, filled: true, color: { value: 'tone:orange' } });
@@ -117,7 +128,7 @@ describe('the session avatar', () => {
     it('rings the badge in the page color on the page, and draws no badge for an agent not known', () => {
         const onPage = draw(h(SessionAvatar, { look: avatarLook(null, 'gates', 'codex'), testID: 'a' }));
         const badge = onPage.root.find((node) => node.props.testID === 'a-badge' && (node.type as unknown) === 'view');
-        expect(badge.props.style).toMatchObject({ borderColor: 'page-color' });
+        expect(badge.props.style).toMatchObject({ borderColor: PAGE });
         const none = draw(h(SessionAvatar, { look: avatarLook(null, 'gates', 'gemini'), testID: 'a' }));
         expect(none.root.findAll((node) => node.props.testID === 'a-badge')).toEqual([]);
         expect(none.root.findAll((node) => (node.type as unknown) === 'symbol')).toEqual([]);

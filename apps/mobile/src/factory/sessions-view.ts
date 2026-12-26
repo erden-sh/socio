@@ -6,7 +6,7 @@ import type { WorkTask } from '../net/factory/work';
 
 import { inboxSections, sessionAskText, shortAge } from './inbox-view';
 import { taskRequest } from './request-view';
-import { avatarLook, type AvatarLook, sessionAvatar } from './session-avatar-view';
+import { agentWords, avatarLook, type AvatarLook, sessionAvatar } from './session-avatar-view';
 import { whoLine } from './work-view';
 
 // What the Sessions tab (board S1) says, without React Native, so Node tests hold it. The tab lists
@@ -275,7 +275,8 @@ export function rowTime(row: SessionRow, now: number): string {
 /** What a screen reader says for a row: its title, state, who and the last thing said. */
 export function rowLabel(row: SessionRow, now: number): string {
     const time = rowTime(row, now);
-    return [row.title, row.state, row.who, time === '' ? null : time, row.preview]
+    // The agent the avatar's badge shows, which screen readers don't see there.
+    return [row.title, row.state, row.who, agentWords(row.avatar), time === '' ? null : time, row.preview]
         .filter((part) => part !== null)
         .join('. ');
 }

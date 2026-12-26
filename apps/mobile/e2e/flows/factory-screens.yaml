@@ -607,7 +607,7 @@ name: factory-screens
     timeout: 15000
 - assertVisible: 'Native tabs, P2 · Inbox'
 # Its sessions: who holds its in-progress items, opening the live session of that name.
-- assertVisible: 'factory-app, Needs you · Rulo icon'
+- assertVisible: 'factory-app, Needs you · Rulo icon, Claude'
 - waitForAnimationToEnd
 - takeScreenshot: 10-project
 # An item (P4): what to do, its facts, and its pull request.
@@ -617,7 +617,7 @@ name: factory-screens
     visible: 'What to do'
     timeout: 15000
 # Its Session row as the board's: the live session's name, state · account and last line.
-- assertVisible: 'Session: factory-app\. Waiting on you · Claude main\. Ada · Web\..*'
+- assertVisible: 'Session: factory-app\. Waiting on you · Claude main\. Ada · Web\. Claude\..*'
 # Its top (P4): the title, the state as a chip, then What to do leading the page.
 - assertVisible: 'State: Doing'
 - waitForAnimationToEnd

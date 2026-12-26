@@ -351,6 +351,12 @@ describe('the shared session avatar on P2 and P4', () => {
             (node) => node.props.testID === 'project-session-factory-app-avatar' && (node.type as unknown) === 'avatar',
         );
         expect(avatar.props.surface).toBe('card');
+        // The row's label names the agent the badge shows.
+        expect(
+            tree.root.find(
+                (node) => node.props.testID === 'project-session-factory-app' && (node.type as unknown) === 'tap-row',
+            ).props.label,
+        ).toBe('factory-app, Working · Rulo icon, Claude');
         expect(avatar.props.look).toEqual({
             letter: 'S',
             tone: projectTone('socio'),

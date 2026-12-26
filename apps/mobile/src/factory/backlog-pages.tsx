@@ -48,7 +48,7 @@ import { FailureBanners } from './failure-banners';
 import { FactoryCard, SectionTitle, TapRow } from './phone-ui';
 import type { ProjectsStack } from './projects-screen';
 import { SessionAvatar } from './session-avatar';
-import { avatarLook, sessionAvatar } from './session-avatar-view';
+import { agentWords, avatarLook, sessionAvatar } from './session-avatar-view';
 import { RowBody } from './sessions-screen';
 import { holderSessionRow, rowLabel } from './sessions-view';
 import { useBacklog } from './use-backlog';
@@ -262,6 +262,8 @@ function HolderSection({
                 {holders.map((row, index) => {
                     const session = holderSession(row.holder, live);
                     const line = holderLine(row, session);
+                    const look = session === null ? avatarLook(null, row.holder, null) : sessionAvatar(session);
+                    const agent = agentWords(look);
                     return (
                         <TapRow
                             key={row.holder}
@@ -269,16 +271,14 @@ function HolderSection({
                             separated={index > 0}
                             chevron={session !== null}
                             onPress={openSession(session)}
-                            label={`${row.holder}, ${line}`}
+                            label={agent === null ? `${row.holder}, ${line}` : `${row.holder}, ${line}, ${agent}`}
                             hint="Opens the session."
                             testID={`project-session-${row.holder}`}
                         >
                             {/* The shared session avatar: the live session's project and agent, else the holder's letter. */}
                             <View className="flex-row items-center gap-3">
                                 <SessionAvatar
-                                    look={
-                                        session === null ? avatarLook(null, row.holder, null) : sessionAvatar(session)
-                                    }
+                                    look={look}
                                     surface="card"
                                     testID={`project-session-${row.holder}-avatar`}
                                 />

@@ -49,9 +49,13 @@ export function avatarLook(
     return {
         letter: project == null ? firstLetter(name) : firstLetter(project.letter),
         tone: projectTone(project == null ? name : project.name),
-        badge: harness == null ? null : (HARNESS_BADGES[harness] ?? null),
+        // Its own keys only: a harness named like an object's property ("constructor") is one this app doesn't know.
+        badge: harness != null && Object.hasOwn(HARNESS_BADGES, harness) ? (HARNESS_BADGES[harness] ?? null) : null,
     };
 }
+
+/** The agent's name for a row's spoken label ("Codex"), or null when the avatar has no badge. */
+export const agentWords = (look: AvatarLook): string | null => look.badge?.name ?? null;
 
 /** A live session's avatar. */
 export const sessionAvatar = (session: FactorySession): AvatarLook =>
