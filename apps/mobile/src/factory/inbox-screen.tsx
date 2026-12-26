@@ -1,8 +1,9 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 
+import { webComposer } from '../i18n/words';
 import {
     acknowledgeResult,
     acknowledgeSession,
@@ -14,13 +15,21 @@ import {
     type WaitingResult,
     type WaitingSession,
 } from '../net/factory/waiting';
-import { Banner, Screen, Text, usePullToRefresh } from '../ui';
+import { SwipeGroupProvider, SwipeRow, useSwipeGroup } from '../screens/swipe-row';
+import { AppSymbol, Banner, RowSeparator, Screen, Text, useCardSurface, usePullToRefresh } from '../ui';
 
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { KindHead, ResultTile } from './inbox-kind';
 import {
-    finishedLine,
+    DISMISS_ALL,
+    DISMISS_ALL_HINT,
+    dismissAllProblem,
+    FINISHED_EARLIER_HIDE,
+    FINISHED_EARLIER_SHOW,
+    finishedEarlierLine,
+    finishedRowLine,
+    finishedSplit,
     INBOX_EMPTY,
     INBOX_EMPTY_NEXT,
     inboxBadge,
@@ -42,7 +51,7 @@ import {
     unreadableLine,
     endedCheckNote,
 } from './inbox-view';
-import { FactoryButton, FactoryCard, TapCard } from './phone-ui';
+import { FactoryButton, FactoryCard, FactoryGroup, TapCard, TapRow } from './phone-ui';
 import { RequestSummary } from './request-summary';
 import { requestWords, taskRequest } from './request-view';
 import { ENDED_NOT_ANSWERED, ENDED_NOT_DECIDED, taskEnded } from './sessions-view';
@@ -97,12 +106,20 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
         // The badge sits on the tab, which is this stack's parent.
         navigation.getParent()?.setOptions({ tabBarBadge: badge });
     }, [navigation, badge]);
+    // Finished's rows swipe as one group: one open at a time, and a scroll closes it (as Chats' rows).
+    const swipes = useSwipeGroup();
     const now = list?.now ?? Date.now();
     const cards = sections === null ? [] : needsYouCards(sections);
     const unreadable = sections === null ? null : unreadableLine(sections);
     const endedNote = endedCheckNote(work.state, sections);
     return (
-        <Screen testID="inbox-screen" edges={EDGES} grouped refreshControl={refreshControl}>
+        <Screen
+            testID="inbox-screen"
+            edges={EDGES}
+            grouped
+            refreshControl={refreshControl}
+            scrollHandlers={swipes.handlers}
+        >
             <FailureBanners states={[state, work.state]} />
             {endedNote === null ? null : (
                 <Banner tone="warning" testID="inbox-ended-unchecked">
@@ -172,20 +189,9 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
                 </View>
             ) : null}
             {sections !== null && sections.finished.length > 0 ? (
-                <View className="gap-3">
-                    <Text variant="title3" weight="bold">
-                        Finished
-                    </Text>
-                    {sections.finished.map((item) => (
-                        <FinishedRow
-                            key={`${item.task}:${item.rev}`}
-                            item={item}
-                            now={now}
-                            connection={connection}
-                            done={refresh}
-                        />
-                    ))}
-                </View>
+                <SwipeGroupProvider value={swipes.value}>
+                    <FinishedSection finished={sections.finished} now={now} connection={connection} done={refresh} />
+                </SwipeGroupProvider>
             ) : null}
         </Screen>
     );
@@ -373,54 +379,182 @@ export function UnansweredCard({ item, now }: { readonly item: NeedsYou; readonl
     );
 }
 
-function FinishedRow({
-    item,
+/**
+ * Finished (I1): one card of compact rows, newest first, each its icon, its title, how it ended and
+ * where, and its time; a swipe toward the trailing edge dismisses it (also its accessibility action),
+ * as the frame says, with no button. I1 names no aging rule, so items finished over a day ago fold into
+ * one line ("12 finished earlier") that opens on a tap, with Dismiss all, which dismisses each of them
+ * the way its own swipe does (the lead's rule, 2026-12-25).
+ */
+export function FinishedSection({
+    finished,
     now,
     connection,
     done,
 }: {
-    readonly item: WaitingResult;
+    readonly finished: readonly WaitingResult[];
     readonly now: number;
     readonly connection: BrokerConnection;
     readonly done: () => Promise<void>;
 }) {
-    const [busy, setBusy] = useState(false);
+    const { recent, earlier } = finishedSplit(finished, now);
+    const [open, setOpen] = useState(false);
+    // Dismiss all stays busy until its own run ends, whatever single rows finish meanwhile.
+    const [bulkBusy, setBulkBusy] = useState(false);
+    const bulkRunning = useRef(false);
+    // The results being dismissed now: a second swipe or action on one sends nothing more.
+    const pending = useRef(new Set<string>());
     const [problem, setProblem] = useState<string | null>(null);
-    const dismiss = async () => {
-        setBusy(true);
+    const dismiss = async (items: readonly WaitingResult[], bulk: boolean) => {
+        if (bulk && bulkRunning.current) {
+            return;
+        }
+        const fresh = items.filter((item) => !pending.current.has(resultKey(item)));
+        if (fresh.length === 0) {
+            return;
+        }
+        for (const item of fresh) {
+            pending.current.add(resultKey(item));
+        }
+        if (bulk) {
+            bulkRunning.current = true;
+            setBulkBusy(true);
+        }
         setProblem(null);
-        await acknowledgeResult(connection, item).catch((error: unknown) =>
-            setProblem(error instanceof Error ? error.message : 'That did not go through.'),
-        );
-        setBusy(false);
+        const reasons: string[] = [];
+        // One at a time, each with its own rev: a result that changed since stays.
+        for (const item of fresh) {
+            await acknowledgeResult(connection, item).catch((error: unknown) => {
+                reasons.push(error instanceof Error ? error.message : 'That did not go through.');
+            });
+        }
+        if (reasons.length > 0) {
+            setProblem(dismissAllProblem(reasons.length, fresh.length, reasons[0] ?? ''));
+        }
         await done();
+        for (const item of fresh) {
+            pending.current.delete(resultKey(item));
+        }
+        if (bulk) {
+            bulkRunning.current = false;
+            setBulkBusy(false);
+        }
     };
+    const rows = (items: readonly WaitingResult[], testID: string) => (
+        <FactoryGroup testID={testID}>
+            {items.map((item, index) => (
+                <FinishedRow
+                    key={resultKey(item)}
+                    item={item}
+                    now={now}
+                    separated={index > 0}
+                    onDismiss={() => void dismiss([item], false)}
+                />
+            ))}
+        </FactoryGroup>
+    );
     return (
-        <FactoryCard className="gap-2 rounded-3xl p-4" testID={`inbox-result-${item.task}`}>
-            <View className="flex-row items-center gap-3">
-                <ResultTile look={resultLook(item)} />
-                <View className="flex-1 gap-0.5">
-                    <Text variant="row-title" numberOfLines={1}>
-                        {item.goal}
-                    </Text>
-                    <Text variant="meta" tone={item.state === 'failed' ? 'destructive' : 'muted'} numberOfLines={1}>
-                        {finishedLine(item)}
+        <View className="gap-3" testID="inbox-finished">
+            <Text variant="title3" weight="bold">
+                Finished
+            </Text>
+            {problem === null ? null : <Banner tone="error">{problem}</Banner>}
+            {recent.length === 0 ? null : rows(recent, 'inbox-finished-recent')}
+            {earlier.length === 0 ? null : (
+                <View className="flex-row items-center gap-2" testID="inbox-finished-earlier">
+                    <View className="flex-1">
+                        <TapRow
+                            bare
+                            inset={0}
+                            label={finishedEarlierLine(earlier.length)}
+                            hint={open ? FINISHED_EARLIER_HIDE : FINISHED_EARLIER_SHOW}
+                            onPress={() => setOpen(!open)}
+                            testID="inbox-finished-earlier-toggle"
+                        >
+                            <View className="flex-row items-center gap-2">
+                                <AppSymbol
+                                    name={open ? 'chevron-down' : 'chevron-right'}
+                                    size={16}
+                                    color="muted-foreground"
+                                />
+                                <Text tone="muted">{finishedEarlierLine(earlier.length)}</Text>
+                            </View>
+                        </TapRow>
+                    </View>
+                    <FactoryButton
+                        label={DISMISS_ALL}
+                        variant="ghost"
+                        busy={bulkBusy}
+                        accessibilityHint={DISMISS_ALL_HINT}
+                        onPress={() => void dismiss(earlier, true)}
+                        testID="inbox-finished-dismiss-all"
+                    />
+                </View>
+            )}
+            {open && earlier.length > 0 ? rows(earlier, 'inbox-finished-older') : null}
+        </View>
+    );
+}
+
+const resultKey = (item: WaitingResult) => `${item.task}:${item.rev}`;
+
+/** The trailing swipe's one action on a finished row: "Dismiss", the app's own word for it (bundled, every language). */
+const DISMISS_SWIPE = {
+    name: 'dismiss',
+    label: webComposer('attachments.dismiss'),
+    tone: 'neutral',
+    icon: 'check',
+} as const;
+const DISMISS_WORD = 'Dismiss';
+
+function FinishedRow({
+    item,
+    now,
+    separated,
+    onDismiss,
+}: {
+    readonly item: WaitingResult;
+    readonly now: number;
+    readonly separated: boolean;
+    readonly onDismiss: () => void;
+}) {
+    const line = finishedRowLine(item);
+    // The row's own fill, so the swipe's pane under it shows only as the row moves (the card's cell color).
+    const fill = useCardSurface().backgroundColor;
+    return (
+        <SwipeRow
+            trailing={[{ ...DISMISS_SWIPE, testID: `inbox-result-${item.task}-dismiss`, onPress: onDismiss }]}
+            testID={`inbox-result-${item.task}-swipe`}
+        >
+            <View
+                accessible
+                accessibilityLabel={`${item.goal}, ${line}, ${shortAge(item.at, now)}`}
+                accessibilityActions={[{ name: DISMISS_SWIPE.name, label: DISMISS_WORD }]}
+                onAccessibilityAction={(event) => {
+                    if (event.nativeEvent.actionName === DISMISS_SWIPE.name) {
+                        onDismiss();
+                    }
+                }}
+                testID={`inbox-result-${item.task}`}
+                style={{ backgroundColor: fill }}
+            >
+                {separated ? <RowSeparator inset={60} /> : null}
+                <View className="flex-row items-center gap-3 px-4 py-3">
+                    <ResultTile look={resultLook(item)} />
+                    <View className="flex-1 gap-0.5">
+                        <Text variant="row-title" numberOfLines={1}>
+                            {item.goal}
+                        </Text>
+                        <Text variant="meta" tone={item.state === 'failed' ? 'destructive' : 'muted'} numberOfLines={1}>
+                            {line}
+                        </Text>
+                    </View>
+                    <Text variant="footnote" tone="muted">
+                        {shortAge(item.at, now)}
                     </Text>
                 </View>
-                <Text variant="footnote" tone="muted">
-                    {shortAge(item.at, now)}
-                </Text>
             </View>
-            {item.text === '' ? null : (
-                <Text tone="muted" numberOfLines={2}>
-                    {item.text}
-                </Text>
-            )}
-            {problem === null ? null : <Banner tone="error">{problem}</Banner>}
-            <View className="flex-row justify-end">
-                <FactoryButton label="Dismiss" variant="ghost" busy={busy} onPress={() => void dismiss()} />
-            </View>
-        </FactoryCard>
+        </SwipeRow>
     );
 }
 

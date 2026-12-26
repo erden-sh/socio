@@ -42,8 +42,35 @@ name: factory-screens
     direction: DOWN
     timeout: 30000
 - assertNotVisible: 'The index rebuilds in 40 s now. Want me to open a PR?'
+- scrollUntilVisible:
+    element:
+      id: 'inbox-finished-earlier'
+    direction: DOWN
+    centerElement: true
+    timeout: 30000
+- assertVisible: '2 finished earlier'
+- assertNotVisible: '.*PR #219 merged into main.*'
 - waitForAnimationToEnd
 - takeScreenshot: 01a-inbox-finished
+# Items finished over a day ago fold into one line (I1), opened on a tap.
+- tapOn:
+    id: 'inbox-finished-earlier-toggle'
+- scrollUntilVisible:
+    element:
+      text: '.*PR #219 merged into main.*'
+    direction: DOWN
+    centerElement: true
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: 01a2-inbox-finished-open
+- scrollUntilVisible:
+    element:
+      id: 'inbox-finished-earlier-toggle'
+    direction: UP
+    centerElement: true
+    timeout: 30000
+- tapOn:
+    id: 'inbox-finished-earlier-toggle'
 - scrollUntilVisible:
     element:
       text: 'Delete the 2019 tags too?'
