@@ -52,8 +52,21 @@ describe("a page of the plugin's backlog", () => {
             category: 'in_progress',
             holder: 'factory-app',
             pullRequests: ['https://github.com/example/socio/pull/231'],
+            pullRequestsRead: [
+                {
+                    url: 'https://github.com/example/socio/pull/231',
+                    number: 231,
+                    title: 'Rulo icon',
+                    state: 'draft',
+                    checks: 'pending',
+                },
+            ],
             updatedAt: Date.UTC(2026, 11, 25, 20),
         });
+        // A pending one isn't read yet: only the merged one is, its checks unknown (null).
+        expect(page.items[2]?.pullRequestsRead.map((pr) => [pr.number, pr.state, pr.checks])).toEqual([
+            [227, 'merged', null],
+        ]);
         expect(page.items[2]?.pullRequests).toEqual([
             'https://github.com/example/socio/pull/227',
             'https://github.com/example/socio/pull/229',
@@ -61,6 +74,33 @@ describe("a page of the plugin's backlog", () => {
         expect(page.unreadable).toBe(0);
         expect(page.projectsMore).toBe(false);
         expect(page.nextOffset).toBe(null);
+    });
+
+    it('reads only whole pull requests that are links of the task, and drops checks it does not know', () => {
+        const link = (n: number) => `https://github.com/erden-sh/socio/pull/${n}`;
+        const read = (prs: unknown, links: unknown = [link(1), link(2)]) =>
+            readBacklogPage({ tasks: [{ id: 't-1', stream: 's', title: 'T', links, prs }] }).items[0]?.pullRequestsRead;
+        const pr = (n: number, extra: Record<string, unknown> = {}) => ({
+            url: link(n),
+            number: n,
+            title: `PR ${n}`,
+            state: 'open',
+            merged_at: null,
+            checks: 'failing',
+            ...extra,
+        });
+        expect(read(undefined)).toEqual([]);
+        expect(read('nope')).toEqual([]);
+        expect(read([pr(1), { url: link(2), pending: true }])).toEqual([
+            { url: link(1), number: 1, title: 'PR 1', state: 'open', checks: 'failing' },
+        ]);
+        // Not one of its links, no title, no number, or no state: left out, so the address shows.
+        expect(read([pr(3), pr(1, { title: '' }), pr(2, { number: 0 }), pr(2, { state: null })])).toEqual([]);
+        // A newer state is kept; checks this app doesn't know, or none, are unknown.
+        expect(read([pr(1, { state: 'queued', checks: 'skipped' }), pr(2, { checks: undefined })])).toEqual([
+            { url: link(1), number: 1, title: 'PR 1', state: 'queued', checks: null },
+            { url: link(2), number: 2, title: 'PR 2', state: 'open', checks: null },
+        ]);
     });
 
     it("leaves out and counts an item it can't read, and keeps values it doesn't know", () => {

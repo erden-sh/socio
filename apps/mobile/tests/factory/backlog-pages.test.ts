@@ -16,6 +16,7 @@ import {
     SECTION_SHOWN,
     projectTone,
     pullRequestName,
+    pullRequestRows,
     stateWord,
 } from '../../src/factory/backlog-view';
 import { type BacklogAnswer, readBacklogPage } from '../../src/net/factory/backlog';
@@ -54,6 +55,32 @@ describe("a backlog item's words", () => {
         expect(pullRequestName('https://gitlab.example/x/-/merge_requests/2')).toBe(
             'https://gitlab.example/x/-/merge_requests/2',
         );
+    });
+
+    it("words a pull request's state and checks, and leaves out checks GitHub gave none of", () => {
+        const url = (n: number) => `https://github.com/example/socio/pull/${n}`;
+        const states = ['draft', 'open', 'merged', 'closed', 'queued'] as const;
+        const checks = ['passing', 'failing', 'pending', 'none', null] as const;
+        const item = {
+            ...page.items[0]!,
+            pullRequests: [...states.map((_, n) => url(n + 1)), url(9)],
+            pullRequestsRead: states.map((state, n) => ({
+                url: url(n + 1),
+                number: n + 1,
+                title: `PR ${n + 1}`,
+                state,
+                checks: checks[n]!,
+            })),
+        };
+        expect(pullRequestRows(item)).toEqual([
+            { url: url(1), title: '#1 PR 1', line: 'Draft · Checks passing' },
+            { url: url(2), title: '#2 PR 2', line: 'Open · Checks failing' },
+            { url: url(3), title: '#3 PR 3', line: 'Merged · Checks running' },
+            { url: url(4), title: '#4 PR 4', line: 'Closed · No checks' },
+            { url: url(5), title: '#5 PR 5', line: 'Queued' },
+            // Not read yet: its address, as before.
+            { url: url(9), title: 'example/socio#9', line: null },
+        ]);
     });
 
     it("gives a project's tile the same tone by its id, wherever it is listed", () => {
@@ -170,6 +197,7 @@ vi.mock('react-native', () => ({
     Linking: { openURL: (url: string) => openURL(url) },
 }));
 vi.mock('../../src/ui', () => ({
+    AppSymbol: ({ name }: { name: string }) => h('icon', { name }),
     Banner: ({ children }: { children: ReactNode }) => h('banner', null, h('text', null, children)),
     GroupedCard: ({ children }: { children: ReactNode }) => h('grouped', null, children),
     RowSeparator: () => h('separator'),
@@ -358,9 +386,26 @@ describe('an item page (P4)', () => {
         const prs = tree.root.findAll(
             (node) => (node.type as unknown) === 'tap-row' && String(node.props.testID).startsWith('item-pr-'),
         );
-        expect(prs.map((node) => node.props.label)).toEqual(['example/socio#227', 'example/socio#229']);
+        // The merged one is read (no checks to say: the token couldn't read them); the pending one shows its address.
+        expect(prs.map((node) => node.props.label)).toEqual(['#227 Sign-in screen, Merged', 'example/socio#229']);
+        expect(prs.map((node) => node.props.chevron)).toEqual([true, true]);
         act(() => (prs[1]!.props.onPress as () => void)());
         expect(openURL).toHaveBeenCalledWith('https://github.com/example/socio/pull/229');
+        act(() => (prs[0]!.props.onPress as () => void)());
+        expect(openURL).toHaveBeenCalledWith('https://github.com/example/socio/pull/227');
+        expect(words).toContain('Pull requests');
+    });
+
+    it('shows a read pull request like the board: its icon, its title, then its state and checks', () => {
+        const tree = render(h(ItemPage, { route: { params: { item: 'factory-231' } } } as never));
+        const section = tree.root.find(
+            (node) => node.props.testID === 'item-pull-requests' && (node.type as unknown) === 'view',
+        );
+        const texts = section.findAll((node) => (node.type as unknown) === 'text').map((node) => node.props.children);
+        expect(texts).toEqual(['Pull request', '#231 Rulo icon', 'Draft · Checks running']);
+        expect(section.findAll((node) => (node.type as unknown) === 'icon').map((node) => node.props.name)).toEqual([
+            'git-pull-request',
+        ]);
     });
 
     it('leads with What to do, then the state as a chip under the title', () => {

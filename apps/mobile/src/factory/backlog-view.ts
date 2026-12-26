@@ -1,4 +1,10 @@
-import { type BacklogAnswer, type BacklogItem, type BacklogStream, itemsByCategory } from '../net/factory/backlog';
+import {
+    type BacklogAnswer,
+    type BacklogItem,
+    type BacklogStream,
+    itemsByCategory,
+    type PullRequestInfo,
+} from '../net/factory/backlog';
 import type { FactorySession } from '../net/factory/sessions';
 
 import { ago } from './waiting-view';
@@ -40,6 +46,7 @@ export const WHAT_TO_DO = 'What to do';
 /** Under a cut statement when reading it whole failed. */
 export const STATEMENT_CUT = "The rest of this couldn't be read. Pull down to try again.";
 export const PULL_REQUESTS = 'Pull requests';
+export const PULL_REQUEST = 'Pull request';
 /** How many rows each of a project page's sections shows before its "N more" row, which opens the whole section. */
 export const SECTION_SHOWN = 5;
 
@@ -258,4 +265,39 @@ export function itemFacts(
 export function pullRequestName(url: string): string {
     const match = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url);
     return match === null ? url : `${match[1]}#${match[2]}`;
+}
+
+const PR_STATES: Readonly<Record<string, string>> = {
+    draft: 'Draft',
+    open: 'Open',
+    merged: 'Merged',
+    closed: 'Closed',
+};
+const PR_CHECKS: Readonly<Record<NonNullable<PullRequestInfo['checks']>, string>> = {
+    passing: 'Checks passing',
+    failing: 'Checks failing',
+    pending: 'Checks running',
+    none: 'No checks',
+};
+
+/** A pull request row on P4 (board "Pull request"): its address and what the row says. */
+export interface PullRequestRow {
+    readonly url: string;
+    /** "#231 Rulo icon" once the plugin has read it; else its address ("erden-sh/socio#231"). */
+    readonly title: string;
+    /** Its state and checks ("Draft · Checks running"); null until read. Checks GitHub gave none of are left out. */
+    readonly line: string | null;
+}
+
+/** An item's pull request rows, in link order: each one the plugin has read says its title, state and checks. */
+export function pullRequestRows(item: BacklogItem): readonly PullRequestRow[] {
+    return item.pullRequests.map((url) => {
+        const read = item.pullRequestsRead.find((pr) => pr.url === url);
+        if (read === undefined) {
+            return { url, title: pullRequestName(url), line: null };
+        }
+        const state = PR_STATES[read.state] ?? stateWord(read.state);
+        const checks = read.checks === null ? [] : [PR_CHECKS[read.checks]];
+        return { url, title: `#${read.number} ${read.title}`, line: [state, ...checks].join(' · ') };
+    });
 }

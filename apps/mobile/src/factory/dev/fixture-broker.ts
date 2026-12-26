@@ -649,11 +649,33 @@ export function fixtureAnswers(now: number) {
                 statement:
                     'Render Rulo at rest pose on charcoal, check it at 60 px, and wire it into the app config for iOS and Android.',
                 links: ['https://github.com/erden-sh/socio/pull/231'],
+                // As plugin 0.26.3 reads it from GitHub (pr-info.ts): board P4's "#231 Rulo icon, Draft, checks running".
+                prs: [
+                    {
+                        url: 'https://github.com/erden-sh/socio/pull/231',
+                        number: 231,
+                        title: 'Rulo icon',
+                        state: 'draft',
+                        merged_at: null,
+                        checks: 'pending',
+                    },
+                ],
             }),
             item('factory-235', 'factory', 'Socio sign-in and plugin check', 'inbox', 'not_started', 2),
             item('factory-236', 'factory', 'Native tabs', 'inbox', 'not_started', 3),
             item('factory-227', 'factory', 'Sign-in screen', 'done', 'closed', 4, {
                 links: ['https://github.com/erden-sh/socio/pull/227'],
+                // Merged; no checks to say (a token without checks:read).
+                prs: [
+                    {
+                        url: 'https://github.com/erden-sh/socio/pull/227',
+                        number: 227,
+                        title: 'Sign-in screen',
+                        state: 'merged',
+                        merged_at: iso(now - 12 * MIN),
+                        checks: null,
+                    },
+                ],
             }),
             item('factory-219', 'factory', 'Session list rows', 'done', 'closed', 5),
             item('factory-224', 'factory', 'Approval cards', 'done', 'closed', 6),
