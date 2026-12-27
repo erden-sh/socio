@@ -177,10 +177,10 @@ export function createPluginConnection({
      * with when it runs out on this phone's steady clock (`steadyNow`, as the Waiting client counts it).
      */
     const signins = new Map<string, Promise<{ url: string; until: number } | null>>();
-    /** A session's last reply, clipped, for the one state it is in, by its machine and id. */
+    /** A session's last reply, clipped, and what it asks (socio-231), for the one state it is in, by its machine and id. */
     const replies = new Map<
         string,
-        { state: string; read: Promise<{ text: string; more: boolean } | null>; settled: boolean }
+        { state: string; read: Promise<{ text: string; more: boolean; ask?: Json | null } | null>; settled: boolean }
     >();
     /** The sessions each view listed last, whose replies are kept. */
     const replyUsers = new Map<View, Set<string>>();
@@ -567,7 +567,13 @@ export function createPluginConnection({
                     await callOn(machine, 'session', new URLSearchParams({ id }), scope),
                     scope,
                 );
-                return typeof body?.text === 'string' ? clip(body.text, 300) : null;
+                // Its ask too (socio-231): what a waiting session asks and where, which the push never carries.
+                return typeof body?.text === 'string'
+                    ? {
+                          ...clip(body.text, 300),
+                          ...(body.ask === undefined ? {} : { ask: isRecord(body.ask) ? body.ask : null }),
+                      }
+                    : null;
             });
             const made = { state, read, settled: false };
             entry = made;

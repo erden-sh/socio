@@ -18,6 +18,7 @@ import {
 import { SwipeGroupProvider, SwipeRow, useSwipeGroup } from '../screens/swipe-row';
 import { AppSymbol, Banner, RowSeparator, Screen, Text, useCardSurface, usePullToRefresh } from '../ui';
 
+import { AnswerElsewhere } from './answer-elsewhere';
 import { sessionProject, taskHeader, withProject } from './card-project';
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
@@ -679,6 +680,7 @@ function SessionCard({
                 {sessionStateWord(item)}
             </Text>
             {item.text === '' ? null : <Text numberOfLines={4}>{item.text}</Text>}
+            <AnswerElsewhere session={item} testID={`inbox-session-${item.session}-elsewhere`} />
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             <View className="flex-row justify-end">
                 <FactoryButton

@@ -49,8 +49,14 @@ const pick = (from: Obj, fields: readonly string[]) =>
     Object.fromEntries(fields.filter((field) => Object.hasOwn(from, field)).map((field) => [field, from[field]]));
 
 /** A machine whose approvals' whole requests hold what its waiting list shows (questions, a form's schema). */
-function machine(): Answers {
+function machine({ withPromptOnComputer = false } = {}): Answers {
     const answers = fixtureAnswers(NOW);
+    // The read-limit and sharing tests count the four sessions the fixture had before socio-231's s-5 (a session whose
+    // prompt is open on the computer); only the test of what a session asks lists it.
+    if (!withPromptOnComputer) {
+        const list = answers.sessions as Obj;
+        list.sessions = (list.sessions as Obj[]).filter((each) => each.id !== 's-5');
+    }
     const approvals = answers.approvals as Record<number, Obj>;
     approvals[43]!.input = JSON.stringify({
         questions: [
@@ -731,7 +737,9 @@ describe('every view through the plugin, as the broker’s', () => {
         expect(work.tasks.length).toBe(answers.work.tasks.length);
         expect(work.kinds).toEqual(answers.work.kinds);
         const sessions = await loadSessions(connection);
-        expect(sessions.sessions.map((each) => each.id)).toEqual(answers.sessions.sessions.map((each) => each.id));
+        expect(sessions.sessions.map((each) => each.id)).toEqual(
+            answers.sessions.sessions.map((each) => each.id).filter((id) => id !== 's-5'),
+        );
         expect(sessions.sessions[0]!.text).toBe(clip(answers.sessionTexts['s-1']!, 300).text);
         const accounts = await loadAccounts(connection);
         expect(accounts.accounts.length).toBe(answers.accounts.accounts.length);
@@ -1579,3 +1587,31 @@ function barrier() {
     });
     return { wait, open };
 }
+
+describe('what a waiting session asks, through the plugin (socio-231)', () => {
+    it('reads it back with the session’s detail, since the push carries labels only', async () => {
+        const { connection, state } = fakePlugin();
+        state.machines = { beastie: machine({ withPromptOnComputer: true }) };
+        const answers = fixtureAnswers(NOW);
+        const sessions = await loadSessions(connection);
+        const asked = sessions.sessions.find((each) => each.id === 's-5')!;
+        expect(asked.ask).toEqual({
+            kind: 'question',
+            text: 'Ship build 6073 to TestFlight now, or wait for the signing fix?',
+            header: 'Ship',
+            where: 'computer',
+            approval: null,
+            remote: true,
+        });
+        expect(asked.machine).toBe('beastie');
+        // An idle session asks nothing.
+        expect(sessions.sessions.find((each) => each.id === 's-4')!.ask).toBeNull();
+        // The waiting list's session item has it too.
+        const list = await loadWaiting(connection);
+        const item = list.sessions.find((each) => each.session === 's-3')!;
+        expect(item.ask?.text).toBe(
+            (answers.sessions.sessions as { id: string; ask?: { text: string } }[]).find((each) => each.id === 's-3')!
+                .ask!.text,
+        );
+    });
+});
