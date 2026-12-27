@@ -1623,8 +1623,49 @@ describe('what a waiting session asks, through the plugin (socio-231)', () => {
         expect(list.sessions.find((each) => each.session === 's-5')!.ask).toMatchObject({ where: 'computer' });
     });
 
+    // Sol r2 on #541: read again on a slow machine, the last reply shows meanwhile, and only a change rereads.
+    it('shows what it last read while a slow machine reads it again, in both views, and rereads only on a change', async () => {
+        const answers = machine({ withPromptOnComputer: true });
+        const { connection, state, calls } = fakePlugin({ beastie: answers }, undefined, 20);
+        const heard = vi.fn();
+        const stop = connection.changes!(heard);
+        await vi.waitFor(() => expect(calls('changes').length).toBeGreaterThan(0));
+        const first = barrier();
+        state.holdOps.session = first.wait;
+        await loadSessions(connection);
+        first.open();
+        await vi.waitFor(() => expect(heard).toHaveBeenCalledTimes(1));
+        // Every read of a detail is slow from now on.
+        const slow = barrier();
+        state.holdOps.session = slow.wait;
+        const text = clip(fixtureAnswers(NOW).sessionTexts['s-3']!, 300).text;
+        const sessions = await loadSessions(connection);
+        expect(sessions.sessions.find((each) => each.id === 's-3')).toMatchObject({ text, ask: { where: 'phone' } });
+        const waiting = await loadWaiting(connection);
+        expect(waiting.sessions.find((each) => each.session === 's-3')).toMatchObject({ ask: { where: 'phone' } });
+        // The same answer comes in late: no reread.
+        slow.open();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(heard).toHaveBeenCalledTimes(1);
+        // A changed one, late too, rereads every view, which then shows it.
+        const later = barrier();
+        state.holdOps.session = later.wait;
+        const listed = (answers.sessions.sessions as Obj[]).find((each) => each.id === 's-3')!;
+        listed.ask = { ...(listed.ask as Obj), where: 'computer', approval: null };
+        await loadSessions(connection);
+        later.open();
+        await vi.waitFor(() => expect(heard).toHaveBeenCalledTimes(2));
+        stop();
+        expect((await loadSessions(connection)).sessions.find((each) => each.id === 's-3')!.ask).toMatchObject({
+            where: 'computer',
+        });
+    });
+
     it('reads it again when the hook gives up, though the session’s state and time stay the same', async () => {
-        const { connection, state } = fakePlugin();
+        const { connection, state, calls } = fakePlugin();
+        const heard = vi.fn();
+        const stop = connection.changes!(heard);
+        await vi.waitFor(() => expect(calls('changes').length).toBeGreaterThan(0));
         const answers = machine({ withPromptOnComputer: true });
         state.machines = { beastie: answers };
         const before = await loadWaiting(connection);
@@ -1635,6 +1676,10 @@ describe('what a waiting session asks, through the plugin (socio-231)', () => {
         // The hook's 90 s are up: Claude Code's own dialog holds the question, and the broker says so.
         const listed = (answers.sessions.sessions as Obj[]).find((each) => each.id === 's-3')!;
         listed.ask = { ...(listed.ask as Obj), where: 'computer', approval: null };
+        // The next view read shows what it last read, reads it again, and a change reads every view again.
+        await loadWaiting(connection);
+        await vi.waitFor(() => expect(heard).toHaveBeenCalled());
+        stop();
         const after = await loadWaiting(connection);
         expect(after.sessions.find((each) => each.session === 's-3')!.ask).toMatchObject({ where: 'computer' });
         expect((await loadSessions(connection)).sessions.find((each) => each.id === 's-3')!.ask).toMatchObject({

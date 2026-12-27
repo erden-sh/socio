@@ -177,15 +177,20 @@ export function createPluginConnection({
      * with when it runs out on this phone's steady clock (`steadyNow`, as the Waiting client counts it).
      */
     const signins = new Map<string, Promise<{ url: string; until: number } | null>>();
+    type Reply = { text: string; more: boolean; ask?: Json | null };
     /** A session's last reply, clipped, and what it asks (socio-231), for the one state it is in, by its machine and id. */
     const replies = new Map<
         string,
         {
             state: string;
-            read: Promise<{ text: string; more: boolean; ask?: Json | null } | null>;
+            read: Promise<Reply | null>;
             settled: boolean;
             /** Whether its reply said the session asks something this phone can answer, read again each time (socio-231). */
             asks: boolean;
+            /** What it read, once settled. */
+            value?: Reply | null;
+            /** The reply shown while it is read again: what the last read of the same state said. */
+            shown?: Reply;
         }
     >();
     /** The sessions each view listed last, whose replies are kept. */
@@ -564,43 +569,81 @@ export function createPluginConnection({
     };
 
     /** A session's last reply from its machine, clipped, read once per state it is in; null when it can't be read. */
-    const replyOf = (machine: string, id: string, state: string, signal?: AbortSignal) => {
+    const replyOf = (machine: string, id: string, state: string, signal?: AbortSignal): Promise<Reply | null> => {
         const key = `${machine}\n${id}`;
-        let entry = replies.get(key);
-        // A question this phone can answer is read again on every view read, its state and time unchanged too
-        // (socio-231): the hook giving up moves it to the computer, and nothing in the list says so. One on the computer
-        // ends with a new state (answered there), which reads anew.
-        if (entry === undefined || entry.state !== state || (entry.settled && entry.asks)) {
-            const read = limited(async () => {
-                const body = await objectOf(
-                    await callOn(machine, 'session', new URLSearchParams({ id }), scope),
-                    scope,
-                );
-                // Its ask too (socio-231): what a waiting session asks and where, which the push never carries.
-                return typeof body?.text === 'string'
-                    ? {
-                          ...clip(body.text, 300),
-                          ...(body.ask === undefined ? {} : { ask: isRecord(body.ask) ? body.ask : null }),
-                      }
-                    : null;
-            });
-            const made = { state, read, settled: false, asks: false };
-            entry = made;
-            replies.set(key, made);
-            read.then(
-                (value) => {
-                    made.settled = true;
-                    made.asks = isRecord(value?.ask) && value.ask.where === 'phone';
-                    // A failed read goes, and so does a reply no view lists any more (it left while being read).
-                    const listed = [...replyUsers.values()].some((users) => users.has(key));
-                    if ((value === null || !listed) && replies.get(key) === made) {
-                        replies.delete(key);
-                    }
-                },
-                () => replies.get(key) === made && replies.delete(key),
-            );
+        const entry = replies.get(key);
+        if (entry !== undefined && entry.state === state) {
+            // A question this phone can answer is read again on every view read, its state and time unchanged too
+            // (socio-231): the hook giving up moves it to the computer, and nothing in the list says so. What the last
+            // read said shows meanwhile, so a slow machine's detail never goes missing; a change reads every view again.
+            // One on the computer ends with a new state (answered there), which reads anew.
+            if (entry.settled && entry.asks && entry.value) {
+                readReply(key, machine, id, state, entry.value);
+                return Promise.resolve(entry.value);
+            }
+            if (!entry.settled && entry.shown !== undefined) {
+                return Promise.resolve(entry.shown);
+            }
+            return entry.settled && entry.value !== undefined
+                ? Promise.resolve(entry.value)
+                : waitOn(entry.read, signal).catch(rethrowAbortElse(null));
         }
-        return waitOn(entry.read, signal).catch(rethrowAbortElse(null));
+        return waitOn(readReply(key, machine, id, state).read, signal).catch(rethrowAbortElse(null));
+    };
+
+    const readReply = (key: string, machine: string, id: string, state: string, shown?: Reply) => {
+        const read = limited(async (): Promise<Reply | null> => {
+            const body = await objectOf(await callOn(machine, 'session', new URLSearchParams({ id }), scope), scope);
+            // Its ask too (socio-231): what a waiting session asks and where, which the push never carries.
+            return typeof body?.text === 'string'
+                ? {
+                      ...clip(body.text, 300),
+                      ...(body.ask === undefined ? {} : { ask: isRecord(body.ask) ? body.ask : null }),
+                  }
+                : null;
+        });
+        const made: NonNullable<ReturnType<typeof replies.get>> = {
+            state,
+            read,
+            settled: false,
+            asks: false,
+            ...(shown === undefined ? {} : { shown }),
+        };
+        replies.set(key, made);
+        read.then(
+            (value) => {
+                made.settled = true;
+                made.value = value;
+                made.asks = isRecord(value?.ask) && value.ask.where === 'phone';
+                const listed = [...replyUsers.values()].some((users) => users.has(key));
+                // A read again that fails keeps what it showed, and tries again on the next view read.
+                if (value === null && shown !== undefined) {
+                    made.value = shown;
+                    made.asks = true;
+                    return;
+                }
+                // A failed read goes, and so does a reply no view lists any more (it left while being read).
+                if ((value === null || !listed) && replies.get(key) === made) {
+                    replies.delete(key);
+                }
+                // A reply read again that says something new: every view shows it.
+                if (shown !== undefined && value !== null && JSON.stringify(value) !== JSON.stringify(shown)) {
+                    if (!scope.aborted) {
+                        readAllAgain();
+                    }
+                }
+            },
+            () => {
+                if (shown !== undefined) {
+                    made.settled = true;
+                    made.value = shown;
+                    made.asks = true;
+                } else if (replies.get(key) === made) {
+                    replies.delete(key);
+                }
+            },
+        );
+        return made;
     };
 
     /**
