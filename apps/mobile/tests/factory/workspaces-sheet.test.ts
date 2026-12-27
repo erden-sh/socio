@@ -126,6 +126,27 @@ vi.mock('../../src/factory/phone-ui', () => ({
         h('press', { testID: props.testID, accessibilityLabel: props.label, onPress: props.onPress }, props.children),
     TapAvatar: (props: { children: ReactNode; label: string; testID: string; onPress: () => void }) =>
         h('press', { testID: props.testID, accessibilityLabel: props.label, onPress: props.onPress }, props.children),
+    TapSwitchRow: (props: {
+        children: ReactNode;
+        label: string;
+        hint: string;
+        on: boolean;
+        disabled: boolean;
+        testID: string;
+        onToggle: () => void;
+    }) =>
+        h(
+            'press',
+            {
+                testID: props.testID,
+                accessibilityRole: 'switch',
+                accessibilityLabel: props.label,
+                accessibilityHint: props.hint,
+                accessibilityState: { checked: props.on, disabled: props.disabled },
+                onPress: props.onToggle,
+            },
+            props.children,
+        ),
 }));
 vi.mock('../../src/factory/sheet-parts', () => ({
     SheetBody: ({ children }: { children: ReactNode }) => h('sheet', null, children),
@@ -211,15 +232,15 @@ describe('the Workspaces sheet', () => {
         const notifications = byID(tree, 'workspaces-notifications');
         expect(notifications.props.accessibilityLabel).toBe('Notifications, Turn on');
         press(notifications);
-        const lock = tree.root.find(
-            (node) => (node.type as unknown) === 'switch' && node.props.testID === 'workspaces-app-lock',
-        );
+        // The whole row is the switch (TapSwitchRow), with the row's words.
+        const lock = byID(tree, 'workspaces-app-lock');
         expect(lock.props).toMatchObject({
+            accessibilityRole: 'switch',
             accessibilityLabel: 'App lock',
             accessibilityHint: 'Face ID when Factory opens',
+            accessibilityState: { checked: false, disabled: false },
         });
-        expect(lock.props).toMatchObject({ value: false, disabled: false });
-        act(() => (lock.props.onValueChange as () => void)());
+        press(lock);
         expect(calls).toEqual(['ask', 'lock true']);
         state.permission = 'granted';
     });

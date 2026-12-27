@@ -1,6 +1,6 @@
 import { useNavigation } from '@react-navigation/native';
 import { useEffect, useState } from 'react';
-import { Linking, Switch, View } from 'react-native';
+import { Linking, View } from 'react-native';
 
 import { accessibilityActionsOf } from '../chat/long-press';
 import type { WorkspaceRow } from '../data/registry';
@@ -23,7 +23,7 @@ import { AppSymbol, RowSeparator, Text } from '../ui';
 import type { SymbolName } from '../ui/symbols';
 
 import { TOUCH_TARGET_PT } from './phone-rules';
-import { FactoryGroup, SectionTitle, TapAvatar, TapSurface } from './phone-ui';
+import { FactoryGroup, SectionTitle, TapAvatar, TapSurface, TapSwitchRow } from './phone-ui';
 import { SheetBody } from './sheet-parts';
 import { WorkspacePicture } from './workspace-tile';
 import {
@@ -310,7 +310,16 @@ function AppLockRow({ separated }: { readonly separated: boolean }) {
     return (
         <View>
             {separated ? <RowSeparator inset={60} /> : null}
-            <View className="flex-row items-center gap-3 px-4 py-3" style={{ minHeight: TOUCH_TARGET_PT }}>
+            <TapSwitchRow
+                testID="workspaces-app-lock"
+                label={APP_LOCK}
+                hint={line.subtitle}
+                on={line.on}
+                disabled={disabled}
+                onToggle={toggle}
+                trackOn={colors.primary}
+                trackOff={colors.input}
+            >
                 <RowIcon name="lock" tint="muted" />
                 <View
                     className="min-w-0 flex-1 gap-0.5"
@@ -322,18 +331,7 @@ function AppLockRow({ separated }: { readonly separated: boolean }) {
                         {line.subtitle}
                     </Text>
                 </View>
-                {/* The switch is what screen readers reach, with the row's words. */}
-                <Switch
-                    testID="workspaces-app-lock"
-                    accessibilityLabel={APP_LOCK}
-                    accessibilityHint={line.subtitle}
-                    value={line.on}
-                    disabled={disabled}
-                    onValueChange={toggle}
-                    trackColor={{ false: colors.input, true: colors.primary }}
-                    ios_backgroundColor={colors.input}
-                />
-            </View>
+            </TapSwitchRow>
         </View>
     );
 }
