@@ -8,6 +8,7 @@ import { inboxSections, sessionAskText, shortAge } from './inbox-view';
 import { profileName, whoWords } from './profile-words';
 import { taskRequest } from './request-view';
 import { agentWords, avatarLook, type AvatarLook, sessionAvatar } from './session-avatar-view';
+import { waitAsk, YOUR_TURN } from './session-wait-view';
 import { whoLine } from './work-view';
 
 // What the Sessions tab (board S1) says, without React Native, so Node tests hold it. The tab lists
@@ -219,7 +220,8 @@ const SESSION_STATE: Readonly<Record<FactorySession['state'], Pick<SessionRow, '
     {
         'needs-you': { state: WAITING_ON_YOU, tone: 'waiting', rank: 0, group: 'attention' },
         working: { state: 'Working', tone: 'working', rank: 1, group: 'working' },
-        idle: { state: 'Idle', tone: 'quiet', rank: 2, group: 'done' },
+        // At its prompt with nothing asked: the person's turn, quiet, never Waiting on you (socio-230).
+        idle: { state: YOUR_TURN, tone: 'quiet', rank: 2, group: 'done' },
         unknown: { state: 'State unknown', tone: 'quiet', rank: 2, group: 'other' },
     };
 
@@ -244,7 +246,12 @@ function waitingBySession(waiting: WaitingList | null): ReadonlyMap<string, stri
             at: item.at,
             text: sessionAskText(item),
         })),
-        ...sections.sessions.map((item) => ({ session: item.session, at: item.at, text: item.text })),
+        // What it asks when the broker says (socio-231), else its last words.
+        ...sections.sessions.map((item) => ({
+            session: item.session,
+            at: item.at,
+            text: waitAsk(item)?.text ?? item.text,
+        })),
     ].sort((a, b) => b.at - a.at);
     for (const ask of asks) {
         if (!bySession.has(ask.session)) {
@@ -265,6 +272,21 @@ function sessionRow(session: FactorySession, asked?: string): SessionRow {
             who: whoWords(session.account, session.label),
             ...SESSION_STATE['needs-you'],
             preview,
+            at: session.since,
+            target: { kind: 'session', id: session.id },
+            stop: null,
+            avatar: sessionAvatar(session),
+        };
+    }
+    // Waiting on you with what it asks, though the waiting list doesn't hold it (acknowledged, or not shown there).
+    const reason = waitAsk(session)?.text;
+    if (reason !== undefined) {
+        return {
+            key: `session:${session.id}`,
+            title: rowTitle(session.name, reason, session.label),
+            who: whoWords(session.account, session.label),
+            ...SESSION_STATE['needs-you'],
+            preview: reason,
             at: session.since,
             target: { kind: 'session', id: session.id },
             stop: null,

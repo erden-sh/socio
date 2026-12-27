@@ -473,7 +473,7 @@ describe('an item page (P4)', () => {
         expect(plain.props.onPress).toBeNull();
         live.sessions = [liveSession('s-1', 'factory-app', 'idle')];
         const linked = sessionRow('factory-231');
-        expect(linked.props.label).toBe('Session: factory-app. Idle. Ada');
+        expect(linked.props.label).toBe('Session: factory-app. Your turn. Ada');
         expect(linked.props.chevron).toBe(true);
         act(() => (linked.props.onPress as () => void)());
         expect(navigate).toHaveBeenCalledWith('LiveSession', { id: 's-1' });

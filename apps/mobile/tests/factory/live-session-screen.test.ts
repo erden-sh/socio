@@ -317,7 +317,8 @@ describe("the session's bar and working line", () => {
         expect(bar.last?.edge).toBeUndefined();
         const title = await render(h(() => bar.last?.titleView?.element() ?? null));
         const tap = title.root.find((node) => (node.type as unknown) === 'title');
-        expect(tap.props.label).toBe('factory-app, Waiting on you · Claude main');
+        // Waiting on you says what for (socio-230): its request the waiting list holds, in the account's place.
+        expect(tap.props.label).toBe('factory-app, Waiting on you: Push 2 commits to main');
         act(() => (tap.props.onPress as () => void)());
         expect(navigate).toHaveBeenCalledWith('SessionInfo', { session: 's-1' });
     });

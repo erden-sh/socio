@@ -120,6 +120,8 @@ function ConnectedLiveInfo({
 }) {
     const sessions = useSessions(connection);
     const accounts = useAccounts(connection);
+    // What it waits on you for (socio-230): the waiting list's requests, as its Sessions row reads them.
+    const waiting = useWaiting(connection);
     const list = sessions.state.kind === 'loading' ? null : sessions.state.list;
     const listed = list?.sessions.find((candidate) => candidate.id === session);
     if (list === null || listed === undefined) {
@@ -135,11 +137,12 @@ function ConnectedLiveInfo({
         );
     }
     const accountList = accounts.state.kind === 'loading' ? null : accounts.state.list;
+    const waitingList = waiting.state.kind === 'loading' ? null : waiting.state.list;
     // A read that failed since says so over the rows this phone last read, with when it read them.
     return (
         <InfoBody
-            info={liveSessionInfo(listed, accountList, Date.now())}
-            notice={<FailureBanners states={[sessions.state, accounts.state]} />}
+            info={liveSessionInfo(listed, accountList, Date.now(), waitingList)}
+            notice={<FailureBanners states={[sessions.state, accounts.state, waiting.state]} />}
         />
     );
 }
