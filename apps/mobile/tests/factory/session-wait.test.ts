@@ -62,7 +62,7 @@ describe('where a waiting session can be answered', () => {
             "Claude Code asks this in Socio Factory on beastie. This app can't answer it: answer it there, or in the Claude app.",
         );
         expect(answerElsewhereLine({ ...session, machine: undefined, ask: { ...computer, remote: false } })).toBe(
-            "Claude Code asks this in Socio Factory on its computer. This app can't answer it: answer it there.",
+            "Claude Code asks this in Socio Factory on the computer it runs on. This app can't answer it: answer it there.",
         );
         expect(askKindWord(computer)).toBe('Question');
         expect(askKindWord({ kind: 'permission' })).toBe('Approval');

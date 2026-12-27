@@ -32,7 +32,7 @@ export function askKindWord(ask: Pick<SessionAsk, 'kind'>): string {
 
 /** Where its prompt is open: "beastie", or the words for a machine the broker didn't name. */
 const whereWords = (session: SessionWaitSource) =>
-    session.machine === undefined || session.machine === '' ? 'its computer' : session.machine;
+    session.machine === undefined || session.machine === '' ? 'the computer it runs on' : session.machine;
 
 /**
  * Why it can't be answered here, and where it can: "Claude Code asks this in Socio Factory on beastie. This app
