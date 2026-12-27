@@ -825,6 +825,14 @@ export function createPluginConnection({
         const signal = init.signal ?? undefined;
         const { pathname, searchParams } = new URL(url);
         if ((init.method ?? 'GET') !== 'GET') {
+            if (pathname === '/api/notify-ready') {
+                // This phone can get notices now: the plugin sends it the needs-you items still open (notify-ready.ts).
+                return session.fetch('/api/app/notify-ready', {
+                    method: 'POST',
+                    headers: { accept: 'application/json' },
+                    signal,
+                });
+            }
             return act(pathname, init.body, signal);
         }
         const view = pathname.startsWith('/api/') ? pathname.slice('/api/'.length) : '';

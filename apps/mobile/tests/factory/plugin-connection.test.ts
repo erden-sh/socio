@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const scopes = {
     current: {
         fetch: vi.fn(),
-        workspace: { origin: 'https://acme.example.com' },
+        workspace: { id: 'w-acme', origin: 'https://acme.example.com' },
         signal: new AbortController().signal,
     },
 };
@@ -19,6 +19,21 @@ vi.mock('../../src/live/scope-context', () => ({ useWorkspaceScope: () => scopes
 const appFetch = vi.fn();
 vi.mock('../../src/platform/fetch', () => ({ appFetch }));
 vi.mock('../../src/platform/user-agent', () => ({ APP_USER_AGENT: 'Socio-test/1' }));
+// The push manager's "subscription made" events, and what the provider does with them.
+const subscribed = new Set<(workspaceId: string) => void>();
+vi.mock('../../src/platform/push', () => ({
+    onPushSubscribed: (listener: (workspaceId: string) => void) => {
+        subscribed.add(listener);
+        return () => subscribed.delete(listener);
+    },
+}));
+const told: unknown[] = [];
+vi.mock('../../src/net/factory/notify-ready', () => ({
+    notifyReady: (connection: unknown) => {
+        told.push(connection);
+        return Promise.resolve();
+    },
+}));
 
 const { PluginConnectionProvider } = await import('../../src/factory/plugin-connection');
 const { dismissUndelivered, forgetReplies, keptCounts, rememberReply, replyLife } =
@@ -28,12 +43,41 @@ type Connection = ReturnType<typeof useConnection>;
 
 const nextScope = (origin: string) => ({
     fetch: vi.fn(),
-    workspace: { origin },
+    workspace: { id: 'w-acme', origin },
     signal: new AbortController().signal,
 });
 
 afterEach(() => {
     forgetReplies();
+});
+
+describe('the plugin connection and a push subscription made', () => {
+    it('tells the plugin the phone can get notices, for its own workspace only, while it is open', async () => {
+        scopes.current = nextScope('https://acme.example.com');
+        told.length = 0;
+        const held: { connection: Connection } = { connection: null };
+        const Grab = () => {
+            held.connection = useConnection();
+            return null;
+        };
+        let tree!: ReactTestRenderer;
+        await act(() => {
+            tree = create(h(PluginConnectionProvider, null, h(Grab)));
+        });
+        const hear = (id: string) => {
+            for (const listener of [...subscribed]) {
+                listener(id);
+            }
+        };
+        hear('w-other');
+        expect(told).toEqual([]);
+        hear('w-acme');
+        expect(told).toEqual([held.connection]);
+        await act(() => tree.unmount());
+        expect(subscribed.size).toBe(0);
+        hear('w-acme');
+        expect(told).toHaveLength(1);
+    });
 });
 
 describe('the plugin connection and the replies this phone sent', () => {

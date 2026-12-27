@@ -15,8 +15,12 @@ import type { PushPermission } from './subscription';
 // - **Two triggers for now:** the person's first room message whose turn is
 //   still running (the room calls `request('room-turn')`), and accepting a
 //   room invite (`request('invite')`). Approvals and private-chat replies
-//   aren't pushed yet, so they don't ask. The Factory app has its own: the
-//   first time something waits on the person (`request('factory-waiting')`).
+//   aren't pushed yet, so they don't ask.
+// - **The Factory app asks once, ever** (lead, 2026-12-26): right after
+//   sign-in (`request('factory-signin')`), even on the launch that made the
+//   store, since a sign-in happens there; and, as a fallback, the first time
+//   something waits on the person (`request('factory-waiting')`). Not now is
+//   final for both: neither asks again; Settings can still turn it on.
 // - **The explanation first,** with Allow and Not now; the system prompt only
 //   after Allow. Not now (or closing the explanation) is kept in the registry
 //   (migration 8), and no trigger asks again for `NOT_NOW_MS`.
@@ -43,9 +47,14 @@ export const NOT_NOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
  * What asks: the first room message whose turn is still running, a room invite accepted; in the
- * Factory app, something waiting on the person (src/factory/notification-ask.tsx).
+ * Factory app, the sign-in, then something waiting on the person (src/factory/notification-ask.tsx).
  */
-export type AskTrigger = 'room-turn' | 'invite' | 'factory-waiting';
+export type AskTrigger = 'room-turn' | 'invite' | 'factory-signin' | 'factory-waiting';
+
+/** The triggers whose Not now is final: the Factory app asks once, ever. */
+const ASKS_ONCE: ReadonlySet<AskTrigger> = new Set(['factory-signin', 'factory-waiting']);
+/** The triggers that may ask on the launch that made the store: a first sign-in happens on it. */
+const ASKS_ON_FIRST_LAUNCH: ReadonlySet<AskTrigger> = new Set(['factory-signin']);
 
 /** Whether this build can have notifications: not in a Personal Team build; `unknown` until checked. */
 export type NotificationAvailability = 'unknown' | 'available' | 'build';
@@ -62,6 +71,8 @@ export interface AskInput {
     /** The explanation is already up. */
     readonly showing: boolean;
     readonly now: number;
+    /** What asks; left out, a room's rules (first launch never, Not now for NOT_NOW_MS). */
+    readonly trigger?: AskTrigger;
 }
 
 export type AskSkip =
@@ -92,7 +103,7 @@ export function askDecision(input: AskInput): AskDecision {
     if (input.permission === 'denied') {
         return skip('denied');
     }
-    if (input.firstLaunch) {
+    if (input.firstLaunch && !(input.trigger !== undefined && ASKS_ON_FIRST_LAUNCH.has(input.trigger))) {
         return skip('first-launch');
     }
     if (!input.foreground) {
@@ -100,6 +111,9 @@ export function askDecision(input: AskInput): AskDecision {
     }
     if (input.showing) {
         return skip('showing');
+    }
+    if (input.declinedAt !== null && input.trigger !== undefined && ASKS_ONCE.has(input.trigger)) {
+        return skip('not-now');
     }
     // A clock set back since Not now counts from now, never forever.
     if (input.declinedAt !== null && input.now >= input.declinedAt && input.now - input.declinedAt < NOT_NOW_MS) {
@@ -212,6 +226,17 @@ export function createNotificationAsk(deps: NotificationAskDeps): NotificationAs
     let state = INITIAL;
     const listeners = new Set<() => void>();
     const onError = deps.onError ?? (() => {});
+    // An answer still being dealt with (the system prompt after Allow, Not now being kept): no trigger asks
+    // until it lands, though the explanation has closed, so another trigger never shows it a second time.
+    let answering = false;
+    // This run's Not now, kept before the registry has it (or when it couldn't keep it).
+    let declinedHere: number | null = null;
+
+    const notify = () => {
+        for (const listener of [...listeners]) {
+            listener();
+        }
+    };
 
     const set = (change: Partial<NotificationAskState>) => {
         const next = { ...state, ...change };
@@ -268,7 +293,7 @@ export function createNotificationAsk(deps: NotificationAskDeps): NotificationAs
             await refresh();
             let declinedAt: number | null = null;
             try {
-                declinedAt = (await deps.registry.pushDevice()).askDeclinedAt;
+                declinedAt = (await deps.registry.pushDevice()).askDeclinedAt ?? declinedHere;
             } catch (error) {
                 onError(error);
                 return skip('unknown');
@@ -279,8 +304,9 @@ export function createNotificationAsk(deps: NotificationAskDeps): NotificationAs
                 availability: state.availability,
                 permission: state.permission,
                 declinedAt,
-                showing: state.showing !== null,
+                showing: state.showing !== null || answering,
                 now: deps.now(),
+                trigger,
             });
             if (decision.kind === 'ask') {
                 set({ showing: trigger });
@@ -291,21 +317,34 @@ export function createNotificationAsk(deps: NotificationAskDeps): NotificationAs
             if (state.showing === null) {
                 return;
             }
-            set({ showing: null });
-            if (state.permission === 'undetermined') {
-                await prompt();
+            answering = true;
+            try {
+                set({ showing: null });
+                if (state.permission === 'undetermined') {
+                    await prompt();
+                }
+            } finally {
+                answering = false;
             }
+            // Listeners poke their triggers again: they now see the phone's answer.
+            notify();
         },
         async notNow() {
             if (state.showing === null) {
                 return;
             }
-            set({ showing: null });
+            const at = deps.now();
+            declinedHere = at;
+            answering = true;
             try {
-                await deps.registry.setPushDevice({ askDeclinedAt: deps.now() });
+                set({ showing: null });
+                await deps.registry.setPushDevice({ askDeclinedAt: at });
             } catch (error) {
                 onError(error);
+            } finally {
+                answering = false;
             }
+            notify();
         },
         async turnOn() {
             await refresh();
