@@ -20,7 +20,7 @@ import type { CellValue, DatasetDetail, QueryResult } from '@socio/shared/data-t
 import { containsDay, type ClosedRange } from '@socio/shared/dataset-query/dates';
 import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow, SpecRunBody } from '@socio/shared/dataset-query/result';
-import type { FilterValue, SpecProblem } from '@socio/shared/dataset-query/spec';
+import { isCalendarDate, isIsoDateTime, type FilterValue, type SpecProblem } from '@socio/shared/dataset-query/spec';
 import { rowidKey, rowKey, type KeyValue } from '@socio/shared/dataset-views/schema';
 import type { DataQueryOutcome, DataQueryRun } from '@socio/shared/operations/operations-data-sources';
 import { ianaTimeZone } from '@socio/shared/time-zone';
@@ -291,6 +291,48 @@ export class SpecRunner {
         this.now = options.now ?? Date.now;
     }
 
+    /**
+     * Which of these text columns hold ISO dates (or date and times) in the
+     * rows the first look finds: every non-empty value of a few must match.
+     * A failed read counts as no.
+     */
+    private async isoDateColumns(
+        reader: DataReader,
+        datasetId: string,
+        table: string,
+        columns: string[],
+    ): Promise<Set<string>> {
+        const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
+        const found = new Set<string>();
+        for (const column of columns.slice(0, 8)) {
+            try {
+                const answer = await this.sources.query(
+                    reader.kind === 'dot'
+                        ? reader
+                        : {
+                              kind: 'user',
+                              userId: reader.userId,
+                              ...(reader.plugin !== undefined ? { plugin: reader.plugin } : {}),
+                          },
+                    datasetId,
+                    `SELECT ${quote(column)} FROM ${quote(table)} WHERE ${quote(column)} IS NOT NULL AND ${quote(column)} <> '' LIMIT 20`,
+                    [],
+                    20,
+                );
+                const values = answer.rows.map((row) => row[0]);
+                if (
+                    values.length &&
+                    values.every((v) => typeof v === 'string' && (isCalendarDate(v) || isIsoDateTime(v)))
+                ) {
+                    found.add(column);
+                }
+            } catch {
+                // The hint is a courtesy; the refusal stands without it.
+            }
+        }
+        return found;
+    }
+
     /** Where each query's timings go (Operations), when the routes that record them are built. */
     reportTo(onQuery: NonNullable<SpecRunOptions['onQuery']>) {
         this.options.onQuery = onQuery;
@@ -357,7 +399,14 @@ export class SpecRunner {
             };
         }
         const settings = this.sources.fieldSettings?.(source.dataset, source.table);
-        const check = checkSpec(input, { table, settings });
+        let check = checkSpec(input, { table, settings });
+        if (!check.ok && check.dateCandidates?.length && table.kind !== 'analytical') {
+            // A date-only operation was refused on a text column: say so when its values are ISO dates.
+            const isoDateColumns = await this.isoDateColumns(reader, source.dataset, table.name, check.dateCandidates);
+            if (isoDateColumns.size) {
+                check = checkSpec(input, { table, settings, isoDateColumns });
+            }
+        }
         if (!check.ok || !check.spec) {
             return { ok: false, problems: check.problems };
         }

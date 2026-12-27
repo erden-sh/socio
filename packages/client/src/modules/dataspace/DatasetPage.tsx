@@ -674,9 +674,10 @@ export function DatasetPage({
                 </Card>
                 {/* Sharing with plugins' pages (CB-452, step 15b): anyone who reads it, their own grants. */}
                 {dashboards && <PluginSharing datasetId={datasetId} />}
-                {/* The Fields panel (CB-451): the dataset's page is what its
-          item in a Space opens; only people who may write it see it. */}
-                {placeUnder && owner && table && (
+                {/* The Fields panel (CB-451): only people who may write the dataset see
+          it. Not behind `datasets-in-spaces` (socio-208): it is where a text
+          column of dates is made a date field, whatever the sidebar shows. */}
+                {owner && table && (
                     <FieldsPanel datasetId={datasetId} table={table} onSaved={() => setFieldsSaved((n) => n + 1)} />
                 )}
                 <Card>
