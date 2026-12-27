@@ -6,12 +6,12 @@ import { inboxSections } from './inbox-view';
 import { taskEnded } from './sessions-view';
 
 /**
- * The notification ask's explanation (src/screens/notification-ask.tsx' sheet): what the person gets
- * from allowing it, in the Factory app's words. English, as the Factory app's other screens.
+ * The notification ask's explanation (src/screens/notification-ask.tsx' sheet), asked once right after
+ * sign-in: one plain line of why (lead, 2026-12-26). English, as the Factory app's other screens.
  */
 export const FACTORY_ASK_COPY = {
-    title: 'Know when an agent needs you',
-    body: 'Factory tells you when a session waits for your approval or an answer, so work doesn’t stall while you’re away.',
+    title: 'Turn on notifications',
+    body: 'Get a notification when a session needs you.',
     allow: 'Allow notifications',
     notNow: 'Not now',
 } as const;

@@ -5,6 +5,7 @@ import { Platform } from 'react-native';
 
 import { onPlatform, page, type Preset, sheet, tabRoot } from '../navigation/presets';
 import { ScreenBoundary } from '../navigation/screen-boundary';
+import { OpensAtTop } from '../navigation/screen-top-on-tab';
 import type { NativeTabIcon } from '../navigation/tabs';
 import { hasLiquidGlass } from '../ui';
 
@@ -22,7 +23,8 @@ import { FACTORY_TABS, factoryWayOut, type FactoryScreenId, type FactoryTab } fr
 
 // The Factory app's native tab bar (iOS), built from the tab list in tabs.ts: the system draws it
 // (iOS 26's glass), each tab is its own native stack so its root has a large title, and each has an
-// error boundary. A chat stays on the app's root stack (app.tsx), over the bar.
+// error boundary. A chat stays on the app's root stack (app.tsx), over the bar. Each tab's shown page opens at its
+// top when the tab is chosen again (`OpensAtTop`; owner, build 6023), never where it was left.
 
 const SCREENS: Readonly<Record<FactoryScreenId, ComponentType>> = {
     inbox: InboxScreen,
@@ -91,7 +93,11 @@ const MORE: Readonly<Partial<Record<FactoryScreenId, Readonly<Record<string, Tab
 function tabStack(tab: FactoryTab) {
     return createNativeStackNavigator({
         screenOptions: ({ theme }) => ({ headerTintColor: theme.colors.text }),
-        screenLayout: (props) => <ScreenBoundary {...props} findWayOut={factoryWayOut} appName="Factory" />,
+        screenLayout: (props) => (
+            <OpensAtTop value>
+                <ScreenBoundary {...props} findWayOut={factoryWayOut} appName="Factory" />
+            </OpensAtTop>
+        ),
         screens: {
             [`${tab.name}Root`]: {
                 screen: SCREENS[tab.screen],

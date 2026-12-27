@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode } from 'react';
+import { type ReactElement, type ReactNode, useContext, useRef, useState } from 'react';
 import {
     type NativeScrollEvent,
     type NativeSyntheticEvent,
@@ -7,10 +7,12 @@ import {
     View,
 } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
+import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
 import { type Edge, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useBarInset } from '../navigation/bar-inset';
 import { useScreenFocused } from '../navigation/screen-focus';
+import { OpensAtTop, useTopOnTab } from '../navigation/screen-top-on-tab';
 
 import { cx } from './cx';
 import type { EmptyFill } from './empty-state';
@@ -18,6 +20,7 @@ import { GroupedPage, useGroupedColor } from './grouped';
 import { keyboardFollow, keyboardScroll } from './keyboard-scroll';
 import { nearEnd } from './near-end';
 import { fillCovers, keyboardInset, uikitInsets } from './screen-insets';
+import { createScreenTopTracker } from './screen-top';
 
 // A screen's frame: the scheme's screen color edge to edge, its content inside
 // the safe areas, and the web's page spacing (px-4, --page-top, --page-gap).
@@ -39,6 +42,10 @@ import { fillCovers, keyboardInset, uikitInsets } from './screen-insets';
 // starts below the bar, scrolls under it, and a large title collapses as it
 // scrolls; a screen that doesn't scroll pads by the bar's height. On Android
 // the bar sits above the screen, which keeps its own bottom edge.
+//
+// Under `OpensAtTop` (the Factory app's tabs) a screen goes back to its top each time its tab is left and chosen
+// again, if it is the page its tab shows (screen-top-on-tab.ts); the top is where its scroll view started
+// (screen-top.ts), which under iOS's bar is past React Native's own clamp (`scrollToOverflowEnabled`).
 
 /** The space kept between the focused field and the keyboard, in dp. */
 export const KEYBOARD_GAP = 16;
@@ -113,6 +120,16 @@ export function Screen({
     const content = cx(!fit && 'grow', 'gap-5 px-4 pt-4 pb-4', centered && 'items-center justify-center');
     const uikit = uikitInsets(edges, Platform.OS);
     const follow = keyboardFollow(Platform.OS, keyboardAware, useScreenFocused(), barKeyboard !== undefined);
+    const opensAtTop = useContext(OpensAtTop) && scroll;
+    const scroller = useRef<KeyboardAwareScrollViewRef>(null);
+    const [tracker] = useState(() => createScreenTopTracker(Platform.OS));
+    useTopOnTab(opensAtTop, () => {
+        const y = tracker.top();
+        if (y !== null) {
+            scroller.current?.scrollTo({ x: 0, y, animated: false });
+        }
+    });
+    const tracks = opensAtTop || onScrollY !== undefined || onNearEnd !== undefined || scrollHandlers !== undefined;
     const frame = (
         // `collapsable={false}`: a View with only a background forms no stacking context, so
         // Fabric mounts its children beside it, and UIKit's walk down the first subviews meets
@@ -132,6 +149,7 @@ export function Screen({
         >
             {scroll ? (
                 <KeyboardAwareScrollView
+                    ref={scroller}
                     className="flex-1"
                     contentContainerClassName={content}
                     {...keyboardScroll(Platform.OS)}
@@ -148,18 +166,27 @@ export function Screen({
                     // first in the screen's first-child chain; set it here so it never depends on that.
                     // Under a native bar, UIKit insets it by the bar too (CB-420).
                     contentInsetAdjustmentBehavior={uikit || !edges.includes('bottom') ? 'automatic' : 'never'}
+                    {...(opensAtTop ? { scrollToOverflowEnabled: true } : {})}
+                    {...(scrollHandlers === undefined && !opensAtTop
+                        ? {}
+                        : {
+                              onScrollBeginDrag: (event: ScrollEvent) => {
+                                  tracker.dragged();
+                                  scrollHandlers?.onScrollBeginDrag(event);
+                              },
+                          })}
                     {...(scrollHandlers === undefined
                         ? {}
                         : {
-                              onScrollBeginDrag: scrollHandlers.onScrollBeginDrag,
                               onScrollEndDrag: scrollHandlers.onScrollEndDrag,
                               onMomentumScrollEnd: scrollHandlers.onMomentumScrollEnd,
                           })}
-                    {...(onScrollY === undefined && onNearEnd === undefined && scrollHandlers === undefined
+                    {...(!tracks
                         ? {}
                         : {
                               scrollEventThrottle: scrollHandlers?.scrollEventThrottle ?? 32,
                               onScroll: (event: ScrollEvent) => {
+                                  tracker.scrolled(event.nativeEvent.contentOffset.y);
                                   scrollHandlers?.onScroll(event);
                                   onScrollY?.(event.nativeEvent.contentOffset.y);
                                   if (onNearEnd !== undefined && nearEnd(event.nativeEvent)) {
