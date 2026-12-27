@@ -7,6 +7,7 @@ import { createFixtureBroker } from '../../src/factory/dev/fixture-broker';
 import { inboxSections, needsYouCards, sessionAskKind } from '../../src/factory/inbox-view';
 import { sessionRows } from '../../src/factory/sessions-view';
 import {
+    FILTER_ON_SYMBOL,
     INBOX_SHOW,
     type InboxShow,
     SESSIONS_SHOW,
@@ -264,6 +265,8 @@ describe("a tab root's bar", () => {
         expect(bar.right.map((item) => item.id)).toEqual(['inbox-new', 'inbox-filter']);
         bar.right[0]!.onPress();
         expect(add).toHaveBeenCalled();
+        // A choice other than Everything is on: the filled symbol, and the label names it (socio-222).
+        expect(bar.right[1]).toMatchObject({ symbol: FILTER_ON_SYMBOL, label: 'Show: Approvals' });
         const menu = bar.right[1]!.menu!;
         expect(menu.actions.filter((action) => action.checked).map((action) => action.name)).toEqual(['approvals']);
         menu.onAction('questions');

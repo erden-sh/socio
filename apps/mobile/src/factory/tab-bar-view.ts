@@ -32,6 +32,8 @@ export function workspaceLetter(name: string): string {
 }
 
 export const FILTER_SYMBOL = 'line.3.horizontal.decrease';
+/** The filter button while a choice other than Everything is on: the filled circle, as Mail and Files show it. */
+export const FILTER_ON_SYMBOL = 'line.3.horizontal.decrease.circle.fill';
 export const WORKSPACE_MENU_HINT = 'Opens your workspaces, with Sign out.';
 export const workspaceMenuLabel = (name: string) => `${name}, workspace`;
 
@@ -39,6 +41,7 @@ export interface TabFilter<T extends string> {
     readonly id: string;
     /** The button's words and the menu's title. */
     readonly label: string;
+    /** The first is Everything: the filter is off while it is chosen. */
     readonly choices: readonly { readonly value: T; readonly label: string }[];
     readonly value: T;
     readonly onChange: (value: T) => void;
@@ -90,3 +93,30 @@ export const showRows = (rows: readonly SessionRow[], show: SessionsShow) =>
 
 /** What a filtered tab says when nothing matches. */
 export const NOTHING_SHOWN = 'Nothing matches this filter.';
+
+/** The choice that is on, or null while the filter shows everything (its first choice). */
+export function filterOn<T extends string>(
+    filter: Pick<TabFilter<T>, 'choices' | 'value'>,
+): { readonly value: T; readonly label: string } | null {
+    const choice = filter.choices.find((candidate) => candidate.value === filter.value);
+    return choice === undefined || choice === filter.choices[0] ? null : choice;
+}
+
+/** What the filter button says to a screen reader: "Show", or "Show: Waiting on you" while a choice is on. */
+export function filterButtonLabel<T extends string>(filter: Pick<TabFilter<T>, 'label' | 'choices' | 'value'>): string {
+    const on = filterOn(filter);
+    return on === null ? filter.label : `${filter.label}: ${on.label}`;
+}
+
+/** The list's heading while a filter is on, with how many it shows: "Waiting on you · 3"; null while it is off. */
+export function filterHeading<T extends string>(
+    filter: Pick<TabFilter<T>, 'choices' | 'value'>,
+    shown: number,
+): string | null {
+    const on = filterOn(filter);
+    return on === null ? null : `${on.label} · ${shown}`;
+}
+
+/** The heading's one tap back to the whole list. */
+export const SHOW_EVERYTHING = 'Show everything';
+export const SHOW_EVERYTHING_HINT = 'Turns the filter off.';

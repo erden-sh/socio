@@ -56,7 +56,6 @@ import withNetworkSecurityConfig, {
 import withoutPersonalTeamKeychainGroups, { iosPersonalTeam } from '../plugins/personal-team';
 import withPush, {
     APP_GROUPS_ENTITLEMENT,
-    appGroup,
     FIREBASE_META_DATA,
     googleServicesFile,
     keychainGroups,
@@ -705,7 +704,7 @@ describe('the notification service extension (targets/notification-service)', ()
 
     // Every variant's, the Factory app's too: its pushes come through the relay as Socio's do.
     it.each(Object.keys(VARIANTS) as VariantName[])(
-        '%s: pairs with its own app, sharing the app group and the push keychain group alone',
+        '%s: pairs with its own app, sharing the push keychain group alone, with no app group',
         (variant) => {
             const id = VARIANTS[variant].id;
             const config = target({ ios: { bundleIdentifier: id } });
@@ -714,8 +713,9 @@ describe('the notification service extension (targets/notification-service)', ()
                 bundleIdentifier: '.NotificationService',
                 deploymentTarget: '17.4',
             });
+            // No app group: automatic signing with the App Store Connect API key can't register one (socio-225).
+            expect(config.entitlements).not.toHaveProperty(APP_GROUPS_ENTITLEMENT);
             expect(config.entitlements).toEqual({
-                [APP_GROUPS_ENTITLEMENT]: [appGroup(id)],
                 // The shared group only, so it is the extension's default (PushKeychain.defaultAccessGroup).
                 'keychain-access-groups': [keychainGroups(id)[1]],
             });
@@ -1239,17 +1239,13 @@ describe('the introspected Expo config', () => {
             `$(AppIdentifierPrefix)${id}${SHARED_KEYCHAIN_SUFFIX}`,
         ]);
         expect(ios.infoPlist.UIBackgroundModes ?? []).not.toContain('remote-notification');
-        // The app group whose container holds the extension's inbox files.
-        expect(ios.entitlements[APP_GROUPS_ENTITLEMENT]).toEqual([appGroup(id)]);
-        // modules/socio-push reads where its items go from these (its README, Groups).
-        expect(ios.infoPlist).toMatchObject({
-            SocioPushKeychainGroupSuffix: SHARED_KEYCHAIN_SUFFIX,
-            SocioPushAppGroup: `group.${id}`,
-        });
-        expect(pushInfoPlist(id)).toEqual({
-            SocioPushKeychainGroupSuffix: SHARED_KEYCHAIN_SUFFIX,
-            SocioPushAppGroup: appGroup(id),
-        });
+        // No app group: automatic signing with the App Store Connect API key can't register one or attach
+        // it to the App IDs, so an archive with one fails to sign (socio-225).
+        expect(ios.entitlements).not.toHaveProperty(APP_GROUPS_ENTITLEMENT);
+        // modules/socio-push reads where its items go from this (its README, Groups); no app group key.
+        expect(ios.infoPlist).toMatchObject({ SocioPushKeychainGroupSuffix: SHARED_KEYCHAIN_SUFFIX });
+        expect(ios.infoPlist).not.toHaveProperty('SocioPushAppGroup');
+        expect(pushInfoPlist()).toEqual({ SocioPushKeychainGroupSuffix: SHARED_KEYCHAIN_SUFFIX });
         const plugin = of(variant).plugins.find((entry) => Array.isArray(entry) && entry[0] === 'expo-notifications');
         expect(plugin?.[1]).toEqual({
             icon: NOTIFICATION_ICON,

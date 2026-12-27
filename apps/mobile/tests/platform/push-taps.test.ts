@@ -14,7 +14,7 @@ const m = vi.hoisted(() => {
     const listeners = {
         scope: new Set<() => void>(),
         appState: new Set<(state: string) => void>(),
-        received: new Set<() => void>(),
+        received: new Set<(notification?: unknown) => void>(),
         response: new Set<(response: unknown) => void>(),
         tap: new Set<(tap: unknown) => void>(),
         delivered: new Set<(delivered: { workspaceId: string; tag: string }) => void>(),
@@ -49,7 +49,7 @@ vi.mock('expo-notifications', () => ({
     setNotificationHandler: (handler: typeof m.state.handler) => {
         m.state.handler = handler;
     },
-    addNotificationReceivedListener: (listener: () => void) => {
+    addNotificationReceivedListener: (listener: (notification?: unknown) => void) => {
         m.listeners.received.add(listener);
         return { remove: () => m.listeners.received.delete(listener) };
     },
@@ -274,7 +274,7 @@ describe('on iOS', () => {
         // Presented anyway (it came before the decision was known): the received listener's pass clears it.
         m.state.presented = [settled];
         for (const listener of [...m.listeners.received]) {
-            listener();
+            listener({ date: Date.now() / 1000, ...settled });
         }
         await taps.pushTapsIdle();
         expect(ids()).toEqual([]);

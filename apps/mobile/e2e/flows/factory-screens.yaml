@@ -69,7 +69,7 @@ name: factory-screens
 - tapOn: 'Approvals'
 - waitForAnimationToEnd
 - takeScreenshot: 01c-inbox-filtered
-- tapOn: 'Show in Needs you'
+- tapOn: 'Show in Needs you.*'
 - tapOn: 'Everything'
 - waitForAnimationToEnd
 # An idle session's finished report (docs-search) is a Sessions row, never a Needs you card (board I1, S1).
@@ -265,11 +265,27 @@ name: factory-screens
 # Native tabs don't expose their testID to Maestro: tap the tab by its label.
 - tapOn: 'Sessions'
 - extendedWaitUntil:
-    visible: '.*Merge #245 now, or wait for the TestFlight build.*'
+    visible: '.*Push 2 commits to main.*'
     timeout: 30000
 - assertVisible: '.*Ship the sign-in screen. Waiting on you.*'
 - waitForAnimationToEnd
 - takeScreenshot: 05-sessions
+# The bar's filter (S1) narrows the rows by what each is; while a choice is on, the button is filled and the
+# list leads with the choice and its count, with Show everything (socio-222).
+- tapOn: 'Show'
+- waitForAnimationToEnd
+- takeScreenshot: 05v-sessions-filter-menu
+- tapOn: 'Waiting on you'
+- extendedWaitUntil:
+    visible: 'Waiting on you · .*'
+    timeout: 10000
+- assertVisible: 'Show everything'
+- waitForAnimationToEnd
+- takeScreenshot: 05w-sessions-filter-on
+- tapOn: 'Show everything'
+- extendedWaitUntil:
+    notVisible: 'Waiting on you · .*'
+    timeout: 10000
 # Each row's state in its color after a dot (S1); a long one ("Parked: the 5-hour limit") wraps beside it.
 # A row is one button: its words are one label, "<title>. <state>. …".
 - scrollUntilVisible:
@@ -645,6 +661,8 @@ name: factory-screens
     visible: 'Factory, 1 in progress · 2 to do · 1 session working'
     timeout: 30000
 - assertVisible: 'Erden, 0 in progress · 1 to do'
+# Under the list, what it is (socio-224).
+- assertVisible: "Projects are the factory's backlog streams. Ask the lead to add one."
 - waitForAnimationToEnd
 - takeScreenshot: 09-projects
 # A project (P2): its items grouped by state, where the board has goals: the in-progress states first, then
