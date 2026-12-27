@@ -261,11 +261,24 @@ export interface TranscriptView {
     readonly loadingEarlier: boolean;
     /** Items left out because this app could not read them, over every page read. */
     readonly unreadable: number;
-    /** The last read failed: the broker's words, or `unreachable` when no answer came at all. */
-    /** The last read's failure; `temporary`: it may pass by itself (offline, a 5xx, a timeout), so a Retry. */
-    readonly problem: { readonly message: string; readonly unreachable: boolean; readonly temporary: boolean } | null;
+    /**
+     * A read's failure: the broker's words, or `unreachable` when no answer came at all; `temporary`: it may pass by
+     * itself (offline, a 5xx, a timeout), so a Retry. The earlier page's when it failed, else the catch-up's.
+     */
+    readonly problem: TranscriptProblem | null;
+    /**
+     * Each read's own failure (Sol r3 on #524), so a lasting refusal of one and a temporary failure of the other
+     * both show: `since`, the catch-up (Retry: `refresh`); `earlier`, the page before (Retry: `loadEarlier`).
+     */
+    readonly problems: { readonly since: TranscriptProblem | null; readonly earlier: TranscriptProblem | null };
     /** When the items shown were last read, on this device's clock. */
     readonly readAt: number | null;
+}
+
+export interface TranscriptProblem {
+    readonly message: string;
+    readonly unreachable: boolean;
+    readonly temporary: boolean;
 }
 
 export interface TranscriptReader {
@@ -289,6 +302,7 @@ const EMPTY: TranscriptView = {
     loadingEarlier: false,
     unreadable: 0,
     problem: null,
+    problems: { since: null, earlier: null },
     readAt: null,
 };
 
@@ -304,11 +318,16 @@ export function createTranscriptReader(
     const listeners = new Set<() => void>();
     // Each read's failure on its own (Sol r2 on #524): a catch-up that goes through clears only its own, so an
     // earlier page that failed keeps its Retry, and a Retry asks again for each read that failed.
-    type Problem = NonNullable<TranscriptView['problem']>;
+    type Problem = TranscriptProblem;
     let sinceFailed: Problem | null = null;
     let earlierFailed: Problem | null = null;
     const set = (changes: Partial<TranscriptView>) => {
-        view = { ...view, ...changes, problem: earlierFailed ?? sinceFailed };
+        view = {
+            ...view,
+            ...changes,
+            problem: earlierFailed ?? sinceFailed,
+            problems: { since: sinceFailed, earlier: earlierFailed },
+        };
         for (const listener of [...listeners]) {
             listener();
         }
@@ -448,17 +467,24 @@ export function createTranscriptReader(
         view.loadingEarlier || prev === null
             ? Promise.resolve()
             : queue(async () => {
-                  let after: 'earlier' | 'since';
+                  // One deadline over the whole read, a reset's catch-up included (Sol r3 on #524); a failure of
+                  // that catch-up is the catch-up's, which its Retry reads again.
+                  let phase = 'earlier' as 'earlier' | 'since';
                   try {
-                      after = await withDeadline(before);
+                      await withDeadline(async (signal) => {
+                          if ((await before(signal)) === 'since') {
+                              // The transcript was rewritten: read it again from the newest page.
+                              phase = 'since';
+                              await catchUp(signal);
+                          }
+                      });
                   } catch (error) {
-                      earlierFailed = problemOf(error);
+                      if (phase === 'since') {
+                          sinceFailed = problemOf(error);
+                      } else {
+                          earlierFailed = problemOf(error);
+                      }
                       set({ loadingEarlier: false });
-                      return;
-                  }
-                  if (after === 'since') {
-                      // The transcript was rewritten: read it again from the newest page, as its own read.
-                      await runSince();
                   }
               });
     return {

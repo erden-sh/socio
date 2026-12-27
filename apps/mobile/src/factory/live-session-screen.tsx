@@ -13,7 +13,12 @@ import { useNativeBar } from '../navigation/native-bar';
 import { debounced } from '../net/factory/debounce';
 import { CHANGE_DELAY_MS, type ResourceState } from '../net/factory/resource';
 import type { FactorySession, SessionsList } from '../net/factory/sessions';
-import { type TranscriptReader, type TranscriptView, transcriptReaderFor } from '../net/factory/transcript';
+import {
+    type TranscriptProblem,
+    type TranscriptReader,
+    type TranscriptView,
+    transcriptReaderFor,
+} from '../net/factory/transcript';
 import type { BrokerConnection } from '../net/factory/waiting';
 import { Banner, keyboardScroll, Screen, Text, usePullToRefresh } from '../ui';
 
@@ -105,19 +110,29 @@ export function freshest(
     return { ...session, name: head.name === '' ? session.name : head.name, state: head.state, since: head.since };
 }
 
-/** The transcript read as a resource state, for the failure banners (offline with the copy's time; Retry reads again). */
-export function transcriptState(view: TranscriptView, retry?: () => Promise<void>): ResourceState<unknown> {
-    return view.problem === null
-        ? { kind: 'loading' }
-        : {
-              kind: 'failed',
-              message: view.problem.message,
-              unreachable: view.problem.unreachable,
-              temporary: view.problem.temporary,
-              list: view.readAt === null ? null : view.items,
-              readAt: view.readAt,
-              ...(retry === undefined ? {} : { retry }),
-          };
+/**
+ * The transcript's reads as resource states, for the failure banners: one per read that failed (Sol r3 on #524), so a
+ * lasting refusal of one shows beside a temporary failure of the other (offline with the copy's time; each Retry reads
+ * its own read again).
+ */
+export function transcriptStates(
+    view: TranscriptView,
+    reader?: Pick<TranscriptReader, 'refresh' | 'loadEarlier'>,
+): readonly ResourceState<unknown>[] {
+    const state = (problem: TranscriptProblem, retry: (() => Promise<void>) | undefined): ResourceState<unknown> => ({
+        kind: 'failed',
+        message: problem.message,
+        unreachable: problem.unreachable,
+        temporary: problem.temporary,
+        list: view.readAt === null ? null : view.items,
+        readAt: view.readAt,
+        ...(retry === undefined ? {} : { retry }),
+    });
+    const { since, earlier } = view.problems;
+    return [
+        ...(since === null ? [] : [state(since, reader?.refresh)]),
+        ...(earlier === null ? [] : [state(earlier, reader?.loadEarlier)]),
+    ];
 }
 
 function ConnectedSession({ connection, id }: { readonly connection: BrokerConnection; readonly id: string }) {
@@ -277,7 +292,7 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
                 testID="live-session-status"
             >
                 {/* A session that ended answers the transcript with a refusal: "ended" says it. */}
-                <FailureBanners states={gone ? [state] : [state, transcriptState(view, reader.retry), waiting.state]} />
+                <FailureBanners states={gone ? [state] : [state, ...transcriptStates(view, reader), waiting.state]} />
                 {/* No list read yet: the session may still wait on something, which isn't "nothing". */}
                 {!gone && waiting.state.kind === 'failed' && waiting.state.list === null ? (
                     <Banner tone="warning">{ASKS_UNREAD}</Banner>
