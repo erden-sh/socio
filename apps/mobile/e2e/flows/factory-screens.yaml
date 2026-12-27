@@ -46,14 +46,16 @@ name: factory-screens
 - assertVisible: 'Keep them'
 - waitForAnimationToEnd
 - takeScreenshot: 01-inbox
-# The avatar opens Workspaces (board U1): each workspace with the account signed in there, Add a workspace, and
-# Sign out of the open one alone.
+# The avatar opens Workspaces (board U1): each workspace with the account signed in there, Add a workspace, this
+# phone's Notifications and App lock, and Sign out of the open one alone.
 - tapOn: 'Factory, workspace'
 - extendedWaitUntil:
     visible: 'Add a workspace'
     timeout: 10000
 - assertVisible: 'ada.l@acme.example'
 - assertVisible: 'Sign out of Ingenio'
+- assertVisible: 'This phone'
+- assertVisible: 'App lock'
 - waitForAnimationToEnd
 - takeScreenshot: u1-workspaces
 - tapOn:

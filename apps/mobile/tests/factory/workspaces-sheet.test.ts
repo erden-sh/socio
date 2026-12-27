@@ -10,6 +10,8 @@ const W1 = '1'.repeat(64);
 const W2 = '2'.repeat(64);
 const calls: string[] = [];
 const state = {
+    permission: 'granted' as string | null,
+    lock: { required: [] as { id: string; name: string }[], chosen: false, method: 'face-id' },
     rows: [
         {
             id: W2,
@@ -47,6 +49,8 @@ const state = {
 vi.mock('react-native', () => ({
     View: (props: Record<string, unknown>) => h('view', props),
     Pressable: (props: Record<string, unknown>) => h('press', props),
+    Switch: (props: Record<string, unknown>) => h('switch', props),
+    Linking: { openSettings: () => calls.push('settings') },
 }));
 vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ goBack: () => calls.push('close') }) }));
 vi.mock('../../src/live', () => ({
@@ -76,6 +80,18 @@ vi.mock('../../src/platform/active-scope', () => ({
         return Promise.resolve();
     },
 }));
+vi.mock('../../src/platform/app-lock', () => ({
+    APP_LOCK_OS: 'ios',
+    useAppLockSettings: () => state.lock,
+    chooseAppLock: (on: boolean) => {
+        calls.push(`lock ${on}`);
+        return Promise.resolve(true);
+    },
+}));
+vi.mock('../../src/platform/notification-ask', () => ({
+    useNotificationAsk: () => ({ availability: 'available', permission: state.permission, showing: null }),
+    notificationAsk: { turnOn: () => calls.push('ask') },
+}));
 vi.mock('../../src/screens/action-menu', () => ({
     ActionMenu: (props: { request: unknown; children: ReactNode }) =>
         h('menu', { request: props.request }, props.children),
@@ -96,6 +112,8 @@ vi.mock('../../src/screens/shell-parts', () => ({
     CountBadge: ({ label }: { label: string }) => h('badge', { label }),
 }));
 vi.mock('../../src/i18n/use-t', () => ({ useSay: () => (line: unknown) => String(line) }));
+vi.mock('../../src/theme/scheme', () => ({ useScheme: () => 'dark' }));
+vi.mock('../../src/theme/theme', () => ({ colorsOf: () => ({ input: '#333', primary: '#4f9d90' }) }));
 vi.mock('../../src/ui', () => ({
     AppSymbol: ({ name }: { name: string }) => h('icon', { name }),
     RowSeparator: () => h('separator'),
@@ -103,6 +121,7 @@ vi.mock('../../src/ui', () => ({
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
     FactoryGroup: ({ children, testID }: { children: ReactNode; testID?: string }) => h('group', { testID }, children),
+    SectionTitle: ({ children }: { children: ReactNode }) => h('text', null, children),
     TapSurface: (props: { children: ReactNode; label: string; testID: string; onPress: () => void }) =>
         h('press', { testID: props.testID, accessibilityLabel: props.label, onPress: props.onPress }, props.children),
     TapAvatar: (props: { children: ReactNode; label: string; testID: string; onPress: () => void }) =>
@@ -183,5 +202,25 @@ describe('the Workspaces sheet', () => {
         expect(signOut.props.accessibilityLabel).toBe('Sign out of Ingenio');
         press(signOut);
         expect(calls).toEqual(['sign out ingenio']);
+    });
+
+    it("has this phone's Notifications and App lock", async () => {
+        state.permission = 'undetermined';
+        const tree = await render();
+        calls.length = 0;
+        const notifications = byID(tree, 'workspaces-notifications');
+        expect(notifications.props.accessibilityLabel).toBe('Notifications, Turn on');
+        press(notifications);
+        const lock = tree.root.find(
+            (node) => (node.type as unknown) === 'switch' && node.props.testID === 'workspaces-app-lock',
+        );
+        expect(lock.props).toMatchObject({
+            accessibilityLabel: 'App lock',
+            accessibilityHint: 'Face ID when Factory opens',
+        });
+        expect(lock.props).toMatchObject({ value: false, disabled: false });
+        act(() => (lock.props.onValueChange as () => void)());
+        expect(calls).toEqual(['ask', 'lock true']);
+        state.permission = 'granted';
     });
 });

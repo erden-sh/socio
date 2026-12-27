@@ -2,10 +2,17 @@ import { describe, expect, it } from 'vitest';
 
 import { fixtureWorkspaces } from '../../src/factory/dev/fixture-workspaces';
 import { WORKSPACE_TILE, workspaceTile } from '../../src/factory/tab-bar-view';
-import { signedInLine, signOutLabel, workspaceSheetRows } from '../../src/factory/workspaces-view';
+import {
+    appLockLine,
+    notificationsRow,
+    signedInLine,
+    signOutLabel,
+    workspaceSheetRows,
+} from '../../src/factory/workspaces-view';
+import type { AppLockSettings } from '../../src/shell/app-lock';
 
 // The Workspaces sheet's words (board U1; socio-226, socio-221): each workspace with the account signed in there,
-// the open one checked, and Sign out of the open workspace only.
+// the open one checked, this phone's settings, and Sign out of the open workspace only.
 
 const row = (
     id: string,
@@ -94,6 +101,43 @@ describe('the lines under the settings', () => {
         expect(signedInLine(null, 'Admin')).toBe('Signed in · Admin');
         expect(signedInLine(null, null)).toBeNull();
         expect(signOutLabel('Ingenio')).toBe('Sign out of Ingenio');
+    });
+
+    it("says where notifications stand, and what a tap does: ask while undecided, else the phone's Settings", () => {
+        expect(notificationsRow('available', 'granted')).toEqual({ value: 'On', tap: 'settings' });
+        expect(notificationsRow('available', 'denied')).toEqual({ value: 'Off', tap: 'settings' });
+        expect(notificationsRow('available', 'undetermined')).toEqual({ value: 'Turn on', tap: 'ask' });
+        expect(notificationsRow('unknown', null)).toEqual({ value: '', tap: 'settings' });
+        expect(notificationsRow('build', 'granted')).toBeNull();
+    });
+
+    const lock = (more: Partial<AppLockSettings>): AppLockSettings => ({
+        required: [],
+        chosen: false,
+        method: 'face-id',
+        ...more,
+    });
+
+    it('words App lock by what the phone has, fixed while a workspace requires it', () => {
+        expect(appLockLine(lock({ chosen: true }), 'ios')).toEqual({
+            subtitle: 'Face ID when Factory opens',
+            on: true,
+            disabled: false,
+        });
+        expect(appLockLine(lock({ method: 'passcode' }), 'android').subtitle).toBe(
+            'Your screen lock when Factory opens',
+        );
+        expect(appLockLine(lock({ required: [{ id: 'w-1', name: 'Ingenio' }] }), 'ios')).toEqual({
+            subtitle: 'Face ID when Factory opens. Required by Ingenio.',
+            on: true,
+            disabled: true,
+        });
+        expect(appLockLine(lock({ method: 'none', chosen: true }), 'ios')).toEqual({
+            subtitle: 'Set up Face ID, Touch ID or a passcode on this iPhone first.',
+            on: false,
+            disabled: true,
+        });
+        expect(appLockLine(lock({ method: 'unknown' }), 'ios').disabled).toBe(true);
     });
 });
 
