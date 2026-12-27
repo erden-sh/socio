@@ -32,8 +32,10 @@ describe('the date field hint', () => {
     });
     const messages = async (field: string) => {
         const answer = await f.runner.run('u_ana', { spec: within(field) });
-        expect(answer.ok).toBe(false);
-        return 'problems' in answer ? answer.problems.map((p) => p.message).join(' ') : '';
+        if (!('problems' in answer)) {
+            throw new Error('Expected the spec to be refused.');
+        }
+        return answer.problems.map((p) => p.message).join(' ');
     };
 
     it('names the fix for a key column of ISO dates', async () => {
