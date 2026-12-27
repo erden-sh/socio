@@ -148,7 +148,7 @@ describe('the production build, for App Store Connect', () => {
         );
     });
 
-    it('gives the extension the app group and the push keychain group alone, as the app has them', () => {
+    it('gives the extension the push keychain group alone, as the app has it, and neither an app group', () => {
         const id = VARIANTS.production.id;
         const app = plist.default.parse(
             readFileSync(join(target(), `${VARIANTS.production.name}.entitlements`), 'utf8'),
@@ -156,11 +156,12 @@ describe('the production build, for App Store Connect', () => {
         const extension = plist.default.parse(
             readFileSync(join(ios, '.targets/NotificationService/generated.entitlements'), 'utf8'),
         );
+        // No app group anywhere: automatic signing with the App Store Connect API key can't register one or
+        // attach it to the App IDs, so an archive with one fails to sign (socio-225).
         expect(extension).toEqual({
-            'com.apple.security.application-groups': [`group.${id}`],
             'keychain-access-groups': [`$(AppIdentifierPrefix)${id}.shared`],
         });
-        expect(app['com.apple.security.application-groups']).toEqual([`group.${id}`]);
+        expect(app).not.toHaveProperty('com.apple.security.application-groups');
         expect(app['keychain-access-groups']).toContain(`$(AppIdentifierPrefix)${id}.shared`);
     });
 

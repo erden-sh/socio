@@ -34,13 +34,15 @@ the native side makes a keychain account or a file name of it.
   and read with an explicit access group: `key.<workspace>` (the raw private key and the auth secret),
   `workspace.<workspace>` (`locked`, `leaseLockAt`), `registration.<id>` (`workspaceId`, `name`) and
   `device` (`showText`). Nothing else goes in the shared group.
-- **Groups.** `plugins/push.ts` writes two Info.plist keys: `SocioPushKeychainGroupSuffix` (`.shared`) and
-  `SocioPushAppGroup` (`group.<bundle id>`). The module finds the app's own group by writing, reading back
+- **Groups.** `plugins/push.ts` writes one Info.plist key, `SocioPushKeychainGroupSuffix` (`.shared`). The module finds the app's own group by writing, reading back
   and deleting a probe item with no group (the keychain fills in the entitlement's first group, the app's
   own), then adds the suffix: `<team>.<bundle id>.shared`, the entitlement's second group. A Personal Team
-  build strips both keys (`plugins/personal-team.ts`), so its items go to the app's own group and it has no
-  inbox. The app group's container exists only once the build has the app group entitlement (`plugins/push.ts`,
-  with the extension); without it `inbox` is false and the inbox reads empty.
+  build strips the key (`plugins/personal-team.ts`), so its items go to the app's own group. No build has an
+  app group (socio-225): automatic signing with the App Store Connect API key can't register one or attach
+  it to the App IDs, so an archive with one fails to sign, while a keychain group under the team's App ID
+  prefix needs no registration. So `SocioPushAppGroup` is never set, `inbox` is false and the iOS inbox
+  files read empty; the app reads each push's target from the delivered notification instead
+  (`src/platform/presented-inbox.ts`).
 - **Decryptor.** `ios/Shared/WebPushDecryptor.swift`: RFC 8291 3.3-3.4 and RFC 8188 2 in CryptoKit
   (`P256.KeyAgreement`, `HMAC<SHA256>` as one-block HKDF, `AES.GCM`), ported step by step from a TypeScript
   prototype, not from Mastodon's GPL code. It refuses a body with more than one record, a key id that isn't
@@ -49,22 +51,23 @@ the native side makes a keychain account or a file name of it.
   so the notification service extension compiles the same files and reads the keys the same way.
   `ios/Module/` binds it for JavaScript.
 - **Extension.** `targets/notification-service/` (through `@bacons/apple-targets`, which `app.config.ts`
-  lists for every build but a Personal Team one): `<bundle id>.NotificationService`, with the app group
-  and the shared keychain group alone, so its default keychain group is the shared one. Its `Shared`
+  lists for every build but a Personal Team one): `<bundle id>.NotificationService`, with the shared
+  keychain group alone (no app group), so its default keychain group is the shared one. Its `Shared`
   holds a link to each file of `ios/Shared` (Xcode's synchronized folder doesn't follow a linked folder), so
   it compiles the same files: a new file there needs its link. Without it iOS shows the relay's alert
   ("Socio", "Open the app") for every push. `NotificationService.swift` hands the push's `userInfo` to
   `PushContentMapper` (`ios/Shared/PushContentMapper.swift`, Android's `PushMessages.kt` rules): the
   payload's title and body, the workspace's name as the subtitle when more than one workspace has push
   on the phone, `threadIdentifier` `<workspace id>:<tag>`, the tap's target under `userInfo.socio` (the
-  ciphertext dropped), and one inbox file. A locked copy or a passed `leaseLockAt` decrypts nothing and
-  shows "Socio" / "New message"; the show-text flag off shows that too, with the target and the file; an
+  ciphertext dropped), and no inbox file (no app group). A locked copy or a passed `leaseLockAt` decrypts nothing and
+  shows "Socio" / "New message"; the show-text flag off shows that too, with the target; an
   unknown registration, no keys, a failed decryption, a payload that isn't one or a keychain it can't
   read (before the first unlock) leaves the relay's text, and so does running out of time. It never
   fetches `icon` or `image` and never touches the badge.
-- **Inbox.** `inbox/<uuid>.json` in the app group's container, written under a hidden temporary name and
-  renamed (`PushInbox.write`, the extension's), holding the workspace id, the link, the tag and the time,
-  never a title or body. No SQLite in the shared container (0xdead10cc).
+- **Inbox.** `inbox/<uuid>.json` in an app group's container, written under a hidden temporary name and
+  renamed (`PushInbox.write`), holding the workspace id, the link, the tag and the time,
+  never a title or body. No SQLite in the shared container (0xdead10cc). Kept for a build that has an app
+  group again; today's extension writes none (above).
 
 ## Tests
 
