@@ -514,7 +514,11 @@ export function pluginServiceErrors(body: unknown, policy: ProxyPolicy) {
     if (!spec) {
         return ['The service body must be an object.'];
     }
-    const extra = keyErrors(spec, ['Name', 'Labels', 'TaskTemplate', 'Mode', 'EndpointSpec'], 'Service');
+    const extra = keyErrors(
+        spec,
+        ['Name', 'Labels', 'TaskTemplate', 'Mode', 'EndpointSpec', 'UpdateConfig'],
+        'Service',
+    );
     if (extra.length) {
         return extra;
     }
@@ -586,7 +590,40 @@ export function pluginServiceErrors(body: unknown, policy: ProxyPolicy) {
     ) {
         errors.push('The endpoint mode must be dnsrr, with no published ports.');
     }
+    errors.push(...updateOrderErrors(spec, template));
     return errors;
+}
+
+/**
+ * `UpdateConfig` (socio-194) is absent, or exactly what `swarmServiceBody`
+ * writes: start-first, paused on failure, with a monitor of at most ten
+ * minutes. Never `rollback` (with no `RollbackConfig` allowed either): the
+ * engine would restore the previous spec without this check. Never for a
+ * service that mounts a named volume: two tasks would hold it at once.
+ */
+function updateOrderErrors(spec: Record<string, unknown>, template: Record<string, unknown>) {
+    if (!('UpdateConfig' in spec)) {
+        return [];
+    }
+    const config = asRecord(spec.UpdateConfig);
+    const monitor = config?.Monitor;
+    if (
+        !config ||
+        keyErrors(config, ['Order', 'FailureAction', 'Monitor'], 'UpdateConfig').length ||
+        config.Order !== 'start-first' ||
+        config.FailureAction !== 'pause' ||
+        typeof monitor !== 'number' ||
+        !Number.isInteger(monitor) ||
+        monitor < 0 ||
+        monitor > 600e9
+    ) {
+        return ['UpdateConfig must be start-first, paused on failure, with a monitor of at most 10 minutes.'];
+    }
+    const mounts = asRecord(template.ContainerSpec)?.Mounts;
+    if (Array.isArray(mounts) && mounts.some((mount) => asRecord(mount)?.Type === 'volume')) {
+        return ["UpdateConfig can't be start-first for a service with a volume: two tasks would share it."];
+    }
+    return [];
 }
 
 /**
