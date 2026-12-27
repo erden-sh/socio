@@ -55,7 +55,13 @@ function machine({ withPromptOnComputer = false } = {}): Answers {
     // prompt is open on the computer); only the test of what a session asks lists it.
     if (!withPromptOnComputer) {
         const list = answers.sessions as Obj;
-        list.sessions = (list.sessions as Obj[]).filter((each) => each.id !== 's-5');
+        // Their reads count once per state: a question this phone can answer is read on every view read, so they ask
+        // nothing.
+        list.sessions = (list.sessions as Obj[])
+            .filter((each) => each.id !== 's-5')
+            .map((each) => (each.ask === undefined ? each : { ...each, ask: null }));
+        const waiting = answers.waiting as Obj;
+        waiting.items = (waiting.items as Obj[]).filter((each) => each.session !== 's-5' || each.type !== 'session');
     }
     const approvals = answers.approvals as Record<number, Obj>;
     approvals[43]!.input = JSON.stringify({
@@ -1613,5 +1619,26 @@ describe('what a waiting session asks, through the plugin (socio-231)', () => {
             (answers.sessions.sessions as { id: string; ask?: { text: string } }[]).find((each) => each.id === 's-3')!
                 .ask!.text,
         );
+        // And the waiting list's computer-only session, which the Inbox shows as Answer on the computer.
+        expect(list.sessions.find((each) => each.session === 's-5')!.ask).toMatchObject({ where: 'computer' });
+    });
+
+    it('reads it again when the hook gives up, though the session’s state and time stay the same', async () => {
+        const { connection, state } = fakePlugin();
+        const answers = machine({ withPromptOnComputer: true });
+        state.machines = { beastie: answers };
+        const before = await loadWaiting(connection);
+        expect(before.sessions.find((each) => each.session === 's-3')!.ask).toMatchObject({ where: 'phone' });
+        expect((await loadSessions(connection)).sessions.find((each) => each.id === 's-3')!.ask).toMatchObject({
+            where: 'phone',
+        });
+        // The hook's 90 s are up: Claude Code's own dialog holds the question, and the broker says so.
+        const listed = (answers.sessions.sessions as Obj[]).find((each) => each.id === 's-3')!;
+        listed.ask = { ...(listed.ask as Obj), where: 'computer', approval: null };
+        const after = await loadWaiting(connection);
+        expect(after.sessions.find((each) => each.session === 's-3')!.ask).toMatchObject({ where: 'computer' });
+        expect((await loadSessions(connection)).sessions.find((each) => each.id === 's-3')!.ask).toMatchObject({
+            where: 'computer',
+        });
     });
 });

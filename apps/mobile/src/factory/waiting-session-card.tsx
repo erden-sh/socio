@@ -13,6 +13,7 @@ import {
 } from '../net/factory/waiting';
 import { Banner, Text } from '../ui';
 
+import { AnswerElsewhere } from './answer-elsewhere';
 import type { FactoryStack } from './chat-screen';
 import { sessionAskKind, sessionAskWord, sessionStateWord } from './inbox-view';
 import { FactoryButton, FactoryCard } from './phone-ui';
@@ -150,6 +151,7 @@ export function WaitingSessionStateCard({
                     .join(' · ')}
             </Text>
             {item.text === '' ? null : <Text numberOfLines={4}>{item.text}</Text>}
+            <AnswerElsewhere session={item} testID={`${id}-elsewhere`} />
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             <FactoryButton
                 label="Got it"

@@ -635,7 +635,7 @@ function FinishedRow({
  * message, and Got it, which holds it out of the Inbox until its state changes. Replying comes with
  * the Sessions tab's session page.
  */
-function SessionCard({
+export function SessionCard({
     item,
     project,
     now,

@@ -108,7 +108,7 @@ describe('the Inbox', () => {
 
     it('badges the tab with how many need you, and nothing at zero', () => {
         // Two questions, an approval, a waiting interactive session, three session requests and a sign-in.
-        expect(inboxBadge(inboxSections(list, ended))).toBe('8');
+        expect(inboxBadge(inboxSections(list, ended))).toBe('9');
         const finishedOnly = {
             ...list,
             items: list.items.filter((item) => item.type === 'result'),
@@ -139,7 +139,13 @@ describe('the Inbox', () => {
     });
 
     it('is not empty with only a waiting session, and badges it', () => {
-        const onlySession = inboxSections({ ...list, items: [], sessionApprovals: [], signins: [] });
+        const onlySession = inboxSections({
+            ...list,
+            items: [],
+            sessionApprovals: [],
+            signins: [],
+            sessions: list.sessions.filter((item) => item.session !== 's-5'),
+        });
         expect(onlySession.sessions).toHaveLength(1);
         expect(inboxEmpty(onlySession)).toBe(false);
         expect(inboxBadge(onlySession)).toBe('1');
@@ -147,12 +153,14 @@ describe('the Inbox', () => {
     });
 
     it("leaves idle sessions' finished reports out of Needs you and the badge (5832 feedback, board I1 and S1)", () => {
-        const waiting = list.sessions.find((item) => item.state === 'needs-you')!;
+        const waiting = list.sessions.filter((item) => item.state === 'needs-you');
         const idle = list.sessions.find((item) => item.state === 'idle')!;
         // The fixture lists both, as the broker does.
         expect(idle).toMatchObject({ session: 's-4', name: 'docs-search' });
         const sections = inboxSections(list, ended);
-        expect(sections.sessions.map((item) => item.session)).toEqual([waiting.session]);
+        // Newest first: s-5 (its prompt open on the computer, socio-231) asked after s-3.
+        expect(sections.sessions.map((item) => item.session)).toEqual(['s-5', 's-3']);
+        expect(waiting.map((item) => item.session).sort()).toEqual(['s-3', 's-5']);
         expect(needsYouCards(sections).some((card) => card.type === 'session' && card.session === 's-4')).toBe(false);
         // Only idle sessions waiting: nothing needs you, no badge, and the Inbox says so.
         const idleOnly = inboxSections({
@@ -166,7 +174,7 @@ describe('the Inbox', () => {
         expect(inboxBadge(idleOnly)).toBe(undefined);
         expect(needsYouCards(idleOnly)).toEqual([]);
         expect(inboxEmpty(idleOnly)).toBe(true);
-        expect(sessionsNeedingYou({ sessions: [idle, waiting] })).toEqual([waiting]);
+        expect(sessionsNeedingYou({ sessions: [idle, waiting[0]!] })).toEqual([waiting[0]]);
     });
 
     it('never says nothing needs you when it left items out, and says what it could not read', () => {

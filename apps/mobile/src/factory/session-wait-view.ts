@@ -4,7 +4,8 @@ import type { SessionAsk } from '../net/factory/session-ask';
 // so Node tests hold it. The broker says it (`ask`, socio-plugins session-ask.ts): while the factory-agent ask hook
 // waits (about 90 s), the request is in the waiting list and this phone answers it (the session's ask card). After
 // that, Claude Code opens its own dialog on the computer, and nothing from this phone reaches it: no answer can be
-// handed in, and a reply waits in the session's inbox until the dialog is closed (then expires). The app says so,
+// handed in, and a reply waits in the session's inbox until the dialog is closed. A reply the delivery mod hasn't taken
+// within 10 minutes expires; one it took stays queued for the session, however long the dialog stays open. The app says so,
 // naming the machine and the session, instead of offering a sheet or a reply that does nothing.
 
 export const ANSWER_ON_COMPUTER = 'Answer on the computer';
@@ -46,4 +47,4 @@ export function answerElsewhereLine(session: SessionWaitSource): string {
 
 /** Under the reply box while the prompt is open: what becomes of a reply sent meanwhile. */
 export const REPLY_WAITS_FOR_PROMPT =
-    'A reply waits until the prompt on the computer is answered, and expires if that takes more than 10 minutes.';
+    'A reply waits until the prompt on the computer is answered. It may expire if the session doesn’t take it within 10 minutes.';

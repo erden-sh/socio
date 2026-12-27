@@ -180,7 +180,13 @@ export function createPluginConnection({
     /** A session's last reply, clipped, and what it asks (socio-231), for the one state it is in, by its machine and id. */
     const replies = new Map<
         string,
-        { state: string; read: Promise<{ text: string; more: boolean; ask?: Json | null } | null>; settled: boolean }
+        {
+            state: string;
+            read: Promise<{ text: string; more: boolean; ask?: Json | null } | null>;
+            settled: boolean;
+            /** Whether its reply said the session asks something this phone can answer, read again each time (socio-231). */
+            asks: boolean;
+        }
     >();
     /** The sessions each view listed last, whose replies are kept. */
     const replyUsers = new Map<View, Set<string>>();
@@ -561,7 +567,10 @@ export function createPluginConnection({
     const replyOf = (machine: string, id: string, state: string, signal?: AbortSignal) => {
         const key = `${machine}\n${id}`;
         let entry = replies.get(key);
-        if (entry?.state !== state) {
+        // A question this phone can answer is read again on every view read, its state and time unchanged too
+        // (socio-231): the hook giving up moves it to the computer, and nothing in the list says so. One on the computer
+        // ends with a new state (answered there), which reads anew.
+        if (entry === undefined || entry.state !== state || (entry.settled && entry.asks)) {
             const read = limited(async () => {
                 const body = await objectOf(
                     await callOn(machine, 'session', new URLSearchParams({ id }), scope),
@@ -575,12 +584,13 @@ export function createPluginConnection({
                       }
                     : null;
             });
-            const made = { state, read, settled: false };
+            const made = { state, read, settled: false, asks: false };
             entry = made;
             replies.set(key, made);
             read.then(
                 (value) => {
                     made.settled = true;
+                    made.asks = isRecord(value?.ask) && value.ask.where === 'phone';
                     // A failed read goes, and so does a reply no view lists any more (it left while being read).
                     const listed = [...replyUsers.values()].some((users) => users.has(key));
                     if ((value === null || !listed) && replies.get(key) === made) {

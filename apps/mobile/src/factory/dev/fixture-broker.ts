@@ -225,6 +225,21 @@ export function fixtureAnswers(now: number) {
                 more: false,
                 ask: REGISTRY_ASK,
             },
+            // Claude Code's own prompt open on the computer: the broker lists it at once, with what it asks (socio-231).
+            {
+                type: 'session',
+                session: 's-5',
+                state: 'needs-you',
+                rev: now - 9 * MIN,
+                at: now - 9 * MIN,
+                goal: 'release-notes',
+                account: 'Claude main',
+                label: 'Ada · Docs',
+                chat: false,
+                text: 'The notes are ready. One question before I upload.',
+                more: false,
+                ask: RELEASE_ASK,
+            },
             // A session that finished its turn and went idle: the broker lists it, the app leaves it out
             // of Needs you (inbox-view.ts sessionsNeedingYou).
             {
