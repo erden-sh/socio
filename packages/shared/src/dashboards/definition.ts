@@ -46,6 +46,38 @@ import { blockQueryProblems, checkQuery, sharedBlock, type SourceQuery } from '.
  */
 export const DASHBOARDS_SCHEMA = 1;
 
+/**
+ * Where the workspace serves this schema version's JSON Schema (generated
+ * from `dashboardDefinition`, `dashboardDefinitionJsonSchema`), as a path
+ * on its own origin: a definition's `$schema` names it, so an editor or
+ * another tool resolves it from the workspace, never an outside host. A
+ * schema version bump is a new address; the old one stays served.
+ */
+export const DASHBOARD_SCHEMA_PATH = `/api/dashboards/schema/${DASHBOARDS_SCHEMA}.json`;
+
+/** `$schema` as a definition may declare it: the schema's path, or that path on any origin (a tool may expand it). */
+const schemaRef = z
+    .string()
+    .max(2_048)
+    .refine((ref) => {
+        if (ref === DASHBOARD_SCHEMA_PATH) {
+            return true;
+        }
+        try {
+            const url = new URL(ref);
+            return (
+                (url.protocol === 'https:' || url.protocol === 'http:') &&
+                url.pathname === DASHBOARD_SCHEMA_PATH &&
+                !url.search &&
+                !url.hash &&
+                !url.username &&
+                !url.password
+            );
+        } catch {
+            return false;
+        }
+    }, `Use "${DASHBOARD_SCHEMA_PATH}" for this schema version.`);
+
 /** The bounds of one definition. */
 export const DASHBOARD_LIMITS = {
     blocks: 40,
@@ -393,6 +425,8 @@ export const dashboardLayout = z
 
 export const dashboardDefinition = z
     .object({
+        /** The JSON Schema editors resolve; optional, so earlier definitions stay valid (a save adds it). */
+        $schema: schemaRef.optional(),
         schema: z.literal(DASHBOARDS_SCHEMA),
         title,
         description: description.optional(),
@@ -412,6 +446,33 @@ export const dashboardDefinition = z
     })
     .strict();
 export type DashboardDefinition = z.infer<typeof dashboardDefinition>;
+
+/**
+ * The JSON Schema (draft 2020-12) of what a save accepts, generated from
+ * `dashboardDefinition` so it can't drift. It carries the shape, the
+ * limits and the closed enums; the rules between parts and the live
+ * fields are the server's (`checkDashboardDefinition`).
+ */
+export function dashboardDefinitionJsonSchema(): Record<string, unknown> {
+    const json = z.toJSONSchema(dashboardDefinition, { unrepresentable: 'any', io: 'input' }) as {
+        properties: Record<string, unknown>;
+    };
+    json.properties.$schema = {
+        type: 'string',
+        description: 'Where this schema is served; keep it as it is.',
+        examples: [DASHBOARD_SCHEMA_PATH],
+    };
+    return {
+        ...json,
+        $id: DASHBOARD_SCHEMA_PATH,
+        title: `Socio dashboard definition, schema ${DASHBOARDS_SCHEMA}`,
+    };
+}
+
+/** A definition with its `$schema` set (first), as a save stores it. */
+export function withSchemaRef<T extends { $schema?: string | undefined }>(definition: T): T {
+    return definition.$schema ? definition : { $schema: DASHBOARD_SCHEMA_PATH, ...definition };
+}
 
 export type DefinitionCheck =
     | { ok: true; definition: DashboardDefinition; problems: [] }

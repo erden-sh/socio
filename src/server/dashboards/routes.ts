@@ -20,7 +20,11 @@ import {
     updateDashboardBody,
     validateDashboardBody,
 } from '@socio/shared/dashboards/api';
-import { DASHBOARD_LIMITS } from '@socio/shared/dashboards/definition';
+import {
+    DASHBOARD_LIMITS,
+    DASHBOARDS_SCHEMA,
+    dashboardDefinitionJsonSchema,
+} from '@socio/shared/dashboards/definition';
 
 import { DashboardError, type Dashboards } from './service.js';
 
@@ -65,6 +69,17 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
                 return refused(c, error);
             }
         };
+
+    // The definition's JSON Schema, generated from the shared zod schema; an
+    // address per schema version, so an editor resolves `$schema` here.
+    const jsonSchema = JSON.stringify(dashboardDefinitionJsonSchema());
+    app.get('/dashboards/schema/:file', (c) => {
+        if (c.req.param('file') !== `${DASHBOARDS_SCHEMA}.json`) {
+            return c.json({ error: 'There is no such schema version.', code: DASHBOARD_ROUTE_CODES.notFound }, 404);
+        }
+        c.header('Cache-Control', 'private, max-age=3600');
+        return c.body(jsonSchema, 200, { 'Content-Type': 'application/schema+json; charset=utf-8' });
+    });
 
     // `?space=<id>`: one Space's dashboards; `?space=none`: the person's own.
     app.get(

@@ -1332,3 +1332,17 @@ it('says so when a table and its detail make too many switch combinations to che
     expect(refused.problems.map((p) => p.path)).toEqual(['$.blocks.by_kind.detail.query']);
     expect(refused.problems[0]!.message).toContain('more than 64 queries');
 });
+
+it('serves the definition’s JSON Schema from its own address and stamps $schema on a save', async () => {
+    const f = await fixture();
+    const served = await f.alice('/dashboards/schema/1.json');
+    expect(served.status).toBe(200);
+    expect(served.headers.get('content-type')).toContain('application/schema+json');
+    expect(await served.json()).toMatchObject({ $id: '/api/dashboards/schema/1.json', type: 'object' });
+    expect((await f.alice('/dashboards/schema/2.json')).status).toBe(404);
+    const made = await json<DashboardResponse>(
+        f.alice('/dashboards', 'POST', { definition: definitionOf(f.dataset.id) }),
+        201,
+    );
+    expect(made.dashboard.definition).toMatchObject({ $schema: '/api/dashboards/schema/1.json', schema: 1 });
+});
