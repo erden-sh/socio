@@ -76,7 +76,7 @@ name: factory-open-at-top
     visible: 'What to do'
     timeout: 15000
 - assertVisible: 'Rulo icon'
-- assertVisible: 'Factory · Doing'
+- assertVisible: 'State: Doing'
 - waitForAnimationToEnd
 - takeScreenshot: top-07-item
 - swipe:
