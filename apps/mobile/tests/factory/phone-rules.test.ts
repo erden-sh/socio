@@ -67,6 +67,7 @@ const BARE = new Set([
     'Button',
     'Field',
     'Pressable',
+    'Switch',
     'TouchableOpacity',
     'TouchableHighlight',
     'TouchableWithoutFeedback',
@@ -151,7 +152,16 @@ describe('touch targets', () => {
         expect(ui).toContain('minHeight={TOUCH_TARGET_PT}');
     });
 
-    it('are every factory button and field: no factory screen draws a bare Button, Field or Pressable', () => {
+    it('hold for switches: TapSwitchRow makes the whole row, 48 pt at least, the switch', () => {
+        const ui = readFileSync(join(FACTORY, 'phone-ui.tsx'), 'utf8');
+        const row = ui.slice(ui.indexOf('export function TapSwitchRow'));
+        const body = row.slice(0, row.indexOf('\n}\n'));
+        expect(body).toContain('accessibilityRole="switch"');
+        expect(body).toContain('onPress={onToggle}');
+        expect(body).toContain('style={{ minHeight: TOUCH_TARGET_PT }}');
+    });
+
+    it('are every factory button and field: no factory screen draws a bare Button, Field, Pressable or Switch', () => {
         for (const file of sourceFiles()) {
             if (file === 'phone-ui.tsx') {
                 continue;
@@ -264,5 +274,11 @@ describe('the scan itself', () => {
         expect(
             phoneRuleBreaks(screen('<View><Pressable onPress={() => go()} /><RN.TouchableOpacity /></View>')),
         ).toEqual(['3: a bare Pressable', '3: a bare TouchableOpacity']);
+    });
+
+    it('finds a bare Switch: its own size is under 48 pt, so a switch is a whole row (TapSwitchRow)', () => {
+        expect(phoneRuleBreaks(screen('<View><Switch value onValueChange={() => go()} /></View>'))).toEqual([
+            '3: a bare Switch',
+        ]);
     });
 });

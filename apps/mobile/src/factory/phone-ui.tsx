@@ -5,6 +5,7 @@ import {
     Platform,
     Pressable,
     ScrollView,
+    Switch,
     TextInput,
     useWindowDimensions,
     View,
@@ -215,6 +216,59 @@ export function TapSurface({
             className="active:opacity-80"
         >
             {children}
+        </Pressable>
+    );
+}
+
+/**
+ * A row that is one switch, as Socio's App lock row is: the whole row (48 pt at least) toggles it and is
+ * what screen readers reach, with the row's words; the drawn switch only shows the state.
+ */
+export function TapSwitchRow({
+    label,
+    hint,
+    on,
+    disabled,
+    onToggle,
+    trackOn,
+    trackOff,
+    children,
+    testID,
+}: {
+    readonly label: string;
+    readonly hint: string;
+    readonly on: boolean;
+    readonly disabled: boolean;
+    readonly onToggle: () => void;
+    readonly trackOn: ColorValue;
+    readonly trackOff: ColorValue;
+    readonly children: ReactNode;
+    readonly testID?: string;
+}) {
+    return (
+        <Pressable
+            accessible
+            accessibilityRole="switch"
+            accessibilityLabel={label}
+            accessibilityHint={hint}
+            accessibilityState={{ checked: on, disabled }}
+            disabled={disabled}
+            onPress={onToggle}
+            testID={testID}
+            style={{ minHeight: TOUCH_TARGET_PT }}
+            className="flex-row items-center gap-3 px-4 py-3 active:opacity-80"
+        >
+            {children}
+            <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+                <Switch
+                    {...(testID === undefined ? {} : { testID: `${testID}-switch` })}
+                    value={on}
+                    disabled={disabled}
+                    onValueChange={onToggle}
+                    trackColor={{ false: trackOff, true: trackOn }}
+                    ios_backgroundColor={trackOff}
+                />
+            </View>
         </Pressable>
     );
 }

@@ -1,35 +1,46 @@
 import { useNavigation } from '@react-navigation/native';
 import { useEffect, useState } from 'react';
-import { View } from 'react-native';
+import { Linking, View } from 'react-native';
 
 import { accessibilityActionsOf } from '../chat/long-press';
 import type { WorkspaceRow } from '../data/registry';
 import { useSay } from '../i18n/use-t';
 import { useCollections, useHasWorkspaceScope, useLiveQuery, useWorkspaceScope } from '../live';
 import { listWorkspaces, startAdding, storeRoot, switchTo } from '../platform/active-scope';
+import { APP_LOCK_OS, chooseAppLock, useAppLockSettings } from '../platform/app-lock';
+import { notificationAsk, useNotificationAsk } from '../platform/notification-ask';
 import { ActionMenu } from '../screens/action-menu';
 import { askThenRemoveWorkspace } from '../screens/remove-workspace';
 import { CountBadge } from '../screens/shell-parts';
 import { askThenSignOut } from '../screens/sign-out-ask';
 import { accountView } from '../shell/account';
+import { APP_LOCK_COPY } from '../shell/app-lock';
 import { LONG_PRESS_TO_MENU } from '../shell/native-menu';
 import { shellQuery, shellRows } from '../shell/queries';
+import { useScheme } from '../theme/scheme';
+import { colorsOf } from '../theme/theme';
 import { AppSymbol, RowSeparator, Text } from '../ui';
+import type { SymbolName } from '../ui/symbols';
 
 import { TOUCH_TARGET_PT } from './phone-rules';
-import { FactoryGroup, TapAvatar, TapSurface } from './phone-ui';
+import { FactoryGroup, SectionTitle, TapAvatar, TapSurface, TapSwitchRow } from './phone-ui';
 import { SheetBody } from './sheet-parts';
 import { WorkspacePicture } from './workspace-tile';
 import {
     ADD_WORKSPACE,
+    APP_LOCK,
+    appLockLine,
     CLOSE,
     CLOSE_HINT,
     HOLD_TO_REMOVE,
+    NOTIFICATIONS,
+    notificationsRow,
     OTHERS_STAY,
     REMOVE_FROM_PHONE,
     signedInLine,
     signOutLabel,
     SWITCH_HINT,
+    THIS_PHONE,
     type WorkspaceSheetRow,
     type WorkspacesData,
     workspaceSheetRows,
@@ -38,7 +49,8 @@ import {
 
 // The Workspaces sheet (board U1; socio-226, socio-221), from the avatar on every tab: the workspaces on this phone,
 // each with the account signed in there (one workspace is one factory), a tap to switch, a long-press to remove one;
-// Add a workspace (U2: Socio's add-workspace screens, with Cancel); and Sign out of the open workspace only (Account's own ask, sign-out-ask.ts). The rows are Socio's switcher's.
+// Add a workspace (U2: Socio's add-workspace screens, with Cancel); this phone's Notifications and App lock; and
+// Sign out of the open workspace only (Account's own ask, sign-out-ask.ts). The rows are Socio's switcher's.
 
 /** The fixture build's workspaces (it opens none), loaded only behind __DEV__ and the fixture switch. */
 const FIXTURE: WorkspacesData | null =
@@ -131,6 +143,10 @@ export function Workspaces({ data, signOut }: { readonly data: WorkspacesData; r
                         {HOLD_TO_REMOVE}
                     </Text>
                 )}
+            </View>
+            <View className="gap-2">
+                <SectionTitle>{THIS_PHONE}</SectionTitle>
+                <ThisPhone />
             </View>
             {data.openName === null ? null : (
                 <SignOut workspace={data.openName} signedIn={data.signedIn} onPress={signOut} />
@@ -226,6 +242,97 @@ function AddWorkspaceRow({ separated, onPress }: { readonly separated: boolean; 
                 </Text>
             </View>
         </TapSurface>
+    );
+}
+
+/** A "This phone" row's leading icon, on its own tinted tile (board U1). */
+function RowIcon({ name, tint }: { readonly name: SymbolName; readonly tint: 'destructive' | 'muted' }) {
+    return (
+        <View
+            className={
+                tint === 'destructive'
+                    ? 'items-center justify-center rounded-lg bg-destructive/15'
+                    : 'items-center justify-center rounded-lg bg-muted'
+            }
+            style={{ width: 32, height: 32 }}
+        >
+            <AppSymbol name={name} size={17} color={tint === 'destructive' ? 'destructive' : 'foreground'} />
+        </View>
+    );
+}
+
+/** This phone's own settings: Notifications (where the build can have them) and App lock. */
+function ThisPhone() {
+    const ask = useNotificationAsk();
+    const notifications = notificationsRow(ask.availability, ask.permission);
+    return (
+        <FactoryGroup testID="workspaces-this-phone">
+            {notifications === null ? null : <NotificationsRow row={notifications} />}
+            <AppLockRow separated={notifications !== null} />
+        </FactoryGroup>
+    );
+}
+
+/** Notifications: what the phone allows, and a tap that asks (still undecided) or opens the phone's Settings. */
+function NotificationsRow({ row }: { readonly row: NonNullable<ReturnType<typeof notificationsRow>> }) {
+    return (
+        <TapSurface
+            testID="workspaces-notifications"
+            label={row.value === '' ? NOTIFICATIONS : `${NOTIFICATIONS}, ${row.value}`}
+            onPress={() => (row.tap === 'ask' ? notificationAsk.turnOn() : void Linking.openSettings())}
+        >
+            <View className="flex-row items-center gap-3 px-4 py-3">
+                <RowIcon name="bell" tint="destructive" />
+                <Text className="flex-1">{NOTIFICATIONS}</Text>
+                <Text tone="muted">{row.value}</Text>
+                <AppSymbol name="chevron-right" size={14} color="muted-foreground" />
+            </View>
+        </TapSurface>
+    );
+}
+
+/** App lock: Socio's (shell/app-lock.ts), in the Factory's words; fixed while a workspace requires it. */
+function AppLockRow({ separated }: { readonly separated: boolean }) {
+    const say = useSay();
+    const colors = colorsOf(useScheme());
+    const line = appLockLine(useAppLockSettings(), APP_LOCK_OS);
+    const [busy, setBusy] = useState(false);
+    const disabled = line.disabled || busy;
+    const toggle = () => {
+        if (disabled) {
+            return;
+        }
+        setBusy(true);
+        chooseAppLock(!line.on, say(APP_LOCK_COPY.prompt))
+            .catch((error: unknown) => console.warn('[workspaces] could not keep the app lock', error))
+            .finally(() => setBusy(false));
+    };
+    return (
+        <View>
+            {separated ? <RowSeparator inset={60} /> : null}
+            <TapSwitchRow
+                testID="workspaces-app-lock"
+                label={APP_LOCK}
+                hint={line.subtitle}
+                on={line.on}
+                disabled={disabled}
+                onToggle={toggle}
+                trackOn={colors.primary}
+                trackOff={colors.input}
+            >
+                <RowIcon name="lock" tint="muted" />
+                <View
+                    className="min-w-0 flex-1 gap-0.5"
+                    importantForAccessibility="no-hide-descendants"
+                    accessibilityElementsHidden
+                >
+                    <Text>{APP_LOCK}</Text>
+                    <Text variant="footnote" tone="muted">
+                        {line.subtitle}
+                    </Text>
+                </View>
+            </TapSwitchRow>
+        </View>
     );
 }
 
