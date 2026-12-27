@@ -182,6 +182,7 @@ export function TapSurface({
     hint,
     actions,
     onAction,
+    onLongPress,
     fill,
     children,
     testID,
@@ -191,6 +192,8 @@ export function TapSurface({
     readonly hint?: string;
     readonly actions?: readonly { readonly name: string; readonly label: string }[];
     readonly onAction?: (name: string) => void;
+    /** A long-press menu's row hands the hold to the menu (LONG_PRESS_TO_MENU), so it never ends in a tap. */
+    readonly onLongPress?: () => void;
     /** Its background color, so a swipe's pane under it shows only as it moves. */
     readonly fill?: ColorValue | undefined;
     readonly children: ReactNode;
@@ -206,6 +209,7 @@ export function TapSurface({
             onAccessibilityAction={(event) => onAction?.(event.nativeEvent.actionName)}
             disabled={onPress === null}
             onPress={onPress ?? undefined}
+            {...(onLongPress === undefined ? {} : { onLongPress })}
             testID={testID}
             style={[{ minHeight: TOUCH_TARGET_PT }, fill === undefined ? null : { backgroundColor: fill }]}
             className="active:opacity-80"

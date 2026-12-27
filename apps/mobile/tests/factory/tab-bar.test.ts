@@ -202,16 +202,9 @@ vi.mock('../../src/live/scope-context', () => ({
     useHasWorkspaceScope: () => scope.open,
     useWorkspaceScope: () => SCOPE,
 }));
-const menus: { title?: string; actions: { name: string; label: string }[]; onAction: (name: string) => void }[] = [];
-vi.mock('../../src/screens/action-menu', () => ({
-    useActionMenu: () => ({ open: (request: (typeof menus)[number]) => menus.push(request), element: null }),
-}));
-const signOuts: string[] = [];
-vi.mock('../../src/screens/sign-out-ask', () => ({
-    askThenSignOut: (id: string) => {
-        signOuts.push(id);
-        return Promise.resolve();
-    },
+const opened: string[] = [];
+vi.mock('@react-navigation/native', () => ({
+    useNavigation: () => ({ navigate: (name: string) => opened.push(name) }),
 }));
 vi.mock('../../src/ui', () => ({
     Squircle: (props: { color: unknown; children: ReactNode }) => h('tile', { color: props.color }, props.children),
@@ -289,7 +282,7 @@ describe("a tab root's bar", () => {
         expect(bars.at(-1)).toMatchObject({ left: [{ id: 'factory-workspace' }], right: [] });
     });
 
-    it("opens the workspace's menu from the avatar, and signs out of that workspace", () => {
+    it('opens the Workspaces sheet from the avatar (board U1), where Sign out is', () => {
         function Root() {
             useTabRootBar({});
             return null;
@@ -310,12 +303,9 @@ describe("a tab root's bar", () => {
         expect(avatar.findByType('tile' as never).props.color).toEqual(WORKSPACE_TILE);
         expect(avatar.findByType('letter' as never).props.children).toBe('I');
         expect(avatar.findAllByType('logo' as never)).toEqual([]);
+        opened.length = 0;
         act(() => (avatar.props.onPress as () => void)());
-        const menu = menus.at(-1)!;
-        expect(menu.title).toBe('Ingenio');
-        expect(menu.actions.map((action) => action.label)).toEqual(['Sign out']);
-        menu.onAction('sign-out');
-        expect(signOuts).toEqual(['w-1']);
+        expect(opened).toEqual(['Workspaces']);
         scope.open = false;
     });
 
@@ -344,7 +334,7 @@ describe("a tab root's bar", () => {
         logo.path = null;
     });
 
-    it("shows a tile, with no menu, where no workspace is open (the fixture build): the Factory's letter", () => {
+    it("shows the Factory's letter where no workspace is open (the fixture build), and still opens Workspaces", () => {
         function Root() {
             useTabRootBar({});
             return null;
@@ -358,7 +348,10 @@ describe("a tab root's bar", () => {
         act(() => {
             tree = create(item.element());
         });
-        expect(tree.root.findAll((node) => (node.type as unknown) === 'avatar')).toEqual([]);
         expect(tree.root.findByType('letter' as never).props.children).toBe('F');
+        opened.length = 0;
+        const avatar = tree.root.find((node) => (node.type as unknown) === 'avatar');
+        act(() => (avatar.props.onPress as () => void)());
+        expect(opened).toEqual(['Workspaces']);
     });
 });

@@ -123,6 +123,7 @@ function mockNeighbors() {
     vi.doMock('../../src/factory/tabs-navigator', () => ({ FactoryTabs: stub('tabs') }));
     vi.doMock('../../src/factory/tool-details-sheet', () => ({ ToolDetailsSheet: stub('tool-details') }));
     vi.doMock('../../src/factory/transcript-image-viewer', () => ({ TranscriptImageViewer: stub('transcript-image') }));
+    vi.doMock('../../src/factory/workspaces-sheet', () => ({ WorkspacesSheet: stub('workspaces') }));
     vi.doMock('../../global.css', () => ({}));
 }
 

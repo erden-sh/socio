@@ -46,6 +46,21 @@ name: factory-screens
 - assertVisible: 'Keep them'
 - waitForAnimationToEnd
 - takeScreenshot: 01-inbox
+# The avatar opens Workspaces (board U1): each workspace with the account signed in there, Add a workspace, and
+# Sign out of the open one alone.
+- tapOn: 'Factory, workspace'
+- extendedWaitUntil:
+    visible: 'Add a workspace'
+    timeout: 10000
+- assertVisible: 'ada.l@acme.example'
+- assertVisible: 'Sign out of Ingenio'
+- waitForAnimationToEnd
+- takeScreenshot: u1-workspaces
+- tapOn:
+    id: 'workspaces-close'
+- extendedWaitUntil:
+    notVisible: 'Add a workspace'
+    timeout: 10000
 # The bar's filter (I1) narrows Needs you to one kind, over what was read; Everything brings all back.
 - tapOn: 'Show in Needs you'
 - tapOn: 'Approvals'
