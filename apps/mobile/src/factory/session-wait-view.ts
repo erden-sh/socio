@@ -89,5 +89,8 @@ export function sessionWaitReason(
 
 /** Where a waiting session's ask is answered, for its info: null while the phone answers it, or nothing is asked. */
 export function answerWhere(session: SessionWaitSource): string | null {
-    return answersOnComputer(session) ? `On the computer (${whereWords(session)})` : null;
+    if (!answersOnComputer(session)) {
+        return null;
+    }
+    return session.machine === undefined || session.machine === '' ? 'On the computer' : `On ${session.machine}`;
 }

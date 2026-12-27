@@ -115,7 +115,7 @@ describe('Waiting on you only with what it is (socio-230)', () => {
         expect(info.rows.slice(0, 3)).toEqual([
             { label: 'State', value: 'Waiting on you' },
             { label: WAITING_FOR, value: 'Ship build 6073?' },
-            { label: 'Answer', value: 'On the computer (beastie)' },
+            { label: 'Answer', value: 'On beastie' },
         ]);
         // A request the ask hook holds is the reason, though the sessions list reads the session working.
         const waiting = readWaiting({
