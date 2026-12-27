@@ -10,6 +10,7 @@ import { MODULE_IDS } from '@socio/shared/modules';
 import { useErrorText } from '../../i18n/error-text';
 import { useProblemText } from '../../i18n/problem-text';
 import { api, ApiError } from '../../lib/api';
+import { useCrumbTitle } from '../../shell/crumb-title';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
@@ -101,6 +102,9 @@ export function DashboardEditor({ id }: { id?: string }) {
             (failure: unknown) => setLoadError(failure),
         );
     }, [id]);
+
+    // The header's last crumb: the saved title, nothing while it loads.
+    useCrumbTitle(id ?? '', loaded?.title ?? '');
 
     /** The text as a definition, or why it isn't one. */
     const parsed = (): { definition: unknown } | null => {
