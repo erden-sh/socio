@@ -11,6 +11,17 @@ import type { RowGroup, SessionRow } from './sessions-view';
 export const TAB_AVATAR_PT = 32;
 /** The tile's fill, the board's teal gradient (140°), and its letter's color: the same in light and dark. */
 export const WORKSPACE_TILE = { from: '#4f9d90', to: '#2b6b62', letter: '#ffffff' } as const;
+/** The board's other tiles (U1): orange and purple, so the workspaces in a list tell apart. */
+const TILES = [
+    { from: '#e3a446', to: '#c27a1f', letter: '#ffffff' },
+    WORKSPACE_TILE,
+    { from: '#8c74f0', to: '#6448d6', letter: '#ffffff' },
+] as const;
+
+/** A workspace's tile, picked by its letter, so it is the same in the bar and the Workspaces sheet. */
+export function workspaceTile(name: string): (typeof TILES)[number] {
+    return TILES[(workspaceLetter(name).codePointAt(0) ?? 0) % TILES.length]!;
+}
 /** The name the tile's letter comes from where no workspace is open (the fixture build only). */
 export const NO_WORKSPACE_NAME = 'Factory';
 
@@ -23,8 +34,7 @@ export function workspaceLetter(name: string): string {
 export const FILTER_SYMBOL = 'line.3.horizontal.decrease';
 /** The filter button while a choice other than Everything is on: the filled circle, as Mail and Files show it. */
 export const FILTER_ON_SYMBOL = 'line.3.horizontal.decrease.circle.fill';
-export const SIGN_OUT = 'Sign out';
-export const WORKSPACE_MENU_HINT = 'Opens the workspace menu, with Sign out.';
+export const WORKSPACE_MENU_HINT = 'Opens your workspaces, with Sign out.';
 export const workspaceMenuLabel = (name: string) => `${name}, workspace`;
 
 export interface TabFilter<T extends string> {

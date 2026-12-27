@@ -43,6 +43,8 @@ export type FactoryStack = {
     ToolDetails: { session: string; group: string };
     /** A transcript picture whole (S2's inline image, tapped). */
     TranscriptImage: TranscriptImageParams;
+    /** Board U1: the workspaces on the phone, this phone's settings and Sign out, from a tab's avatar. */
+    Workspaces: undefined;
 };
 
 const EDGES = ['right', 'bottom', 'left'] as const;
