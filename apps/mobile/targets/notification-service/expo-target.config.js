@@ -5,10 +5,11 @@
 // app's module compiles too; Xcode's synchronized folder doesn't follow a linked folder).
 //
 // Its ids come from the variant's bundle id, so each variant's extension pairs with its own app:
-// `<bundle id>.NotificationService`, the app group `group.<bundle id>` and the keychain group
-// `$(AppIdentifierPrefix)<bundle id>.shared`, both of which plugins/push.ts gives the app
-// (`appGroup`, `keychainGroups`; tests/native-config.test.ts holds them equal). The extension has the
-// shared keychain group alone, so its default group, which PushKeychain.defaultAccessGroup finds, is it.
+// `<bundle id>.NotificationService` and the keychain group `$(AppIdentifierPrefix)<bundle id>.shared`,
+// which plugins/push.ts gives the app (`keychainGroups`; tests/native-config.test.ts holds them
+// equal). The extension has the shared keychain group alone, so its default group, which
+// PushKeychain.defaultAccessGroup finds, is it. No app group: automatic signing with the App Store
+// Connect API key can't register one, and a keychain group needs no registration (socio-225).
 
 /** @param {import('expo/config').ExpoConfig} config */
 module.exports = (config) => {
@@ -23,7 +24,6 @@ module.exports = (config) => {
         // The app's (expo-build-properties in app.config.ts).
         deploymentTarget: '17.4',
         entitlements: {
-            'com.apple.security.application-groups': [`group.${id}`],
             'keychain-access-groups': [`$(AppIdentifierPrefix)${id}.shared`],
         },
     };

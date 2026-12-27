@@ -16,6 +16,7 @@ import {
     type ProjectRow,
     projectRowLabel,
     projectRows,
+    PROJECTS_EXPLAINED,
     projectTone,
     unreadableNote,
 } from './backlog-view';
@@ -105,6 +106,12 @@ function ConnectedProjects({ connection }: { readonly connection: NonNullable<Re
                         />
                     ))}
                 </GroupedCard>
+            )}
+            {/* What the list is, under it (board P1's footnote), and under "No projects yet." too (socio-224). */}
+            {rows === null ? null : (
+                <Text variant="footnote" tone="muted" className="px-4" testID="projects-explained">
+                    {PROJECTS_EXPLAINED}
+                </Text>
             )}
         </Screen>
     );

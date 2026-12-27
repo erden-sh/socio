@@ -18,7 +18,13 @@ const read = readWork(answers.work);
 const work = { ...read, tasks: [...read.tasks, { ...read.tasks[0]!, id: 't-hidden', chat: false, open: true }] };
 const ready = (list: unknown) => () => ({ state: { kind: 'ready', list }, refresh: () => Promise.resolve() });
 
-vi.mock('../../src/factory/tab-bar', () => ({ useTabRootBar: () => {} }));
+// The bar's filter as the screen last set it (socio-222).
+const bars = vi.hoisted(() => [] as { filter?: { value: string; onChange: (value: string) => void } }[]);
+vi.mock('../../src/factory/tab-bar', () => ({
+    useTabRootBar: (bar: (typeof bars)[number]) => {
+        bars.push(bar);
+    },
+}));
 vi.mock('../../src/factory/use-work', () => ({ useWork: ready(work) }));
 vi.mock('../../src/factory/use-sessions', () => ({ useSessions: ready(readSessions(answers.sessions)) }));
 vi.mock('../../src/factory/use-waiting', () => ({ useWaiting: ready(readWaiting(answers.waiting)) }));
@@ -56,6 +62,7 @@ vi.mock('../../src/factory/phone-ui', () => ({
     SectionTitle: ({ children }: { children: ReactNode }) => h('text', null, children),
     FactoryButton: (props: Record<string, unknown>) => h('button', props),
     TapRow: ({ children, ...props }: { children: ReactNode }) => h('tap-row', props, children),
+    TapChip: (props: Record<string, unknown>) => h('chip', props),
 }));
 const { SessionsScreen } = await import('../../src/factory/sessions-screen');
 
@@ -147,9 +154,10 @@ describe('the Sessions list (factory-328)', () => {
         const working = stateOf('session:s-2');
         expect(working).toMatchObject({ words: 'Working', tone: 'primary', style: undefined });
         expect(working.dot.props.className).toContain('bg-primary');
-        // At rest: gray.
-        const idle = stateOf('session:s-4');
-        expect(idle).toMatchObject({ words: 'Idle', tone: 'muted' });
+        // At rest: gray (a finished task; docs-search's form waits in the Inbox, so it waits on you: socio-222).
+        const idle = stateOf('task:t-ada-4');
+        expect(idle).toMatchObject({ words: 'Done', tone: 'muted' });
+        expect(stateOf('session:s-4').words).toBe('Waiting on you');
         expect(idle.dot.props.className).toContain('bg-muted-foreground');
         // A long reason wraps beside the dot, which keeps its size (Sol r1 on #481).
         const parked = tree.root.find((candidate) => candidate.props.testID === 'sessions-task:t-ada-5-state');
@@ -159,5 +167,42 @@ describe('the Sessions list (factory-328)', () => {
         expect(idle.dot.props.className).toContain('shrink-0');
         // The dot is decoration: a screen reader reads the words.
         expect(idle.dot.props.accessibilityElementsHidden).toBe(true);
+    });
+});
+
+describe('the Sessions filter on the screen (socio-222)', () => {
+    it('says which filter is on and how many it shows, narrows the rows, and goes back to everything in one tap', () => {
+        let tree!: ReactTestRenderer;
+        act(() => {
+            tree = create(h(SessionsScreen));
+        });
+        const rowKeys = () =>
+            tree.root
+                .findAll((node) => (node.type as unknown) === 'tap-row')
+                .map((node) => node.props.testID as string);
+        const heading = () =>
+            tree.root.findAll(
+                (node) => (node.type as unknown) === 'view' && node.props.testID === 'sessions-filter-on',
+            );
+        const everything = rowKeys();
+        expect(heading()).toHaveLength(0);
+        act(() => {
+            bars.at(-1)!.filter!.onChange('attention');
+        });
+        expect(bars.at(-1)!.filter!.value).toBe('attention');
+        const waiting = rowKeys();
+        expect(waiting.length).toBeGreaterThan(0);
+        expect(waiting.length).toBeLessThan(everything.length);
+        const [shown] = heading();
+        const words = shown!.find((node) => (node.type as unknown) === 'text');
+        expect(words.props.children).toBe(`Waiting on you · ${waiting.length}`);
+        const clear = shown!.find((node) => (node.type as unknown) === 'chip');
+        expect(clear.props.label).toBe('Show everything');
+        act(() => {
+            (clear.props.onPress as () => void)();
+        });
+        expect(bars.at(-1)!.filter!.value).toBe('all');
+        expect(heading()).toHaveLength(0);
+        expect(rowKeys()).toEqual(everything);
     });
 });

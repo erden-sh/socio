@@ -44,10 +44,11 @@ describe('the Sessions list (S1)', () => {
             '0 Move images to arm64',
             '0 Retire the old registry',
             '0 registry-cleanup',
+            // Its form waits in the Inbox: waiting on you, though the list read it idle (socio-222).
+            '0 docs-search',
             '1 gates-arm64',
             '1 Draft the release notes',
             '2 Sign-in screen',
-            '2 docs-search',
             '2 Approval cards',
             '2 Session list rows',
         ]);
