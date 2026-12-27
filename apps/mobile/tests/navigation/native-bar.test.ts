@@ -216,6 +216,11 @@ describe('the transcripts under their bar', () => {
             expect(src(file)).toContain("edge: 'hard'");
         }
     });
+
+    it("give the Factory session page its bar's own blur from the first frame instead (socio-223)", () => {
+        expect(src('factory/live-session-screen.tsx')).not.toContain("edge: 'hard'");
+        expect(src('factory/app.tsx')).toContain("page({ title: 'Session', header: 'native' })");
+    });
 });
 
 // CB-421: a bar's ⋯ opens the system's menu from the button, its items useActionMenu's.

@@ -349,8 +349,8 @@ function useSessionBar(id: string, session: FactorySession | null, state: string
     const subtitle = state === null ? null : liveSubtitle(state, session?.account ?? null);
     useNativeBar({
         title,
-        // A transcript under a two-line title: the hard edge keeps the bubbles from showing through it.
-        edge: 'hard',
+        // No hard scroll edge: it landed only after the push (socio-223). The route's own blurred bar (app.tsx)
+        // keeps the transcript from showing through the two-line title from the first frame.
         // (i) opens its info, as the title does (board S2); no ⋯ (see above).
         right:
             session === null
