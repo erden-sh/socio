@@ -247,7 +247,7 @@ name: factory-screens
 # Native tabs don't expose their testID to Maestro: tap the tab by its label.
 - tapOn: 'Sessions'
 - extendedWaitUntil:
-    visible: '.*Merge #245 now, or wait for the TestFlight build.*'
+    visible: '.*Push 2 commits to main.*'
     timeout: 30000
 - assertVisible: '.*Ship the sign-in screen. Waiting on you.*'
 - waitForAnimationToEnd

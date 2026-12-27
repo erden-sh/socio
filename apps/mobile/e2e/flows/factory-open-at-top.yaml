@@ -98,7 +98,7 @@ name: factory-open-at-top
 # Sessions (S1).
 - tapOn: 'Sessions'
 - extendedWaitUntil:
-    visible: '.*Merge #245 now, or wait for the TestFlight build.*'
+    visible: '.*Push 2 commits to main.*'
     timeout: 30000
 - waitForAnimationToEnd
 - takeScreenshot: top-09-sessions
