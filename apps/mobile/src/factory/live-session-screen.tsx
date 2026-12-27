@@ -30,7 +30,7 @@ import { FactoryButton, TapTitle, WorkingLine } from './phone-ui';
 import { dismissUndelivered } from './reply-memory';
 import { asksFor, SessionAskPanel } from './session-ask-panel';
 import { SessionReply } from './session-reply';
-import { answersOnComputer, REPLY_WAITS_FOR_PROMPT } from './session-wait-view';
+import { answersOnComputer, REPLY_WAITS_FOR_PROMPT, sessionWaitReason } from './session-wait-view';
 import { sessionRows } from './sessions-view';
 import { TranscriptRowView } from './transcript-parts';
 import {
@@ -146,7 +146,11 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
     const reader = transcriptReaderFor(connection, id);
     const view = useSyncExternalStore(reader.subscribe, reader.get);
     const session = freshest(listed, list, view.head);
-    const row = session === null ? null : (sessionRows(null, [session], null)[0] ?? null);
+    // The session's state as its Sessions row reads it: the waiting list says what waits on you (socio-222, socio-230).
+    const waiting = useWaiting(connection);
+    const waitingList = waiting.state.kind === 'loading' ? null : waiting.state.list;
+    const row = session === null ? null : (sessionRows(null, [session], waitingList)[0] ?? null);
+    const reason = session === null || row?.group !== 'attention' ? null : sessionWaitReason(session, waitingList);
     const rows = transcriptRows(view.items);
     // Read again when the sessions list says the session moved on: its own since and last words, never
     // the freshest one's. That one comes from the transcript's head, so a read that answered a new since
@@ -166,14 +170,12 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
     }, [reader, working]);
     useSessionSignals(connection, reader.refresh);
     // The session's permission prompts and questions (the factory-agent ask hook), from the waiting list.
-    const waiting = useWaiting(connection);
-    const waitingList = waiting.state.kind === 'loading' ? null : waiting.state.list;
     const asks = asksFor(waitingList?.sessionApprovals ?? null, id);
     const refreshAll = async () => {
         await Promise.all([refresh(), reader.refresh(), waiting.refresh()]);
     };
     const refreshControl = usePullToRefresh(refreshAll);
-    useSessionBar(id, session, row?.state ?? null);
+    useSessionBar(id, session, row?.state ?? null, reason);
     // Claude Code's own prompt is open on the computer (socio-231): no ask card can answer it, so the page says where to.
     const elsewhere = session !== null && asks.length === 0 && answersOnComputer(session);
 
@@ -355,10 +357,12 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
  * interactive session. No ⋯: Stop and Move are task actions, and the broker has none for an
  * interactive session.
  */
-function useSessionBar(id: string, session: FactorySession | null, state: string | null) {
+function useSessionBar(id: string, session: FactorySession | null, state: string | null, reason: string | null) {
     const navigation = useNavigation<NativeStackNavigationProp<FactoryStack>>();
     const title = session?.name ?? 'Session';
-    const subtitle = state === null ? null : liveSubtitle(state, session?.account ?? null);
+    // Waiting on you says what for, in the account's place (socio-230); any other state names the account.
+    const subtitle =
+        state === null ? null : reason === null ? liveSubtitle(state, session?.account ?? null) : `${state}: ${reason}`;
     useNativeBar({
         title,
         // No hard scroll edge: it landed only after the push (socio-223). The route's own blurred bar (app.tsx)

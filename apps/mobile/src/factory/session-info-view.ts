@@ -6,6 +6,7 @@ import type { WorkTask } from '../net/factory/work';
 
 import { windowLine } from './accounts-view';
 import { NO_PROFILE_NAME, profileName } from './profile-words';
+import { answerWhere, sessionWaitReason, WAITING_FOR } from './session-wait-view';
 import { sessionRows, taskStateWord } from './sessions-view';
 import { ago } from './waiting-view';
 
@@ -81,10 +82,21 @@ export const STOP_SESSION: MenuAction = { name: 'stop', label: 'Stop', destructi
  * state, account and profile, whether the phone can reply, and its account's windows. The broker can't
  * stop or move an interactive session, so there is no Stop.
  */
-export function liveSessionInfo(session: FactorySession, accounts: AccountsList | null, now: number): SessionInfo {
-    const state = sessionRows(null, [session], null)[0]?.state ?? 'Unknown';
+export function liveSessionInfo(
+    session: FactorySession,
+    accounts: AccountsList | null,
+    now: number,
+    waiting: WaitingList | null = null,
+): SessionInfo {
+    // Its state as its Sessions row says it, the waiting list's requests included (socio-222), and what it waits for.
+    const row = sessionRows(null, [session], waiting)[0];
+    const state = row?.state ?? 'Unknown';
+    const reason = row?.group === 'attention' ? sessionWaitReason(session, waiting) : null;
+    const where = row?.group === 'attention' ? answerWhere(session) : null;
     const rows: InfoRow[] = [
         { label: 'State', value: state },
+        ...(reason === null ? [] : [{ label: WAITING_FOR, value: reason }]),
+        ...(where === null ? [] : [{ label: 'Answer', value: where }]),
         { label: 'Account', value: session.account ?? 'Not known' },
         { label: 'Profile', value: profileName(session.label) ?? NO_PROFILE_NAME },
         { label: 'Replies from this phone', value: session.reply ? 'Yes' : 'No' },

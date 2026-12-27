@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
-import { answerElsewhereLine, answersOnComputer, askKindWord, waitAsk } from '../../src/factory/session-wait-view';
+import { liveSessionInfo } from '../../src/factory/session-info-view';
+import {
+    answerElsewhereLine,
+    answersOnComputer,
+    askKindWord,
+    sessionWaitReason,
+    WAITING_FOR,
+    waitAsk,
+    YOUR_TURN,
+} from '../../src/factory/session-wait-view';
+import { sessionRows } from '../../src/factory/sessions-view';
 import { readAsk, readSessions } from '../../src/net/factory/sessions';
 import { readWaiting } from '../../src/net/factory/waiting';
 
@@ -73,5 +83,68 @@ describe('where a waiting session can be answered', () => {
         expect(waitAsk({ ...session, state: 'idle' })).toBeNull();
         expect(waitAsk({ ...session, state: 'working' })).toBeNull();
         expect(waitAsk({ ...session, ask: undefined })).toBeNull();
+    });
+});
+
+describe('Waiting on you only with what it is (socio-230)', () => {
+    const base = {
+        id: 's-9',
+        name: 'Socio Factory',
+        label: 'Main',
+        account: 'CBN',
+        harness: 'claude',
+        project: null,
+        since: 1,
+        text: 'All done.',
+        more: false,
+        reply: true,
+        undelivered: [],
+    } as const;
+
+    it('reads an idle session at its prompt as your turn, quiet, never waiting on you', () => {
+        const row = sessionRows(null, [{ ...base, state: 'idle' }], null)[0]!;
+        expect(row).toMatchObject({ state: YOUR_TURN, tone: 'quiet', group: 'done' });
+        expect(sessionWaitReason({ ...base, state: 'idle' }, null)).toBeNull();
+    });
+
+    it('says what a waiting session asks on its row, its info and from the waiting list', () => {
+        const waitingSession = { ...base, state: 'needs-you' as const, ask: computer };
+        const row = sessionRows(null, [waitingSession], null)[0]!;
+        expect(row).toMatchObject({ state: 'Waiting on you', preview: 'Ship build 6073?', group: 'attention' });
+        const info = liveSessionInfo({ ...waitingSession, machine: 'beastie' }, null, 0, null);
+        expect(info.rows.slice(0, 3)).toEqual([
+            { label: 'State', value: 'Waiting on you' },
+            { label: WAITING_FOR, value: 'Ship build 6073?' },
+            { label: 'Answer', value: 'On the computer (beastie)' },
+        ]);
+        // A request the ask hook holds is the reason, though the sessions list reads the session working.
+        const waiting = readWaiting({
+            now: 1,
+            items: [
+                {
+                    type: 'approval',
+                    interactive: true,
+                    id: 5,
+                    goal: 'Socio Factory',
+                    session: 's-9',
+                    account: 'CBN',
+                    label: 'Main',
+                    chat: false,
+                    text: 'AskUserQuestion {}',
+                    more: false,
+                    questions: [{ question: 'Which build?', header: 'Build', multi: false, options: [] }],
+                    at: 1,
+                    waited: 1,
+                    notices: 1,
+                    escalated: false,
+                },
+            ],
+        });
+        expect(sessionWaitReason({ ...base, state: 'working' }, waiting)).toBe('Which build?');
+        const working = liveSessionInfo({ ...base, state: 'working' }, null, 0, waiting);
+        expect(working.rows.slice(0, 2)).toEqual([
+            { label: 'State', value: 'Waiting on you' },
+            { label: WAITING_FOR, value: 'Which build?' },
+        ]);
     });
 });

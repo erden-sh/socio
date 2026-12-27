@@ -118,7 +118,8 @@ describe('the Sessions list (S1)', () => {
         expect(states).toEqual([
             ['live-needs-you', WAITING_ON_YOU, 'waiting', 'Last message 0'],
             ['live-working', 'Working', 'working', 'Last message 1'],
-            ['live-idle', 'Idle', 'quiet', 'Last message 2'],
+            // At its prompt with nothing asked: the person's turn, quiet (socio-230).
+            ['live-idle', 'Your turn', 'quiet', 'Last message 2'],
             ['live-unknown', 'State unknown', 'quiet', 'Last message 3'],
             // A state this app doesn't know yet is never waiting.
             ['live-shell', 'State unknown', 'quiet', 'Last message 4'],
