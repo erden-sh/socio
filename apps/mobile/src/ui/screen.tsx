@@ -6,7 +6,8 @@ import {
     type RefreshControlProps,
     View,
 } from 'react-native';
-import { KeyboardAwareScrollView, type KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
+import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
 import { type Edge, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useBarInset } from '../navigation/bar-inset';
