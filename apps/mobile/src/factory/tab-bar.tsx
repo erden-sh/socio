@@ -8,7 +8,10 @@ import { Squircle, Text } from '../ui';
 
 import { TapAvatar } from './phone-ui';
 import {
+    FILTER_ON_SYMBOL,
     FILTER_SYMBOL,
+    filterButtonLabel,
+    filterOn,
     NO_WORKSPACE_NAME,
     SIGN_OUT,
     TAB_AVATAR_PT,
@@ -88,12 +91,15 @@ function ScopedAvatar() {
     );
 }
 
-/** A tab's filter as a bar button: a menu of its choices, the chosen one checked. */
+/**
+ * A tab's filter as a bar button: a menu of its choices, the chosen one checked. While a choice other than Everything
+ * is on, the button's symbol is the filled one and its label names the choice (socio-222: the owner couldn't tell).
+ */
 function filterItem<T extends string>(filter: TabFilter<T>): BarItem {
     return {
         id: `${filter.id}-filter`,
-        label: filter.label,
-        symbol: FILTER_SYMBOL,
+        label: filterButtonLabel(filter),
+        symbol: filterOn(filter) === null ? FILTER_SYMBOL : FILTER_ON_SYMBOL,
         icon: 'list-filter',
         iconOnly: true,
         onPress: () => {},

@@ -223,13 +223,60 @@ const SESSION_STATE: Readonly<Record<FactorySession['state'], Pick<SessionRow, '
         unknown: { state: 'State unknown', tone: 'quiet', rank: 2, group: 'other' },
     };
 
-function sessionRow(session: FactorySession): SessionRow {
+/**
+ * What waits on each interactive session in the waiting list, newest first, as the Inbox's Needs you shows it: a
+ * request the broker holds for it (a permission, a question or a form, from the factory-agent ask hook) in its words,
+ * or a session the waiting list says needs you, with its last words.
+ *
+ * On a live broker a session whose request the broker holds reads `working` in the sessions list: Claude Code is busy
+ * while the ask hook waits (sessions.ts stateOf), so only the waiting list says it waits on you (socio-222: the
+ * fixture had such sessions as `needs-you`, so Waiting on you matched there and missed them on real data).
+ */
+function waitingBySession(waiting: WaitingList | null): ReadonlyMap<string, string> {
+    const bySession = new Map<string, string>();
+    if (waiting === null) {
+        return bySession;
+    }
+    const sections = inboxSections(waiting);
+    const asks = [
+        ...sections.sessionApprovals.map((item) => ({
+            session: item.session,
+            at: item.at,
+            text: sessionAskText(item),
+        })),
+        ...sections.sessions.map((item) => ({ session: item.session, at: item.at, text: item.text })),
+    ].sort((a, b) => b.at - a.at);
+    for (const ask of asks) {
+        if (!bySession.has(ask.session)) {
+            bySession.set(ask.session, ask.text);
+        }
+    }
+    return bySession;
+}
+
+function sessionRow(session: FactorySession, asked?: string): SessionRow {
+    const said = session.text === '' ? null : session.text;
+    if (asked !== undefined && session.state !== 'unknown') {
+        // Waiting on you as the Inbox has it, whatever state the list read last; the ask is its line under the title.
+        const preview = asked.trim() === '' ? said : asked;
+        return {
+            key: `session:${session.id}`,
+            title: rowTitle(session.name, preview, session.label),
+            who: whoWords(session.account, session.label),
+            ...SESSION_STATE['needs-you'],
+            preview,
+            at: session.since,
+            target: { kind: 'session', id: session.id },
+            stop: null,
+            avatar: sessionAvatar(session),
+        };
+    }
     return {
         key: `session:${session.id}`,
-        title: rowTitle(session.name, session.text === '' ? null : session.text, session.label),
+        title: rowTitle(session.name, said, session.label),
         who: whoWords(session.account, session.label),
         ...SESSION_STATE[session.state],
-        preview: session.text === '' ? null : session.text,
+        preview: said,
         at: session.since,
         target: { kind: 'session', id: session.id },
         stop: null,
@@ -263,9 +310,10 @@ export function sessionRows(
 ): readonly SessionRow[] {
     const asked = waitingByTask(waiting);
     const results = resultByTask(waiting);
+    const askedSessions = waitingBySession(waiting);
     const rows = [
         ...(tasks ?? []).map((task) => taskRow(task, asked.get(task.id), results.get(task.id))),
-        ...(sessions ?? []).map(sessionRow),
+        ...(sessions ?? []).map((session) => sessionRow(session, askedSessions.get(session.id))),
     ];
     return rows.sort((a, b) => a.rank - b.rank || newestFirst(a, b));
 }
