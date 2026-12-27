@@ -51,7 +51,7 @@ name: factory-screens
 - tapOn: 'Approvals'
 - waitForAnimationToEnd
 - takeScreenshot: 01c-inbox-filtered
-- tapOn: 'Show in Needs you'
+- tapOn: 'Show in Needs you.*'
 - tapOn: 'Everything'
 - waitForAnimationToEnd
 # An idle session's finished report (docs-search) is a Sessions row, never a Needs you card (board I1, S1).
