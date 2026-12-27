@@ -6,6 +6,7 @@
     "cross_origin": "Cross-origin requests are not allowed.",
     "cross_site": "Cross-site requests are not allowed.",
     "server_error": "The server could not complete this request. Check server logs and database access.",
+    "database_busy": "The database was busy for a moment, so this request didn’t run. Try again.",
     "computer_refused": "Not available from a socio’s computer.",
     "metrics_token_refused": "Send the metrics token."
 }
