@@ -82,6 +82,26 @@ name: factory-screens
     timeout: 30000
 - waitForAnimationToEnd
 - takeScreenshot: 01a2-inbox-finished-open
+# A finished row's words wrap, never clipped, and a tap opens its session's transcript, pushed in the
+# Inbox tab (the 6053 feedback): Back returns to the Inbox.
+- assertVisible: '.*two type errors in its tests.*'
+- scrollUntilVisible:
+    element:
+      id: 'inbox-result-t-ada-4'
+    direction: UP
+    centerElement: true
+    timeout: 30000
+- tapOn:
+    id: 'inbox-result-t-ada-4'
+- extendedWaitUntil:
+    visible: '.*PR #227 is merged into main.*'
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: 01a3-inbox-finished-transcript
+- swipe:
+    start: 2%, 50%
+    end: 90%, 50%
+- waitForAnimationToEnd
 - scrollUntilVisible:
     element:
       id: 'inbox-finished-earlier-toggle'

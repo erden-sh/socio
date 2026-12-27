@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import {
+    type ColorValue,
     Image,
     Platform,
     Pressable,
@@ -166,6 +167,50 @@ export function TapRow({
             ) : (
                 <View className={bare && inset === 0 ? 'gap-1 py-3' : 'gap-1 p-4'}>{children}</View>
             )}
+        </Pressable>
+    );
+}
+
+/**
+ * A list row of its own layout that a person taps to open (the Inbox's Finished row), and that has accessibility
+ * actions of its own (Dismiss): one element for screen readers, a button where it opens (`onPress`), plain where it
+ * doesn't. 48 pt tall at least. The row draws its own fill, separator and padding inside.
+ */
+export function TapSurface({
+    onPress,
+    label,
+    hint,
+    actions,
+    onAction,
+    fill,
+    children,
+    testID,
+}: {
+    readonly onPress: (() => void) | null;
+    readonly label: string;
+    readonly hint?: string;
+    readonly actions?: readonly { readonly name: string; readonly label: string }[];
+    readonly onAction?: (name: string) => void;
+    /** Its background color, so a swipe's pane under it shows only as it moves. */
+    readonly fill?: ColorValue | undefined;
+    readonly children: ReactNode;
+    readonly testID?: string;
+}) {
+    return (
+        <Pressable
+            accessible
+            accessibilityRole={onPress === null ? undefined : 'button'}
+            accessibilityLabel={label}
+            {...(hint === undefined || onPress === null ? {} : { accessibilityHint: hint })}
+            {...(actions === undefined ? {} : { accessibilityActions: [...actions] })}
+            onAccessibilityAction={(event) => onAction?.(event.nativeEvent.actionName)}
+            disabled={onPress === null}
+            onPress={onPress ?? undefined}
+            testID={testID}
+            style={[{ minHeight: TOUCH_TARGET_PT }, fill === undefined ? null : { backgroundColor: fill }]}
+            className="active:opacity-80"
+        >
+            {children}
         </Pressable>
     );
 }
