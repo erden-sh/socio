@@ -9,7 +9,8 @@ describe('one read at a time', () => {
     it('joins a call made while a read is out, and starts a new read after it settles', async () => {
         const finish: ((value: number) => void)[] = [];
         const read = vi.fn(() => new Promise<number>((resolve) => finish.push(resolve)));
-        const refresh = oneRead(read);
+        const gate = oneRead<number>();
+        const refresh = () => gate(read);
         const first = refresh();
         const second = refresh();
         expect(second).toBe(first);
@@ -24,7 +25,8 @@ describe('one read at a time', () => {
 
     it('starts again after a read that failed', async () => {
         const read = vi.fn().mockRejectedValueOnce(new Error('timed out')).mockResolvedValueOnce(5);
-        const refresh = oneRead(read as () => Promise<number>);
+        const gate = oneRead<number>();
+        const refresh = () => gate(read as () => Promise<number>);
         await expect(refresh()).rejects.toThrow('timed out');
         await expect(refresh()).resolves.toBe(5);
     });

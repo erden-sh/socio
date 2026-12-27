@@ -96,8 +96,11 @@ function ConnectedChat({ connection, task }: { readonly connection: BrokerConnec
         setItems((shown) => mergeItems(shown, next.read.items));
     }, [connection, task]);
     // One read at a time (Sol r2 on #524, one-read.ts): a poll, a signal or a pull while one is out joins it, so an
-    // older read's deadline can never land over a newer answer.
-    const refresh = useMemo(() => oneRead(readOnce), [readOnce]);
+    // older read's deadline can never land over a newer answer. Another chat or connection gets a gate of its own.
+    const refresh = useMemo(() => {
+        const gate = oneRead<void>();
+        return () => gate(readOnce);
+    }, [readOnce]);
     useEffect(() => {
         void refresh();
         const timer = setInterval(() => void refresh(), CHAT_REFRESH_MS);
