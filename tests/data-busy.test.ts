@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
+import { DrizzleQueryError } from 'drizzle-orm/errors';
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -122,6 +123,41 @@ describe('the last-resort answer’s log line', () => {
         expect(ownFramesOf(error, '/elsewhere')).toEqual([]);
     });
 
+    it('never reads a multiline message as frames', () => {
+        const root = process.cwd();
+        const error = new DrizzleQueryError(
+            'select * from "people" where "note" = ?',
+            [`ada\n    at ${root}/private-value.ts:123:4`],
+            sqliteBusy(),
+        );
+        const line = describeFailedRequest('GET', '/api/x', error);
+        expect(line).not.toMatch(/private-value|ada/);
+        expect(line).toMatch(/: at tests\/data-busy\.test\.ts:\d+/);
+        const changed = new Error('first');
+        changed.message = `later\n    at ${root}/private-value.ts:1:1`;
+        changed.stack = `Error: first\n    at ${root}/private-value.ts:1:1\n    at ${root}/tests/x.ts:2:3`;
+        expect(ownFramesOf(changed)).toEqual([]);
+    });
+
+    it('names an endpoint that threw by its own pattern, with no fallback after it', async () => {
+        const lines: string[] = [];
+        vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+            lines.push(args.map(String).join(' '));
+        });
+        const app = new Hono<AppEnv>();
+        mountErrorAnswer(app);
+        app.use('*', (_c, next) => next());
+        app.get('/api/issues/:id', () => {
+            throw new TypeError('ada');
+        });
+        // As production orders it (`mountWeb`): the fallbacks after every API route.
+        app.all('/api/*', (c) => c.text('not found', 404));
+        app.use('*', (_c, next) => next());
+        app.all('*', (c) => c.text('page'));
+        expect((await app.request('/api/issues/ada-private')).status).toBe(500);
+        expect(lines[0]).toMatch(/^API request failed: GET \/api\/issues\/:id: TypeError: at /);
+    });
+
     it('names the middleware a plain Error came from and the route it was for, not its message or the request', async () => {
         const lines: string[] = [];
         vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
@@ -129,10 +165,14 @@ describe('the last-resort answer’s log line', () => {
         });
         const app = new Hono<AppEnv>();
         mountErrorAnswer(app);
-        app.use('*', () => {
+        app.use('*', (_c, _next) => {
             throw new Error('lost ada@example.com');
         });
         app.get('/api/issues/:id', (c) => c.text('ok'));
+        // As production orders it (`mountWeb`): the fallbacks after every API route.
+        app.all('/api/*', (c) => c.text('not found', 404));
+        app.use('*', (_c, next) => next());
+        app.all('*', (c) => c.text('page'));
         const response = await app.request('/api/issues/ada-private?token=ada-secret', {
             headers: { cookie: 'session=ada-cookie' },
         });
@@ -142,6 +182,25 @@ describe('the last-resort answer’s log line', () => {
             /^API request failed: GET \/\* \(for \/api\/issues\/:id\): Error: at tests\/data-busy\.test\.ts:\d+( < tests\/data-busy\.test\.ts:\d+)?$/,
         );
         expect(lines[0]).not.toMatch(/ada|lost|cookie|token/);
+    });
+    it('names the route a middleware failed for when that route is a sub-app’s with its own error answer', async () => {
+        const lines: string[] = [];
+        vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+            lines.push(args.map(String).join(' '));
+        });
+        const app = new Hono<AppEnv>();
+        mountErrorAnswer(app);
+        app.use('/api/*', (_c, _next) => {
+            throw new Error('ada');
+        });
+        const issues = new Hono<AppEnv>();
+        issues.onError((_error, c) => c.text('sub', 500));
+        issues.get('/issues/:id', (c) => c.text('ok'));
+        app.route('/api', issues);
+        app.all('/api/*', (c) => c.text('not found', 404));
+        app.all('*', (c) => c.text('page'));
+        expect((await app.request('/api/issues/ada-private')).status).toBe(500);
+        expect(lines[0]).toMatch(/^API request failed: GET \/api\/\* \(for \/api\/issues\/:id\): Error: at /);
     });
 });
 
@@ -157,7 +216,7 @@ describe('a read that meets a locked database at the last-resort answer', () => 
     const appThrowing = (error: unknown) => {
         const app = new Hono<AppEnv>();
         mountErrorAnswer(app);
-        app.use('*', () => {
+        app.use('*', (_c, _next) => {
             throw error;
         });
         app.post('/api/x', (c) => c.text('ok'));

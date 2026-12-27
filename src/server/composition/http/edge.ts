@@ -6,7 +6,7 @@
  */
 import type { Hono, MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { routePath } from 'hono/route';
+import { matchedRoutes } from 'hono/route';
 
 import { MutexTimeoutError } from '@socio/data/mutex';
 import { causeChain, isBusyFailure, sqliteFailureOf, statementShapeOf } from '@socio/data/sqlite-errors';
@@ -241,14 +241,13 @@ const OWN_FRAMES = 2;
  * The first frames of the first error down the chain whose stack has any in
  * Socio's own files: under the working directory and outside `node_modules`
  * (but for Socio's own `@socio/*` packages), as `path:line` relative to it.
- * Only the `at` lines are read: a stack's first line is the message.
+ * Only the frames after the message are read (`frameLinesOf`).
  */
 export function ownFramesOf(error: unknown, root = process.cwd()): string[] {
     const base = root.endsWith('/') ? root : `${root}/`;
     for (const link of causeChain(error)) {
-        const stack = link instanceof Error && typeof link.stack === 'string' ? link.stack : '';
         const frames: string[] = [];
-        for (const line of stack.split('\n')) {
+        for (const line of frameLinesOf(link)) {
             const location = /^\s+at (?:async )?(?:.*\()?(?:file:\/\/)?(\/[^():]+):(\d+):\d+\)?$/.exec(line);
             if (!location) {
                 continue;
@@ -272,6 +271,20 @@ export function ownFramesOf(error: unknown, root = process.cwd()): string[] {
 }
 
 /**
+ * The lines of `error`'s stack after its message, which may run over several
+ * lines and carry values that look like frames (a `DrizzleQueryError`'s
+ * parameters). None when the message can't be found in the stack (changed
+ * after the stack was taken), so nothing of it is ever read as a frame.
+ */
+function frameLinesOf(error: unknown): string[] {
+    if (!(error instanceof Error) || typeof error.stack !== 'string') {
+        return [];
+    }
+    const at = error.message ? error.stack.indexOf(error.message) : 0;
+    return at < 0 ? [] : error.stack.slice(at + error.message.length).split('\n');
+}
+
+/**
  * Whether `error` or a cause says the app's database was locked: SQLite's
  * busy or locked result, or Socio's own lock waits running out. Nothing
  * that needed the lock ran.
@@ -283,15 +296,40 @@ export function isLockBusy(error: unknown): boolean {
     );
 }
 
-/** The answering step's pattern, and the route the request matched when that was a middleware (`/*`). */
+/**
+ * The answering step's pattern and, when that was a middleware (`/*`), the
+ * route the request was for: the first endpoint matched after it, which is
+ * the one that would have answered. Not the last match: the web's
+ * `app.all('/api/*')` and `app.all('*')` come after every API route.
+ */
 function patternOf(c: Parameters<Parameters<Hono<AppEnv>['onError']>[0]>[1]) {
     try {
-        const step = routePath(c);
-        const target = routePath(c, -1);
-        return target && target !== step ? `${step} (for ${target})` : step;
+        const routes = matchedRoutes(c);
+        const index = c.req.routeIndex;
+        const step = routes[index];
+        if (!step) {
+            return '';
+        }
+        const target = isMiddleware(step.handler)
+            ? routes.slice(index + 1).find((route) => !isMiddleware(route.handler))?.path
+            : undefined;
+        return target && target !== step.path ? `${step.path} (for ${target})` : step.path;
     } catch {
         return '';
     }
+}
+
+/**
+ * Whether a registered handler is a middleware: it takes `next`, as Hono
+ * itself tells them apart. A sub-app's handler is wrapped when that app has
+ * its own error answer; the wrapper keeps the original.
+ */
+function isMiddleware(handler: unknown): boolean {
+    let target = handler as ((...args: never[]) => unknown) & { __COMPOSED_HANDLER?: unknown };
+    while (typeof target.__COMPOSED_HANDLER === 'function') {
+        target = target.__COMPOSED_HANDLER as typeof target;
+    }
+    return typeof target === 'function' && target.length > 1;
 }
 
 /** What a busy database's read is told: try again shortly. */
