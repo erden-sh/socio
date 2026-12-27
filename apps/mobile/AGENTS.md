@@ -1225,6 +1225,12 @@ natively and decrypts pushes with them:
   (`inbox/<uuid>.json` in the app group: workspace id, link, tag, time; never a title or body).
 - Ids are checked in the wrapper before a keychain account or file name is made of them. Diagnostics'
   Push keys check uses a scratch key for the made-up id `diagnostics`, never a workspace's.
+- **iOS's notification service extension** (`targets/notification-service`, through
+  `@bacons/apple-targets`; every variant's build, the Factory app's too, but a Personal Team one) decrypts
+  each push and shows its title and body by `ios/Shared/PushContentMapper.swift`, Android's rules
+  (socio-push's README, Extension): without it iOS shows the relay's "Socio" / "Open the app" for every
+  push (socio-225). It is `<bundle id>.NotificationService`, sharing `group.<bundle id>` (the app gets it
+  from `plugins/push.ts`) and the push keychain group alone; its `Shared` links to each of socio-push's shared files.
 
 ## Push subscriptions
 

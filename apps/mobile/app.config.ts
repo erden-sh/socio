@@ -369,8 +369,12 @@ export default ({ config }: ConfigContext): ExpoConfig => {
                     enableBackgroundRemoteNotifications: false,
                 },
             ],
-            // The keychain groups, Firebase's switches and the FCM warning (plugins/push.ts).
+            // The keychain groups, the app group, Firebase's switches and the FCM warning (plugins/push.ts).
             './plugins/push.ts',
+            // iOS's notification service extension (targets/notification-service), which decrypts each
+            // push and shows its title and body; without it iOS shows the relay's "Open the app". A
+            // Personal Team can't sign its app group or keychain group, so its builds have none.
+            ...(personalTeam ? [] : ['@bacons/apple-targets']),
             ['./plugins/network-security.ts', { variant, vendorDomains: VENDOR_DOMAINS }],
             './plugins/backup-rules.ts',
             // The app's languages, declared to iOS (CFBundleLocalizations) and Android 13's per-app

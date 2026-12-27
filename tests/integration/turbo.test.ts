@@ -530,6 +530,11 @@ describe('which tasks rerun', () => {
         // The native app's generated projects and build caches, which git ignores
         // and a worktree that has built the app holds by the gigabyte.
         const appSkip = new Set(['ios', 'android', '.expo', '.android-cache', '.cxx', '.gradle']);
+        // A local module's own Swift sources (apps/mobile/modules/<name>/ios) are source, not a generated
+        // project: the notification service extension links to them (socio-225), and turbo refuses a link to
+        // nothing.
+        const moduleSources = (parts: readonly string[], index: number) =>
+            parts[2] === 'modules' && index === 4 && parts[index] === 'ios';
         cpSync(root, copy, {
             recursive: true,
             verbatimSymlinks: true,
@@ -538,7 +543,10 @@ describe('which tasks rerun', () => {
                 const parts = relative(root, source).split('/');
                 return (
                     !parts.some((part, index) => skip.has(part) || (index === 0 && part === 'data')) &&
-                    !(parts[0] === 'apps' && parts.some((part) => appSkip.has(part))) &&
+                    !(
+                        parts[0] === 'apps' &&
+                        parts.some((part, index) => appSkip.has(part) && !moduleSources(parts, index))
+                    ) &&
                     !(parts[0] === 'ontology' && parts[1] === 'audit') &&
                     !source.endsWith('src/server/plugins/planner/ui')
                 );

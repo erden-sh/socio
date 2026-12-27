@@ -12,7 +12,8 @@ import { EXPO_QUIET_ENV } from '../plugins/build-env';
 import { VARIANTS } from '../variant';
 
 // What App Store Connect checks when the production build is uploaded to TestFlight: the export
-// compliance key, the privacy manifest, the bundle id and a 1024 px App Store icon with no alpha.
+// compliance key, the privacy manifest, the bundle ids (the app's and its notification service
+// extension's, with their groups) and a 1024 px App Store icon with no alpha.
 // It runs the real `expo prebuild` of the production variant on a scratch copy of the app (its
 // node_modules linked), since the privacy manifest and the icons are written by mods that
 // introspection skips, and reads the files Xcode would build from. A second prebuild, with a push
@@ -137,11 +138,30 @@ describe('the production build, for App Store Connect', () => {
         ]);
     });
 
-    it('is com.ingenioventures.socio', () => {
+    it('is com.ingenioventures.socio, with its notification service extension', () => {
         const project = readFileSync(join(ios, `${VARIANTS.production.name}.xcodeproj/project.pbxproj`), 'utf8');
         const ids = [...project.matchAll(/PRODUCT_BUNDLE_IDENTIFIER = "?([^";]+)"?;/g)].map((match) => match[1]);
         expect(ids.length).toBeGreaterThan(0);
-        expect(new Set(ids)).toEqual(new Set(['com.ingenioventures.socio']));
+        // targets/notification-service, which decrypts each push (socio-225).
+        expect(new Set(ids)).toEqual(
+            new Set(['com.ingenioventures.socio', 'com.ingenioventures.socio.NotificationService']),
+        );
+    });
+
+    it('gives the extension the app group and the push keychain group alone, as the app has them', () => {
+        const id = VARIANTS.production.id;
+        const app = plist.default.parse(
+            readFileSync(join(target(), `${VARIANTS.production.name}.entitlements`), 'utf8'),
+        );
+        const extension = plist.default.parse(
+            readFileSync(join(ios, '.targets/NotificationService/generated.entitlements'), 'utf8'),
+        );
+        expect(extension).toEqual({
+            'com.apple.security.application-groups': [`group.${id}`],
+            'keychain-access-groups': [`$(AppIdentifierPrefix)${id}.shared`],
+        });
+        expect(app['com.apple.security.application-groups']).toEqual([`group.${id}`]);
+        expect(app['keychain-access-groups']).toContain(`$(AppIdentifierPrefix)${id}.shared`);
     });
 
     it('ships the privacy manifest: no tracking, the account data, no device ID without a relay, every required-reason category', () => {

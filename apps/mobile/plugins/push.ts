@@ -20,6 +20,9 @@ import {
 //   DB keys and the cookie jars stay where an earlier build put them, in the app's own group (its
 //   default, `$(AppIdentifierPrefix)<bundle id>`). Only the push keys go to the shared group, written
 //   with an explicit `accessGroup`. Personal Team builds strip both (personal-team.ts).
+// - iOS `com.apple.security.application-groups`: `group.<bundle id>`, whose container holds the
+//   notification service extension's inbox files (targets/notification-service, which has the same
+//   group and the shared keychain group alone). The vendored Personal Team strip drops it.
 // - iOS Info.plist keys that tell modules/socio-push where its items go: the shared keychain group's
 //   suffix (the module puts the app's own group, read from the keychain, before it) and the app group
 //   whose container holds the extension's inbox files. Personal Team builds strip both too, so the
@@ -75,6 +78,9 @@ export function pushInfoPlist(bundleIdentifier: string): Record<(typeof PUSH_INF
     return { SocioPushKeychainGroupSuffix: SHARED_KEYCHAIN_SUFFIX, SocioPushAppGroup: appGroup(bundleIdentifier) };
 }
 
+/** The entitlement that lists the app's app groups, which it shares with the extension. */
+export const APP_GROUPS_ENTITLEMENT = 'com.apple.security.application-groups';
+
 export const PUSH_INFO_PLIST_KEYS = ['SocioPushKeychainGroupSuffix', 'SocioPushAppGroup'] as const;
 
 const withPush: ConfigPlugin = (config) => {
@@ -92,6 +98,7 @@ const withPush: ConfigPlugin = (config) => {
             throw new Error('plugins/push.ts needs ios.bundleIdentifier.');
         }
         next.modResults['keychain-access-groups'] = keychainGroups(id);
+        next.modResults[APP_GROUPS_ENTITLEMENT] = [appGroup(id)];
         return next;
     });
     // In the Android mod, so only a prebuild that makes the Android project warns.

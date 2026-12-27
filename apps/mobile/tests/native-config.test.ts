@@ -1,5 +1,14 @@
 import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+    lstatSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    realpathSync,
+    rmSync,
+    writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -46,6 +55,7 @@ import withNetworkSecurityConfig, {
 } from '../plugins/network-security';
 import withoutPersonalTeamKeychainGroups, { iosPersonalTeam } from '../plugins/personal-team';
 import withPush, {
+    APP_GROUPS_ENTITLEMENT,
     appGroup,
     FIREBASE_META_DATA,
     googleServicesFile,
@@ -685,6 +695,52 @@ describe("T3 Code's alert dialog plugin, vendored", () => {
     });
 });
 
+describe('the notification service extension (targets/notification-service)', () => {
+    const target = require('../targets/notification-service/expo-target.config.js') as (config: object) => {
+        type: string;
+        bundleIdentifier: string;
+        deploymentTarget: string;
+        entitlements: Record<string, string[]>;
+    };
+
+    // Every variant's, the Factory app's too: its pushes come through the relay as Socio's do.
+    it.each(Object.keys(VARIANTS) as VariantName[])(
+        '%s: pairs with its own app, sharing the app group and the push keychain group alone',
+        (variant) => {
+            const id = VARIANTS[variant].id;
+            const config = target({ ios: { bundleIdentifier: id } });
+            expect(config).toMatchObject({
+                type: 'notification-service',
+                bundleIdentifier: '.NotificationService',
+                deploymentTarget: '17.4',
+            });
+            expect(config.entitlements).toEqual({
+                [APP_GROUPS_ENTITLEMENT]: [appGroup(id)],
+                // The shared group only, so it is the extension's default (PushKeychain.defaultAccessGroup).
+                'keychain-access-groups': [keychainGroups(id)[1]],
+            });
+        },
+    );
+
+    // Xcode's synchronized folder doesn't follow a linked folder, so each file is its own link: a new file in
+    // socio-push's ios/Shared needs one here too, or the extension doesn't compile.
+    it('compiles each of socio-push’s shared Swift files through a link of its own, not a copy', () => {
+        const linked = join(app, 'targets/notification-service/Shared');
+        const shared = join(app, 'modules/socio-push/ios/Shared');
+        expect(lstatSync(linked).isSymbolicLink()).toBe(false);
+        expect(readdirSync(linked).sort()).toEqual(readdirSync(shared).sort());
+        for (const file of readdirSync(linked)) {
+            expect(lstatSync(join(linked, file)).isSymbolicLink(), file).toBe(true);
+            expect(realpathSync(join(linked, file)), file).toBe(realpathSync(join(shared, file)));
+        }
+        expect(readdirSync(linked)).toContain('PushContentMapper.swift');
+    });
+
+    it('needs a bundle id', () => {
+        expect(() => target({ ios: {} })).toThrow(/bundleIdentifier/);
+    });
+});
+
 describe('package.json', () => {
     // apple-targets ships an Expo module (ExtensionStorage) the app doesn't use. Autolinking leaves it
     // out; its config plugin loads by its own path either way.
@@ -1183,6 +1239,8 @@ describe('the introspected Expo config', () => {
             `$(AppIdentifierPrefix)${id}${SHARED_KEYCHAIN_SUFFIX}`,
         ]);
         expect(ios.infoPlist.UIBackgroundModes ?? []).not.toContain('remote-notification');
+        // The app group whose container holds the extension's inbox files.
+        expect(ios.entitlements[APP_GROUPS_ENTITLEMENT]).toEqual([appGroup(id)]);
         // modules/socio-push reads where its items go from these (its README, Groups).
         expect(ios.infoPlist).toMatchObject({
             SocioPushKeychainGroupSuffix: SHARED_KEYCHAIN_SUFFIX,
@@ -1323,6 +1381,8 @@ describe('the introspected Expo config', () => {
         expect(plugins.filter((plugin) => plugin.includes('PersonalTeam'))).toEqual([]);
         expect(plugins).not.toContain('./plugins/personal-team.ts');
         expect(plugins).toEqual(expect.arrayContaining(['expo-sqlite', 'expo-secure-store', 'expo-system-ui']));
+        // The notification service extension (targets/notification-service).
+        expect(plugins).toContain('@bacons/apple-targets');
     });
 
     const hostOf = (variant: SocioVariantName) => (variant === 'development' ? LINK_STAGING_HOST : LINK_HOST);
@@ -1429,8 +1489,10 @@ describe('the introspected Expo config', () => {
         expect(plugins[0]).toBe('./vendor/t3code/plugins/withoutIosPersonalTeamCapabilities.cjs');
         expect(plugins[1]).toBe('./plugins/personal-team.ts');
         expect(plugins.filter((plugin) => plugin.includes('PersonalTeam'))).toHaveLength(1);
-        // No push, no keychain groups: the items stay in the app's default group.
+        // No push, no keychain groups, no app group: the items stay in the app's default group.
         expect(Object.keys(config._internal.modResults.ios.entitlements)).toEqual([]);
+        // Nor the notification service extension, which a Personal Team can't sign.
+        expect(plugins).not.toContain('@bacons/apple-targets');
         // Nor socio-push's keys: its keys stay in the app's own group, and there is no inbox.
         for (const key of PUSH_INFO_PLIST_KEYS) {
             expect(config._internal.modResults.ios.infoPlist).not.toHaveProperty(key);
