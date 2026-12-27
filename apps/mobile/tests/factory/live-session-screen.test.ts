@@ -313,7 +313,8 @@ describe("the session's bar and working line", () => {
         sessionState.value = { kind: 'ready', list: sessions };
         await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
         expect(bar.last?.title).toBe('factory-app');
-        expect(bar.last).toMatchObject({ edge: 'hard' });
+        // The route's blurred bar instead of a hard edge set after the push (socio-223).
+        expect(bar.last?.edge).toBeUndefined();
         const title = await render(h(() => bar.last?.titleView?.element() ?? null));
         const tap = title.root.find((node) => (node.type as unknown) === 'title');
         expect(tap.props.label).toBe('factory-app, Waiting on you · Claude main');

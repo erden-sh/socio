@@ -89,9 +89,13 @@ const Stack = createNativeStackNavigator({
             screen: ChatScreen,
             options: onPlatform(page({ title: 'Chat' }), Platform.OS, hasLiquidGlass()),
         },
+        // Its bar's own material from the first frame (`native`: the system's blur behind the bar), so the
+        // transcript never shows through its two-line title. Not the hard scroll edge Socio's chat takes:
+        // react-native-screens attaches that to the list's scroll view only after the push, so the bar opened
+        // clear and turned gray (the 6053 feedback, socio-223).
         LiveSession: {
             screen: LiveSessionScreen,
-            options: onPlatform(page({ title: 'Session' }), Platform.OS, hasLiquidGlass()),
+            options: onPlatform(page({ title: 'Session', header: 'native' }), Platform.OS, hasLiquidGlass()),
         },
         // Board N2: New session is a page sheet from + on a tab.
         NewSession: {
