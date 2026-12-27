@@ -202,7 +202,8 @@ vi.mock('../../src/factory/sheet-parts', () => ({
     SheetHead: ({ title, subtitle }: { title: string; subtitle: string }) => h('head', { title, subtitle }),
 }));
 
-const { LiveSessionScreen, freshest } = await import('../../src/factory/live-session-screen');
+const { LiveSessionScreen, freshest, transcriptStates } = await import('../../src/factory/live-session-screen');
+const { failureNotes } = await import('../../src/factory/failure-view');
 const { forgetReplies, rememberReply } = await import('../../src/factory/reply-memory');
 const { NO_PREVIEW } = await import('../../src/factory/undelivered-replies');
 const { ToolDetailsSheet } = await import('../../src/factory/tool-details-sheet');
@@ -1256,5 +1257,62 @@ describe('the freshest session', () => {
         expect(freshest(session, { now: NOW }, null)).toBe(session);
         expect(freshest(null, { now: NOW }, head)).toBe(null);
         expect(freshest(session, { now: NOW - 1 }, { ...head, name: '' })).toMatchObject({ name: session.name });
+    });
+});
+
+// Sol r3 on #524: each transcript read that failed is its own state, so the banners keep a lasting refusal of one and
+// the quiet Retry of the other, each Retry reading its own read again.
+describe('the transcript’s failures as the banners see them', () => {
+    const view = (problems: {
+        since: { message: string; unreachable: boolean; temporary: boolean } | null;
+        earlier: { message: string; unreachable: boolean; temporary: boolean } | null;
+    }) => ({
+        items: [],
+        head: null,
+        earlier: true,
+        loadingEarlier: false,
+        unreadable: 0,
+        problem: problems.earlier ?? problems.since,
+        problems,
+        readAt: NOW,
+    });
+
+    it('shows a lasting refusal of the earlier page and a Retry for the catch-up', async () => {
+        const reader = { refresh: vi.fn(() => Promise.resolve()), loadEarlier: vi.fn(() => Promise.resolve()) };
+        const states = transcriptStates(
+            view({
+                since: { message: 'busy', unreachable: false, temporary: true },
+                earlier: { message: 'Not found.', unreachable: false, temporary: false },
+            }),
+            reader,
+        );
+        expect(states).toHaveLength(2);
+        const notes = failureNotes(states, NOW);
+        expect(notes.map((note) => note.tone)).toEqual(['retry', 'error']);
+        await notes[0]!.retry?.();
+        expect(reader.refresh).toHaveBeenCalledTimes(1);
+        expect(reader.loadEarlier).not.toHaveBeenCalled();
+    });
+
+    it('shows a lasting refusal of the catch-up and a Retry for the earlier page', async () => {
+        const reader = { refresh: vi.fn(() => Promise.resolve()), loadEarlier: vi.fn(() => Promise.resolve()) };
+        const notes = failureNotes(
+            transcriptStates(
+                view({
+                    since: { message: 'Not allowed.', unreachable: false, temporary: false },
+                    earlier: { message: 'busy', unreachable: false, temporary: true },
+                }),
+                reader,
+            ),
+            NOW,
+        );
+        expect(notes.map((note) => note.tone)).toEqual(['retry', 'error']);
+        await notes[0]!.retry?.();
+        expect(reader.loadEarlier).toHaveBeenCalledTimes(1);
+        expect(reader.refresh).not.toHaveBeenCalled();
+    });
+
+    it('is nothing while neither read failed', () => {
+        expect(transcriptStates(view({ since: null, earlier: null }))).toEqual([]);
     });
 });

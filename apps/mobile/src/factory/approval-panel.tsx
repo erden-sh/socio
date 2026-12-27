@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
-import { type ApprovalDetail, type BrokerConnection, decideApproval, loadApprovalDetail } from '../net/factory/waiting';
+import { type BrokerConnection, decideApproval } from '../net/factory/waiting';
 import { Banner, Text } from '../ui';
 
+import { DetailFailure, useApprovalDetail } from './approval-detail';
 import { DecideButtons } from './decide-buttons';
 import { FactoryCard } from './phone-ui';
 import { RequestDetail } from './request-summary';
@@ -11,11 +12,6 @@ import { taskRequest } from './request-view';
 // One pending approval with its whole request and folder, for the chat (the Waiting list has its own
 // card). Approve stays off until the full request has loaded, so nothing is approved half seen; if it
 // cannot load, the request can only be denied.
-
-type State =
-    | { readonly kind: 'loading' }
-    | { readonly kind: 'ready'; readonly detail: ApprovalDetail }
-    | { readonly kind: 'failed'; readonly message: string };
 
 export function ApprovalPanel({
     connection,
@@ -26,21 +22,9 @@ export function ApprovalPanel({
     readonly id: number;
     readonly done: () => Promise<void>;
 }) {
-    const [state, setState] = useState<State>({ kind: 'loading' });
+    const { detail: state, retry } = useApprovalDetail(connection, id);
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
-    useEffect(() => {
-        const abort = new AbortController();
-        loadApprovalDetail(connection, id, abort.signal).then(
-            (detail) => setState({ kind: 'ready', detail }),
-            (error: unknown) => {
-                if (!abort.signal.aborted) {
-                    setState({ kind: 'failed', message: error instanceof Error ? error.message : '' });
-                }
-            },
-        );
-        return () => abort.abort();
-    }, [connection, id]);
     const decide = async (decision: 'allow' | 'deny', reason: string) => {
         setBusy(true);
         setProblem(null);
@@ -62,11 +46,7 @@ export function ApprovalPanel({
                     testID={`approval-${id}-request`}
                 />
             ) : null}
-            {state.kind === 'failed' ? (
-                <Text tone="destructive" variant="meta">
-                    The full request could not be loaded, so it can only be denied. {state.message}
-                </Text>
-            ) : null}
+            <DetailFailure detail={state} retry={retry} testID={`approval-${id}-detail-failure`} />
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             <DecideButtons
                 busy={busy}

@@ -1,11 +1,13 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, View } from 'react-native';
 
 import { useNativeBar } from '../navigation/native-bar';
 import { type ChatItem, type ChatPage, loadChat, sendMessage } from '../net/factory/chat';
-import { type BrokerConnection, BrokerUnreachableError } from '../net/factory/waiting';
+import { withDeadline } from '../net/factory/deadline';
+import { oneRead } from '../net/factory/one-read';
+import { type BrokerConnection, BrokerUnreachableError, isTemporary } from '../net/factory/waiting';
 import { cancelTask } from '../net/factory/work';
 import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
@@ -65,21 +67,26 @@ export function ChatScreen({
 function ConnectedChat({ connection, task }: { readonly connection: BrokerConnection; readonly task: string }) {
     const [page, setPage] = useState<ChatPage | null>(null);
     const [items, setItems] = useState<readonly ChatItem[]>([]);
-    const [problem, setProblem] = useState<{ readonly message: string; readonly unreachable: boolean } | null>(null);
+    const [problem, setProblem] = useState<{
+        readonly message: string;
+        readonly unreachable: boolean;
+        readonly temporary: boolean;
+    } | null>(null);
     const last = useRef(0);
     /** When the chat shown was last read, on this device's clock (board X2). */
     const [readAt, setReadAt] = useState<number | null>(null);
-    const refresh = useCallback(async () => {
-        const next = await loadChat(connection, task, last.current).then(
-            (read) => ({ read, message: null, unreachable: false }),
+    const readOnce = useCallback(async () => {
+        const next = await withDeadline((signal) => loadChat(connection, task, last.current, signal)).then(
+            (read) => ({ read, message: null, unreachable: false, temporary: false }),
             (error: unknown) => ({
                 read: null,
                 message: error instanceof Error ? error.message : 'The factory could not be reached.',
                 unreachable: error instanceof BrokerUnreachableError,
+                temporary: isTemporary(error) || !(error instanceof Error),
             }),
         );
         if (next.read === null) {
-            setProblem({ message: next.message, unreachable: next.unreachable });
+            setProblem({ message: next.message, unreachable: next.unreachable, temporary: next.temporary });
             return;
         }
         setProblem(null);
@@ -88,6 +95,12 @@ function ConnectedChat({ connection, task }: { readonly connection: BrokerConnec
         setPage(next.read);
         setItems((shown) => mergeItems(shown, next.read.items));
     }, [connection, task]);
+    // One read at a time (Sol r2 on #524, one-read.ts): a poll, a signal or a pull while one is out joins it, so an
+    // older read's deadline can never land over a newer answer. Another chat or connection gets a gate of its own.
+    const refresh = useMemo(() => {
+        const gate = oneRead<void>();
+        return () => gate(readOnce);
+    }, [readOnce]);
     useEffect(() => {
         void refresh();
         const timer = setInterval(() => void refresh(), CHAT_REFRESH_MS);
@@ -110,7 +123,13 @@ function ConnectedChat({ connection, task }: { readonly connection: BrokerConnec
                 chat={
                     problem === null
                         ? { kind: 'loading' }
-                        : { kind: 'failed', ...problem, list: page, readAt: page === null ? null : readAt }
+                        : {
+                              kind: 'failed',
+                              ...problem,
+                              list: page,
+                              readAt: page === null ? null : readAt,
+                              retry: refresh,
+                          }
                 }
                 work={work.state}
                 accounts={accounts.state}

@@ -1,19 +1,19 @@
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { View } from 'react-native';
 
 import {
     acknowledgeResult,
     answerQuestion,
     type BrokerConnection,
-    type ApprovalDetail,
     decideApproval,
-    loadApprovalDetail,
     type WaitingItem,
 } from '../net/factory/waiting';
 import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
+import { DetailFailure, useApprovalDetail } from './approval-detail';
 import { useConnection } from './connection';
 import { DecideButtons } from './decide-buttons';
+import { FailureBanners } from './failure-banners';
 import { sessionsNeedingYou } from './inbox-view';
 import { FactoryButton, FactoryCard, FactoryField, SectionTitle } from './phone-ui';
 import { RequestDetail, RequestSummary } from './request-summary';
@@ -66,7 +66,7 @@ function ConnectedWaiting({
     return (
         <Screen testID="waiting-screen" edges={EDGES} refreshControl={refreshControl}>
             {header}
-            {state.kind === 'failed' ? <Banner tone="error">{state.message}</Banner> : null}
+            <FailureBanners states={[state]} />
             {state.kind === 'ready' &&
             groups.length === 0 &&
             sessionAsks.length === 0 &&
@@ -160,7 +160,7 @@ function WaitingCard({
         setBusy(false);
         await done();
     };
-    const detail = useApprovalDetail(connection, item);
+    const { detail, retry } = useApprovalDetail(connection, item.type === 'approval' ? item.id : null);
     return (
         <FactoryCard className="gap-2 rounded-2xl p-4" testID={`waiting-${item.type}-${item.task}`}>
             <Text variant="row-title">{item.goal}</Text>
@@ -177,11 +177,7 @@ function WaitingCard({
             ) : (
                 <Text>{item.text}</Text>
             )}
-            {detail.kind === 'failed' ? (
-                <Text tone="destructive" variant="meta">
-                    The full request could not be loaded, so it can only be denied. {detail.message}
-                </Text>
-            ) : null}
+            <DetailFailure detail={detail} retry={retry} />
             {item.more && item.type !== 'approval' ? (
                 <Text variant="meta">This is clipped; the rest is not shown here yet.</Text>
             ) : null}
@@ -220,32 +216,4 @@ function WaitingCard({
             ) : null}
         </FactoryCard>
     );
-}
-
-type DetailState =
-    | { readonly kind: 'none' }
-    | { readonly kind: 'loading' }
-    | { readonly kind: 'ready'; readonly detail: ApprovalDetail }
-    | { readonly kind: 'failed'; readonly message: string };
-
-/** An approval's whole request and folder, read before it can be approved; other items have none. */
-function useApprovalDetail(connection: BrokerConnection, item: WaitingItem): DetailState {
-    const id = item.type === 'approval' ? item.id : null;
-    const [state, setState] = useState<DetailState>(id === null ? { kind: 'none' } : { kind: 'loading' });
-    useEffect(() => {
-        if (id === null) {
-            return;
-        }
-        const abort = new AbortController();
-        loadApprovalDetail(connection, id, abort.signal).then(
-            (detail) => setState({ kind: 'ready', detail }),
-            (error: unknown) => {
-                if (!abort.signal.aborted) {
-                    setState({ kind: 'failed', message: error instanceof Error ? error.message : '' });
-                }
-            },
-        );
-        return () => abort.abort();
-    }, [connection, id]);
-    return state;
 }

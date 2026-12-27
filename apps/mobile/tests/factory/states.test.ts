@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { parkedNote } from '../../src/factory/accounts-view';
-import { failureNotes } from '../../src/factory/failure-view';
+import { failureNotes, NOT_LOADED } from '../../src/factory/failure-view';
 import type { AccountsList } from '../../src/net/factory/accounts';
 import type { ResourceState } from '../../src/net/factory/resource';
+import { NOT_ANSWERED } from '../../src/net/factory/waiting';
 import type { WorkTask } from '../../src/net/factory/work';
 
 // The board's states (X2, X4): offline only when no answer came, with the copy's time; a parked task
@@ -18,34 +19,74 @@ const failed = (
     unreachable: boolean,
 ): ResourceState<unknown> => ({ kind: 'failed', message, list, readAt, unreachable });
 
-describe('what a failed read says (X2)', () => {
-    it('says offline once, with the oldest copy shown', () => {
+describe('what a failed read says (X2; owner, build 6023)', () => {
+    const notes = (states: readonly ResourceState<unknown>[]) =>
+        failureNotes(states, NOW).map(({ text, tone }) => ({ text, tone }));
+
+    it('says offline once, quietly with Retry, with the oldest copy shown', () => {
         expect(
-            failureNotes(
-                [
-                    failed('The factory could not be reached.', 1, NOW - 3 * MIN, true),
-                    failed('The factory could not be reached.', 1, NOW - 9 * MIN, true),
-                    { kind: 'ready', list: 1 },
-                ],
-                NOW,
-            ),
-        ).toEqual([{ text: 'Offline. Showing what was read 9 min ago.', tone: 'warning' }]);
+            notes([
+                failed('The factory could not be reached.', 1, NOW - 3 * MIN, true),
+                failed('The factory could not be reached.', 1, NOW - 9 * MIN, true),
+                { kind: 'ready', list: 1 },
+            ]),
+        ).toEqual([{ text: 'Offline. Showing what was read 9 min ago.', tone: 'retry' }]);
     });
 
-    it('says offline as an error when there is no copy to show', () => {
-        expect(failureNotes([failed('The factory could not be reached.', null, null, true)], NOW)).toEqual([
-            { text: 'Offline. The factory could not be reached.', tone: 'error' },
+    it('says offline quietly when there is no copy to show: it may pass by itself', () => {
+        expect(notes([failed('The factory could not be reached.', null, null, true)])).toEqual([
+            { text: 'Offline. The factory could not be reached.', tone: 'retry' },
         ]);
     });
 
-    it("keeps the broker's words for a refusal, never offline, with the copy's time", () => {
+    it("says a temporary failure (a 5xx, a timeout) without the server's words, never in red", () => {
+        const temporary = (list: unknown, readAt: number | null): ResourceState<unknown> => ({
+            kind: 'failed',
+            message: NOT_ANSWERED,
+            list,
+            readAt,
+            temporary: true,
+        });
+        expect(notes([temporary(1, NOW - 2 * MIN)])).toEqual([
+            { text: "Couldn't refresh. Showing what was read 2 min ago.", tone: 'retry' },
+        ]);
+        expect(notes([temporary(null, null)])).toEqual([{ text: NOT_LOADED, tone: 'retry' }]);
+        // With one offline among them, it says offline; with any copy missing, that nothing could be loaded.
+        expect(notes([temporary(1, NOW - 2 * MIN), failed('x', null, null, true)])).toEqual([
+            { text: 'Offline. The factory could not be reached.', tone: 'retry' },
+        ]);
+    });
+
+    it('retries every temporary failure at once, and has no Retry where none can', async () => {
+        const one = vi.fn(() => Promise.resolve());
+        const two = vi.fn(() => Promise.resolve());
+        const [note] = failureNotes(
+            [
+                { kind: 'failed', message: NOT_ANSWERED, list: null, temporary: true, retry: one },
+                { kind: 'failed', message: 'x', list: null, unreachable: true, retry: two },
+            ],
+            NOW,
+        );
+        await note!.retry!();
+        expect([one.mock.calls.length, two.mock.calls.length]).toEqual([1, 1]);
+        expect(failureNotes([failed('x', null, null, true)], NOW)[0]!.retry).toBeUndefined();
+    });
+
+    it("keeps a lasting refusal red in the broker's words, with the copy's time", () => {
         expect(
-            failureNotes(
-                [failed('broker error', 1, NOW - 2 * MIN, false), failed('broker error', 1, NOW - 2 * MIN, false)],
-                NOW,
-            ),
-        ).toEqual([{ text: 'broker error Showing what was read 2 min ago.', tone: 'error' }]);
-        expect(failureNotes([failed('Sign in again.', null, null, false)], NOW)).toEqual([
+            notes([
+                failed('Not allowed here.', 1, NOW - 2 * MIN, false),
+                failed('Not allowed here.', 1, NOW - 2 * MIN, false),
+            ]),
+        ).toEqual([{ text: 'Not allowed here. Showing what was read 2 min ago.', tone: 'error' }]);
+        expect(notes([failed('Sign in again.', null, null, false)])).toEqual([
+            { text: 'Sign in again.', tone: 'error' },
+        ]);
+    });
+
+    it('puts the temporary note first, then each lasting one', () => {
+        expect(notes([failed('Sign in again.', null, null, false), failed('x', 1, NOW - MIN, true)])).toEqual([
+            { text: 'Offline. Showing what was read 1 min ago.', tone: 'retry' },
             { text: 'Sign in again.', tone: 'error' },
         ]);
     });

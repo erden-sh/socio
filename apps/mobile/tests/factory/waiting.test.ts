@@ -3,15 +3,23 @@ import { describe, expect, it } from 'vitest';
 import {
     acknowledgeResult,
     acknowledgeSession,
+    ANSWERED_ON_PHONE,
     answerQuestion,
+    APP_WORDS_HEADER,
+    type BrokerConnection,
     BrokerError,
     BrokerUnreachableError,
-    type BrokerConnection,
-    ANSWERED_ON_PHONE,
     decideApproval,
+    isTemporary,
     loadApprovalDetail,
     loadWaiting,
+    NOT_ALLOWED,
+    NOT_ANSWERED,
+    NOT_ANSWERED_ACTION,
+    NOT_THERE,
+    ReadTimeoutError,
     readWaiting,
+    REFUSED,
     type WaitingApproval,
     type WaitingQuestion,
     type WaitingResult,
@@ -287,9 +295,58 @@ describe('the answers', () => {
         await expect(loadWaiting(canceled, controller.signal)).rejects.toBe(abort);
     });
 
-    it('says the status when the answer is not the broker’s JSON (an Access page, say)', async () => {
-        const { conn } = connection(() => new Response('<html>login</html>', { status: 403 }));
-        await expect(loadWaiting(conn)).rejects.toMatchObject({ status: 403, message: 'The broker answered 403.' });
+    it('words a refusal plainly when the answer is not the broker’s JSON (an Access page, say)', async () => {
+        const page = (status: number) => () => new Response('<html>login</html>', { status });
+        await expect(loadWaiting(connection(page(403)).conn)).rejects.toMatchObject({
+            status: 403,
+            message: NOT_ALLOWED,
+        });
+        await expect(loadWaiting(connection(page(404)).conn)).rejects.toMatchObject({
+            status: 404,
+            message: NOT_THERE,
+        });
+        await expect(loadWaiting(connection(page(400)).conn)).rejects.toMatchObject({ status: 400, message: REFUSED });
+    });
+
+    // Owner, build 6023: a server's words for a 5xx ("Check server logs and database access") never show on the
+    // phone, and a failure that may pass by itself is temporary (a Retry, never red).
+    it("never shows a 5xx's own words, and tells a temporary failure from a lasting one", async () => {
+        const words = 'The server could not complete this request. Check server logs and database access.';
+        const answer = (status: number) => () => json({ error: words }, status);
+        const failed = (status: number) =>
+            loadWaiting(connection(answer(status)).conn).catch((error: unknown) => error);
+        for (const status of [500, 502, 503, 504, 408, 429]) {
+            const error = await failed(status);
+            expect(error).toMatchObject({ status, message: NOT_ANSWERED });
+            expect(isTemporary(error)).toBe(true);
+        }
+        // A broker's 4xx keeps its own words, written for people; a read's 403 is said plainly.
+        expect(await failed(409)).toMatchObject({ message: words });
+        expect(await failed(403)).toMatchObject({ message: NOT_ALLOWED });
+        for (const status of [403, 404, 409]) {
+            expect(isTemporary(await failed(status))).toBe(false);
+        }
+        expect(isTemporary(new BrokerUnreachableError())).toBe(true);
+        expect(isTemporary(new ReadTimeoutError())).toBe(true);
+        expect(isTemporary(new TypeError("The broker's goal isn't text."))).toBe(false);
+        // The app's own words (plugin-transport.ts marks them) show as they are, whatever the status.
+        const own = () =>
+            new Response(JSON.stringify({ error: 'mac-mini didn’t answer in time. Try again.' }), {
+                status: 504,
+                headers: { [APP_WORDS_HEADER]: '1' },
+            });
+        expect(await loadWaiting(connection(own).conn).catch((error: unknown) => error)).toMatchObject({
+            status: 504,
+            message: 'mac-mini didn’t answer in time. Try again.',
+        });
+    });
+
+    it('says an action the factory did not answer may still have been done', async () => {
+        const { conn } = connection(() => json({ error: 'broker error' }, 500));
+        await expect(decideApproval(conn, { id: 9 }, 'allow', 'Checked')).rejects.toMatchObject({
+            status: 500,
+            message: NOT_ANSWERED_ACTION,
+        });
     });
 });
 

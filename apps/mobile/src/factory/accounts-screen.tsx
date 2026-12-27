@@ -7,6 +7,7 @@ import { Banner, Screen, Text, usePullToRefresh } from '../ui';
 
 import { accountMetaLine, NO_ACCOUNTS, parkedLine, windowLine } from './accounts-view';
 import { useConnection } from './connection';
+import { FailureBanners } from './failure-banners';
 import { FactoryCard } from './phone-ui';
 import { useAccounts } from './use-accounts';
 import { useNames } from './use-resource';
@@ -43,7 +44,7 @@ function ConnectedAccounts({
     return (
         <Screen testID="accounts-screen" edges={EDGES} refreshControl={refreshControl}>
             {header}
-            {state.kind === 'failed' ? <Banner tone="error">{state.message}</Banner> : null}
+            <FailureBanners states={[state]} />
             {state.kind === 'ready' && list?.accounts.length === 0 ? (
                 <Text tone="muted" className="text-center">
                     {NO_ACCOUNTS}

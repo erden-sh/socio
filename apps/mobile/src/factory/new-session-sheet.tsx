@@ -1,5 +1,5 @@
 import { StackActions, useNavigation, usePreventRemove, useRoute } from '@react-navigation/native';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -10,6 +10,7 @@ import { useActionMenu } from '../screens/action-menu';
 import { Banner, GroupedCard, RowSeparator, ROW_INSET, Screen, Text } from '../ui';
 
 import { useConnection } from './connection';
+import { FailureBanners } from './failure-banners';
 import {
     currentChoices,
     kindChoices,
@@ -172,7 +173,7 @@ function ConnectedForm({
         <Form
             connection={connection}
             list={list}
-            failure={state.kind === 'failed' ? state.message : null}
+            failure={<FailureBanners states={[state]} />}
             done={refresh}
             onState={onState}
             started={started}
@@ -194,7 +195,8 @@ function Form({
 }: {
     readonly connection: BrokerConnection;
     readonly list: WorkList | null;
-    readonly failure: string | null;
+    /** What failed to read the work list (failure-banners.tsx): a quiet Retry or a red line, or nothing. */
+    readonly failure: ReactNode;
     readonly done: () => Promise<void>;
     readonly onState: (state: { readonly draft: boolean; readonly busy: boolean }) => void;
     readonly started: (task: string) => void;
@@ -231,7 +233,7 @@ function Form({
                 cancelDisabled={busy}
                 start={{ onPress: go, disabled: missing !== null, busy, hint: missing }}
             />
-            {failure === null ? null : <Banner tone="error">{failure}</Banner>}
+            {failure}
             {list !== null && profiles.length === 0 ? (
                 <Banner tone="info">No account profile here may start work from the phone.</Banner>
             ) : null}

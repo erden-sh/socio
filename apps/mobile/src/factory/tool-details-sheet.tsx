@@ -12,7 +12,7 @@ import { Banner, Text } from '../ui';
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
-import { transcriptState } from './live-session-screen';
+import { transcriptStates } from './live-session-screen';
 import { FactoryButton, FactoryCard, WideBox } from './phone-ui';
 import { SheetBody } from './sheet-parts';
 import {
@@ -66,7 +66,7 @@ function ConnectedDetails({
     const view = useSyncExternalStore(reader.subscribe, reader.get);
     const found = findGroup(transcriptRows(view.items), group);
     // A read that failed since says so over what this phone last read, with when it read it.
-    const failure = <FailureBanners states={[transcriptState(view)]} />;
+    const failure = <FailureBanners states={transcriptStates(view, reader)} />;
     if (found === null) {
         return (
             <SheetBody testID="tool-details">

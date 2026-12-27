@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { LOCAL_MACHINE_ID, loadMachines, readAppMachines, readMachines } from '../../src/net/factory/machines';
 import { createPluginConnection } from '../../src/net/factory/plugin-transport';
-import type { BrokerConnection } from '../../src/net/factory/waiting';
+import { type BrokerConnection, NOT_ANSWERED } from '../../src/net/factory/waiting';
 
 const GIB = 1024 ** 3;
 const snapshot = {
@@ -83,7 +83,8 @@ describe('the machines', () => {
 
     it('says Live is not shown when the broker answers 404, and fails on anything else', async () => {
         expect(await loadMachines(connection({ error: 'live view is not shown' }, 404))).toEqual({ shown: false });
-        await expect(loadMachines(connection({ error: 'boom' }, 500))).rejects.toThrow('boom');
+        // A 5xx's own words are for the server's admins: the phone says it plainly (owner, build 6023).
+        await expect(loadMachines(connection({ error: 'boom' }, 500))).rejects.toThrow(NOT_ANSWERED);
     });
 
     it("reads the plugin's Live board: every linked machine by its name, stale ones out of reach", () => {
@@ -396,6 +397,6 @@ describe("the plugin's machines read", () => {
             headers: () => ({}),
             fetch: () => Promise.resolve(new Response(JSON.stringify({ error: 'boom' }), { status: 500 })),
         };
-        await expect(loadMachines(broken)).rejects.toThrow('boom');
+        await expect(loadMachines(broken)).rejects.toThrow(NOT_ANSWERED);
     });
 });
