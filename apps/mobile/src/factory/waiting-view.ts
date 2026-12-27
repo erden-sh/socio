@@ -1,5 +1,7 @@
 import type { WaitingItem, WaitingList } from '../net/factory/waiting';
 
+import { whoWords } from './profile-words';
+
 // What the Waiting screen says about the broker's list, without React Native, so Node tests hold it.
 // The broker sorts approvals first, then oldest first; this keeps that order and adds the words.
 
@@ -30,9 +32,9 @@ export function groupWaiting(list: WaitingList): readonly WaitingGroup[] {
     })).filter((group) => group.items.length > 0);
 }
 
-/** "Work · Main": the account, then the profile's label, as the broker names them. */
+/** "Work · Main": the account, then the profile's name, as the broker names them (never a made-up label). */
 export function sourceLine(item: WaitingItem): string {
-    return item.account === null ? item.label : `${item.account} · ${item.label}`;
+    return whoWords(item.account, item.label);
 }
 
 /** A row's meta line: who it came from and when. Names only, never the task's id. */

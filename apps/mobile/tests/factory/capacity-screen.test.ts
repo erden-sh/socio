@@ -113,23 +113,34 @@ describe('Capacity when a read fails', () => {
         refreshed.length = 0;
     });
 
-    it('counts what is working only when the tasks and the sessions both answered', () => {
-        expect(stat(render(h(CapacityScreen)), 'capacity-working')).toBe('0 sessions running');
+    it('counts the open sessions only when the tasks and the sessions both answered', () => {
+        expect(stat(render(h(CapacityScreen)), 'capacity-working')).toBe('0 sessions open');
         states.sessions = FAILED;
         const tree = render(h(CapacityScreen));
-        expect(stat(tree, 'capacity-working')).toBe('– sessions running');
+        expect(stat(tree, 'capacity-working')).toBe('– sessions open');
         expect(texts(tree, 'banner')).toContain('Sessions could not be read.');
     });
 
-    it('counts nothing while what waits on you is loading, failed or partial (Sol r2)', () => {
+    it("counts the machines' own sessions when they say them, as the rows under it do (factory-393)", () => {
+        const machine = (id: string, sessions: number) => ({
+            id,
+            label: id,
+            state: 'ok',
+            load5: 2,
+            cores: 16,
+            memoryUsed: 0.4,
+            gatesRunning: 0,
+            gatesQueued: null,
+            readAt: 1,
+            sessions,
+        });
+        states.machines = {
+            kind: 'ready',
+            list: { shown: true, machines: [machine('beastie', 8), machine('rog', 1)], at: 1 },
+        };
+        // Open is every live session the machines list, whatever waits on you.
         states.waiting = { kind: 'loading' };
-        expect(stat(render(h(CapacityScreen)), 'capacity-working')).toBe('– sessions running');
-        states.waiting = { kind: 'failed', message: 'Waiting could not be read.', list: READY_WAITING.list };
-        expect(stat(render(h(CapacityScreen)), 'capacity-working')).toBe('– sessions running');
-        states.waiting = { kind: 'ready', list: { ...READY_WAITING.list, unreadable: 2 } };
-        const partial = render(h(CapacityScreen));
-        expect(stat(partial, 'capacity-working')).toBe('– sessions running');
-        expect(texts(partial, 'banner').some((text) => text.includes('may be waiting on you'))).toBe(true);
+        expect(stat(render(h(CapacityScreen)), 'capacity-working')).toBe('9 sessions open');
     });
 
     it('says what a failed read of what waits on you means, and reads it again on a pull', async () => {
@@ -241,7 +252,8 @@ describe("Capacity's layout (factory-328)", () => {
                             sessions: null,
                         },
                         machine('mini'),
-                        // Online with no current reading: no sessions part, never "0 sessions".
+                        // Online with no current reading: what the tasks and sessions lists put on it, as the tile counts
+                        // it (factory-393; it was no count at all, which left the tile and the rows apart).
                         { ...machine('spare'), kind: null, sessions: null, gatesRunning: null, gatesQueued: null },
                     ],
                     at: NOW,
@@ -264,7 +276,7 @@ describe("Capacity's layout (factory-328)", () => {
             .map((node) => String(node.props.children));
         expect(lines.some((line) => line.startsWith('3 sessions'))).toBe(true);
         expect(lines).toContain('Offline · last seen just now');
-        expect(lines).toContain('load OK');
+        expect(lines).toContain('0 sessions · load OK');
     });
 
     it('draws no empty card when there are no accounts or machines to show', () => {
@@ -301,10 +313,10 @@ describe('an account whose read carries no 5-hour window', () => {
             .map((node) => [node.props.accessibilityRole ?? null, node.props.accessibilityLabel]);
     const page = () => render(h(AccountPage, { route: { params: { harness: 'claude', account: 'Main' } } } as never));
 
-    it('says no 5-hour limit was reported, with no meter, when the weekly one is there', () => {
+    it('says Claude reports no 5-hour window, with no meter, when the weekly one is there (factory-393)', () => {
         withUsage(null, 40);
-        expect(fiveHour(render(h(CapacityScreen)))).toEqual([[null, '5-hour: No 5-hour limit reported']]);
-        expect(fiveHour(page())).toEqual([[null, '5-hour window: No 5-hour limit reported']]);
+        expect(fiveHour(render(h(CapacityScreen)))).toEqual([[null, '5-hour: Claude reports none for this account']]);
+        expect(fiveHour(page())).toEqual([[null, '5-hour window: Claude reports none for this account']]);
     });
 
     it('keeps the meter, reading unknown, when neither window was reported', () => {

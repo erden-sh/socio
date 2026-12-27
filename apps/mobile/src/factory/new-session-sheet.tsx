@@ -20,6 +20,7 @@ import {
     type StartChoices,
 } from './new-session-view';
 import { FactoryButton, FactoryField, PickerRow } from './phone-ui';
+import { profileChoiceNames } from './profile-words';
 import { DISCARD_SESSION, DISCARD_SESSION_QUESTION, newSessionLeave } from './sessions-view';
 import { useStart } from './use-start';
 import { useWork } from './use-work';
@@ -210,6 +211,7 @@ function Form({
     // Every choice is checked against the list as it reads now: a refresh can take any of them away.
     const { profile: chosenProfile, cwd: chosenCwd, kind } = currentChoices(list, chosen);
     const folders = profileFolders(list, chosenProfile);
+    const choiceNames = profileChoiceNames(profiles.map((candidate) => candidate.label));
     const draft = goal.trim() !== '';
     useEffect(() => {
         onState({ draft, busy });
@@ -248,13 +250,17 @@ function Form({
             <GroupedCard testID="new-session-choices">
                 <PickerRow
                     title="Profile"
-                    value={chosenProfile}
+                    value={chosenProfile === null ? null : (choiceNames.get(chosenProfile) ?? chosenProfile)}
                     hint="Chooses whose accounts run it."
                     disabled={busy || profiles.length === 0}
                     onPress={() =>
                         pick(
                             'Profile',
-                            profiles.map((candidate) => ({ name: candidate.label, label: candidate.label })),
+                            // The label is what the start request sends; a made-up one shows as "Unnamed profile".
+                            profiles.map((candidate) => ({
+                                name: candidate.label,
+                                label: choiceNames.get(candidate.label) ?? candidate.label,
+                            })),
                             (name) => setChosen((was) => ({ ...was, profile: name, folder: null })),
                         )
                     }

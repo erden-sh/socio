@@ -40,6 +40,7 @@ import {
     togglePick,
 } from './inbox-view';
 import { FactoryButton, FactoryCard, FactoryField } from './phone-ui';
+import { fromWords } from './profile-words';
 import { RequestDetail, RequestSummary } from './request-summary';
 import { requestFromDetail, requestFromText } from './request-view';
 import { SheetBody, SheetHead } from './sheet-parts';
@@ -118,7 +119,12 @@ function ConnectedSessionAsk({
     const kind = sessionAskKind(item);
     return (
         <SheetBody testID="inbox-session-ask">
-            <SheetHead title={item.name} subtitle={[sessionAskWord(item), item.label, ago(item.at, now)].join(' · ')} />
+            <SheetHead
+                title={item.name}
+                subtitle={[sessionAskWord(item), fromWords(item.account, item.label), ago(item.at, now)]
+                    .filter((part) => part !== null)
+                    .join(' · ')}
+            />
             {kind === 'permission' ? (
                 <PermissionBody connection={connection} item={item} busy={busy} decide={decide} approve={approve} />
             ) : null}

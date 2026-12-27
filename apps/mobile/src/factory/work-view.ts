@@ -1,5 +1,6 @@
 import type { WorkTask } from '../net/factory/work';
 
+import { whoWords } from './profile-words';
 import { ago } from './waiting-view';
 
 // What the Work screen says about a task, without React Native, so Node tests hold it.
@@ -13,9 +14,9 @@ export function stateLine(task: WorkTask): string {
     return reason === null ? base : `${base}: ${reason.replaceAll('_', ' ')}`;
 }
 
-/** "Work · Main": the account, then the profile's label. */
+/** "Work · Main": the account, then the profile's name (never a made-up label: profile-words.ts). */
 export function whoLine(task: WorkTask): string {
-    return task.account === null ? task.label : `${task.account} · ${task.label}`;
+    return whoWords(task.account, task.label);
 }
 
 /** A task row's meta line: who runs it and its last activity. Names only, never the task's id. */

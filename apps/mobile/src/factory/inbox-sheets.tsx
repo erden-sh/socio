@@ -17,6 +17,7 @@ import { DecideButtons } from './decide-buttons';
 import type { InboxStack } from './inbox-screen';
 import { ANSWERED, type Closable, findApproval, findQuestion, sheetSubtitle, submitThenClose } from './inbox-view';
 import { FactoryButton, FactoryCard, FactoryField } from './phone-ui';
+import { fromTitle, fromWords } from './profile-words';
 import { CHOICE_PLACEHOLDER } from './question-panel';
 import { RequestDetail, RequestSummary } from './request-summary';
 import { taskRequest } from './request-view';
@@ -90,7 +91,10 @@ function ConnectedAnswer({
         );
     return (
         <SheetBody testID="inbox-answer">
-            <SheetHead title={item.label} subtitle={sheetSubtitle(item, list?.now ?? Date.now())} />
+            <SheetHead
+                title={fromTitle(item.account, item.label)}
+                subtitle={sheetSubtitle(item, list?.now ?? Date.now())}
+            />
             <Text variant="title3" weight="semibold">
                 {item.text}
             </Text>
@@ -187,7 +191,9 @@ function ConnectedApproval({
         <SheetBody testID="inbox-approval">
             <SheetHead
                 title={detail.kind === 'ready' ? `Approve ${detail.detail.tool}?` : 'Approve?'}
-                subtitle={[item.label, sheetSubtitle(item, now)].join(' · ')}
+                subtitle={[fromWords(item.account, item.label), sheetSubtitle(item, now)]
+                    .filter((part) => part !== null)
+                    .join(' · ')}
             />
             {detail.kind === 'ready' ? (
                 <FactoryCard className="gap-2 rounded-3xl p-4">
