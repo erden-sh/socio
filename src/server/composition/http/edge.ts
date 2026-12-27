@@ -297,10 +297,13 @@ export function isLockBusy(error: unknown): boolean {
 }
 
 /**
- * The answering step's pattern and, when that was a middleware (`/*`), the
- * route the request was for: the first endpoint matched after it, which is
- * the one that would have answered. Not the last match: the web's
- * `app.all('/api/*')` and `app.all('*')` come after every API route.
+ * The answering step's pattern and, when that may have been a middleware,
+ * the route the request was for. A step registered for a method (`get`,
+ * `post`, a sub-app's routes) is the endpoint. One registered for any method
+ * (`use`, `all`) is for the first route after it registered for a method,
+ * or, when it takes `next`, the first endpoint after it of any kind (an
+ * `all` proxy). Never just the last match: the web's `app.all('/api/*')`
+ * and `app.all('*')` come after every API route.
  */
 function patternOf(c: Parameters<Parameters<Hono<AppEnv>['onError']>[0]>[1]) {
     try {
@@ -310,14 +313,20 @@ function patternOf(c: Parameters<Parameters<Hono<AppEnv>['onError']>[0]>[1]) {
         if (!step) {
             return '';
         }
-        const target = isMiddleware(step.handler)
-            ? routes.slice(index + 1).find((route) => !isMiddleware(route.handler))?.path
-            : undefined;
-        return target && target !== step.path ? `${step.path} (for ${target})` : step.path;
+        const later = routes.slice(index + 1);
+        const target =
+            step.method === METHOD_NAME_ALL
+                ? (later.find((route) => route.method !== METHOD_NAME_ALL) ??
+                  (isMiddleware(step.handler) ? later.find((route) => !isMiddleware(route.handler)) : undefined))
+                : undefined;
+        return target && target.path !== step.path ? `${step.path} (for ${target.path})` : step.path;
     } catch {
         return '';
     }
 }
+
+/** How Hono records a `use` or `all` registration's method. */
+const METHOD_NAME_ALL = 'ALL';
 
 /**
  * Whether a registered handler is a middleware: it takes `next`, as Hono

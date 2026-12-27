@@ -165,7 +165,7 @@ describe('the last-resort answer’s log line', () => {
         });
         const app = new Hono<AppEnv>();
         mountErrorAnswer(app);
-        app.use('*', (_c, _next) => {
+        app.use('*', () => {
             throw new Error('lost ada@example.com');
         });
         app.get('/api/issues/:id', (c) => c.text('ok'));
@@ -202,6 +202,29 @@ describe('the last-resort answer’s log line', () => {
         expect((await app.request('/api/issues/ada-private')).status).toBe(500);
         expect(lines[0]).toMatch(/^API request failed: GET \/api\/\* \(for \/api\/issues\/:id\): Error: at /);
     });
+    it('names an any-method endpoint a middleware failed for, and one that threw by itself alone', async () => {
+        const lines: string[] = [];
+        vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+            lines.push(args.map(String).join(' '));
+        });
+        const app = new Hono<AppEnv>();
+        mountErrorAnswer(app);
+        app.use('/api/proxy/a/*', (_c, _next) => {
+            throw new Error('ada');
+        });
+        app.all('/api/proxy/*', (c) => {
+            if (c.req.path.startsWith('/api/proxy/b/')) {
+                throw new Error('ada');
+            }
+            return c.text('ok');
+        });
+        app.all('/api/*', (c) => c.text('not found', 404));
+        app.all('*', (c) => c.text('page'));
+        expect((await app.request('/api/proxy/a/ada-private')).status).toBe(500);
+        expect((await app.request('/api/proxy/b/ada-private')).status).toBe(500);
+        expect(lines[0]).toMatch(/^API request failed: GET \/api\/proxy\/a\/\* \(for \/api\/proxy\/\*\): Error: at /);
+        expect(lines[1]).toMatch(/^API request failed: GET \/api\/proxy\/\*: Error: at /);
+    });
 });
 
 describe('a read that meets a locked database at the last-resort answer', () => {
@@ -216,7 +239,7 @@ describe('a read that meets a locked database at the last-resort answer', () => 
     const appThrowing = (error: unknown) => {
         const app = new Hono<AppEnv>();
         mountErrorAnswer(app);
-        app.use('*', (_c, _next) => {
+        app.use('*', () => {
             throw error;
         });
         app.post('/api/x', (c) => c.text('ok'));
