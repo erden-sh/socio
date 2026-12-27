@@ -20,13 +20,15 @@ import {
 //   DB keys and the cookie jars stay where an earlier build put them, in the app's own group (its
 //   default, `$(AppIdentifierPrefix)<bundle id>`). Only the push keys go to the shared group, written
 //   with an explicit `accessGroup`. Personal Team builds strip both (personal-team.ts).
-// - iOS `com.apple.security.application-groups`: `group.<bundle id>`, whose container holds the
-//   notification service extension's inbox files (targets/notification-service, which has the same
-//   group and the shared keychain group alone). The vendored Personal Team strip drops it.
-// - iOS Info.plist keys that tell modules/socio-push where its items go: the shared keychain group's
-//   suffix (the module puts the app's own group, read from the keychain, before it) and the app group
-//   whose container holds the extension's inbox files. Personal Team builds strip both too, so the
-//   push keys stay in the app's own group there.
+// - No iOS app group (`com.apple.security.application-groups`): automatic signing with the App Store
+//   Connect API key can't register one or attach it to the App IDs, so a build with one fails to sign
+//   (socio-225). The extension shares only the keychain group, which needs no registration (it is
+//   prefixed by the team's App ID prefix, which every profile allows), and the iOS app reads what
+//   the extension's inbox files told from the delivered notifications instead
+//   (src/platform/presented-inbox.ts).
+// - The iOS Info.plist key that tells modules/socio-push where its items go: the shared keychain
+//   group's suffix (the module puts the app's own group, read from the keychain, before it).
+//   Personal Team builds strip it too, so the push keys stay in the app's own group there.
 // - Android: Firebase sends nothing on its own. No token at first launch (auto-init off; the app asks
 //   for one after the person allows notifications), no Analytics and no delivery metrics.
 // - Android's `google-services.json`, which carries the Firebase project's ids, is read at prebuild
@@ -68,20 +70,15 @@ export function googleServicesFile(env: Record<string, string | undefined>, proj
 export const NO_FCM_WARNING =
     'GOOGLE_SERVICES_JSON is unset, so this Android build has no FCM and receives no push. Set it to the path of google-services.json (apps/mobile/README.md).';
 
-/** The app group the app shares with its notification service extension: `group.<bundle id>`. */
-export function appGroup(bundleIdentifier: string): string {
-    return `group.${bundleIdentifier}`;
+/** The Info.plist keys modules/socio-push reads (its README, Groups), by name. */
+export function pushInfoPlist(): Record<(typeof PUSH_INFO_PLIST_KEYS)[number], string> {
+    return { SocioPushKeychainGroupSuffix: SHARED_KEYCHAIN_SUFFIX };
 }
 
-/** The Info.plist keys modules/socio-push reads (its README, Groups), by name, for a bundle id. */
-export function pushInfoPlist(bundleIdentifier: string): Record<(typeof PUSH_INFO_PLIST_KEYS)[number], string> {
-    return { SocioPushKeychainGroupSuffix: SHARED_KEYCHAIN_SUFFIX, SocioPushAppGroup: appGroup(bundleIdentifier) };
-}
-
-/** The entitlement that lists the app's app groups, which it shares with the extension. */
+/** The app group entitlement, which no build has (see above): tests/native-config.test.ts checks it. */
 export const APP_GROUPS_ENTITLEMENT = 'com.apple.security.application-groups';
 
-export const PUSH_INFO_PLIST_KEYS = ['SocioPushKeychainGroupSuffix', 'SocioPushAppGroup'] as const;
+export const PUSH_INFO_PLIST_KEYS = ['SocioPushKeychainGroupSuffix'] as const;
 
 const withPush: ConfigPlugin = (config) => {
     const withGroups = withInfoPlist(config, (next) => {
@@ -89,7 +86,7 @@ const withPush: ConfigPlugin = (config) => {
         if (!id) {
             throw new Error('plugins/push.ts needs ios.bundleIdentifier.');
         }
-        Object.assign(next.modResults, pushInfoPlist(id));
+        Object.assign(next.modResults, pushInfoPlist());
         return next;
     });
     const withKeychain = withEntitlementsPlist(withGroups, (next) => {
@@ -98,7 +95,7 @@ const withPush: ConfigPlugin = (config) => {
             throw new Error('plugins/push.ts needs ios.bundleIdentifier.');
         }
         next.modResults['keychain-access-groups'] = keychainGroups(id);
-        next.modResults[APP_GROUPS_ENTITLEMENT] = [appGroup(id)];
+        delete next.modResults[APP_GROUPS_ENTITLEMENT];
         return next;
     });
     // In the Android mod, so only a prebuild that makes the Android project warns.

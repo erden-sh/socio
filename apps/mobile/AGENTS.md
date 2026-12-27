@@ -1222,15 +1222,17 @@ natively and decrypts pushes with them:
   writes; Personal Team builds strip them, so their push items stay in the app's own group.
 - **`deleteKeys(workspace)`** deletes the keys, the flags and the registrations that point at the
   workspace. `readInbox` and `deleteInbox` read and delete the extension's per-push files
-  (`inbox/<uuid>.json` in the app group: workspace id, link, tag, time; never a title or body).
+  (`inbox/<uuid>.json` in an app group: workspace id, link, tag, time; never a title or body). On iOS
+  they read empty: no build has an app group (socio-225, below).
 - Ids are checked in the wrapper before a keychain account or file name is made of them. Diagnostics'
   Push keys check uses a scratch key for the made-up id `diagnostics`, never a workspace's.
 - **iOS's notification service extension** (`targets/notification-service`, through
   `@bacons/apple-targets`; every variant's build, the Factory app's too, but a Personal Team one) decrypts
   each push and shows its title and body by `ios/Shared/PushContentMapper.swift`, Android's rules
   (socio-push's README, Extension): without it iOS shows the relay's "Socio" / "Open the app" for every
-  push (socio-225). It is `<bundle id>.NotificationService`, sharing `group.<bundle id>` (the app gets it
-  from `plugins/push.ts`) and the push keychain group alone; its `Shared` links to each of socio-push's shared files.
+  push (socio-225). It is `<bundle id>.NotificationService`, sharing the push keychain group alone, with
+  no app group: automatic signing with the App Store Connect API key can't register one, so an archive
+  with one fails to sign, while a keychain group needs no registration; it writes no inbox file; its `Shared` links to each of socio-push's shared files.
 
 ## Push subscriptions
 
@@ -1369,7 +1371,9 @@ in `src/platform/push-taps.ts`, which launch starts after push:
   (`chatOnScreen`, only `/chats/<id>`, compared without its fragment: `isOnScreen`) and shows the rest,
   never setting the badge; on Android the messaging service decides, told the chat on screen through
   `setScreen` on each screen or scope change.
-- **The inbox files** (socio-push's `readInbox`) are read once launch opened the first scope, on each
+- **The inbox** (Android: socio-push's `readInbox` files; iOS: each delivered notification's
+  `userInfo.socio`, `src/platform/presented-inbox.ts`, plus one that comes in front, handled ids kept
+  for the launch, since iOS's build has no app group for files) is read once launch opened the first scope, on each
   return, as another workspace's scope opens, and (iOS) as a notification comes in front. The open
   workspace's are handled and deleted (`inboxPulls`): a `tag` pulls that conversation's history (from disk
   first when memory doesn't hold it) and its steering while held, and the shell; a link of `/` the shell

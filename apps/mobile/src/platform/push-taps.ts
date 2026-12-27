@@ -5,6 +5,7 @@ import {
     clearLastNotificationResponse,
     DEFAULT_ACTION_IDENTIFIER,
     getLastNotificationResponse,
+    getPresentedNotificationsAsync,
     type NotificationResponse,
     setNotificationHandler,
 } from 'expo-notifications';
@@ -46,6 +47,7 @@ import {
     iosApprovalNotifications,
     noApprovalNotifications,
 } from './approval-notifications';
+import { createPresentedInbox } from './presented-inbox';
 
 // Notification taps, the foreground and the inbox files on the phone
 // (src/push/taps.ts and inbox.ts):
@@ -57,9 +59,11 @@ import {
 //   'active', then `onTap`), the messaging service's target under its token;
 //   the service hides the chat on screen itself, told which it is through
 //   `setScreen`.
-// - Both: the inbox files are read once launch has opened the first scope, on
+// - Both: the inbox is read once launch has opened the first scope, on
 //   each return, as another workspace's scope opens, and (iOS) as a
-//   notification comes while the app is in front (Android: as socio-push's
+//   notification comes while the app is in front. On iOS it is the delivered
+//   notifications' targets (presented-inbox.ts: the build has no app group for
+//   files, socio-225); on Android socio-push's files (Android: as socio-push's
 //   service posts an approval's push, `onDelivered`). After each read, a pass
 //   clears the delivered notifications of approvals no longer pending
 //   (src/push/approval-cleanup.ts, through approval-notifications.ts); a
@@ -223,9 +227,12 @@ export function startPushTaps(store: Store): void {
         onError: warn,
     });
 
+    const presented =
+        Platform.OS === 'ios' ? createPresentedInbox({ presented: getPresentedNotificationsAsync }) : null;
     const inbox = createInboxDrain({
-        read: async () => (hasSocioPush() ? readInbox() : { entries: [], unreadable: [] }),
-        remove: (ids) => deleteInbox(ids),
+        read: async () =>
+            presented !== null ? presented.read() : hasSocioPush() ? readInbox() : { entries: [], unreadable: [] },
+        remove: (ids) => (presented !== null ? presented.remove(ids) : deleteInbox(ids)),
         open: openWorkspace,
         known: async (id) => (await store.registry.get(id)) !== null,
         pull: (workspaceId, pulls) => {
@@ -294,7 +301,10 @@ export function startPushTaps(store: Store): void {
             respond(launch);
         }
         addNotificationResponseReceivedListener(respond);
-        addNotificationReceivedListener(drain);
+        addNotificationReceivedListener((notification) => {
+            presented?.receive(notification);
+            drain();
+        });
     } else if (hasSocioPush()) {
         const tapped = (target: PushTarget) => tap(target);
         addTapListener(tapped);

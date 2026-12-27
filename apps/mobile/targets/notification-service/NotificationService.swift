@@ -56,19 +56,10 @@ final class NotificationService: UNNotificationServiceExtension {
       // The ciphertext stays out of what the app and the system keep: the target is all a tap needs.
       info.removeValue(forKey: "p")
       info[PushContentMapper.userInfoKey] = target.userInfo
+      // No inbox file: the build has no app group (socio-225). The app reads the target from the
+      // delivered notification instead (src/platform/presented-inbox.ts).
       content.userInfo = info
-      if shown.inbox {
-        try? PushInbox(appGroup: appGroup).write(PushContentMapper.inboxFile(target, receivedAtMs: nowMs))
-      }
     }
     return content
-  }
-
-  /// `group.<app bundle id>`: the extension's bundle id is the app's plus `.NotificationService`.
-  private static var appGroup: String? {
-    guard let id = Bundle.main.bundleIdentifier, id.hasSuffix(".NotificationService") else {
-      return nil
-    }
-    return "group." + id.dropLast(".NotificationService".count)
   }
 }
