@@ -105,7 +105,7 @@ vi.mock('../../src/ui', () => ({
 }));
 vi.mock('../../src/factory/sheet-parts', () => ({
     SheetBody: ({ children }: { children: ReactNode }) => h('sheet', null, children),
-    SheetHead: ({ title }: { title: string }) => h('head', { title }),
+    SheetHead: ({ title, subtitle }: { title: string; subtitle?: string }) => h('head', { title, subtitle }),
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
     SectionTitle: ({ children }: { children: ReactNode }) => h('text', null, children),
@@ -764,7 +764,12 @@ describe('a profile with no name the owner set (factory-393)', () => {
         for (const view of views) {
             expect(everything(view.tree)).not.toContain(MADE_UP);
         }
-        // The account stands in for it where a line names where something came from.
+        // The account stands in for it where a line names where something came from: the card, and both sheets'
+        // subtitles.
+        const subtitle = (tree: ReactTestRenderer) =>
+            String(tree.root.findByType('head' as never).props.subtitle ?? '');
         expect(everything(views[0]!.tree)).toContain(approval.account ?? '');
+        expect(subtitle(views[2]!.tree)).toContain(approval.account ?? '');
+        expect(subtitle(views[3]!.tree)).toContain(unnamed.sessionApprovals[0]!.account ?? '');
     });
 });

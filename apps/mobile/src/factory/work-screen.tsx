@@ -11,6 +11,7 @@ import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
 import { FactoryButton, FactoryCard, FactoryField, SectionTitle } from './phone-ui';
+import { profileChoiceNames } from './profile-words';
 import { useStart } from './use-start';
 import { useWork } from './use-work';
 import { NO_WORK, orderTasks, startProblem, stateLine, usageLine, workMetaLine } from './work-view';
@@ -139,16 +140,17 @@ export function StartTask({
     if (list.profiles.length === 0) {
         return null;
     }
+    // The label is what the start sends; a made-up one shows as "Unnamed profile" (profile-words.ts).
+    const choiceNames = profileChoiceNames(list.profiles.map((candidate) => candidate.label));
     return (
         <FactoryCard className="gap-2 rounded-2xl p-4" testID="work-start">
             <Text variant="row-title">Start a task</Text>
             <SectionTitle>Account profile</SectionTitle>
             <View className="flex-row flex-wrap gap-2">
-                {/* A profile's label is its only name in this choice, made up or not (profile-words.ts). */}
                 {list.profiles.map((candidate) => (
                     <FactoryButton
                         key={candidate.label}
-                        label={candidate.label}
+                        label={choiceNames.get(candidate.label) ?? candidate.label}
                         variant={candidate.label === profile ? 'tinted' : 'secondary'}
                         onPress={() => {
                             setProfile(candidate.label);

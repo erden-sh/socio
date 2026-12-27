@@ -76,3 +76,15 @@ describe("a profile's name beside its account", () => {
         expect(taskHeader({ task: 't-1', goal: ' ', label: MADE_UP }, null, null).who).toBe(UNNAMED_TASK);
     });
 });
+
+describe('a choice between profiles', () => {
+    it('says "Unnamed profile" for one made-up label, numbered when there are several', async () => {
+        const { profileChoiceNames } = await import('../../src/factory/profile-words');
+        expect([...profileChoiceNames(['Main', MADE_UP]).values()]).toEqual(['Main', 'Unnamed profile']);
+        expect([...profileChoiceNames([MADE_UP, 'Main', 'x-1193bdb6cbf6']).values()]).toEqual([
+            'Unnamed profile 1',
+            'Main',
+            'Unnamed profile 2',
+        ]);
+    });
+});

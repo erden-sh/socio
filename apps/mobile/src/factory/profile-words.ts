@@ -2,9 +2,9 @@
 //
 // The broker names a profile by the owner's `alias:` in profiles.yaml, else by its `label:`, else by a label
 // it made up: `p-` and 12 hex digits (a Codex home's is `x-`). A made-up one means nothing to a person, so
-// the app never shows it: the account's name stands alone, and the session info says the profile has no
-// name. The label stays the profile's key everywhere else (the owner map), and the name in a choice between
-// profiles (New session, Start a task), where two unnamed ones must stay apart.
+// the app never shows it: the account's name stands alone, the session info says the profile has no name, and
+// a choice between profiles (New session, Start a task) says "Unnamed profile", numbered when there are several.
+// The label stays the profile's key: what a choice sends, and the owner map.
 
 /** A label the broker made up for a profile or a Codex home with no name the owner set. */
 const GENERATED_LABEL = /^[px]-[0-9a-f]{12}$/;
@@ -26,6 +26,23 @@ export const fromWords = (account: string | null, label: string): string | null 
 /** A title that must name where it came from: `fromWords`, else `NO_PROFILE_NAME`. */
 export const fromTitle = (account: string | null, label: string): string =>
     fromWords(account, label) ?? NO_PROFILE_NAME;
+
+/** A profile with no name the owner set, in a choice between profiles. */
+export const UNNAMED_PROFILE = 'Unnamed profile';
+
+/**
+ * Each profile's name in a choice between them, by its label (the key the choice sends): its own name, else
+ * "Unnamed profile", numbered in the list's order when there are several, so they stay apart.
+ */
+export function profileChoiceNames(labels: readonly string[]): ReadonlyMap<string, string> {
+    const unnamed = labels.filter(isGeneratedLabel);
+    return new Map(
+        labels.map((label) => {
+            const at = unnamed.indexOf(label);
+            return [label, at < 0 ? label : unnamed.length === 1 ? UNNAMED_PROFILE : `${UNNAMED_PROFILE} ${at + 1}`];
+        }),
+    );
+}
 
 /** A task card's header when it has nothing else to say: no goal, and a made-up label. */
 export const UNNAMED_TASK = 'A task';
