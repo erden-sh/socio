@@ -1,5 +1,5 @@
 import type { AccountsList, AccountUsage, ParkThresholds } from '../net/factory/accounts';
-import { LOCAL_MACHINE_ID, type Machine } from '../net/factory/machines';
+import { LOCAL_MACHINE_ID, type Machine, type MachinesAnswer } from '../net/factory/machines';
 import type { ResourceState } from '../net/factory/resource';
 import type { FactorySession } from '../net/factory/sessions';
 import type { SessionsList } from '../net/factory/sessions';
@@ -57,13 +57,20 @@ export function meters(account: AccountUsage, thresholds: ParkThresholds): reado
 }
 
 /**
- * What an account shows for its 5-hour window when the usage read carries only the weekly one: Claude's answer
- * has no 5-hour window for some accounts (Claude main's, 2026-12-25). "Unknown" stays for an account with no
- * reading at all, and a failed read shows its own banner.
+ * What an account shows for its 5-hour window when the usage read carries only the weekly one. The broker reads
+ * what the harness reports, and Claude's usage answer has no 5-hour window at all for some plans (its
+ * `five_hour` is null while the weekly ones count: factory-393, 2026-12-27), so there is nothing to show. The
+ * words say whose answer it is, so it doesn't read as a gap in the factory. "Unknown" stays for an account
+ * with no reading at all, and a failed read shows its own banner.
  */
-export const NO_FIVE_HOUR = 'No 5-hour limit reported';
+export function noFiveHour(account: AccountUsage): string {
+    const harness = HARNESS_NAMES[account.harness] ?? 'The harness';
+    return `${harness} reports none for this account`;
+}
 
-/** Whether the read reported a weekly window and no 5-hour one: no meter, `NO_FIVE_HOUR` in its place. */
+const HARNESS_NAMES: Readonly<Record<string, string>> = { claude: 'Claude', codex: 'Codex' };
+
+/** Whether the read reported a weekly window and no 5-hour one: no meter, `noFiveHour`'s words in its place. */
 export const fiveHourUnreported = (account: AccountUsage) => account.pct5h === null && account.pct7d !== null;
 
 /** What a tone means, in the words a meter shows beside its value and says aloud. */
@@ -143,9 +150,13 @@ export function harnessLook(harness: string): { readonly tone: ToneName; readonl
     }
 }
 
-/** The working tile's words (board C1): "session running" for one, else "sessions running" (0, 2, or none read). */
+/**
+ * The sessions tile's words (board C1): "session open" for one, else "sessions open" (0, 2, or none read). Open
+ * is what the machines list (`factory sessions` on the host): every live session, working, idle or waiting on
+ * you; the Sessions tab's Working filter is the narrower count (factory-393).
+ */
 export function workingLabel(count: number | null): string {
-    return count === 1 ? 'session running' : 'sessions running';
+    return count === 1 ? 'session open' : 'sessions open';
 }
 
 /** The room tile's words: "account with room" when the phone is shown one account ("1 of 1"), else plural. */
@@ -161,27 +172,43 @@ export function workingCount(rows: readonly SessionRow[]): number {
 /** A read that answered this time: a failed one's last list may be stale, so no total rests on it. */
 const fresh = <T>(state: ResourceState<T>): T | null => (state.kind === 'ready' ? state.list : null);
 
-/** What waits on you, when it answered this time and whole: else a task that asks would read as working. */
-function wholeWaiting(waiting: ResourceState<WaitingList>): WaitingList | null {
-    const list = fresh(waiting);
-    return list !== null && list.unreadable === 0 ? list : null;
-}
-
 /**
- * How many sessions are working, or null when it can't be told: the tasks, the interactive sessions
- * and what waits on you must all have answered this time, whole (Sol r1 and r2 on #249).
+ * How many sessions are open, or null when it can't be told (factory-393: the tile once said "2 sessions running"
+ * while the host listed 8). The machines' own readings count every live session on them, as the host lists them,
+ * so the tile is their sum when each machine that answers says its count, and then it agrees with the machine
+ * rows under it. Otherwise it counts what the phone reads itself: the tasks holding a session (running or
+ * waiting) and the interactive sessions, both answered this time.
  */
 export function workingTotal(
+    machines: ResourceState<MachinesAnswer>,
     work: ResourceState<WorkList>,
     sessions: ResourceState<SessionsList>,
-    waiting: ResourceState<WaitingList>,
 ): number | null {
+    const counted = machinesTotal(fresh(machines));
+    if (counted !== null) {
+        return counted;
+    }
     const tasks = fresh(work);
     const live = fresh(sessions);
-    const asks = wholeWaiting(waiting);
-    return tasks === null || live === null || asks === null
+    return tasks === null || live === null
         ? null
-        : workingCount(sessionRows(tasks.tasks, live.sessions, asks));
+        : tasks.tasks.filter((task) => ON_A_MACHINE.has(task.state)).length + live.sessions.length;
+}
+
+/** The machines' own session counts summed, or null when a machine that answers doesn't say its count. */
+function machinesTotal(answer: MachinesAnswer | null): number | null {
+    if (answer === null || !answer.shown || answer.machines.length === 0) {
+        return null;
+    }
+    let total = 0;
+    for (const machine of answer.machines) {
+        if (typeof machine.sessions === 'number') {
+            total += machine.sessions;
+        } else if (machineTone(machine) === 'ok') {
+            return null;
+        }
+    }
+    return total;
 }
 
 /** An account row's line on its right: the reset of its fuller window, "Weekly resets in 36 h". */
@@ -384,16 +411,20 @@ export const NO_ACCOUNT_SESSIONS = 'Nothing runs on it now.';
 const ON_A_MACHINE: ReadonlySet<string> = new Set(['running', 'waiting']);
 
 /**
- * How many sessions a machine runs (board C1's "3 sessions"): the tasks running or waiting there, by the machine
- * their id names (a task id with none is the broker's own machine's); null while the tasks aren't read.
+ * How many sessions a machine runs (board C1's "3 sessions") when its reading doesn't say: the tasks running or
+ * waiting there, by the machine their id names (a task id with none is the broker's own machine's), and on the
+ * broker's own machine its interactive sessions too, which run there (tmux and Remote Control). So the rows add
+ * up to the tile's own count (`workingTotal`). Null while what it needs isn't read.
  */
-export function machineSessions(machine: Machine, work: WorkList | null): number | null {
-    if (work === null) {
+export function machineSessions(machine: Machine, work: WorkList | null, live: SessionsList | null): number | null {
+    const local = machine.id === LOCAL_MACHINE_ID;
+    if (work === null || (local && live === null)) {
         return null;
     }
-    return work.tasks.filter(
+    const tasks = work.tasks.filter(
         (task) => ON_A_MACHINE.has(task.state) && (taskMachine(task.id) ?? LOCAL_MACHINE_ID) === machine.id,
     ).length;
+    return local ? tasks + (live?.sessions.length ?? 0) : tasks;
 }
 
 /** "load OK", "load busy" or "overloaded", by the load against the cores; null when either is unknown. */

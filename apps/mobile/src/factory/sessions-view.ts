@@ -5,6 +5,7 @@ import type { SessionApproval, WaitingList } from '../net/factory/waiting';
 import type { WorkTask } from '../net/factory/work';
 
 import { inboxSections, sessionAskText, shortAge } from './inbox-view';
+import { profileName, whoWords } from './profile-words';
 import { taskRequest } from './request-view';
 import { agentWords, avatarLook, type AvatarLook, sessionAvatar } from './session-avatar-view';
 import { whoLine } from './work-view';
@@ -106,7 +107,7 @@ export function sameWords(name: string, line: string | null): boolean {
  * profile's label, so the question shows once, as the line under it.
  */
 export const rowTitle = (name: string, line: string | null, label: string): string =>
-    sameWords(name, line) ? label : name;
+    sameWords(name, line) ? (profileName(label) ?? name) : name;
 
 /**
  * A session request's card title: its session's name, unless that repeats anything the card says under it: the
@@ -119,7 +120,7 @@ export function sessionAskTitle(item: SessionApproval): string {
         ...(item.questions ?? []).map((question) => question.question),
         item.form?.message ?? null,
     ];
-    return said.some((line) => sameWords(item.name, line)) ? item.label : item.name;
+    return said.some((line) => sameWords(item.name, line)) ? (profileName(item.label) ?? item.name) : item.name;
 }
 const capital = (text: string) => (text === '' ? text : text[0]!.toUpperCase() + text.slice(1));
 
@@ -226,7 +227,7 @@ function sessionRow(session: FactorySession): SessionRow {
     return {
         key: `session:${session.id}`,
         title: rowTitle(session.name, session.text === '' ? null : session.text, session.label),
-        who: session.account === null ? session.label : `${session.account} · ${session.label}`,
+        who: whoWords(session.account, session.label),
         ...SESSION_STATE[session.state],
         preview: session.text === '' ? null : session.text,
         at: session.since,
@@ -243,7 +244,9 @@ function sessionRow(session: FactorySession): SessionRow {
 export function holderSessionRow(session: FactorySession): SessionRow {
     const row = sessionRow(session);
     // The account moves into the state line, so the who part (read out in its label) keeps only the profile.
-    return session.account === null ? row : { ...row, state: `${row.state} · ${session.account}`, who: session.label };
+    return session.account === null
+        ? row
+        : { ...row, state: `${row.state} · ${session.account}`, who: whoWords(null, session.label) };
 }
 
 /** Newest first; a row with no time goes last. */

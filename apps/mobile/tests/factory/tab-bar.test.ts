@@ -162,10 +162,14 @@ describe("C1's machine rows", () => {
         tasks: [task('t-1', 'running'), task('t-2', 'waiting'), task('t-3', 'queued'), task('t-4@rog', 'running')],
     } as unknown as WorkList;
 
-    it('counts the sessions on each machine by the machine its task id names', () => {
-        expect(machineSessions(machine(), work)).toBe(2);
-        expect(machineSessions(machine({ id: 'rog' }), work)).toBe(1);
-        expect(machineSessions(machine(), null)).toBeNull();
+    it('counts the sessions on each machine by the machine its task id names, the interactive ones on this machine', () => {
+        const live = { sessions: [{}, {}, {}], now: 0 } as never;
+        expect(machineSessions(machine(), work, live)).toBe(5);
+        expect(machineSessions(machine({ id: 'rog' }), work, live)).toBe(1);
+        // Another machine's count doesn't need the interactive sessions read; this machine's does.
+        expect(machineSessions(machine({ id: 'rog' }), work, null)).toBe(1);
+        expect(machineSessions(machine(), work, null)).toBeNull();
+        expect(machineSessions(machine(), null, live)).toBeNull();
     });
 
     it('says its sessions and its load in a word, and why not when it does not answer', () => {

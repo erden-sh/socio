@@ -29,7 +29,7 @@ import {
     meterTone,
     fiveHourUnreported,
     meterWords,
-    NO_FIVE_HOUR,
+    noFiveHour,
     NO_ACCOUNT_SESSIONS,
     NO_MACHINES,
     statusNote,
@@ -136,7 +136,7 @@ function ConnectedAccount({
                     </Text>
                 </View>
                 {fiveHourUnreported(account) ? (
-                    <NoMeter label="5-hour window" words={NO_FIVE_HOUR} testID="account-meter-5h" />
+                    <NoMeter label="5-hour window" words={noFiveHour(account)} testID="account-meter-5h" />
                 ) : (
                     <Meter
                         label="5-hour window"
