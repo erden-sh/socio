@@ -53,7 +53,7 @@ import {
     unreadableLine,
     endedCheckNote,
 } from './inbox-view';
-import { FactoryButton, FactoryCard, FactoryGroup, TapCard, TapRow } from './phone-ui';
+import { FactoryButton, FactoryCard, FactoryGroup, TapCard, TapRow, TapSurface } from './phone-ui';
 import { RequestSummary } from './request-summary';
 import { requestWords, taskRequest } from './request-view';
 import { ENDED_NOT_ANSWERED, ENDED_NOT_DECIDED, rowTitle, sessionAskTitle, taskEnded } from './sessions-view';
@@ -67,8 +67,8 @@ import { useWork } from './use-work';
 import { SIGN_IN_NEEDED, ago } from './waiting-view';
 
 // Inbox (board I1): what needs you, newest first, then what finished. A question opens the answer
-// sheet, an approval the approval sheet (both in this tab's stack, over the list); a finished item is
-// dismissed in place. The tab's badge counts what needs you. The list is the broker's
+// sheet, an approval the approval sheet (both in this tab's stack, over the list); a finished item opens
+// its session's transcript (the chat, pushed in this tab) and is dismissed in place by a swipe. The tab's badge counts what needs you. The list is the broker's
 // (`GET /api/waiting`), read again after every action and on every change signal.
 
 export type InboxStack = {
@@ -224,7 +224,13 @@ function ConnectedInbox({ connection }: { readonly connection: BrokerConnection 
             ) : null}
             {sections !== null && sections.finished.length > 0 ? (
                 <SwipeGroupProvider value={swipes.value}>
-                    <FinishedSection finished={sections.finished} now={now} connection={connection} done={refresh} />
+                    <FinishedSection
+                        finished={sections.finished}
+                        now={now}
+                        connection={connection}
+                        done={refresh}
+                        onOpen={(item) => navigation.navigate('InboxSession', { task: item.task })}
+                    />
                 </SwipeGroupProvider>
             ) : null}
         </Screen>
@@ -435,8 +441,9 @@ export function UnansweredCard({
 
 /**
  * Finished (I1): one card of compact rows, newest first, each its icon, its title, how it ended and
- * where, and its time; a swipe toward the trailing edge dismisses it (also its accessibility action),
- * as the frame says, with no button. I1 names no aging rule, so items finished over a day ago fold into
+ * where, and its time, wrapping rather than clipped; a tap opens its session's transcript, as a running
+ * one's does (where the phone may open that chat); a swipe toward the trailing edge dismisses it (also
+ * its accessibility action), as the frame says, with no button. I1 names no aging rule, so items finished over a day ago fold into
  * one line ("12 finished earlier") that opens on a tap, with Dismiss all, which dismisses each of them
  * the way its own swipe does (the lead's rule, 2026-12-25).
  */
@@ -445,11 +452,14 @@ export function FinishedSection({
     now,
     connection,
     done,
+    onOpen,
 }: {
     readonly finished: readonly WaitingResult[];
     readonly now: number;
     readonly connection: BrokerConnection;
     readonly done: () => Promise<void>;
+    /** Opens a finished item's session (its chat, with the whole transcript). */
+    readonly onOpen?: (item: WaitingResult) => void;
 }) {
     const { recent, earlier } = finishedSplit(finished, now);
     const [open, setOpen] = useState(false);
@@ -503,6 +513,8 @@ export function FinishedSection({
                     now={now}
                     separated={index > 0}
                     onDismiss={() => void dismiss([item], false)}
+                    // Its chat opens only where the broker lets the phone open it, as a Sessions row's does.
+                    onOpen={onOpen === undefined || !item.chat ? null : () => onOpen(item)}
                 />
             ))}
         </FactoryGroup>
@@ -560,17 +572,21 @@ const DISMISS_SWIPE = {
     icon: 'check',
 } as const;
 const DISMISS_WORD = 'Dismiss';
+const FINISHED_OPEN_HINT = 'Opens its transcript.';
 
 function FinishedRow({
     item,
     now,
     separated,
     onDismiss,
+    onOpen,
 }: {
     readonly item: WaitingResult;
     readonly now: number;
     readonly separated: boolean;
     readonly onDismiss: () => void;
+    /** Opens its session's transcript, or null where the phone may not open its chat. */
+    readonly onOpen: (() => void) | null;
 }) {
     const line = finishedRowLine(item);
     // The row's own fill, so the swipe's pane under it shows only as the row moves (the card's cell color).
@@ -580,26 +596,26 @@ function FinishedRow({
             trailing={[{ ...DISMISS_SWIPE, testID: `inbox-result-${item.task}-dismiss`, onPress: onDismiss }]}
             testID={`inbox-result-${item.task}-swipe`}
         >
-            <View
-                accessible
-                accessibilityLabel={`${item.goal}, ${line}, ${shortAge(item.at, now)}`}
-                accessibilityActions={[{ name: DISMISS_SWIPE.name, label: DISMISS_WORD }]}
-                onAccessibilityAction={(event) => {
-                    if (event.nativeEvent.actionName === DISMISS_SWIPE.name) {
+            <TapSurface
+                onPress={onOpen}
+                label={`${item.goal}, ${line}, ${shortAge(item.at, now)}`}
+                hint={FINISHED_OPEN_HINT}
+                actions={[{ name: DISMISS_SWIPE.name, label: DISMISS_WORD }]}
+                onAction={(name) => {
+                    if (name === DISMISS_SWIPE.name) {
                         onDismiss();
                     }
                 }}
+                fill={fill}
                 testID={`inbox-result-${item.task}`}
-                style={{ backgroundColor: fill }}
             >
                 {separated ? <RowSeparator inset={60} /> : null}
                 <View className="flex-row items-center gap-3 px-4 py-3">
                     <ResultTile look={resultLook(item)} />
-                    <View className="flex-1 gap-0.5">
-                        <Text variant="row-title" numberOfLines={1}>
-                            {item.goal}
-                        </Text>
-                        <Text variant="meta" tone={item.state === 'failed' ? 'destructive' : 'muted'} numberOfLines={1}>
+                    {/* Whole, never clipped: the title and what it said wrap (the 6053 feedback). */}
+                    <View className="min-w-0 flex-1 gap-0.5">
+                        <Text variant="row-title">{item.goal}</Text>
+                        <Text variant="meta" tone={item.state === 'failed' ? 'destructive' : 'muted'}>
                             {line}
                         </Text>
                     </View>
@@ -607,7 +623,7 @@ function FinishedRow({
                         {shortAge(item.at, now)}
                     </Text>
                 </View>
-            </View>
+            </TapSurface>
         </SwipeRow>
     );
 }
