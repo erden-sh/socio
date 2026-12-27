@@ -204,6 +204,12 @@ vi.mock('../../src/ui', () => ({
 vi.mock('../../src/shell/account', () => ({
     workspaceName: (_state: unknown, workspace: { name: string }) => workspace.name,
 }));
+// The workspace's logo as the phone keeps it (null: none on the phone).
+const logo = { path: null as string | null };
+vi.mock('../../src/screens/workspace-logo', () => ({
+    useWorkspaceLogoPath: () => logo.path,
+    WorkspaceLogo: (props: { path: string; size: number }) => h('logo', { path: props.path, size: props.size }),
+}));
 vi.mock('../../src/factory/phone-ui', () => ({
     TapAvatar: (props: { children: ReactNode; label: string; onPress: () => void }) =>
         h('avatar', { label: props.label, onPress: props.onPress }, props.children),
@@ -284,9 +290,10 @@ describe("a tab root's bar", () => {
         });
         const avatar = tree.root.find((node) => (node.type as unknown) === 'avatar');
         expect(avatar.props.label).toBe('Ingenio, workspace');
-        // The board's tile (I1, S1, P1): the workspace name's letter on the teal gradient, not its logo.
+        // No logo on the phone: the board's tile (I1, S1, P1), the name's letter on the teal gradient, never the mascot.
         expect(avatar.findByType('tile' as never).props.color).toEqual(WORKSPACE_TILE);
         expect(avatar.findByType('letter' as never).props.children).toBe('I');
+        expect(avatar.findAllByType('logo' as never)).toEqual([]);
         act(() => (avatar.props.onPress as () => void)());
         const menu = menus.at(-1)!;
         expect(menu.title).toBe('Ingenio');
@@ -294,6 +301,31 @@ describe("a tab root's bar", () => {
         menu.onAction('sign-out');
         expect(signOuts).toEqual(['w-1']);
         scope.open = false;
+    });
+
+    it("shows the workspace's own logo in its own shape, as Socio does, with no glass circle behind it", () => {
+        function Root() {
+            useTabRootBar({});
+            return null;
+        }
+        bars.length = 0;
+        act(() => {
+            create(h(Root));
+        });
+        const item = (bars.at(-1) as { left: { bare?: boolean; element: () => ReturnType<typeof h> }[] }).left[0]!;
+        // `bare`: the bar draws no shared glass behind it (the 6053 feedback: a circle around the squircle).
+        expect(item.bare).toBe(true);
+        scope.open = true;
+        logo.path = '/store/w-1/logo.png';
+        let tree!: ReturnType<typeof create>;
+        act(() => {
+            tree = create(item.element());
+        });
+        const avatar = tree.root.find((node) => (node.type as unknown) === 'avatar');
+        expect(avatar.findByType('logo' as never).props).toEqual({ path: '/store/w-1/logo.png', size: 32 });
+        expect(avatar.findAllByType('tile' as never)).toEqual([]);
+        scope.open = false;
+        logo.path = null;
     });
 
     it("shows a tile, with no menu, where no workspace is open (the fixture build): the Factory's letter", () => {

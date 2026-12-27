@@ -2,6 +2,7 @@ import { useHasWorkspaceScope, useWorkspaceScope } from '../live/scope-context';
 import { type BarItem, useNativeBar } from '../navigation/native-bar';
 import { useActionMenu } from '../screens/action-menu';
 import { askThenSignOut } from '../screens/sign-out-ask';
+import { useWorkspaceLogoPath, WorkspaceLogo } from '../screens/workspace-logo';
 import { workspaceName } from '../shell/account';
 import { Squircle, Text } from '../ui';
 
@@ -18,20 +19,22 @@ import {
     workspaceMenuLabel,
 } from './tab-bar-view';
 
-// A Factory tab root's bar (board I1, S1, P1, C1): the workspace's avatar at its start, as Socio's tab roots have,
+// A Factory tab root's bar (board I1, S1, P1, C1): the workspace's logo at its start, as Socio's tab roots have,
 // and the frame's buttons at its end. The avatar opens the workspace's menu, where Sign out is (Account's own ask,
 // sign-out-ask.ts). The Factory app has no workspace drawer: it is one workspace's app, so the menu has only what
 // applies to it. A tab's filter is a bar menu of choices, the chosen one checked.
 
 /**
- * The avatar at the bar's start: the workspace's letter tile in the bar's glass circle (board I1, S1, P1), which
- * opens its menu. The letter is the signed-in workspace's name's, not its logo: the board draws every workspace so.
+ * The avatar at the bar's start, which opens the workspace's menu: the workspace's own logo in its own squircle, as
+ * Socio's tab roots show it (WorkspaceBarButton), with no glass circle behind it (`bare`; the 6053 feedback). A
+ * workspace whose logo isn't on the phone shows its letter tile (board I1, S1, P1), never the bundled mascot.
  */
 function workspaceItem(signature: string): BarItem {
     return {
         kind: 'custom',
         id: 'factory-workspace',
         signature,
+        bare: true,
         element: () => <WorkspaceAvatar />,
     };
 }
@@ -59,6 +62,8 @@ function WorkspaceTile({ name }: { readonly name: string }) {
 function ScopedAvatar() {
     const scope = useWorkspaceScope();
     const name = workspaceName(null, scope.workspace);
+    // The logo staged at sign-in, or the one its branding changed to since (null: none on the phone).
+    const logo = useWorkspaceLogoPath(scope);
     const menu = useActionMenu();
     return (
         <TapAvatar
@@ -78,7 +83,7 @@ function ScopedAvatar() {
                 })
             }
         >
-            <WorkspaceTile name={name} />
+            {logo === null ? <WorkspaceTile name={name} /> : <WorkspaceLogo path={logo} size={TAB_AVATAR_PT} />}
         </TapAvatar>
     );
 }

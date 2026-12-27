@@ -4,8 +4,11 @@ import type { RowGroup, SessionRow } from './sessions-view';
 // The words and filters of the Factory tabs' bars (tab-bar.tsx). A filter only narrows what a tab already
 // read: nothing is read again, and the tab's badge still counts everything. Under Node, like the views.
 
-/** The workspace tile at a tab root's bar start (board I1, S1, P1: `.ws-logo`), 28 pt in the bar's glass circle. */
-export const TAB_AVATAR_PT = 28;
+/**
+ * The workspace's logo (or its letter tile) at a tab root's bar start: 32 pt, its own squircle with no glass circle
+ * behind it, the size Socio's tab roots draw it (WorkspaceBarButton).
+ */
+export const TAB_AVATAR_PT = 32;
 /** The tile's fill, the board's teal gradient (140°), and its letter's color: the same in light and dark. */
 export const WORKSPACE_TILE = { from: '#4f9d90', to: '#2b6b62', letter: '#ffffff' } as const;
 /** The name the tile's letter comes from where no workspace is open (the fixture build only). */
