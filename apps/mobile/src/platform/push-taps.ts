@@ -291,6 +291,8 @@ export function startPushTaps(store: Store): void {
             if (response === null || response.actionIdentifier !== DEFAULT_ACTION_IDENTIFIER) {
                 return;
             }
+            // Tapped, it leaves the delivered list: its pulls wait in the inbox for its workspace.
+            presented?.receive(response.notification);
             const { request } = response.notification;
             tap(notificationTarget(request), request.identifier);
         };

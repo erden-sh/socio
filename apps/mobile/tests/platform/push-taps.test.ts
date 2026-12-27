@@ -274,7 +274,7 @@ describe('on iOS', () => {
         // Presented anyway (it came before the decision was known): the received listener's pass clears it.
         m.state.presented = [settled];
         for (const listener of [...m.listeners.received]) {
-            listener({ date: Date.now(), ...settled });
+            listener({ date: Date.now() / 1000, ...settled });
         }
         await taps.pushTapsIdle();
         expect(ids()).toEqual([]);

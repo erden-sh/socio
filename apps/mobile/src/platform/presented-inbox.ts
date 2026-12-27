@@ -10,14 +10,17 @@ import { notificationTarget, type NotificationRequestLike } from '../push/taps';
 // - the delivered notifications (expo-notifications' presented ones), so
 //   pushes that came while the app was away pull on launch and on each return;
 // - a notification that comes while the app is in front (`receive`, from the
-//   received listener), which may never be presented (the chat on screen).
+//   received listener), which may never be presented (the chat on screen), and
+//   a tapped one (the response's), which iOS takes out of the list.
 //
-// An entry's id is the notification's request id. `remove` marks ids handled
-// for this launch, since the notification itself stays in Notification Center
-// until the person clears it: a relaunch reads the ones still delivered once
-// more, which only pulls again.
+// An entry's id is the notification's request id. Every entry seen is kept
+// until `remove` handles it, so another workspace's waits for it to open even
+// after its notification leaves Notification Center. Handled ids are kept for
+// this launch, since a notification stays delivered until the person clears
+// it: a relaunch reads the ones still delivered once more, which only pulls
+// again.
 
-/** A notification as expo-notifications hands it over: its request and when it came (ms). */
+/** A notification as expo-notifications hands it over: its request and when it came (iOS: seconds since the epoch). */
 export interface NotificationLike {
     readonly date: number;
     readonly request: NotificationRequestLike & { readonly identifier: string };
@@ -33,7 +36,7 @@ export interface PresentedInbox {
     read(): Promise<{ entries: InboxFile[]; unreadable: string[] }>;
     /** Marks entries handled: they are not read again in this launch. */
     remove(ids: readonly string[]): Promise<void>;
-    /** A notification that came while the app is in front. */
+    /** A notification that came while the app is in front, or was tapped. */
     receive(notification: NotificationLike): void;
 }
 
@@ -47,44 +50,38 @@ function entryOf(notification: NotificationLike): InboxFile | null {
         workspaceId: target.workspaceId,
         link: target.link,
         tag: target.tag ?? null,
-        receivedAt: notification.date,
+        // expo-notifications' iOS record is `timeIntervalSince1970`, in seconds; the inbox counts ms.
+        receivedAt: notification.date * 1000,
     };
 }
 
 export function createPresentedInbox(deps: PresentedInboxDeps): PresentedInbox {
     const handled = new Set<string>();
-    const received = new Map<string, InboxFile>();
+    /** Every entry seen and not handled yet, its notification still delivered or not. */
+    const pending = new Map<string, InboxFile>();
+    const keep = (notification: NotificationLike) => {
+        const entry = entryOf(notification);
+        if (entry !== null && !handled.has(entry.id) && !pending.has(entry.id)) {
+            pending.set(entry.id, entry);
+        }
+    };
 
     return {
         async read() {
-            const entries = new Map<string, InboxFile>();
             for (const notification of await deps.presented()) {
-                const entry = entryOf(notification);
-                if (entry !== null && !handled.has(entry.id)) {
-                    entries.set(entry.id, entry);
-                }
-            }
-            for (const [id, entry] of received) {
-                if (!handled.has(id) && !entries.has(id)) {
-                    entries.set(id, entry);
-                }
+                keep(notification);
             }
             return {
-                entries: [...entries.values()].sort((a, b) => a.receivedAt - b.receivedAt),
+                entries: [...pending.values()].sort((a, b) => a.receivedAt - b.receivedAt),
                 unreadable: [],
             };
         },
         async remove(ids) {
             for (const id of ids) {
                 handled.add(id);
-                received.delete(id);
+                pending.delete(id);
             }
         },
-        receive(notification) {
-            const entry = entryOf(notification);
-            if (entry !== null && !handled.has(entry.id)) {
-                received.set(entry.id, entry);
-            }
-        },
+        receive: keep,
     };
 }
