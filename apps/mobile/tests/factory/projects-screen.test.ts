@@ -2,7 +2,12 @@ import { createElement as h, type ReactNode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
-import { BACKLOG_ADMINS_ONLY, BACKLOG_CUT, NO_BACKLOG_PROJECTS } from '../../src/factory/backlog-view';
+import {
+    BACKLOG_ADMINS_ONLY,
+    BACKLOG_CUT,
+    NO_BACKLOG_PROJECTS,
+    PROJECTS_EXPLAINED,
+} from '../../src/factory/backlog-view';
 import { PROJECTS_UNAVAILABLE } from '../../src/factory/projects-view';
 import { readBacklogPage } from '../../src/net/factory/backlog';
 
@@ -89,11 +94,19 @@ describe('the Projects tab', () => {
         expect(texts({ available: false, why: 'refused' })).toEqual({ texts: [BACKLOG_ADMINS_ONLY], rows: [] });
     });
 
-    it('says there are no projects when the backlog has none', () => {
+    it('says there are no projects when the backlog has none, and what the list is (socio-224)', () => {
         expect(texts({ available: true, streams: [], items: [], unreadable: 0, cut: false })).toEqual({
-            texts: [NO_BACKLOG_PROJECTS],
+            texts: [NO_BACKLOG_PROJECTS, PROJECTS_EXPLAINED],
             rows: [],
         });
+    });
+
+    it('says under the list that projects are the backlog streams the lead adds (socio-224)', () => {
+        const shown = texts({ available: true, streams: page.streams, items: page.items, unreadable: 0, cut: false });
+        expect(shown.texts).toEqual([PROJECTS_EXPLAINED]);
+        expect(PROJECTS_EXPLAINED).toBe("Projects are the factory's backlog streams. Ask the lead to add one.");
+        // Not while only admins may read the backlog, and not over the broker's own projects (404).
+        expect(texts({ available: false, why: 'refused' }).texts).not.toContain(PROJECTS_EXPLAINED);
     });
 
     it("lists the backlog's projects, each with what's in progress and to do", () => {
@@ -167,13 +180,14 @@ describe('the Projects tab', () => {
 
     it('warns when the backlog was too big to read whole', () => {
         const shown = texts({ available: true, streams: page.streams, items: page.items, unreadable: 0, cut: true });
-        expect(shown.texts).toEqual([BACKLOG_CUT]);
+        expect(shown.texts).toEqual([BACKLOG_CUT, PROJECTS_EXPLAINED]);
         expect(shown.rows).toHaveLength(3);
     });
 
     it('warns when items could not be read, and does not say there are no projects', () => {
         expect(texts({ available: true, streams: [], items: [], unreadable: 3, cut: false }).texts).toEqual([
             "3 items in the backlog couldn't be read, so what shows here may be short.",
+            PROJECTS_EXPLAINED,
         ]);
     });
 

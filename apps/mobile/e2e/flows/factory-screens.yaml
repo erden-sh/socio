@@ -627,6 +627,8 @@ name: factory-screens
     visible: 'Factory, 1 in progress · 2 to do · 1 session working'
     timeout: 30000
 - assertVisible: 'Erden, 0 in progress · 1 to do'
+# Under the list, what it is (socio-224).
+- assertVisible: "Projects are the factory's backlog streams. Ask the lead to add one."
 - waitForAnimationToEnd
 - takeScreenshot: 09-projects
 # A project (P2): its items grouped by state, where the board has goals: the in-progress states first, then
