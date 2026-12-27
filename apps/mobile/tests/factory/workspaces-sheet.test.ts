@@ -185,3 +185,22 @@ describe('the Workspaces sheet', () => {
         expect(calls).toEqual(['sign out ingenio']);
     });
 });
+
+describe("the fixture build's Workspaces sheet (no workspace open)", () => {
+    it('shows the fixture workspaces and Sign out, as the U1 flow checks them', async () => {
+        const { fixtureWorkspaces } = await import('../../src/factory/dev/fixture-workspaces');
+        const { Workspaces } = await import('../../src/factory/workspaces-sheet');
+        const signOut = vi.fn();
+        let tree!: ReactTestRenderer;
+        act(() => {
+            tree = create(h(Workspaces, { data: fixtureWorkspaces(), signOut }));
+        });
+        // The flow matches the row's one label, and Sign out by its words.
+        const acme = byID(tree, 'workspaces-acme.example.com');
+        expect(acme.props.accessibilityLabel).toMatch(/^Acme Labs, acme\.example\.com, ada\.l@acme\.example/);
+        const button = byID(tree, 'workspaces-sign-out');
+        expect(button.props.accessibilityLabel).toBe('Sign out of Ingenio');
+        press(button);
+        expect(signOut).toHaveBeenCalledOnce();
+    });
+});

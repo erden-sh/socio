@@ -52,7 +52,8 @@ name: factory-screens
 - extendedWaitUntil:
     visible: 'Add a workspace'
     timeout: 10000
-- assertVisible: 'ada.l@acme.example'
+# A row is one element for screen readers: its words are one label, "<name>, <host>, <account>, …".
+- assertVisible: '.*Acme Labs, acme.example.com, ada.l@acme.example.*'
 - assertVisible: 'Sign out of Ingenio'
 - waitForAnimationToEnd
 - takeScreenshot: u1-workspaces

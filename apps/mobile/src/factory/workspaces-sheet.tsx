@@ -50,7 +50,8 @@ const FIXTURE: WorkspacesData | null =
 const EMPTY: WorkspacesData = { rows: [], openName: null, signedIn: null };
 
 export function WorkspacesSheet() {
-    return useHasWorkspaceScope() ? <ScopedWorkspaces /> : <Workspaces data={FIXTURE ?? EMPTY} openId={null} />;
+    // The fixture build's Sign out signs nothing out: it has no workspace on the phone.
+    return useHasWorkspaceScope() ? <ScopedWorkspaces /> : <Workspaces data={FIXTURE ?? EMPTY} signOut={() => {}} />;
 }
 
 function ScopedWorkspaces() {
@@ -65,7 +66,7 @@ function ScopedWorkspaces() {
         openName: view.workspaceName,
         signedIn: signedInLine(view.personName ?? view.personEmail, view.role),
     };
-    return <Workspaces data={data} openId={scope.workspace.id} />;
+    return <Workspaces data={data} signOut={() => void askThenSignOut(scope.workspace.id)} />;
 }
 
 /** The workspaces on the phone, read from the registry as the sheet opens. */
@@ -90,7 +91,8 @@ function useListedWorkspaces(): { readonly rows: readonly WorkspaceRow[]; readon
     return listed;
 }
 
-function Workspaces({ data, openId }: { readonly data: WorkspacesData; readonly openId: string | null }) {
+/** The sheet itself, for what it is given: exported for the fixture build's test. */
+export function Workspaces({ data, signOut }: { readonly data: WorkspacesData; readonly signOut: () => void }) {
     const navigation = useNavigation();
     const say = useSay();
     const close = () => navigation.goBack();
@@ -130,8 +132,8 @@ function Workspaces({ data, openId }: { readonly data: WorkspacesData; readonly 
                     </Text>
                 )}
             </View>
-            {data.openName === null || openId === null ? null : (
-                <SignOut workspaceId={openId} workspace={data.openName} signedIn={data.signedIn} />
+            {data.openName === null ? null : (
+                <SignOut workspace={data.openName} signedIn={data.signedIn} onPress={signOut} />
             )}
         </SheetBody>
     );
@@ -229,13 +231,13 @@ function AddWorkspaceRow({ separated, onPress }: { readonly separated: boolean; 
 
 /** Who is signed in to the open workspace, and Sign out of it alone: the other workspaces stay. */
 function SignOut({
-    workspaceId,
     workspace,
     signedIn,
+    onPress,
 }: {
-    readonly workspaceId: string;
     readonly workspace: string;
     readonly signedIn: string | null;
+    readonly onPress: () => void;
 }) {
     const label = signOutLabel(workspace);
     return (
@@ -245,7 +247,7 @@ function SignOut({
                     {signedIn}
                 </Text>
             )}
-            <TapSurface testID="workspaces-sign-out" label={label} onPress={() => void askThenSignOut(workspaceId)}>
+            <TapSurface testID="workspaces-sign-out" label={label} onPress={onPress}>
                 <View
                     className="flex-row items-center justify-center gap-2 rounded-full bg-destructive/15 px-4"
                     style={{ minHeight: 52 }}
