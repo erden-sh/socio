@@ -39,8 +39,8 @@ the native side makes a keychain account or a file name of it.
   and deleting a probe item with no group (the keychain fills in the entitlement's first group, the app's
   own), then adds the suffix: `<team>.<bundle id>.shared`, the entitlement's second group. A Personal Team
   build strips both keys (`plugins/personal-team.ts`), so its items go to the app's own group and it has no
-  inbox. The app group's container exists only once the build has the app group entitlement (added with
-  the extension); until then `inbox` is false and the inbox reads empty, on the simulator too.
+  inbox. The app group's container exists only once the build has the app group entitlement (`plugins/push.ts`,
+  with the extension); without it `inbox` is false and the inbox reads empty.
 - **Decryptor.** `ios/Shared/WebPushDecryptor.swift`: RFC 8291 3.3-3.4 and RFC 8188 2 in CryptoKit
   (`P256.KeyAgreement`, `HMAC<SHA256>` as one-block HKDF, `AES.GCM`), ported step by step from a TypeScript
   prototype, not from Mastodon's GPL code. It refuses a body with more than one record, a key id that isn't
@@ -48,6 +48,20 @@ the native side makes a keychain account or a file name of it.
 - **Shared code.** `ios/Shared/` is plain Swift with no Expo in it (the decryptor, the keychain, the inbox),
   so the notification service extension compiles the same files and reads the keys the same way.
   `ios/Module/` binds it for JavaScript.
+- **Extension.** `targets/notification-service/` (through `@bacons/apple-targets`, which `app.config.ts`
+  lists for every build but a Personal Team one): `<bundle id>.NotificationService`, with the app group
+  and the shared keychain group alone, so its default keychain group is the shared one. Its `Shared`
+  holds a link to each file of `ios/Shared` (Xcode's synchronized folder doesn't follow a linked folder), so
+  it compiles the same files: a new file there needs its link. Without it iOS shows the relay's alert
+  ("Socio", "Open the app") for every push. `NotificationService.swift` hands the push's `userInfo` to
+  `PushContentMapper` (`ios/Shared/PushContentMapper.swift`, Android's `PushMessages.kt` rules): the
+  payload's title and body, the workspace's name as the subtitle when more than one workspace has push
+  on the phone, `threadIdentifier` `<workspace id>:<tag>`, the tap's target under `userInfo.socio` (the
+  ciphertext dropped), and one inbox file. A locked copy or a passed `leaseLockAt` decrypts nothing and
+  shows "Socio" / "New message"; the show-text flag off shows that too, with the target and the file; an
+  unknown registration, no keys, a failed decryption, a payload that isn't one or a keychain it can't
+  read (before the first unlock) leaves the relay's text, and so does running out of time. It never
+  fetches `icon` or `image` and never touches the badge.
 - **Inbox.** `inbox/<uuid>.json` in the app group's container, written under a hidden temporary name and
   renamed (`PushInbox.write`, the extension's), holding the workspace id, the link, the tag and the time,
   never a title or body. No SQLite in the shared container (0xdead10cc).
@@ -57,8 +71,9 @@ the native side makes a keychain account or a file name of it.
 - `tests/socio-push/` runs the wrapper under Vitest against a fake native module, and checks
   `vectors.json`.
 - `ios/Package.swift` makes `ios/Shared` a Swift package for its XCTest (`ios/Tests`), which reads
-  `vectors.json`: RFC 8291 Appendix A with every intermediate value, a web-push 3.6.7 body, and a
-  two-record body web-push made for a 4200-byte plaintext, all with test keys only. On a Mac, in `ios/`:
+  `vectors.json`: RFC 8291 Appendix A with every intermediate value, a web-push 3.6.7 body, a
+  two-record body web-push made for a 4200-byte plaintext, and a server payload web-push 4.0.0
+  encrypted (`payload`, which `PushContentMapperTests` shows), all with test keys only. On a Mac, in `ios/`:
 
     ```sh
     swift test
