@@ -43,3 +43,10 @@ export function isShownRoute(
 ): boolean {
     return state !== undefined && key !== undefined && state.routes[state.index]?.key === key;
 }
+
+/** The key of the route a navigator shows (`routes[index]`), or null. */
+export function shownKey(
+    state: { readonly index: number; readonly routes: readonly { readonly key: string }[] } | undefined,
+): string | null {
+    return state?.routes[state.index]?.key ?? null;
+}

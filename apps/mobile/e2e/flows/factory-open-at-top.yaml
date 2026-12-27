@@ -1,7 +1,10 @@
 # Every Factory app screen opens at its top (owner, build 6023): a tab's root and each page pushed in a
 # tab, against the fixture broker (src/factory/dev/fixture-broker.ts). Run like factory-screens.yaml
 # (mobile-plan/scripts/factory-sim-shots.sh with this flow). Each capture waits for the screen's own
-# first words, then checks the large title or the page's first card shows, never scrolled under the bar.
+# words, then checks its first line or card shows. Maestro reads no scroll offset, so a page partly under
+# the bar can still pass those checks; the screenshots show the large titles. What the flow does catch: a
+# tab chosen again where the list was left fails at "Capacity again" (it did on main), and a chat opened
+# and closed over Sessions that moved its list fails at the end.
 appId: ${APP_ID}
 name: factory-open-at-top
 ---
@@ -27,6 +30,7 @@ name: factory-open-at-top
 - extendedWaitUntil:
     visible: '5-hour: 100%, at its limit'
     timeout: 15000
+- assertVisible: 'Claude team'
 - waitForAnimationToEnd
 - takeScreenshot: top-03-account
 - swipe:
@@ -71,6 +75,8 @@ name: factory-open-at-top
 - extendedWaitUntil:
     visible: 'What to do'
     timeout: 15000
+- assertVisible: 'Rulo icon'
+- assertVisible: 'Factory · Doing'
 - waitForAnimationToEnd
 - takeScreenshot: top-07-item
 - swipe:
@@ -86,6 +92,7 @@ name: factory-open-at-top
 - extendedWaitUntil:
     visible: '3 of 5 accounts with room'
     timeout: 30000
+- assertVisible: 'Accounts'
 - waitForAnimationToEnd
 - takeScreenshot: top-08-capacity-again
 # Sessions (S1).
@@ -95,3 +102,24 @@ name: factory-open-at-top
     timeout: 30000
 - waitForAnimationToEnd
 - takeScreenshot: top-09-sessions
+# A chat opened from Sessions sits on the root stack, over the tabs: closing it leaves the list where it was
+# (only choosing a tab moves a page; Sol r1 on #526).
+- scrollUntilVisible:
+    element:
+      id: 'sessions-task:t-ada-4'
+    direction: DOWN
+    # Centered: a row at the bottom sits under the floating tab bar, and a tap there hits the bar.
+    centerElement: true
+- tapOn:
+    id: 'sessions-task:t-ada-4'
+- extendedWaitUntil:
+    visible:
+      id: 'question-q-3-ended'
+    timeout: 30000
+- swipe:
+    start: 2%, 50%
+    end: 90%, 50%
+- waitForAnimationToEnd
+- assertVisible:
+    id: 'sessions-task:t-ada-4'
+- takeScreenshot: top-10-sessions-after-chat
