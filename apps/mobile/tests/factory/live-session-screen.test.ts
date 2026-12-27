@@ -270,6 +270,22 @@ describe("an interactive session's screen", () => {
         expect(tree.root.findAll((node) => (node.type as unknown) === 'working')).toHaveLength(0);
     });
 
+    it('never opens blank: a placeholder shows until the first read lands, then the transcript', async () => {
+        let tree!: ReactTestRenderer;
+        act(() => {
+            tree = create(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
+        });
+        const reading = () =>
+            tree.root.findAll((node) => typeof node.type === 'string' && node.props.testID === 'live-session-reading');
+        expect(reading()).toHaveLength(1);
+        expect(words(tree)).toContain('Reading the transcript…');
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+        expect(reading()).toHaveLength(0);
+        expect(words(tree)).toContain('Merge #245 now, or wait for the TestFlight build?');
+    });
+
     it('opens a tool row as its details, by the session and the row', async () => {
         const tree = await render(h(LiveSessionScreen, { route: { params: { id: 's-1' } } } as never));
         const edit = toolRows(tree)[2]!;
