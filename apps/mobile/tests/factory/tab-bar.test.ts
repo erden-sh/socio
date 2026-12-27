@@ -2,7 +2,7 @@ import { createElement as h, type ReactNode } from 'react';
 import { act, create } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
-import { loadWord, machineRowLine, machineSessions } from '../../src/factory/capacity-view';
+import { loadWord, machineCount, machineRowLine, machineSessions } from '../../src/factory/capacity-view';
 import { createFixtureBroker } from '../../src/factory/dev/fixture-broker';
 import { inboxSections, needsYouCards, sessionAskKind } from '../../src/factory/inbox-view';
 import { sessionRows } from '../../src/factory/sessions-view';
@@ -162,14 +162,26 @@ describe("C1's machine rows", () => {
         tasks: [task('t-1', 'running'), task('t-2', 'waiting'), task('t-3', 'queued'), task('t-4@rog', 'running')],
     } as unknown as WorkList;
 
-    it('counts the sessions on each machine by the machine its task id names, the interactive ones on this machine', () => {
-        const live = { sessions: [{}, {}, {}], now: 0 } as never;
-        expect(machineSessions(machine(), work, live)).toBe(5);
-        expect(machineSessions(machine({ id: 'rog' }), work, live)).toBe(1);
-        // Another machine's count doesn't need the interactive sessions read; this machine's does.
-        expect(machineSessions(machine({ id: 'rog' }), work, null)).toBe(1);
+    it('counts the tasks and the interactive sessions on each machine, by the machine each names', () => {
+        // A broker reached directly names no machine: everything is its own machine's.
+        const direct = { sessions: [{}, {}, {}], now: 0 } as never;
+        expect(machineSessions(machine(), work, direct)).toBe(5);
+        expect(machineSessions(machine({ id: 'rog' }), work, direct)).toBe(1);
+        // Through the plugin (its Live board, no machines read), each session names its machine.
+        const plugin = { sessions: [{ machine: 'alpha' }, { machine: 'beta' }, { machine: 'beta' }], now: 0 } as never;
+        const none = { tasks: [] } as unknown as WorkList;
+        expect(machineSessions(machine({ id: 'alpha' }), none, plugin)).toBe(1);
+        expect(machineSessions(machine({ id: 'beta' }), none, plugin)).toBe(2);
+        expect(machineSessions(machine(), none, plugin)).toBe(0);
         expect(machineSessions(machine(), work, null)).toBeNull();
-        expect(machineSessions(machine(), null, live)).toBeNull();
+        expect(machineSessions(machine(), null, direct)).toBeNull();
+    });
+
+    it("takes a machine's own reading over the lists, and gives no count for one that doesn't answer", () => {
+        const direct = { sessions: [{}], now: 0 } as never;
+        expect(machineCount(machine({ sessions: 8 }), work, direct)).toBe(8);
+        expect(machineCount(machine({ sessions: null }), work, direct)).toBe(3);
+        expect(machineCount(machine({ state: 'offline', sessions: null }), work, direct)).toBeNull();
     });
 
     it('says its sessions and its load in a word, and why not when it does not answer', () => {

@@ -341,7 +341,20 @@ describe('what Capacity says when a read fails (Sol r1 on #249)', () => {
         expect(workingTotal(read, failed(null), { kind: 'loading' })).toBe(8);
     });
 
-    it('counts the open tasks and the interactive sessions when a machine that answers says no count', () => {
+    it("keeps each machine's own count and counts the lists for one with none, as its row does (Sol r1)", () => {
+        // A reports 8; B is online with no reading, so its row and the tile count its task and the interactive session.
+        const read = machinesRead(host({ id: 'local', sessions: 8 }), host({ id: 'm-b', sessions: null }));
+        const onB = {
+            kind: 'ready',
+            list: { tasks: [task({ id: 't-1@m-b' })], profiles: [], kinds: [], now: NOW },
+        } as const;
+        const liveOnB = { kind: 'ready', list: { sessions: [session({ machine: 'm-b' })], now: NOW } } as const;
+        expect(workingTotal(read, onB, liveOnB)).toBe(10);
+        // Without the lists, B can't be counted, so neither can the tile.
+        expect(workingTotal(read, failed(null), liveOnB)).toBe(null);
+    });
+
+    it('counts the open tasks and the interactive sessions when no machine is shown, and on a machine with no count', () => {
         const idle = {
             kind: 'ready',
             list: { sessions: [session(), session({ id: 's-2', state: 'idle' })], now: NOW },
@@ -361,6 +374,7 @@ describe('what Capacity says when a read fails (Sol r1 on #249)', () => {
             },
         } as const;
         // Running and waiting hold a session; queued and done don't. Idle interactive sessions are open too.
+        // m-2 says no count, and the lists put nothing on it: 4 + 0.
         expect(workingTotal(machinesRead(host({ sessions: 4 }), host({ id: 'm-2' })), tasks, idle)).toBe(4);
         expect(workingTotal(noMachines, tasks, idle)).toBe(4);
         expect(workingTotal({ kind: 'loading' }, work, sessions)).toBe(2);

@@ -254,6 +254,8 @@ function Form({
                     onPress={() =>
                         pick(
                             'Profile',
+                            // A profile's label is its only name here, made up or not: two unnamed profiles must stay
+                            // apart, and the label is what the start request sends (profile-words.ts).
                             profiles.map((candidate) => ({ name: candidate.label, label: candidate.label })),
                             (name) => setChosen((was) => ({ ...was, profile: name, folder: null })),
                         )

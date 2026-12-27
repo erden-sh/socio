@@ -54,6 +54,7 @@ import {
     endedCheckNote,
 } from './inbox-view';
 import { FactoryButton, FactoryCard, FactoryGroup, TapCard, TapRow } from './phone-ui';
+import { fromTitle } from './profile-words';
 import { RequestSummary } from './request-summary';
 import { requestWords, taskRequest } from './request-view';
 import { ENDED_NOT_ANSWERED, ENDED_NOT_DECIDED, rowTitle, sessionAskTitle, taskEnded } from './sessions-view';
@@ -254,7 +255,7 @@ export function NeedsYouCard({
     readonly connection: BrokerConnection;
     readonly done: () => Promise<void>;
 }) {
-    const head = header ?? { who: item.label, project: null };
+    const head = header ?? { who: fromTitle(item.account, item.label), project: null };
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
     // A question's offered answers (board I1's chips): a tap answers with the choice's text.
@@ -315,7 +316,7 @@ export function NeedsYouCard({
                         label={choice.label}
                         variant="secondary"
                         disabled={busy}
-                        accessibilityHint={`Answers ${item.label}: ${choice.text}`}
+                        accessibilityHint={`Answers ${head.who}: ${choice.text}`}
                         onPress={() => void choose(choice.text)}
                         testID={`inbox-question-${item.task}-choice-${index}`}
                     />
@@ -323,7 +324,7 @@ export function NeedsYouCard({
                 {choices.length === 0 ? null : <View className="flex-1" />}
                 {item.type === 'approval' ? (
                     <ApproveButtons
-                        hint={`${word} from ${item.label}: ${text}`}
+                        hint={`${word} from ${head.who}: ${text}`}
                         details={open}
                         approve={() => navigation.navigate('InboxApproval', { id: item.id, approve: true })}
                         testID={`inbox-approval-${item.id}`}
@@ -333,7 +334,7 @@ export function NeedsYouCard({
                         label="Reply"
                         variant="ghost"
                         // Several cards have a Reply: the hint says which one this is.
-                        accessibilityHint={`${word} from ${item.label}: ${text}`}
+                        accessibilityHint={`${word} from ${head.who}: ${text}`}
                         onPress={open}
                     />
                 )}
@@ -396,7 +397,7 @@ export function UnansweredCard({
     readonly header?: TaskCardHeader;
     readonly now: number;
 }) {
-    const head = header ?? { who: item.label, project: null };
+    const head = header ?? { who: fromTitle(item.account, item.label), project: null };
     const word = KIND_WORD[item.type];
     const line = item.type === 'approval' ? ENDED_NOT_DECIDED : ENDED_NOT_ANSWERED;
     const text = needsYouText(item);

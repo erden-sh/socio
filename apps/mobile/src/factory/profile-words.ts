@@ -3,7 +3,8 @@
 // The broker names a profile by the owner's `alias:` in profiles.yaml, else by its `label:`, else by a label
 // it made up: `p-` and 12 hex digits (a Codex home's is `x-`). A made-up one means nothing to a person, so
 // the app never shows it: the account's name stands alone, and the session info says the profile has no
-// name. The label stays the profile's key everywhere else (New session's choice, the owner map).
+// name. The label stays the profile's key everywhere else (the owner map), and the name in a choice between
+// profiles (New session, Start a task), where two unnamed ones must stay apart.
 
 /** A label the broker made up for a profile or a Codex home with no name the owner set. */
 const GENERATED_LABEL = /^[px]-[0-9a-f]{12}$/;
@@ -15,6 +16,19 @@ export const profileName = (label: string): string | null => (isGeneratedLabel(l
 
 /** The session info's Profile row for a profile with no name the owner set. */
 export const NO_PROFILE_NAME = 'No name set';
+
+/**
+ * Where something came from in one word, for a line that names one: the profile's name, else its account's (a
+ * made-up label says nothing), else null.
+ */
+export const fromWords = (account: string | null, label: string): string | null => profileName(label) ?? account;
+
+/** A title that must name where it came from: `fromWords`, else `NO_PROFILE_NAME`. */
+export const fromTitle = (account: string | null, label: string): string =>
+    fromWords(account, label) ?? NO_PROFILE_NAME;
+
+/** A task card's header when it has nothing else to say: no goal, and a made-up label. */
+export const UNNAMED_TASK = 'A task';
 
 /** "Work · Main": the account, then the profile's name; either alone when the other is missing or made up. */
 export function whoWords(account: string | null, label: string): string {

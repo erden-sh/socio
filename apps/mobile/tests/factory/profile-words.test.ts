@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import { taskHeader } from '../../src/factory/card-project';
 import { finishedLine, finishedRowLine } from '../../src/factory/inbox-view';
-import { isGeneratedLabel, NO_PROFILE_NAME, profileName, whoWords } from '../../src/factory/profile-words';
+import {
+    isGeneratedLabel,
+    NO_PROFILE_NAME,
+    profileName,
+    UNNAMED_TASK,
+    whoWords,
+} from '../../src/factory/profile-words';
 import { liveSessionInfo } from '../../src/factory/session-info-view';
 import { holderSessionRow, rowTitle, sessionRows } from '../../src/factory/sessions-view';
 import { sourceLine } from '../../src/factory/waiting-view';
@@ -67,5 +73,6 @@ describe("a profile's name beside its account", () => {
         // A card with no project says its goal rather than a made-up label.
         expect(taskHeader({ task: 't-1', goal: 'Fix the gate', label: MADE_UP }, null, null).who).toBe('Fix the gate');
         expect(taskHeader({ task: 't-1', goal: '', label: 'Main' }, null, null).who).toBe('Main');
+        expect(taskHeader({ task: 't-1', goal: ' ', label: MADE_UP }, null, null).who).toBe(UNNAMED_TASK);
     });
 });

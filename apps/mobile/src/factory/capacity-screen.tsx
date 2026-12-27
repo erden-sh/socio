@@ -12,7 +12,7 @@ import { percent } from './accounts-view';
 import {
     machineIcon,
     machineRowLine,
-    machineSessions,
+    machineCount,
     machineName,
     machineTone,
     meters,
@@ -140,18 +140,12 @@ function ConnectedCapacity({ connection }: { readonly connection: BrokerConnecti
                         <MachineRow
                             key={machine.id}
                             machine={machine}
-                            // The plugin's machines read counts sessions itself (null: no current reading, so no count);
-                            // Live's snapshot doesn't, so its tasks (and on this machine its interactive sessions) are
-                            // counted here, as the tile counts them.
-                            sessions={
-                                machine.sessions !== undefined
-                                    ? machine.sessions
-                                    : machineSessions(
-                                          machine,
-                                          work.state.kind === 'ready' ? work.state.list : null,
-                                          sessions.state.kind === 'ready' ? sessions.state.list : null,
-                                      )
-                            }
+                            // Its own reading's count, else the tasks and sessions on it: what the tile adds up.
+                            sessions={machineCount(
+                                machine,
+                                work.state.kind === 'ready' ? work.state.list : null,
+                                sessions.state.kind === 'ready' ? sessions.state.list : null,
+                            )}
                             now={machineAnswer.at}
                             separated={index > 0}
                             onPress={() => navigation.navigate('CapacityMachine', { id: machine.id })}

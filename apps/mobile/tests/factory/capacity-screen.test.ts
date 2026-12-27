@@ -252,7 +252,8 @@ describe("Capacity's layout (factory-328)", () => {
                             sessions: null,
                         },
                         machine('mini'),
-                        // Online with no current reading: no sessions part, never "0 sessions".
+                        // Online with no current reading: what the tasks and sessions lists put on it, as the tile counts
+                        // it (factory-393; it was no count at all, which left the tile and the rows apart).
                         { ...machine('spare'), kind: null, sessions: null, gatesRunning: null, gatesQueued: null },
                     ],
                     at: NOW,
@@ -275,7 +276,7 @@ describe("Capacity's layout (factory-328)", () => {
             .map((node) => String(node.props.children));
         expect(lines.some((line) => line.startsWith('3 sessions'))).toBe(true);
         expect(lines).toContain('Offline · last seen just now');
-        expect(lines).toContain('load OK');
+        expect(lines).toContain('0 sessions · load OK');
     });
 
     it('draws no empty card when there are no accounts or machines to show', () => {

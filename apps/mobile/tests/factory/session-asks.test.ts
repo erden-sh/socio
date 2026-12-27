@@ -1,6 +1,6 @@
 import { createElement as h, type ReactNode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createFixtureBroker, fixtureAnswers } from '../../src/factory/dev/fixture-broker';
 import { type BrokerConnection, readWaiting, type SessionApproval } from '../../src/net/factory/waiting';
@@ -723,5 +723,48 @@ describe("Android's Waiting page: sessions waiting on you (factory-334)", () => 
         } finally {
             current.list = list;
         }
+    });
+});
+
+describe('a profile with no name the owner set (factory-393)', () => {
+    // The broker's made-up label for such a profile: never shown, in a line, a title or a hint.
+    const MADE_UP = 'p-744eccfe069d';
+    const unnamed = {
+        ...list,
+        items: list.items.map((item) => ({ ...item, label: MADE_UP })),
+        sessions: list.sessions.map((item) => ({ ...item, label: MADE_UP })),
+        sessionApprovals: list.sessionApprovals.map((item) => ({ ...item, label: MADE_UP })),
+    };
+    const everything = (tree: ReactTestRenderer) => JSON.stringify(tree.toJSON());
+
+    beforeEach(() => {
+        current.list = unnamed;
+    });
+    afterEach(() => {
+        current.list = list;
+    });
+
+    it('shows its account, or nothing, on the cards, the sheets and their hints', async () => {
+        const approval = unnamed.items.find((entry) => entry.type === 'approval' && entry.id === 41)!;
+        const views = [
+            await mount(h(UnansweredCard, { item: approval as never, now: NOW })),
+            await mount(
+                h(NeedsYouCard, {
+                    item: approval as never,
+                    now: NOW,
+                    navigation: { navigate } as never,
+                    connection: broker,
+                    done: vi.fn(() => Promise.resolve()),
+                }),
+            ),
+            await mount(h(ApprovalSheet, { route: { params: { id: 41 } } } as never)),
+            await mount(h(SessionAskSheet, { route: { params: { id: unnamed.sessionApprovals[0]!.id } } } as never)),
+            await mount(h(WaitingScreen, { navigation: { navigate } as never } as never)),
+        ];
+        for (const view of views) {
+            expect(everything(view.tree)).not.toContain(MADE_UP);
+        }
+        // The account stands in for it where a line names where something came from.
+        expect(everything(views[0]!.tree)).toContain(approval.account ?? '');
     });
 });

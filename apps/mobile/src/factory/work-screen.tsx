@@ -144,6 +144,7 @@ export function StartTask({
             <Text variant="row-title">Start a task</Text>
             <SectionTitle>Account profile</SectionTitle>
             <View className="flex-row flex-wrap gap-2">
+                {/* A profile's label is its only name in this choice, made up or not (profile-words.ts). */}
                 {list.profiles.map((candidate) => (
                     <FactoryButton
                         key={candidate.label}

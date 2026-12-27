@@ -174,41 +174,32 @@ const fresh = <T>(state: ResourceState<T>): T | null => (state.kind === 'ready' 
 
 /**
  * How many sessions are open, or null when it can't be told (factory-393: the tile once said "2 sessions running"
- * while the host listed 8). The machines' own readings count every live session on them, as the host lists them,
- * so the tile is their sum when each machine that answers says its count, and then it agrees with the machine
- * rows under it. Otherwise it counts what the phone reads itself: the tasks holding a session (running or
- * waiting) and the interactive sessions, both answered this time.
+ * while the host listed 8). With machines shown, it is the sum of their rows' counts (`machineCount`), so the tile
+ * and the rows under it agree. With none, it counts what the phone reads itself: the tasks holding a session
+ * (running or waiting) and the interactive sessions, both answered this time.
  */
 export function workingTotal(
     machines: ResourceState<MachinesAnswer>,
     work: ResourceState<WorkList>,
     sessions: ResourceState<SessionsList>,
 ): number | null {
-    const counted = machinesTotal(fresh(machines));
-    if (counted !== null) {
-        return counted;
-    }
     const tasks = fresh(work);
     const live = fresh(sessions);
+    const answer = fresh(machines);
+    if (answer?.shown === true && answer.machines.length > 0) {
+        let total = 0;
+        for (const machine of answer.machines.filter((one) => machineTone(one) === 'ok')) {
+            const count = machineCount(machine, tasks, live);
+            if (count === null) {
+                return null;
+            }
+            total += count;
+        }
+        return total;
+    }
     return tasks === null || live === null
         ? null
         : tasks.tasks.filter((task) => ON_A_MACHINE.has(task.state)).length + live.sessions.length;
-}
-
-/** The machines' own session counts summed, or null when a machine that answers doesn't say its count. */
-function machinesTotal(answer: MachinesAnswer | null): number | null {
-    if (answer === null || !answer.shown || answer.machines.length === 0) {
-        return null;
-    }
-    let total = 0;
-    for (const machine of answer.machines) {
-        if (typeof machine.sessions === 'number') {
-            total += machine.sessions;
-        } else if (machineTone(machine) === 'ok') {
-            return null;
-        }
-    }
-    return total;
 }
 
 /** An account row's line on its right: the reset of its fuller window, "Weekly resets in 36 h". */
@@ -412,19 +403,30 @@ const ON_A_MACHINE: ReadonlySet<string> = new Set(['running', 'waiting']);
 
 /**
  * How many sessions a machine runs (board C1's "3 sessions") when its reading doesn't say: the tasks running or
- * waiting there, by the machine their id names (a task id with none is the broker's own machine's), and on the
- * broker's own machine its interactive sessions too, which run there (tmux and Remote Control). So the rows add
- * up to the tile's own count (`workingTotal`). Null while what it needs isn't read.
+ * waiting there, by the machine their id names, and the interactive sessions there, by the machine the plugin
+ * names. A broker reached directly names none: its tasks and sessions are its own machine's. Null while the
+ * tasks or the sessions aren't read.
  */
 export function machineSessions(machine: Machine, work: WorkList | null, live: SessionsList | null): number | null {
-    const local = machine.id === LOCAL_MACHINE_ID;
-    if (work === null || (local && live === null)) {
+    if (work === null || live === null) {
         return null;
     }
     const tasks = work.tasks.filter(
         (task) => ON_A_MACHINE.has(task.state) && (taskMachine(task.id) ?? LOCAL_MACHINE_ID) === machine.id,
     ).length;
-    return local ? tasks + (live?.sessions.length ?? 0) : tasks;
+    return tasks + live.sessions.filter((session) => (session.machine ?? LOCAL_MACHINE_ID) === machine.id).length;
+}
+
+/**
+ * A machine row's count, and what the tile adds up: its own reading's count when it gives one (every live session
+ * there, as the host lists them), else `machineSessions`. Null for a machine that doesn't answer (its row says why)
+ * or while what the count needs isn't read.
+ */
+export function machineCount(machine: Machine, work: WorkList | null, live: SessionsList | null): number | null {
+    if (typeof machine.sessions === 'number') {
+        return machine.sessions;
+    }
+    return machineTone(machine) === 'ok' ? machineSessions(machine, work, live) : null;
 }
 
 /** "load OK", "load busy" or "overloaded", by the load against the cores; null when either is unknown. */
