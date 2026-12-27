@@ -61,36 +61,41 @@ export const YOUR_TURN = 'Your turn';
 /** The line under Waiting on you in the session's info. */
 export const WAITING_FOR = 'Waiting for';
 
-/**
- * What a session waits on you for, in one line, or null when nothing says it asks anything: its newest request the
- * waiting list holds (the ask hook's: the phone answers it), else the broker's `ask` on its waiting item or on the
- * session itself (Claude Code's own prompt, socio-231).
- */
-export function sessionWaitReason(
-    session: { readonly id: string } & Pick<SessionWaitSource, 'state' | 'ask'>,
-    waiting: WaitingList | null,
-): string | null {
-    if (waiting !== null) {
-        const sections = inboxSections(waiting);
-        const request = sections.sessionApprovals
-            .filter((item) => item.session === session.id)
-            .sort((a, b) => b.at - a.at)[0];
-        if (request !== undefined) {
-            return sessionAskText(request);
-        }
-        const item = sections.sessions.find((each) => each.session === session.id);
-        const said = item === undefined ? undefined : waitAsk(item)?.text;
-        if (said !== undefined) {
-            return said;
-        }
-    }
-    return waitAsk({ name: '', ...session })?.text ?? null;
+/** What a session waits on you for, and where it is answered: `where` null while this phone answers it. */
+export interface SessionWait {
+    readonly reason: string;
+    readonly where: string | null;
 }
 
-/** Where a waiting session's ask is answered, for its info: null while the phone answers it, or nothing is asked. */
-export function answerWhere(session: SessionWaitSource): string | null {
-    if (!answersOnComputer(session)) {
-        return null;
+const placeOf = (machine: string | undefined) =>
+    machine === undefined || machine === '' ? 'On the computer' : `On ${machine}`;
+
+/**
+ * What a session waits on you for, in one line, and where to answer it, read together from one source so the two
+ * never disagree; null when nothing says it asks anything. In order: its newest request the waiting list holds (the
+ * ask hook's: this phone answers it); the broker's `ask` on its waiting item, then on the session itself (Claude
+ * Code's own prompt, socio-231); then its waiting item's text, as an older broker without `ask` sends it.
+ */
+export function sessionWait(
+    session: { readonly id: string } & Pick<SessionWaitSource, 'state' | 'ask' | 'machine'>,
+    waiting: WaitingList | null,
+): SessionWait | null {
+    const sections = waiting === null ? null : inboxSections(waiting);
+    const request = sections?.sessionApprovals
+        .filter((item) => item.session === session.id)
+        .sort((a, b) => b.at - a.at)[0];
+    if (request !== undefined) {
+        return { reason: sessionAskText(request), where: null };
     }
-    return session.machine === undefined || session.machine === '' ? 'On the computer' : `On ${session.machine}`;
+    const item = sections?.sessions.find((each) => each.session === session.id);
+    for (const source of [item, { name: '', ...session }]) {
+        const ask = source === undefined ? null : waitAsk(source);
+        if (ask !== null) {
+            return {
+                reason: ask.text,
+                where: ask.where === 'computer' ? placeOf(source?.machine ?? session.machine) : null,
+            };
+        }
+    }
+    return item !== undefined && item.text !== '' ? { reason: item.text, where: null } : null;
 }

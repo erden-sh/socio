@@ -5,7 +5,7 @@ import {
     answerElsewhereLine,
     answersOnComputer,
     askKindWord,
-    sessionWaitReason,
+    sessionWait,
     WAITING_FOR,
     waitAsk,
     YOUR_TURN,
@@ -104,7 +104,7 @@ describe('Waiting on you only with what it is (socio-230)', () => {
     it('reads an idle session at its prompt as your turn, quiet, never waiting on you', () => {
         const row = sessionRows(null, [{ ...base, state: 'idle' }], null)[0]!;
         expect(row).toMatchObject({ state: YOUR_TURN, tone: 'quiet', group: 'done' });
-        expect(sessionWaitReason({ ...base, state: 'idle' }, null)).toBeNull();
+        expect(sessionWait({ ...base, state: 'idle' }, null)).toBeNull();
     });
 
     it('says what a waiting session asks on its row, its info and from the waiting list', () => {
@@ -140,11 +140,84 @@ describe('Waiting on you only with what it is (socio-230)', () => {
                 },
             ],
         });
-        expect(sessionWaitReason({ ...base, state: 'working' }, waiting)).toBe('Which build?');
+        expect(sessionWait({ ...base, state: 'working' }, waiting)).toEqual({ reason: 'Which build?', where: null });
         const working = liveSessionInfo({ ...base, state: 'working' }, null, 0, waiting);
         expect(working.rows.slice(0, 2)).toEqual([
             { label: 'State', value: 'Waiting on you' },
             { label: WAITING_FOR, value: 'Which build?' },
+        ]);
+    });
+
+    const sessionItem = (fields: Record<string, unknown>) =>
+        readWaiting({
+            now: 1,
+            items: [
+                {
+                    type: 'session',
+                    session: 's-9',
+                    state: 'needs-you',
+                    rev: 1,
+                    at: 1,
+                    goal: 'Socio Factory',
+                    account: 'CBN',
+                    label: 'Main',
+                    chat: false,
+                    text: 'Please choose a build',
+                    more: false,
+                    ...fields,
+                },
+            ],
+        });
+
+    // Sol r1 on #542: an older broker sends no `ask`, only the waiting item's line.
+    it("falls back to the waiting item's line when no broker says what it asks", () => {
+        const waiting = sessionItem({});
+        const older = { ...base, state: 'needs-you' as const };
+        expect(sessionWait(older, waiting)).toEqual({ reason: 'Please choose a build', where: null });
+        expect(liveSessionInfo(older, null, 0, waiting).rows.slice(0, 2)).toEqual([
+            { label: 'State', value: 'Waiting on you' },
+            { label: WAITING_FOR, value: 'Please choose a build' },
+        ]);
+    });
+
+    // Sol r1 on #542: the reason and where to answer it come from one source, whichever list is newer.
+    it('says where to answer from the same source as what it asks', () => {
+        // The waiting list has a new request this phone answers; the sessions list still has the old computer prompt.
+        const request = readWaiting({
+            now: 1,
+            items: [
+                {
+                    type: 'approval',
+                    interactive: true,
+                    id: 6,
+                    goal: 'Socio Factory',
+                    session: 's-9',
+                    account: 'CBN',
+                    label: 'Main',
+                    chat: false,
+                    text: 'AskUserQuestion {}',
+                    more: false,
+                    questions: [{ question: 'Which build?', header: 'Build', multi: false, options: [] }],
+                    at: 1,
+                    waited: 1,
+                    notices: 1,
+                    escalated: false,
+                },
+            ],
+        });
+        const stale = { ...base, state: 'needs-you' as const, ask: computer, machine: 'beastie' };
+        expect(sessionWait(stale, request)).toEqual({ reason: 'Which build?', where: null });
+        expect(liveSessionInfo(stale, null, 0, request).rows.map((row) => row.label)).not.toContain('Answer');
+        // The waiting list has the computer prompt first; the sessions list still reads the session working.
+        const prompt = sessionItem({ ask: computer, machine: 'beastie' });
+        expect(sessionWait({ ...base, state: 'working' }, prompt)).toEqual({
+            reason: 'Ship build 6073?',
+            where: 'On beastie',
+        });
+        expect(liveSessionInfo({ ...base, state: 'working' }, null, 0, prompt).rows.slice(0, 3)).toEqual([
+            { label: 'State', value: 'Waiting on you' },
+            { label: WAITING_FOR, value: 'Ship build 6073?' },
+            { label: 'Answer', value: 'On beastie' },
         ]);
     });
 });

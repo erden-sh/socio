@@ -142,7 +142,7 @@ function ConnectedLiveInfo({
     return (
         <InfoBody
             info={liveSessionInfo(listed, accountList, Date.now(), waitingList)}
-            notice={<FailureBanners states={[sessions.state, accounts.state]} />}
+            notice={<FailureBanners states={[sessions.state, accounts.state, waiting.state]} />}
         />
     );
 }

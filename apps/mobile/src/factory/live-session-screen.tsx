@@ -30,7 +30,7 @@ import { FactoryButton, TapTitle, WorkingLine } from './phone-ui';
 import { dismissUndelivered } from './reply-memory';
 import { asksFor, SessionAskPanel } from './session-ask-panel';
 import { SessionReply } from './session-reply';
-import { answersOnComputer, REPLY_WAITS_FOR_PROMPT, sessionWaitReason } from './session-wait-view';
+import { answersOnComputer, REPLY_WAITS_FOR_PROMPT, sessionWait } from './session-wait-view';
 import { sessionRows } from './sessions-view';
 import { TranscriptRowView } from './transcript-parts';
 import {
@@ -150,7 +150,8 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
     const waiting = useWaiting(connection);
     const waitingList = waiting.state.kind === 'loading' ? null : waiting.state.list;
     const row = session === null ? null : (sessionRows(null, [session], waitingList)[0] ?? null);
-    const reason = session === null || row?.group !== 'attention' ? null : sessionWaitReason(session, waitingList);
+    const reason =
+        session === null || row?.group !== 'attention' ? null : (sessionWait(session, waitingList)?.reason ?? null);
     const rows = transcriptRows(view.items);
     // Read again when the sessions list says the session moved on: its own since and last words, never
     // the freshest one's. That one comes from the transcript's head, so a read that answered a new since

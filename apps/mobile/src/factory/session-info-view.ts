@@ -6,7 +6,7 @@ import type { WorkTask } from '../net/factory/work';
 
 import { windowLine } from './accounts-view';
 import { NO_PROFILE_NAME, profileName } from './profile-words';
-import { answerWhere, sessionWaitReason, WAITING_FOR } from './session-wait-view';
+import { sessionWait, WAITING_FOR } from './session-wait-view';
 import { sessionRows, taskStateWord } from './sessions-view';
 import { ago } from './waiting-view';
 
@@ -91,12 +91,11 @@ export function liveSessionInfo(
     // Its state as its Sessions row says it, the waiting list's requests included (socio-222), and what it waits for.
     const row = sessionRows(null, [session], waiting)[0];
     const state = row?.state ?? 'Unknown';
-    const reason = row?.group === 'attention' ? sessionWaitReason(session, waiting) : null;
-    const where = row?.group === 'attention' ? answerWhere(session) : null;
+    const wait = row?.group === 'attention' ? sessionWait(session, waiting) : null;
     const rows: InfoRow[] = [
         { label: 'State', value: state },
-        ...(reason === null ? [] : [{ label: WAITING_FOR, value: reason }]),
-        ...(where === null ? [] : [{ label: 'Answer', value: where }]),
+        ...(wait === null ? [] : [{ label: WAITING_FOR, value: wait.reason }]),
+        ...(wait === null || wait.where === null ? [] : [{ label: 'Answer', value: wait.where }]),
         { label: 'Account', value: session.account ?? 'Not known' },
         { label: 'Profile', value: profileName(session.label) ?? NO_PROFILE_NAME },
         { label: 'Replies from this phone', value: session.reply ? 'Yes' : 'No' },

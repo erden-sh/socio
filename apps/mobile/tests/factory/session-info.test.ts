@@ -351,4 +351,22 @@ describe("An interactive session's info sheet", () => {
         expect(banners(tree)).toHaveLength(1);
         expect(banners(tree)[0]).toMatch(/offline|reach/i);
     });
+
+    // Sol r1 on #542: what it waits for comes from the waiting list too, so a failed read of it says so.
+    it('says a failed read of the waiting list, which its state and reason read too', () => {
+        live.state = { kind: 'ready', list: { sessions: [session], now: NOW } };
+        waitingRead.state = {
+            kind: 'failed',
+            message: 'The factory didn’t answer just now.',
+            list: null,
+            readAt: null,
+            temporary: true,
+            retry: () => Promise.resolve(),
+        };
+        try {
+            expect(banners(open())).toEqual(["Couldn't load this just now."]);
+        } finally {
+            waitingRead.state = { kind: 'loading' };
+        }
+    });
 });
