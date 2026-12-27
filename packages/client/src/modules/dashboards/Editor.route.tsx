@@ -2,6 +2,7 @@ import { useParams, useSearchParams, type LoaderFunctionArgs } from 'react-route
 
 import { routeI18n } from '../../i18n/page-i18n';
 import { revalidateOn } from '../../lib/page-loader';
+import { crumbTitleFor } from '../../shell/crumb-title';
 import type { RouteHandle } from '../../shell/shell-context';
 
 import { DashboardEditor } from './DashboardEditor';
@@ -9,8 +10,12 @@ import { AskForDashboard } from './new-dashboard';
 
 // dashboards, which the route inlines.
 export const handle: RouteHandle = {
-    // oxlint-disable-next-line socio/translate-in-components -- the header's t, passed at each render (CrumbContext)
-    crumb: ({ t }) => [{ label: t('dashboards:title'), to: '/dashboards' }],
+    // The page publishes the dashboard's title once loaded (useCrumbTitle): no third crumb before, never a wrong name.
+    crumb: ({ params, title, t }) => {
+        const name = crumbTitleFor(title, params.id);
+        // oxlint-disable-next-line socio/translate-in-components -- the header's t, passed at each render (CrumbContext)
+        return [{ label: t('dashboards:title'), to: '/dashboards' }, ...(name ? [{ label: name }] : [])];
+    },
 };
 
 /**
