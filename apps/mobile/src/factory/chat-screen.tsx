@@ -1,11 +1,12 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, View } from 'react-native';
 
 import { useNativeBar } from '../navigation/native-bar';
 import { type ChatItem, type ChatPage, loadChat, sendMessage } from '../net/factory/chat';
 import { withDeadline } from '../net/factory/deadline';
+import { oneRead } from '../net/factory/one-read';
 import { type BrokerConnection, BrokerUnreachableError, isTemporary } from '../net/factory/waiting';
 import { cancelTask } from '../net/factory/work';
 import { Banner, Screen, Text, usePullToRefresh } from '../ui';
@@ -74,7 +75,7 @@ function ConnectedChat({ connection, task }: { readonly connection: BrokerConnec
     const last = useRef(0);
     /** When the chat shown was last read, on this device's clock (board X2). */
     const [readAt, setReadAt] = useState<number | null>(null);
-    const refresh = useCallback(async () => {
+    const readOnce = useCallback(async () => {
         const next = await withDeadline((signal) => loadChat(connection, task, last.current, signal)).then(
             (read) => ({ read, message: null, unreachable: false, temporary: false }),
             (error: unknown) => ({
@@ -94,6 +95,9 @@ function ConnectedChat({ connection, task }: { readonly connection: BrokerConnec
         setPage(next.read);
         setItems((shown) => mergeItems(shown, next.read.items));
     }, [connection, task]);
+    // One read at a time (Sol r2 on #524, one-read.ts): a poll, a signal or a pull while one is out joins it, so an
+    // older read's deadline can never land over a newer answer.
+    const refresh = useMemo(() => oneRead(readOnce), [readOnce]);
     useEffect(() => {
         void refresh();
         const timer = setInterval(() => void refresh(), CHAT_REFRESH_MS);

@@ -359,6 +359,107 @@ describe('the transcript reader', () => {
         expect(reader.get().problem).toBeNull();
     });
 
+    // Sol r2 on #524: one deadline for the whole read, not one per page.
+    it('gives up a read of several pages once READ_TIMEOUT_MS passed over all of them', async () => {
+        vi.useFakeTimers();
+        let calls = 0;
+        const conn: BrokerConnection = {
+            origin: 'https://factory.example',
+            headers: () => ({}),
+            fetch: () => {
+                calls += 1;
+                return calls === 1
+                    ? new Promise<Response>((resolve) =>
+                          setTimeout(
+                              () =>
+                                  resolve(new Response(JSON.stringify(page({ items: [say('a', 'one')], more: true })))),
+                              READ_TIMEOUT_MS - 1_000,
+                          ),
+                      )
+                    : new Promise<Response>(() => {});
+            },
+        };
+        const reader = createTranscriptReader(conn, 's-1');
+        const read = reader.refresh();
+        await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
+        await read;
+        expect(calls).toBe(2);
+        expect(reader.get().problem).toMatchObject({ temporary: true });
+        // Nothing it read before it was given up shows.
+        expect(reader.get().items).toEqual([]);
+    });
+
+    it('keeps an earlier page’s Retry through a catch-up that went through, and asks for that page again', async () => {
+        const urls: string[] = [];
+        let earlierFails = true;
+        const conn: BrokerConnection = {
+            origin: 'https://factory.example',
+            headers: () => ({}),
+            fetch: (url) => {
+                urls.push(url.split('?')[1]!);
+                if (url.includes('before=')) {
+                    return Promise.resolve(
+                        earlierFails
+                            ? new Response('{"error":"busy"}', { status: 503 })
+                            : new Response(JSON.stringify(page({ items: [say('a', 'one')], prev: null }))),
+                    );
+                }
+                return Promise.resolve(
+                    new Response(
+                        JSON.stringify(
+                            url.includes('after=')
+                                ? page({ next: 'c-3' })
+                                : page({ items: [say('c', 'three')], next: 'c-3', prev: 'p-3' }),
+                        ),
+                    ),
+                );
+            },
+        };
+        const reader = createTranscriptReader(conn, 's-1');
+        await reader.refresh();
+        await reader.loadEarlier();
+        expect(reader.get().problem).toMatchObject({ temporary: true });
+        // The periodic catch-up goes through: the earlier page's failure stays.
+        await reader.refresh();
+        expect(reader.get().problem).toMatchObject({ temporary: true });
+        earlierFails = false;
+        await reader.retry();
+        expect(urls).toEqual(['id=s-1', 'id=s-1&before=p-3', 'id=s-1&after=c-3', 'id=s-1&before=p-3']);
+        expect(texts(reader.get().items)).toEqual(['one', 'three']);
+        expect(reader.get().problem).toBeNull();
+    });
+
+    it('retries the catch-up, not the earlier page, when an earlier page’s reset was followed by a failure', async () => {
+        const urls: string[] = [];
+        let newestFails = false;
+        const conn: BrokerConnection = {
+            origin: 'https://factory.example',
+            headers: () => ({}),
+            fetch: (url) => {
+                urls.push(url.split('?')[1]!);
+                if (url.includes('before=')) {
+                    return Promise.resolve(new Response(JSON.stringify(page({ reset: true }))));
+                }
+                if (newestFails) {
+                    return Promise.resolve(new Response('{"error":"busy"}', { status: 503 }));
+                }
+                return Promise.resolve(
+                    new Response(JSON.stringify(page({ items: [say('c', 'three')], next: 'c-3', prev: 'p-3' }))),
+                );
+            },
+        };
+        const reader = createTranscriptReader(conn, 's-1');
+        await reader.refresh();
+        newestFails = true;
+        await reader.loadEarlier();
+        expect(reader.get().problem).toMatchObject({ temporary: true });
+        newestFails = false;
+        await reader.retry();
+        expect(urls).toEqual(['id=s-1', 'id=s-1&before=p-3', 'id=s-1', 'id=s-1']);
+        expect(texts(reader.get().items)).toEqual(['three']);
+        expect(reader.get().problem).toBeNull();
+    });
+
     it('tells its listeners each change, and stops when they leave', async () => {
         const { conn } = connection([page({ items: [say('a', 'one')] }), page()]);
         const reader = createTranscriptReader(conn, 's-1');
