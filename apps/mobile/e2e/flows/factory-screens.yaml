@@ -252,6 +252,22 @@ name: factory-screens
 - assertVisible: '.*Ship the sign-in screen. Waiting on you.*'
 - waitForAnimationToEnd
 - takeScreenshot: 05-sessions
+# The bar's filter (S1) narrows the rows by what each is; while a choice is on, the button is filled and the
+# list leads with the choice and its count, with Show everything (socio-222).
+- tapOn: 'Show'
+- waitForAnimationToEnd
+- takeScreenshot: 05v-sessions-filter-menu
+- tapOn: 'Waiting on you'
+- extendedWaitUntil:
+    visible: 'Waiting on you · .*'
+    timeout: 10000
+- assertVisible: 'Show everything'
+- waitForAnimationToEnd
+- takeScreenshot: 05w-sessions-filter-on
+- tapOn: 'Show everything'
+- extendedWaitUntil:
+    notVisible: 'Waiting on you · .*'
+    timeout: 10000
 # Each row's state in its color after a dot (S1); a long one ("Parked: the 5-hour limit") wraps beside it.
 # A row is one button: its words are one label, "<title>. <state>. …".
 - scrollUntilVisible:
