@@ -9,6 +9,8 @@ import { ago } from './waiting-view';
 // which open their details: the input, the output or the diff, cut to a phone's worth and copyable.
 
 export const NOTHING_YET = 'Nothing has happened in this session yet.';
+/** Over a session's page until its transcript's first answer: it never opens blank (the 6053 feedback). */
+export const READING_TRANSCRIPT = 'Reading the transcript…';
 export const EARLIER = 'Show earlier messages';
 export const EARLIER_HINT = 'Reads the messages before these';
 export const TURN_FAILED = 'Turn failed';

@@ -36,6 +36,7 @@ import {
     EARLIER_HINT,
     liveSubtitle,
     NOTHING_YET,
+    READING_TRANSCRIPT,
     transcriptRows,
     UNREADABLE,
     workingLine,
@@ -283,6 +284,18 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
                 contentInsetAdjustmentBehavior="never"
                 contentContainerStyle={{ padding: 16, paddingTop: 16 + barInset }}
             />
+            {/* Until the transcript's first answer, a placeholder where it will be: the page never opens
+                blank (the 6053 feedback). A failed read says so in the banners instead. */}
+            {view.readAt === null && view.problems.since === null && !gone ? (
+                <View
+                    pointerEvents="none"
+                    className="absolute inset-0 items-center justify-center gap-3"
+                    testID="live-session-reading"
+                >
+                    <ActivityIndicator accessibilityLabel={READING_TRANSCRIPT} />
+                    <Text tone="muted">{READING_TRANSCRIPT}</Text>
+                </View>
+            ) : null}
             {/* Over the transcript, under the bar, as in Socio's chat: a failure or the session ending
                 shows wherever the person has scrolled, and moves nothing in the list. */}
             <View
