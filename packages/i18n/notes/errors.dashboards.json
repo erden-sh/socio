@@ -1,6 +1,7 @@
 {
     "bad_request": "Dashboards: an app or agent sent a request in the wrong shape. Seen by integrations and developers more than people.",
     "check_limit": "Dashboards: a dashboard definition is so big that checking it would run more different queries than allowed, so the check stopped. Shown in the editor’s problem list. {{max}}: the most queries one check runs.",
+    "checks_failing": "Dashboards: a person tried to publish a dashboard, or to save a published one, while some of the checks its author made blocking fail or can't run. Nothing changed. {{checks}}: those checks' names, separated by semicolons.",
     "conflict": "Dashboards: a person saved a dashboard someone else saved meanwhile. They choose to keep theirs, take the other person's, or save theirs as a new dashboard.",
     "draft_limit": "Dashboards: a connected agent or a socio tried to make a new draft dashboard for a person who already has the most agent-made drafts allowed. It must delete or publish some drafts first. Usually read by the agent. {{max}}: the most agent-made drafts a person may have.",
     "drafts_only": "Dashboards: a connected agent or a socio tried to change a published dashboard. Agents only change drafts, which the person then publishes; the agent can make a draft copy instead. Usually read by the agent, rarely by people.",
@@ -9,6 +10,7 @@
     "no_detail": "Dashboards: an app asked for the detail of a row in a block that isn't a table with a detail, or whose rows are placed by a date bucket, a segment or a range of values rather than one value of a field, or whose detail reads days in another time zone.",
     "not_found": "Dashboards: a person opened a dashboard that was deleted, or one they can't see (another person's own dashboard, or a draft that isn't theirs).",
     "query_failed": "Dashboards: one block's query failed for a reason the person can't act on except by retrying; shown in place of the block.",
+    "reload_to_edit": "Dashboards: a person saved from an editor page opened before a Socio update, which would remove settings that page doesn't know. Nothing was saved; reloading the page would lose what they typed, so they copy it first.",
     "row_not_found": "Dashboards: a person opened a table row's detail, but the row is no longer in the table (the data changed since the dashboard loaded).",
     "source_unavailable": "Dashboards: a block reads a plugin's data source, which this server version can't run yet; shown in place of the block.",
     "too_large": "Dashboards: a dashboard definition over the size limit (256 KB) was sent; usually made by an agent or an app.",

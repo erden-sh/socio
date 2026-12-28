@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import { schemaDrift } from '@socio/data/drift';
 import type {
@@ -20,11 +21,13 @@ import type {
     DashboardValidation,
     DashboardVersionsResponse,
 } from '@socio/shared/dashboards/api';
+import { compareCheck, countCheck } from '@socio/shared/dashboards/definition';
 import type { DatasetView } from '@socio/shared/data-types';
 
 import { DEFAULT_MOCK_USERS } from '../src/server/auth/config.js';
 import { MockAuthProvider } from '../src/server/auth/mock.js';
 import { dashboardTables } from '../src/server/dashboards/infra/sqlite/schema.js';
+import { DashboardRuns } from '../src/server/dashboards/runs.js';
 
 import { makeTestRuntime } from './helpers/test-runtime.js';
 
@@ -1331,4 +1334,162 @@ it('says so when a table and its detail make too many switch combinations to che
     );
     expect(refused.problems.map((p) => p.path)).toEqual(['$.blocks.by_kind.detail.query']);
     expect(refused.problems[0]!.message).toContain('more than 64 queries');
+});
+
+/** The runnable dashboard with `every_kind` (one payment has no kind) set to `onFail`. */
+const gated = (datasetId: string, onFail?: string) => {
+    const d = runnable(datasetId) as ReturnType<typeof runnable> & { checks: Array<Record<string, unknown>> };
+    if (onFail) {
+        d.checks[1]!.onFail = onFail;
+    }
+    return d;
+};
+type Refusal = import('@socio/shared/dashboards/api').DashboardRefusal;
+const makeDraft = async (f: Awaited<ReturnType<typeof fixture>>, definition: unknown, spaceId?: string) =>
+    (
+        await json<DashboardResponse>(
+            f.alice('/dashboards', 'POST', { definition, ...(spaceId ? { spaceId } : {}) }),
+            201,
+        )
+    ).dashboard.id;
+
+it('publishes with failing checks that only mark, and refuses while a blocking one fails', async () => {
+    const f = await fixture();
+    await f.seed(PAYMENTS);
+    for (const onFail of [undefined, 'mark']) {
+        const id = await makeDraft(f, gated(f.dataset.id, onFail));
+        await json(f.alice(`/dashboards/${id}/publish`, 'POST'));
+    }
+    // A draft saves whatever its checks say.
+    const id = await makeDraft(f, gated(f.dataset.id));
+    await json(f.alice(`/dashboards/${id}`, 'PUT', { baseVersion: 1, definition: gated(f.dataset.id, 'block') }));
+    const refused = await json<Refusal>(f.alice(`/dashboards/${id}/publish`, 'POST'), 409);
+    expect(refused).toMatchObject({
+        code: 'dashboards.checks_failing',
+        error: 'These checks must pass first: Every payment has a kind.',
+        params: { checks: 'Every payment has a kind' },
+        // `sums_match` fails too, but only marks.
+        checks: [{ name: 'every_kind', status: 'fail', rows: 6, unmatched: 1 }],
+    });
+    expect(refused.checks).toHaveLength(1);
+    const now = await json<DashboardResponse>(f.alice(`/dashboards/${id}`));
+    expect(now.dashboard).toMatchObject({ status: 'draft', version: 2 });
+    const { versions } = await json<DashboardVersionsResponse>(f.alice(`/dashboards/${id}/versions`));
+    expect(versions).toHaveLength(2);
+    // Someone who can't see it learns nothing of its checks.
+    expect((await json<Refusal>(f.bob(`/dashboards/${id}/publish`, 'POST'), 404)).checks).toBeUndefined();
+});
+
+it('counts a blocking check that can’t run as failing', async () => {
+    const f = await fixture();
+    const d = gated(f.dataset.id, 'block');
+    Object.assign(d.sources, { payouts: { plugin: 'finance-sync', source: 'payouts' } });
+    (d.checks[1]!.count as { source: string }).source = 'payouts';
+    const id = await makeDraft(f, d);
+    const refused = await json<Refusal>(f.alice(`/dashboards/${id}/publish`, 'POST'), 409);
+    expect(refused.checks).toMatchObject([{ name: 'every_kind', status: 'unknown', reasonCode: 'source_unavailable' }]);
+    expect(refused.checks![0]).not.toHaveProperty('unmatched');
+});
+
+it('runs blocking checks on the data as it is now, with the defaults, not what the person last chose', async () => {
+    const f = await fixture();
+    await f.seed([{ id: 'p1', amount: 10, kind: 'card', paid_on: `${YEAR}-01-10` }]);
+    const d = gated(f.dataset.id, 'block');
+    (d.parameters as unknown[]).push({
+        name: 'kind',
+        label: 'Kind',
+        kind: 'choice',
+        choices: [
+            { value: 'card', label: 'Card' },
+            { value: 'cash', label: 'Cash' },
+        ],
+        default: 'cash',
+    });
+    // Passes when there is a payment of the chosen kind: with "card", not with the default.
+    d.checks[1]!.count = {
+        source: 'payments',
+        where: { field: 'kind', op: 'is', value: { $param: 'kind' } },
+        expect: 'nonzero',
+    };
+    const id = await makeDraft(f, d);
+    await json(f.alice(`/dashboards/${id}/state`, 'PUT', { params: { kind: 'card' } }));
+    const run = await json<Run>(f.alice(`/dashboards/${id}/run`, 'POST', {}));
+    expect(run.checks[1]).toMatchObject({ status: 'pass' });
+    await json(f.alice(`/dashboards/${id}/publish`, 'POST'), 409);
+    await f.seed([{ id: 'p2', amount: 5, kind: 'cash', paid_on: `${YEAR}-01-10` }]);
+    await json(f.alice(`/dashboards/${id}/publish`, 'POST'));
+});
+
+it('refuses a save of a published dashboard whose blocking checks fail, leaving it as it was', async () => {
+    const f = await fixture();
+    await f.seed(PAYMENTS);
+    const id = await makeDraft(f, gated(f.dataset.id), f.spaceId);
+    await json(f.alice(`/dashboards/${id}/publish`, 'POST'));
+    const before = await json<DashboardResponse>(f.alice(`/dashboards/${id}?form=edit`));
+    const put = (definition: unknown, status: number, baseVersion = 2) =>
+        json<Refusal>(f.alice(`/dashboards/${id}?form=edit`, 'PUT', { baseVersion, definition }), status);
+    const refused = await put({ ...gated(f.dataset.id, 'block'), title: 'Changed' }, 409);
+    expect(refused).toMatchObject({ code: 'dashboards.checks_failing', checks: [{ name: 'every_kind' }] });
+    expect(await json(f.alice(`/dashboards/${id}?form=edit`))).toEqual(before);
+    // A change whose own blocking checks pass is saved.
+    const passing = gated(f.dataset.id, 'block');
+    (passing.checks[1]!.count as { expect: unknown }).expect = { lte: 1 };
+    await put(passing, 200);
+});
+
+it('publishes only the version its checks ran for', async () => {
+    const f = await fixture();
+    await f.seed([PAYMENTS[0]!]);
+    const id = await makeDraft(f, gated(f.dataset.id, 'block'));
+    const real = DashboardRuns.prototype.run;
+    const during = vi.spyOn(DashboardRuns.prototype, 'run').mockImplementationOnce(async function (
+        this: DashboardRuns,
+        ...args
+    ) {
+        const answer = await real.apply(this, args);
+        await json(
+            f.alice(`/dashboards/${id}?form=edit`, 'PUT', {
+                baseVersion: 1,
+                definition: { ...gated(f.dataset.id, 'block'), title: 'Saved meanwhile' },
+            }),
+        );
+        return answer;
+    });
+    cleanup.push(() => during.mockRestore());
+    expect(await json<Refusal>(f.alice(`/dashboards/${id}/publish`, 'POST'), 409)).toMatchObject({
+        code: 'dashboards.conflict',
+        current: { status: 'draft', version: 2, title: 'Saved meanwhile' },
+    });
+});
+
+it('sends clients from before onFail every check, and refuses the save that would remove it', async () => {
+    const f = await fixture();
+    const definition = gated(f.dataset.id, 'block');
+    const id = await makeDraft(f, definition);
+    const plain = await f.alice(`/dashboards/${id}`);
+    const read = await json<DashboardResponse>(plain.clone());
+    const checksOf = (d: unknown) => (d as { checks: Array<Record<string, unknown>> }).checks;
+    // The check schema of an older client: strict, without the key.
+    const older = z.union([compareCheck.omit({ onFail: true }), countCheck.omit({ onFail: true })]);
+    expect(older.safeParse(definition.checks[1]).success).toBe(false);
+    expect(checksOf(read.dashboard.definition).map((c) => older.safeParse(c).success)).toEqual([true, true]);
+    const whole = await f.alice(`/dashboards/${id}?form=edit`);
+    expect((await json<DashboardResponse>(whole.clone())).dashboard.definition).toEqual(definition);
+    expect(whole.headers.get('etag')).not.toBe(plain.headers.get('etag'));
+    const again = { 'If-None-Match': plain.headers.get('etag')! };
+    expect((await f.alice(`/dashboards/${id}`, 'GET', undefined, again)).status).toBe(304);
+
+    const body = { baseVersion: 1, definition: read.dashboard.definition };
+    expect((await json<Refusal>(f.alice(`/dashboards/${id}`, 'PUT', body), 409)).code).toBe(
+        'dashboards.reload_to_edit',
+    );
+    // An editor that was sent it may remove it; every other answer has the reader's form too.
+    const stale = await json<{ current: DashboardResponse['dashboard'] }>(
+        f.alice(`/dashboards/${id}?form=edit`, 'PUT', { ...body, baseVersion: 9 }),
+        409,
+    );
+    expect(checksOf(stale.current.definition)[1]).toHaveProperty('onFail', 'block');
+    const published = await json<DashboardResponse>(f.alice(`/dashboards/${id}/publish`, 'POST'));
+    expect(checksOf(published.dashboard.definition)[1]).not.toHaveProperty('onFail');
+    await json(f.alice(`/dashboards/${id}?form=edit`, 'PUT', { ...body, baseVersion: 2 }));
 });

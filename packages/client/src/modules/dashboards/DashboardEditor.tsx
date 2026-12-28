@@ -3,7 +3,13 @@ import { Link, useNavigate } from 'react-router';
 import { toast } from 'sonner';
 
 import { useTranslation } from '@socio/i18n/react';
-import { DASHBOARD_ROUTE_CODES, type DashboardResponse, type DashboardValidation } from '@socio/shared/dashboards/api';
+import {
+    DASHBOARD_EDIT_FORM,
+    DASHBOARD_ROUTE_CODES,
+    type DashboardResponse,
+    type DashboardValidation,
+} from '@socio/shared/dashboards/api';
+import type { DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
 import type { SpecProblem } from '@socio/shared/dataset-query/spec';
 import { MODULE_IDS } from '@socio/shared/modules';
 
@@ -13,6 +19,9 @@ import { api, ApiError } from '../../lib/api';
 import { useCrumbTitle } from '../../shell/crumb-title';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
+
+import { FailingChecks } from './FailingChecks';
+import { send } from './send';
 
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -35,39 +44,6 @@ const PERSONAL = '__personal';
 const pretty = (definition: unknown) => `${JSON.stringify(definition, null, 2)}\n`;
 
 /**
- * A save or check the server refused with more than words: a definition's
- * problems (`dashboards.invalid`) or, on a conflict, the dashboard now.
- * `api()` keeps only the code and words, so these two read the body.
- */
-async function send<T>(path: string, method: string, body: unknown) {
-    let response: Response;
-    try {
-        response = await fetch(`/api${path}`, {
-            method,
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
-        });
-    } catch (failure) {
-        // Offline or the server down: said as any other failure, and the buttons work again.
-        return { ok: false as const, error: failure as Error, problems: undefined, current: undefined };
-    }
-    const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-    if (response.ok) {
-        return { ok: true as const, data: data as T };
-    }
-    return {
-        ok: false as const,
-        error: new ApiError(
-            typeof data.error === 'string' ? data.error : `Request failed (${response.status}).`,
-            response.status,
-            typeof data.code === 'string' ? data.code : undefined,
-        ),
-        problems: Array.isArray(data.problems) ? (data.problems as SpecProblem[]) : undefined,
-        current: data.current as DashboardResponse['dashboard'] | undefined,
-    };
-}
-
-/**
  * The dashboard editor (internal deployments, as the `dashboards` flag
  * is): the definition as JSON, checked against its sources on Check and
  * on save, with each problem at its JSON path. A save names the version
@@ -86,6 +62,7 @@ export function DashboardEditor({ id }: { id?: string }) {
     const [text, setText] = useState(id ? '' : STARTER);
     const [where, setWhere] = useState(PERSONAL);
     const [problems, setProblems] = useState<SpecProblem[]>();
+    const [failing, setFailing] = useState<DashboardCheckResult[]>();
     const [error, setError] = useState<string>();
     const [conflict, setConflict] = useState<DashboardResponse['dashboard']>();
     const [busy, setBusy] = useState(false);
@@ -94,7 +71,7 @@ export function DashboardEditor({ id }: { id?: string }) {
         if (!id) {
             return;
         }
-        api<DashboardResponse>(`/dashboards/${encodeURIComponent(id)}`).then(
+        api<DashboardResponse>(`/dashboards/${encodeURIComponent(id)}?${DASHBOARD_EDIT_FORM}`).then(
             (answer) => {
                 setLoaded(answer.dashboard);
                 setText(pretty(answer.dashboard.definition));
@@ -116,9 +93,14 @@ export function DashboardEditor({ id }: { id?: string }) {
             return null;
         }
     };
-    const refused = (answer: { error: Error; problems?: SpecProblem[] | undefined }) => {
+    const refused = (answer: {
+        error: Error;
+        problems?: SpecProblem[] | undefined;
+        checks?: DashboardCheckResult[] | undefined;
+    }) => {
         setProblems(answer.problems);
-        setError(answer.problems ? undefined : errorText(answer.error, t('dashboards:page.error')));
+        setFailing(answer.checks);
+        setError(answer.problems || answer.checks ? undefined : errorText(answer.error, t('dashboards:page.error')));
     };
 
     const check = async () => {
@@ -127,6 +109,7 @@ export function DashboardEditor({ id }: { id?: string }) {
             return;
         }
         setBusy(true);
+        setFailing(undefined);
         const answer = await send<DashboardValidation>('/dashboards/validate', 'POST', body);
         setBusy(false);
         if (answer.ok) {
@@ -142,12 +125,13 @@ export function DashboardEditor({ id }: { id?: string }) {
             return;
         }
         setBusy(true);
+        setFailing(undefined);
         const answer = id
-            ? await send<DashboardResponse>(`/dashboards/${encodeURIComponent(id)}`, 'PUT', {
+            ? await send<DashboardResponse>(`/dashboards/${encodeURIComponent(id)}?${DASHBOARD_EDIT_FORM}`, 'PUT', {
                   baseVersion: baseVersion ?? loaded?.version ?? 1,
                   definition: body.definition,
               })
-            : await send<DashboardResponse>('/dashboards', 'POST', {
+            : await send<DashboardResponse>(`/dashboards?${DASHBOARD_EDIT_FORM}`, 'POST', {
                   ...(where === PERSONAL ? {} : { spaceId: where }),
                   definition: body.definition,
               });
@@ -260,6 +244,7 @@ export function DashboardEditor({ id }: { id?: string }) {
                         {error}
                     </p>
                 )}
+                {failing && <FailingChecks action="save" checks={failing} />}
                 {problems && (
                     <div data-slot="dashboard-problems" role="status" className="grid gap-1 text-sm">
                         {problems.length ? (
