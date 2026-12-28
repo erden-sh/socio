@@ -189,6 +189,9 @@ it('saves from the version it opened, and opens the code editor anew on someone 
     const theirs = { ...created.dashboard, version: 5, definition: { ...salesDashboard, title: 'Acme by region' } };
     const saves: { baseVersion: number; definition: { title: string } }[] = [];
     vi.stubGlobal('fetch', async (_: string, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+            return Response.json({ problems: [{ path: '$.title', message: 'Broken.' }] });
+        }
         if (init?.method !== 'PUT') {
             return Response.json(created);
         }
@@ -200,11 +203,15 @@ it('saves from the version it opened, and opens the code editor anew on someone 
     const mounts = code.mounts;
     await act(async () => codeProps().onChange('{"title":"Mine"}'));
     expect(code.mounts).toBe(mounts);
+    await press('Check');
+    await until(() => codeProps().problems?.length === 1, 'a problem');
     await press('Save');
     await until(() => !!document.querySelector('[data-slot="dashboard-conflict"]'), 'the conflict');
     expect(saves[0]).toMatchObject({ baseVersion: 1, definition: { title: 'Mine' } });
     await press('Load their version');
     expect(code.mounts).toBe(mounts + 1);
+    // The problems were the other text's.
+    expect(codeProps().problems).toBeUndefined();
     expect(JSON.parse(codeBox()!.value)).toMatchObject({ title: 'Acme by region' });
     await press('Save');
     await until(() => saves.length === 2, 'the second save');

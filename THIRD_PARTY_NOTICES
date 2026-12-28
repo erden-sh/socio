@@ -601,14 +601,26 @@ License: MIT
 
 Used as a dependency, unchanged, and built into the web client's files: the
 dashboard definition editor
-(packages/client/src/modules/dashboards/CodeEditor.client.tsx). The package's
-own ThirdPartyNotices.txt has the full notices of what it includes. Of those,
-the client's build carries: the VS Code JSON language service, jsonc-parser,
-vscode-uri and the language server types (MIT, Microsoft Corporation); marked
-(MIT, Copyright (c) 2011-2018 Christopher Jeffrey, 2018+ MarkedJS); DOMPurify
-(Apache-2.0 or MPL-2.0, used under Apache-2.0, Copyright Cure53 and other
-contributors); and the Codicons icon font (CC-BY-4.0, Microsoft Corporation,
-https://github.com/microsoft/vscode-codicons).
+(packages/client/src/modules/dashboards/CodeEditor.client.tsx). The built files
+include parts with their own notices.
+
+Under the MIT license, whose text is below:
+
+- VS Code's JSON language service, jsonc-parser, vscode-uri, @vscode/l10n,
+  @vscode/diff and the language server types and text documents:
+  Copyright (c) Microsoft Corporation
+- marked: Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/) and
+  Copyright (c) 2011-2018, Christopher Jeffrey (https://github.com/chjj/)
+- Node.js's path library: Copyright Joyent, Inc. and other Node contributors
+
+Under other licenses:
+
+- DOMPurify, Copyright Cure53 and other contributors, dual-licensed under
+  Apache-2.0 or MPL-2.0 and used here under Apache-2.0
+  (http://www.apache.org/licenses/LICENSE-2.0)
+- the Codicons icon font (https://github.com/microsoft/vscode-codicons),
+  Copyright (c) Microsoft Corporation, under CC-BY-4.0
+  (https://creativecommons.org/licenses/by/4.0/)
 
 Copyright (c) 2016 - present Microsoft Corporation
 

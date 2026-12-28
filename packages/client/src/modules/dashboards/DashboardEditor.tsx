@@ -256,6 +256,8 @@ export function DashboardEditor({ id }: { id?: string }) {
                                 onClick={() => {
                                     setText(pretty(conflict.definition));
                                     setOpened((count) => count + 1);
+                                    // The last check was of the text this replaces.
+                                    setProblems(undefined);
                                     setLoaded(conflict);
                                     setConflict(undefined);
                                 }}
