@@ -10,6 +10,8 @@
  * - `POST /dashboards` (`createDashboardBody`), `PUT /dashboards/:id`
  *   (`updateDashboardBody`, `409 dashboards.conflict` with the current one
  *   when `baseVersion` is behind), `POST /dashboards/:id/publish`,
+ *   `POST /dashboards/:id/draft` and `POST /dashboards/:id/unshare` (`moveDashboardBody`),
+ *   `GET /dashboards/:id/audience` (`DashboardAudience`),
  *   `DELETE /dashboards/:id`, `GET /dashboards/:id/versions`.
  * - `POST /dashboards/validate`: a definition's problems, with JSON paths.
  * - `POST /dashboards/:id/run` (`dashboardRunBody`): each block's answer
@@ -180,6 +182,10 @@ export interface DashboardSummary {
     /** What the person asking may do. */
     canEdit: boolean;
     canPublish: boolean;
+    /** Set when the person may return it to draft (`POST /dashboards/:id/draft`). */
+    canReturnToDraft?: true;
+    /** Set when the person may take it out of its Space (`POST /dashboards/:id/unshare`). */
+    canUnshare?: true;
 }
 
 /**
@@ -243,6 +249,19 @@ export type CreateDashboardBody = z.infer<typeof createDashboardBody>;
 export const updateDashboardBody = z.object({ baseVersion: z.number().int().min(1), definition: z.unknown() }).strict();
 export type UpdateDashboardBody = z.infer<typeof updateDashboardBody>;
 
+/** Returning a dashboard to draft, or unsharing it: the version the person saw. */
+export const moveDashboardBody = z.object({ baseVersion: z.number().int().min(1) }).strict();
+export type MoveDashboardBody = z.infer<typeof moveDashboardBody>;
+
+/** `GET /dashboards/:id/audience`, for someone who may change the dashboard: counts, never names. */
+export interface DashboardAudience {
+    schema: typeof DASHBOARDS_SCHEMA;
+    /** The active people whose access lets them see it now, the person asking included. */
+    people: number;
+    /** Those of them who can't read at least one dataset it draws from. */
+    withoutData: number;
+}
+
 /** `409 dashboards.conflict`: someone saved since `baseVersion`; the current one, to compare and choose. */
 export interface DashboardConflict {
     error: string;
@@ -265,14 +284,18 @@ export interface DashboardValidation {
  */
 export type DashboardVia = WriteVia;
 
+/** A draft published, a published dashboard returned to draft, or one taken out of its Space. */
+export const DASHBOARD_EVENTS = ['published', 'returned_to_draft', 'unshared'] as const;
+export type DashboardEvent = (typeof DASHBOARD_EVENTS)[number];
+
 export interface DashboardVersion {
     version: number;
     title: string;
     savedAt: number;
     savedBy: string;
     via?: DashboardVia;
-    /** Set on the version a person's publish of a draft made; its definition is the one published. */
-    event?: 'published';
+    /** Set on a version made by something other than a save, whose definition is the one before it. */
+    event?: DashboardEvent;
 }
 export interface DashboardVersionsResponse {
     schema: typeof DASHBOARDS_SCHEMA;

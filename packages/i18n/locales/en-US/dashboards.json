@@ -128,6 +128,29 @@
         "publish": "Not published. These checks must pass first, with the dashboard’s default settings.",
         "save": "Not saved. This dashboard is published, so these checks must pass first, with its default settings. The published version hasn’t changed."
     },
+    "menu": {
+        "label": "More actions",
+        "draft": "Return to draft",
+        "unshare": "Unshare from {{space}}"
+    },
+    "move": {
+        "draft-title": "Return to draft?",
+        "unshare-title": "Unshare from {{space}}?",
+        "unshare": "Unshare",
+        "counting": "Checking who can see it…",
+        "lose_one": "<b>{{count, number}} person loses access:</b> everyone in {{space}} except you.",
+        "lose_other": "<b>{{count, number}} people lose access:</b> everyone in {{space}} except you.",
+        "lose-unknown": "Everyone in {{space}} except you loses access.",
+        "lose-draft": "Nobody loses access. It’s a draft, which only you can see.",
+        "lose-nobody": "Nobody loses access. Only you can see it now.",
+        "draft-after": "It stays in {{space}}, and you can publish it again.",
+        "draft-after-personal": "You can publish it again.",
+        "unshare-after": "It moves to your own list with its versions. You can’t move it back: to share it again, create a new dashboard in the Space from its definition.",
+        "drafted": "Returned to draft.",
+        "unshared": "Unshared. It’s in your own list now.",
+        "conflict": "Someone changed this dashboard since you opened it. Look at it again, then try again.",
+        "error": "That didn’t work. Try again."
+    },
     "problems": {
         "dashboard_too_large": "Keep a dashboard under {{kb, number}} KB.",
         "too_deep": "Nest at most {{max, number}} levels deep.",
