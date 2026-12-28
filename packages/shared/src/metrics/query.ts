@@ -79,6 +79,24 @@ function opposite(c: FilterCondition): Clause | undefined {
 }
 
 /**
+ * Whether a range's first bound is past its second, as the server checks
+ * a filter's: two offsets as instants, none as wall clocks. With one
+ * offset, or `today`, it can't be told here.
+ */
+function backwards(from: unknown, to: unknown): boolean {
+    if (typeof from !== 'string' || typeof to !== 'string') {
+        return typeof from === 'number' && typeof to === 'number' && from > to;
+    }
+    const zoned = (v: string) => v.length > 10 && /(Z|[+-]\d{2}:\d{2})$/.test(v);
+    if (zoned(from) !== zoned(to)) {
+        return false;
+    }
+    const at = (v: string) =>
+        Date.parse(zoned(v) ? v.replace(' ', 'T') : `${v.slice(0, 10)}T${v.slice(11) || '00:00'}Z`);
+    return at(from) > at(to);
+}
+
+/**
  * "Not `node`" as clauses that must all hold, one level of "any" inside
  * one of "all" however `node` nests, so it fits the spec's two levels.
  * `null` after a problem.
@@ -86,8 +104,22 @@ function opposite(c: FilterCondition): Clause | undefined {
 function clausesOf(node: FilterNode, path: Path, problems: SpecProblem[]): Clause[] | null {
     if ('field' in node) {
         const { op, value } = node;
+        if (op === 'between' && Array.isArray(value) && backwards(value[0], value[1])) {
+            // Its opposite would hold for every row, and hide the mistake.
+            problems.push(
+                coded(
+                    specPath([...path, 'value']),
+                    'exclude_range',
+                    '"between" runs from the smaller value to the larger.',
+                ),
+            );
+            return null;
+        }
         // "is" fits a date and a text, "is_not" only the text, and which it is isn't known here.
-        const day = op === 'is' && typeof value === 'string' && (ISO_DATE.test(value) || ISO_DATETIME.test(value));
+        const day =
+            op === 'is' &&
+            typeof value === 'string' &&
+            (value === 'today' || ISO_DATE.test(value) || ISO_DATETIME.test(value));
         const clause = day ? undefined : opposite(node);
         if (!clause) {
             problems.push(

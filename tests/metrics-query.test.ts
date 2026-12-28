@@ -172,7 +172,22 @@ it('joins several exclusions, and refuses what has no opposite', () => {
     const at = '$.exclude[0].when';
     expect(codes({ any: [{ field: 'note', op: 'starts_with', value: 'x' }] })).toEqual([`${at}.any[0].op exclude_op`]);
     expect(codes({ field: 'paid_on', op: 'within', value: { period: 'this_month' } })).toEqual([`${at}.op exclude_op`]);
-    expect(codes({ field: 'paid_on', op: 'is', value: '2026-11-01' })).toEqual([`${at}.op exclude_day`]);
+    for (const field of ['paid_on', 'loaded_at']) {
+        for (const value of ['2026-11-01', '2026-11-01T10:00Z', 'today']) {
+            expect(codes({ field, op: 'is', value })).toEqual([`${at}.op exclude_day`]);
+        }
+    }
+    const range = (...value: unknown[]) => codes({ field: 'f', op: 'between', value });
+    for (const [from, to] of [
+        [500, 200],
+        ['2026-11-03', '2026-11-02'],
+        ['2026-11-03 10:00', '2026-11-03'],
+        ['2026-11-03T10:00:00Z', '2026-11-03T11:00:00+02:00'],
+    ]) {
+        expect(range(from, to)).toEqual([`${at}.value exclude_range`]);
+        expect(range(to, from)).toEqual([]);
+    }
+    expect(range('today', '2026-11-02')).toEqual([]);
     const pair = (i: number) => ({ any: [0, 1].map((j) => ({ field: `f${i}`, op: 'eq', value: j })) });
     expect(codes({ all: Array.from({ length: 25 }, (_, i) => pair(i)) })).toEqual(['$.exclude exclude_too_long']);
     expect(() => metricQuery({ ...metric(), kind: 'ratio', source: undefined })).toThrow('has no query');
@@ -207,6 +222,7 @@ acme:net_sales a an:Flow ;
   an:basis an:Collected ;
   an:unit "money" ;
   an:currency "USD" ;
+  an:minorUnits true ;
   an:definition "{\\"measures\\":[{\\"field\\":\\"amount\\",\\"name\\":\\"net_sales\\",\\"op\\":\\"sum\\"}],\\"schema\\":1,\\"source\\":{\\"dataset\\":\\"ds_acme\\",\\"table\\":\\"payments\\"},\\"time\\":{\\"field\\":\\"paid_on\\"},\\"value\\":\\"net_sales\\"}" .
 
 acme:refund_rate a an:Ratio ;
@@ -222,6 +238,8 @@ acme:refund_rate a an:Ratio ;
         const a = { definition: orders, unit: usd };
         const b = { definition: refundRate(), unit: { unit: 'percent' } as const };
         expect(metricsTurtle([a, b], ns)).toBe(file);
+        const dollars = metricsTurtle([{ ...a, unit: { ...usd, minorUnits: false } }], ns);
+        expect(dollars).toContain('an:minorUnits false ;');
         const reversed = Object.fromEntries(Object.entries(orders).reverse()) as MetricDefinition;
         expect(metricsTurtle([b, { ...a, definition: reversed }], ns)).toBe(file);
     });
