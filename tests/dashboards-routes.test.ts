@@ -1657,6 +1657,7 @@ it('finds the newest date up to today, blocks publishing on it, and takes only a
         expect(checked.ok).toBe(false);
         expect(new Set(checked.problems.map((p) => p.path))).toEqual(new Set(['$.checks[1].fresh.field']));
     }
+});
 
 /** A dashboard of Alice's (an admin, so an editor) in the Space, published at version 2. */
 async function shared(f: Awaited<ReturnType<typeof fixture>>, definition: unknown = definitionOf(f.dataset.id)) {
