@@ -128,14 +128,14 @@ export const dashboardSource = z.union([
         .object({
             dataset: z.string().min(1).max(64),
             table: z.string().min(1).max(128),
-            verified: filterNode.optional().describe('Which rows count as verified.'),
+            verified: filterNode.optional(),
         })
         .strict(),
     z
         .object({
             plugin: z.string().min(1).max(64),
             source: z.string().min(1).max(128),
-            verified: filterNode.optional().describe('Which rows count as verified.'),
+            verified: filterNode.optional(),
         })
         .strict(),
 ]);
@@ -152,12 +152,7 @@ const paramBase = {
     name: dashboardName,
     label: title,
     /** Kept for the person on any device (`person`, the default), or in the link only (`url`). */
-    remember: z
-        .enum(['person', 'url'])
-        .optional()
-        .describe(
-            'Where the reader’s choice is kept: for the person on any device (the default), or in the link only.',
-        ),
+    remember: z.enum(['person', 'url']).optional(),
 };
 export const choiceParam = z
     .object({
@@ -215,24 +210,20 @@ export type BlockCondition = z.infer<typeof blockCondition>;
  * dashboard's sources by name, with parameter slots (`./resolve.ts`);
  * or `{ block }`, another block's query, run once for both.
  */
-export const blockQuery = z
-    .union([z.object({ block: dashboardName }).strict(), z.object({ source: dashboardName }).catchall(z.unknown())])
-    .describe('The figures to read: a query on one of the sources, or { "block": … } to share another block’s.');
+export const blockQuery = z.union([
+    z.object({ block: dashboardName }).strict(),
+    z.object({ source: dashboardName }).catchall(z.unknown()),
+]);
 export type BlockQuery = z.infer<typeof blockQuery>;
 
 const blockBase = {
     title,
     description: description.optional(),
     /** Checks that, when not passing, mark the block's figures unverified. */
-    unverifiedWhen: z
-        .array(dashboardName)
-        .min(1)
-        .max(10)
-        .optional()
-        .describe('Checks that, when not passing, mark the block’s figures unverified.'),
+    unverifiedWhen: z.array(dashboardName).min(1).max(10).optional(),
 };
 const series = z.object({ column, label: title }).strict();
-const better = z.enum(['up', 'down', 'none']).describe('Which direction of change is good.');
+const better = z.enum(['up', 'down', 'none']);
 const tableColumn = z
     .object({
         column,
@@ -261,7 +252,7 @@ export const tilesBlock = z
                         highlight: z.boolean().optional(),
                         /** A sparkline from another block's result. */
                         spark: z.object({ block: dashboardName, measure: column }).strict().optional(),
-                        warnWhen: blockCondition.optional().describe('When the tile shows a warning.'),
+                        warnWhen: blockCondition.optional(),
                     })
                     .strict(),
             )
@@ -279,13 +270,13 @@ const chartFields = {
      * reads (and so changes with a `$switch` on it); the query must then have
      * a time bucket.
      */
-    x: column.optional().describe('The column along the x axis. Without it, the query’s time column.'),
+    x: column.optional(),
     xLabel: title,
     bucket: z.enum(DATE_BUCKETS).optional(),
     series: z.array(series).min(1).max(DASHBOARD_LIMITS.series),
     comparison: series.optional(),
     /** The table block that shows the same figures, for `aria-describedby`. */
-    table: dashboardName.optional().describe('The table block that shows the same figures, for screen readers.'),
+    table: dashboardName.optional(),
 };
 export const barBlock = z.object({ ...chartFields, type: z.literal('bar'), stacked: z.boolean().optional() }).strict();
 export const lineBlock = z.object({ ...chartFields, type: z.literal('line') }).strict();
@@ -303,10 +294,7 @@ export const tableBlock = z
             .strict()
             .optional(),
         /** Show the unverified figures left out of the total, as their own row. */
-        showExcluded: z
-            .boolean()
-            .optional()
-            .describe('Show the unverified figures left out of the total, as their own row.'),
+        showExcluded: z.boolean().optional(),
     })
     .strict();
 
@@ -334,7 +322,7 @@ export const calloutBlock = z
         tone: z.enum(['info', 'warning', 'success']),
         lead: title,
         markdown: markdown.optional(),
-        visibleWhen: blockCondition.optional().describe('When the callout shows; always, without it.'),
+        visibleWhen: blockCondition.optional(),
     })
     .strict();
 export const notesBlock = z.object({ ...blockBase, type: z.literal('notes'), markdown }).strict();
@@ -378,21 +366,13 @@ const checkBase = {
     name: dashboardName,
     label: title,
     /** `info`: listed under known gaps, never failing the status. */
-    severity: z
-        .literal('info')
-        .optional()
-        .describe('"info" lists the check under known gaps; it never fails the status.'),
+    severity: z.literal('info').optional(),
     /**
      * What a check that isn't passing does, besides marking the blocks that
      * name it: `block` stops publishing, and saves of a published dashboard,
      * until it passes; `mark` (the default) stops nothing.
      */
-    onFail: z
-        .enum(['block', 'mark'])
-        .optional()
-        .describe(
-            '"block" stops publishing, and saves of a published dashboard, until the check passes; "mark" (the default) stops nothing.',
-        ),
+    onFail: z.enum(['block', 'mark']).optional(),
 };
 export const compareCheck = z
     .object({
@@ -472,10 +452,7 @@ export const dashboardLayout = z
                     .object({
                         blocks: z.array(dashboardName).min(1).max(DASHBOARD_LIMITS.blocksPerRow),
                         /** Relative widths, one per block; equal when absent. */
-                        widths: z
-                            .array(z.number().int().min(1).max(12))
-                            .optional()
-                            .describe('Relative widths, one per block; equal without it.'),
+                        widths: z.array(z.number().int().min(1).max(12)).optional(),
                     })
                     .strict(),
             )
@@ -488,9 +465,9 @@ export const dashboardDefinition = z
     .object({
         /** The JSON Schema editors resolve; optional, so earlier definitions stay valid (a save adds it). */
         $schema: schemaRef.optional(),
-        schema: z.literal(DASHBOARDS_SCHEMA).describe('The version of this format.'),
-        title: title.describe('The dashboard’s name, in the list and at the top of its page.'),
-        description: description.optional().describe('A line under the title.'),
+        schema: z.literal(DASHBOARDS_SCHEMA),
+        title,
+        description: description.optional(),
         /** The workspace's zone (the default, decision 13), or an IANA zone of the dashboard's own. */
         timeZone: z
             .string()
@@ -498,28 +475,64 @@ export const dashboardDefinition = z
                 (zone) => zone === 'workspace' || ianaTimeZone(zone) !== undefined,
                 'Use "workspace" or an IANA zone.',
             )
-            .optional()
-            .describe('The time zone days and months are counted in: "workspace" (the default) or an IANA zone.'),
-        sources: z
-            .record(dashboardName, dashboardSource)
-            .describe('The dataset tables and plugin sources the blocks read, each by a name of your own.'),
-        parameters: z
-            .array(dashboardParam)
-            .max(DASHBOARD_LIMITS.parameters)
-            .optional()
-            .describe('The settings above the blocks that a reader can change.'),
-        layout: dashboardLayout.describe('The rows of the page, and the blocks in each by name.'),
-        blocks: z
-            .record(dashboardName, dashboardBlock)
-            .describe('What the dashboard shows, each block by a name the layout uses.'),
-        checks: z
-            .array(dashboardCheck)
-            .max(DASHBOARD_LIMITS.checks)
-            .optional()
-            .describe('Comparisons that say whether the figures can be trusted.'),
+            .optional(),
+        sources: z.record(dashboardName, dashboardSource),
+        parameters: z.array(dashboardParam).max(DASHBOARD_LIMITS.parameters).optional(),
+        layout: dashboardLayout,
+        blocks: z.record(dashboardName, dashboardBlock),
+        checks: z.array(dashboardCheck).max(DASHBOARD_LIMITS.checks).optional(),
     })
     .strict();
 export type DashboardDefinition = z.infer<typeof dashboardDefinition>;
+
+/**
+ * What an editor says about a field: the definition's own fields, and
+ * those further in, by name. They go into the JSON Schema only, not on the
+ * zod schemas, which every page's bundle holds.
+ */
+const FIELD_HELP: Record<string, string> = {
+    schema: 'The version of this format.',
+    title: 'The dashboard’s name, in the list and at the top of its page.',
+    description: 'A line under the title.',
+    timeZone: 'The time zone days and months are counted in: "workspace" (the default) or an IANA zone.',
+    sources: 'The dataset tables and plugin sources the blocks read, each by a name of your own.',
+    parameters: 'The settings above the blocks that a reader can change.',
+    layout: 'The rows of the page, and the blocks in each by name.',
+    blocks: 'What the dashboard shows, each block by a name the layout uses.',
+    checks: 'Comparisons that say whether the figures can be trusted.',
+};
+const INNER_FIELD_HELP: Record<string, string> = {
+    verified: 'Which rows count as verified.',
+    remember: 'Where the reader’s choice is kept: for the person on any device (the default), or in the link only.',
+    widths: 'Relative widths, one per block; equal without it.',
+    query: 'The figures to read: a query on one of the sources, or { "block": … } to share another block’s.',
+    unverifiedWhen: 'Checks that, when not passing, mark the block’s figures unverified.',
+    better: 'Which direction of change is good.',
+    x: 'The column along the x axis. Without it, the query’s time column.',
+    warnWhen: 'When the tile shows a warning.',
+    visibleWhen: 'When the callout shows; always, without it.',
+    showExcluded: 'Show the unverified figures left out of the total, as their own row.',
+    severity: '"info" lists the check under known gaps; it never fails the status.',
+    onFail: '"block" stops publishing, and saves of a published dashboard, until the check passes; "mark" (the default) stops nothing.',
+};
+/** Adds each field's words to every `properties` in the schema. */
+function describeFields(node: unknown, help: Record<string, string>): void {
+    if (!node || typeof node !== 'object') {
+        return;
+    }
+    for (const [key, value] of Object.entries(node)) {
+        if (key === 'properties') {
+            for (const [name, field] of Object.entries(value as Record<string, Record<string, unknown>>)) {
+                if (help[name]) {
+                    field.description = help[name];
+                }
+                describeFields(field, INNER_FIELD_HELP);
+            }
+        } else {
+            describeFields(value, INNER_FIELD_HELP);
+        }
+    }
+}
 
 /**
  * The JSON Schema (draft 2020-12) of what a save accepts, generated from
@@ -531,6 +544,7 @@ export function dashboardDefinitionJsonSchema(): Record<string, unknown> {
     const json = z.toJSONSchema(dashboardDefinition, { unrepresentable: 'any', io: 'input' }) as {
         properties: Record<string, unknown>;
     };
+    describeFields(json, FIELD_HELP);
     json.properties.$schema = {
         type: 'string',
         description: 'Where this schema is served; keep it as it is.',
