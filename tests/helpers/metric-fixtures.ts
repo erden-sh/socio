@@ -52,8 +52,8 @@ export const refundRate = (): Json => ({
     label: 'Refund rate',
     meaning: 'Refunds as a share of gross sales.',
     kind: 'ratio',
-    numerator: 'refunds',
-    denominator: 'gross_sales',
+    numerator: { metric: 'refunds', version: 2 },
+    denominator: { metric: 'gross_sales', version: 1 },
     better: 'down',
 });
 

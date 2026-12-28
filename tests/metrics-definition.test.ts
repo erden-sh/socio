@@ -56,6 +56,46 @@ describe('what a save accepts', () => {
         ).toEqual(['$.schema invalid_value', '$.label too_small', '$ unrecognized_keys']);
     });
 
+    it('holds the readable fields to the rules when another has the wrong shape', () => {
+        expect(
+            refused(netSales, (d) => {
+                d.label = '';
+                delete d.time;
+                d.measures[0].op = 'avg';
+            }),
+        ).toEqual(['$.label too_small', '$.time time_needed', '$.measures[0].op flow_op']);
+        // A field of the wrong shape is there, not missing, and hides no other.
+        expect(refused(netSales, (d) => Object.assign(d, { time: 7, basis: 'x', comparedBecause: 'y' }))).toEqual([
+            '$.basis invalid_value',
+            '$.time invalid_type',
+            '$.comparedBecause ratio_only',
+        ]);
+    });
+
+    it('codes every shape problem', () => {
+        expect(refused(netSales, (d) => (d.metric = 'bad-name'))).toEqual(['$.metric name_format']);
+        expect(refused(netSales, (d) => (d.measures[0].name = 'bad-name'))).toContain('$.measures[0].name name_format');
+        expect(refused(netSales, (d) => (d.value = { pow: ['charges', 2] }))).toEqual(['$.value shape_wrong']);
+        expect(refused(netSales, (d) => (d.source = 'payments'))).toEqual(['$.source shape_wrong']);
+        expect(refused(netSales, (d) => (d.exclude[0].when = { field: 'a', op: 'like' }))).toEqual([
+            '$.exclude[0].when.op invalid_value',
+        ]);
+    });
+
+    it('pins a ratio to one version of each part', () => {
+        for (const pin of [
+            'refunds',
+            { metric: 'refunds' },
+            { metric: 'refunds', version: 0 },
+            { metric: 'refunds', version: 1.5 },
+        ]) {
+            expect(refused(refundRate, (d) => (d.numerator = pin))[0]).toMatch(/^\$\.numerator/);
+        }
+        expect(refused(refundRate, (d) => (d.denominator.latest = true))).toEqual(['$.denominator unrecognized_keys']);
+        const moved = passing(refundRate, (d) => (d.numerator.version = 3));
+        expect(meaningChanged(passing(refundRate), moved)).toBe(true);
+    });
+
     it('holds each kind to its own arithmetic', () => {
         expect(refused(openOrders, (d) => (d.time = { field: 'placed_on' }))).toEqual(['$.time balance_time']);
         expect(refused(openOrders, (d) => delete d.value)).toEqual(['$.value part_needed']);
@@ -65,10 +105,9 @@ describe('what a save accepts', () => {
             '$.basis ratio_parts_only',
             '$.value ratio_parts_only',
         ]);
-        expect(refused(refundRate, (d) => ((d.numerator = 'refund_rate'), delete d.denominator))).toEqual([
-            '$.numerator ratio_itself',
-            '$.denominator part_needed',
-        ]);
+        expect(
+            refused(refundRate, (d) => ((d.numerator = { metric: 'refund_rate', version: 7 }), delete d.denominator)),
+        ).toEqual(['$.numerator ratio_itself', '$.denominator part_needed']);
         expect(refused(netSales, (d) => (d.comparedBecause = 'Why not'))).toEqual(['$.comparedBecause ratio_only']);
         for (const value of [
             { div: ['refunds', 'charges'] },
@@ -104,7 +143,7 @@ describe('what a save accepts', () => {
             '$.measures[1].name name_taken',
         ]);
         expect(refused(netSales, (d) => (d.metric = 'refunds'))).toEqual(['$.value measure_metric_name']);
-        expect(refused(netSales, (d) => (d.metric = 'constructor'))).toHaveLength(1);
+        expect(refused(netSales, (d) => (d.metric = 'constructor'))).toEqual(['$.metric name_reserved']);
     });
 
     it('bounds a definition’s size and depth', () => {
@@ -164,10 +203,29 @@ it('needs a new version only when what it counts changes', () => {
         (d: Json) => (d.time.field = 'created_on'),
         (d: Json) => (d.source.table = 'payments_v2'),
         (d: Json) => (d.basis = 'billed'),
-        (d: Json) => d.dimensions.pop(),
     ]) {
         expect(changed(edit), String(edit)).toBe(true);
     }
+});
+
+it('needs a new version when a dimension goes, not when one is added or moved', () => {
+    const before = passing(netSales);
+    const changed = (dimensions?: string[]) =>
+        meaningChanged(
+            before,
+            passing(netSales, (d) => (d.dimensions = dimensions)),
+        );
+    expect(changed(['region', 'channel', 'plan'])).toBe(false);
+    expect(changed(['channel', 'region'])).toBe(false);
+    expect(changed(['region'])).toBe(true);
+    expect(changed(['region', 'plan'])).toBe(true);
+    expect(changed(undefined)).toBe(true);
+    expect(
+        meaningChanged(
+            passing(netSales, (d) => delete d.dimensions),
+            before,
+        ),
+    ).toBe(false);
 });
 
 it('reads what a newer version saved, without guessing at its figure', () => {
