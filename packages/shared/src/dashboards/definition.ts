@@ -55,10 +55,13 @@ export const DASHBOARDS_SCHEMA = 1;
  */
 export const DASHBOARD_SCHEMA_PATH = `/api/dashboards/schema/${DASHBOARDS_SCHEMA}.json`;
 
+/** The longest `$schema`, in characters. */
+const SCHEMA_REF_MAX = 2_048;
+
 /** `$schema` as a definition may declare it: the schema's path, or that path on any origin (a tool may expand it). */
 const schemaRef = z
     .string()
-    .max(2_048)
+    .max(SCHEMA_REF_MAX)
     .refine((ref) => {
         if (ref === DASHBOARD_SCHEMA_PATH) {
             return true;
@@ -478,13 +481,29 @@ export type DefinitionCheck =
     | { ok: true; definition: DashboardDefinition; problems: [] }
     | { ok: false; problems: SpecProblem[] };
 
+/**
+ * A definition's size as the limit counts it: without its `$schema`, which
+ * a save adds (`withSchemaRef`) and which has a limit of its own. So a
+ * definition that fits still fits once it is stored.
+ */
+function definitionBytes(input: unknown): number {
+    const counted =
+        input && typeof input === 'object' && !Array.isArray(input) && Object.hasOwn(input, '$schema')
+            ? { ...input, $schema: undefined }
+            : (input ?? null);
+    return utf8Length(JSON.stringify(counted));
+}
+
+/** The most bytes a stored definition takes: the limit, with room for the longest `$schema` and its key. */
+export const STORED_DEFINITION_BYTES = DASHBOARD_LIMITS.bytes + 4 * SCHEMA_REF_MAX + 64;
+
 /** Whether `input` is a definition a save accepts, with every problem at once. */
 export function checkDashboardDefinition(input: unknown): DefinitionCheck {
     const hostile = hostileJson(input);
     if (hostile) {
         return { ok: false, problems: [hostile] };
     }
-    if (utf8Length(JSON.stringify(input ?? null)) > DASHBOARD_LIMITS.bytes) {
+    if (definitionBytes(input) > DASHBOARD_LIMITS.bytes) {
         return {
             ok: false,
             problems: [
