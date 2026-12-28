@@ -14,6 +14,7 @@ import {
     formatLimit,
     formatMoment,
     formatShare,
+    overLimit,
     tileFigure,
     type CheckResult,
     type CheckStatus,
@@ -142,6 +143,9 @@ function shareResult(
     const rows = figures.rows ?? 0;
     const unmatched = figures.unmatched ?? 0;
     const sum = of.op === 'sum';
+    if (sum && ![figures.whole, figures.part].every((n) => n == null || Number.isFinite(n))) {
+        return { status: 'unknown', reasonCode: 'query_failed', reason: 'Its amounts are too large to add up.' };
+    }
     if (sum && (figures.lowest ?? 0) < 0 && (figures.highest ?? 0) > 0) {
         return {
             status: 'unknown',
@@ -159,8 +163,7 @@ function shareResult(
     }
     const share = (sum ? (figures.part ?? 0) : unmatched) / whole;
     return {
-        // A few units in the last place over the limit is a rounding error, as in a comparison.
-        status: share <= max + 4 * Number.EPSILON ? 'pass' : 'fail',
+        status: overLimit(share, max) ? 'fail' : 'pass',
         share,
         max,
         rows,
@@ -168,6 +171,9 @@ function shareResult(
         ...(sum ? { whole: { value: whole, ...(column ? { column } : {}) } } : {}),
     };
 }
+
+/** The first instant shown as it is: the start of the year 100, as `cellDay` reads dates. */
+const EARLIEST = Date.UTC(100, 0, 2);
 
 /** An instant as the zone's clock shows it, with its offset: `2026-12-26T21:35:00-05:00`. */
 function zonedTime(at: number, timeZone: string) {
@@ -192,7 +198,9 @@ function freshResult(
     const oldest =
         typeof newest === 'number' ? wallInstant(`${day}T${zonedTime(at, timeZone).slice(11, 19)}`, timeZone)! : day;
     const pass = newest >= oldest;
-    const text = (value: string | number) => (typeof value === 'number' ? zonedTime(value, timeZone) : value);
+    // A number stored as a date can be any year: one before the calendar's text begins reads as its first.
+    const text = (value: string | number) =>
+        typeof value === 'number' ? zonedTime(Math.max(value, EARLIEST), timeZone) : value;
     return {
         status: pass ? 'pass' : 'fail',
         newest: text(newest),

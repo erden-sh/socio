@@ -1049,6 +1049,11 @@ describe('a share check', () => {
         expect(rows(2, 100)).toMatchObject({ status: 'pass', share: 0.02, max: 0.02, rows: 100, unmatched: 2 });
         expect(rows(3, 100).status).toBe('fail');
         expect(rows(0, 100, { max: 0 }).status).toBe('pass');
+        // Rounding is allowed for in proportion to the limit: none at 0.
+        const tiny = (part: number, max: number) =>
+            evaluateCheck(check({ ...sum, max }), { rows: 9, unmatched: 1, whole: 1, part, lowest: 0, highest: 1 }, 1);
+        expect([tiny(1e-16, 0).status, tiny(3e-16, 1e-16).status]).toEqual(['fail', 'fail']);
+        expect(tiny(0.1 + 0.2, 0.3).status).toBe('pass');
         expect(rows(0, 0)).toMatchObject({ status: 'unknown', reasonCode: 'nothing_to_check' });
         expect(evaluateCheck(check(), {}, 1, { reasonCode: 'query_failed' })).toMatchObject({
             status: 'unknown',
@@ -1060,6 +1065,9 @@ describe('a share check', () => {
         expect(amounts(-200, -50, -90, -1)).toMatchObject({ status: 'fail', share: 0.25 });
         expect(amounts(200, null, 1, 90)).toMatchObject({ status: 'pass', share: 0 });
         expect(amounts(200, 0, -50, 90)).toMatchObject({ status: 'unknown', reasonCode: 'mixed_signs' });
+        // A sum past the largest number divides to 0: no result, never a pass.
+        expect(amounts(Infinity, 1, 1, 1e308)).toMatchObject({ status: 'unknown', reasonCode: 'query_failed' });
+        expect(amounts(Infinity, Infinity, 1, 1e308).status).toBe('unknown');
         expect(amounts(0, 0, 0, 0).reasonCode).toBe('nothing_to_check');
         expect(amounts(null, null, null, null).reasonCode).toBe('nothing_to_check');
     });
@@ -1076,6 +1084,14 @@ describe('a share check', () => {
             '99.999%',
             '0%',
         ]);
+        // On the right side of a limit that isn't round, however close, and never 0% for something.
+        expect([formatShare(0.02049, 0.0204), formatShare(0.01999, 0.019999), formatShare(0.0204, 0.0204)]).toEqual([
+            '2.05%',
+            '1.999%',
+            '2.04%',
+        ]);
+        expect([formatShare(1e-13, 0), formatLimit(1e-13)]).toEqual(['0.00000000001%', '0.00000000001%']);
+        expect(formatShare(0.1 + 0.2, 0.3)).toBe('30%');
         expect([formatLimit(0.0005), formatLimit(0.07)]).toEqual(['0.05%', '7%']);
         const failing = evaluateCheck(check(), { rows: 124, unmatched: 14 }, 1);
         const text = '{{ check.has_region.share }} {{ check.has_region.max }} {{ check.has_region.unmatched }}';
@@ -1158,6 +1174,7 @@ describe('a fresh check', () => {
             limit: '2026-12-27T10:00:00-05:00',
         });
         expect(run(day, Date.parse('2026-12-27T14:59:59Z'), at).status).toBe('fail');
+        expect(run(day, -8.64e15, at)).toMatchObject({ status: 'fail', newest: expect.stringMatching(/^0100-01-01T/) });
         // 10:00 on March 8, 2026 is 23 hours after 10:00 on the 7th.
         expect(run(day, 0, '2026-03-08T14:00:00Z').limit).toBe('2026-03-07T10:00:00-05:00');
         expect(run(day, 0, at, 'Asia/Kolkata').limit).toBe('2026-12-27T20:30:00+05:30');
