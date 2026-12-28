@@ -19,6 +19,11 @@ export interface ResolvedMetric {
     unit: MetricUnit;
 }
 
+/** A metric a ratio pins, as it was found: a definition doesn't hold its own version, its store does. */
+export interface ResolvedPart extends ResolvedMetric {
+    version: number;
+}
+
 /**
  * The unit of a flow, balance or distinct count that passed
  * `checkMetricDefinition`, or what keeps it from having one. `settings`
@@ -116,17 +121,37 @@ export function checkMetricUnits(
     };
 }
 
-/** What is wrong between a ratio and the two metrics it names; a part that can't be found is left out. */
+/**
+ * What is wrong between a ratio and the two metric versions it pins; a
+ * part that can't be found is left out. A flow over a balance is fine
+ * (sales per unit of stock): over a range, the flow is its sum and the
+ * balance its last value.
+ */
 export function checkRatioParts(
     def: MetricDefinition,
-    parts: { numerator?: ResolvedMetric; denominator?: ResolvedMetric },
+    parts: { numerator?: ResolvedPart; denominator?: ResolvedPart },
 ): SpecProblem[] {
     const problems: SpecProblem[] = [];
     for (const side of ['numerator', 'denominator'] as const) {
         const part = parts[side];
-        const name = def[side] ?? '';
+        const { metric: name = '', version = 0 } = def[side] ?? {};
         if (!part) {
-            problems.push(coded(`$.${side}`, 'no_metric', `There is no metric "${name}".`, { name }));
+            problems.push(
+                coded(`$.${side}`, 'no_metric', `There is no version ${version} of a metric "${name}".`, {
+                    name,
+                    version,
+                }),
+            );
+        } else if (part.definition.metric !== name || part.version !== version) {
+            const found = part.definition.metric;
+            problems.push(
+                coded(
+                    `$.${side}`,
+                    'part_mismatch',
+                    `This names version ${version} of "${name}", but got version ${part.version} of "${found}".`,
+                    { name, version, found, foundVersion: part.version },
+                ),
+            );
         } else if (part.definition.kind === 'ratio') {
             problems.push(
                 coded(`$.${side}`, 'ratio_of_ratio', `"${name}" is a ratio: use the metrics it divides.`, { name }),

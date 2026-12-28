@@ -191,8 +191,8 @@ describe('the ontology file', () => {
         label: 'Refund rate',
         meaning: 'Refunds as a share of gross sales.',
         kind: 'ratio',
-        numerator: 'refunds',
-        denominator: 'gross_sales',
+        numerator: { metric: 'refunds', version: 2 },
+        denominator: { metric: 'gross_sales', version: 1 },
         better: 'down',
         ...edit,
     });
@@ -215,7 +215,7 @@ acme:refund_rate a an:Ratio ;
   an:numerator acme:refunds ;
   an:denominator acme:gross_sales ;
   an:unit "percent" ;
-  an:definition "{\\"better\\":\\"down\\",\\"schema\\":1}" .
+  an:definition "{\\"better\\":\\"down\\",\\"denominator\\":{\\"metric\\":\\"gross_sales\\",\\"version\\":1},\\"numerator\\":{\\"metric\\":\\"refunds\\",\\"version\\":2},\\"schema\\":1}" .
 `;
 
     it('is the same text for the same metrics, in any order', () => {
@@ -254,7 +254,7 @@ acme:refund_rate a an:Ratio ;
             expect(() => metricsTurtle(metrics, { ...ns, ...bad })).toThrow();
         }
         expect(() => metricsTurtle([...metrics, ...metrics], ns)).toThrow('Two metrics');
-        const definition = refundRate({ numerator: 'a ; an:unit' });
+        const definition = refundRate({ numerator: { metric: 'a ; an:unit', version: 1 } });
         expect(() => metricsTurtle([{ definition, unit: { unit: 'percent' } }], ns)).toThrow('name');
     });
 });

@@ -75,17 +75,7 @@ export function metricsTurtle(metrics: readonly ResolvedMetric[], ns: MetricName
     const blocks = [...metrics]
         .sort((a, b) => (a.definition.metric < b.definition.metric ? -1 : 1))
         .map(({ definition, unit }) => {
-            const {
-                metric,
-                label,
-                meaning,
-                kind,
-                basis: _,
-                numerator,
-                denominator,
-                comparedBecause,
-                ...rest
-            } = definition;
+            const { metric, label, meaning, kind, basis: _, comparedBecause, ...rest } = definition;
             if (seen.has(metric)) {
                 throw new Error(`Two metrics are named "${metric}".`);
             }
@@ -95,13 +85,16 @@ export function metricsTurtle(metrics: readonly ResolvedMetric[], ns: MetricName
                 `rdfs:label ${turtleString(label)}`,
                 `an:meaning ${turtleString(meaning)}`,
                 ...(kind === 'ratio'
-                    ? [`an:numerator ${named(numerator)}`, `an:denominator ${named(denominator)}`]
+                    ? [
+                          `an:numerator ${named(rest.numerator?.metric)}`,
+                          `an:denominator ${named(rest.denominator?.metric)}`,
+                      ]
                     : []),
                 ...(comparedBecause === undefined ? [] : [`an:comparedBecause ${turtleString(comparedBecause)}`]),
                 ...(unit.unit === 'money' ? [`an:basis ${BASES[unit.basis]}`] : []),
                 `an:unit ${turtleString(unit.unit)}`,
                 ...(unit.unit === 'money' ? [`an:currency ${turtleString(unit.currency)}`] : []),
-                // What the lines above don't say.
+                // The rest, and a ratio's pinned versions, which the lines above don't say.
                 `an:definition ${turtleString(canonicalJson(rest))}`,
             ];
             return `${lines.join(' ;\n  ')} .\n`;

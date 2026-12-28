@@ -66,23 +66,44 @@ describe('units', () => {
             currency,
             minorUnits: true,
         });
-        const part = (unit: MetricUnit, make = netSales) => ({ definition: passing(make), unit });
+        // What a store answers for the ratio's pins: refunds at version 2, gross sales at 1.
+        const refunds = (unit: MetricUnit, make = netSales) => ({
+            definition: passing(make, (d) => (d.metric = 'refunds_paid')),
+            unit,
+            version: 2,
+        });
+        const gross = (unit: MetricUnit, make = netSales) => ({
+            definition: passing(make, (d) => (d.metric = 'gross_sales')),
+            unit,
+            version: 1,
+        });
         const codes = (edit: (d: Json) => void, parts: Parameters<typeof checkRatioParts>[1]) =>
-            checkRatioParts(passing(refundRate, edit), parts).map((p) => `${p.path} ${p.code}`);
+            checkRatioParts(
+                passing(refundRate, (d) => {
+                    d.numerator.metric = 'refunds_paid';
+                    edit(d);
+                }),
+                parts,
+            ).map((p) => `${p.path} ${p.code}`);
         const why = (d: Json) => (d.comparedBecause = 'How much of what we booked has been paid.');
-        const same = { numerator: part(money('collected')), denominator: part(money('collected')) };
-        const two = { numerator: part(money('collected')), denominator: part(money('booked')) };
+        const same = { numerator: refunds(money('collected')), denominator: gross(money('collected')) };
+        const two = { numerator: refunds(money('collected')), denominator: gross(money('booked')) };
         expect(codes(() => {}, same)).toEqual([]);
         expect(codes(() => {}, two)).toEqual(['$.comparedBecause bases_differ']);
         expect(codes(why, two)).toEqual([]);
         // Money over a count, such as an average order, compares no two kinds.
-        expect(codes(() => {}, { ...same, denominator: part({ unit: 'count' }, buyers) })).toEqual([]);
-        expect(codes(why, { ...same, denominator: part(money('collected', 'EUR')) })).toEqual([
+        expect(codes(() => {}, { ...same, denominator: gross({ unit: 'count' }, buyers) })).toEqual([]);
+        expect(codes(why, { ...same, denominator: gross(money('collected', 'EUR')) })).toEqual([
             '$.denominator ratio_currencies',
         ]);
-        expect(codes(() => {}, { numerator: part({ unit: 'percent' }, refundRate) })).toEqual([
+        expect(codes(() => {}, { numerator: refunds({ unit: 'percent' }, refundRate) })).toEqual([
             '$.numerator ratio_of_ratio',
             '$.denominator no_metric',
         ]);
+        // Sales over the stock they came from: a flow by a balance.
+        expect(codes(() => {}, { ...same, denominator: gross({ unit: 'number' }, openOrders) })).toEqual([]);
+        // The version pinned, of the metric named, and no other.
+        expect(codes((d) => (d.numerator.version = 3), same)).toEqual(['$.numerator part_mismatch']);
+        expect(codes((d) => (d.denominator.metric = 'net_sales'), same)).toEqual(['$.denominator part_mismatch']);
     });
 });
