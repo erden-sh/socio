@@ -288,3 +288,23 @@ it('refuses to publish a draft whose source went away since it was saved, and le
     expect(await f.repo.get(dashboard.id)).toMatchObject({ status: 'draft', version: 1 });
     expect((await f.service.versions('alice', dashboard.id)).versions).toHaveLength(1);
 });
+
+it('offers no agent or socio a move, and stops counting a draft the person once published', async () => {
+    const f = await fixture();
+    const { dashboard } = await f.service.create(f.agent, { spaceId: f.spaceId, definition: definitionOf(f.granted) });
+    await f.service.publish('alice', dashboard.id);
+    const mine = (await f.service.read('alice', dashboard.id)).answer.dashboard;
+    expect(mine).toMatchObject({ canReturnToDraft: true, canUnshare: true });
+    const readers = [
+        { kind: 'user' as const, userId: 'alice', agent: true as const },
+        { kind: 'dot' as const, userId: 'alice', dotId: f.dotId, threadId: 't1' },
+    ];
+    for (const reader of readers) {
+        const read = (await f.service.read(reader, dashboard.id)).answer.dashboard;
+        expect(read).not.toHaveProperty('canReturnToDraft');
+        expect(read).not.toHaveProperty('canUnshare');
+    }
+    const draft = await f.service.returnToDraft('alice', dashboard.id, { baseVersion: 2 });
+    expect(draft.dashboard).toMatchObject({ status: 'draft', createdFor: 'alice' });
+    expect(await f.repo.countAgentDrafts('alice')).toBe(0);
+});

@@ -64,6 +64,8 @@ let server: {
     run: (body: { params: Record<string, unknown> }) => DashboardRunResponse | Promise<DashboardRunResponse>;
     detail: () => typeof salesDetail;
     publish: () => Response;
+    move: () => Response;
+    audience: () => Response;
 };
 
 beforeEach(() => {
@@ -75,6 +77,8 @@ beforeEach(() => {
         detail: () => salesDetail,
         state: () => ({}),
         publish: () => Response.json(stored(4)),
+        move: () => Response.json(stored(4)),
+        audience: () => Response.json({ schema: 1, people: 12, withoutData: 0 }),
     };
     vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
         const url = new URL(input, 'http://app.test');
@@ -87,6 +91,12 @@ beforeEach(() => {
         }
         if (url.pathname.endsWith('/publish')) {
             return server.publish();
+        }
+        if (url.pathname.endsWith('/draft') || url.pathname.endsWith('/unshare')) {
+            return server.move();
+        }
+        if (url.pathname.endsWith('/audience')) {
+            return server.audience();
         }
         const answer = url.pathname.endsWith('/state')
             ? await server.state()
@@ -509,4 +519,70 @@ it('lists the checks that stopped a publish with their figures, until one goes t
     await act(async () => publish().click());
     await until(() => loads().length === 2, 'the dashboard loaded again');
     expect(failing()).toBeNull();
+});
+
+describe('the ⋯ menu', () => {
+    const inSales = { ...shell, workspace: { ...shell.workspace, spaces: [{ id: 's1', name: 'Sales' }] } } as Shell;
+    const more = () => document.querySelector<HTMLButtonElement>('button[aria-label="More actions"]');
+    const dialog = () => document.querySelector('[data-slot="dashboard-move"]');
+    const button = (label: string) =>
+        [...dialog()!.querySelectorAll('button')].find((b) => b.textContent === label) as HTMLButtonElement;
+    const moves = () => requests.filter((r) => /\/(draft|unshare)$/.test(r.path));
+    const show = (change: Partial<DashboardResponse['dashboard']>) => {
+        const answer = stored(3);
+        Object.assign(answer.dashboard, { spaceId: 's1', ...change });
+        server.dashboard = () => answer;
+        render('/dashboards/db1', inSales);
+    };
+    const choose = async (item: string) => {
+        await until(() => !!more(), 'the menu');
+        await act(async () => {
+            more()!.focus();
+            more()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        });
+        const found = () =>
+            [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent === item);
+        await until(() => !!found(), item);
+        await act(async () => found()!.click());
+        await until(() => !!dialog(), 'the confirmation');
+    };
+
+    it('says how many people lose access, then returns the dashboard to draft', async () => {
+        show({ canReturnToDraft: true, canUnshare: true });
+        await choose('Return to draft');
+        await until(() => !button('Return to draft').disabled, 'the count');
+        expect(dialog()!.textContent).toContain('11 people lose access: everyone in Sales except you.');
+        expect(moves()).toEqual([]);
+        await act(async () => button('Return to draft').click());
+        await until(() => loads().length === 2, 'the dashboard loaded again');
+        expect(moves()).toMatchObject([{ path: '/api/dashboards/db1/draft', body: { baseVersion: 3 } }]);
+        expect(dialog()).toBeNull();
+    });
+
+    it('says nobody loses access to a draft, and loads the newest version after a conflict', async () => {
+        show({ status: 'draft', canUnshare: true });
+        await choose('Unshare from Sales');
+        expect(dialog()!.textContent).toContain('Nobody loses access. It’s a draft, which only you can see.');
+        expect(requests.some((r) => r.path.endsWith('/audience'))).toBe(false);
+        server.move = () => Response.json({ error: 'x', code: 'dashboards.conflict' }, { status: 409 });
+        await act(async () => button('Unshare').click());
+        await until(() => loads().length === 2, 'the dashboard loaded again');
+        expect(moves()).toMatchObject([{ path: '/api/dashboards/db1/unshare', body: { baseVersion: 3 } }]);
+    });
+
+    it('still says who loses access when the count can’t be read, and shows no menu without an action', async () => {
+        server.audience = () => Response.json({}, { status: 500 });
+        show({ canUnshare: true });
+        await choose('Unshare from Sales');
+        await until(() => !button('Unshare').disabled, 'the answer');
+        expect(dialog()!.textContent).toContain('Everyone in Sales except you loses access.');
+        await act(async () => button('Cancel').click());
+        expect(moves()).toEqual([]);
+        await until(() => document.activeElement === more(), 'the focus back on ⋯');
+        act(() => root.unmount());
+        root = createRoot(host);
+        show({});
+        await until(() => title() === 'Acme sales', 'the page');
+        expect(more()).toBeNull();
+    });
 });

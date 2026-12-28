@@ -43,6 +43,18 @@ A check can be set to block publishing. When you choose **Publish**, Socio runs 
 
 The same checks run when you save a change to a dashboard that is already published, because the change shows at once. If one fails, nothing is saved and the published version stays as it was. Fix the data, or change the check in the definition. Drafts always save.
 
+To take back a dashboard you own, open the **⋯** menu on its page. Both choices ask first, and say how many people lose access:
+
+|                       | Return to draft                                          | Unshare       |
+| --------------------- | -------------------------------------------------------- | ------------- |
+| **Who sees it after** | Only you                                                 | Only you      |
+| **Where it is**       | Still in the Space                                       | Your own list |
+| **Status**            | Draft: its blocking checks run when you publish it again | Unchanged     |
+
+Its versions, its definition and the settings each person chose are kept. Once it is a draft again, agents and socios working for you can change it, as any draft of yours. An unshared dashboard can't be moved back into a Space: to share it again, copy its definition into a new dashboard there.
+
+Only the dashboard's owner sees these choices, and for a published one in a Space, only while they may edit that Space. The Space's other editors can still change or delete a published dashboard. Someone who opens a link to a dashboard they can no longer see is told there is no such dashboard. Socio Mobile removes its offline copy the next time that person opens it, or the list of dashboards, while online.
+
 A personal dashboard, one that isn't in any Space, is only ever yours, published or not.
 
 Dashboards made by an agent you connected are drafts too. An agent only makes drafts for you; it never publishes, never shares, and never changes a dashboard that is already published (it makes a draft copy instead). A draft an agent made for you shows in your list with the **Draft** label, and only you see it. Review the figures against the data, read the text it wrote, and publish only what you would sign. See [Connected agents](/docs/connected-agents).

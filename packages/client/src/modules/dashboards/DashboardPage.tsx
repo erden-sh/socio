@@ -23,6 +23,7 @@ import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { DashboardBlocks } from './DashboardBlocks';
+import { DashboardMenu } from './DashboardMenu';
 import { FailingChecks } from './FailingChecks';
 import { ago } from './format';
 import { listPrefsSession, noteOpened } from './list-prefs';
@@ -410,6 +411,13 @@ export function DashboardPage({ id }: { id: string }) {
                             {t('dashboards:page.publish')}
                         </Button>
                     )}
+                    <DashboardMenu
+                        dashboard={dashboard}
+                        onChanged={() => {
+                            setFailing(undefined);
+                            load();
+                        }}
+                    />
                 </>
             }
         >

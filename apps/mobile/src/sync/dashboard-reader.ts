@@ -880,7 +880,7 @@ export const NO_DASHBOARD_LIST: DashboardListState = {
  */
 export async function readDashboardList(
     source: Pick<DashboardSource, 'list'>,
-    copies: Pick<DashboardCopies, 'readList' | 'putList' | 'dropList' | 'mark' | 'droppedSince'> | null,
+    copies: Pick<DashboardCopies, 'readList' | 'putList' | 'keepListed' | 'dropList' | 'mark' | 'droppedSince'> | null,
     onState: (state: DashboardListState) => void,
     options: {
         readonly now?: () => number;
@@ -918,6 +918,7 @@ export async function readDashboardList(
             set({ list: kept(stored.list), storedAt: stored.storedAt, from: 'stored', loading: true, error: null });
         }
     }
+    const asked = now();
     try {
         const answer = await source.list();
         const at = now();
@@ -927,6 +928,7 @@ export async function readDashboardList(
         }
         set({ list, storedAt: at, from: 'server', loading: false, error: null });
         await copies?.putList({ v: 1, kind: 'list', list, storedAt: at }, since).catch(onError);
+        await copies?.keepListed(new Set(answer.dashboards.map((row) => row.id)), asked).catch(onError);
         if (copies !== null && superseded()) {
             // A refusal came while it was written: it goes again.
             await copies.dropList().catch(onError);

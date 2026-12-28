@@ -17,6 +17,7 @@ import {
     dashboardDetailBody,
     dashboardRunBody,
     dashboardStateBody,
+    moveDashboardBody,
     updateDashboardBody,
     validateDashboardBody,
     type DashboardResponse,
@@ -163,6 +164,24 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
     app.post(
         '/dashboards/:id/publish',
         answer(async (c, userId) => sentIn(c, await service.publish(userId, c.req.param('id')!))),
+    );
+    app.post(
+        '/dashboards/:id/draft',
+        limit,
+        answer(async (c, userId) =>
+            sentIn(c, await service.returnToDraft(userId, c.req.param('id')!, await body(c, moveDashboardBody))),
+        ),
+    );
+    app.post(
+        '/dashboards/:id/unshare',
+        limit,
+        answer(async (c, userId) =>
+            sentIn(c, await service.unshare(userId, c.req.param('id')!, await body(c, moveDashboardBody))),
+        ),
+    );
+    app.get(
+        '/dashboards/:id/audience',
+        answer((c, userId) => service.audience(userId, c.req.param('id')!)),
     );
     app.get(
         '/dashboards/:id/versions',

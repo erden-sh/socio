@@ -60,6 +60,9 @@ const VALUES: Record<string, unknown> = {
     right: '$12',
     difference: '$2',
     tolerance: '$1',
+    share: '11.3%',
+    max: '2%',
+    whole: '$20',
     from: Date.UTC(2026, 0, 1, 12),
     to: Date.UTC(2026, 2, 31, 12),
 };
