@@ -158,7 +158,8 @@ export const formatLimit = (max: number) =>
 /**
  * A share check's share as text: one digit after the point, or as many as it
  * takes to read on the right side of its limit (2.04% over a limit of 2%), and
- * not as 0% or 100% when it is neither.
+ * not as 0% or 100% when it is neither. One too close to tell apart with six
+ * digits says which side it is on: ">2%", ">0%", "<100%".
  */
 export function formatShare(share: number, max: number) {
     if (share === max || (share > max && !overLimit(share, max))) {
@@ -173,7 +174,14 @@ export function formatShare(share: number, max: number) {
             return numberFormat({ style: 'percent', maximumFractionDigits: digits }).format(share);
         }
     }
-    return formatLimit(share);
+    const shown = Number((share * 100).toFixed(6));
+    if (shown === 0 && limit > 1e-6) {
+        return `>${formatLimit(0)}`;
+    }
+    if (shown >= 100 && limit < 100 - 1e-6) {
+        return `<${formatLimit(1)}`;
+    }
+    return `${share > max ? '>' : '<'}${formatLimit(max)}`;
 }
 
 /** A change's ratio as a signed percent ("+6.3%", "−2.4%"). */

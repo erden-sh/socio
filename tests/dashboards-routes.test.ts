@@ -1594,6 +1594,14 @@ it('works out a share of rows or of a sum, and blocks publishing on it', async (
     expect(await preview(sum)).toMatchObject({ status: 'unknown', reasonCode: 'mixed_signs' });
     const charges = { filter: { field: 'amount', op: 'gt', value: 0 } };
     expect(await preview({ ...sum, ...charges })).toMatchObject({ status: 'pass', share: 4 / 49 });
+    // One amount no division shows beside another still stops a limit of none.
+    const only = { filter: { field: 'id', op: 'starts_with', value: 'z' } };
+    await f.seed([
+        { id: 'z1', amount: 1e308, kind: 'card', paid_on: `${YEAR}-01-14` },
+        { id: 'z2', amount: 1e-100, kind: null, paid_on: `${YEAR}-01-14` },
+    ]);
+    const strict = await makeDraft(f, sharing(f.dataset.id, { ...sum, ...only, max: 0 }, 'block'));
+    await json(f.alice(`/dashboards/${strict}/publish`, 'POST'), 409);
     // A sum of text is refused once, at the field's place.
     const text = sharing(f.dataset.id, { of: { op: 'sum', field: 'kind' }, max: 0.1 });
     const checked = await json<DashboardValidation>(f.alice('/dashboards/validate', 'POST', { definition: text }));
