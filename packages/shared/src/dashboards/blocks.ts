@@ -148,23 +148,32 @@ export function formatFigure(
     return numberFormat({ maximumFractionDigits: 2 }).format(value);
 }
 
+/** Whether a share is over its limit by more than a rounding error (a few units in the last place of the limit). */
+export const overLimit = (share: number, max: number) => share > max * (1 + 4 * Number.EPSILON);
+
 /** A share check's limit as text, exactly as written: "2%", "0.05%". */
-export const formatLimit = (max: number) => numberFormat({ style: 'percent', maximumFractionDigits: 10 }).format(max);
+export const formatLimit = (max: number) =>
+    numberFormat({ style: 'percent', maximumSignificantDigits: 15 }).format(max);
 
 /**
  * A share check's share as text: one digit after the point, or as many as it
- * takes not to read as its limit, 0% or 100% when it isn't (2.04% over a limit of 2%).
+ * takes to read on the right side of its limit (2.04% over a limit of 2%), and
+ * not as 0% or 100% when it is neither.
  */
 export function formatShare(share: number, max: number) {
-    const others = [0, 1, max].filter((n) => n !== share).map(formatLimit);
-    let text = '';
-    for (let digits = 1; digits <= 10; digits++) {
-        text = numberFormat({ style: 'percent', maximumFractionDigits: digits }).format(share);
-        if (!others.includes(text)) {
-            break;
+    if (share === max || (share > max && !overLimit(share, max))) {
+        return formatLimit(max);
+    }
+    const limit = Number((max * 100).toPrecision(15));
+    for (let digits = 1; digits <= 6; digits++) {
+        const shown = Number((share * 100).toFixed(digits));
+        const truthful =
+            (share > max ? shown > limit : shown < limit) && (share === 0 || shown > 0) && (share >= 1 || shown < 100);
+        if (truthful) {
+            return numberFormat({ style: 'percent', maximumFractionDigits: digits }).format(share);
         }
     }
-    return text;
+    return formatLimit(share);
 }
 
 /** A change's ratio as a signed percent ("+6.3%", "−2.4%"). */
