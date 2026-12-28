@@ -984,4 +984,13 @@ describe('the definition’s JSON Schema ($schema)', () => {
         );
         expect(withSchemaRef<{ $schema?: string }>({}).$schema).toBe(DASHBOARD_SCHEMA_PATH);
     });
+
+    it('describes every top-level field, which editors show on hover', () => {
+        const { properties } = dashboardDefinitionJsonSchema() as {
+            properties: Record<string, { description?: string }>;
+        };
+        for (const [name, field] of Object.entries(properties)) {
+            expect(field.description, name).toBeTruthy();
+        }
+    });
 });

@@ -8,11 +8,44 @@ import type { DashboardResponse } from '@socio/shared/dashboards/api';
 import { salesDashboard } from '@socio/shared/dashboards/definition-fixtures';
 import type { WorkspaceState } from '@socio/shared/types';
 
+import type { CodeEditorProps } from '../src/modules/dashboards/code-editor';
 import { DashboardEditor } from '../src/modules/dashboards/DashboardEditor';
 import { ShellContext, type Shell } from '../src/shell/shell-context';
 
 // The dashboard editor (CB-452): text typed while a new dashboard is being
 // created can't be lost when the editor opens on the new dashboard's route.
+
+// Monaco needs a real browser: a stand-in with its contract (it keeps the text
+// it starts with, and tells each change). Without `matchMedia`, as jsdom is,
+// the editor is the plain text box.
+const code = vi.hoisted(() => ({ props: undefined as unknown, mounts: 0 }));
+vi.mock('../src/modules/dashboards/CodeEditor.client', async () => {
+    const { useEffect, useState } = await import('react');
+    return {
+        default: function CodeStandIn(props: CodeEditorProps) {
+            code.props = props;
+            const [text, setText] = useState(props.value);
+            useEffect(() => void code.mounts++, []);
+            return (
+                <textarea
+                    data-testid="code"
+                    aria-label={props.label}
+                    aria-describedby={props.describedBy}
+                    readOnly={props.readOnly}
+                    value={text}
+                    onChange={(e) => {
+                        setText(e.target.value);
+                        props.onChange(e.target.value);
+                    }}
+                />
+            );
+        },
+    };
+});
+const codeProps = () => code.props as CodeEditorProps;
+/** A screen: `fine` with room and a mouse, else a phone. */
+const screen = (fine: boolean) =>
+    vi.stubGlobal('matchMedia', () => ({ matches: fine, addEventListener() {}, removeEventListener() {} }));
 
 declare global {
     var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -111,4 +144,69 @@ it('keeps the text read-only while a new dashboard is created', async () => {
     await act(async () => release());
     await until(() => router.state.location.pathname === '/dashboards/db1/edit', 'the new route');
     await until(() => !!json() && !json().readOnly, 'the editor again');
+});
+
+const show = (id?: string) => {
+    const router = createMemoryRouter([{ path: '*', element: <DashboardEditor {...(id ? { id } : {})} /> }]);
+    act(() =>
+        root.render(
+            <ShellContext.Provider value={shell}>
+                <RouterProvider router={router} />
+            </ShellContext.Provider>,
+        ),
+    );
+};
+const codeBox = () => document.querySelector<HTMLTextAreaElement>('[data-testid="code"]');
+const press = (words: string) =>
+    act(async () => [...document.querySelectorAll('button')].find((b) => b.textContent === words)!.click());
+
+it('keeps the plain text box on a phone', async () => {
+    screen(false);
+    show();
+    await until(() => !!document.querySelector('[data-slot="dashboard-json"]'), 'the text box');
+    expect(codeBox()).toBeNull();
+});
+
+it('gives the code editor the server’s problems in the reader’s words, and its keys', async () => {
+    screen(true);
+    const problem = { path: '$.blocks.kpis', message: 'Broken.', code: 'blocks_max', params: { max: 40 } };
+    vi.stubGlobal('fetch', async () => Response.json({ problems: [problem] }));
+    show();
+    await until(() => !!codeBox(), 'the code editor');
+    expect(document.querySelector('[data-slot="dashboard-json"]')).toBeNull();
+    expect(codeBox()!.getAttribute('aria-label')).toBe('Definition (JSON)');
+    expect(document.getElementById(codeProps().describedBy)!.textContent).toContain('Tab leaves the editor');
+    await press('Check');
+    await until(() => !!codeProps().problems, 'the problems');
+    expect(codeProps().problems).toEqual([problem]);
+    const words = codeProps().say(problem);
+    expect(words).toBe('Use at most 40 blocks.');
+    expect(document.querySelector('[data-slot="dashboard-problems"]')!.textContent).toContain(words);
+});
+
+it('saves from the version it opened, and opens the code editor anew on someone else’s text', async () => {
+    screen(true);
+    const theirs = { ...created.dashboard, version: 5, definition: { ...salesDashboard, title: 'Acme by region' } };
+    const saves: { baseVersion: number; definition: { title: string } }[] = [];
+    vi.stubGlobal('fetch', async (_: string, init?: RequestInit) => {
+        if (init?.method !== 'PUT') {
+            return Response.json(created);
+        }
+        saves.push(JSON.parse(String(init.body)));
+        return Response.json({ error: 'Saved since.', code: 'dashboards.conflict', current: theirs }, { status: 409 });
+    });
+    show('db1');
+    await until(() => !!codeBox(), 'the code editor');
+    const mounts = code.mounts;
+    await act(async () => codeProps().onChange('{"title":"Mine"}'));
+    expect(code.mounts).toBe(mounts);
+    await press('Save');
+    await until(() => !!document.querySelector('[data-slot="dashboard-conflict"]'), 'the conflict');
+    expect(saves[0]).toMatchObject({ baseVersion: 1, definition: { title: 'Mine' } });
+    await press('Load their version');
+    expect(code.mounts).toBe(mounts + 1);
+    expect(JSON.parse(codeBox()!.value)).toMatchObject({ title: 'Acme by region' });
+    await press('Save');
+    await until(() => saves.length === 2, 'the second save');
+    expect(saves[1]).toMatchObject({ baseVersion: 5, definition: { title: 'Acme by region' } });
 });
