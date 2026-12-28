@@ -27,6 +27,15 @@ it('reads quoted keys, and the last of a key written twice', () => {
     expect(at(text, '$.a["b.c"]')).toBe('1');
     expect(at(text, '$.a["d\\"e"]')).toBe('2');
     expect(at(text, '$.x')).toBe('4');
+    // What the earlier one held is gone with it, whatever replaced it.
+    for (const later of ['{"other": 1}', '[]', '"plain"']) {
+        const twice = `{"blocks": {"intro": {"markdown": "old", "list": [1]}, "intro2": 5}, "blocks": ${later}}`;
+        const last = locatePaths(twice, ['$.blocks'])[0]!;
+        for (const path of ['$.blocks.intro.markdown', '$.blocks.intro.list[0]', '$.blocks.intro2']) {
+            expect(locatePaths(twice, [path])[0], `${path} in ${later}`).toEqual(last);
+        }
+        expect(last.start).toBeGreaterThan(twice.indexOf('5}'));
+    }
 });
 
 it('points a missing field at the nearest thing around it', () => {

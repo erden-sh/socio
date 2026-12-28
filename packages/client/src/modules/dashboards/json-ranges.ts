@@ -16,6 +16,17 @@ export interface TextRange {
 function jsonRanges(text: string): Map<string, TextRange> {
     const ranges = new Map<string, TextRange>();
     let at = 0;
+    /** Records a value; one written before under the same key goes, with all it held. */
+    const record = (path: string, range: TextRange) => {
+        if (ranges.has(path)) {
+            for (const known of ranges.keys()) {
+                if (known.startsWith(`${path}.`) || known.startsWith(`${path}[`)) {
+                    ranges.delete(known);
+                }
+            }
+        }
+        ranges.set(path, range);
+    };
     const space = () => {
         while (/\s/.test(text.charAt(at))) {
             at++;
@@ -41,10 +52,10 @@ function jsonRanges(text: string): Map<string, TextRange> {
                     at++;
                 }
             }
-            ranges.set(specPath(path), { start, end: at });
+            record(specPath(path), { start, end: at });
             return;
         }
-        ranges.set(specPath(path), key ?? { start, end: start + 1 });
+        record(specPath(path), key ?? { start, end: start + 1 });
         at++;
         space();
         for (let index = 0; at < text.length && text[at] !== '}' && text[at] !== ']'; index++) {

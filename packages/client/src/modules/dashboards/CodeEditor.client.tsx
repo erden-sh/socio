@@ -1,7 +1,7 @@
 // The editor's features, all of them. The JSON language loads this module itself, but
 // after the first editor is made, too late for the services some of them register.
 import 'monaco-editor/internal/common/workers';
-import { editor, KeyCode, KeyMod, MarkerSeverity, Uri } from 'monaco-editor/editor/editor.api';
+import { editor, KeyCode, KeyMod, MarkerSeverity, Range, Uri } from 'monaco-editor/editor/editor.api';
 // oxlint-disable-next-line import/default -- Vite makes the default export: the worker's constructor
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
 // oxlint-disable-next-line import/default -- Vite makes the default export: the worker's constructor
@@ -28,7 +28,15 @@ self.MonacoEnvironment = {
     getWorker: (_id, label) => (label === 'json' ? new JsonWorker() : new EditorWorker()),
 };
 // ⌘K / Ctrl+K stays the workspace's search, not the start of Monaco's two-key shortcuts.
-editor.addKeybindingRules([{ keybinding: KeyMod.CtrlCmd | KeyCode.KeyK, command: null }]);
+editor.addKeybindingRules([
+    { keybinding: KeyMod.CtrlCmd | KeyCode.KeyK, command: null },
+    // Tab moves on also inside a suggestion's blanks, where Monaco would go to the next one.
+    ...[KeyCode.Tab, KeyMod.Shift | KeyCode.Tab].map((keybinding) => ({
+        keybinding,
+        command: null,
+        when: 'inSnippetMode && !suggestWidgetVisible',
+    })),
+]);
 
 const THEME = 'socio';
 /** The definition's address: a `$schema` path in it resolves on this origin. */
@@ -150,34 +158,39 @@ export default function CodeEditor({ value, onChange, readOnly, label, described
     const words = (problems ?? []).map(say);
     const said = words.join('\n');
     const messages = useEffectEvent(() => words);
-    // The server's problems, placed in the text they were found in; from there they move with it.
+    // The server's problems, placed in the text they were found in. From there they move with it:
+    // Monaco moves a mark's underline as the text is edited, but F8 goes by the marker, so each
+    // edit sets the markers again where their ranges are now.
     useEffect(() => {
-        const model = instance.current?.getModel();
-        if (!model) {
+        const made = instance.current;
+        const model = made?.getModel();
+        if (!made || !model) {
             return;
         }
-        const found = problems ?? [];
         const told = messages();
-        const ranges = locatePaths(
-            model.getValue(),
-            found.map((problem) => problem.path),
+        const paths = (problems ?? []).map((problem) => problem.path);
+        const tracked = made.createDecorationsCollection(
+            locatePaths(model.getValue(), paths).map(({ start, end }) => ({
+                range: Range.fromPositions(model.getPositionAt(start), model.getPositionAt(end)),
+                options: {},
+            })),
         );
-        editor.setModelMarkers(
-            model,
-            'socio',
-            ranges.map((range, index) => {
-                const start = model.getPositionAt(range.start);
-                const end = model.getPositionAt(range.end);
-                return {
+        const mark = () =>
+            editor.setModelMarkers(
+                model,
+                'socio',
+                tracked.getRanges().map((range, index) => ({
+                    ...range,
                     severity: MarkerSeverity.Error,
                     message: told[index]!,
-                    startLineNumber: start.lineNumber,
-                    startColumn: start.column,
-                    endLineNumber: end.lineNumber,
-                    endColumn: end.column,
-                };
-            }),
-        );
+                })),
+            );
+        mark();
+        const moving = model.onDidChangeContent(mark);
+        return () => {
+            moving.dispose();
+            tracked.clear();
+        };
     }, [problems, said]);
 
     return (
