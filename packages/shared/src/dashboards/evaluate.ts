@@ -172,7 +172,7 @@ function shareResult(
     };
 }
 
-/** The first instant shown as it is: the start of the year 100, as `cellDay` reads dates. */
+/** The earliest instant shown: dates are read from the year 100 on (a day in, so every zone shows that year). */
 const EARLIEST = Date.UTC(100, 0, 2);
 
 /** An instant as the zone's clock shows it, with its offset: `2026-12-26T21:35:00-05:00`. */
