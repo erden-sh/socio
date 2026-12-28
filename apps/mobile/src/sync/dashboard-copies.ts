@@ -1,11 +1,16 @@
-import type { DashboardListResponse, DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
+import {
+    DASHBOARD_ROUTE_CODES,
+    type DashboardListResponse,
+    type DashboardResponse,
+    type DashboardRunResponse,
+} from '@socio/shared/dashboards/api';
 import type { ParamValues } from '@socio/shared/dashboards/resolve';
 
 import type { SqlConnection } from '../data';
 import type { AuthedFetch } from '../net/authed-fetch';
 
 import { createBoundedStore } from './bounded-kind';
-import type { DashboardSourceError } from './dashboard-source';
+import { DashboardSourceError } from './dashboard-source';
 
 // Dashboards as the phone last read them (CB-452), so a dashboard opens
 // offline with its last run: one bounded kind (bounded-kind.ts) whose every
@@ -20,6 +25,8 @@ import type { DashboardSourceError } from './dashboard-source';
 //   `/`, so no key is another's prefix), so a Space the person lost drops
 //   every dashboard of it in one step (`dropSpace`), and the store's open
 //   sweeps the ones a kill left (`heldSpaces`).
+// - A dashboard the server's list no longer names goes too (`keepListed`), so one
+//   deleted, unshared or returned to draft doesn't stay readable offline.
 // - The list is one copy (`list`), dropped of a lost Space's rows as it is read.
 // - Drops are counted (`mark`, `droppedSince`): an answer to a read that began
 //   before its Space was dropped is neither kept (`put`, `putList` with the
@@ -72,6 +79,9 @@ export const dashboardCopyKey = (spaceId: string | null, id: string) =>
 export const spaceCopyPrefix = (spaceId: string) => `s/${part(spaceId)}/`;
 
 export const LIST_KEY = 'list';
+
+/** A dashboard the server's list leaves out, as opening it would answer. */
+const NOT_LISTED = new DashboardSourceError('refused', 'Not in the list.', 404, DASHBOARD_ROUTE_CODES.notFound);
 
 /** The dashboard id a copy's key names, or null for the list. */
 export function idOfKey(key: string): string | null {
@@ -153,6 +163,12 @@ export interface DashboardCopies {
      * (found by its id in the keys, so one from before a restart too).
      */
     lose(spaceId: string | null | undefined, id: string, refused: DashboardSourceError): Promise<void>;
+    /**
+     * The server's whole list, asked for at `asked` by the phone's clock, names only `listed`: every
+     * other dashboard kept before then is no longer the person's (deleted, returned to draft, unshared),
+     * so each is lost (`lose`) though the person never opens it again.
+     */
+    keepListed(listed: ReadonlySet<string>, asked: number): Promise<void>;
     /** Calls `listener` with each dashboard lost, as the loss begins. */
     onLose(listener: (id: string, refused: DashboardSourceError) => void): () => void;
     /** Drops every dashboard of a Space the person lost, and its rows in the stored list. */
@@ -230,7 +246,7 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
         }
         return found;
     };
-    return {
+    const copies: DashboardCopies = {
         async read(spaceId, id) {
             return checkDashboard(await value(dashboardCopyKey(spaceId, id)));
         },
@@ -319,6 +335,19 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
                 await store.dropPrefix(key);
             }
         },
+        async keepListed(listed, asked) {
+            for (const key of await keys()) {
+                const id = idOfKey(key);
+                if (id === null || listed.has(id)) {
+                    continue;
+                }
+                const stored = checkDashboard(await value(key));
+                // Kept since the list was asked for: made or shared meanwhile, so the list may not know it.
+                if (stored !== null && stored.storedAt < asked) {
+                    await copies.lose(spaceOfKey(key), id, NOT_LISTED);
+                }
+            }
+        },
         onLose(listener) {
             loseListeners.add(listener);
             return () => {
@@ -353,4 +382,5 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
         flush: () => store.flush(),
         close: () => store.close(),
     };
+    return copies;
 }

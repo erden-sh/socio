@@ -4759,7 +4759,7 @@ export class DataSpace implements DataSpaceShape {
         return { datasets };
     }
     /** Whether `readable` lets the person read a dataset. */
-    private readsDataset(userId: string, datasetId: string) {
+    readsDataset(userId: string, datasetId: string) {
         try {
             this.readable(userId, datasetId);
             return true;
