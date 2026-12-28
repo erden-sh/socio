@@ -382,6 +382,17 @@ const checkBase = {
         .literal('info')
         .optional()
         .describe('"info" lists the check under known gaps; it never fails the status.'),
+    /**
+     * What a check that isn't passing does, besides marking the blocks that
+     * name it: `block` stops publishing, and saves of a published dashboard,
+     * until it passes; `mark` (the default) stops nothing.
+     */
+    onFail: z
+        .enum(['block', 'mark'])
+        .optional()
+        .describe(
+            '"block" stops publishing, and saves of a published dashboard, until the check passes; "mark" (the default) stops nothing.',
+        ),
 };
 export const compareCheck = z
     .object({
@@ -421,6 +432,35 @@ export const countCheck = z
     .strict();
 export const dashboardCheck = z.union([compareCheck, countCheck]);
 export type DashboardCheck = z.infer<typeof dashboardCheck>;
+
+/** The checks that must pass before a definition goes live. */
+export const blockingChecks = (def: Pick<DashboardDefinition, 'checks'>) =>
+    (def.checks ?? []).filter((check) => check.onFail === 'block');
+
+/**
+ * A stored definition without its checks' `onFail`, for a reader: a client
+ * from before the key reads checks strictly, and would drop a check that
+ * has it. Nothing a reader draws depends on it. The same object when no
+ * check has one.
+ */
+export function withoutOnFail(definition: unknown): unknown {
+    const has = (check: unknown): check is Record<string, unknown> =>
+        !!check && typeof check === 'object' && Object.hasOwn(check, 'onFail');
+    const checks = (definition as { checks?: unknown } | null | undefined)?.checks;
+    if (!Array.isArray(checks) || !checks.some(has)) {
+        return definition;
+    }
+    return {
+        ...(definition as object),
+        checks: checks.map((check: unknown) => {
+            if (!has(check)) {
+                return check;
+            }
+            const { onFail: _onFail, ...rest } = check;
+            return rest;
+        }),
+    };
+}
 
 // The definition --------------------------------------------------------------
 
@@ -891,6 +931,14 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
     }
 
     (def.checks ?? []).forEach((check, i) => {
+        if (check.severity === 'info' && check.onFail === 'block') {
+            problem(
+                ['checks', i, 'onFail'],
+                'info_never_blocks',
+                `"${check.name}" is informational (severity "info"), so it can't block publishing: remove one of the two.`,
+                { name: check.name },
+            );
+        }
         for (const side of checkSides(check, i)) {
             for (const p of blockQueryProblems(def, side.query, side.path)) {
                 problems.push({ ...p, path: side.own(p.path) });

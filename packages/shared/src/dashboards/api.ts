@@ -5,6 +5,8 @@
  *
  * - `GET /dashboards`: the dashboards the person sees (`DashboardListResponse`).
  * - `GET /dashboards/:id`: one, with the person's remembered state (`DashboardResponse`).
+ *   Every answer leaves out the checks' `onFail`, which older clients can't
+ *   read; an editor asks for it with `?form=edit` (`DASHBOARD_EDIT_FORM`), on its saves too.
  * - `POST /dashboards` (`createDashboardBody`), `PUT /dashboards/:id`
  *   (`updateDashboardBody`, `409 dashboards.conflict` with the current one
  *   when `baseVersion` is behind), `POST /dashboards/:id/publish`,
@@ -30,6 +32,13 @@ import { paramValues } from './params.js';
 import type { ParamValues } from './resolve.js';
 
 /**
+ * The query an editor adds to its reads and saves: the definition whole, as
+ * stored. A save without it, to a dashboard whose checks have an `onFail`,
+ * is refused (`dashboards.reload_to_edit`): it would remove them unseen.
+ */
+export const DASHBOARD_EDIT_FORM = 'form=edit';
+
+/**
  * The `code` of every refusal a dashboards route answers, beside its
  * `error` text. Closed: a server answers no other, and both clients
  * compare these constants.
@@ -47,6 +56,13 @@ export const DASHBOARD_ROUTE_CODES = {
     invalid: 'dashboards.invalid',
     /** 409: someone saved since `baseVersion`; `current` is the dashboard now. */
     conflict: 'dashboards.conflict',
+    /**
+     * 409: a check with `onFail: "block"` isn't passing, so the dashboard isn't
+     * published, or a published one isn't changed; `checks` has those checks' results.
+     */
+    checksFailing: 'dashboards.checks_failing',
+    /** 409: a save from a client that wasn't sent the checks' `onFail`; the person reloads and edits again. */
+    reloadToEdit: 'dashboards.reload_to_edit',
     /** 413: a body over the definition's size limit. */
     tooLarge: 'dashboards.too_large',
     /** 400: a run or detail naming a block the definition doesn't have. */
@@ -102,6 +118,8 @@ export interface DashboardRefusal {
     error: string;
     code: DashboardRouteCode;
     problems?: SpecProblem[];
+    /** With `dashboards.checks_failing`: the blocking checks that aren't passing, as the person asking read them. */
+    checks?: DashboardCheckResult[];
 }
 
 /**

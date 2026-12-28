@@ -7,6 +7,7 @@ import { Trans, useTranslation } from '@socio/i18n/react';
 import { StatusPill, tableRowKey } from '@socio/plugin-ui/blocks';
 import type { DashboardDetailResponse, DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
 import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
+import type { DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
 import { paramQueryKey, paramsFromQuery, paramsToQuery } from '@socio/shared/dashboards/params';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
@@ -14,6 +15,7 @@ import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useErrorText } from '../../i18n/error-text';
 import { api, ApiError } from '../../lib/api';
+import { postWrite } from '../../lib/change-channel';
 import { LocalTime } from '../../lib/local-time';
 import { forgetOnSignOut } from '../../shell/auth-channel';
 import { useCrumbTitle } from '../../shell/crumb-title';
@@ -21,9 +23,11 @@ import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { DashboardBlocks } from './DashboardBlocks';
+import { FailingChecks } from './FailingChecks';
 import { ago } from './format';
 import { listPrefsSession, noteOpened } from './list-prefs';
 import { ParamBar } from './ParamBar';
+import { send } from './send';
 import './dashboards.css';
 
 import { Button } from '@/components/ui/button';
@@ -88,6 +92,9 @@ export function DashboardPage({ id }: { id: string }) {
     const [runError, setRunError] = useState<unknown>();
     const [running, setRunning] = useState(false);
     const [open, setOpen] = useState<Record<string, string[]>>({});
+    const [publishing, setPublishing] = useState(false);
+    /** The checks that stopped the last publish. */
+    const [failing, setFailing] = useState<DashboardCheckResult[]>();
     const latest = useRef(0);
     /** The version of the definition on the page: a run of another is never shown under it. */
     const shownVersion = useRef<number | undefined>(undefined);
@@ -303,14 +310,21 @@ export function DashboardPage({ id }: { id: string }) {
         }
         return answer.answer.result;
     };
-    const publish = () => {
-        api(`/dashboards/${encodeURIComponent(id)}/publish`, 'POST').then(
-            () => {
-                toast.success(t('dashboards:page.published'));
-                load();
-            },
-            (error: unknown) => toast.error(errorText(error, t('dashboards:page.error'))),
-        );
+    const publish = async () => {
+        setPublishing(true);
+        setFailing(undefined);
+        const path = `/dashboards/${encodeURIComponent(id)}/publish`;
+        const answer = await send<DashboardResponse>(path, 'POST');
+        setPublishing(false);
+        if (answer.ok) {
+            postWrite(path);
+            toast.success(t('dashboards:page.published'));
+            load();
+        } else if (answer.checks) {
+            setFailing(answer.checks);
+        } else {
+            toast.error(errorText(answer.error, t('dashboards:page.error')));
+        }
     };
 
     if (loaded && !def) {
@@ -372,7 +386,14 @@ export function DashboardPage({ id }: { id: string }) {
                     <Button
                         variant="outline"
                         // After a failed load, Refresh loads the definition again (which runs it).
-                        onClick={() => (loadError ? load() : runNow(true))}
+                        onClick={() => {
+                            setFailing(undefined);
+                            if (loadError) {
+                                load();
+                            } else {
+                                runNow(true);
+                            }
+                        }}
                         disabled={running}
                     >
                         <RefreshCw className={running ? 'animate-spin' : undefined} /> {t('dashboards:page.refresh')}
@@ -384,7 +405,11 @@ export function DashboardPage({ id }: { id: string }) {
                             </Link>
                         </Button>
                     )}
-                    {dashboard.canPublish && <Button onClick={publish}>{t('dashboards:page.publish')}</Button>}
+                    {dashboard.canPublish && (
+                        <Button onClick={() => void publish()} disabled={publishing}>
+                            {t('dashboards:page.publish')}
+                        </Button>
+                    )}
                 </>
             }
         >
@@ -393,6 +418,7 @@ export function DashboardPage({ id }: { id: string }) {
                     {t('dashboards:page.draft')}
                 </p>
             )}
+            {failing && <FailingChecks action="publish" checks={failing} />}
             <ParamBar
                 parameters={def.parameters ?? []}
                 values={run ? run.params : { ...lastRun?.answer.params, ...params }}

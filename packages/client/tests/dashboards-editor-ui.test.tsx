@@ -217,3 +217,35 @@ it('saves from the version it opened, and opens the code editor anew on someone 
     await until(() => saves.length === 2, 'the second save');
     expect(saves[1]).toMatchObject({ baseVersion: 5, definition: { title: 'Acme by region' } });
 });
+
+it.each([
+    ['the plain text box', false],
+    ['the code editor', true],
+])('asks for the whole definition to edit, and says which checks stopped a save, in %s', async (_, fine) => {
+    screen(fine);
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+        asked.push(`${init?.method ?? 'GET'} ${input}`);
+        return init?.method === 'PUT'
+            ? Response.json(
+                  {
+                      error: 'These checks must pass first: Has a region.',
+                      code: 'dashboards.checks_failing',
+                      checks: [
+                          { name: 'region', label: 'Has a region', status: 'fail', rows: 12, unmatched: 3, at: 1 },
+                      ],
+                  },
+                  { status: 409 },
+              )
+            : Response.json(created);
+    });
+    show('db1');
+    const save = () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Save')!;
+    await until(() => !!save() && !!codeBox() === fine, 'the editor');
+    await act(async () => save().click());
+    const failing = () => document.querySelector('[data-slot="dashboard-failing-checks"]');
+    await until(() => !!failing(), 'the failing checks');
+    expect(failing()!.textContent).toContain('Not saved.');
+    expect(failing()!.textContent).toContain('Has a region');
+    expect(asked).toEqual(['GET /api/dashboards/db1?form=edit', 'PUT /api/dashboards/db1?form=edit']);
+});
