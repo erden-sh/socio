@@ -1,0 +1,125 @@
+# Every Factory app screen opens at its top (owner, build 6023): a tab's root and each page pushed in a
+# tab, against the fixture broker (src/factory/dev/fixture-broker.ts). Run like factory-screens.yaml
+# (mobile-plan/scripts/factory-sim-shots.sh with this flow). Each capture waits for the screen's own
+# words, then checks its first line or card shows. Maestro reads no scroll offset, so a page partly under
+# the bar can still pass those checks; the screenshots show the large titles. What the flow does catch: a
+# tab chosen again where the list was left fails at "Capacity again" (it did on main), and a chat opened
+# and closed over Sessions that moved its list fails at the end.
+appId: ${APP_ID}
+name: factory-open-at-top
+---
+- clearState
+- runFlow: common/open.yaml
+- runFlow: common/dev-menu.yaml
+# Inbox (I1), the first tab.
+- extendedWaitUntil:
+    visible: 'Needs you'
+    timeout: 120000
+- waitForAnimationToEnd
+- takeScreenshot: top-01-inbox
+# Capacity (C1): its large title and first tiles show.
+- tapOn: 'Capacity'
+- extendedWaitUntil:
+    visible: '3 of 5 accounts with room'
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: top-02-capacity
+# An account (C2), pushed in the tab: its first card at the top.
+- tapOn:
+    id: 'capacity-account-claude-Claude team'
+- extendedWaitUntil:
+    visible: '5-hour: 100%, at its limit'
+    timeout: 15000
+- assertVisible: 'Claude team'
+- waitForAnimationToEnd
+- takeScreenshot: top-03-account
+- swipe:
+    start: 2%, 50%
+    end: 90%, 50%
+- waitForAnimationToEnd
+# A machine (C3), opened from further down the list.
+- scrollUntilVisible:
+    element:
+      id: 'capacity-machine-local'
+    direction: DOWN
+- tapOn:
+    id: 'capacity-machine-local'
+- extendedWaitUntil:
+    visible: 'Memory: .*'
+    timeout: 15000
+- waitForAnimationToEnd
+- takeScreenshot: top-04-machine
+- swipe:
+    start: 2%, 50%
+    end: 90%, 50%
+- waitForAnimationToEnd
+# Back from a page, the list stays where it was left (only opening a screen starts it at the top).
+- assertVisible:
+    id: 'capacity-machine-local'
+# Projects (P1), then a project (P2) and an item (P4), each pushed in the tab.
+- tapOn: 'Projects'
+- extendedWaitUntil:
+    visible: 'Factory, 1 in progress · 2 to do · 1 session working'
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: top-05-projects
+- tapOn:
+    id: 'projects-factory'
+- extendedWaitUntil:
+    visible: 'Rulo icon, P1 · Doing · factory-app'
+    timeout: 15000
+- waitForAnimationToEnd
+- takeScreenshot: top-06-project
+- tapOn:
+    id: 'backlog-item-factory-231'
+- extendedWaitUntil:
+    visible: 'What to do'
+    timeout: 15000
+- assertVisible: 'Rulo icon'
+- assertVisible: 'State: Doing'
+- waitForAnimationToEnd
+- takeScreenshot: top-07-item
+- swipe:
+    start: 2%, 50%
+    end: 90%, 50%
+- waitForAnimationToEnd
+- swipe:
+    start: 2%, 50%
+    end: 90%, 50%
+- waitForAnimationToEnd
+# Capacity again, chosen from the tab bar: it opens at its top, not where the list was left.
+- tapOn: 'Capacity'
+- extendedWaitUntil:
+    visible: '3 of 5 accounts with room'
+    timeout: 30000
+- assertVisible: 'Accounts'
+- waitForAnimationToEnd
+- takeScreenshot: top-08-capacity-again
+# Sessions (S1).
+- tapOn: 'Sessions'
+- extendedWaitUntil:
+    visible: '.*Push 2 commits to main.*'
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: top-09-sessions
+# A chat opened from Sessions sits on the root stack, over the tabs: closing it leaves the list where it was
+# (only choosing a tab moves a page; Sol r1 on #526).
+- scrollUntilVisible:
+    element:
+      id: 'sessions-task:t-ada-4'
+    direction: DOWN
+    # Centered: a row at the bottom sits under the floating tab bar, and a tap there hits the bar.
+    centerElement: true
+- tapOn:
+    id: 'sessions-task:t-ada-4'
+- extendedWaitUntil:
+    visible:
+      id: 'question-q-3-ended'
+    timeout: 30000
+- swipe:
+    start: 2%, 50%
+    end: 90%, 50%
+- waitForAnimationToEnd
+- assertVisible:
+    id: 'sessions-task:t-ada-4'
+- takeScreenshot: top-10-sessions-after-chat

@@ -334,18 +334,28 @@ describe("Android's approval notifications", () => {
 });
 
 describe('the test vectors', () => {
-    // The Swift test reads them (and a JVM test will): RFC 8291 Appendix A, web-push 3.6.7, two records.
+    // The Swift tests read them (and a JVM test will): RFC 8291 Appendix A, web-push 3.6.7, two records,
+    // and a server payload the notification service extension shows.
     const vectors = JSON.parse(
         readFileSync(join(import.meta.dirname, '../../modules/socio-push/vectors.json'), 'utf8'),
     );
 
-    it('hold the three cases, with test keys only', () => {
-        expect(Object.keys(vectors).sort()).toEqual(['note', 'rfc8291', 'twoRecords', 'webPush367']);
+    it('hold the four cases, with test keys only', () => {
+        expect(Object.keys(vectors).sort()).toEqual(['note', 'payload', 'rfc8291', 'twoRecords', 'webPush367']);
         expect(vectors.note).toMatch(/Test keys only/);
         expect(vectors.rfc8291.plaintext).toBe('When I grow up, I want to be a watermelon');
         const two = Buffer.from(vectors.twoRecords.body, 'base64url');
         // Header, then more than one 4096-byte record.
         expect(two.readUInt32BE(16)).toBe(4096);
         expect(two.length - 86).toBeGreaterThan(4096);
+        // The payload is the server's shape, to the web-push keys, so the extension's test decrypts it.
+        expect(Object.keys(JSON.parse(vectors.payload.plaintext)).sort()).toEqual([
+            'body',
+            'kind',
+            'link',
+            'tag',
+            'title',
+        ]);
+        expect(vectors.payload.uaPrivate).toBe(vectors.webPush367.uaPrivate);
     });
 });

@@ -5,6 +5,7 @@ import type { WaitingList } from '../net/factory/waiting';
 import type { WorkTask } from '../net/factory/work';
 
 import { windowLine } from './accounts-view';
+import { NO_PROFILE_NAME, profileName } from './profile-words';
 import { sessionRows, taskStateWord } from './sessions-view';
 import { ago } from './waiting-view';
 
@@ -57,7 +58,7 @@ export function sessionInfo(
     }
     rows.push(
         { label: 'Account', value: task.account ?? 'Not known' },
-        { label: 'Profile', value: task.label },
+        { label: 'Profile', value: profileName(task.label) ?? NO_PROFILE_NAME },
         { label: 'Turns', value: String(task.turns) },
     );
     const usage = task.account === null ? [] : usageLines(task, accounts);
@@ -85,7 +86,7 @@ export function liveSessionInfo(session: FactorySession, accounts: AccountsList 
     const rows: InfoRow[] = [
         { label: 'State', value: state },
         { label: 'Account', value: session.account ?? 'Not known' },
-        { label: 'Profile', value: session.label },
+        { label: 'Profile', value: profileName(session.label) ?? NO_PROFILE_NAME },
         { label: 'Replies from this phone', value: session.reply ? 'Yes' : 'No' },
     ];
     const account =

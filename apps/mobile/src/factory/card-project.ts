@@ -2,6 +2,8 @@ import type { BacklogAnswer } from '../net/factory/backlog';
 import type { FactorySession } from '../net/factory/sessions';
 import type { WorkTask } from '../net/factory/work';
 
+import { profileName, UNNAMED_TASK } from './profile-words';
+
 // An Inbox card's header (board I1: "Factory Mobile · Factory"): who it's from, then its project.
 // - A session's card: the session, then the backlog's project for the item the session holds (factory-372: a
 //   holder's name is the push session's name), else the push's own project (the repo folder it runs in), else none.
@@ -45,7 +47,10 @@ export function taskProject(
     return item === null ? null : itemProject(backlog, (one) => one.id === item);
 }
 
-/** A broker task card's header and its project: its goal then the project, or its label alone without one. */
+/**
+ * A broker task card's header and its project: its goal then the project, or its label alone without one (its
+ * goal for a made-up label, `UNNAMED_TASK` when there is nothing else: profile-words.ts).
+ */
 export function taskHeader(
     card: { readonly task: string; readonly goal: string; readonly label: string },
     tasks: readonly WorkTask[] | null,
@@ -53,7 +58,7 @@ export function taskHeader(
 ): { readonly who: string; readonly project: string | null } {
     const project = taskProject(card.task, tasks, backlog);
     return project === null || card.goal.trim() === ''
-        ? { who: card.label, project }
+        ? { who: profileName(card.label) ?? (card.goal.trim() || UNNAMED_TASK), project }
         : { who: card.goal.trim(), project };
 }
 

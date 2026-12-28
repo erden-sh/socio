@@ -14,6 +14,7 @@ import {
 } from '../net/factory/waiting';
 import { Banner, Text } from '../ui';
 
+import { DetailFailure, useApprovalDetail } from './approval-detail';
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { DecideButtons } from './decide-buttons';
@@ -28,7 +29,7 @@ import {
     withValue,
 } from './form-view';
 import type { InboxStack } from './inbox-screen';
-import { useAction, useApprovalDetail } from './inbox-sheets';
+import { useAction } from './inbox-sheets';
 import {
     findSessionApproval,
     FORM_AT_TERMINAL,
@@ -39,6 +40,7 @@ import {
     togglePick,
 } from './inbox-view';
 import { FactoryButton, FactoryCard, FactoryField } from './phone-ui';
+import { fromWords } from './profile-words';
 import { RequestDetail, RequestSummary } from './request-summary';
 import { requestFromDetail, requestFromText } from './request-view';
 import { SheetBody, SheetHead } from './sheet-parts';
@@ -117,7 +119,12 @@ function ConnectedSessionAsk({
     const kind = sessionAskKind(item);
     return (
         <SheetBody testID="inbox-session-ask">
-            <SheetHead title={item.name} subtitle={[sessionAskWord(item), item.label, ago(item.at, now)].join(' · ')} />
+            <SheetHead
+                title={item.name}
+                subtitle={[sessionAskWord(item), fromWords(item.account, item.label), ago(item.at, now)]
+                    .filter((part) => part !== null)
+                    .join(' · ')}
+            />
             {kind === 'permission' ? (
                 <PermissionBody connection={connection} item={item} busy={busy} decide={decide} approve={approve} />
             ) : null}
@@ -177,7 +184,7 @@ export function PermissionBody({
     /** Opened from the card's Approve: at Approve's reason. */
     readonly approve?: boolean;
 }) {
-    const detail = useApprovalDetail(connection, item.id);
+    const { detail, retry } = useApprovalDetail(connection, item.id);
     return (
         <>
             {detail.kind === 'ready' ? (
@@ -191,9 +198,7 @@ export function PermissionBody({
             ) : (
                 <RequestSummary view={requestFromText(item.text)} testID="session-ask-request" />
             )}
-            {detail.kind === 'failed' ? (
-                <Banner tone="error">{`The full request could not be loaded, so it can only be denied. ${detail.message}`}</Banner>
-            ) : null}
+            <DetailFailure detail={detail} retry={retry} />
             <DecideButtons
                 busy={busy}
                 canApprove={detail.kind === 'ready'}

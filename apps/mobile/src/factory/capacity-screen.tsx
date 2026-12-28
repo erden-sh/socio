@@ -12,13 +12,13 @@ import { percent } from './accounts-view';
 import {
     machineIcon,
     machineRowLine,
-    machineSessions,
+    machineCount,
     machineName,
     machineTone,
     meters,
     fiveHourUnreported,
     meterWords,
-    NO_FIVE_HOUR,
+    noFiveHour,
     NO_MACHINES,
     LIMIT_WORDS,
     resetLine,
@@ -87,8 +87,9 @@ function ConnectedCapacity({ connection }: { readonly connection: BrokerConnecti
     });
     const accountList = accounts.state.kind === 'loading' ? null : accounts.state.list;
     const machineAnswer = machines.state.kind === 'loading' ? null : machines.state.list;
-    // A total rests only on lists that answered this time; each failed read says so (Sol r1 on #249).
-    const working = workingTotal(work.state, sessions.state, waiting.state);
+    // A total rests only on lists that answered this time; each failed read says so (Sol r1 on #249). It counts
+    // what the machine rows count, so the tile and the rows agree (factory-393).
+    const working = workingTotal(machines.state, work.state, sessions.state);
     const attention = attentionNote(waiting.state);
     const now = accountList?.now ?? Date.now();
     return (
@@ -139,13 +140,12 @@ function ConnectedCapacity({ connection }: { readonly connection: BrokerConnecti
                         <MachineRow
                             key={machine.id}
                             machine={machine}
-                            // The plugin's machines read counts sessions itself (null: no current reading, so no count);
-                            // Live's snapshot doesn't, so its tasks on the machine are counted here.
-                            sessions={
-                                machine.sessions !== undefined
-                                    ? machine.sessions
-                                    : machineSessions(machine, work.state.kind === 'ready' ? work.state.list : null)
-                            }
+                            // Its own reading's count, else the tasks and sessions on it: what the tile adds up.
+                            sessions={machineCount(
+                                machine,
+                                work.state.kind === 'ready' ? work.state.list : null,
+                                sessions.state.kind === 'ready' ? sessions.state.list : null,
+                            )}
                             now={machineAnswer.at}
                             separated={index > 0}
                             onPress={() => navigation.navigate('CapacityMachine', { id: machine.id })}
@@ -216,7 +216,7 @@ function AccountRow({
                     </View>
                     <View className="flex-row gap-4">
                         {fiveHourUnreported(account) ? (
-                            <NoMeter label="5-hour" words={NO_FIVE_HOUR} />
+                            <NoMeter label="5-hour" words={noFiveHour(account)} />
                         ) : (
                             <Meter
                                 label="5-hour"

@@ -4,10 +4,24 @@ import type { RowGroup, SessionRow } from './sessions-view';
 // The words and filters of the Factory tabs' bars (tab-bar.tsx). A filter only narrows what a tab already
 // read: nothing is read again, and the tab's badge still counts everything. Under Node, like the views.
 
-/** The workspace tile at a tab root's bar start (board I1, S1, P1: `.ws-logo`), 28 pt in the bar's glass circle. */
-export const TAB_AVATAR_PT = 28;
+/**
+ * The workspace's logo (or its letter tile) at a tab root's bar start: 32 pt, its own squircle with no glass circle
+ * behind it, the size Socio's tab roots draw it (WorkspaceBarButton).
+ */
+export const TAB_AVATAR_PT = 32;
 /** The tile's fill, the board's teal gradient (140°), and its letter's color: the same in light and dark. */
 export const WORKSPACE_TILE = { from: '#4f9d90', to: '#2b6b62', letter: '#ffffff' } as const;
+/** The board's other tiles (U1): orange and purple, so the workspaces in a list tell apart. */
+const TILES = [
+    { from: '#e3a446', to: '#c27a1f', letter: '#ffffff' },
+    WORKSPACE_TILE,
+    { from: '#8c74f0', to: '#6448d6', letter: '#ffffff' },
+] as const;
+
+/** A workspace's tile, picked by its letter, so it is the same in the bar and the Workspaces sheet. */
+export function workspaceTile(name: string): (typeof TILES)[number] {
+    return TILES[(workspaceLetter(name).codePointAt(0) ?? 0) % TILES.length]!;
+}
 /** The name the tile's letter comes from where no workspace is open (the fixture build only). */
 export const NO_WORKSPACE_NAME = 'Factory';
 
@@ -18,14 +32,16 @@ export function workspaceLetter(name: string): string {
 }
 
 export const FILTER_SYMBOL = 'line.3.horizontal.decrease';
-export const SIGN_OUT = 'Sign out';
-export const WORKSPACE_MENU_HINT = 'Opens the workspace menu, with Sign out.';
+/** The filter button while a choice other than Everything is on: the filled circle, as Mail and Files show it. */
+export const FILTER_ON_SYMBOL = 'line.3.horizontal.decrease.circle.fill';
+export const WORKSPACE_MENU_HINT = 'Opens your workspaces, with Sign out.';
 export const workspaceMenuLabel = (name: string) => `${name}, workspace`;
 
 export interface TabFilter<T extends string> {
     readonly id: string;
     /** The button's words and the menu's title. */
     readonly label: string;
+    /** The first is Everything: the filter is off while it is chosen. */
     readonly choices: readonly { readonly value: T; readonly label: string }[];
     readonly value: T;
     readonly onChange: (value: T) => void;
@@ -77,3 +93,30 @@ export const showRows = (rows: readonly SessionRow[], show: SessionsShow) =>
 
 /** What a filtered tab says when nothing matches. */
 export const NOTHING_SHOWN = 'Nothing matches this filter.';
+
+/** The choice that is on, or null while the filter shows everything (its first choice). */
+export function filterOn<T extends string>(
+    filter: Pick<TabFilter<T>, 'choices' | 'value'>,
+): { readonly value: T; readonly label: string } | null {
+    const choice = filter.choices.find((candidate) => candidate.value === filter.value);
+    return choice === undefined || choice === filter.choices[0] ? null : choice;
+}
+
+/** What the filter button says to a screen reader: "Show", or "Show: Waiting on you" while a choice is on. */
+export function filterButtonLabel<T extends string>(filter: Pick<TabFilter<T>, 'label' | 'choices' | 'value'>): string {
+    const on = filterOn(filter);
+    return on === null ? filter.label : `${filter.label}: ${on.label}`;
+}
+
+/** The list's heading while a filter is on, with how many it shows: "Waiting on you · 3"; null while it is off. */
+export function filterHeading<T extends string>(
+    filter: Pick<TabFilter<T>, 'choices' | 'value'>,
+    shown: number,
+): string | null {
+    const on = filterOn(filter);
+    return on === null ? null : `${on.label} · ${shown}`;
+}
+
+/** The heading's one tap back to the whole list. */
+export const SHOW_EVERYTHING = 'Show everything';
+export const SHOW_EVERYTHING_HINT = 'Turns the filter off.';

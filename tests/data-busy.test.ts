@@ -3,15 +3,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
+import { DrizzleQueryError } from 'drizzle-orm/errors';
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { MutexTimeoutError } from '@socio/data/mutex';
 import { isBusyFailure, sqliteFailureOf, statementShapeOf } from '@socio/data/sqlite-errors';
 import { stopLockWaits } from '@socio/data/sqlite-pragmas';
 import { WriteLockBusyError } from '@socio/data/uow';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 
-import { describeFailedRequest, mountErrorAnswer } from '../src/server/composition/http/edge.js';
+import { describeFailedRequest, mountErrorAnswer, ownFramesOf } from '../src/server/composition/http/edge.js';
 
 import { cleanup, world } from './helpers/plugin-world.js';
 
@@ -86,15 +88,168 @@ describe('the last-resort answer’s log line', () => {
             method: 'POST',
         });
         expect(response.status).toBe(500);
-        expect(lines).toEqual([
-            'API request failed: POST /api/data/datasets/:id/query: DrizzleQueryError < Error: SQLITE_BUSY (5): statement: insert data_audit',
-        ]);
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toMatch(
+            /^API request failed: POST \/api\/data\/datasets\/:id\/query: DrizzleQueryError < Error \[ERR_SQLITE_ERROR\]: SQLITE_BUSY \(5\): statement: insert data_audit: at tests\/data-busy\.test\.ts:\d+/,
+        );
         expect(lines.join('\n')).not.toMatch(/ada-private|ada-secret|SELECT 1|values|database is locked/);
     });
 
-    it('logs an error with no SQLite in it by its name', () => {
-        expect(describeFailedRequest('GET', '/api/x/:id', new TypeError('ada'))).toBe('GET /api/x/:id: TypeError');
+    it('logs an error with no SQLite in it by its name, its code and where it was thrown', () => {
+        expect(describeFailedRequest('GET', '/api/x/:id', new TypeError('ada'))).toMatch(
+            /^GET \/api\/x\/:id: TypeError: at tests\/data-busy\.test\.ts:\d+$/,
+        );
+        const reset = Object.assign(new Error('ada@example.com'), { code: 'ECONNRESET' });
+        expect(describeFailedRequest('GET', '', new Error('ada', { cause: reset }))).toMatch(
+            /^GET \(no route\): Error < Error \[ECONNRESET\]: at tests\/data-busy\.test\.ts:\d+$/,
+        );
         expect(describeFailedRequest('GET', '', 'thrown')).toBe('GET (no route): string');
+    });
+
+    it('keeps only Socio’s own frames, shortened, never the stack’s message line', () => {
+        const error = new Error('token=ada-secret');
+        error.stack = [
+            'Error: token=ada-secret',
+            '    at dispatch (file:///app/node_modules/.pnpm/hono@4/node_modules/hono/dist/compose.js:22:23)',
+            '    at node:internal/process/task_queues:105:5',
+            '    at proxy (/app/dist/server/server/composition/http/apps.js:25:11)',
+            '    at async /app/node_modules/@socio/data/dist/uow.js:72:9',
+            '    at mount (/app/dist/server/server/web/mount.js:118:3)',
+        ].join('\n');
+        expect(ownFramesOf(error, '/app')).toEqual([
+            'dist/server/server/composition/http/apps.js:25',
+            '@socio/data/dist/uow.js:72',
+        ]);
+        expect(ownFramesOf(error, '/elsewhere')).toEqual([]);
+    });
+
+    it('never reads a multiline message as frames', () => {
+        const root = process.cwd();
+        const error = new DrizzleQueryError(
+            'select * from "people" where "note" = ?',
+            [`ada\n    at ${root}/private-value.ts:123:4`],
+            sqliteBusy(),
+        );
+        const line = describeFailedRequest('GET', '/api/x', error);
+        expect(line).not.toMatch(/private-value|ada/);
+        expect(line).toMatch(/: at tests\/data-busy\.test\.ts:\d+/);
+        const changed = new Error('first');
+        changed.message = `later\n    at ${root}/private-value.ts:1:1`;
+        changed.stack = `Error: first\n    at ${root}/private-value.ts:1:1\n    at ${root}/tests/x.ts:2:3`;
+        expect(ownFramesOf(changed)).toEqual([]);
+    });
+
+    it('names an endpoint that threw by its own pattern, with no fallback after it', async () => {
+        const lines: string[] = [];
+        vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+            lines.push(args.map(String).join(' '));
+        });
+        const app = new Hono<AppEnv>();
+        mountErrorAnswer(app);
+        app.use('*', (_c, next) => next());
+        app.get('/api/issues/:id', () => {
+            throw new TypeError('ada');
+        });
+        // As production orders it (`mountWeb`): the fallbacks after every API route.
+        app.all('/api/*', (c) => c.text('not found', 404));
+        app.use('*', (_c, next) => next());
+        app.all('*', (c) => c.text('page'));
+        expect((await app.request('/api/issues/ada-private')).status).toBe(500);
+        expect(lines[0]).toMatch(/^API request failed: GET \/api\/issues\/:id: TypeError: at /);
+    });
+
+    it('names the middleware a plain Error came from and the route it was for, not its message or the request', async () => {
+        const lines: string[] = [];
+        vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+            lines.push(args.map(String).join(' '));
+        });
+        const app = new Hono<AppEnv>();
+        mountErrorAnswer(app);
+        app.use('*', (_c, _next) => {
+            throw new Error('lost ada@example.com');
+        });
+        app.get('/api/issues/:id', (c) => c.text('ok'));
+        // As production orders it (`mountWeb`): the fallbacks after every API route.
+        app.all('/api/*', (c) => c.text('not found', 404));
+        app.use('*', (_c, next) => next());
+        app.all('*', (c) => c.text('page'));
+        const response = await app.request('/api/issues/ada-private?token=ada-secret', {
+            headers: { cookie: 'session=ada-cookie' },
+        });
+        expect(response.status).toBe(500);
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toMatch(
+            /^API request failed: GET \/\* \(for \/api\/issues\/:id\): Error: at tests\/data-busy\.test\.ts:\d+( < tests\/data-busy\.test\.ts:\d+)?$/,
+        );
+        expect(lines[0]).not.toMatch(/ada|lost|cookie|token/);
+    });
+    it('names the route a middleware failed for when that route is a sub-app’s with its own error answer', async () => {
+        const lines: string[] = [];
+        vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+            lines.push(args.map(String).join(' '));
+        });
+        const app = new Hono<AppEnv>();
+        mountErrorAnswer(app);
+        app.use('/api/*', (_c, _next) => {
+            throw new Error('ada');
+        });
+        const issues = new Hono<AppEnv>();
+        issues.onError((_error, c) => c.text('sub', 500));
+        issues.get('/issues/:id', (c) => c.text('ok'));
+        app.route('/api', issues);
+        app.all('/api/*', (c) => c.text('not found', 404));
+        app.all('*', (c) => c.text('page'));
+        expect((await app.request('/api/issues/ada-private')).status).toBe(500);
+        expect(lines[0]).toMatch(/^API request failed: GET \/api\/\* \(for \/api\/issues\/:id\): Error: at /);
+    });
+});
+
+describe('a read that meets a locked database at the last-resort answer', () => {
+    const quiet = () => {
+        const warned: string[] = [];
+        vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
+            warned.push(args.map(String).join(' '));
+        });
+        const failed = vi.spyOn(console, 'error').mockImplementation(() => {});
+        return { warned, failed };
+    };
+    const appThrowing = (error: unknown) => {
+        const app = new Hono<AppEnv>();
+        mountErrorAnswer(app);
+        app.use('*', (_c, _next) => {
+            throw error;
+        });
+        app.post('/api/x', (c) => c.text('ok'));
+        app.get('/api/x', (c) => c.text('ok'));
+        return app;
+    };
+
+    it('answers 503 with Retry-After for SQLITE_BUSY, SQLITE_LOCKED and Socio’s lock waits, logged as a warning', async () => {
+        const { warned, failed } = quiet();
+        for (const error of [
+            drizzleError(sqliteBusy()),
+            sqliteBusy(6),
+            sqliteBusy(517),
+            new WriteLockBusyError('boot', 0),
+            new Error('wrapped', { cause: new MutexTimeoutError('read', 'migrate', 15_000) }),
+        ]) {
+            const response = await appThrowing(error).request('/api/x');
+            expect(response.status).toBe(503);
+            expect(response.headers.get('retry-after')).toBe('1');
+            expect(await response.json()).toMatchObject({ code: 'http.database_busy' });
+        }
+        expect(warned).toHaveLength(5);
+        expect(warned[0]).toMatch(/^API request deferred, database busy: GET \/\* \(for \/api\/x\): /);
+        expect(failed).not.toHaveBeenCalled();
+    });
+
+    it('stays a 500 for a write, and for an error that is not a lock', async () => {
+        quiet();
+        const write = await appThrowing(drizzleError(sqliteBusy())).request('/api/x', { method: 'POST' });
+        expect(write.status).toBe(500);
+        expect(write.headers.get('retry-after')).toBeNull();
+        const other = await appThrowing(sqliteBusy(19)).request('/api/x');
+        expect(other.status).toBe(500);
     });
 });
 

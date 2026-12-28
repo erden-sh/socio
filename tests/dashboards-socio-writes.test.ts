@@ -13,6 +13,7 @@ import { Context } from 'effect';
 import { afterEach, expect, it } from 'vitest';
 
 import type { DotTurn } from '@socio/foundation/turns/turn';
+import { DASHBOARD_LIMITS } from '@socio/shared/dashboards/definition';
 
 import { DEFAULT_MOCK_USERS } from '../src/server/auth/config.js';
 import { LegacyModuleContext } from '../src/server/composition/base.js';
@@ -151,6 +152,35 @@ it('makes and patches a draft dashboard for the person, naming the socio, within
         blocks: [{ name: 'kpis', status: 'ok' }],
     });
     expect((await f.dashboards.list('alice')).dashboards).toHaveLength(1);
+});
+
+it('patches a dashboard already at the size limit, its $schema aside, and still refuses a larger one', async () => {
+    const f = await fixture();
+    const granted = await f.dataset('Acme sales', true);
+    const notes = Array.from({ length: 14 }, (_, i) => `note_${i}`);
+    const filled = (left: number) => {
+        const base = definitionOf(granted);
+        const note = (i: number) => ({
+            type: 'notes',
+            title: 'Note',
+            markdown: 'x'.repeat(Math.max(0, Math.min(20_000, left - i * 20_000))),
+        });
+        return {
+            ...base,
+            layout: { rows: [...base.layout.rows, ...notes.map((name) => ({ blocks: [name] }))] },
+            blocks: { ...base.blocks, ...Object.fromEntries(notes.map((name, i) => [name, note(i)])) },
+        };
+    };
+    const definition = filled(DASHBOARD_LIMITS.bytes - Buffer.byteLength(JSON.stringify(filled(0))));
+    expect(Buffer.byteLength(JSON.stringify(definition))).toBe(DASHBOARD_LIMITS.bytes);
+    const id = (await f.call('create_dashboard', { definition })).dashboard.id as string;
+    const retitle = (value: string) =>
+        f.call('update_dashboard', { id, baseVersion: 1, patch: [{ op: 'replace', path: '/title', value }] });
+    expect(await retitle('Payments, one year')).toMatchObject({
+        outcome: 'error',
+        problems: [expect.objectContaining({ code: 'dashboard_too_large' })],
+    });
+    expect((await retitle('Receipts')).dashboard).toMatchObject({ title: 'Receipts', version: 2 });
 });
 
 it('changes drafts only, and adds to no Space it may not use in this chat', async () => {

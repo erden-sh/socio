@@ -20,6 +20,8 @@ export const BACKLOG_ADMINS_ONLY =
 /** The read stopped short: too many projects or items to read whole. */
 export const BACKLOG_CUT = "The backlog is too big to read whole here, so some projects or items aren't shown.";
 export const NO_BACKLOG_PROJECTS = 'No projects yet.';
+/** What the Projects list is (board P1's line under the list; owner, socio-224): the backlog's streams, added by the lead. */
+export const PROJECTS_EXPLAINED = "Projects are the factory's backlog streams. Ask the lead to add one.";
 export const PROJECT_GONE = "This project isn't in the backlog anymore.";
 export const ITEM_GONE = "This item isn't in the backlog anymore.";
 export const NO_ITEMS = 'Nothing in this project yet.';

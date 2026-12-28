@@ -23,6 +23,17 @@ name: factory-screens
           end: 6%, 72%
           duration: 800
       - waitForAnimationToEnd
+# The notification ask, right after sign-in (the fixture build is signed in at launch): one plain line of
+# why, then Not now, which is final (lead, 2026-12-26). Only where the phone can still prompt: a simulator
+# that already answered never shows it.
+- runFlow:
+    when:
+      visible: 'Get a notification when a session needs you.'
+    commands:
+      - waitForAnimationToEnd
+      - takeScreenshot: 00-notify-ask
+      - tapOn: 'Not now'
+      - waitForAnimationToEnd
 # Each capture waits for the fixtures' own words, so a screen still loading (or showing an error) never
 # passes as a picture: Waiting's approval only shows its command once its detail has loaded.
 # Inbox (I1): what needs you, newest first.
@@ -35,12 +46,30 @@ name: factory-screens
 - assertVisible: 'Keep them'
 - waitForAnimationToEnd
 - takeScreenshot: 01-inbox
+# The avatar opens Workspaces (board U1): each workspace with the account signed in there, Add a workspace, this
+# phone's Notifications and App lock, and Sign out of the open one alone.
+- tapOn: 'Factory, workspace'
+- extendedWaitUntil:
+    visible: 'Add a workspace'
+    timeout: 10000
+# A row is one element for screen readers: its words are one label, "<name>, <host>, <account>, …".
+- assertVisible: '.*Acme Labs, acme.example.com, ada.l@acme.example.*'
+- assertVisible: 'Sign out of Ingenio'
+- assertVisible: 'This phone'
+- assertVisible: 'App lock'
+- waitForAnimationToEnd
+- takeScreenshot: u1-workspaces
+- tapOn:
+    id: 'workspaces-close'
+- extendedWaitUntil:
+    notVisible: 'Add a workspace'
+    timeout: 10000
 # The bar's filter (I1) narrows Needs you to one kind, over what was read; Everything brings all back.
 - tapOn: 'Show in Needs you'
 - tapOn: 'Approvals'
 - waitForAnimationToEnd
 - takeScreenshot: 01c-inbox-filtered
-- tapOn: 'Show in Needs you'
+- tapOn: 'Show in Needs you.*'
 - tapOn: 'Everything'
 - waitForAnimationToEnd
 # An idle session's finished report (docs-search) is a Sessions row, never a Needs you card (board I1, S1).
@@ -71,6 +100,26 @@ name: factory-screens
     timeout: 30000
 - waitForAnimationToEnd
 - takeScreenshot: 01a2-inbox-finished-open
+# A finished row's words wrap, never clipped, and a tap opens its session's transcript, pushed in the
+# Inbox tab (the 6053 feedback): Back returns to the Inbox.
+- assertVisible: '.*two type errors in its tests.*'
+- scrollUntilVisible:
+    element:
+      id: 'inbox-result-t-ada-4'
+    direction: UP
+    centerElement: true
+    timeout: 30000
+- tapOn:
+    id: 'inbox-result-t-ada-4'
+- extendedWaitUntil:
+    visible: '.*PR #227 is merged into main.*'
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: 01a3-inbox-finished-transcript
+- swipe:
+    start: 2%, 50%
+    end: 90%, 50%
+- waitForAnimationToEnd
 - scrollUntilVisible:
     element:
       id: 'inbox-finished-earlier-toggle'
@@ -216,11 +265,27 @@ name: factory-screens
 # Native tabs don't expose their testID to Maestro: tap the tab by its label.
 - tapOn: 'Sessions'
 - extendedWaitUntil:
-    visible: '.*Merge #245 now, or wait for the TestFlight build.*'
+    visible: '.*Push 2 commits to main.*'
     timeout: 30000
 - assertVisible: '.*Ship the sign-in screen. Waiting on you.*'
 - waitForAnimationToEnd
 - takeScreenshot: 05-sessions
+# The bar's filter (S1) narrows the rows by what each is; while a choice is on, the button is filled and the
+# list leads with the choice and its count, with Show everything (socio-222).
+- tapOn: 'Show'
+- waitForAnimationToEnd
+- takeScreenshot: 05v-sessions-filter-menu
+- tapOn: 'Waiting on you'
+- extendedWaitUntil:
+    visible: 'Waiting on you · .*'
+    timeout: 10000
+- assertVisible: 'Show everything'
+- waitForAnimationToEnd
+- takeScreenshot: 05w-sessions-filter-on
+- tapOn: 'Show everything'
+- extendedWaitUntil:
+    notVisible: 'Waiting on you · .*'
+    timeout: 10000
 # Each row's state in its color after a dot (S1); a long one ("Parked: the 5-hour limit") wraps beside it.
 # A row is one button: its words are one label, "<title>. <state>. …".
 - scrollUntilVisible:
@@ -541,7 +606,7 @@ name: factory-screens
 - assertVisible: '5-hour: 100%, at its limit'
 - assertVisible: 'Weekly: 84%, near its limit'
 # An account whose read carried only its weekly window: no 5-hour meter, and why.
-- assertVisible: '5-hour: No 5-hour limit reported'
+- assertVisible: '5-hour: Claude reports none for this account'
 - waitForAnimationToEnd
 - takeScreenshot: 06-capacity
 # Its machines (C1): a tile, the name, its sessions and load in a word, and a chevron to the machine's page.
@@ -596,6 +661,8 @@ name: factory-screens
     visible: 'Factory, 1 in progress · 2 to do · 1 session working'
     timeout: 30000
 - assertVisible: 'Erden, 0 in progress · 1 to do'
+# Under the list, what it is (socio-224).
+- assertVisible: "Projects are the factory's backlog streams. Ask the lead to add one."
 - waitForAnimationToEnd
 - takeScreenshot: 09-projects
 # A project (P2): its items grouped by state, where the board has goals: the in-progress states first, then

@@ -91,9 +91,9 @@ describe('a meter', () => {
 
 describe("the tiles' words (board C1)", () => {
     it('say one session and one account in the singular, any other count in the plural', () => {
-        expect(workingLabel(1)).toBe('session running');
+        expect(workingLabel(1)).toBe('session open');
         for (const count of [0, 2, 12, null]) {
-            expect(workingLabel(count)).toBe('sessions running');
+            expect(workingLabel(count)).toBe('sessions open');
         }
         const list = (n: number) => ({ accounts: Array.from({ length: n }, () => usage()), thresholds: PARK }) as never;
         expect(roomLabel(list(1))).toBe('account with room');
@@ -313,40 +313,81 @@ describe('what Capacity says when a read fails (Sol r1 on #249)', () => {
     const failed = <T>(list: T | null) =>
         ({ kind: 'failed', message: 'The factory could not be reached.', list }) as const;
 
-    it('gives no total unless the tasks and the sessions both answered this time', () => {
-        expect(workingTotal(work, sessions, ANSWERED)).toBe(2);
-        expect(workingTotal(work, failed(null), ANSWERED)).toBe(null);
-        expect(workingTotal(work, failed(sessions.list), ANSWERED)).toBe(null);
-        expect(workingTotal(failed(work.list), sessions, ANSWERED)).toBe(null);
-        expect(workingTotal({ kind: 'loading' }, sessions, ANSWERED)).toBe(null);
+    const host = (over: Partial<Machine> = {}): Machine => ({
+        id: 'm-1',
+        label: null,
+        state: 'ok',
+        load5: 6,
+        cores: 24,
+        memoryUsed: 0.5,
+        gatesRunning: 0,
+        gatesQueued: null,
+        readAt: NOW,
+        ...over,
+    });
+    const machinesRead = (...machines: Machine[]) =>
+        ({ kind: 'ready', list: { shown: true, machines, at: NOW } }) as const;
+    const noMachines = { kind: 'ready', list: { shown: false } } as const;
+
+    it("counts the machines' own sessions when each machine that answers says its count, as the rows under it do", () => {
+        // factory-393: the host listed 8 while the tile said 2; the rows and the tile now count the same thing.
+        const read = machinesRead(
+            host({ id: 'm-1', sessions: 5 }),
+            host({ id: 'm-2', sessions: 3 }),
+            host({ id: 'm-3', state: 'offline', sessions: null }),
+        );
+        expect(workingTotal(read, work, sessions)).toBe(8);
+        // The machines' count stands without the tasks or the sessions read.
+        expect(workingTotal(read, failed(null), { kind: 'loading' })).toBe(8);
     });
 
-    it('gives no total until what waits on you answered whole, as a task that asks would read as working (Sol r2)', () => {
-        expect(workingTotal(work, sessions, { kind: 'loading' })).toBe(null);
-        expect(workingTotal(work, sessions, failed(ANSWERED.list))).toBe(null);
-        expect(workingTotal(work, sessions, { kind: 'ready', list: { ...ANSWERED.list, unreadable: 1 } })).toBe(null);
-        const asking = {
+    it("keeps each machine's own count and counts the lists for one with none, as its row does (Sol r1)", () => {
+        // A reports 8; B is online with no reading, so its row and the tile count its task and the interactive session.
+        const read = machinesRead(host({ id: 'local', sessions: 8 }), host({ id: 'm-b', sessions: null }));
+        const onB = {
+            kind: 'ready',
+            list: { tasks: [task({ id: 't-1@m-b' })], profiles: [], kinds: [], now: NOW },
+        } as const;
+        const liveOnB = { kind: 'ready', list: { sessions: [session({ machine: 'm-b' })], now: NOW } } as const;
+        expect(workingTotal(read, onB, liveOnB)).toBe(10);
+        // Without the lists, B can't be counted, so neither can the tile.
+        expect(workingTotal(read, failed(null), liveOnB)).toBe(null);
+    });
+
+    it('counts the open tasks and the interactive sessions when no machine is shown, and on a machine with no count', () => {
+        const idle = {
+            kind: 'ready',
+            list: { sessions: [session(), session({ id: 's-2', state: 'idle' })], now: NOW },
+        } as const;
+        const tasks = {
             kind: 'ready',
             list: {
-                ...ANSWERED.list,
-                items: [
-                    {
-                        type: 'question',
-                        task: 't-1',
-                        question: 'q-1',
-                        goal: 'Build',
-                        account: 'Main',
-                        label: 'Main',
-                        chat: true,
-                        text: 'Which branch?',
-                        more: false,
-                        at: NOW,
-                    },
+                tasks: [
+                    task(),
+                    task({ id: 't-2', state: 'waiting' }),
+                    task({ id: 't-3', state: 'queued' }),
+                    task({ id: 't-4', state: 'done', open: false }),
                 ],
+                profiles: [],
+                kinds: [],
+                now: NOW,
             },
-        } as never;
-        // The task asks, so only the interactive session is working.
-        expect(workingTotal(work, sessions, asking)).toBe(1);
+        } as const;
+        // Running and waiting hold a session; queued and done don't. Idle interactive sessions are open too.
+        // m-2 says no count, and the lists put nothing on it: 4 + 0.
+        expect(workingTotal(machinesRead(host({ sessions: 4 }), host({ id: 'm-2' })), tasks, idle)).toBe(4);
+        expect(workingTotal(noMachines, tasks, idle)).toBe(4);
+        expect(workingTotal({ kind: 'loading' }, work, sessions)).toBe(2);
+        expect(workingTotal(failed(null), work, sessions)).toBe(2);
+    });
+
+    it('gives no total from its own reads unless the tasks and the sessions both answered this time', () => {
+        expect(workingTotal(noMachines, work, failed(null))).toBe(null);
+        expect(workingTotal(noMachines, work, failed(sessions.list))).toBe(null);
+        expect(workingTotal(noMachines, failed(work.list), sessions)).toBe(null);
+        expect(workingTotal(noMachines, { kind: 'loading' }, sessions)).toBe(null);
+        // A failed machines read's last list may be stale, so it doesn't count either.
+        expect(workingTotal(failed(machinesRead(host({ sessions: 9 })).list), work, failed(null))).toBe(null);
     });
 
     it("lists an account's tasks only once what waits on you answered", () => {

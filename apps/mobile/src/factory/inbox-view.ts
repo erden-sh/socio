@@ -14,6 +14,7 @@ import type { WorkList } from '../net/factory/work';
 import type { ToneName } from '../theme/theme';
 import type { SymbolName } from '../ui/symbols';
 
+import { profileName } from './profile-words';
 import { requestFromText, type RequestView } from './request-view';
 import { ago } from './waiting-view';
 
@@ -175,7 +176,13 @@ export function sheetSubtitle(item: NeedsYou, now: number): string {
 
 /** A finished row's second line: how it ended and where. */
 export function finishedLine(item: WaitingResult): string {
-    return `${item.state === 'failed' ? 'Failed' : 'Done'} · ${item.label}`;
+    return withWhere(item.state === 'failed' ? 'Failed' : 'Done', item);
+}
+
+/** A finished line's end, " · Main", by the profile's name; none for a made-up label (profile-words.ts). */
+function withWhere(text: string, item: WaitingResult): string {
+    const where = profileName(item.label);
+    return where === null ? text : `${text} · ${where}`;
 }
 
 /**
@@ -220,7 +227,7 @@ export function finishedRowLine(item: WaitingResult): string {
     if (said === '') {
         return finishedLine(item);
     }
-    return item.state === 'failed' ? `Failed: ${said} · ${item.label}` : `${said} · ${item.label}`;
+    return withWhere(item.state === 'failed' ? `Failed: ${said}` : said, item);
 }
 
 /** A question's key in the list: the same question answered twice is one card. */

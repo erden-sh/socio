@@ -16,6 +16,7 @@ import { useErrorText } from '../../i18n/error-text';
 import { api, ApiError } from '../../lib/api';
 import { LocalTime } from '../../lib/local-time';
 import { forgetOnSignOut } from '../../shell/auth-channel';
+import { useCrumbTitle } from '../../shell/crumb-title';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
@@ -133,6 +134,8 @@ export function DashboardPage({ id }: { id: string }) {
     useEffect(load, [load]);
 
     const def = useMemo(() => (loaded ? readDashboardDefinition(loaded.dashboard.definition) : undefined), [loaded]);
+    // The header's last crumb: the title on the page, nothing while it loads.
+    useCrumbTitle(id, def?.title ?? loaded?.dashboard.title ?? '');
     // The link's values (in the shared link format), then this visit's choices;
     // the server fills in the remembered ones and the defaults.
     // A parameter kept in the link that the link leaves out is at its default (the link

@@ -11,6 +11,7 @@ import { Banner, RowSeparator, Screen, Text, usePullToRefresh } from '../ui';
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
+import { FilterHeading } from './filter-heading';
 import { FactoryButton, TapRow } from './phone-ui';
 import { SessionAvatar } from './session-avatar';
 import {
@@ -24,7 +25,7 @@ import {
     sessionRows,
 } from './sessions-view';
 import { useTabRootBar } from './tab-bar';
-import { NOTHING_SHOWN, SESSIONS_SHOW, type SessionsShow, showRows } from './tab-bar-view';
+import { NOTHING_SHOWN, SESSIONS_SHOW, type SessionsShow, showRows, type TabFilter } from './tab-bar-view';
 import { useSessions } from './use-sessions';
 import { useWaiting } from './use-waiting';
 import { useWork } from './use-work';
@@ -75,10 +76,14 @@ function ConnectedSessions({ connection }: { readonly connection: BrokerConnecti
     const navigation = useNavigation<NativeStackNavigationProp<FactoryStack>>();
     // The bar (board S1): the avatar, ⊕ and a filter by state over the rows already read.
     const [show, setShow] = useState<SessionsShow>('all');
-    useTabRootBar({
-        add: useNewSession(),
-        filter: { id: 'sessions', label: 'Show', choices: SESSIONS_SHOW, value: show, onChange: setShow },
-    });
+    const filter: TabFilter<SessionsShow> = {
+        id: 'sessions',
+        label: 'Show',
+        choices: SESSIONS_SHOW,
+        value: show,
+        onChange: setShow,
+    };
+    useTabRootBar({ add: useNewSession(), filter });
     const work = useWork(connection);
     const sessions = useSessions(connection);
     const waiting = useWaiting(connection);
@@ -108,6 +113,8 @@ function ConnectedSessions({ connection }: { readonly connection: BrokerConnecti
         <Screen testID="sessions-screen" edges={EDGES} refreshControl={refreshControl}>
             <FailureBanners states={[work.state, sessions.state, waiting.state]} />
             {attention === null ? null : <Banner tone="warning">{attention}</Banner>}
+            {/* While a filter is on, the list says which and how many, with one tap back (socio-222). */}
+            <FilterHeading filter={filter} shown={rows.length} testID="sessions-filter-on" />
             {allRows.length > 0 && rows.length === 0 ? (
                 <Text tone="muted" testID="sessions-filtered-empty">
                     {NOTHING_SHOWN}
