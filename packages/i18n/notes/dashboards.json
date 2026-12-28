@@ -87,6 +87,7 @@
     "editor.title": "Title of the editor; {{title}} is the dashboard's title.",
     "editor.subtitle": "Line under the editor's title. The editor is for advanced users who write the definition as JSON.",
     "editor.json": "Label of the text area holding the definition as JSON (a data format; keep \"JSON\").",
+    "editor.keys": "Line under the code editor on a computer: what three keys do there. Ctrl+Space, F8 and Tab are key names; use the ones printed on the reader's keyboard.",
     "editor.where": "Label of the choice between a personal dashboard and a Space (shared area).",
     "editor.personal": "Choice: a dashboard for the person only.",
     "editor.check": "Button that checks the definition for problems without saving.",
