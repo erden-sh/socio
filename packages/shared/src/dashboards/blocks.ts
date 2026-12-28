@@ -148,6 +148,16 @@ export function formatFigure(
     return numberFormat({ maximumFractionDigits: 2 }).format(value);
 }
 
+/** A fresh check's date, or date and time, as text: the day and time written in it, whatever the reader's zone. */
+export function formatMoment(value: string) {
+    const timed = value.length > 10;
+    return dateTimeFormat({
+        dateStyle: 'medium',
+        ...(timed ? { timeStyle: 'short' as const } : {}),
+        timeZone: 'UTC',
+    }).format(Date.parse(timed ? `${value.slice(0, 19)}Z` : `${value}T00:00:00Z`));
+}
+
 /** A share check's limit as text, exactly as written: "2%", "0.05%". */
 export const formatLimit = (max: number) => numberFormat({ style: 'percent', maximumFractionDigits: 10 }).format(max);
 
@@ -288,6 +298,14 @@ export interface CheckResult {
     share?: number;
     max?: number;
     whole?: { value: number; column?: FigureColumn };
+    /**
+     * A fresh check's newest value and the oldest that passes: a date, or a
+     * date and time as the dashboard's zone reads it, with its offset. Such a
+     * check has `rows` and `unmatched` too, for a client from before the kind:
+     * the newest row, and 1 when it is too old.
+     */
+    newest?: string;
+    limit?: string;
     /** Why it couldn’t run, in English: for agents and logs. A screen words `reasonCode`. */
     reason?: string;
     /** Why it couldn’t run, as a key the blocks translate (`blocks:checks.reason_<code>`). */
@@ -297,7 +315,8 @@ export interface CheckResult {
         | 'rate_limited'
         | 'query_failed'
         | 'nothing_to_check'
-        | 'mixed_signs';
+        | 'mixed_signs'
+        | 'no_dates';
     /** What the reason’s words fill in. */
     reasonParams?: { source?: string };
     at: number;

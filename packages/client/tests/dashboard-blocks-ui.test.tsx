@@ -1036,7 +1036,7 @@ describe('checks', () => {
         expect(view.querySelector('.block-gaps')!.textContent).toBe('Known gaps14 bookings had no end time.');
     });
 
-    it('shows a share with its limit, or why it has none', () => {
+    it('shows a share or a newest date with its limit, or why it has none', () => {
         const base = { name: 'a', label: 'Payments have a region', at: 0 };
         const failing = { ...base, status: 'fail' as const, share: 14 / 124, max: 0.02, rows: 124, unmatched: 14 };
         const whole = { value: 12_430_000, column: { kind: 'currency' as const, currency: 'USD', minorUnits: true } };
@@ -1048,6 +1048,8 @@ describe('checks', () => {
                     { ...failing, name: 'b', whole },
                     { ...base, name: 'c', status: 'unknown', reasonCode: 'nothing_to_check', reason: 'English' },
                     { ...base, name: 'd', status: 'unknown', reasonCode: 'mixed_signs', reason: 'English' },
+                    { ...base, name: 'e', status: 'fail', newest: '2026-12-26', limit: '2026-12-27', rows: 1 },
+                    { ...base, name: 'f', status: 'unknown', reasonCode: 'no_dates', reason: 'English' },
                 ]}
             />,
         );
@@ -1056,6 +1058,8 @@ describe('checks', () => {
             '11.3% of $124,300 doesn’t meet this. The limit is 2%.',
             'There are no rows or amounts to check.',
             'Some amounts are negative and some positive, so their share can’t be worked out.',
+            'The newest row is from Dec 26, 2026. It must be from Dec 27, 2026 or later.',
+            'No row it checks has a date up to today.',
         ]);
     });
 

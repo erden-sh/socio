@@ -63,6 +63,7 @@
         "reason_query_failed": "Its query didn’t run.",
         "reason_nothing_to_check": "There are no rows or amounts to check.",
         "reason_mixed_signs": "Some amounts are negative and some positive, so their share can’t be worked out.",
+        "reason_no_dates": "No row it checks has a date up to today.",
         "compare": "<b>{{left}}</b> and <b>{{right}}</b>. Difference <b>{{difference}}</b>.",
         "compare_within": "<b>{{left}}</b> and <b>{{right}}</b>. Difference <b>{{difference}}</b>, within the <b>{{tolerance}}</b> allowed.",
         "compare_over": "<b>{{left}}</b> and <b>{{right}}</b>. Difference <b>{{difference}}</b>, over the <b>{{tolerance}}</b> allowed.",
@@ -71,6 +72,7 @@
         "share_one": "<b>{{share}}</b> of <b>{{count, number}}</b> row doesn’t meet this. The limit is <b>{{max}}</b>.",
         "share_other": "<b>{{share}}</b> of <b>{{count, number}}</b> rows don’t meet this. The limit is <b>{{max}}</b>.",
         "share-sum": "<b>{{share}}</b> of <b>{{whole}}</b> doesn’t meet this. The limit is <b>{{max}}</b>.",
+        "fresh": "The newest row is from <b>{{newest}}</b>. It must be from <b>{{limit}}</b> or later.",
         "gaps": "Known gaps"
     },
     "pill": {

@@ -275,9 +275,14 @@ export async function guarded<T extends object>(
 function runSummary(run: Omit<DashboardRunResponse, 'version'> & { version?: number }) {
     const blocks = Object.entries(run.blocks).map(([name, answer]) => ({ name, ...blockSummary(answer) }));
     // A check keeps its compared measure's unit, as its figures need it.
-    const checks = run.checks.map(({ format, ...check }) =>
-        format?.currency ? { ...check, currency: format.currency, minorUnits: !!format.minorUnits } : check,
-    );
+    const checks = run.checks.map(({ format, ...check }) => {
+        if (check.newest !== undefined) {
+            // Its counts only stand in for older clients.
+            const { rows: _rows, unmatched: _unmatched, ...fresh } = check;
+            return fresh;
+        }
+        return format?.currency ? { ...check, currency: format.currency, minorUnits: !!format.minorUnits } : check;
+    });
     let cut = false;
     const answer = () => ({
         ...(run.version !== undefined ? { version: run.version } : {}),

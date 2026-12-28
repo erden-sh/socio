@@ -212,7 +212,7 @@ A block with a query (`tiles`, `bar`, `line`, `table`) has `query`: a query spec
 
 Rules the check enforces: every block is placed in the layout exactly once and every placed name is a block; a row's `widths` (each 1 to 12) has one number per block; a name that refers to a check or block must exist; a tile's `spark` names a block with a query; a chart's `table` names a table block; `gaps` name checks with `severity: "info"`. A chart without `x` reads the answer's time column, so its query needs a time bucket, and its `series` columns must be columns the query answers (a measure name, or `<measure>:<window>`).
 
-**Text bindings.** In `text`, `callout` and `notes` Markdown, `{{ tile.<block>.<column> }}` inserts a figure of a block with a query, and `{{ check.<name>.<figure> }}` a figure of a check: `left`, `right`, `difference`, `tolerance` for a comparison, `rows`, `unmatched` for a count, `share`, `max`, `rows`, `unmatched` for a share.
+**Text bindings.** In `text`, `callout` and `notes` Markdown, `{{ tile.<block>.<column> }}` inserts a figure of a block with a query, and `{{ check.<name>.<figure> }}` a figure of a check: `left`, `right`, `difference`, `tolerance` for a comparison, `rows`, `unmatched` for a count, `share`, `max`, `rows`, `unmatched` for a share, `newest`, `limit` for a `fresh` check.
 
 **Conditions** (`visibleWhen`, a tile's `warnWhen`) are `{ check, is: "pass" | "fail" | "unknown" }`, or `{ measure: "<block>.<column>", lt | lte | gt | gte | eq: number }`, or `{ all: [...] }` or `{ any: [...] }` of up to 10 of those.
 
@@ -237,6 +237,9 @@ A check says whether the data can be trusted. It is one of:
 - `{ name, label, severity?, onFail?, compare: { left, right, tolerance? } }`: two aggregates that should agree. A side is `{ source, measure: { op, field?, where? }, filter?, time?, window? }`, with `op` one of `count`, `count_distinct`, `sum`, `avg`, `min`, `max`. `tolerance` is `{ abs?, rel? }` (`rel` from 0 to 1). It passes when the difference is within it.
 - `{ name, label, severity?, onFail?, count: { source, where, filter?, time?, window?, expect } }`: rows matching `where`. `expect` is `"zero"`, `"nonzero"` or `{ lte: n }`.
 - `{ name, label, severity?, onFail?, share: { source, where, of, max, filter?, time?, window? } }`: how much matches `where`, as a share of the rows (`of: { op: "count" }`) or of a field's sum (`of: { op: "sum", field }`). `where` names what is wrong, such as an empty region. `max` is the most allowed, as a fraction below 1: `0.02` is 2%. It passes at `max` or under it.
+- `{ name, label, severity?, onFail?, fresh: { source, field, within: { count, unit }, filter? } }`: the newest value of a date field is recent enough. `unit` is `day`, `week`, `month`, `quarter` or `year`, and `count` is 1 to 366.
+
+`fresh` uses the dashboard's time zone. A `date` field goes by the calendar: within 1 day accepts today and yesterday. A `datetime` field goes by the clock: at 10:00, within 1 day accepts 10:00 yesterday or later. Text without an offset is read as UTC. Dates after today are ignored, so one wrong future date can't hide old data; a time later today counts. With no date up to today, an empty table included, it is `unknown`. Its result has `newest` and `limit`, the oldest value that passes.
 
 A share is `unknown`, never `pass`, when there are no rows in the window or the sum is 0, and when the field holds both negative and positive amounts: they cancel out, so a small share could hide a large one. Add a `filter` that keeps one kind, such as only charges. The label should say what must be true ("Payments have a region"), because people read "11.3% of 124 rows don't meet this. The limit is 2%." under it.
 

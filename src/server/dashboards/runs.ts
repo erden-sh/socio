@@ -535,10 +535,14 @@ export class DashboardRuns {
                         reasonCode = 'query_failed';
                     }
                 }
-                figures[side === 'count' || side === 'share' ? 'unmatched' : side] = null;
+                figures[side === 'fresh' ? 'newest' : side === 'count' || side === 'share' ? 'unmatched' : side] = null;
                 continue;
             }
-            if (side === 'count' || side === 'share') {
+            if (side === 'fresh') {
+                const newest = answer.result.rows[0]?.values.newest;
+                figures.newest = typeof newest === 'string' || typeof newest === 'number' ? newest : null;
+                figures.timeZone = answer.result.timeZone;
+            } else if (side === 'count' || side === 'share') {
                 figures.rows = figure(answer.result, 'rows');
                 figures.unmatched = figure(answer.result, 'unmatched');
                 if (side === 'share') {

@@ -57,6 +57,7 @@
         "gap_one": "{{label}}: {{count, number}} row",
         "gap_other": "{{label}}: {{count, number}} rows",
         "gap-share": "{{label}}: {{share}}",
+        "gap-fresh": "{{label}}: the newest row is from {{newest}}",
         "vs": "vs {{window}}"
     },
     "window": {
