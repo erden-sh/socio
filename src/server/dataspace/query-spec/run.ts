@@ -313,6 +313,8 @@ export class SpecRunner {
         exact?: ReadonlyArray<ExactGroup>,
         /** The caller's request: when it is abandoned, a query nobody else shares stops. */
         signal?: AbortSignal,
+        /** The measures that are a metric's figure (`CompileInput.zeroFilled`). */
+        zeroFilled?: readonly string[],
     ): Promise<SpecResult | SpecRunRefusal> {
         if (signal?.aborted) {
             throw new DataError('The request was canceled, so its query was stopped.', 409, 'dataspace.query_canceled');
@@ -400,6 +402,7 @@ export class SpecRunner {
             spec: check.spec,
             fields,
             ...(exact?.length ? { exact } : {}),
+            ...(zeroFilled?.length ? { zeroFilled } : {}),
             table: { name: table.name, columns: table.columns },
             timeZone,
             now: at ?? started,

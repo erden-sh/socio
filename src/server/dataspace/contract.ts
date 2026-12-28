@@ -988,7 +988,8 @@ export interface DataSpecsShape {
      * 504 …). `at`: the time relative dates resolve at, so one
      * dashboard's queries all read the same "today". `exact`: only the
      * rows whose grouping value of each field is exactly `value` (a
-     * table row's detail).
+     * table row's detail). `zeroFilled`: the measures that are a metric's
+     * figure (`zeroFilledMeasures`).
      */
     run(
         reader: string | DataReader,
@@ -996,6 +997,7 @@ export interface DataSpecsShape {
         surface: DataQueryRun['surface'],
         at?: number,
         exact?: ReadonlyArray<ExactGroup>,
+        zeroFilled?: readonly string[],
     ): Promise<SpecResult | { ok: false; problems: SpecProblem[] }>;
 }
 
