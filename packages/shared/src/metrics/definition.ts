@@ -6,7 +6,9 @@
  *
  * - `checkMetricDefinition` is what a save must pass: the strict schema,
  *   then the rules of the metric's kind, every problem at once with its
- *   JSON path. The server checks the query against the live table.
+ *   JSON path. `./units.ts` then checks it against the source's field
+ *   settings, and a ratio against its two parts; the server checks the
+ *   query against the live table.
  * - `readMetricDefinition` is what a client reads: a metric a newer
  *   schema shaped differently is kept as `unsupported` with its name,
  *   label and meaning, never dropped.
@@ -30,6 +32,8 @@ import {
     type SpecProblem,
     zodProblems,
 } from '../dataset-query/spec.js';
+
+import { keptRows } from './query.js';
 
 /**
  * The definition's schema version. A new optional field keeps the number
@@ -364,6 +368,7 @@ export function metricProblems(def: MetricDefinition): SpecProblem[] {
         filter(m.verified, ['measures', i, 'verified']);
     });
     def.exclude?.forEach((e, i) => filter(e.when, ['exclude', i, 'when']));
+    problems.push(...keptRows(def.exclude).problems);
     return problems;
 }
 

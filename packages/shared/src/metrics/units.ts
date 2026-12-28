@@ -1,0 +1,156 @@
+/**
+ * A metric's unit, from the settings of the columns it reads: a unit
+ * belongs to the column, so every metric over that column agrees. And a
+ * ratio against its two parts.
+ */
+import { NUMBER_KINDS, type FieldSetting } from '../dataset-query/kinds.js';
+import { coded, specPath, type SpecProblem } from '../dataset-query/spec.js';
+
+import { exprMeasures, type MetricDefinition, type MoneyBasis } from './definition.js';
+
+/** What a metric's figure is. */
+export type MetricUnit =
+    | { unit: 'money'; basis: MoneyBasis; currency: string; minorUnits: boolean }
+    | { unit: 'count' | 'percent' | 'number' };
+
+/** A metric with its unit, once `checkMetricUnits` has passed it. */
+export interface ResolvedMetric {
+    definition: MetricDefinition;
+    unit: MetricUnit;
+}
+
+/**
+ * The unit of a flow, balance or distinct count that passed
+ * `checkMetricDefinition`, or what keeps it from having one. `settings`
+ * are the source's field settings that fit their columns. A ratio reads
+ * no columns: check it with `checkRatioParts`.
+ */
+export function checkMetricUnits(
+    def: MetricDefinition,
+    settings: readonly FieldSetting[],
+): { ok: true; unit: MetricUnit; problems: [] } | { ok: false; problems: SpecProblem[] } {
+    const problems: SpecProblem[] = [];
+    const measures = def.measures ?? [];
+    type Amount = { kind: 'count' | 'percent' | 'number' } | { kind: 'money'; currency: string; minorUnits: boolean };
+    const amounts = new Map<string, Amount>();
+    let first: (Amount & { kind: 'money' }) | undefined;
+    const words = (a: { currency: string; minorUnits: boolean }) =>
+        `${a.currency}${a.minorUnits ? ' minor units' : ''}`;
+    measures.forEach((m, i) => {
+        if (m.op === 'count' || m.op === 'count_distinct') {
+            amounts.set(m.name, { kind: 'count' });
+            return;
+        }
+        const at = specPath(['measures', i, 'field']);
+        const field = m.field ?? '';
+        const setting = settings.find((s) => s.column === field);
+        if (!setting || !NUMBER_KINDS.includes(setting.kind)) {
+            problems.push(
+                coded(at, 'unit_needed', `Say what "${field}" holds: money, a count, a percentage or a plain number.`, {
+                    field,
+                }),
+            );
+            return;
+        }
+        if (setting.kind !== 'currency') {
+            amounts.set(m.name, { kind: setting.kind === 'percent' ? 'percent' : 'number' });
+            return;
+        }
+        const currency = setting.settings?.currency?.toUpperCase();
+        if (!currency) {
+            problems.push(coded(at, 'currency_needed', `Say which currency "${field}" is in.`, { field }));
+            return;
+        }
+        const money = { kind: 'money' as const, currency, minorUnits: !!setting.settings?.minorUnits };
+        amounts.set(m.name, money);
+        first ??= money;
+        if (words(money) !== words(first)) {
+            problems.push(
+                coded(
+                    at,
+                    'currencies_mixed',
+                    `Keep one currency per metric: "${field}" is in ${words(money)}, not ${words(first)}.`,
+                    {
+                        field,
+                        currency: words(money),
+                        expected: words(first),
+                    },
+                ),
+            );
+        }
+    });
+    if (problems.length) {
+        return { ok: false, problems };
+    }
+
+    const kinds = new Set(exprMeasures(def.value ?? 0).flatMap(({ name }) => amounts.get(name)?.kind ?? []));
+    if (kinds.has('money') && kinds.size > 1) {
+        problems.push(
+            coded('$.value', 'money_mixed', 'Money and other numbers don’t add up: keep them in separate metrics.'),
+        );
+    }
+    if (kinds.has('money') && !def.basis) {
+        problems.push(
+            coded(
+                '$.basis',
+                'basis_needed',
+                'Say which kind of money this is: run_rate, pipeline, booked, billed or collected.',
+            ),
+        );
+    } else if (!kinds.has('money') && def.basis) {
+        problems.push(
+            coded('$.basis', 'basis_not_money', 'Only money has a basis, and this isn’t money: take "basis" out.'),
+        );
+    }
+    if (problems.length) {
+        return { ok: false, problems };
+    }
+    const [kind] = kinds;
+    return {
+        ok: true,
+        problems: [],
+        unit:
+            kind === 'money'
+                ? { unit: kind, basis: def.basis!, currency: first!.currency, minorUnits: first!.minorUnits }
+                : { unit: kinds.size === 1 ? kind! : 'number' },
+    };
+}
+
+/** What is wrong between a ratio and the two metrics it names; a part that can't be found is left out. */
+export function checkRatioParts(
+    def: MetricDefinition,
+    parts: { numerator?: ResolvedMetric; denominator?: ResolvedMetric },
+): SpecProblem[] {
+    const problems: SpecProblem[] = [];
+    for (const side of ['numerator', 'denominator'] as const) {
+        const part = parts[side];
+        const name = def[side] ?? '';
+        if (!part) {
+            problems.push(coded(`$.${side}`, 'no_metric', `There is no metric "${name}".`, { name }));
+        } else if (part.definition.kind === 'ratio') {
+            problems.push(
+                coded(`$.${side}`, 'ratio_of_ratio', `"${name}" is a ratio: use the metrics it divides.`, { name }),
+            );
+        }
+    }
+    const a = parts.numerator?.unit;
+    const b = parts.denominator?.unit;
+    if (a?.unit === 'money' && b?.unit === 'money') {
+        if (a.basis !== b.basis && !def.comparedBecause) {
+            problems.push(
+                coded(
+                    '$.comparedBecause',
+                    'bases_differ',
+                    `This divides one kind of money (${a.basis}) by another (${b.basis}): use the same kind, or say why in "comparedBecause".`,
+                    { numerator: a.basis, denominator: b.basis },
+                ),
+            );
+        }
+        if (a.currency !== b.currency || a.minorUnits !== b.minorUnits) {
+            problems.push(
+                coded('$.denominator', 'ratio_currencies', 'Both parts must be in the same currency and unit.'),
+            );
+        }
+    }
+    return problems;
+}

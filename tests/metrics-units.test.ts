@@ -1,0 +1,88 @@
+// A metric's unit from its columns' settings, and a ratio against its two parts.
+import { describe, expect, it } from 'vitest';
+
+import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
+import type { MetricDefinition } from '@socio/shared/metrics/definition';
+import { checkMetricUnits, checkRatioParts, type MetricUnit } from '@socio/shared/metrics/units';
+
+import { buyers, netSales, openOrders, passing, refundRate, type Json } from './helpers/metric-fixtures.js';
+
+describe('units', () => {
+    const cents = (column: string, currency?: string, minorUnits = true): FieldSetting => ({
+        column,
+        kind: 'currency',
+        settings: { ...(currency ? { currency } : {}), minorUnits },
+    });
+    const units = (def: MetricDefinition, settings: FieldSetting[]) => {
+        const checked = checkMetricUnits(def, settings);
+        return checked.ok ? checked.unit : checked.problems.map((p) => `${p.path} ${p.code}`);
+    };
+
+    it('reads a metric’s unit from its columns', () => {
+        expect(units(passing(netSales), [cents('amount_cents', 'usd')])).toEqual({
+            unit: 'money',
+            basis: 'collected',
+            currency: 'USD',
+            minorUnits: true,
+        });
+        expect(units(passing(buyers), [])).toEqual({ unit: 'count' });
+        const seats = passing(openOrders, (d) => delete d.basis);
+        expect(units(seats, [{ column: 'amount_cents', kind: 'number' }])).toEqual({ unit: 'number' });
+    });
+
+    it('refuses an undeclared, mixed or wrongly labeled amount', () => {
+        const net = passing(netSales);
+        expect(units(net, [])).toEqual(['$.measures[0].field unit_needed', '$.measures[1].field unit_needed']);
+        expect(units(net, [{ column: 'amount_cents', kind: 'text' }])).toHaveLength(2);
+        expect(units(net, [cents('amount_cents')])).toContain('$.measures[0].field currency_needed');
+        const two = passing(netSales, (d) => (d.measures[1].field = 'refund_amount'));
+        for (const refund of [cents('refund_amount', 'EUR'), cents('refund_amount', 'USD', false)]) {
+            expect(units(two, [cents('amount_cents', 'USD'), refund])).toEqual([
+                '$.measures[1].field currencies_mixed',
+            ]);
+        }
+        const mixed = passing(netSales, (d) => (d.measures[1] = { name: 'refunds', op: 'count' }));
+        expect(units(mixed, [cents('amount_cents', 'USD')])).toEqual(['$.value money_mixed']);
+    });
+
+    it('asks money for its basis, and nothing else', () => {
+        const unlabeled = passing(netSales, (d) => delete d.basis);
+        expect(units(unlabeled, [cents('amount_cents', 'USD')])).toEqual(['$.basis basis_needed']);
+        expect(units(passing(netSales), [{ column: 'amount_cents', kind: 'number' }])).toEqual([
+            '$.basis basis_not_money',
+        ]);
+        expect(
+            units(
+                passing(buyers, (d) => (d.basis = 'booked')),
+                [],
+            ),
+        ).toEqual(['$.basis basis_not_money']);
+    });
+
+    it('divides like by like, unless the ratio says why not', () => {
+        const money = (basis: 'booked' | 'collected', currency = 'USD'): MetricUnit => ({
+            unit: 'money',
+            basis,
+            currency,
+            minorUnits: true,
+        });
+        const part = (unit: MetricUnit, make = netSales) => ({ definition: passing(make), unit });
+        const codes = (edit: (d: Json) => void, parts: Parameters<typeof checkRatioParts>[1]) =>
+            checkRatioParts(passing(refundRate, edit), parts).map((p) => `${p.path} ${p.code}`);
+        const why = (d: Json) => (d.comparedBecause = 'How much of what we booked has been paid.');
+        const same = { numerator: part(money('collected')), denominator: part(money('collected')) };
+        const two = { numerator: part(money('collected')), denominator: part(money('booked')) };
+        expect(codes(() => {}, same)).toEqual([]);
+        expect(codes(() => {}, two)).toEqual(['$.comparedBecause bases_differ']);
+        expect(codes(why, two)).toEqual([]);
+        // Money over a count, such as an average order, compares no two kinds.
+        expect(codes(() => {}, { ...same, denominator: part({ unit: 'count' }, buyers) })).toEqual([]);
+        expect(codes(why, { ...same, denominator: part(money('collected', 'EUR')) })).toEqual([
+            '$.denominator ratio_currencies',
+        ]);
+        expect(codes(() => {}, { numerator: part({ unit: 'percent' }, refundRate) })).toEqual([
+            '$.numerator ratio_of_ratio',
+            '$.denominator no_metric',
+        ]);
+    });
+});
