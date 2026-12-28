@@ -154,6 +154,8 @@ export const DataSpecsLive = Layer.effect(
             validate: (reader, body) => validateSpec(space, reader, body),
             sources: (reader) => readerSources(space, reader),
             listing: (reader) => readerListing(space, reader),
+            readsDataset: (userId, id) => space.readsDataset(userId, id),
+            activePeople: () => space.viewPeople().flatMap((person) => (person.active ? [person.id] : [])),
             describe: (reader, id) => describeSource(space, reader, id),
             run: (reader, body, surface, at, exact) =>
                 sharedSpecRunner(space).run(reader, body, surface, 'person', at, exact),

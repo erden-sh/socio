@@ -12,6 +12,8 @@
  *   changed by its editors.
  * - A draft is seen and changed only by the person it is for (whom an
  *   agent made it for, else its owner), who publishes it.
+ * - Only its owner returns a published dashboard to draft or takes it out of
+ *   its Space (`mayMove`), so neither ever hides it from the person doing it.
  * Seeing a dashboard never grants its data: each block runs as the
  * viewer (12c).
  */
@@ -25,6 +27,7 @@ import {
     DASHBOARD_PROBLEM_CODES,
     DASHBOARD_ROUTE_CODES,
     type CreateDashboardBody,
+    type DashboardAudience,
     type DashboardDetailBody,
     type DashboardDetailResponse,
     type DashboardListItem,
@@ -40,6 +43,7 @@ import {
     type DashboardSummary,
     type DashboardValidation,
     type DashboardVersionsResponse,
+    type MoveDashboardBody,
     type UpdateDashboardBody,
 } from '@socio/shared/dashboards/api';
 import {
@@ -269,7 +273,29 @@ export class Dashboards {
             updatedAt: d.updatedAt,
             canEdit,
             canPublish: canEdit && d.status === 'draft',
+            ...(this.mayMove(who, d, 'returned_to_draft') ? { canReturnToDraft: true as const } : {}),
+            ...(this.mayMove(who, d, 'unshared') ? { canUnshare: true as const } : {}),
         };
+    }
+
+    /**
+     * Whether a person may return a dashboard to draft, or take it out of its
+     * Space. Its owner alone: a draft and a personal dashboard are seen only by
+     * them, so another editor would lose it too. What a Space sees they change
+     * only while they edit it; a draft nobody else sees they may always take
+     * back, even where they no longer edit. Never an agent or a socio.
+     */
+    private mayMove(who: string | DataReader, d: StoredDashboardSummary, move: 'returned_to_draft' | 'unshared') {
+        const reader = readerOf(who);
+        if (reader.kind !== 'user' || reader.agent || reader.plugin !== undefined) {
+            return false;
+        }
+        if (reader.userId !== d.ownerUserId || reader.userId !== forWhom(d) || !this.sees(reader, d)) {
+            return false;
+        }
+        return move === 'unshared'
+            ? d.spaceId !== null && (d.status === 'draft' || this.edits(reader, d))
+            : d.status === 'published' && this.edits(reader, d);
     }
 
     /** A dashboard the person sees, else a 404 (a dashboard they can't see is one that isn't there). */
@@ -358,7 +384,10 @@ export class Dashboards {
                   .digest('base64url')
                   .slice(0, 16)
             : '-';
-        const etag = `W/"${[d.id, d.version, d.status, stateTag, Number(summary.canEdit)].join('.')}"`;
+        const rights = [summary.canEdit, summary.canReturnToDraft, summary.canUnshare]
+            .map((may) => (may ? 1 : 0))
+            .join('');
+        const etag = `W/"${[d.id, d.version, d.status, stateTag, rights].join('.')}"`;
         return {
             answer: {
                 schema: DASHBOARDS_SCHEMA,
@@ -830,6 +859,71 @@ export class Dashboards {
             }
         }
         return (await this.read(userId, id)).answer;
+    }
+
+    /**
+     * `POST /dashboards/:id/draft`: a published dashboard becomes its owner's
+     * draft again, in the same Space; publishing it runs its checks again.
+     */
+    returnToDraft(userId: string, id: string, body: MoveDashboardBody): Promise<DashboardResponse> {
+        return this.move(userId, id, 'returned_to_draft', body.baseVersion);
+    }
+
+    /**
+     * `POST /dashboards/:id/unshare`: a dashboard leaves its Space for its
+     * owner's own list, a draft or published as it was.
+     */
+    unshare(userId: string, id: string, body: MoveDashboardBody): Promise<DashboardResponse> {
+        return this.move(userId, id, 'unshared', body.baseVersion);
+    }
+
+    private async move(userId: string, id: string, move: 'returned_to_draft' | 'unshared', baseVersion: number) {
+        const moved = (d: StoredDashboard) => (move === 'unshared' ? d.spaceId === null : d.status === 'draft');
+        const d = await this.visible(userId, id);
+        // Already so (a second click, a retry): the dashboard as it is, as publishing answers.
+        if (!moved(d)) {
+            if (!this.mayMove(userId, d, move)) {
+                throw forbidden(
+                    move === 'unshared'
+                        ? 'Only its owner can take this dashboard out of its Space.'
+                        : 'Only its owner can return this dashboard to draft.',
+                );
+            }
+            if (!(await this.ports.repo.move(id, move, userId, this.now(), baseVersion))) {
+                const now = await this.visible(userId, id);
+                if (!moved(now)) {
+                    throw new DashboardError(
+                        'Someone changed this dashboard since you opened it. Check it, then try again.',
+                        409,
+                        DASHBOARD_ROUTE_CODES.conflict,
+                        { current: (await this.read(userId, id)).answer.dashboard },
+                    );
+                }
+            }
+        }
+        return (await this.read(userId, id)).answer;
+    }
+
+    /**
+     * `GET /dashboards/:id/audience`, for someone who may change it: how many
+     * active people see it now, and how many of them can't read a dataset it
+     * draws from (a plugin's source isn't counted: nobody reads those yet).
+     */
+    async audience(userId: string, id: string): Promise<DashboardAudience> {
+        const d = await this.visible(userId, id);
+        if (!this.edits(userId, d) && !this.mayMove(userId, d, 'unshared')) {
+            throw forbidden('You can see this dashboard but not change it.');
+        }
+        const people = this.ports.specs.activePeople().filter((person) => this.sees(person, d));
+        const datasets = new Set(
+            Object.values(readDashboardDefinition(d.definition)?.sources ?? {})
+                .map((source) => (source as { dataset?: unknown } | null)?.dataset)
+                .filter((dataset) => typeof dataset === 'string'),
+        );
+        const withoutData = people.filter((person) =>
+            [...datasets].some((dataset) => !this.ports.specs.readsDataset(person, dataset)),
+        );
+        return { schema: DASHBOARDS_SCHEMA, people: people.length, withoutData: withoutData.length };
     }
 
     /** `DELETE /dashboards/:id`: soft, by someone who may change it. */
