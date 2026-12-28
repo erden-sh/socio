@@ -29,6 +29,8 @@
     "checks.cant-run": "A check's line when it couldn't run and no reason was given.",
     "checks.compare": "A check's line comparing two figures that should agree, with how far apart they are. {{left}}, {{right}}, {{difference}} and {{tolerance}} are amounts already formatted. _within: the check passed; _over: it failed. Keep the <b> tags around the figures.",
     "checks.count": "A check's line that counts rows: {{count}} rows were checked and {{unmatched}} didn't match. Keep the <b> tags around the numbers.",
+    "checks.share": "A check’s line for a share: {{share}} is the percentage of the {{count}} rows checked that fail what the check’s name asks (\"Payments have a region\"), and {{max}} the largest percentage allowed. Both are already formatted. Keep the <b> tags around the figures.",
+    "checks.share-sum": "As checks.share, of an amount instead of rows: {{whole}} is the total checked, already formatted (\"$124,300\"). Keep the <b> tags around the figures.",
     "checks.gaps": "Small heading in the checks card over a list of known gaps in the data (informational, not failures).",
     "pill.status": "Pill in a dashboard's header summing up its checks, linking to the checks card: all pass, how many fail, or how many couldn't run. The base form is not shown.",
     "callout.tone": "Hidden word for screen readers at the start of a callout band, standing for its icon: a note, a warning, or a success.",
@@ -37,5 +39,7 @@
     "checks.reason_no_access": "Why a data check couldn’t run: the person has no access to a data source it reads. {{source}} is the source’s name, not to translate.",
     "checks.reason_source_unavailable": "Why a data check couldn’t run: it reads a plugin’s data, which this version can’t read yet.",
     "checks.reason_rate_limited": "Why a data check couldn’t run: this person ran more queries in the last minute than allowed.",
-    "checks.reason_query_failed": "Why a data check couldn’t run: the query behind it failed."
+    "checks.reason_query_failed": "Why a data check couldn’t run: the query behind it failed.",
+    "checks.reason_nothing_to_check": "Why a data check has no result: its query found no rows, or amounts that add up to nothing.",
+    "checks.reason_mixed_signs": "Why a data check has no result: it works out a percentage of a total, and negative and positive amounts in it cancel out."
 }

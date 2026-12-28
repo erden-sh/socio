@@ -51,7 +51,7 @@ import {
     withSchemaRef,
     checkSides,
     readDashboardDefinition,
-    withoutOnFail,
+    readerForm,
     type DashboardDefinition,
     type ReadDefinition,
 } from '@socio/shared/dashboards/definition';
@@ -461,7 +461,7 @@ export class Dashboards {
         const queries: Array<{
             query: SourceQuery;
             path: Array<string | number>;
-            own?: (path: string) => string;
+            own?: (path: string) => string | undefined;
             /** A check side: it runs as one figure over the whole window (`wholeWindow`). */
             whole?: boolean;
         }> = [];
@@ -538,7 +538,10 @@ export class Dashboards {
                             break;
                         }
                         for (const p of checked.problems) {
-                            problems.push({ ...p, path: own(at + p.path.slice(1)) });
+                            const mine = own(at + p.path.slice(1));
+                            if (mine !== undefined) {
+                                problems.push({ ...p, path: mine });
+                            }
                         }
                         if (!checked.ok || !checked.columns) {
                             answered = false;
@@ -560,7 +563,7 @@ export class Dashboards {
                     if (!tolerateUnreadable && !unreadable.has(`${at}`)) {
                         unreadable.add(`${at}`);
                         problems.push({
-                            path: own(`${at}.source`),
+                            path: own(`${at}.source`) ?? at,
                             message: `You can’t read the source "${query.source}", so this query can’t be checked.`,
                         });
                     }
@@ -738,8 +741,8 @@ export class Dashboards {
      * socio changes drafts only (`403 dashboards.drafts_only`), and a draft
      * published while it worked is not changed: that is a conflict. A
      * published dashboard changes at once, so its blocking checks must pass
-     * on the new definition (`mustPass`). `partial`: the client wasn't sent
-     * the checks' `onFail`, so its save would remove them.
+     * on the new definition (`mustPass`). `partial`: the client was sent the
+     * reader's form (`readerForm`), so its save would lose what that leaves out.
      */
     async update(
         who: string | DataWriter,
@@ -759,7 +762,7 @@ export class Dashboards {
                 DASHBOARD_AGENT_CODES.draftsOnly,
             );
         }
-        if (partial && withoutOnFail(d.definition) !== d.definition) {
+        if (partial && readerForm(d.definition) !== d.definition) {
             throw new DashboardError(
                 'Copy your changes, reload this page, then make them again: this page is too old to edit this dashboard.',
                 409,

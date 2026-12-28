@@ -23,6 +23,7 @@ import {
     boundMarkdown,
     cellChange,
     checkedLine,
+    checkLine,
     columnOrTime,
     dashboardBlocks,
     dashboardGroups,
@@ -383,6 +384,24 @@ describe('the blocks', () => {
         const health = byName(views, 'health');
         expect(health.kind === 'status' && health.status).toBe('unknown');
         expect(health.kind === 'status' && en(health.pill)).toBe('1 check can’t run');
+    });
+
+    it('words a share with its limit, or why it has none', () => {
+        const base = { name: 'a', label: 'Payments have a region', at: 0 };
+        const share = { ...base, status: 'fail' as const, share: 14 / 124, max: 0.02, rows: 124, unmatched: 14 };
+        expect(en(checkLine(share))).toBe('11.3% of 124 rows don’t meet this. The limit is 2%.');
+        expect(en(checkLine({ ...share, whole: { value: 500 } }))).toBe(
+            '11.3% of 500 doesn’t meet this. The limit is 2%.',
+        );
+        const unknown = (reasonCode: 'nothing_to_check' | 'mixed_signs') =>
+            en(checkLine({ ...base, status: 'unknown', reasonCode }));
+        expect(unknown('nothing_to_check')).toBe('There are no rows or amounts to check.');
+        expect(unknown('mixed_signs')).toContain('negative');
+        const gaps = byName(
+            blocks({ ...salesRun, checks: salesRun.checks.map((c) => ({ ...share, name: c.name, label: 'Gap' })) }),
+            'checks',
+        );
+        expect(gaps.kind === 'checks' && gaps.gaps.map(en)).toEqual(['Gap: 11.3%']);
     });
 
     it('binds figures into text as bold, escaped, a dash for one it lacks', () => {

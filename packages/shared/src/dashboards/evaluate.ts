@@ -7,7 +7,16 @@
 import type { SpecResult } from '../dataset-query/result.js';
 import { numberFormat } from '../locale.js';
 
-import { columnOf, formatFigure, tileFigure, type CheckResult, type CheckStatus, type FigureColumn } from './blocks.js';
+import {
+    columnOf,
+    formatFigure,
+    formatLimit,
+    formatShare,
+    tileFigure,
+    type CheckResult,
+    type CheckStatus,
+    type FigureColumn,
+} from './blocks.js';
 import {
     bindingRefs,
     CHECK_FIGURES,
@@ -29,6 +38,11 @@ export interface CheckFigures {
     right?: number | null;
     rows?: number | null;
     unmatched?: number | null;
+    /** A share of a field's sum: the sum, the part of it that matches, and the smallest and largest amounts. */
+    whole?: number | null;
+    part?: number | null;
+    lowest?: number | null;
+    highest?: number | null;
 }
 
 /** The difference a comparison allows: the larger of `abs` and `rel` of the larger side. */
@@ -50,6 +64,8 @@ export function evaluateCheck(
         reasonCode?: DashboardCheckResult['reasonCode'];
         reasonParams?: DashboardCheckResult['reasonParams'];
         format?: FigureColumn;
+        /** The column of a share's `whole`. */
+        whole?: FigureColumn;
     } = {},
 ): DashboardCheckResult {
     const base = {
@@ -90,9 +106,53 @@ export function evaluateCheck(
     if (typeof unmatched !== 'number' || !Number.isFinite(unmatched)) {
         return unknown();
     }
+    if ('share' in check) {
+        return { ...base, ...shareResult(check.share, figures, extra.whole) };
+    }
     const expect = check.count.expect;
     const pass = expect === 'zero' ? unmatched === 0 : expect === 'nonzero' ? unmatched > 0 : unmatched <= expect.lte;
     return { ...base, status: pass ? 'pass' : 'fail', unmatched, ...(typeof rows === 'number' ? { rows } : {}) };
+}
+
+/**
+ * A share check's state and figures. `unknown`, never `pass`, when there is
+ * nothing to divide (no rows, or a sum of 0), and when a field holds both
+ * negative and positive amounts: those cancel out, so a small share could
+ * hide a large part that matches.
+ */
+function shareResult(
+    { of, max }: Extract<DashboardCheck, { share: unknown }>['share'],
+    figures: CheckFigures,
+    column: FigureColumn | undefined,
+): Pick<DashboardCheckResult, 'status'> & Partial<DashboardCheckResult> {
+    const rows = figures.rows ?? 0;
+    const unmatched = figures.unmatched ?? 0;
+    const sum = of.op === 'sum';
+    if (sum && (figures.lowest ?? 0) < 0 && (figures.highest ?? 0) > 0) {
+        return {
+            status: 'unknown',
+            reasonCode: 'mixed_signs',
+            reason: 'Some amounts are negative and some positive, so a share of their sum can mislead. Add a filter that keeps one or the other.',
+        };
+    }
+    const whole = sum ? (figures.whole ?? 0) : rows;
+    if (!rows || !whole) {
+        return {
+            status: 'unknown',
+            reasonCode: 'nothing_to_check',
+            reason: 'There are no rows or amounts to check.',
+        };
+    }
+    const share = (sum ? (figures.part ?? 0) : unmatched) / whole;
+    return {
+        // A few units in the last place over the limit is a rounding error, as in a comparison.
+        status: share <= max + 4 * Number.EPSILON ? 'pass' : 'fail',
+        share,
+        max,
+        rows,
+        unmatched,
+        ...(sum ? { whole: { value: whole, ...(column ? { column } : {}) } } : {}),
+    };
 }
 
 /** The answers a dashboard decides from: each block's result (absent when it has none or couldn't run), and the checks. */
@@ -158,7 +218,7 @@ export function blockUnverified(
 /**
  * The figures a text block's `{{ … }}` names, formatted by their
  * column's kind: `tile.<block>.<column>` and
- * `check.<name>.<left|right|difference|tolerance|rows|unmatched>`. A
+ * `check.<name>.<figure>` (`CHECK_FIGURES`). A
  * figure that is missing is left out, and the text shows a dash.
  */
 export function bindingsFor(markdown: string, answers: DashboardFigures): Record<string, string> {
@@ -178,7 +238,11 @@ export function bindingsFor(markdown: string, answers: DashboardFigures): Record
                 out[ref] =
                     field === 'rows' || field === 'unmatched'
                         ? numberFormat({ maximumFractionDigits: 0 }).format(value)
-                        : formatFigure(value, check!.format);
+                        : field === 'share'
+                          ? formatShare(value, check!.max ?? 0)
+                          : field === 'max'
+                            ? formatLimit(value)
+                            : formatFigure(value, check!.format);
             }
         }
     }

@@ -36,7 +36,14 @@ import {
 import { listFormat } from '../locale.js';
 import { ianaTimeZone } from '../time-zone.js';
 
-import { blockQueryProblems, checkQuery, sharedBlock, type SourceQuery } from './resolve.js';
+import {
+    blockQueryProblems,
+    checkQuery,
+    checkSideNames,
+    sharedBlock,
+    uniqueProblems,
+    type SourceQuery,
+} from './resolve.js';
 
 /**
  * The definition's schema version. Additive changes (a new optional
@@ -410,7 +417,45 @@ export const countCheck = z
             .strict(),
     })
     .strict();
-export const dashboardCheck = z.union([compareCheck, countCheck]);
+/**
+ * How much of something matches `where` (what is missing or unclassified),
+ * as a share of the rows or of a field's sum, and the most allowed.
+ */
+export const shareCheck = z
+    .object({
+        ...checkBase,
+        share: z
+            .object({
+                source: dashboardName,
+                where: z
+                    .unknown()
+                    .describe('The condition of the rows that count against the limit, such as no region.'),
+                of: z
+                    .discriminatedUnion('op', [
+                        z.object({ op: z.literal('count') }).strict(),
+                        z
+                            .object({
+                                op: z.literal('sum'),
+                                field: z
+                                    .unknown()
+                                    .describe('A number field. Its amounts must all be positive or all negative.'),
+                            })
+                            .strict(),
+                    ])
+                    .describe('What the share is of: the rows, or the sum of a field.'),
+                max: z
+                    .number()
+                    .min(0)
+                    .lt(1, 'Write the limit as a fraction below 1: 0.02 is 2%.')
+                    .describe('The largest share that passes, as a fraction: 0.02 is 2%.'),
+                filter: z.unknown().optional().describe('The rows to look at; all when absent.'),
+                time: z.unknown().optional().describe('The date field the window reads.'),
+                window: z.unknown().optional().describe('The dates to look at; all when absent.'),
+            })
+            .strict(),
+    })
+    .strict();
+export const dashboardCheck = z.union([compareCheck, countCheck, shareCheck]);
 export type DashboardCheck = z.infer<typeof dashboardCheck>;
 
 /** The checks that must pass before a definition goes live. */
@@ -418,28 +463,41 @@ export const blockingChecks = (def: Pick<DashboardDefinition, 'checks'>) =>
     (def.checks ?? []).filter((check) => check.onFail === 'block');
 
 /**
- * A stored definition without its checks' `onFail`, for a reader: a client
- * from before the key reads checks strictly, and would drop a check that
- * has it. Nothing a reader draws depends on it. The same object when no
- * check has one.
+ * A check as clients from before `onFail` and `share` read it: they parse
+ * checks strictly and drop one they don't know. `onFail` is left out, and a
+ * `share` becomes a whole `count` check with its name and label. No client
+ * works out a check: the run answers its result, so the stand-in's `expect`
+ * is only what the shape needs.
  */
-export function withoutOnFail(definition: unknown): unknown {
-    const has = (check: unknown): check is Record<string, unknown> =>
-        !!check && typeof check === 'object' && Object.hasOwn(check, 'onFail');
+function readerCheck(check: unknown): unknown {
+    if (!check || typeof check !== 'object') {
+        return check;
+    }
+    const share = Object.hasOwn(check, 'share') ? (check as { share: unknown }).share : undefined;
+    if (!Object.hasOwn(check, 'onFail') && !share) {
+        return check;
+    }
+    const { onFail: _onFail, share: _share, ...rest } = check as Record<string, unknown>;
+    if (!share) {
+        return rest;
+    }
+    const { of: _of, max: _max, ...count } = share as Record<string, unknown>;
+    return { ...rest, count: { ...count, expect: { lte: 0 } } };
+}
+
+/**
+ * A stored definition as a reader gets it, with every check in a form older
+ * clients keep (`readerCheck`). Nothing a reader draws depends on what is
+ * left out: a check's result carries its own figures. The same object when
+ * every check is already in that form.
+ */
+export function readerForm(definition: unknown): unknown {
     const checks = (definition as { checks?: unknown } | null | undefined)?.checks;
-    if (!Array.isArray(checks) || !checks.some(has)) {
+    if (!Array.isArray(checks)) {
         return definition;
     }
-    return {
-        ...(definition as object),
-        checks: checks.map((check: unknown) => {
-            if (!has(check)) {
-                return check;
-            }
-            const { onFail: _onFail, ...rest } = check;
-            return rest;
-        }),
-    };
+    const read = checks.map(readerCheck);
+    return read.every((check, i) => check === checks[i]) ? definition : { ...(definition as object), checks: read };
 }
 
 // The definition --------------------------------------------------------------
@@ -904,9 +962,11 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
             );
         }
         for (const side of checkSides(check, i)) {
-            for (const p of blockQueryProblems(def, side.query, side.path)) {
-                problems.push({ ...p, path: side.own(p.path) });
-            }
+            const found = blockQueryProblems(def, side.query, side.path).flatMap((p) => {
+                const path = side.own(p.path);
+                return path === undefined ? [] : [{ ...p, path }];
+            });
+            problems.push(...uniqueProblems(found));
         }
     });
 
@@ -917,20 +977,40 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
  * A check's sides as block queries, each with its place in the definition
  * (`checks[i].compare.left`, `checks[i].count`) and `own`, which moves a
  * problem's path from the measures the query is made of to what the author
- * wrote: `measure` for a comparison, `where` (or the count) for a count.
+ * wrote: `measure` for a comparison, `where` (or the count) for a count,
+ * `where` or `of` for a share. Undefined for a problem another measure of
+ * the same query reports.
  */
 export function checkSides(check: DashboardCheck, i: number) {
-    const sides: Array<'left' | 'right' | 'count'> = 'compare' in check ? ['left', 'right'] : ['count'];
-    return sides.map((side) => {
-        const path: Array<string | number> = ['checks', i, ...(side === 'count' ? ['count'] : ['compare', side])];
+    return checkSideNames(check).map((side) => {
+        const path: Array<string | number> = [
+            'checks',
+            i,
+            ...(side === 'left' || side === 'right' ? ['compare', side] : [side]),
+        ];
         const at = specPath(path);
-        const own = (problemPath: string) =>
-            side === 'count'
-                ? problemPath
-                      .replace(`${at}.measures[1].where`, `${at}.where`)
-                      .replace(`${at}.measures[1]`, `${at}.where`)
-                      .replace(/\.measures\[0\].*$/, '')
-                : problemPath.replace(`${at}.measures[0]`, `${at}.measure`);
+        const own = (problemPath: string): string | undefined => {
+            if (side === 'count') {
+                return problemPath
+                    .replace(`${at}.measures[1].where`, `${at}.where`)
+                    .replace(`${at}.measures[1]`, `${at}.where`)
+                    .replace(/\.measures\[0\].*$/, '');
+            }
+            if (side === 'share') {
+                // `checkQuery`'s measures: rows, unmatched, whole, part, lowest, highest.
+                const [, n, rest = ''] =
+                    /^\.measures\[(\d)\](.*)$/.exec(problemPath.startsWith(at) ? problemPath.slice(at.length) : '') ??
+                    [];
+                return n === undefined
+                    ? problemPath
+                    : n === '1'
+                      ? `${at}.where${rest.replace(/^\.where/, '')}`
+                      : n === '2'
+                        ? `${at}.of${rest}`
+                        : undefined;
+            }
+            return problemPath.replace(`${at}.measures[0]`, `${at}.measure`);
+        };
         return { side, path, own, query: checkQuery(check, side) };
     });
 }
@@ -941,15 +1021,18 @@ export function bindingRefs(text: string): string[] {
 }
 
 /** The figures a check's binding can name. */
-export const CHECK_FIGURES = ['left', 'right', 'difference', 'tolerance', 'rows', 'unmatched'] as const;
+export const CHECK_FIGURES = ['left', 'right', 'difference', 'tolerance', 'rows', 'unmatched', 'share', 'max'] as const;
 
 /** Figures for a message, in English (clients translate the codes): "left", "right" or "difference". */
 const figureList = (names: readonly string[]) =>
     listFormat({ type: 'disjunction' }, 'en-US').format(names.map((n) => `"${n}"`));
 
-/** The figures a check answers: a comparison's sides and difference, or a count's rows. */
+/** The figures a check answers: a comparison's sides and difference, a count's rows, or a share, its limit and its rows. */
 export function checkFigures(check: DashboardCheck): readonly string[] {
-    return 'compare' in check ? ['left', 'right', 'difference', 'tolerance'] : ['rows', 'unmatched'];
+    if ('compare' in check) {
+        return ['left', 'right', 'difference', 'tolerance'];
+    }
+    return 'count' in check ? ['rows', 'unmatched'] : ['share', 'max', 'rows', 'unmatched'];
 }
 
 /** A text's binding: `tile.<block>.<column>` or `check.<name>.<figure>`; `undefined` for any other shape. */

@@ -458,29 +458,45 @@ export function blockQueryProblems(
     ]);
 }
 
-/** A check's side as a block query: one measure, named `value`, or `rows` and `unmatched` for a count. */
-export function checkQuery(check: DashboardCheck, side: 'left' | 'right' | 'count'): SourceQuery {
-    if ('compare' in check) {
-        const s = check.compare[side === 'count' ? 'left' : side];
-        return {
-            source: s.source,
-            measures: [{ name: 'value', ...s.measure }],
-            ...(s.filter === undefined ? {} : { filter: s.filter }),
-            ...(s.time === undefined ? {} : { time: s.time }),
-            ...(s.window === undefined ? {} : { window: s.window }),
-        };
-    }
-    const c = check.count;
-    return {
+/** The queries a check needs, by name: a comparison's two, or the one its kind names. */
+export type CheckSideName = 'left' | 'right' | 'count' | 'share';
+export const checkSideNames = (check: DashboardCheck): readonly CheckSideName[] =>
+    'compare' in check ? ['left', 'right'] : 'count' in check ? ['count'] : ['share'];
+
+/**
+ * A check's side as a block query: one measure, named `value`; `rows` and
+ * `unmatched` for a count. A share has both, and for a field's sum also the
+ * `whole`, the `part` of it that matches, and the `lowest` and `highest`
+ * amounts, which tell whether the amounts have one sign.
+ */
+export function checkQuery(check: DashboardCheck, side: CheckSideName): SourceQuery {
+    const reads = (c: { source: string; filter?: unknown; time?: unknown; window?: unknown }, measures: unknown[]) => ({
         source: c.source,
-        measures: [
-            { name: 'rows', op: 'count' },
-            { name: 'unmatched', op: 'count', where: c.where },
-        ],
+        measures,
         ...(c.filter === undefined ? {} : { filter: c.filter }),
         ...(c.time === undefined ? {} : { time: c.time }),
         ...(c.window === undefined ? {} : { window: c.window }),
-    };
+    });
+    if ('compare' in check) {
+        const s = check.compare[side === 'right' ? 'right' : 'left'];
+        return reads(s, [{ name: 'value', ...s.measure }]);
+    }
+    const c = 'count' in check ? check.count : check.share;
+    const rows = [
+        { name: 'rows', op: 'count' },
+        { name: 'unmatched', op: 'count', where: c.where },
+    ];
+    if ('count' in check || check.share.of.op === 'count') {
+        return reads(c, rows);
+    }
+    const { field } = check.share.of;
+    return reads(c, [
+        ...rows,
+        { name: 'whole', op: 'sum', field },
+        { name: 'part', op: 'sum', field, where: c.where },
+        { name: 'lowest', op: 'min', field },
+        { name: 'highest', op: 'max', field },
+    ]);
 }
 
 /** A block's spec for `values`, and the block whose query it is (`runs`), which the server runs once. */
@@ -493,7 +509,7 @@ export function blockSpec(def: DashboardDefinition, name: string, values: ParamV
 export function checkSpec(
     def: DashboardDefinition,
     check: DashboardCheck,
-    side: 'left' | 'right' | 'count',
+    side: CheckSideName,
     values: ParamValues,
     ctx: ResolveContext,
 ) {

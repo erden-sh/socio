@@ -16,7 +16,9 @@ import {
     columnOf,
     figure,
     formatFigure,
+    formatLimit,
     formatRatio,
+    formatShare,
     rowPartial,
     tableRowKey,
     tileFigure,
@@ -537,10 +539,14 @@ export function checkedLine(at: number, now: number): Words {
 const checksOf = (names: readonly string[], checks: readonly DashboardCheckResult[]) =>
     names.flatMap((name) => checks.filter((check) => check.name === name));
 
-/** A check's line: its figures compared, its counts, or that it couldn't run (never the server's reason). */
+/** A check's line: its figures compared, its share and limit, its counts, or that it couldn't run (never the server's reason). */
 export function checkLine(check: DashboardCheckResult): Words {
     if (check.status === 'unknown') {
-        return dashboards('checks.cant-run');
+        return check.reasonCode === 'nothing_to_check'
+            ? dashboards('checks.nothing-to-check')
+            : check.reasonCode === 'mixed_signs'
+              ? dashboards('checks.mixed-signs')
+              : dashboards('checks.cant-run');
     }
     const show = (value: number | null | undefined) => (value == null ? '—' : formatFigure(value, check.format));
     if (check.left !== undefined && check.right !== undefined) {
@@ -551,6 +557,15 @@ export function checkLine(check: DashboardCheckResult): Words {
             difference: show(check.difference),
             tolerance: show(check.tolerance),
         });
+    }
+    if (check.share !== undefined && check.max !== undefined) {
+        const figures = { share: formatShare(check.share, check.max), max: formatLimit(check.max) };
+        return check.whole
+            ? dashboards('checks.share-sum', {
+                  ...figures,
+                  whole: formatFigure(check.whole.value, check.whole.column),
+              })
+            : dashboards('checks.share', { ...figures, count: check.rows ?? 0 });
     }
     return dashboards('checks.count', { count: check.rows ?? 0, unmatched: check.unmatched ?? 0 });
 }
@@ -854,9 +869,16 @@ function blockView(
         case 'checks': {
             const checks = checksOf(block.checks, figures.checks);
             const gaps = checksOf(block.gaps ?? [], figures.checks).flatMap((check) =>
-                typeof check.unmatched === 'number'
-                    ? [dashboards('checks.gap', { label: check.label, count: check.unmatched })]
-                    : [],
+                check.share !== undefined && check.max !== undefined
+                    ? [
+                          dashboards('checks.gap-share', {
+                              label: check.label,
+                              share: formatShare(check.share, check.max),
+                          }),
+                      ]
+                    : typeof check.unmatched === 'number'
+                      ? [dashboards('checks.gap', { label: check.label, count: check.unmatched })]
+                      : [],
             );
             const at = checks.length > 0 ? Math.min(...checks.map((check) => check.at)) : null;
             return {

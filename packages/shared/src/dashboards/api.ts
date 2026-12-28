@@ -5,8 +5,10 @@
  *
  * - `GET /dashboards`: the dashboards the person sees (`DashboardListResponse`).
  * - `GET /dashboards/:id`: one, with the person's remembered state (`DashboardResponse`).
- *   Every answer leaves out the checks' `onFail`, which older clients can't
- *   read; an editor asks for it with `?form=edit` (`DASHBOARD_EDIT_FORM`), on its saves too.
+ *   Every answer has its checks in a form older clients read (`readerForm`):
+ *   without `onFail`, a `share` as a `count`. An editor asks for them whole with
+ *   `?form=edit` (`DASHBOARD_EDIT_FORM`), on its saves too. A reader needs no
+ *   form: a check's result in a run carries every figure it draws.
  * - `POST /dashboards` (`createDashboardBody`), `PUT /dashboards/:id`
  *   (`updateDashboardBody`, `409 dashboards.conflict` with the current one
  *   when `baseVersion` is behind), `POST /dashboards/:id/publish`,
@@ -33,8 +35,8 @@ import type { ParamValues } from './resolve.js';
 
 /**
  * The query an editor adds to its reads and saves: the definition whole, as
- * stored. A save without it, to a dashboard whose checks have an `onFail`,
- * is refused (`dashboards.reload_to_edit`): it would remove them unseen.
+ * stored. A save without it, to a dashboard whose checks differ in the
+ * reader's form, is refused (`dashboards.reload_to_edit`): it would change them unseen.
  */
 export const DASHBOARD_EDIT_FORM = 'form=edit';
 
@@ -61,7 +63,7 @@ export const DASHBOARD_ROUTE_CODES = {
      * published, or a published one isn't changed; `checks` has those checks' results.
      */
     checksFailing: 'dashboards.checks_failing',
-    /** 409: a save from a client that wasn't sent the checks' `onFail`; the person reloads and edits again. */
+    /** 409: a save from a client that wasn't sent the checks whole; the person reloads and edits again. */
     reloadToEdit: 'dashboards.reload_to_edit',
     /** 413: a body over the definition's size limit. */
     tooLarge: 'dashboards.too_large',

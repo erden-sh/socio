@@ -37,6 +37,8 @@ Times are read in the workspace's time zone unless the dashboard sets its own.
 
 A new dashboard starts as a **draft**: "only you can see it until you publish it". Open it, check the figures, and choose **Publish**. A published dashboard in a Space is visible to everyone who can read that Space.
 
+A check compares two figures, counts rows, or works out what share of the data has a problem: "11.3% of 124 rows don't meet this. The limit is 2%." A check with nothing to look at is shown as unable to run, not as passed.
+
 A check can be set to block publishing. When you choose **Publish**, Socio runs those checks again on the current data, as you, with the dashboard's default settings. If one fails or can't run, the dashboard stays a draft and the page lists the checks to fix, with their figures. Nobody can skip them, admins included.
 
 The same checks run when you save a change to a dashboard that is already published, because the change shows at once. If one fails, nothing is saved and the published version stays as it was. Fix the data, or change the check in the definition. Drafts always save.

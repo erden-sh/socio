@@ -148,6 +148,25 @@ export function formatFigure(
     return numberFormat({ maximumFractionDigits: 2 }).format(value);
 }
 
+/** A share check's limit as text, exactly as written: "2%", "0.05%". */
+export const formatLimit = (max: number) => numberFormat({ style: 'percent', maximumFractionDigits: 10 }).format(max);
+
+/**
+ * A share check's share as text: one digit after the point, or as many as it
+ * takes not to read as its limit, 0% or 100% when it isn't (2.04% over a limit of 2%).
+ */
+export function formatShare(share: number, max: number) {
+    const others = [0, 1, max].filter((n) => n !== share).map(formatLimit);
+    let text = '';
+    for (let digits = 1; digits <= 10; digits++) {
+        text = numberFormat({ style: 'percent', maximumFractionDigits: digits }).format(share);
+        if (!others.includes(text)) {
+            break;
+        }
+    }
+    return text;
+}
+
 /** A change's ratio as a signed percent ("+6.3%", "−2.4%"). */
 export const formatRatio = (ratio: number) =>
     numberFormat({ style: 'percent', maximumFractionDigits: 1, minimumFractionDigits: 1, signDisplay: 'exceptZero' })
@@ -261,10 +280,24 @@ export interface CheckResult {
     /** Rows checked, and rows that didn't match. */
     rows?: number;
     unmatched?: number;
+    /**
+     * A share check's figures, beside `rows` and `unmatched` (what a client
+     * from before the kind shows): the share found and the most allowed, as
+     * fractions, and for a field's sum the whole it is of, with its column.
+     */
+    share?: number;
+    max?: number;
+    whole?: { value: number; column?: FigureColumn };
     /** Why it couldn’t run, in English: for agents and logs. A screen words `reasonCode`. */
     reason?: string;
     /** Why it couldn’t run, as a key the blocks translate (`blocks:checks.reason_<code>`). */
-    reasonCode?: 'no_access' | 'source_unavailable' | 'rate_limited' | 'query_failed';
+    reasonCode?:
+        | 'no_access'
+        | 'source_unavailable'
+        | 'rate_limited'
+        | 'query_failed'
+        | 'nothing_to_check'
+        | 'mixed_signs';
     /** What the reason’s words fill in. */
     reasonParams?: { source?: string };
     at: number;

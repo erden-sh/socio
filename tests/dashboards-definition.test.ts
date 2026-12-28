@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { dashboardDetailBody, dashboardRunBody, dashboardStateBody } from '@socio/shared/dashboards/api';
+import { formatLimit, formatShare } from '@socio/shared/dashboards/blocks';
 import {
     DASHBOARD_SCHEMA_PATH,
     dashboardDefinitionJsonSchema,
@@ -14,7 +15,9 @@ import {
     readDashboardDefinition,
     type DashboardCheck,
     type DashboardDefinition,
-    withoutOnFail,
+    readerForm,
+    compareCheck,
+    countCheck,
 } from '@socio/shared/dashboards/definition';
 import {
     futureBlockDashboard,
@@ -1005,7 +1008,109 @@ it('takes onFail on a check, except blocking on an informational one', () => {
         },
     ]);
     // A reader's form has every check, without the key; nothing else is copied or changed.
-    expect(withoutOnFail(withChecks({ onFail: 'mark' }))).toEqual(salesDashboard);
-    expect(withoutOnFail(salesDashboard)).toBe(salesDashboard);
-    expect(withoutOnFail(null)).toBeNull();
+    expect(readerForm(withChecks({ onFail: 'mark' }))).toEqual(salesDashboard);
+    expect(readerForm(salesDashboard)).toBe(salesDashboard);
+    expect(readerForm(null)).toBeNull();
+});
+
+describe('a share check', () => {
+    const share = (extra: Record<string, unknown> = {}) => ({
+        source: 'orders',
+        where: { field: 'region', op: 'is_empty' },
+        of: { op: 'count' },
+        max: 0.02,
+        ...extra,
+    });
+    const check = (extra: Record<string, unknown> = {}, base: Record<string, unknown> = {}) =>
+        ({ name: 'has_region', label: 'Orders have a region', ...base, share: share(extra) }) as DashboardCheck;
+    const sum = { of: { op: 'sum', field: 'amount' } };
+    const withCheck = (c: unknown) => ({ ...sales(), checks: [...sales().checks!, c] });
+    const problemsOf = (extra: Record<string, unknown>) =>
+        checkDashboardDefinition(json(withCheck(check(extra)))).problems.map((p) => p.path);
+
+    it('is checked where the author wrote it, each problem once', () => {
+        expect(problemsOf({})).toEqual([]);
+        expect(problemsOf(sum)).toEqual([]);
+        expect(problemsOf({ ...sum, where: { field: 'region', op: 'nope' } })).toEqual(['$.checks[3].share.where.op']);
+        expect(problemsOf({ of: { op: 'sum', field: 3 } })).toEqual(['$.checks[3].share.of.field']);
+        expect(problemsOf({ of: { op: 'avg', field: 'amount' } })).toEqual(['$.checks[3].share.of.op']);
+        expect(problemsOf({ where: undefined })).toEqual(['$.checks[3].share.where']);
+        expect(problemsOf({ source: 'nope' })).toEqual(['$.checks[3].share.source']);
+        // A percentage written as a whole number, 1 included, would never fail.
+        expect(checkDashboardDefinition(withCheck(check({ max: 1 }))).problems[0]).toMatchObject({
+            path: '$.checks[3].share.max',
+            message: 'Write the limit as a fraction below 1: 0.02 is 2%.',
+        });
+    });
+
+    it('passes up to its limit, and is unknown with nothing to divide or amounts of both signs', () => {
+        const rows = (unmatched: number, all: number, extra = {}) =>
+            evaluateCheck(check(extra), { rows: all, unmatched }, 1);
+        expect(rows(2, 100)).toMatchObject({ status: 'pass', share: 0.02, max: 0.02, rows: 100, unmatched: 2 });
+        expect(rows(3, 100).status).toBe('fail');
+        expect(rows(0, 100, { max: 0 }).status).toBe('pass');
+        expect(rows(0, 0)).toMatchObject({ status: 'unknown', reasonCode: 'nothing_to_check' });
+        expect(evaluateCheck(check(), {}, 1, { reasonCode: 'query_failed' })).toMatchObject({
+            status: 'unknown',
+            reasonCode: 'query_failed',
+        });
+        const amounts = (whole: number | null, part: number | null, lowest: number | null, highest: number | null) =>
+            evaluateCheck(check(sum), { rows: 9, unmatched: 1, whole, part, lowest, highest }, 1);
+        expect(amounts(200, 50, 0, 90)).toMatchObject({ status: 'fail', share: 0.25, whole: { value: 200 } });
+        expect(amounts(-200, -50, -90, -1)).toMatchObject({ status: 'fail', share: 0.25 });
+        expect(amounts(200, null, 1, 90)).toMatchObject({ status: 'pass', share: 0 });
+        expect(amounts(200, 0, -50, 90)).toMatchObject({ status: 'unknown', reasonCode: 'mixed_signs' });
+        expect(amounts(0, 0, 0, 0).reasonCode).toBe('nothing_to_check');
+        expect(amounts(null, null, null, null).reasonCode).toBe('nothing_to_check');
+    });
+
+    it('never shows a share as the limit, nothing or everything when it isn’t', () => {
+        setActiveLocale('en-US');
+        expect([formatShare(0.1129, 0.02), formatShare(0.02, 0.02), formatShare(0.0204, 0.02)]).toEqual([
+            '11.3%',
+            '2%',
+            '2.04%',
+        ]);
+        expect([formatShare(0.00001, 0), formatShare(0.99999, 0.02), formatShare(0, 0)]).toEqual([
+            '0.001%',
+            '99.999%',
+            '0%',
+        ]);
+        expect([formatLimit(0.0005), formatLimit(0.07)]).toEqual(['0.05%', '7%']);
+        const failing = evaluateCheck(check(), { rows: 124, unmatched: 14 }, 1);
+        const text = '{{ check.has_region.share }} {{ check.has_region.max }} {{ check.has_region.unmatched }}';
+        const d = sales();
+        Object.assign(d.blocks.notes!, { markdown: text });
+        expect(checkDashboardDefinition({ ...d, checks: [...d.checks!, check()] }).problems).toEqual([]);
+        expect(Object.values(bindingsFor(text, { results: {}, checks: [failing] }))).toEqual(['11.3%', '2%', '14']);
+    });
+
+    it('goes to a reader as a whole count check an older client keeps', () => {
+        const older = [compareCheck.omit({ onFail: true }), countCheck.omit({ onFail: true })];
+        const stored = withCheck(check({ ...sum, window: 'ytd', time: { field: 'paid_on' } }, { onFail: 'block' }));
+        const read = readerForm(stored) as { checks: Json[] };
+        expect(read.checks.every((c) => older.some((schema) => schema.safeParse(c).success))).toBe(true);
+        expect(read.checks[3]).toEqual({
+            name: 'has_region',
+            label: 'Orders have a region',
+            count: {
+                source: 'orders',
+                where: { field: 'region', op: 'is_empty' },
+                window: 'ytd',
+                time: { field: 'paid_on' },
+                expect: { lte: 0 },
+            },
+        });
+        expect(readerForm(read)).toBe(read);
+    });
+
+    it('explains itself in the JSON Schema', () => {
+        const kinds = (dashboardDefinitionJsonSchema() as Json).properties.checks.items.anyOf;
+        const { share: shape } = kinds.find((k: Json) => k.properties.share).properties;
+        expect(shape.required).toEqual(['source', 'where', 'of', 'max']);
+        expect(shape.properties.max).toMatchObject({ minimum: 0, exclusiveMaximum: 1 });
+        for (const [name, property] of Object.entries<Json>(shape.properties)) {
+            expect(name === 'source' || property.description, name).toBeTruthy();
+        }
+    });
 });

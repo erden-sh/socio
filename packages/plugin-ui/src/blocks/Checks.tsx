@@ -3,6 +3,8 @@ import { CircleCheck, CircleDashed, CircleHelp, CircleX } from 'lucide-react';
 import { Trans, useTranslation } from '@socio/i18n/react';
 import {
     formatFigure,
+    formatLimit,
+    formatShare,
     worstStatus,
     type CheckResult,
     type CheckStatus,
@@ -101,6 +103,20 @@ export function ChecksCard({
                                             }}
                                             components={{ b: <b /> }}
                                         />
+                                    ) : check.share !== undefined && check.max !== undefined ? (
+                                        <Trans
+                                            t={t}
+                                            i18nKey={check.whole ? 'blocks:checks.share-sum' : 'blocks:checks.share'}
+                                            count={check.rows ?? 0}
+                                            values={{
+                                                share: formatShare(check.share, check.max),
+                                                max: formatLimit(check.max),
+                                                whole: check.whole
+                                                    ? formatFigure(check.whole.value, check.whole.column)
+                                                    : '',
+                                            }}
+                                            components={{ b: <b /> }}
+                                        />
                                     ) : (
                                         <Trans
                                             t={t}
@@ -172,6 +188,10 @@ function reasonText(t: (key: string, options?: Record<string, unknown>) => strin
             return t('blocks:checks.reason_rate_limited');
         case 'query_failed':
             return t('blocks:checks.reason_query_failed');
+        case 'nothing_to_check':
+            return t('blocks:checks.reason_nothing_to_check');
+        case 'mixed_signs':
+            return t('blocks:checks.reason_mixed_signs');
         default:
             return check.reason ?? t('blocks:checks.cant-run');
     }
