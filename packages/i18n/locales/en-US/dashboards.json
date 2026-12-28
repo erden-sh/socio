@@ -123,6 +123,11 @@
         "take-theirs": "Load their version",
         "keep-mine": "Save mine over it"
     },
+    "failing": {
+        "title": "Checks to fix",
+        "publish": "Not published. These checks must pass first, with the dashboard’s default settings.",
+        "save": "Not saved. This dashboard is published, so these checks must pass first, with its default settings. The published version hasn’t changed."
+    },
     "problems": {
         "dashboard_too_large": "Keep a dashboard under {{kb, number}} KB.",
         "too_deep": "Nest at most {{max, number}} levels deep.",
@@ -149,6 +154,7 @@
         "one_highlight": "Highlight one tile at most.",
         "not_table_block": "“{{name}}” isn’t a table block.",
         "gap_not_info": "“{{name}}” isn’t an informational check (severity “info”).",
+        "info_never_blocks": "“{{name}}” is informational (severity “info”), so it can’t block publishing: remove one of the two.",
         "no_parameter": "There is no parameter “{{name}}”.",
         "parameter_misplaced": "A parameter fills a filter value or a window; to pick a field or measure, use a $switch.",
         "window_takes_window": "“{{name}}” is a choice; a window takes a window or date range parameter.",

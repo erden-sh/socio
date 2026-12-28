@@ -43,6 +43,7 @@ import {
     type UpdateDashboardBody,
 } from '@socio/shared/dashboards/api';
 import {
+    blockingChecks,
     checkDashboardDefinition,
     DASHBOARD_BLOCK_TYPES,
     DASHBOARD_LIMITS,
@@ -50,6 +51,7 @@ import {
     withSchemaRef,
     checkSides,
     readDashboardDefinition,
+    withoutOnFail,
     type DashboardDefinition,
     type ReadDefinition,
 } from '@socio/shared/dashboards/definition';
@@ -57,6 +59,7 @@ import { rememberedParams, resolveParams } from '@socio/shared/dashboards/params
 import {
     blockSource,
     dashboardTimeZone,
+    defaultParams,
     queryCombos,
     SWITCH_COMBINATIONS,
     resolveBlockQuery,
@@ -394,6 +397,53 @@ export class Dashboards {
         return checked.ok ? this.liveProblems(who, checked.definition) : checked.problems;
     }
 
+    /** A definition that saves for this reader now, or `400 dashboards.invalid`. */
+    private valid(who: string | DataReader, input: unknown): DashboardDefinition {
+        const checked = checkDashboardDefinition(input);
+        const problems = checked.ok ? this.liveProblems(who, checked.definition) : checked.problems;
+        if (!checked.ok || problems.length) {
+            throw invalid(problems);
+        }
+        return checked.definition;
+    }
+
+    /**
+     * Before a definition goes live (a publish, or a save of a published
+     * dashboard): its `onFail: "block"` checks, run past the cache as the
+     * person, with the dashboard's defaults rather than what they last chose.
+     * One that fails or can't run refuses it with those results, which hold
+     * only figures this person can read. Running takes a while, so the
+     * person's right to change the dashboard is checked again after; the
+     * write itself still names the version these checks ran for.
+     */
+    private async mustPass(who: string | DataReader, id: string, def: DashboardDefinition) {
+        const blocking = blockingChecks(def);
+        if (!blocking.length) {
+            return;
+        }
+        const { checks } = await this.runs.run(
+            who,
+            { ...def, blocks: {}, checks: blocking },
+            defaultParams(def),
+            { workspaceTimeZone: this.ports.workspaceTimeZone() },
+            { fresh: true, at: this.now() },
+        );
+        const failing = checks.filter((check) => check.status !== 'pass');
+        if (failing.length) {
+            const labels = failing.map((check) => check.label).join('; ');
+            throw new DashboardError(
+                `These checks must pass first: ${labels}.`,
+                409,
+                DASHBOARD_ROUTE_CODES.checksFailing,
+                {
+                    params: { checks: labels },
+                    checks: failing,
+                },
+            );
+        }
+        await this.editable(who, id);
+    }
+
     /**
      * Every query a definition can run (each block's, each table's detail,
      * each check side, for every value its switches can take) checked
@@ -686,9 +736,17 @@ export class Dashboards {
      * `baseVersion`, else `409 dashboards.conflict` with the current one
      * (no silent merge, no last write wins: decision 3). An agent or a
      * socio changes drafts only (`403 dashboards.drafts_only`), and a draft
-     * published while it worked is not changed: that is a conflict.
+     * published while it worked is not changed: that is a conflict. A
+     * published dashboard changes at once, so its blocking checks must pass
+     * on the new definition (`mustPass`). `partial`: the client wasn't sent
+     * the checks' `onFail`, so its save would remove them.
      */
-    async update(who: string | DataWriter, id: string, body: UpdateDashboardBody): Promise<DashboardResponse> {
+    async update(
+        who: string | DataWriter,
+        id: string,
+        body: UpdateDashboardBody,
+        { partial = false }: { partial?: boolean } = {},
+    ): Promise<DashboardResponse> {
         const writer = writerOf(who);
         const reader = writerReader(writer);
         const userId = writer.userId;
@@ -701,6 +759,13 @@ export class Dashboards {
                 DASHBOARD_AGENT_CODES.draftsOnly,
             );
         }
+        if (partial && withoutOnFail(d.definition) !== d.definition) {
+            throw new DashboardError(
+                'Copy your changes, reload this page, then make them again: this page is too old to edit this dashboard.',
+                409,
+                DASHBOARD_ROUTE_CODES.reloadToEdit,
+            );
+        }
         const conflict = async (current: StoredDashboard) =>
             new DashboardError(
                 'Someone saved this dashboard since you opened it. Keep yours, take theirs, or save yours as a new dashboard.',
@@ -711,16 +776,15 @@ export class Dashboards {
         if (d.version !== body.baseVersion) {
             throw await conflict(d);
         }
-        const problems = this.problems(reader, body.definition);
-        if (problems.length) {
-            throw invalid(problems);
+        const definition = this.valid(reader, body.definition);
+        if (d.status === 'published') {
+            await this.mustPass(reader, id, definition);
         }
-        const definition = checkDashboardDefinition(body.definition) as { ok: true; definition: DashboardDefinition };
         const saved = await this.ports.repo.save(
             id,
             {
-                title: definition.definition.title,
-                definition: withSchemaRef(definition.definition),
+                title: definition.title,
+                definition: withSchemaRef(definition),
                 updatedBy: userId,
                 updatedAt: this.now(),
                 updatedVia: writerVia(writer),
@@ -738,15 +802,15 @@ export class Dashboards {
         return (await this.read(reader, id)).answer;
     }
 
-    /** `POST /dashboards/:id/publish`: the person it is for makes a draft visible to the Space. */
+    /**
+     * `POST /dashboards/:id/publish`: the person it is for makes a draft
+     * visible to the Space, once its blocking checks pass (`mustPass`).
+     */
     async publish(userId: string, id: string): Promise<DashboardResponse> {
         const d = await this.editable(userId, id);
         if (d.status === 'draft') {
             // The same checks as a save, for this person now: a source may have changed since the draft was made.
-            const problems = this.problems(userId, d.definition);
-            if (problems.length) {
-                throw invalid(problems);
-            }
+            await this.mustPass(userId, id, this.valid(userId, d.definition));
             if (!(await this.ports.repo.publish(id, userId, this.now(), d.version))) {
                 const now = await this.ports.repo.get(id);
                 if (!now || !this.sees(userId, now)) {

@@ -37,6 +37,10 @@ Times are read in the workspace's time zone unless the dashboard sets its own.
 
 A new dashboard starts as a **draft**: "only you can see it until you publish it". Open it, check the figures, and choose **Publish**. A published dashboard in a Space is visible to everyone who can read that Space.
 
+A check can be set to block publishing. When you choose **Publish**, Socio runs those checks again on the current data, as you, with the dashboard's default settings. If one fails or can't run, the dashboard stays a draft and the page lists the checks to fix, with their figures. Nobody can skip them, admins included.
+
+The same checks run when you save a change to a dashboard that is already published, because the change shows at once. If one fails, nothing is saved and the published version stays as it was. Fix the data, or change the check in the definition. Drafts always save.
+
 A personal dashboard, one that isn't in any Space, is only ever yours, published or not.
 
 Dashboards made by an agent you connected are drafts too. An agent only makes drafts for you; it never publishes, never shares, and never changes a dashboard that is already published (it makes a draft copy instead). A draft an agent made for you shows in your list with the **Draft** label, and only you see it. Review the figures against the data, read the text it wrote, and publish only what you would sign. See [Connected agents](/docs/connected-agents).
@@ -47,7 +51,7 @@ Choose **New dashboard** on the list (or **Ask a socio** when you have none yet)
 
 To write the dashboard yourself, choose **Advanced: write the definition** next to **New dashboard** on the list. The editor takes the definition as JSON. Choose **Where**: **Personal**, or a Space you edit. **Check** lists every problem with its place in the definition, and compares each query with the live tables, as you. **Create** (or **Save**, when editing) saves it, and a save with problems is refused.
 
-A definition has at most 40 blocks, 10 data sources, 10 settings and 40 checks, and is at most 256 KB. The format, with an example, is in [Data and dashboards for agents](/docs/data-for-agents); it is the same one an agent writes.
+A definition has at most 40 blocks, 10 data sources, 10 settings and 40 checks, and is at most 256 KB. The format, with an example, is in [Data and dashboards for agents](/docs/data-for-agents); it is the same one an agent writes. To make a check block publishing, add `"onFail": "block"` to it.
 
 If someone saved the dashboard while you were editing, the editor says so, with the version number, and offers **Load their version** or **Save mine over it**. Each save is kept as a version.
 

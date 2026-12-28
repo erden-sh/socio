@@ -112,3 +112,40 @@ it('keeps the text read-only while a new dashboard is created', async () => {
     await until(() => router.state.location.pathname === '/dashboards/db1/edit', 'the new route');
     await until(() => !!json() && !json().readOnly, 'the editor again');
 });
+
+it('asks for the whole definition to edit, and says which checks stopped a save', async () => {
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+        asked.push(`${init?.method ?? 'GET'} ${input}`);
+        return init?.method === 'PUT'
+            ? Response.json(
+                  {
+                      error: 'These checks must pass first: Has a region.',
+                      code: 'dashboards.checks_failing',
+                      checks: [
+                          { name: 'region', label: 'Has a region', status: 'fail', rows: 12, unmatched: 3, at: 1 },
+                      ],
+                  },
+                  { status: 409 },
+              )
+            : Response.json(created);
+    });
+    const router = createMemoryRouter([{ path: '/dashboards/:id/edit', element: <DashboardEditor id="db1" /> }], {
+        initialEntries: ['/dashboards/db1/edit'],
+    });
+    act(() =>
+        root.render(
+            <ShellContext.Provider value={shell}>
+                <RouterProvider router={router} />
+            </ShellContext.Provider>,
+        ),
+    );
+    const save = () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Save')!;
+    await until(() => !!save(), 'the editor');
+    await act(async () => save().click());
+    const failing = () => document.querySelector('[data-slot="dashboard-failing-checks"]');
+    await until(() => !!failing(), 'the failing checks');
+    expect(failing()!.textContent).toContain('Not saved.');
+    expect(failing()!.textContent).toContain('Has a region');
+    expect(asked).toEqual(['GET /api/dashboards/db1?form=edit', 'PUT /api/dashboards/db1?form=edit']);
+});

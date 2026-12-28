@@ -79,7 +79,7 @@ A dataset `ds_example` has an `orders` table: `id`, `region` (text), `status` (t
 
 ## The definition
 
-`schema` (`1`), `title` (1 to 160 characters), `sources`, `layout`, `blocks`, and optionally `description`, `timeZone`, `parameters` and `checks`. Unknown keys are refused. Names use letters, digits and `_`, up to 63 characters.
+`schema` (`1`), `title` (1 to 160 characters), `sources`, `layout`, `blocks`, and optionally `description`, `timeZone`, `parameters` and `checks` (a check with `onFail: "block"` must pass before the person can publish). Unknown keys are refused. Names use letters, digits and `_`, up to 63 characters.
 
 - `layout.rows`: each `{ "blocks": [names], "widths"?: [1 to 12 each] }`, at most 4 blocks a row. Every block is placed exactly once.
 - At most 40 blocks, 10 sources, 8 tiles in a block, 6 series in a chart, 20 columns in a table.

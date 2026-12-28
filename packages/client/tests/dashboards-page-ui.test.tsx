@@ -63,12 +63,19 @@ let server: {
     state: () => Promise<unknown> | unknown;
     run: (body: { params: Record<string, unknown> }) => DashboardRunResponse | Promise<DashboardRunResponse>;
     detail: () => typeof salesDetail;
+    publish: () => Response;
 };
 
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     requests = [];
-    server = { dashboard: () => stored(3), run: () => salesRun, detail: () => salesDetail, state: () => ({}) };
+    server = {
+        dashboard: () => stored(3),
+        run: () => salesRun,
+        detail: () => salesDetail,
+        state: () => ({}),
+        publish: () => Response.json(stored(4)),
+    };
     vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
         const url = new URL(input, 'http://app.test');
         const method = init?.method ?? 'GET';
@@ -77,6 +84,9 @@ beforeEach(() => {
         if (url.pathname === '/api/dashboards/db1') {
             const stored = await server.dashboard();
             return stored instanceof Response ? stored : Response.json(stored);
+        }
+        if (url.pathname.endsWith('/publish')) {
+            return server.publish();
         }
         const answer = url.pathname.endsWith('/state')
             ? await server.state()
@@ -456,4 +466,47 @@ describe('the list’s "Recently viewed"', () => {
         await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
         expect(readRecent('u-ada')).toEqual([]);
     });
+});
+
+it('lists the checks that stopped a publish with their figures, until one goes through', async () => {
+    const draft = stored(3);
+    Object.assign(draft.dashboard, { status: 'draft', canPublish: true });
+    server.dashboard = () => draft;
+    server.publish = () =>
+        Response.json(
+            {
+                error: 'These checks must pass first: Payouts match.',
+                code: 'dashboards.checks_failing',
+                checks: [
+                    {
+                        name: 'payouts',
+                        label: 'Payouts match',
+                        status: 'fail',
+                        left: 125000,
+                        right: 100000,
+                        difference: 25000,
+                        tolerance: 0,
+                        format: { name: 'value', kind: 'currency', currency: 'USD', minorUnits: true },
+                        at: 1,
+                    },
+                    { name: 'region', label: 'Has a region', status: 'unknown', reasonCode: 'query_failed', at: 1 },
+                ],
+            },
+            { status: 409 },
+        );
+    render('/dashboards/db1');
+    const publish = () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Publish')!;
+    const failing = () => document.querySelector('[data-slot="dashboard-failing-checks"]');
+    await until(() => !!publish(), 'the page');
+    await act(async () => publish().click());
+    await until(() => !!failing(), 'the failing checks');
+    expect(failing()!.textContent).toContain('Not published.');
+    expect(failing()!.textContent).toContain('Payouts match');
+    // Each check's figures read by its own column: cents as dollars.
+    expect(failing()!.textContent).toContain('$1,250');
+    expect(failing()!.textContent).toContain('Has a region');
+    server.publish = () => Response.json(stored(4));
+    await act(async () => publish().click());
+    await until(() => loads().length === 2, 'the dashboard loaded again');
+    expect(failing()).toBeNull();
 });
