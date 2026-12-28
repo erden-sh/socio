@@ -1,7 +1,7 @@
-import { and, asc, count, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 
 import type { SqliteData } from '@socio/data/open';
-import type { DashboardState } from '@socio/shared/dashboards/api';
+import { DASHBOARD_EVENTS, type DashboardEvent, type DashboardState } from '@socio/shared/dashboards/api';
 
 import {
     viaOf,
@@ -88,7 +88,8 @@ export class SqliteDashboards implements DashboardRepository {
         const row = await this.db
             .select({ n: count() })
             .from(d)
-            .where(and(isNull(d.deletedAt), eq(d.status, 'draft'), eq(d.createdFor, userId)))
+            // One the person published and returned to draft is theirs, no longer an agent's.
+            .where(and(isNull(d.deletedAt), eq(d.status, 'draft'), eq(d.createdFor, userId), isNull(d.publishedAt)))
             .get();
         return Number(row?.n ?? 0);
     }
@@ -154,12 +155,26 @@ export class SqliteDashboards implements DashboardRepository {
     }
 
     publish(id: string, by: string, at: number, baseVersion: number) {
-        return this.write('publish dashboard', async () => {
+        return this.happened('published', id, by, at, baseVersion);
+    }
+
+    move(id: string, event: 'returned_to_draft' | 'unshared', by: string, at: number, baseVersion: number) {
+        return this.happened(event, id, by, at, baseVersion);
+    }
+
+    /** A change of status or place, not of the definition: a version of its own, named by its event. */
+    private happened(event: DashboardEvent, id: string, by: string, at: number, baseVersion: number) {
+        const [change, from] = {
+            published: [{ status: 'published', publishedAt: at }, eq(d.status, 'draft')],
+            returned_to_draft: [{ status: 'draft' }, eq(d.status, 'published')],
+            unshared: [{ spaceId: null }, isNotNull(d.spaceId)],
+        }[event] as [Partial<typeof d.$inferInsert>, SQL];
+        return this.write(`dashboard ${event}`, async () => {
             const version = baseVersion + 1;
             const { changes } = await this.db
                 .update(d)
-                .set({ status: 'published', publishedAt: at, updatedAt: at, updatedBy: by, updatedVia: null, version })
-                .where(and(live(id), eq(d.status, 'draft'), eq(d.version, baseVersion)))
+                .set({ ...change, updatedAt: at, updatedBy: by, updatedVia: null, version })
+                .where(and(live(id), from, eq(d.version, baseVersion)))
                 .run();
             if (Number(changes) === 0) {
                 return false;
@@ -175,7 +190,7 @@ export class SqliteDashboards implements DashboardRepository {
                     savedBy: by,
                     savedAt: at,
                     savedVia: null,
-                    savedEvent: 'published',
+                    savedEvent: event,
                 })
                 .run();
             return true;
@@ -205,10 +220,11 @@ export class SqliteDashboards implements DashboardRepository {
             .all();
         return rows.map(({ savedVia, savedEvent, ...row }) => {
             const via = viaOf(savedVia);
+            const event = DASHBOARD_EVENTS.find((known) => known === savedEvent);
             return {
                 ...row,
                 ...(via ? { via } : {}),
-                ...(savedEvent === 'published' ? { event: 'published' as const } : {}),
+                ...(event ? { event } : {}),
             };
         });
     }

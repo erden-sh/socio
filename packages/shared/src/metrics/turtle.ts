@@ -93,7 +93,10 @@ export function metricsTurtle(metrics: readonly ResolvedMetric[], ns: MetricName
                 ...(comparedBecause === undefined ? [] : [`an:comparedBecause ${turtleString(comparedBecause)}`]),
                 ...(unit.unit === 'money' ? [`an:basis ${BASES[unit.basis]}`] : []),
                 `an:unit ${turtleString(unit.unit)}`,
-                ...(unit.unit === 'money' ? [`an:currency ${turtleString(unit.currency)}`] : []),
+                // Whether figures are in cents: the same amount is a hundred times another without it.
+                ...(unit.unit === 'money'
+                    ? [`an:currency ${turtleString(unit.currency)}`, `an:minorUnits ${unit.minorUnits}`]
+                    : []),
                 // The rest, and a ratio's pinned versions, which the lines above don't say.
                 `an:definition ${turtleString(canonicalJson(rest))}`,
             ];

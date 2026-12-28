@@ -978,6 +978,10 @@ export interface DataSpecsShape {
      * scratch dataset (CB-645), from one listing: one data operation.
      */
     listing(reader: DataReader): { sources: DataSourceSummary[]; ownScratchOnly: boolean };
+    /** Whether a person may read a dataset now: the check a run makes, without running or auditing anything. */
+    readsDataset(userId: string, datasetId: string): boolean;
+    /** The ids of the workspace's active people, never a service account's. */
+    activePeople(): string[];
     /** One dataset's tables and fields as the reader reads them, no rows; throws the data space's 404. */
     describe(reader: DataReader, datasetId: string): DataSourceDescription;
     /**

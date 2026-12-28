@@ -77,14 +77,16 @@ describe('units', () => {
             unit,
             version: 1,
         });
-        const codes = (edit: (d: Json) => void, parts: Parameters<typeof checkRatioParts>[1]) =>
+        const check = (edit: (d: Json) => void, parts: Parameters<typeof checkRatioParts>[1]) =>
             checkRatioParts(
                 passing(refundRate, (d) => {
                     d.numerator.metric = 'refunds_paid';
                     edit(d);
                 }),
                 parts,
-            ).map((p) => `${p.path} ${p.code}`);
+            );
+        const codes = (edit: (d: Json) => void, parts: Parameters<typeof checkRatioParts>[1]) =>
+            check(edit, parts).problems.map((p) => `${p.path} ${p.code}`);
         const why = (d: Json) => (d.comparedBecause = 'How much of what we booked has been paid.');
         const same = { numerator: refunds(money('collected')), denominator: gross(money('collected')) };
         const two = { numerator: refunds(money('collected')), denominator: gross(money('booked')) };
@@ -105,5 +107,30 @@ describe('units', () => {
         // The version pinned, of the metric named, and no other.
         expect(codes((d) => (d.numerator.version = 3), same)).toEqual(['$.numerator part_mismatch']);
         expect(codes((d) => (d.denominator.metric = 'net_sales'), same)).toEqual(['$.denominator part_mismatch']);
+        // Like over like is a percentage; money over a count is money; the rest is a number.
+        const unit = (a: MetricUnit, b: MetricUnit) => {
+            const checked = check(why, { numerator: refunds(a), denominator: gross(b) });
+            return checked.ok && checked.unit;
+        };
+        const [usd, count, number] = [money('collected'), { unit: 'count' }, { unit: 'number' }] as const;
+        expect(unit(usd, money('booked'))).toEqual({ unit: 'percent' });
+        expect(unit(count, count)).toEqual({ unit: 'percent' });
+        expect(unit(usd, count)).toEqual(usd);
+        expect(unit(count, usd)).toEqual({ unit: 'number' });
+        expect(unit(number, count)).toEqual({ unit: 'number' });
+    });
+
+    it('never sums a percentage', () => {
+        const share: FieldSetting[] = [{ column: 'amount_cents', kind: 'percent' }];
+        for (const make of [netSales, openOrders]) {
+            expect(units(passing(make), share)).toContain('$.measures[0].op percent_sum');
+        }
+        for (const op of ['avg', 'min', 'max']) {
+            const level = passing(openOrders, (d) => {
+                delete d.basis;
+                d.measures[0].op = op;
+            });
+            expect(units(level, share)).toEqual({ unit: 'percent' });
+        }
     });
 });

@@ -11,6 +11,7 @@ import {
     spaceOfKey,
     type StoredDashboard,
 } from '../../src/sync/dashboard-copies';
+import { readDashboardList } from '../../src/sync/dashboard-reader';
 import { DashboardSourceError } from '../../src/sync/dashboard-source';
 import { createPagesStore, type PagesStore } from '../../src/sync/page-store';
 
@@ -110,6 +111,30 @@ describe('dashboard copies’ keys', () => {
 });
 
 describe('dashboard copies on disk', () => {
+    it('drops what the server’s list no longer names, tells its reader, and keeps a copy newer than the list', async () => {
+        const s = await setup();
+        await s.makeStore().dashboards.put('everyday', 'unshared', stored('unshared', 'everyday'));
+        // A cold start: the copy is found by its key.
+        const pages = s.makeStore().dashboards;
+        await pages.put('everyday', 'db1', stored('db1', 'everyday'));
+        await pages.put(null, 'new', { ...stored('new', null), storedAt: 5_000 });
+        const lost: string[] = [];
+        pages.onLose((id, refused) => lost.push(`${id} ${refused.code}`));
+        const source = {
+            list: async () => ({ schema: 1 as const, dashboards: [response('db1', 'everyday').dashboard] }),
+        };
+        await readDashboardList(source, pages, () => {}, { now: () => 5_000 });
+        expect(lost).toEqual(['unshared dashboards.not_found']);
+        await pages.flush();
+        expect(await s.onDisk()).toEqual(['list', 'p/new/', 's/everyday/db1/']);
+        // No answer drops nothing.
+        const offline = async () => {
+            throw new DashboardSourceError('offline', 'no answer');
+        };
+        await readDashboardList({ list: offline }, pages, () => {}, { now: () => 9_000 });
+        expect(lost).toHaveLength(1);
+    });
+
     it('keeps a dashboard with its run and the list, and a new store reads them back', async () => {
         const s = await setup();
         const pages = s.makeStore();

@@ -13,6 +13,9 @@ export type MetricUnit =
     | { unit: 'money'; basis: MoneyBasis; currency: string; minorUnits: boolean }
     | { unit: 'count' | 'percent' | 'number' };
 
+/** A metric's unit, or everything that keeps it from having one. */
+export type UnitCheck = { ok: true; unit: MetricUnit; problems: [] } | { ok: false; problems: SpecProblem[] };
+
 /** A metric with its unit, once `checkMetricUnits` has passed it. */
 export interface ResolvedMetric {
     definition: MetricDefinition;
@@ -30,10 +33,7 @@ export interface ResolvedPart extends ResolvedMetric {
  * are the source's field settings that fit their columns. A ratio reads
  * no columns: check it with `checkRatioParts`.
  */
-export function checkMetricUnits(
-    def: MetricDefinition,
-    settings: readonly FieldSetting[],
-): { ok: true; unit: MetricUnit; problems: [] } | { ok: false; problems: SpecProblem[] } {
+export function checkMetricUnits(def: MetricDefinition, settings: readonly FieldSetting[]): UnitCheck {
     const problems: SpecProblem[] = [];
     const measures = def.measures ?? [];
     type Amount = { kind: 'count' | 'percent' | 'number' } | { kind: 'money'; currency: string; minorUnits: boolean };
@@ -54,6 +54,17 @@ export function checkMetricUnits(
                 coded(at, 'unit_needed', `Say what "${field}" holds: money, a count, a percentage or a plain number.`, {
                     field,
                 }),
+            );
+            return;
+        }
+        if (setting.kind === 'percent' && m.op === 'sum') {
+            problems.push(
+                coded(
+                    specPath(['measures', i, 'op']),
+                    'percent_sum',
+                    `Percentages don’t add up, so "${field}" can’t be summed: define a ratio of two metrics.`,
+                    { field },
+                ),
             );
             return;
         }
@@ -122,15 +133,17 @@ export function checkMetricUnits(
 }
 
 /**
- * What is wrong between a ratio and the two metric versions it pins; a
- * part that can't be found is left out. A flow over a balance is fine
+ * A ratio's unit from the two metric versions it pins, or what is wrong
+ * between them; a part that can't be found is left out. Like over like is
+ * a percentage, money over anything else is that money (an average order),
+ * and the rest is a plain number. A flow over a balance is fine
  * (sales per unit of stock): over a range, the flow is its sum and the
  * balance its last value.
  */
 export function checkRatioParts(
     def: MetricDefinition,
     parts: { numerator?: ResolvedPart; denominator?: ResolvedPart },
-): SpecProblem[] {
+): UnitCheck {
     const problems: SpecProblem[] = [];
     for (const side of ['numerator', 'denominator'] as const) {
         const part = parts[side];
@@ -177,5 +190,9 @@ export function checkRatioParts(
             );
         }
     }
-    return problems;
+    if (problems.length || !a || !b) {
+        return { ok: false, problems };
+    }
+    const unit: MetricUnit = a.unit === b.unit ? { unit: 'percent' } : a.unit === 'money' ? a : { unit: 'number' };
+    return { ok: true, unit, problems: [] };
 }
