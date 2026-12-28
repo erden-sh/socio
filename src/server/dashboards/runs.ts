@@ -521,6 +521,9 @@ export class DashboardRuns {
                     } else if (answer.code === DASHBOARD_RUN_CODES.sourceUnavailable) {
                         reason = 'Plugin data sources aren’t available yet.';
                         reasonCode = 'source_unavailable';
+                    } else if (answer.code === DASHBOARD_RUN_CODES.rateLimited) {
+                        reason = 'Too many queries just now. Wait a minute, then try again.';
+                        reasonCode = 'rate_limited';
                     } else {
                         reason = 'Its query didn’t run.';
                         reasonCode = 'query_failed';

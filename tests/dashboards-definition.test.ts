@@ -14,6 +14,7 @@ import {
     readDashboardDefinition,
     type DashboardCheck,
     type DashboardDefinition,
+    withoutOnFail,
 } from '@socio/shared/dashboards/definition';
 import {
     futureBlockDashboard,
@@ -984,4 +985,27 @@ describe('the definition’s JSON Schema ($schema)', () => {
         );
         expect(withSchemaRef<{ $schema?: string }>({}).$schema).toBe(DASHBOARD_SCHEMA_PATH);
     });
+});
+
+it('takes onFail on a check, except blocking on an informational one', () => {
+    const withChecks = (extra: Record<string, unknown>) => ({
+        ...salesDashboard,
+        checks: salesDashboard.checks!.map((check) => ({ ...check, ...extra })),
+    });
+    expect(checkDashboardDefinition(withChecks({ onFail: 'mark' })).ok).toBe(true);
+    expect(checkDashboardDefinition(withChecks({ onFail: 'stop' })).ok).toBe(false);
+    const informational = salesDashboard.checks!.findIndex((check) => 'severity' in check);
+    const name = salesDashboard.checks![informational]!.name;
+    expect(checkDashboardDefinition(withChecks({ onFail: 'block' })).problems).toEqual([
+        {
+            path: `$.checks[${informational}].onFail`,
+            code: 'info_never_blocks',
+            message: `"${name}" is informational (severity "info"), so it can't block publishing: remove one of the two.`,
+            params: { name },
+        },
+    ]);
+    // A reader's form has every check, without the key; nothing else is copied or changed.
+    expect(withoutOnFail(withChecks({ onFail: 'mark' }))).toEqual(salesDashboard);
+    expect(withoutOnFail(salesDashboard)).toBe(salesDashboard);
+    expect(withoutOnFail(null)).toBeNull();
 });

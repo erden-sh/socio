@@ -234,10 +234,17 @@ A parameter fills a **slot** in a block's query, and nothing else; it never beco
 
 A check says whether the data can be trusted. It is one of:
 
-- `{ name, label, severity?, compare: { left, right, tolerance? } }`: two aggregates that should agree. A side is `{ source, measure: { op, field?, where? }, filter?, time?, window? }`, with `op` one of `count`, `count_distinct`, `sum`, `avg`, `min`, `max`. `tolerance` is `{ abs?, rel? }` (`rel` from 0 to 1). It passes when the difference is within it.
-- `{ name, label, severity?, count: { source, where, filter?, time?, window?, expect } }`: rows matching `where`. `expect` is `"zero"`, `"nonzero"` or `{ lte: n }`.
+- `{ name, label, severity?, onFail?, compare: { left, right, tolerance? } }`: two aggregates that should agree. A side is `{ source, measure: { op, field?, where? }, filter?, time?, window? }`, with `op` one of `count`, `count_distinct`, `sum`, `avg`, `min`, `max`. `tolerance` is `{ abs?, rel? }` (`rel` from 0 to 1). It passes when the difference is within it.
+- `{ name, label, severity?, onFail?, count: { source, where, filter?, time?, window?, expect } }`: rows matching `where`. `expect` is `"zero"`, `"nonzero"` or `{ lte: n }`.
 
 `severity: "info"` marks a check that is listed under known gaps and never fails the dashboard's status.
+
+`onFail` says what a check that isn't passing stops:
+
+- `"mark"`, the default, stops nothing. The blocks that name the check in `unverifiedWhen` are marked unverified, as they are with `"block"`.
+- `"block"` also stops the person from publishing the dashboard, and from saving a change to it once it is published, until the check passes. A check that can't run counts as failing, so don't use `"block"` on a plugin's source. It can't be combined with `severity: "info"`.
+
+The blocking checks run when the person publishes or saves: past the cache, as that person, with the dashboard's default parameters. Nobody can override them. Use `"block"` for a check that means the figures are wrong, and look at its result in `preview_dashboard` before you hand the draft over.
 
 ### Saving
 
