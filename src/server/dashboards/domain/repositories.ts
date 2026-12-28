@@ -18,6 +18,7 @@ export interface StoredDashboard {
     updatedBy: string;
     /** The agent or socio the last save came through (`agent:<grantId>`, `socio:<dotId>`); null for the person's own. */
     updatedVia: string | null;
+    /** When it was last published; kept when it returns to draft. */
     publishedAt: number | null;
 }
 
@@ -49,7 +50,7 @@ export interface DashboardRepository {
     get(id: string): Promise<StoredDashboard | undefined>;
     /** Live dashboards that are personal to `userId`, made for them, or in one of `spaceIds`. */
     candidates(userId: string, spaceIds: readonly string[]): Promise<StoredDashboardListing[]>;
-    /** The live drafts an agent or a socio made for `userId` (`createdFor`) that nobody has published or deleted. */
+    /** The live drafts an agent or a socio made for `userId` (`createdFor`) that nobody ever published or deleted. */
     countAgentDrafts(userId: string): Promise<number>;
     /**
      * A new dashboard at version 1, with its first version. With
@@ -75,6 +76,18 @@ export interface DashboardRepository {
      * `baseVersion` any more.
      */
     publish(id: string, by: string, at: number, baseVersion: number): Promise<boolean>;
+    /**
+     * A published dashboard returned to draft, or one in a Space moved to its
+     * owner's own, as version `baseVersion + 1` (a history entry with the same
+     * definition); false when it is no longer that at `baseVersion`.
+     */
+    move(
+        id: string,
+        event: 'returned_to_draft' | 'unshared',
+        by: string,
+        at: number,
+        baseVersion: number,
+    ): Promise<boolean>;
     /** Soft-deleted; false when it was already gone. */
     remove(id: string, by: string, at: number): Promise<boolean>;
     versions(id: string): Promise<DashboardVersion[]>;
