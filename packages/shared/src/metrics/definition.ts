@@ -5,10 +5,10 @@
  * (`../dataset-query/spec.ts`); nothing here holds SQL.
  *
  * - `checkMetricDefinition` is what a save must pass: the strict schema,
- *   then the rules of the metric's kind, every problem at once with its
- *   JSON path. `./units.ts` then checks it against the source's field
- *   settings, and a ratio against its two parts; the server checks the
- *   query against the live table.
+ *   then the rules of the metric's kind, each problem with its JSON path.
+ *   `./units.ts` then checks it against the source's field settings, and a
+ *   ratio against its two parts; the server checks the query against the
+ *   live table.
  * - `readMetricDefinition` is what a client reads: a metric a newer
  *   schema shaped differently is kept as `unsupported` with its name,
  *   label and meaning, never dropped.
@@ -119,9 +119,10 @@ export type MetricCheck =
 type Path = Array<string | number>;
 
 /**
- * Whether `input` is a definition a save accepts, with every problem at
- * once: the fields with the right shape are held to the rules even when
- * another field has the wrong one.
+ * Whether `input` is a definition a save accepts. Lists every shape
+ * problem, and every broken rule of the top-level fields whose shape is
+ * right. A field with a wrong part (one measure's name, say) is held to
+ * the rules once its shape is fixed.
  */
 export function checkMetricDefinition(input: unknown): MetricCheck {
     const hostile = hostileJson(input);
@@ -157,7 +158,7 @@ export function checkMetricDefinition(input: unknown): MetricCheck {
 const shapeCode = (message: string) =>
     message === NAME_FORMAT ? 'name_format' : message === NAME_RESERVED ? 'name_reserved' : 'shape_wrong';
 
-/** The rules' problems for the fields of `input` that have the right shape, once its kind does. */
+/** The rules' problems for the top-level fields of `input` that have the right shape, once its kind does. */
 function readableProblems(input: unknown): SpecProblem[] {
     const kind = metricDefinition.pick({ kind: true }).strip().safeParse(input);
     if (!kind.success) {
