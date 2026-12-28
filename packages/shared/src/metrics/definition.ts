@@ -5,7 +5,8 @@
  * (`../dataset-query/spec.ts`); nothing here holds SQL.
  *
  * - `checkMetricDefinition` is what a save must pass: the strict schema,
- *   then the rules of the metric's kind, each problem with its JSON path. The server checks the query against the live table.
+ *   then the rules of the metric's kind, each problem with its JSON path.
+ *   The server checks the query against the live table.
  * - `readMetricDefinition` is what a client reads: a metric a newer
  *   schema shaped differently is kept as `unsupported` with its name,
  *   label and meaning, never dropped.
