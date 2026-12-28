@@ -271,4 +271,16 @@ describe('reaching it', () => {
             /__DEV__ && process\.env\.EXPO_PUBLIC_FACTORY_FIXTURE === '1'\s*\?[^:]*require\('\.\/dev\/fixture-broker'\)/,
         );
     });
+
+    it("keeps the Workspaces sheet's fixtures to the same switch (board U1)", () => {
+        const users = sources(SRC).filter(
+            (file) => !file.includes('/dev/') && readFileSync(file, 'utf8').includes('fixture-workspaces'),
+        );
+        expect(users.map((file) => file.slice(SRC.length + 1))).toEqual(['factory/workspaces-sheet.tsx']);
+        const sheet = readFileSync(join(SRC, 'factory/workspaces-sheet.tsx'), 'utf8');
+        expect(sheet).not.toMatch(/^import[^;]*fixture-workspaces/m);
+        expect(sheet).toMatch(
+            /__DEV__ && process\.env\.EXPO_PUBLIC_FACTORY_FIXTURE === '1'\s*\?[^:]*require\('\.\/dev\/fixture-workspaces'\)/,
+        );
+    });
 });

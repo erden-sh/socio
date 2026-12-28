@@ -13,7 +13,12 @@ import { useNativeBar } from '../navigation/native-bar';
 import { debounced } from '../net/factory/debounce';
 import { CHANGE_DELAY_MS, type ResourceState } from '../net/factory/resource';
 import type { FactorySession, SessionsList } from '../net/factory/sessions';
-import { type TranscriptReader, type TranscriptView, transcriptReaderFor } from '../net/factory/transcript';
+import {
+    type TranscriptProblem,
+    type TranscriptReader,
+    type TranscriptView,
+    transcriptReaderFor,
+} from '../net/factory/transcript';
 import type { BrokerConnection } from '../net/factory/waiting';
 import { Banner, keyboardScroll, Screen, Text, usePullToRefresh } from '../ui';
 
@@ -31,6 +36,7 @@ import {
     EARLIER_HINT,
     liveSubtitle,
     NOTHING_YET,
+    READING_TRANSCRIPT,
     transcriptRows,
     UNREADABLE,
     workingLine,
@@ -105,17 +111,29 @@ export function freshest(
     return { ...session, name: head.name === '' ? session.name : head.name, state: head.state, since: head.since };
 }
 
-/** The transcript read as a resource state, for the failure banners (offline with the copy's time). */
-export function transcriptState(view: TranscriptView): ResourceState<unknown> {
-    return view.problem === null
-        ? { kind: 'loading' }
-        : {
-              kind: 'failed',
-              message: view.problem.message,
-              unreachable: view.problem.unreachable,
-              list: view.readAt === null ? null : view.items,
-              readAt: view.readAt,
-          };
+/**
+ * The transcript's reads as resource states, for the failure banners: one per read that failed (Sol r3 on #524), so a
+ * lasting refusal of one shows beside a temporary failure of the other (offline with the copy's time; each Retry reads
+ * its own read again).
+ */
+export function transcriptStates(
+    view: TranscriptView,
+    reader?: Pick<TranscriptReader, 'refresh' | 'loadEarlier'>,
+): readonly ResourceState<unknown>[] {
+    const state = (problem: TranscriptProblem, retry: (() => Promise<void>) | undefined): ResourceState<unknown> => ({
+        kind: 'failed',
+        message: problem.message,
+        unreachable: problem.unreachable,
+        temporary: problem.temporary,
+        list: view.readAt === null ? null : view.items,
+        readAt: view.readAt,
+        ...(retry === undefined ? {} : { retry }),
+    });
+    const { since, earlier } = view.problems;
+    return [
+        ...(since === null ? [] : [state(since, reader?.refresh)]),
+        ...(earlier === null ? [] : [state(earlier, reader?.loadEarlier)]),
+    ];
 }
 
 function ConnectedSession({ connection, id }: { readonly connection: BrokerConnection; readonly id: string }) {
@@ -266,6 +284,18 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
                 contentInsetAdjustmentBehavior="never"
                 contentContainerStyle={{ padding: 16, paddingTop: 16 + barInset }}
             />
+            {/* Until the transcript's first answer, a placeholder where it will be: the page never opens
+                blank (the 6053 feedback). A failed read says so in the banners instead. */}
+            {view.readAt === null && view.problems.since === null && !gone ? (
+                <View
+                    pointerEvents="none"
+                    className="absolute inset-0 items-center justify-center gap-3"
+                    testID="live-session-reading"
+                >
+                    <ActivityIndicator accessibilityLabel={READING_TRANSCRIPT} />
+                    <Text tone="muted">{READING_TRANSCRIPT}</Text>
+                </View>
+            ) : null}
             {/* Over the transcript, under the bar, as in Socio's chat: a failure or the session ending
                 shows wherever the person has scrolled, and moves nothing in the list. */}
             <View
@@ -275,7 +305,7 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
                 testID="live-session-status"
             >
                 {/* A session that ended answers the transcript with a refusal: "ended" says it. */}
-                <FailureBanners states={gone ? [state] : [state, transcriptState(view), waiting.state]} />
+                <FailureBanners states={gone ? [state] : [state, ...transcriptStates(view, reader), waiting.state]} />
                 {/* No list read yet: the session may still wait on something, which isn't "nothing". */}
                 {!gone && waiting.state.kind === 'failed' && waiting.state.list === null ? (
                     <Banner tone="warning">{ASKS_UNREAD}</Banner>
@@ -319,8 +349,8 @@ function useSessionBar(id: string, session: FactorySession | null, state: string
     const subtitle = state === null ? null : liveSubtitle(state, session?.account ?? null);
     useNativeBar({
         title,
-        // A transcript under a two-line title: the hard edge keeps the bubbles from showing through it.
-        edge: 'hard',
+        // No hard scroll edge: it landed only after the push (socio-223). The route's own blurred bar (app.tsx)
+        // keeps the transcript from showing through the two-line title from the first frame.
         // (i) opens its info, as the title does (board S2); no ⋯ (see above).
         right:
             session === null

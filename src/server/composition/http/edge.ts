@@ -6,9 +6,11 @@
  */
 import type { Hono, MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { routePath } from 'hono/route';
+import { matchedRoutes } from 'hono/route';
 
-import { causeChain, sqliteFailureOf, statementShapeOf } from '@socio/data/sqlite-errors';
+import { MutexTimeoutError } from '@socio/data/mutex';
+import { causeChain, isBusyFailure, sqliteFailureOf, statementShapeOf } from '@socio/data/sqlite-errors';
+import { WriteLockBusyError } from '@socio/data/uow';
 import { allowedHost, originList } from '@socio/foundation/http/allowed-host';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import { compression } from '@socio/foundation/http/compression';
@@ -199,38 +201,160 @@ export function mountChatLimit(app: Hono<AppEnv>, limit: MiddlewareHandler<AppEn
 
 /**
  * The last-resort answer's log line: the method, the route's pattern (never
- * the URL, which carries ids and queries), the error's names down its
- * `cause` chain, the SQLite result code if there is one, and a failed
- * Drizzle statement's verb and table. Never a message, the SQL text or a
- * parameter: a `DrizzleQueryError`'s message carries the values.
+ * the URL, which carries ids and queries), the error's names and codes down
+ * its `cause` chain, the SQLite result code if there is one, a failed
+ * Drizzle statement's verb and table, and where it was thrown (the first
+ * frames in Socio's own files). Never a message, the SQL text, a parameter
+ * or anything from the request: a `DrizzleQueryError`'s message carries the
+ * values, and an unknown error's message may carry a secret or a person's
+ * data. No error class's message is logged, so none needs vetting here.
  */
 export function describeFailedRequest(method: string, route: string, error: unknown): string {
     const names = causeChain(error)
-        .map((link) => (link instanceof Error ? link.name : typeof link))
+        .map((link) => (link instanceof Error ? `${link.name}${codeTag(link)}` : typeof link))
         .join(' < ');
     const sqlite = sqliteFailureOf(error);
     const statement = statementShapeOf(error);
+    const frames = ownFramesOf(error);
     return [
         `${method} ${route || '(no route)'}`,
         names,
         ...(sqlite ? [`${sqlite.name} (${sqlite.errcode})`] : []),
         ...(statement ? [`statement: ${statement}`] : []),
+        ...(frames.length ? [`at ${frames.join(' < ')}`] : []),
     ].join(': ');
 }
 
-/** The route pattern that was answering, as registered (`/api/data/datasets/:id/query`). */
+/** An error's `code` (`ERR_SQLITE_ERROR`, `ECONNRESET`, 42) as ` [code]`, if it reads as one. */
+function codeTag(error: Error): string {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'number' && Number.isInteger(code)) {
+        return ` [${code}]`;
+    }
+    return typeof code === 'string' && /^[A-Za-z0-9_.-]{1,40}$/.test(code) ? ` [${code}]` : '';
+}
+
+/** How many of Socio's own frames the line carries. */
+const OWN_FRAMES = 2;
+
+/**
+ * The first frames of the first error down the chain whose stack has any in
+ * Socio's own files: under the working directory and outside `node_modules`
+ * (but for Socio's own `@socio/*` packages), as `path:line` relative to it.
+ * Only the frames after the message are read (`frameLinesOf`).
+ */
+export function ownFramesOf(error: unknown, root = process.cwd()): string[] {
+    const base = root.endsWith('/') ? root : `${root}/`;
+    for (const link of causeChain(error)) {
+        const frames: string[] = [];
+        for (const line of frameLinesOf(link)) {
+            const location = /^\s+at (?:async )?(?:.*\()?(?:file:\/\/)?(\/[^():]+):(\d+):\d+\)?$/.exec(line);
+            if (!location) {
+                continue;
+            }
+            const [, path, lineNumber] = location as unknown as [string, string, string];
+            const vendored = path.lastIndexOf('/node_modules/');
+            if (!path.startsWith(base) || (vendored >= 0 && !path.startsWith('/node_modules/@socio/', vendored))) {
+                continue;
+            }
+            const short = vendored >= 0 ? path.slice(vendored + '/node_modules/'.length) : path.slice(base.length);
+            frames.push(`${short}:${lineNumber}`);
+            if (frames.length === OWN_FRAMES) {
+                break;
+            }
+        }
+        if (frames.length) {
+            return frames;
+        }
+    }
+    return [];
+}
+
+/**
+ * The lines of `error`'s stack after its message, which may run over several
+ * lines and carry values that look like frames (a `DrizzleQueryError`'s
+ * parameters). None when the message can't be found in the stack (changed
+ * after the stack was taken), so nothing of it is ever read as a frame.
+ */
+function frameLinesOf(error: unknown): string[] {
+    if (!(error instanceof Error) || typeof error.stack !== 'string') {
+        return [];
+    }
+    const at = error.message ? error.stack.indexOf(error.message) : 0;
+    return at < 0 ? [] : error.stack.slice(at + error.message.length).split('\n');
+}
+
+/**
+ * Whether `error` or a cause says the app's database was locked: SQLite's
+ * busy or locked result, or Socio's own lock waits running out. Nothing
+ * that needed the lock ran.
+ */
+export function isLockBusy(error: unknown): boolean {
+    return (
+        isBusyFailure(error) ||
+        causeChain(error).some((link) => link instanceof WriteLockBusyError || link instanceof MutexTimeoutError)
+    );
+}
+
+/**
+ * The answering step's pattern and, when that was a middleware (`/*`), the
+ * route the request was for: the first endpoint matched after it, which is
+ * the one that would have answered. Not the last match: the web's
+ * `app.all('/api/*')` and `app.all('*')` come after every API route.
+ */
 function patternOf(c: Parameters<Parameters<Hono<AppEnv>['onError']>[0]>[1]) {
     try {
-        return routePath(c);
+        const routes = matchedRoutes(c);
+        const index = c.req.routeIndex;
+        const step = routes[index];
+        if (!step) {
+            return '';
+        }
+        const target = isMiddleware(step.handler)
+            ? routes.slice(index + 1).find((route) => !isMiddleware(route.handler))?.path
+            : undefined;
+        return target && target !== step.path ? `${step.path} (for ${target})` : step.path;
     } catch {
         return '';
     }
 }
 
-/** The last-resort answer: a logged 500 with no detail. */
+/**
+ * Whether a registered handler is a middleware: it takes `next`, as Hono
+ * itself tells them apart. A sub-app's handler is wrapped when that app has
+ * its own error answer; the wrapper keeps the original.
+ */
+function isMiddleware(handler: unknown): boolean {
+    let target = handler as ((...args: never[]) => unknown) & { __COMPOSED_HANDLER?: unknown };
+    while (typeof target.__COMPOSED_HANDLER === 'function') {
+        target = target.__COMPOSED_HANDLER as typeof target;
+    }
+    return typeof target === 'function' && target.length > 1;
+}
+
+/** What a busy database's read is told: try again shortly. */
+const DATABASE_BUSY_BODY = {
+    error: 'The database was busy for a moment, so this request didn’t run. Try again.',
+    code: 'http.database_busy',
+} as const;
+
+/**
+ * The last-resort answer: a logged 500 with no detail. A read (`GET`,
+ * `HEAD`) that met a locked database answers 503 with Retry-After instead,
+ * logged as a warning, so the app and plugins try again (a deploy's new
+ * task holds the lock while it backs up and migrates). A write stays a 500:
+ * part of it may have taken effect before the step that failed (see the
+ * data API's busy reads, `dataspace/routes.ts`).
+ */
 export function mountErrorAnswer(app: Hono<AppEnv>) {
     app.onError((error, c) => {
-        console.error('API request failed:', describeFailedRequest(c.req.method, patternOf(c), error));
+        const line = describeFailedRequest(c.req.method, patternOf(c), error);
+        if ((c.req.method === 'GET' || c.req.method === 'HEAD') && isLockBusy(error)) {
+            console.warn('API request deferred, database busy:', line);
+            c.header('Retry-After', '1');
+            return c.json(DATABASE_BUSY_BODY, 503);
+        }
+        console.error('API request failed:', line);
         return c.json(
             {
                 error: 'The server could not complete this request. Check server logs and database access.',

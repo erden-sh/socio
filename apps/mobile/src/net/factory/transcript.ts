@@ -1,5 +1,6 @@
+import { withDeadline } from './deadline';
 import type { SessionState } from './sessions';
-import { type BrokerConnection, BrokerUnreachableError, call } from './waiting';
+import { type BrokerConnection, BrokerUnreachableError, call, isTemporary } from './waiting';
 
 // The factory app's transcript client: one interactive session's whole conversation, a page at a time
 // (`GET /api/session/transcript?id=&after=|&before=&limit=`, socio-plugins factory/broker/docs/BROKER.md,
@@ -260,10 +261,24 @@ export interface TranscriptView {
     readonly loadingEarlier: boolean;
     /** Items left out because this app could not read them, over every page read. */
     readonly unreadable: number;
-    /** The last read failed: the broker's words, or `unreachable` when no answer came at all. */
-    readonly problem: { readonly message: string; readonly unreachable: boolean } | null;
+    /**
+     * A read's failure: the broker's words, or `unreachable` when no answer came at all; `temporary`: it may pass by
+     * itself (offline, a 5xx, a timeout), so a Retry. The earlier page's when it failed, else the catch-up's.
+     */
+    readonly problem: TranscriptProblem | null;
+    /**
+     * Each read's own failure (Sol r3 on #524), so a lasting refusal of one and a temporary failure of the other
+     * both show: `since`, the catch-up (Retry: `refresh`); `earlier`, the page before (Retry: `loadEarlier`).
+     */
+    readonly problems: { readonly since: TranscriptProblem | null; readonly earlier: TranscriptProblem | null };
     /** When the items shown were last read, on this device's clock. */
     readonly readAt: number | null;
+}
+
+export interface TranscriptProblem {
+    readonly message: string;
+    readonly unreachable: boolean;
+    readonly temporary: boolean;
 }
 
 export interface TranscriptReader {
@@ -273,6 +288,8 @@ export interface TranscriptReader {
     readonly refresh: () => Promise<void>;
     /** Reads the page before the first item shown. */
     readonly loadEarlier: () => Promise<void>;
+    /** Tries the read that failed again: the earlier page when that was the one, else what came since (a Retry). */
+    readonly retry: () => Promise<void>;
 }
 
 /** How many pages one refresh or one earlier read asks for at most, `more` or not: the rest comes next time. */
@@ -285,6 +302,7 @@ const EMPTY: TranscriptView = {
     loadingEarlier: false,
     unreadable: 0,
     problem: null,
+    problems: { since: null, earlier: null },
     readAt: null,
 };
 
@@ -298,26 +316,40 @@ export function createTranscriptReader(
     let next: string | null = null;
     let prev: string | null = null;
     const listeners = new Set<() => void>();
+    // Each read's failure on its own (Sol r2 on #524): a catch-up that goes through clears only its own, so an
+    // earlier page that failed keeps its Retry, and a Retry asks again for each read that failed.
+    type Problem = TranscriptProblem;
+    let sinceFailed: Problem | null = null;
+    let earlierFailed: Problem | null = null;
     const set = (changes: Partial<TranscriptView>) => {
-        view = { ...view, ...changes };
+        view = {
+            ...view,
+            ...changes,
+            problem: earlierFailed ?? sinceFailed,
+            problems: { since: sinceFailed, earlier: earlierFailed },
+        };
         for (const listener of [...listeners]) {
             listener();
         }
     };
-    const failed = (error: unknown) =>
-        set({
-            problem: {
-                message: error instanceof Error ? error.message : 'The factory could not be reached.',
-                unreachable: error instanceof BrokerUnreachableError,
-            },
-            loadingEarlier: false,
-        });
+    const problemOf = (error: unknown): Problem => ({
+        message: error instanceof Error ? error.message : 'The factory could not be reached.',
+        unreachable: error instanceof BrokerUnreachableError,
+        temporary: isTemporary(error) || !(error instanceof Error),
+    });
     const headOf = (page: TranscriptPage) => ({ name: page.name, state: page.state, since: page.since, now: page.now });
+    /** A read given up (its deadline passed) commits nothing it read after. */
+    const live = (signal: AbortSignal) => {
+        if (signal.aborted) {
+            throw new DOMException('Aborted', 'AbortError');
+        }
+    };
 
     // A read works on its own copies of the cursors and commits them with the items and counts it read,
     // all at once when it ends: a page that fails half way leaves both as they were, so the next read
-    // asks for the same pages again instead of skipping the ones it had read (Sol r1 on #452).
-    const catchUp = async () => {
+    // asks for the same pages again instead of skipping the ones it had read (Sol r1 on #452). One
+    // deadline covers the whole read, every page of it (deadline.ts; Sol r2 on #524).
+    const catchUp = async (signal: AbortSignal) => {
         let items = view.items;
         let unreadable = view.unreadable;
         let head = view.head;
@@ -326,7 +358,8 @@ export function createTranscriptReader(
         let resets = 0;
         for (let round = 0; round < MAX_ROUNDS; round += 1) {
             const newest = after === null;
-            const page = await loadTranscriptPage(connection, session, newest ? null : { after: after ?? '' });
+            const page = await loadTranscriptPage(connection, session, newest ? null : { after: after ?? '' }, signal);
+            live(signal);
             head = headOf(page);
             if (page.reset) {
                 // The cursor fits nothing in the transcript as it is now: what shows is stale.
@@ -350,27 +383,38 @@ export function createTranscriptReader(
                 break;
             }
         }
+        live(signal);
         next = after;
         prev = first;
-        set({ items, head, unreadable, earlier: prev !== null, problem: null, readAt: clock() });
+        if (first === null) {
+            // Nothing before what shows any more (a reset): no earlier page left to retry.
+            earlierFailed = null;
+        }
+        sinceFailed = null;
+        set({ items, head, unreadable, earlier: prev !== null, readAt: clock() });
     };
 
-    const before = async () => {
+    /** The page before the first item shown; on a reset, a catch-up instead, whose failure is its own. */
+    const before = async (signal: AbortSignal): Promise<'earlier' | 'since'> => {
         if (prev === null) {
-            return;
+            earlierFailed = null;
+            set({ loadingEarlier: false });
+            return 'earlier';
         }
         set({ loadingEarlier: true });
         let got: readonly TranscriptItem[] = [];
         let unreadable = view.unreadable;
         let cursor: string | null = prev;
         for (let round = 0; round < MAX_ROUNDS && cursor !== null; round += 1) {
-            const page = await loadTranscriptPage(connection, session, { before: cursor });
+            const at: string = cursor;
+            const page: TranscriptPage = await loadTranscriptPage(connection, session, { before: at }, signal);
+            live(signal);
             if (page.reset) {
                 next = null;
                 prev = null;
+                earlierFailed = null;
                 set({ items: [], unreadable: 0, earlier: false, loadingEarlier: false });
-                await catchUp();
-                return;
+                return 'since';
             }
             // A `before` page's `next` names only its own last record: the reader's `next` stays.
             got = prependItems(got, page.items);
@@ -381,24 +425,68 @@ export function createTranscriptReader(
                 break;
             }
         }
+        live(signal);
         prev = cursor;
+        earlierFailed = null;
         set({
             items: prependItems(view.items, got),
             unreadable,
             earlier: prev !== null,
             loadingEarlier: false,
-            problem: null,
         });
+        return 'earlier';
     };
 
     // One read at a time, in the order asked; a refresh asked while another waits joins that one.
     let chain: Promise<void> = Promise.resolve();
     let waiting: Promise<void> | null = null;
     const queue = (run: () => Promise<void>) => {
-        const done = chain.then(run).catch(failed);
+        const done = chain.then(run);
         chain = done;
         return done;
     };
+    const runSince = async () => {
+        try {
+            await withDeadline(catchUp);
+        } catch (error) {
+            sinceFailed = problemOf(error);
+            set({ loadingEarlier: false });
+        }
+    };
+    const refresh = () => {
+        if (waiting === null) {
+            const mine = queue(async () => {
+                waiting = null;
+                await runSince();
+            });
+            waiting = mine;
+        }
+        return waiting;
+    };
+    const loadEarlier = () =>
+        view.loadingEarlier || prev === null
+            ? Promise.resolve()
+            : queue(async () => {
+                  // One deadline over the whole read, a reset's catch-up included (Sol r3 on #524); a failure of
+                  // that catch-up is the catch-up's, which its Retry reads again.
+                  let phase = 'earlier' as 'earlier' | 'since';
+                  try {
+                      await withDeadline(async (signal) => {
+                          if ((await before(signal)) === 'since') {
+                              // The transcript was rewritten: read it again from the newest page.
+                              phase = 'since';
+                              await catchUp(signal);
+                          }
+                      });
+                  } catch (error) {
+                      if (phase === 'since') {
+                          sinceFailed = problemOf(error);
+                      } else {
+                          earlierFailed = problemOf(error);
+                      }
+                      set({ loadingEarlier: false });
+                  }
+              });
     return {
         get: () => view,
         subscribe: (listener) => {
@@ -407,17 +495,13 @@ export function createTranscriptReader(
                 listeners.delete(listener);
             };
         },
-        refresh: () => {
-            if (waiting === null) {
-                const mine = queue(async () => {
-                    waiting = null;
-                    await catchUp();
-                });
-                waiting = mine;
-            }
-            return waiting;
-        },
-        loadEarlier: () => (view.loadingEarlier || prev === null ? Promise.resolve() : queue(before)),
+        refresh,
+        loadEarlier,
+        retry: () =>
+            Promise.all([
+                sinceFailed === null ? Promise.resolve() : refresh(),
+                earlierFailed === null ? Promise.resolve() : loadEarlier(),
+            ]).then(() => undefined),
     };
 }
 

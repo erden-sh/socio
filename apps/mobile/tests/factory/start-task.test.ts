@@ -92,3 +92,36 @@ describe('Start hands over at once', () => {
         expect(events.at(-1)).toBe('refresh done');
     });
 });
+
+describe("Start a task's profiles (factory-393)", () => {
+    it('names unnamed profiles "Unnamed profile", numbered, and still starts with the label', () => {
+        const list = {
+            ...LIST,
+            profiles: [
+                { label: 'p-0123456789ab', cwds: ['/home/ada/code/web'] },
+                { label: 'Ada', cwds: ['/home/ada/code/web'] },
+                { label: 'p-ba9876543210', cwds: ['/home/ada/code/docs'] },
+            ],
+        } as unknown as WorkList;
+        let tree!: ReactTestRenderer;
+        act(() => {
+            tree = create(
+                h(StartTask, {
+                    connection: { origin: 'https://factory.example', fetch: vi.fn(), headers: () => ({}) },
+                    list,
+                    done: () => Promise.resolve(),
+                    started: () => {},
+                    onState: () => {},
+                }),
+            );
+        });
+        const labels = tree.root
+            .findAll((node) => (node.type as unknown) === 'factory-button')
+            .map((node) => String(node.props.label));
+        expect(labels.slice(0, 3)).toEqual(['Unnamed profile 1', 'Ada', 'Unnamed profile 2']);
+        expect(JSON.stringify(tree.toJSON())).not.toMatch(/p-[0-9a-f]{12}/);
+        // The choice is still the label: its folders follow.
+        act(() => button(tree, 'Unnamed profile 2').props.onPress());
+        expect(() => button(tree, '/home/ada/code/docs')).not.toThrow();
+    });
+});

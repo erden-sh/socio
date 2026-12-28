@@ -1,23 +1,23 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import {
     answerQuestion,
-    type ApprovalDetail,
     type BrokerConnection,
     decideApproval,
-    loadApprovalDetail,
     type WaitingApproval,
     type WaitingQuestion,
 } from '../net/factory/waiting';
 import { Banner, Text } from '../ui';
 
+import { DetailFailure, useApprovalDetail } from './approval-detail';
 import { useConnection } from './connection';
 import { DecideButtons } from './decide-buttons';
 import type { InboxStack } from './inbox-screen';
 import { ANSWERED, type Closable, findApproval, findQuestion, sheetSubtitle, submitThenClose } from './inbox-view';
 import { FactoryButton, FactoryCard, FactoryField } from './phone-ui';
+import { fromTitle, fromWords } from './profile-words';
 import { CHOICE_PLACEHOLDER } from './question-panel';
 import { RequestDetail, RequestSummary } from './request-summary';
 import { taskRequest } from './request-view';
@@ -91,7 +91,10 @@ function ConnectedAnswer({
         );
     return (
         <SheetBody testID="inbox-answer">
-            <SheetHead title={item.label} subtitle={sheetSubtitle(item, list?.now ?? Date.now())} />
+            <SheetHead
+                title={fromTitle(item.account, item.label)}
+                subtitle={sheetSubtitle(item, list?.now ?? Date.now())}
+            />
             <Text variant="title3" weight="semibold">
                 {item.text}
             </Text>
@@ -155,28 +158,6 @@ export function ApprovalSheet({ route }: Pick<ApprovalProps, 'route'>) {
     return <ConnectedApproval connection={connection} route={route} />;
 }
 
-export type DetailState =
-    | { readonly kind: 'loading' }
-    | { readonly kind: 'ready'; readonly detail: ApprovalDetail }
-    | { readonly kind: 'failed'; readonly message: string };
-
-export function useApprovalDetail(connection: BrokerConnection, id: number): DetailState {
-    const [state, setState] = useState<DetailState>({ kind: 'loading' });
-    useEffect(() => {
-        const abort = new AbortController();
-        loadApprovalDetail(connection, id, abort.signal).then(
-            (detail) => setState({ kind: 'ready', detail }),
-            (error: unknown) => {
-                if (!abort.signal.aborted) {
-                    setState({ kind: 'failed', message: error instanceof Error ? error.message : '' });
-                }
-            },
-        );
-        return () => abort.abort();
-    }, [connection, id]);
-    return state;
-}
-
 function ConnectedApproval({
     connection,
     route,
@@ -185,7 +166,7 @@ function ConnectedApproval({
     const { state, refresh } = useWaiting(connection);
     const list = state.kind === 'loading' ? null : state.list;
     const item = findApproval(list, route.params.id);
-    const detail = useApprovalDetail(connection, route.params.id);
+    const { detail, retry } = useApprovalDetail(connection, route.params.id);
     const { busy, problem, run } = useAction(navigation);
     if (list !== null && item === null) {
         return (
@@ -210,7 +191,9 @@ function ConnectedApproval({
         <SheetBody testID="inbox-approval">
             <SheetHead
                 title={detail.kind === 'ready' ? `Approve ${detail.detail.tool}?` : 'Approve?'}
-                subtitle={[item.label, sheetSubtitle(item, now)].join(' · ')}
+                subtitle={[fromWords(item.account, item.label), sheetSubtitle(item, now)]
+                    .filter((part) => part !== null)
+                    .join(' · ')}
             />
             {detail.kind === 'ready' ? (
                 <FactoryCard className="gap-2 rounded-3xl p-4">
@@ -223,9 +206,7 @@ function ConnectedApproval({
             ) : (
                 <RequestSummary view={taskRequest(item.text, null)} testID="inbox-approval-request" />
             )}
-            {detail.kind === 'failed' ? (
-                <Banner tone="error">{`The full request could not be loaded, so it can only be denied. ${detail.message}`}</Banner>
-            ) : null}
+            <DetailFailure detail={detail} retry={retry} />
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             <DecideButtons
                 busy={busy}

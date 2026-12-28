@@ -16,6 +16,7 @@ import { Banner, Text } from '../ui';
 import type { FactoryStack } from './chat-screen';
 import { sessionAskKind, sessionAskWord, sessionStateWord } from './inbox-view';
 import { FactoryButton, FactoryCard } from './phone-ui';
+import { fromWords } from './profile-words';
 import { DECLINED_ON_PHONE, FormBody, PermissionBody, QuestionBody } from './session-ask-sheet';
 import { rowTitle, sessionAskTitle } from './sessions-view';
 import { ago } from './waiting-view';
@@ -60,7 +61,11 @@ export function WaitingSessionCard({
     return (
         <FactoryCard className="gap-3 rounded-2xl p-4" testID={`waiting-session-ask-${item.id}`}>
             <Text variant="row-title">{sessionAskTitle(item)}</Text>
-            <Text variant="meta">{[sessionAskWord(item), item.label, ago(item.at, now)].join(' · ')}</Text>
+            <Text variant="meta">
+                {[sessionAskWord(item), fromWords(item.account, item.label), ago(item.at, now)]
+                    .filter((part) => part !== null)
+                    .join(' · ')}
+            </Text>
             {kind === 'permission' ? (
                 <PermissionBody
                     connection={connection}
@@ -139,7 +144,11 @@ export function WaitingSessionStateCard({
     return (
         <FactoryCard className="gap-3 rounded-2xl p-4" testID={id}>
             <Text variant="row-title">{rowTitle(item.name, item.text === '' ? null : item.text, item.label)}</Text>
-            <Text variant="meta">{[sessionStateWord(item), item.label, ago(item.at, now)].join(' · ')}</Text>
+            <Text variant="meta">
+                {[sessionStateWord(item), fromWords(item.account, item.label), ago(item.at, now)]
+                    .filter((part) => part !== null)
+                    .join(' · ')}
+            </Text>
             {item.text === '' ? null : <Text numberOfLines={4}>{item.text}</Text>}
             {problem === null ? null : <Banner tone="error">{problem}</Banner>}
             <FactoryButton

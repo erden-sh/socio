@@ -73,8 +73,9 @@ vi.mock('../../src/net/factory/waiting', async (original) => ({
     },
 }));
 const focus = { shown: true };
+const navigated: unknown[][] = [];
 vi.mock('@react-navigation/native', () => ({
-    useNavigation: () => ({ getParent: () => undefined }),
+    useNavigation: () => ({ getParent: () => undefined, navigate: (...args: unknown[]) => navigated.push(args) }),
     useIsFocused: () => focus.shown,
 }));
 // Whether the Inbox holds the backlog read open: only while it shows (a hidden tab stays mounted).
@@ -92,11 +93,15 @@ vi.mock('../../src/factory/use-sessions', () => ({
         refresh: () => Promise.resolve(),
     }),
 }));
-vi.mock('react-native', () => ({ View: (props: Record<string, unknown>) => h('view', props) }));
+vi.mock('react-native', () => ({
+    View: (props: Record<string, unknown>) => h('view', props),
+    Pressable: (props: Record<string, unknown>) => h('pressable', props),
+}));
 vi.mock('../../src/ui', () => ({
     AppSymbol: ({ name }: { name: string }) => h('icon', { name }),
     Banner: ({ children, tone }: { children: ReactNode; tone: string }) => h('banner', { tone }, children),
-    Text: ({ children }: { children: ReactNode }) => h('text', null, children),
+    Text: ({ children, numberOfLines }: { children: ReactNode; numberOfLines?: number }) =>
+        h('text', numberOfLines === undefined ? null : { numberOfLines }, children),
     Screen: ({ children, scrollHandlers }: { children: ReactNode; scrollHandlers?: unknown }) =>
         h('screen', { scrollHandlers }, children),
     RowSeparator: () => h('separator'),
@@ -118,6 +123,27 @@ vi.mock('../../src/factory/phone-ui', () => ({
     TapCard: ({ children }: { children: ReactNode }) => h('tap-card', null, children),
     TapRow: (props: { children: ReactNode; label: string; onPress: () => void; testID?: string }) =>
         h('tap-row', { label: props.label, onPress: props.onPress, testID: props.testID }, props.children),
+    // As phone-ui draws it: a button only where it opens, its actions passed through by name.
+    TapSurface: (props: {
+        children: ReactNode;
+        onPress: (() => void) | null;
+        hint?: string;
+        onAction?: (name: string) => void;
+        testID?: string;
+    }) =>
+        h(
+            'pressable',
+            {
+                testID: props.testID,
+                accessibilityRole: props.onPress === null ? undefined : 'button',
+                accessibilityHint: props.onPress === null ? undefined : props.hint,
+                disabled: props.onPress === null,
+                onPress: props.onPress ?? undefined,
+                onAccessibilityAction: (event: { nativeEvent: { actionName: string } }) =>
+                    props.onAction?.(event.nativeEvent.actionName),
+            },
+            props.children,
+        ),
     FactoryButton: (props: { label: string; onPress: () => void; testID?: string; busy?: boolean }) =>
         h('button', { label: props.label, onPress: props.onPress, testID: props.testID, busy: props.busy }),
 }));
@@ -153,10 +179,13 @@ const { FinishedSection, InboxScreen } = await import('../../src/factory/inbox-s
 const connection = {} as BrokerConnection;
 const done = vi.fn(() => Promise.resolve());
 
-async function render(finished: readonly WaitingResult[]): Promise<ReactTestRenderer> {
+async function render(
+    finished: readonly WaitingResult[],
+    onOpen?: (item: WaitingResult) => void,
+): Promise<ReactTestRenderer> {
     let tree!: ReactTestRenderer;
     await act(async () => {
-        tree = create(h(FinishedSection, { finished, now: NOW, connection, done }));
+        tree = create(h(FinishedSection, { finished, now: NOW, connection, done, onOpen }));
     });
     return tree;
 }
@@ -210,6 +239,25 @@ describe('the Finished section', () => {
             '2 h',
         ]);
         expect(tree.root.findAll((node) => (node.type as unknown) === 'button')).toEqual([]);
+    });
+
+    it('opens a finished item to its transcript on a tap, and never clips its words', async () => {
+        const opened: string[] = [];
+        const long = { ...result('new', 2), goal: 'A goal long enough to wrap onto a second line on a phone' };
+        const tree = await render([long, { ...result('hidden', 3), chat: false }], (item) => opened.push(item.task));
+        const row = byId(tree, 'inbox-result-new')[0]!;
+        expect(row.props.accessibilityRole).toBe('button');
+        expect(row.props.accessibilityHint).toBe('Opens its transcript.');
+        act(() => (row.props.onPress as () => void)());
+        expect(opened).toEqual(['new']);
+        expect(
+            row.findAll((node) => (node.type as unknown) === 'text' && node.props.numberOfLines !== undefined),
+        ).toEqual([]);
+        // A chat the phone may not open: the row shows, and a tap does nothing.
+        const hidden = byId(tree, 'inbox-result-hidden')[0]!;
+        expect(hidden.props.disabled).toBe(true);
+        expect(hidden.props.onPress).toBeUndefined();
+        expect(hidden.props.accessibilityRole).toBeUndefined();
     });
 
     it('dismisses one row by its swipe, or its accessibility action, with its own rev', async () => {
@@ -309,6 +357,20 @@ describe("the Inbox's swipe rows", () => {
         const group = tree.root.find((node) => (node.type as unknown) === 'swipe-group');
         expect(group.props.value).toBe(swipeGroup.value);
         expect(group.findAll((node) => (node.type as unknown) === 'swipe').length).toBeGreaterThan(0);
+    });
+});
+
+describe("the Inbox's finished rows", () => {
+    it("open the item's session, pushed in the Inbox tab", async () => {
+        signedIn.connection = connection;
+        let tree!: ReactTestRenderer;
+        await act(async () => {
+            tree = create(h(InboxScreen));
+        });
+        signedIn.connection = null;
+        navigated.length = 0;
+        act(() => (byId(tree, 'inbox-result-new')[0]!.props.onPress as () => void)());
+        expect(navigated).toEqual([['InboxSession', { task: 'new' }]]);
     });
 });
 

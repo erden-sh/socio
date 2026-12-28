@@ -53,6 +53,7 @@ import { FactoryTabs } from './tabs-navigator';
 import { ToolDetailsSheet } from './tool-details-sheet';
 import { TranscriptImageViewer } from './transcript-image-viewer';
 import { WorkspaceScreens } from './workspace-screens';
+import { WorkspacesSheet } from './workspaces-sheet';
 
 // The Factory app's root (variant.ts `factory`; a Socio-family app for agent sessions,
 // memos/FACTORY-MOBILE-APP.md). It is compiled into the factory build alone: src/entry.ts
@@ -89,9 +90,13 @@ const Stack = createNativeStackNavigator({
             screen: ChatScreen,
             options: onPlatform(page({ title: 'Chat' }), Platform.OS, hasLiquidGlass()),
         },
+        // Its bar's own material from the first frame (`native`: the system's blur behind the bar), so the
+        // transcript never shows through its two-line title. Not the hard scroll edge Socio's chat takes:
+        // react-native-screens attaches that to the list's scroll view only after the push, so the bar opened
+        // clear and turned gray (the 6053 feedback, socio-223).
         LiveSession: {
             screen: LiveSessionScreen,
-            options: onPlatform(page({ title: 'Session' }), Platform.OS, hasLiquidGlass()),
+            options: onPlatform(page({ title: 'Session', header: 'native' }), Platform.OS, hasLiquidGlass()),
         },
         // Board N2: New session is a page sheet from + on a tab.
         NewSession: {
@@ -113,6 +118,11 @@ const Stack = createNativeStackNavigator({
         NotificationAsk: {
             screen: FactoryNotificationAskSheet,
             options: onPlatform(sheet({ detent: 'fit' }), Platform.OS, hasLiquidGlass()),
+        },
+        // Board U1: the workspaces, this phone's settings and Sign out, a large sheet from a tab's avatar.
+        Workspaces: {
+            screen: WorkspacesSheet,
+            options: onPlatform(sheet({ detent: 1, expands: false }), Platform.OS, hasLiquidGlass()),
         },
         // A transcript picture whole, over the session (its own black page; a tap closes it).
         TranscriptImage: {

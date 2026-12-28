@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { RELEVANT } from '../../src/net/factory/factory-data';
 import { loadProjects, readProjects, taskCounts } from '../../src/net/factory/projects';
-import type { BrokerConnection } from '../../src/net/factory/waiting';
+import { type BrokerConnection, NOT_ANSWERED } from '../../src/net/factory/waiting';
 
 const body = {
     rev: 7,
@@ -124,7 +124,7 @@ describe('the projects', () => {
 
     it('reports no route (404) as not available yet, and fails on other answers', async () => {
         expect(await loadProjects(connection({ error: 'not found' }, 404))).toEqual({ available: false });
-        await expect(loadProjects(connection({ error: 'boom' }, 500))).rejects.toThrow('boom');
+        await expect(loadProjects(connection({ error: 'boom' }, 500))).rejects.toThrow(NOT_ANSWERED);
         await expect(loadProjects(connection({ ...body, rev: 'x' }))).rejects.toThrow(TypeError);
     });
 

@@ -35,6 +35,11 @@ export interface FactorySession {
      * newer one). Time and state only: the broker keeps no reply's text here.
      */
     readonly undelivered: readonly UndeliveredReply[];
+    /**
+     * The machine it runs on, when the Factory plugin joins several machines' sessions (its `machine`); absent
+     * from a broker reached directly, whose sessions all run on its own machine (factory-393).
+     */
+    readonly machine?: string;
 }
 
 /** A session's project badge (socio-plugins project-root.ts `projectBadge`): never a path. */
@@ -119,6 +124,7 @@ function readSession(raw: unknown): FactorySession {
         more: raw.more === true,
         reply: raw.reply === true,
         undelivered: readUndelivered(raw.undelivered),
+        ...(typeof raw.machine === 'string' && raw.machine !== '' ? { machine: raw.machine } : {}),
     };
 }
 

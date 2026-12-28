@@ -1,9 +1,11 @@
 import type { ReactNode } from 'react';
 import {
+    type ColorValue,
     Image,
     Platform,
     Pressable,
     ScrollView,
+    Switch,
     TextInput,
     useWindowDimensions,
     View,
@@ -166,6 +168,107 @@ export function TapRow({
             ) : (
                 <View className={bare && inset === 0 ? 'gap-1 py-3' : 'gap-1 p-4'}>{children}</View>
             )}
+        </Pressable>
+    );
+}
+
+/**
+ * A list row of its own layout that a person taps to open (the Inbox's Finished row), and that has accessibility
+ * actions of its own (Dismiss): one element for screen readers, a button where it opens (`onPress`), plain where it
+ * doesn't. 48 pt tall at least. The row draws its own fill, separator and padding inside.
+ */
+export function TapSurface({
+    onPress,
+    label,
+    hint,
+    actions,
+    onAction,
+    onLongPress,
+    fill,
+    children,
+    testID,
+}: {
+    readonly onPress: (() => void) | null;
+    readonly label: string;
+    readonly hint?: string;
+    readonly actions?: readonly { readonly name: string; readonly label: string }[];
+    readonly onAction?: (name: string) => void;
+    /** A long-press menu's row hands the hold to the menu (LONG_PRESS_TO_MENU), so it never ends in a tap. */
+    readonly onLongPress?: () => void;
+    /** Its background color, so a swipe's pane under it shows only as it moves. */
+    readonly fill?: ColorValue | undefined;
+    readonly children: ReactNode;
+    readonly testID?: string;
+}) {
+    return (
+        <Pressable
+            accessible
+            accessibilityRole={onPress === null ? undefined : 'button'}
+            accessibilityLabel={label}
+            {...(hint === undefined || onPress === null ? {} : { accessibilityHint: hint })}
+            {...(actions === undefined ? {} : { accessibilityActions: [...actions] })}
+            onAccessibilityAction={(event) => onAction?.(event.nativeEvent.actionName)}
+            disabled={onPress === null}
+            onPress={onPress ?? undefined}
+            {...(onLongPress === undefined ? {} : { onLongPress })}
+            testID={testID}
+            style={[{ minHeight: TOUCH_TARGET_PT }, fill === undefined ? null : { backgroundColor: fill }]}
+            className="active:opacity-80"
+        >
+            {children}
+        </Pressable>
+    );
+}
+
+/**
+ * A row that is one switch, as Socio's App lock row is: the whole row (48 pt at least) toggles it and is
+ * what screen readers reach, with the row's words; the drawn switch only shows the state.
+ */
+export function TapSwitchRow({
+    label,
+    hint,
+    on,
+    disabled,
+    onToggle,
+    trackOn,
+    trackOff,
+    children,
+    testID,
+}: {
+    readonly label: string;
+    readonly hint: string;
+    readonly on: boolean;
+    readonly disabled: boolean;
+    readonly onToggle: () => void;
+    readonly trackOn: ColorValue;
+    readonly trackOff: ColorValue;
+    readonly children: ReactNode;
+    readonly testID?: string;
+}) {
+    return (
+        <Pressable
+            accessible
+            accessibilityRole="switch"
+            accessibilityLabel={label}
+            accessibilityHint={hint}
+            accessibilityState={{ checked: on, disabled }}
+            disabled={disabled}
+            onPress={onToggle}
+            testID={testID}
+            style={{ minHeight: TOUCH_TARGET_PT }}
+            className="flex-row items-center gap-3 px-4 py-3 active:opacity-80"
+        >
+            {children}
+            <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+                <Switch
+                    {...(testID === undefined ? {} : { testID: `${testID}-switch` })}
+                    value={on}
+                    disabled={disabled}
+                    onValueChange={onToggle}
+                    trackColor={{ false: trackOff, true: trackOn }}
+                    ios_backgroundColor={trackOff}
+                />
+            </View>
         </Pressable>
     );
 }

@@ -8,7 +8,8 @@ import { PUSH_INFO_PLIST_KEYS } from './push.ts';
 // entitlements (T3 Code's withoutIosPersonalTeamCapabilities, vendored), and this file's plugin drops
 // the keychain groups and socio-push's Info.plist keys (plugins/push.ts), so the app's items, the push
 // keys included, stay in its own default group. The
-// notification extension and the app group, once they exist, stay out of these builds too.
+// notification service extension (app.config.ts lists @bacons/apple-targets only without a Personal Team) and
+// the app group (stripped by the vendored plugin) stay out of these builds too.
 //
 // SOCIO_IOS_PERSONAL_TEAM=1 turns it on, and SOCIO_IOS_PERSONAL_TEAM_BUNDLE_ID names the id. iOS
 // only: Android builds ignore both.

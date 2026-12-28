@@ -241,4 +241,25 @@ describe("New session's sheet", () => {
         expect(find(tree, 'picker-row', 'testID', 'new-session-folder').props.value).toBeNull();
         expect(start(tree).props.disabled).toBe(true);
     });
+
+    it('names unnamed profiles "Unnamed profile", numbered, and starts with the label (factory-393)', () => {
+        work.list = {
+            ...LIST,
+            profiles: [
+                { label: 'p-0123456789ab', cwds: ['/home/ada/code/web'] },
+                { label: 'p-ba9876543210', cwds: ['/home/bob/infra'] },
+            ],
+        } as unknown as WorkList;
+        const tree = render();
+        act(() => field(tree).props.onChangeText('Rebuild the docs index'));
+        choose(tree, 'new-session-profile', 'p-ba9876543210');
+        expect(menu.request?.actions.map((action) => (action as { label?: string }).label)).toEqual([
+            'Unnamed profile 1',
+            'Unnamed profile 2',
+        ]);
+        expect(find(tree, 'picker-row', 'testID', 'new-session-profile').props.value).toBe('Unnamed profile 2');
+        expect(JSON.stringify(tree.toJSON())).not.toMatch(/p-[0-9a-f]{12}/);
+        act(() => start(tree).props.onPress());
+        expect(startAnswer.requests.at(-1)).toMatchObject({ profile: 'p-ba9876543210', cwd: '/home/bob/infra' });
+    });
 });

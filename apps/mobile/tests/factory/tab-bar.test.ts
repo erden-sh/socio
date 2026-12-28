@@ -2,11 +2,12 @@ import { createElement as h, type ReactNode } from 'react';
 import { act, create } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
-import { loadWord, machineRowLine, machineSessions } from '../../src/factory/capacity-view';
+import { loadWord, machineCount, machineRowLine, machineSessions } from '../../src/factory/capacity-view';
 import { createFixtureBroker } from '../../src/factory/dev/fixture-broker';
 import { inboxSections, needsYouCards, sessionAskKind } from '../../src/factory/inbox-view';
 import { sessionRows } from '../../src/factory/sessions-view';
 import {
+    FILTER_ON_SYMBOL,
     INBOX_SHOW,
     type InboxShow,
     SESSIONS_SHOW,
@@ -162,10 +163,26 @@ describe("C1's machine rows", () => {
         tasks: [task('t-1', 'running'), task('t-2', 'waiting'), task('t-3', 'queued'), task('t-4@rog', 'running')],
     } as unknown as WorkList;
 
-    it('counts the sessions on each machine by the machine its task id names', () => {
-        expect(machineSessions(machine(), work)).toBe(2);
-        expect(machineSessions(machine({ id: 'rog' }), work)).toBe(1);
-        expect(machineSessions(machine(), null)).toBeNull();
+    it('counts the tasks and the interactive sessions on each machine, by the machine each names', () => {
+        // A broker reached directly names no machine: everything is its own machine's.
+        const direct = { sessions: [{}, {}, {}], now: 0 } as never;
+        expect(machineSessions(machine(), work, direct)).toBe(5);
+        expect(machineSessions(machine({ id: 'rog' }), work, direct)).toBe(1);
+        // Through the plugin (its Live board, no machines read), each session names its machine.
+        const plugin = { sessions: [{ machine: 'alpha' }, { machine: 'beta' }, { machine: 'beta' }], now: 0 } as never;
+        const none = { tasks: [] } as unknown as WorkList;
+        expect(machineSessions(machine({ id: 'alpha' }), none, plugin)).toBe(1);
+        expect(machineSessions(machine({ id: 'beta' }), none, plugin)).toBe(2);
+        expect(machineSessions(machine(), none, plugin)).toBe(0);
+        expect(machineSessions(machine(), work, null)).toBeNull();
+        expect(machineSessions(machine(), null, direct)).toBeNull();
+    });
+
+    it("takes a machine's own reading over the lists, and gives no count for one that doesn't answer", () => {
+        const direct = { sessions: [{}], now: 0 } as never;
+        expect(machineCount(machine({ sessions: 8 }), work, direct)).toBe(8);
+        expect(machineCount(machine({ sessions: null }), work, direct)).toBe(3);
+        expect(machineCount(machine({ state: 'offline', sessions: null }), work, direct)).toBeNull();
     });
 
     it('says its sessions and its load in a word, and why not when it does not answer', () => {
@@ -186,16 +203,9 @@ vi.mock('../../src/live/scope-context', () => ({
     useHasWorkspaceScope: () => scope.open,
     useWorkspaceScope: () => SCOPE,
 }));
-const menus: { title?: string; actions: { name: string; label: string }[]; onAction: (name: string) => void }[] = [];
-vi.mock('../../src/screens/action-menu', () => ({
-    useActionMenu: () => ({ open: (request: (typeof menus)[number]) => menus.push(request), element: null }),
-}));
-const signOuts: string[] = [];
-vi.mock('../../src/screens/sign-out-ask', () => ({
-    askThenSignOut: (id: string) => {
-        signOuts.push(id);
-        return Promise.resolve();
-    },
+const opened: string[] = [];
+vi.mock('@react-navigation/native', () => ({
+    useNavigation: () => ({ navigate: (name: string) => opened.push(name) }),
 }));
 vi.mock('../../src/ui', () => ({
     Squircle: (props: { color: unknown; children: ReactNode }) => h('tile', { color: props.color }, props.children),
@@ -203,6 +213,12 @@ vi.mock('../../src/ui', () => ({
 }));
 vi.mock('../../src/shell/account', () => ({
     workspaceName: (_state: unknown, workspace: { name: string }) => workspace.name,
+}));
+// The workspace's logo as the phone keeps it (null: none on the phone).
+const logo = { path: null as string | null };
+vi.mock('../../src/screens/workspace-logo', () => ({
+    useWorkspaceLogoPath: () => logo.path,
+    WorkspaceLogo: (props: { path: string; size: number }) => h('logo', { path: props.path, size: props.size }),
 }));
 vi.mock('../../src/factory/phone-ui', () => ({
     TapAvatar: (props: { children: ReactNode; label: string; onPress: () => void }) =>
@@ -249,6 +265,8 @@ describe("a tab root's bar", () => {
         expect(bar.right.map((item) => item.id)).toEqual(['inbox-new', 'inbox-filter']);
         bar.right[0]!.onPress();
         expect(add).toHaveBeenCalled();
+        // A choice other than Everything is on: the filled symbol, and the label names it (socio-222).
+        expect(bar.right[1]).toMatchObject({ symbol: FILTER_ON_SYMBOL, label: 'Show: Approvals' });
         const menu = bar.right[1]!.menu!;
         expect(menu.actions.filter((action) => action.checked).map((action) => action.name)).toEqual(['approvals']);
         menu.onAction('questions');
@@ -267,7 +285,7 @@ describe("a tab root's bar", () => {
         expect(bars.at(-1)).toMatchObject({ left: [{ id: 'factory-workspace' }], right: [] });
     });
 
-    it("opens the workspace's menu from the avatar, and signs out of that workspace", () => {
+    it('opens the Workspaces sheet from the avatar (board U1), where Sign out is', () => {
         function Root() {
             useTabRootBar({});
             return null;
@@ -284,19 +302,42 @@ describe("a tab root's bar", () => {
         });
         const avatar = tree.root.find((node) => (node.type as unknown) === 'avatar');
         expect(avatar.props.label).toBe('Ingenio, workspace');
-        // The board's tile (I1, S1, P1): the workspace name's letter on the teal gradient, not its logo.
+        // No logo on the phone: the board's tile (I1, S1, P1), the name's letter on the teal gradient, never the mascot.
         expect(avatar.findByType('tile' as never).props.color).toEqual(WORKSPACE_TILE);
         expect(avatar.findByType('letter' as never).props.children).toBe('I');
+        expect(avatar.findAllByType('logo' as never)).toEqual([]);
+        opened.length = 0;
         act(() => (avatar.props.onPress as () => void)());
-        const menu = menus.at(-1)!;
-        expect(menu.title).toBe('Ingenio');
-        expect(menu.actions.map((action) => action.label)).toEqual(['Sign out']);
-        menu.onAction('sign-out');
-        expect(signOuts).toEqual(['w-1']);
+        expect(opened).toEqual(['Workspaces']);
         scope.open = false;
     });
 
-    it("shows a tile, with no menu, where no workspace is open (the fixture build): the Factory's letter", () => {
+    it("shows the workspace's own logo in its own shape, as Socio does, with no glass circle behind it", () => {
+        function Root() {
+            useTabRootBar({});
+            return null;
+        }
+        bars.length = 0;
+        act(() => {
+            create(h(Root));
+        });
+        const item = (bars.at(-1) as { left: { bare?: boolean; element: () => ReturnType<typeof h> }[] }).left[0]!;
+        // `bare`: the bar draws no shared glass behind it (the 6053 feedback: a circle around the squircle).
+        expect(item.bare).toBe(true);
+        scope.open = true;
+        logo.path = '/store/w-1/logo.png';
+        let tree!: ReturnType<typeof create>;
+        act(() => {
+            tree = create(item.element());
+        });
+        const avatar = tree.root.find((node) => (node.type as unknown) === 'avatar');
+        expect(avatar.findByType('logo' as never).props).toEqual({ path: '/store/w-1/logo.png', size: 32 });
+        expect(avatar.findAllByType('tile' as never)).toEqual([]);
+        scope.open = false;
+        logo.path = null;
+    });
+
+    it("shows the Factory's letter where no workspace is open (the fixture build), and still opens Workspaces", () => {
         function Root() {
             useTabRootBar({});
             return null;
@@ -310,7 +351,10 @@ describe("a tab root's bar", () => {
         act(() => {
             tree = create(item.element());
         });
-        expect(tree.root.findAll((node) => (node.type as unknown) === 'avatar')).toEqual([]);
         expect(tree.root.findByType('letter' as never).props.children).toBe('F');
+        opened.length = 0;
+        const avatar = tree.root.find((node) => (node.type as unknown) === 'avatar');
+        act(() => (avatar.props.onPress as () => void)());
+        expect(opened).toEqual(['Workspaces']);
     });
 });

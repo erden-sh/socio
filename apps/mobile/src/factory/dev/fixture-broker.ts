@@ -204,7 +204,8 @@ export function fixtureAnswers(now: number) {
                 chat: true,
                 state: 'failed',
                 rev: 1,
-                text: 'The gate failed on a lint error.',
+                // Long enough to wrap: a finished row shows its words whole (the 6053 feedback).
+                text: 'The gate failed on a lint error: an unused import in the Inbox screen and two type errors in its tests.',
                 more: false,
                 at: now - 2 * 24 * 60 * MIN - 90 * MIN,
             },

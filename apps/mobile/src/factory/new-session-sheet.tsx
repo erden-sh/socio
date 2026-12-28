@@ -1,5 +1,5 @@
 import { StackActions, useNavigation, usePreventRemove, useRoute } from '@react-navigation/native';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -10,6 +10,7 @@ import { useActionMenu } from '../screens/action-menu';
 import { Banner, GroupedCard, RowSeparator, ROW_INSET, Screen, Text } from '../ui';
 
 import { useConnection } from './connection';
+import { FailureBanners } from './failure-banners';
 import {
     currentChoices,
     kindChoices,
@@ -19,6 +20,7 @@ import {
     type StartChoices,
 } from './new-session-view';
 import { FactoryButton, FactoryField, PickerRow } from './phone-ui';
+import { profileChoiceNames } from './profile-words';
 import { DISCARD_SESSION, DISCARD_SESSION_QUESTION, newSessionLeave } from './sessions-view';
 import { useStart } from './use-start';
 import { useWork } from './use-work';
@@ -172,7 +174,7 @@ function ConnectedForm({
         <Form
             connection={connection}
             list={list}
-            failure={state.kind === 'failed' ? state.message : null}
+            failure={<FailureBanners states={[state]} />}
             done={refresh}
             onState={onState}
             started={started}
@@ -194,7 +196,8 @@ function Form({
 }: {
     readonly connection: BrokerConnection;
     readonly list: WorkList | null;
-    readonly failure: string | null;
+    /** What failed to read the work list (failure-banners.tsx): a quiet Retry or a red line, or nothing. */
+    readonly failure: ReactNode;
     readonly done: () => Promise<void>;
     readonly onState: (state: { readonly draft: boolean; readonly busy: boolean }) => void;
     readonly started: (task: string) => void;
@@ -208,6 +211,7 @@ function Form({
     // Every choice is checked against the list as it reads now: a refresh can take any of them away.
     const { profile: chosenProfile, cwd: chosenCwd, kind } = currentChoices(list, chosen);
     const folders = profileFolders(list, chosenProfile);
+    const choiceNames = profileChoiceNames(profiles.map((candidate) => candidate.label));
     const draft = goal.trim() !== '';
     useEffect(() => {
         onState({ draft, busy });
@@ -231,7 +235,7 @@ function Form({
                 cancelDisabled={busy}
                 start={{ onPress: go, disabled: missing !== null, busy, hint: missing }}
             />
-            {failure === null ? null : <Banner tone="error">{failure}</Banner>}
+            {failure}
             {list !== null && profiles.length === 0 ? (
                 <Banner tone="info">No account profile here may start work from the phone.</Banner>
             ) : null}
@@ -246,13 +250,17 @@ function Form({
             <GroupedCard testID="new-session-choices">
                 <PickerRow
                     title="Profile"
-                    value={chosenProfile}
+                    value={chosenProfile === null ? null : (choiceNames.get(chosenProfile) ?? chosenProfile)}
                     hint="Chooses whose accounts run it."
                     disabled={busy || profiles.length === 0}
                     onPress={() =>
                         pick(
                             'Profile',
-                            profiles.map((candidate) => ({ name: candidate.label, label: candidate.label })),
+                            // The label is what the start request sends; a made-up one shows as "Unnamed profile".
+                            profiles.map((candidate) => ({
+                                name: candidate.label,
+                                label: choiceNames.get(candidate.label) ?? candidate.label,
+                            })),
                             (name) => setChosen((was) => ({ ...was, profile: name, folder: null })),
                         )
                     }
