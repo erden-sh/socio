@@ -157,6 +157,12 @@ it('answers each failure with its code, and a source the viewer can’t read as 
         const answer = await runs.run('ada', definition(), {}, ctx, { ...how, only: ['kpis'] });
         expect(answer.blocks.kpis, String(error)).toEqual(expected);
     }
+    // A check says when waiting is all it takes.
+    const limited = runner(() => Promise.reject(new DataError('Too many.', 429, 'dataspace.query_rate_limited')));
+    expect((await limited.runs.run('ada', definition(), {}, ctx, how)).checks[0]).toMatchObject({
+        status: 'unknown',
+        reasonCode: 'rate_limited',
+    });
     const { runs } = runner(async () => ({ ok: false, problems: [] }));
     expect((await runs.run('ada', definition(), {}, ctx, { ...how, only: ['kpis'] })).blocks.kpis).toEqual({
         status: 'error',

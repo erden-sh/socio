@@ -19,17 +19,32 @@ import {
     dashboardStateBody,
     updateDashboardBody,
     validateDashboardBody,
+    type DashboardResponse,
 } from '@socio/shared/dashboards/api';
 import {
     DASHBOARD_LIMITS,
     DASHBOARDS_SCHEMA,
     dashboardDefinitionJsonSchema,
+    withoutOnFail,
 } from '@socio/shared/dashboards/definition';
 
 import { DashboardError, type Dashboards } from './service.js';
 
 /** A body over the definition's limit, with room for the envelope around it. */
 const MAX_BODY = DASHBOARD_LIMITS.bytes + 16 * 1024;
+
+/** Whether the client asked for the definition whole, to edit it (`DASHBOARD_EDIT_FORM`). */
+const edits = (c: Context<AppEnv>) => c.req.query('form') === 'edit';
+
+/** A dashboard as this client reads it: without the checks' `onFail`, unless it asked for them. */
+function sent(c: Context<AppEnv>, dashboard: DashboardResponse['dashboard']) {
+    const definition = edits(c) ? dashboard.definition : withoutOnFail(dashboard.definition);
+    return definition === dashboard.definition ? dashboard : { ...dashboard, definition };
+}
+const sentIn = (c: Context<AppEnv>, answer: DashboardResponse): DashboardResponse => ({
+    ...answer,
+    dashboard: sent(c, answer.dashboard),
+});
 
 export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
     const app = new Hono<AppEnv>();
@@ -43,7 +58,17 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
 
     const refused = (c: Context<AppEnv>, error: unknown) => {
         if (error instanceof DashboardError) {
-            return c.json({ error: error.message, code: error.code, ...error.extra }, error.status);
+            // A conflict's current dashboard, in the form this client reads.
+            const current = error.extra.current as DashboardResponse['dashboard'] | undefined;
+            return c.json(
+                {
+                    error: error.message,
+                    code: error.code,
+                    ...error.extra,
+                    ...(current ? { current: sent(c, current) } : {}),
+                },
+                error.status,
+            );
         }
         throw error;
     };
@@ -98,14 +123,18 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
     app.post(
         '/dashboards',
         limit,
-        answer(async (c, userId) => service.create(userId, await body(c, createDashboardBody)), 201),
+        answer(async (c, userId) => sentIn(c, await service.create(userId, await body(c, createDashboardBody))), 201),
     );
     // A cheap refresh: an unchanged dashboard (version, status, rights and
     // the person's state) answers 304 to its ETag.
     app.get(
         '/dashboards/:id',
         answer(async (c, userId) => {
-            const { answer: read, etag } = await service.read(userId, c.req.param('id')!);
+            const { answer: stored, etag: whole } = await service.read(userId, c.req.param('id')!);
+            const read = sentIn(c, stored);
+            // A copy kept with the whole definition's tag isn't this one.
+            const etag =
+                read.dashboard.definition === stored.dashboard.definition ? whole : whole.replace(/"$/, '.read"');
             c.header('ETag', etag);
             c.header('Cache-Control', 'private, no-cache');
             const asked = c.req.header('If-None-Match');
@@ -118,7 +147,14 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
     app.put(
         '/dashboards/:id',
         limit,
-        answer(async (c, userId) => service.update(userId, c.req.param('id')!, await body(c, updateDashboardBody))),
+        answer(async (c, userId) =>
+            sentIn(
+                c,
+                await service.update(userId, c.req.param('id')!, await body(c, updateDashboardBody), {
+                    partial: !edits(c),
+                }),
+            ),
+        ),
     );
     app.delete(
         '/dashboards/:id',
@@ -126,7 +162,7 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
     );
     app.post(
         '/dashboards/:id/publish',
-        answer((c, userId) => service.publish(userId, c.req.param('id')!)),
+        answer(async (c, userId) => sentIn(c, await service.publish(userId, c.req.param('id')!))),
     );
     app.get(
         '/dashboards/:id/versions',

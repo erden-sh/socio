@@ -40,10 +40,11 @@ export function ChecksCard({
     state,
     id,
 }: {
-    checks: readonly CheckResult[];
+    /** Each with how its own figures read, when it has one. */
+    checks: ReadonlyArray<CheckResult & { format?: FigureColumn }>;
     /** Known gaps: informational counts, already in words. */
     gaps?: readonly string[];
-    /** How the compared figures read (a currency's column). */
+    /** How the compared figures read (a currency's column), for a check without its own. */
     format?: FigureColumn;
     title?: string;
     now?: number;
@@ -55,7 +56,6 @@ export function ChecksCard({
         return null;
     }
     const at = checks.length ? Math.min(...checks.map((check) => check.at)) : null;
-    const show = (value: number | null | undefined) => (value == null ? '—' : formatFigure(value, format));
     return (
         <BlockCard
             id={id}
@@ -66,6 +66,8 @@ export function ChecksCard({
             <ul className="block-checks">
                 {checks.map((check) => {
                     const Icon = ICONS[check.status];
+                    const show = (value: number | null | undefined) =>
+                        value == null ? '—' : formatFigure(value, check.format ?? format);
                     const compared = check.left !== undefined && check.right !== undefined;
                     return (
                         <li key={check.name} data-status={check.status}>
@@ -166,6 +168,8 @@ function reasonText(t: (key: string, options?: Record<string, unknown>) => strin
             return t('blocks:checks.reason_no_access', { source: check.reasonParams?.source ?? '' });
         case 'source_unavailable':
             return t('blocks:checks.reason_source_unavailable');
+        case 'rate_limited':
+            return t('blocks:checks.reason_rate_limited');
         case 'query_failed':
             return t('blocks:checks.reason_query_failed');
         default:

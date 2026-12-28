@@ -264,7 +264,7 @@ export interface CheckResult {
     /** Why it couldn’t run, in English: for agents and logs. A screen words `reasonCode`. */
     reason?: string;
     /** Why it couldn’t run, as a key the blocks translate (`blocks:checks.reason_<code>`). */
-    reasonCode?: 'no_access' | 'source_unavailable' | 'query_failed';
+    reasonCode?: 'no_access' | 'source_unavailable' | 'rate_limited' | 'query_failed';
     /** What the reason’s words fill in. */
     reasonParams?: { source?: string };
     at: number;
