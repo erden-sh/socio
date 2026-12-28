@@ -20,6 +20,7 @@ import type {
     DashboardValidation,
     DashboardVersionsResponse,
 } from '@socio/shared/dashboards/api';
+import { DASHBOARD_LIMITS } from '@socio/shared/dashboards/definition';
 import type { DatasetView } from '@socio/shared/data-types';
 
 import { DEFAULT_MOCK_USERS } from '../src/server/auth/config.js';
@@ -1331,4 +1332,72 @@ it('says so when a table and its detail make too many switch combinations to che
     );
     expect(refused.problems.map((p) => p.path)).toEqual(['$.blocks.by_kind.detail.query']);
     expect(refused.problems[0]!.message).toContain('more than 64 queries');
+});
+
+it('serves the definition’s JSON Schema from its own address and stamps $schema on a save', async () => {
+    const f = await fixture();
+    const served = await f.alice('/dashboards/schema/1.json');
+    expect(served.status).toBe(200);
+    expect(served.headers.get('content-type')).toContain('application/schema+json');
+    expect(await served.json()).toMatchObject({ $id: '/api/dashboards/schema/1.json', type: 'object' });
+    expect((await f.alice('/dashboards/schema/2.json')).status).toBe(404);
+    const made = await json<DashboardResponse>(
+        f.alice('/dashboards', 'POST', { definition: definitionOf(f.dataset.id) }),
+        201,
+    );
+    expect(made.dashboard.definition).toMatchObject({ $schema: '/api/dashboards/schema/1.json', schema: 1 });
+});
+
+it('keeps a definition at the size limit valid once a save adds $schema', async () => {
+    const f = await fixture();
+    /** `definitionOf`, filled with notes to exactly `bytes` of JSON. */
+    const sized = (bytes: number) => {
+        const base = definitionOf(f.dataset.id);
+        const notes = Array.from({ length: 14 }, (_, i) => `note_${i}`);
+        const filled = (left: number) => ({
+            ...base,
+            layout: { rows: [...base.layout.rows, ...notes.map((name) => ({ blocks: [name] }))] },
+            blocks: {
+                ...base.blocks,
+                ...Object.fromEntries(
+                    notes.map((name, i) => [
+                        name,
+                        {
+                            type: 'notes',
+                            title: 'Note',
+                            markdown: 'x'.repeat(Math.max(0, Math.min(20_000, left - i * 20_000))),
+                        },
+                    ]),
+                ),
+            },
+        });
+        const definition = filled(bytes - Buffer.byteLength(JSON.stringify(filled(0))));
+        expect(Buffer.byteLength(JSON.stringify(definition))).toBe(bytes);
+        return definition;
+    };
+    const limit = DASHBOARD_LIMITS.bytes;
+    const refused = await json<{ problems: Array<{ code: string }> }>(
+        f.alice('/dashboards', 'POST', { definition: sized(limit + 1) }),
+        400,
+    );
+    expect(refused.problems.map((p) => p.code)).toEqual(['dashboard_too_large']);
+
+    const { dashboard } = await json<DashboardResponse>(
+        f.alice('/dashboards', 'POST', { definition: sized(limit) }),
+        201,
+    );
+    // Stored with its `$schema`, it saves again as it was read, and publishes.
+    expect(Buffer.byteLength(JSON.stringify(dashboard.definition))).toBeGreaterThan(limit);
+    const saved = await json<DashboardResponse>(
+        f.alice(`/dashboards/${dashboard.id}`, 'PUT', { baseVersion: 1, definition: dashboard.definition }),
+    );
+    // A definition from before `$schema` gets it on an update, at the same limit.
+    const updated = await json<DashboardResponse>(
+        f.alice(`/dashboards/${dashboard.id}`, 'PUT', {
+            baseVersion: saved.dashboard.version,
+            definition: sized(limit),
+        }),
+    );
+    expect(updated.dashboard.definition).toEqual(dashboard.definition);
+    await json<DashboardResponse>(f.alice(`/dashboards/${dashboard.id}/publish`, 'POST', {}));
 });
