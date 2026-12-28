@@ -41,8 +41,10 @@ import { APP_WORDS_HEADER, APP_WORDS_LASTING, type BrokerConnection, steadyNow }
 //   signin-code) go the same way,
 //   `POST /api/app/<op>?machine=<m>` with the broker's own body: about a task to the machine its id names, with the
 //   broker's own id; about a session to the machine the owner map names; an approval by this connection's id to its
-//   machine with its broker's id; a new task to the machine whose work view lists its profile and folder, its id
-//   answered with that machine; a sign-in's code to the machine whose waiting list shows it open. A write is sent
+//   machine with its broker's id; a new task to the machine whose work view lists its profile and folder (or its
+//   profile and a project it has a repo for, socio-228), its id answered with that machine; a start the plugin still
+//   holds after the pending asks is answered 202 `{ pending }`, so the screen waits for the task to show up rather than
+//   saying it failed; a sign-in's code to the machine whose waiting list shows it open. A write is sent
 //   once: one the plugin let go, or still pending, says so rather than "try again".
 //
 // Everything stops with the workspace scope's signal. Node-only, like the rest of src/net.
@@ -332,7 +334,7 @@ export function createPluginConnection({
             }));
         }
         const listed = new Map<string, Set<string>>();
-        for (const value of Object.values(body)) {
+        for (const [field, value] of Object.entries(body)) {
             if (!Array.isArray(value)) {
                 continue;
             }
@@ -352,6 +354,14 @@ export function createPluginConnection({
                     // A work view's profile, by each folder it starts tasks in: where a new task goes.
                     ...(view === 'work' && typeof item.label === 'string' && Array.isArray(item.cwds)
                         ? item.cwds.map((cwd: unknown) => profileKey(item.label as string, cwd))
+                        : []),
+                    // A work view's profile by its label, and each project the machine has a repo for (socio-228): a
+                    // start for a project goes to the one machine that has both.
+                    ...(view === 'work' && field === 'profiles' && typeof item.label === 'string'
+                        ? [profileLabelKey(item.label)]
+                        : []),
+                    ...(view === 'work' && field === 'projects' && typeof item.id === 'string' && item.repo === true
+                        ? [projectKey(item.id)]
                         : []),
                 ];
                 for (const name of named) {
@@ -422,6 +432,21 @@ export function createPluginConnection({
         });
     };
 
+    /** The one machine whose work view lists both this profile and a repo for this project, or why there is none. */
+    const projectMachineOf = (label: string, project: string): string | Response => {
+        const kept = new Set((machines ?? []).map((each) => each.machine));
+        const where = (name: string) =>
+            [...(owners.get(name)?.machines ?? [])].filter((machine) => machines === null || kept.has(machine));
+        const withProfile = new Set(where(profileLabelKey(label)));
+        const found = where(projectKey(project)).filter((machine) => withProfile.has(machine));
+        if (found.length === 1) {
+            return found[0]!;
+        }
+        return json(404, {
+            error: found.length === 0 ? NOT_PLACED : 'More than one of your machines has that. Pull to refresh.',
+        });
+    };
+
     /**
      * One call to a machine, its pending answer followed. A write that gets no answer, at its post or while its result
      * is asked for, may still have been done: it says to look, never to try again blindly.
@@ -481,6 +506,10 @@ export function createPluginConnection({
                 }
                 return relay(404, gone);
             }
+        }
+        if (answer.status === 202 && op === 'start') {
+            // A start still under way (a new worktree takes a while): said as pending, never as a failure.
+            return json(202, { pending: true });
         }
         return answer.status === 202 ? timedOut(machine) : answer;
     };
@@ -827,7 +856,9 @@ export function createPluginConnection({
         }
         const machine =
             action.by === 'profile'
-                ? machineOf(profileKey(String(body.profile), body.cwd), true)
+                ? typeof body.project === 'string'
+                    ? projectMachineOf(String(body.profile), body.project)
+                    : machineOf(profileKey(String(body.profile), body.cwd), true)
                 : action.by === 'account'
                   ? machineOf(signinKey(String(body.account)), true)
                   : machineOf(String(body[action.by] ?? ''), true);
@@ -1104,6 +1135,16 @@ function signinKey(account: string): string {
 
 function profileKey(label: string, cwd: unknown): string {
     return `profile\n${label}\n${String(cwd)}`;
+}
+
+/** The owner map's name for a profile by its label alone: a start for a project needs its machine to list it. */
+function profileLabelKey(label: string): string {
+    return `profile-label\n${label}`;
+}
+
+/** The owner map's name for a project a machine has a repo for (its work view's `projects`, socio-228). */
+function projectKey(id: string): string {
+    return `project\n${id}`;
 }
 
 /** Keeps only the requests of the approvals still waiting. */

@@ -26,7 +26,7 @@ import {
     sendSigninCode,
     steadyNow,
 } from '../../src/net/factory/waiting';
-import { cancelTask, loadWork, startTask } from '../../src/net/factory/work';
+import { cancelTask, loadWork, StartPendingError, startTask } from '../../src/net/factory/work';
 import type { FetchFunction } from '../../src/net/fetch-function';
 
 // The Factory app's reads through the Factory plugin on the workspace (socio-78 PRs 6a-2 and 6a-3), over the plugin
@@ -86,7 +86,8 @@ const ACTION_FIELDS: Readonly<Record<string, readonly string[]>> = {
     approve: ['id', 'decision', 'reason'],
     send: ['to', 'text'],
     ack: ['task', 'rev'],
-    start: ['profile', 'cwd', 'goal'],
+    // And exactly one of `cwd` or `project` (socio-plugins#321), checked below.
+    start: ['profile', 'goal'],
     cancel: ['task'],
     'session-send': ['session', 'text'],
     'session-ack': ['session', 'rev'],
@@ -352,6 +353,9 @@ function fakePlugin(
             const missing = (ACTION_FIELDS[view] ?? []).filter((field) => body[field] === undefined);
             if (missing.length > 0) {
                 return json({ error: `missing ${missing.join(', ')}` }, 400);
+            }
+            if (view === 'start' && (body.cwd === undefined) === (body.project === undefined)) {
+                return json({ error: 'say where: a folder (cwd) or a project, one of them' }, 400);
             }
             if (state.loseAnswer === 'post') {
                 state.loseAnswer = null;
@@ -1228,6 +1232,46 @@ describe('actions, through the plugin to the machine that holds what they act on
             startTask(connection, { profile: 'Ada', cwd: '/home/ada/elsewhere', goal: 'Nope' }),
         ).rejects.toMatchObject({ status: 404 });
         expect(posts).toHaveLength(2);
+    });
+
+    it('starts a task for a project on the one machine listing its profile and a repo for it (socio-228)', async () => {
+        const { connection, posts, work } = await twoMachines();
+        // Each machine lists its projects; the plugin passes them through, and the app joins them by id.
+        expect(work.projects).toEqual([
+            { id: 'socio', repo: true },
+            { id: 'factory', repo: true },
+            { id: 'erden', repo: false },
+        ]);
+        // b lists the projects too, but no profile: the start goes to a, with no folder.
+        const task = await startTask(connection, { profile: 'Ada', project: 'factory', goal: 'Fix the gate' });
+        expect(task).toBe('t-new-1@a');
+        expect(posts).toEqual([
+            { host: 'a', op: 'start', body: { profile: 'Ada', project: 'factory', goal: 'Fix the gate' } },
+        ]);
+        // A project no machine has a repo for, or one no machine lists, or a profile none lists, goes nowhere.
+        for (const [profile, project] of [
+            ['Ada', 'erden'],
+            ['Ada', 'craft'],
+            ['Bob', 'factory'],
+        ] as const) {
+            await expect(startTask(connection, { profile, project, goal: 'Nope' })).rejects.toMatchObject({
+                status: 404,
+            });
+        }
+        expect(posts).toHaveLength(1);
+    });
+
+    it('says a start the plugin still holds after its asks is pending, never failed, and sends it once', async () => {
+        const { connection, state, posts } = await twoMachines();
+        state.slowCalls = 10;
+        await expect(
+            startTask(connection, { profile: 'Ada', project: 'factory', goal: 'Make a worktree' }),
+        ).rejects.toBeInstanceOf(StartPendingError);
+        expect(posts).toHaveLength(1);
+        // Another write held as long still says to look (only a start waits for its task to show).
+        const { connection: other, state: held, work } = await twoMachines();
+        held.slowCalls = 10;
+        await expect(sendMessage(other, work.tasks[0]!.id, 'Go on')).rejects.toMatchObject({ status: 504 });
     });
 
     it('sends a write once, and says to look before trying again when its machine didn’t answer in time', async () => {

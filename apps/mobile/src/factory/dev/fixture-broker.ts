@@ -245,6 +245,13 @@ export function fixtureAnswers(now: number) {
         now,
         kinds: ['feature', 'fix', 'review'],
         profiles: [{ label: 'Ada', cwds: ['/home/ada/code/web', '/home/ada/code/gates'] }],
+        // The backlog streams this broker maps to a repo (socio-plugins#321): Erden's checkout isn't usable here, so
+        // the New session sheet shows it as "No repo yet".
+        projects: [
+            { id: 'socio', repo: true },
+            { id: 'factory', repo: true },
+            { id: 'erden', repo: false },
+        ],
         tasks: [
             // A task names the backlog item it works on (`item`): its Inbox cards then name the item's project.
             task('t-ada-1', 'running', 'Ship the sign-in screen', 'Ada · Web', 'Claude main', now - 4 * MIN, {
@@ -1142,9 +1149,15 @@ function withUndelivered(
     };
 }
 
+/** How long a start for a project takes to show in the work list, as a new worktree does (socio-228). */
+export const FIXTURE_START_MS = 6_000;
+
 /** A connection whose every request answers from the fixtures, the way a broker would. */
 export function createFixtureBroker(clock: () => number = Date.now): BrokerConnection {
     const uploads: FixtureUploads = new Map();
+    // A start for a project answers as the plugin does past its wait (202, pending), and its task is listed in Work
+    // FIXTURE_START_MS later, so the sheet's "starting" wait and its hand-over can be seen.
+    let made: { readonly goal: string; readonly label: string; readonly at: number } | null = null;
     // Words sent to LOSES_REPLIES wait unconfirmed and are listed as expired (socio-plugins#283), so the
     // session page's Not delivered card and its Send again can be seen; the real broker lists one after
     // its 10 minutes. A reply of pictures only goes through, as everywhere else.
@@ -1163,11 +1176,23 @@ export function createFixtureBroker(clock: () => number = Date.now): BrokerConne
                 }
             }
             if ((init?.method ?? 'GET') !== 'POST') {
+                if (url.pathname === '/api/work' && made !== null && now - made.at >= FIXTURE_START_MS) {
+                    const started = task('t-new-1', 'queued', made.goal, made.label, 'Claude main', now, {});
+                    return json({ ...answers.work, tasks: [started, ...answers.work.tasks] });
+                }
                 return url.pathname === '/api/sessions'
                     ? json(withUndelivered(answers.sessions, lost))
                     : fixtureRead(answers, url);
             }
             const body = bodyOf(init);
+            if (url.pathname === '/api/start' && typeof body.project === 'string') {
+                const project = answers.work.projects.find((each) => each.id === body.project);
+                if (project?.repo !== true) {
+                    return json({ error: 'this project has no repo yet (broker.yaml projects)' }, 400);
+                }
+                made = { goal: String(body.goal ?? ''), label: String(body.profile ?? ''), at: now };
+                return json({ pending: 'fixture-start' }, 202);
+            }
             const answer = fixtureWrite(url, body, uploads, (session) => session in answers.sessionTexts);
             const words = typeof body.text === 'string' ? body.text.trim() : '';
             if (url.pathname === '/api/session-send' && answer.ok && body.session === LOSES_REPLIES && words !== '') {
