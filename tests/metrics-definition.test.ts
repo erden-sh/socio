@@ -29,7 +29,7 @@ describe('what a save accepts', () => {
         passing(netSales, (d) => (d.time.field = { coalesce: ['paid_on', 'created_on'] }));
     });
 
-    it('lists every problem at once, with its place', () => {
+    it('lists every broken rule at once, and every wrong shape, with its place', () => {
         expect(
             refused(netSales, (d) => {
                 delete d.time;
@@ -56,7 +56,7 @@ describe('what a save accepts', () => {
         ).toEqual(['$.schema invalid_value', '$.label too_small', '$ unrecognized_keys']);
     });
 
-    it('holds the readable fields to the rules when another has the wrong shape', () => {
+    it('holds the top-level fields it can read to the rules when another has the wrong shape', () => {
         expect(
             refused(netSales, (d) => {
                 d.label = '';
@@ -69,6 +69,10 @@ describe('what a save accepts', () => {
             '$.basis invalid_value',
             '$.time invalid_type',
             '$.comparedBecause ratio_only',
+        ]);
+        // Within one field, the shape comes first: the second measure's "avg" is reported once the first has a name.
+        expect(refused(netSales, (d) => ((d.measures[0].name = ''), (d.measures[1].op = 'avg')))).toEqual([
+            '$.measures[0].name name_format',
         ]);
     });
 
