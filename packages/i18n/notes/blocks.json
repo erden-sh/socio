@@ -36,5 +36,6 @@
     "tile.points": "A tile's change for a figure that is itself a percent, in percentage points (\"2.1 pts\" when occupancy went from 73.9% to 71.8%). {{value}} is the number of points; the arrow beside it gives the direction.",
     "checks.reason_no_access": "Why a data check couldn’t run: the person has no access to a data source it reads. {{source}} is the source’s name, not to translate.",
     "checks.reason_source_unavailable": "Why a data check couldn’t run: it reads a plugin’s data, which this version can’t read yet.",
+    "checks.reason_rate_limited": "Why a data check couldn’t run: this person ran more queries in the last minute than allowed.",
     "checks.reason_query_failed": "Why a data check couldn’t run: the query behind it failed."
 }

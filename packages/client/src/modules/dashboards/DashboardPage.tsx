@@ -386,7 +386,14 @@ export function DashboardPage({ id }: { id: string }) {
                     <Button
                         variant="outline"
                         // After a failed load, Refresh loads the definition again (which runs it).
-                        onClick={() => (loadError ? load() : runNow(true))}
+                        onClick={() => {
+                            setFailing(undefined);
+                            if (loadError) {
+                                load();
+                            } else {
+                                runNow(true);
+                            }
+                        }}
                         disabled={running}
                     >
                         <RefreshCw className={running ? 'animate-spin' : undefined} /> {t('dashboards:page.refresh')}

@@ -5,6 +5,9 @@ import { describe, expect, it } from 'vitest';
 
 import { dashboardDetailBody, dashboardRunBody, dashboardStateBody } from '@socio/shared/dashboards/api';
 import {
+    DASHBOARD_SCHEMA_PATH,
+    dashboardDefinitionJsonSchema,
+    withSchemaRef,
     checkDashboardDefinition,
     utf8Length,
     DASHBOARD_BLOCK_TYPES,
@@ -953,6 +956,34 @@ describe('route bodies', () => {
     it('fixtures are plain JSON', () => {
         expect(json(salesRun)).toEqual(salesRun);
         expect(json(salesDetail)).toEqual(salesDetail);
+    });
+});
+
+describe('the definition’s JSON Schema ($schema)', () => {
+    const base = () => structuredClone(salesDashboard) as Record<string, unknown>;
+
+    it('accepts the served path or that path on any origin, and keeps it', () => {
+        for (const ref of [DASHBOARD_SCHEMA_PATH, `https://socio.example.com${DASHBOARD_SCHEMA_PATH}`]) {
+            const checked = checkDashboardDefinition({ ...base(), $schema: ref });
+            expect(checked.ok).toBe(true);
+            expect(checked.ok && checked.definition.$schema).toBe(ref);
+        }
+    });
+
+    it('refuses another address and keeps an earlier definition without it valid', () => {
+        for (const ref of ['https://evil.example.com/other.json', `${DASHBOARD_SCHEMA_PATH}?x=1`, 7]) {
+            expect(checkDashboardDefinition({ ...base(), $schema: ref }).ok).toBe(false);
+        }
+        expect(checkDashboardDefinition(base()).ok).toBe(true);
+    });
+
+    it('generates a schema from the definition, with the version’s address', () => {
+        const json = dashboardDefinitionJsonSchema() as { $id: string; properties: Record<string, unknown> };
+        expect(json.$id).toBe(DASHBOARD_SCHEMA_PATH);
+        expect(Object.keys(json.properties)).toEqual(
+            expect.arrayContaining(['$schema', 'schema', 'blocks', 'sources']),
+        );
+        expect(withSchemaRef<{ $schema?: string }>({}).$schema).toBe(DASHBOARD_SCHEMA_PATH);
     });
 });
 

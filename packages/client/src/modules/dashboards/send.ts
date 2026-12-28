@@ -1,3 +1,4 @@
+import { readApiErrorBody } from '@socio/shared/api-error';
 import type { DashboardRefusal, DashboardResponse } from '@socio/shared/dashboards/api';
 
 import { ApiError } from '../../lib/api';
@@ -30,12 +31,15 @@ export async function send<T>(path: string, method: string, body?: unknown) {
     if (response.ok) {
         return { ok: true as const, data: data as T };
     }
+    const refusal = readApiErrorBody(data);
     return {
         ok: false as const,
         error: new ApiError(
-            typeof data.error === 'string' ? data.error : `Request failed (${response.status}).`,
+            refusal?.error ?? `Request failed (${response.status}).`,
             response.status,
-            typeof data.code === 'string' ? data.code : undefined,
+            refusal?.code,
+            refusal?.params,
+            refusal?.paramsRejected === true,
         ),
         problems: Array.isArray(data.problems) ? (data.problems as DashboardRefusal['problems']) : undefined,
         checks: Array.isArray(data.checks) ? (data.checks as DashboardRefusal['checks']) : undefined,
