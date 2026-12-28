@@ -1,21 +1,6 @@
-import 'monaco-editor/features/bracketMatching/register';
-import 'monaco-editor/features/caretOperations/register';
-import 'monaco-editor/features/clipboard/register';
-import 'monaco-editor/features/codeEditor/register';
-import 'monaco-editor/features/codicon/register';
-import 'monaco-editor/features/cursorUndo/register';
-import 'monaco-editor/features/find/register';
-import 'monaco-editor/features/folding/register';
-import 'monaco-editor/features/format/register';
-import 'monaco-editor/features/gotoError/register';
-import 'monaco-editor/features/hover/register';
-import 'monaco-editor/features/indentation/register';
-import 'monaco-editor/features/linesOperations/register';
-import 'monaco-editor/features/readOnlyMessage/register';
-import 'monaco-editor/features/snippet/register';
-import 'monaco-editor/features/suggest/register';
-import 'monaco-editor/features/tokenization/register';
-import 'monaco-editor/features/wordOperations/register';
+// The editor's features, all of them. The JSON language loads this module itself, but
+// after the first editor is made, too late for the services some of them register.
+import 'monaco-editor/internal/common/workers';
 import { editor, KeyCode, KeyMod, MarkerSeverity, Uri } from 'monaco-editor/editor/editor.api';
 // oxlint-disable-next-line import/default -- Vite makes the default export: the worker's constructor
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
@@ -34,11 +19,10 @@ import { codeTheme } from './code-theme';
 import { locatePaths } from './json-ranges';
 
 /*
- * Monaco with the JSON language alone, the features imported above and its
- * two workers, all built into Socio's own files (`?worker` makes each a file
- * on this origin, which the page's `script-src 'self'` allows). In a
- * `.client` module and loaded on demand: no other page, and never the
- * server, loads it.
+ * Monaco with the JSON language alone and its two workers, all built into
+ * Socio's own files (`?worker` makes each a file on this origin, which the
+ * page's `script-src 'self'` allows). In a `.client` module and loaded on
+ * demand: no other page, and never the server, loads it.
  */
 self.MonacoEnvironment = {
     getWorker: (_id, label) => (label === 'json' ? new JsonWorker() : new EditorWorker()),
@@ -95,6 +79,7 @@ export default function CodeEditor({ value, onChange, readOnly, label, described
             // At its ends, the wheel goes on to the page.
             scrollbar: { alwaysConsumeMouseWheel: false },
             quickSuggestions: { strings: true, other: true, comments: false },
+            wordBasedSuggestions: 'off',
             wordWrap: 'on',
             tabSize: 2,
             fontSize: 12,

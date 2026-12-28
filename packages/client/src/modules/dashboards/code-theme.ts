@@ -52,6 +52,15 @@ export function codeTheme(dark: boolean): editor.IStandaloneThemeData {
             'editorIndentGuide.background1': hex('--border'),
             'editorError.foreground': hex('--status-failed'),
             'editorWarning.foreground': hex('--status-warning'),
+            ...Object.fromEntries(
+                [1, 2, 3, 4, 5, 6].map((depth) => [
+                    `editorBracketHighlight.foreground${depth}`,
+                    hex('--muted-foreground'),
+                ]),
+            ),
+            'editorOverviewRuler.errorForeground': hex('--status-failed'),
+            'editorOverviewRuler.warningForeground': hex('--status-warning'),
+            'editorOverviewRuler.border': '#00000000',
             'editorWidget.background': surface.background,
             'editorWidget.foreground': surface.foreground,
             'editorWidget.border': surface.border,
