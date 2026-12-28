@@ -62,11 +62,16 @@ export type MetricKind = (typeof METRIC_KINDS)[number];
 export const MONEY_BASES = ['run_rate', 'pipeline', 'booked', 'billed', 'collected'] as const;
 export type MoneyBasis = (typeof MONEY_BASES)[number];
 
+// The query spec's own words for a name, so its measures' names get the same code.
+const NAME_FORMAT = 'Use letters, digits and _ (up to 63, starting with a letter or _).';
+const NAME_RESERVED = 'This name is reserved: choose another.';
 /** A metric's name: letters, digits and `_`, and nothing a plain object already answers (`constructor`). */
 export const metricName = z
     .string()
-    .regex(SPEC_NAME, 'Use letters, digits and _ (up to 63, starting with a letter or _).')
-    .refine((name) => !(name in Object.prototype), 'This name is reserved: choose another.');
+    .regex(SPEC_NAME, NAME_FORMAT)
+    .refine((name) => !(name in Object.prototype), NAME_RESERVED);
+/** One version of a metric: a new version of it doesn't change what names it. */
+export const metricPin = z.object({ metric: metricName, version: z.number().int().min(1) }).strict();
 const label = z.string().trim().min(1).max(METRIC_LIMITS.label);
 const text = z.string().trim().min(1).max(METRIC_LIMITS.text);
 
@@ -97,9 +102,9 @@ export const metricDefinition = z
         /** How often a published metric is sampled; daily when absent. */
         sample: z.enum(['daily', 'hourly']).optional(),
         better: z.enum(['up', 'down', 'none']).optional(),
-        /** A ratio's two metrics, by name. */
-        numerator: metricName.optional(),
-        denominator: metricName.optional(),
+        /** A ratio's two metrics, each at one version, so its figure changes only with its own version. */
+        numerator: metricPin.optional(),
+        denominator: metricPin.optional(),
         /** Why a ratio compares two kinds of money. */
         comparedBecause: text.optional(),
         // `checks` goes here, with the dashboards' own check schemas, once `share` and `fresh` checks exist.
@@ -113,7 +118,11 @@ export type MetricCheck =
 
 type Path = Array<string | number>;
 
-/** Whether `input` is a definition a save accepts, with every problem at once. */
+/**
+ * Whether `input` is a definition a save accepts, with every problem at
+ * once: the fields with the right shape are held to the rules even when
+ * another field has the wrong one.
+ */
 export function checkMetricDefinition(input: unknown): MetricCheck {
     const hostile = hostileJson(input);
     if (hostile) {
@@ -132,11 +141,40 @@ export function checkMetricDefinition(input: unknown): MetricCheck {
         ...slots,
         ...(parsed.success
             ? metricProblems(parsed.data)
-            : zodProblems(parsed.error, input).filter((p) => !inSlot(p.path))),
+            : [
+                  ...zodProblems(parsed.error, input)
+                      .filter((p) => !inSlot(p.path))
+                      .map((p) => (p.code ? p : { ...p, code: shapeCode(p.message) })),
+                  ...readableProblems(input),
+              ]),
     ];
     return parsed.success && !problems.length
         ? { ok: true, definition: parsed.data, problems: [] }
         : { ok: false, problems };
+}
+
+/** The code of a shape problem the shared schemas leave without one. */
+const shapeCode = (message: string) =>
+    message === NAME_FORMAT ? 'name_format' : message === NAME_RESERVED ? 'name_reserved' : 'shape_wrong';
+
+/** The rules' problems for the fields of `input` that have the right shape, once its kind does. */
+function readableProblems(input: unknown): SpecProblem[] {
+    const kind = metricDefinition.pick({ kind: true }).strip().safeParse(input);
+    if (!kind.success) {
+        return [];
+    }
+    const fields: Record<string, unknown> = {};
+    const unread = new Set<string>();
+    for (const [key, schema] of Object.entries(metricDefinition.shape)) {
+        const value = (input as Record<string, unknown>)[key];
+        const field = schema.safeParse(value);
+        if (field.success) {
+            fields[key] = field.data;
+        } else if (value !== undefined) {
+            unread.add(key);
+        }
+    }
+    return metricProblems({ ...fields, ...kind.data }, unread);
 }
 
 /** Everything that depends on who is looking, wherever it stands. The input is depth-checked first. */
@@ -206,13 +244,20 @@ function exprDegree(expr: MeasureExpr): number {
           : NaN;
 }
 
-/** The rules between a well-shaped definition's parts. */
-export function metricProblems(def: MetricDefinition): SpecProblem[] {
+/**
+ * The rules between a definition's parts. `unread` names the fields that
+ * are there but have the wrong shape, so they aren't called missing.
+ */
+function metricProblems(
+    def: Partial<MetricDefinition> & Pick<MetricDefinition, 'kind'>,
+    unread: ReadonlySet<string> = new Set(),
+): SpecProblem[] {
+    const has = (field: keyof MetricDefinition) => def[field] !== undefined || unread.has(field);
     const problems: SpecProblem[] = [];
     const problem = (path: Path, code: string, message: string, params?: Record<string, string | number>) =>
         problems.push(coded(specPath(path), code, message, params));
     const needs = (field: 'source' | 'measures' | 'value' | 'numerator' | 'denominator') => {
-        if (def[field] === undefined) {
+        if (!has(field)) {
             problem([field], 'part_needed', `A ${def.kind} metric needs "${field}".`, { field, kind: def.kind });
         }
     };
@@ -228,13 +273,13 @@ export function metricProblems(def: MetricDefinition): SpecProblem[] {
             'dimensions',
             'sample',
         ] as const) {
-            if (def[field] !== undefined) {
+            if (has(field)) {
                 problem([field], 'ratio_parts_only', `A ratio has only its two parts: take "${field}" out.`, { field });
             }
         }
         for (const part of ['numerator', 'denominator'] as const) {
             needs(part);
-            if (def[part] === def.metric) {
+            if (def.metric !== undefined && def[part]?.metric === def.metric) {
                 problem([part], 'ratio_itself', 'A ratio can’t be a part of itself.');
             }
         }
@@ -242,16 +287,16 @@ export function metricProblems(def: MetricDefinition): SpecProblem[] {
     }
 
     for (const field of ['numerator', 'denominator', 'comparedBecause'] as const) {
-        if (def[field] !== undefined) {
+        if (has(field)) {
             problem([field], 'ratio_only', `Only a ratio has "${field}".`, { field });
         }
     }
     needs('source');
     needs('measures');
     needs('value');
-    if (def.kind === 'balance' && def.time) {
+    if (def.kind === 'balance' && has('time')) {
         problem(['time'], 'balance_time', 'A balance is a level at a moment, so it has no date: take "time" out.');
-    } else if (def.kind !== 'balance' && !def.time) {
+    } else if (def.kind !== 'balance' && !has('time')) {
         problem(['time'], 'time_needed', 'Say which date it’s counted on: set time.field.');
     }
 
@@ -292,7 +337,7 @@ export function metricProblems(def: MetricDefinition): SpecProblem[] {
             problem(path, 'name_taken', `"${name}" is already its date or a dimension: choose another name.`, { name });
         }
     };
-    taken(['metric'], def.metric);
+    taken(['metric'], def.metric ?? '');
     measures.forEach((m, i) => taken(['measures', i, 'name'], m.name));
 
     if (def.value !== undefined) {
@@ -321,7 +366,7 @@ export function metricProblems(def: MetricDefinition): SpecProblem[] {
                 'Add or subtract measures, or scale them by a number. To divide one by another, define a ratio of two metrics.',
             );
         }
-        if (names.has(def.metric) && def.value !== def.metric) {
+        if (def.metric !== undefined && names.has(def.metric) && def.value !== def.metric) {
             problem(
                 ['value'],
                 'measure_metric_name',
@@ -396,10 +441,11 @@ export function canonicalJson(value: unknown): string {
 }
 
 /**
- * Whether an edit needs a new version: it changes what the metric counts.
- * Wording (the label, the meaning, the exclusions' labels, why two kinds
- * of money are compared), which way is better and how often it's sampled
- * don't.
+ * Whether an edit needs a new version: it changes what the metric counts,
+ * a ratio's pinned versions included, or takes out a dimension a dashboard
+ * may split it by. Wording (the label, the meaning, the exclusions'
+ * labels, why two kinds of money are compared), which way is better, how
+ * often it's sampled and a new dimension don't.
  */
 export function meaningChanged(before: MetricDefinition, after: MetricDefinition): boolean {
     const counted = ({
@@ -408,10 +454,12 @@ export function meaningChanged(before: MetricDefinition, after: MetricDefinition
         better: _b,
         comparedBecause: _c,
         sample: _s,
+        dimensions: _d,
         exclude,
         ...rest
     }: MetricDefinition) => canonicalJson({ ...rest, exclude: (exclude ?? []).map((e) => e.when) });
-    return counted(before) !== counted(after);
+    const kept = new Set(after.dimensions);
+    return counted(before) !== counted(after) || (before.dimensions ?? []).some((d) => !kept.has(d));
 }
 
 // Reading ---------------------------------------------------------------------
