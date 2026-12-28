@@ -13,7 +13,7 @@
  */
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { DASHBOARD_AGENT_CODES } from '@socio/shared/dashboards/api';
-import { DASHBOARD_LIMITS } from '@socio/shared/dashboards/definition';
+import { STORED_DEFINITION_BYTES } from '@socio/shared/dashboards/definition';
 
 import { writerReader, type DataReader, type DataTableViewsShape, type DataWriter } from '../dataspace/contract.js';
 
@@ -96,9 +96,9 @@ export function dataWrites({ dashboards, views }: { dashboards: Dashboards; view
                         };
                     }
                     try {
-                        // No step may take it past a definition's size: a patch that doubles it is refused early.
+                        // No step may take it past a stored definition's size: a patch that doubles it is refused early.
                         definition = applyJsonPatch(dashboard.definition, operations.data, {
-                            maxBytes: DASHBOARD_LIMITS.bytes,
+                            maxBytes: STORED_DEFINITION_BYTES,
                         });
                     } catch (error) {
                         if (error instanceof JsonPatchError) {
