@@ -62,7 +62,10 @@ let saves: { expectedRevision: number; layout: HomeLayout | null }[] = [];
 let refusals: { status: number; code?: string }[] = [];
 /** A run's events, as the server streams them. */
 let events: unknown[] = [];
-let archived: string[] = [];
+/** Home's conversation, once there is one, and what was said in it. */
+let homeChat: { id: string } | null = null;
+let said: { id: string; role: string; content: string }[] = [];
+let runs: { threadId: string; messages: unknown[] }[] = [];
 
 const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -88,14 +91,22 @@ async function server(input: string, init?: RequestInit) {
     if (path === '/api/preferences') {
         return json({ dictation: null, home: stored });
     }
-    if (path === '/api/conversations') {
-        return json({ id: 'say', dotId: 'd1', ownerId: 'cam', title: sent.title, createdAt: 1 });
+    if (path === '/api/ask/conversation') {
+        if (sent && (sent.fresh || !homeChat)) {
+            homeChat = { id: sent.fresh ? 'fresh' : 'say' };
+            said = sent.fresh ? [] : said;
+        }
+        return json({
+            context: { kind: 'home', id: '' },
+            dotId: 'd1',
+            conversation: homeChat && { ...homeChat, dotId: 'd1', ownerId: 'cam', title: 'Home', createdAt: 1 },
+        });
     }
-    if (path === '/api/conversations/say') {
-        archived.push('say');
-        return json({});
+    if (path === `/api/conversations/${homeChat?.id}/transcript`) {
+        return json({ messages: said });
     }
     if (path === '/api/copilotkit/agent/d1/run') {
+        runs.push(sent);
         return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''));
     }
     const answers: Record<string, unknown> = {
@@ -150,7 +161,9 @@ afterEach(() => {
     saves = [];
     refusals = [];
     events = [];
-    archived = [];
+    homeChat = null;
+    said = [];
+    runs = [];
     workspace.conversations = [];
     delete workspace.preferences;
     act(() => root.unmount());
@@ -423,7 +436,7 @@ describe('asking a socio', () => {
         await say('what is coming up goes first');
         await until(() => !!find('[data-action="keep"]'), 'the proposal');
         expect(saves).toEqual([]);
-        expect(archived).toEqual(['say']);
+        expect(runs.map((run) => run.threadId)).toEqual(['say']);
         await press('[data-action="keep"]');
         await until(() => stored?.revision === 1, 'the save');
         expect(stored!.layout!.boxed[0]!.id).toBe('upcoming');
@@ -538,4 +551,77 @@ it('leaves the browser’s full screen without dropping the canvas from under a 
     });
     await leaveNative();
     expect(find('[data-full]')).toBeNull();
+});
+
+/** Types into the box that changes Home and sends it. */
+async function tell(text: string) {
+    const box = find<HTMLInputElement>('[data-slot="home-say"] input')!;
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, text);
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await press('[data-slot="home-say"] button[type="submit"]');
+}
+const answer = () => find('[data-slot="home-say"] [role="status"]')?.textContent ?? '';
+const answered = (text: string) => [{ type: 'TEXT_MESSAGE_CONTENT', delta: text }];
+
+it('keeps one conversation going: its last answer is there, and a follow-up continues it', async () => {
+    chatted();
+    homeChat = { id: 'say' };
+    said = [{ id: 'm1', role: 'assistant', content: 'Which one: approvals or invitations?' }];
+    events = answered('Approvals it is.');
+    await editHome();
+    await until(() => answer().includes('Which one'), 'the last answer');
+    // Nothing of an earlier proposal can be kept.
+    expect(find('[data-action="keep"]')).toBeNull();
+    await tell('the first one');
+    await until(() => answer().includes('Approvals it is.'), 'the answer');
+    await tell('and put it on top');
+    expect(runs.map((run) => [run.threadId, run.messages.length])).toEqual([
+        ['say', 1],
+        ['say', 1],
+    ]);
+    await press('[data-action="fresh-chat"]');
+    await until(() => !find('[data-slot="home-say"] [role="status"]'), 'the old answer gone');
+    await tell('start over');
+    expect(runs.at(-1)!.threadId).toBe('fresh');
+});
+
+it('keeps what was typed while the socio is still answering', async () => {
+    chatted();
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) =>
+        input.includes('/api/copilotkit/')
+            ? Promise.resolve(json({ error: 'Thread already running', code: 'thread_running' }, 409))
+            : server(input, init),
+    );
+    await editHome();
+    await tell('tidy up');
+    await until(() => answer().includes('still answering'), 'why');
+    expect(find<HTMLInputElement>('[data-slot="home-say"] input')!.value).toBe('tidy up');
+});
+
+it('never brings an old answer back once a new chat is started', async () => {
+    chatted();
+    homeChat = { id: 'say' };
+    said = [{ id: 'm1', role: 'assistant', content: 'From long ago.' }];
+    events = answered('Done.');
+    let read = () => {};
+    const before = said;
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) =>
+        input.includes('/transcript')
+            ? new Promise<Response>((resolve) => {
+                  read = () => resolve(json({ messages: before }));
+              })
+            : server(input, init),
+    );
+    await editHome();
+    await tell('tidy up');
+    await until(() => answer().includes('Done.'), 'the answer');
+    await press('[data-action="fresh-chat"]');
+    await act(async () => {
+        read();
+        await new Promise((done) => setTimeout(done, 50));
+    });
+    await until(() => !find('[data-slot="home-say"] [role="status"]'), 'no answer');
+    expect(document.body.textContent).not.toContain('From long ago.');
 });
