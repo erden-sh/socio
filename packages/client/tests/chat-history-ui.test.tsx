@@ -355,7 +355,7 @@ it('loads a long result whole when its step opens, and renders cards from histor
     expect(fetched.some((url) => url.includes('/tool-results/'))).toBe(false);
     toggle(host.querySelector<HTMLDetailsElement>('[data-tool="query_dataset"]')!);
     await until(() => shown('Northwind renewal'), 'the whole result');
-    expect(fetched.filter((url) => url.endsWith('/tool-results/call-big'))).toHaveLength(1);
+    expect(fetched.filter((url) => url.endsWith('/tool-results/call-big?message=r-big'))).toHaveLength(1);
 });
 
 for (const stored of [true, false]) {

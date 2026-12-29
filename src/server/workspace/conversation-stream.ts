@@ -124,6 +124,7 @@ export function conversationStream(input: {
                 : readerEvents.filter(reader, {
                       runActor: (runId) => runner.runActor(runId),
                       toolActors: () => runner.toolActors(threadId),
+                      messageMakers: () => runner.messageMakers(threadId),
                   });
             const source: Observable<BaseEvent> = follow
                 ? runner.watch(threadId, mode.after, (seq) =>

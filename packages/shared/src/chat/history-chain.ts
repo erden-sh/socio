@@ -42,17 +42,25 @@ export function waitsOnTool(run: HistoryRun) {
     );
 }
 
+/** A tool result shown as a preview (`mergeHistory`): its call and its whole length. */
+export interface LightResult {
+    toolCallId: string;
+    size: number;
+}
+
 /**
  * The messages a chat shows (CB-136): its synced runs' messages in order,
  * each as the agent has it if it does (whole results), then what the
  * agent has that no run holds yet (the live turn, a run not yet pulled).
- * `light` is the tool results still shown as a preview, by call id.
+ * `light` is the tool results still shown as a preview, by their own
+ * message's id, each with its call id
+ * and its whole length.
  */
 export function mergeHistory(
     runs: readonly HistoryRun[],
     live: readonly Message[],
-): { messages: Message[]; light: Map<string, number> } {
-    const light = new Map<string, number>();
+): { messages: Message[]; light: Map<string, LightResult> } {
+    const light = new Map<string, LightResult>();
     if (!runs.length) {
         return { messages: [...live], light };
     }
@@ -68,7 +76,7 @@ export function mergeHistory(
             const shown = agent.get(message.id);
             messages.push(shown ?? message);
             if (!shown && message.role === 'tool' && run.light[message.toolCallId]) {
-                light.set(message.toolCallId, run.light[message.toolCallId]);
+                light.set(message.id, { toolCallId: message.toolCallId, size: run.light[message.toolCallId]! });
             }
         }
     }
