@@ -78,6 +78,9 @@ it('lists only the pages the person worked on, in Spaces they can still read', a
         expectedRevision: current.revision + 1,
     });
     expect((await json<RecentPage[]>(bob('/pages/recent')))[0]).toMatchObject({ id: mine.id, at: start + 2000 });
+    // Nor do they move the last editor's: hers is still her edit.
+    const hers = await json<RecentPage[]>(alice('/pages/recent'));
+    expect(hers.find((page) => page.id === mine.id)!.at).toBe(start + 3000);
 
     // A page of a Space they can't read now is left out, though they worked on it when they could.
     const hidden = (await json<Page[]>(alice(`/spaces/${secret.id}/pages`)))[0]!;
