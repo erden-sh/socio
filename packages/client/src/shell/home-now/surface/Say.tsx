@@ -1,59 +1,29 @@
 import { randomUUID } from '@ag-ui/client';
 import { ArrowUp, MessagesSquare, SquarePen, Sparkles } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { AskLookup, AskOpened } from '@socio/shared/ask';
 import { threadRunning } from '@socio/shared/chat/thread-running';
 import type { HomeOp } from '@socio/shared/home/arrange';
+import type { TraceStep } from '@socio/shared/runs/turn-steps';
 import type { Conversation } from '@socio/shared/types';
 
+import { useOnDemand } from '../../../i18n/on-demand';
 import { api } from '../../../lib/api';
 import { Mascot } from '../../../locals/Mascot';
 import { openAsk } from '../../../modules/ask/ask-context';
 import { Markdown } from '../../../modules/chat/ChatMarkdown';
 import { useShell } from '../../shell-context';
-import { proposedOps } from '../proposal';
 
 import { saidIn } from './blocks';
+import { runReader } from './run';
 
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
-/** Reads a run's events for what the socio said and the changes it proposed. */
-export function readRun(events: string) {
-    let answer = '';
-    let operations: HomeOp[] = [];
-    /** The calls to `arrange_home`: another tool's result is never a proposal. */
-    const calls = new Set<string>();
-    for (const line of events.split('\n')) {
-        if (!line.startsWith('data:')) {
-            continue;
-        }
-        const event = JSON.parse(line.slice(5)) as {
-            type: string;
-            delta?: string;
-            content?: string;
-            toolCallId?: string;
-            toolCallName?: string;
-        };
-        if (event.type === 'TOOL_CALL_START' && event.toolCallName === 'arrange_home' && event.toolCallId) {
-            calls.add(event.toolCallId);
-        }
-        if (event.type === 'RUN_ERROR') {
-            throw new Error('run failed');
-        }
-        if (event.type === 'TEXT_MESSAGE_CONTENT') {
-            answer += event.delta ?? '';
-        }
-        if (event.type === 'TOOL_CALL_RESULT' && calls.has(event.toolCallId ?? '')) {
-            // Each result holds the whole proposal so far.
-            operations = proposedOps(event.content) ?? operations;
-        }
-    }
-    return { answer: answer.trim(), operations };
-}
+const TurnTrace = lazy(async () => ({ default: (await import('../../../modules/chat/trace/TurnTrace')).TurnTrace }));
 
 /** Home's own conversation with a socio: the "Ask a socio" panel's, for the item "Home". */
 const HOME_CHAT = { kind: 'home', id: '' } as const;
@@ -76,7 +46,7 @@ const openThread = async (dotId: string, fresh = false) =>
         .conversation;
 
 /** Sends one message; the server gives the model the conversation before it. */
-async function ask(thread: Conversation, text: string) {
+async function ask(thread: Conversation, text: string, progress: (steps: TraceStep[]) => void) {
     const response = await fetch(`/api/copilotkit/agent/${encodeURIComponent(thread.dotId)}/run`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
@@ -94,7 +64,19 @@ async function ask(thread: Conversation, text: string) {
         const payload = (await response.json().catch(() => undefined)) as { code?: string } | undefined;
         throw Object.assign(new Error('run failed'), { payload });
     }
-    return readRun(await response.text());
+    const reader = runReader();
+    try {
+        const stream = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+        for (let part = await stream.read(); !part.done; part = await stream.read()) {
+            reader.push(part.value);
+            progress(reader.steps());
+        }
+        return reader.result();
+    } finally {
+        // A run that failed, or whose stream broke, is over too.
+        reader.finish();
+        progress(reader.steps());
+    }
 }
 
 /**
@@ -120,6 +102,8 @@ export function Say({
     const [busy, setBusy] = useState(false);
     const [reply, setReply] = useState<{ answer: string; proposed: boolean }>();
     const [thread, setThread] = useState<Conversation>();
+    const [steps, setSteps] = useState<TraceStep[]>([]);
+    const traced = useOnDemand(['chat', 'chat.trace', 'chat.tools']);
     /** Done takes the box away: an answer still on its way then changes nothing. */
     const here = useRef(true);
     useEffect(() => {
@@ -154,6 +138,7 @@ export function Say({
         try {
             setThread(await openThread(homeDot.id, true));
             setReply(undefined);
+            setSteps([]);
             onDrop();
             void refresh();
         } catch {
@@ -169,11 +154,12 @@ export function Say({
         moved.current = true;
         setBusy(true);
         setReply(undefined);
+        setSteps([]);
         onDrop();
         try {
             const chat = await openThread(homeDot.id);
             setThread(chat);
-            const result = await ask(chat, said);
+            const result = await ask(chat, said, setSteps);
             void refresh();
             if (!here.current) {
                 return;
@@ -214,46 +200,58 @@ export function Say({
             <AnimatePresence>
                 {(busy || reply) && (
                     <motion.div
-                        role="status"
                         initial={{ opacity: 0, y: 12, scale: 0.96 }}
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         exit={{ opacity: 0, y: 12 }}
                         className={cn(
-                            'pointer-events-auto flex max-w-xl items-center gap-3 rounded-2xl border bg-popover py-2 pr-2 pl-3 text-sm shadow-lg',
-                            // Over the canvas a long answer scrolls, from its beginning.
-                            floating && 'max-h-[20dvh] items-start overflow-y-auto',
+                            'pointer-events-auto flex w-full max-w-xl flex-col rounded-2xl border bg-popover py-2 pr-2 pl-3 text-sm shadow-lg',
+                            // Over the canvas a long answer and its steps scroll, from their beginning.
+                            floating && 'max-h-[20dvh] overflow-y-auto [&>*]:shrink-0',
                         )}
                     >
-                        <Mascot
-                            identity={homeDot.id}
-                            character={homeDot.character}
-                            name={homeDot.name}
-                            decorative
-                            className="size-7!"
-                        />
-                        <div className="max-h-40 min-w-0 overflow-y-auto break-words [&_p]:my-1">
-                            {busy ? (
-                                t('shell.home:now.say.arranging', { socio: homeDot.name })
+                        {/* What it thinks and does, as in a chat. */}
+                        {traced && !!steps.length && (
+                            <div data-slot="home-say-trace" className="flex max-h-60 flex-col overflow-y-auto">
+                                <Suspense>
+                                    <TurnTrace steps={steps} live={busy} />
+                                </Suspense>
+                            </div>
+                        )}
+                        <div className="flex items-center gap-3">
+                            <Mascot
+                                identity={homeDot.id}
+                                character={homeDot.character}
+                                name={homeDot.name}
+                                decorative
+                                className="size-7!"
+                            />
+                            <div
+                                role="status"
+                                className="max-h-40 min-w-0 flex-1 overflow-y-auto break-words [&_p]:my-1"
+                            >
+                                {busy ? (
+                                    t('shell.home:now.say.arranging', { socio: homeDot.name })
+                                ) : (
+                                    <Markdown>{reply!.answer}</Markdown>
+                                )}
+                            </div>
+                            {reply?.proposed ? (
+                                <span className="flex shrink-0 gap-1">
+                                    <Button size="sm" data-action="keep" onClick={() => close(onKeep)}>
+                                        {t('shell.home:now.say.keep')}
+                                    </Button>
+                                    <Button size="sm" variant="ghost" data-action="undo" onClick={() => close(onDrop)}>
+                                        {t('shell.home:now.say.undo')}
+                                    </Button>
+                                </span>
                             ) : (
-                                <Markdown>{reply!.answer}</Markdown>
+                                !busy && (
+                                    <Button size="sm" variant="ghost" onClick={() => setReply(undefined)}>
+                                        {t('shell.home:now.say.ok')}
+                                    </Button>
+                                )
                             )}
                         </div>
-                        {reply?.proposed ? (
-                            <span className="flex shrink-0 gap-1">
-                                <Button size="sm" data-action="keep" onClick={() => close(onKeep)}>
-                                    {t('shell.home:now.say.keep')}
-                                </Button>
-                                <Button size="sm" variant="ghost" data-action="undo" onClick={() => close(onDrop)}>
-                                    {t('shell.home:now.say.undo')}
-                                </Button>
-                            </span>
-                        ) : (
-                            !busy && (
-                                <Button size="sm" variant="ghost" onClick={() => setReply(undefined)}>
-                                    {t('shell.home:now.say.ok')}
-                                </Button>
-                            )
-                        )}
                     </motion.div>
                 )}
             </AnimatePresence>
