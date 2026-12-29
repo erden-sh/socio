@@ -15,7 +15,7 @@ import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 
 import { DUCKDB } from '../src/server/dataspace/query-spec/duckdb.js';
-import type { SpecQueryTiming } from '../src/server/dataspace/query-spec/run.js';
+import { SpecRunner, type SpecQueryTiming } from '../src/server/dataspace/query-spec/run.js';
 
 import { PART_COLUMN, specFixture, type SpecTable } from './helpers/spec-fixture.js';
 
@@ -1098,3 +1098,24 @@ it('folds the letters A to Z alone, as SQLite does, in every character there is'
         instance.closeSync();
     }
 });
+
+it('writes the people a sort goes by no more often than their two sort keys need', async () => {
+    const people = Array.from({ length: 200 }, (_, i) => ({ id: `u_${i}`, name: `Example ${i}` }));
+    const f = await specFixture([TABLE([{ payer: 'u_1' }])], { now: () => NOW }, {}, { engine: 'duckdb' });
+    let statement = '';
+    const runner = new SpecRunner({
+        ...f.sources,
+        specPeople: () => people,
+        specAnalyticsQuery: (who, id, sql, params) => {
+            statement = sql;
+            return f.space.specAnalyticsQuery(who, id, sql, params);
+        },
+    });
+    try {
+        const source = { dataset: f.dataset.id, table: 'payments' };
+        await runner.run('u_ana', { spec: { source, sort: [{ field: 'payer', dir: 'asc' }] } });
+        expect(statement.split('WHEN $').length - 1).toBe(2 * people.length);
+    } finally {
+        f.close();
+    }
+}, 60_000);
