@@ -37,5 +37,8 @@
     "transcript_length": "A call's transcript is too long to save when the call ends. Shown when starting or during a voice call with a socio.",
     "history_cursor": "A chat asked for a page of its history the wrong way; rarely seen.",
     "stream_cursor": "A chat's live updates asked from a point that isn't one; rarely seen.",
-    "tool_result_missing": "The full output of a socio's step (a tool call) isn't kept any more. Shown when opening a step's details in a chat."
+    "tool_result_missing": "The full output of a socio's step (a tool call) isn't kept any more. Shown when opening a step's details in a chat.",
+    "home_layout_invalid": "Saving a person's Home layout sent something Socio can't read. Home is the first page.",
+    "home_layout_conflict": "Saving a Home layout that was changed in another tab or device since it was read. Home is the first page.",
+    "home_layout_newer": "Saving a Home layout over one that a later version of Socio wrote. Home is the first page."
 }

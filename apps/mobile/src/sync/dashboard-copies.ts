@@ -150,6 +150,8 @@ export interface DashboardCopies {
     current(list: DashboardListResponse, since: number): DashboardListResponse;
     /** The newest version of a dashboard kept since the app started; 0 for none. */
     newest(id: string): number;
+    /** Whether an action replaced a dashboard after `since`. */
+    replacedSince(id: string, since: number): boolean;
     /**
      * Where a copy of the dashboard is kept, on disk or in memory, read from the keys alone: its Space,
      * null for a personal one; undefined with none. A link that names no Space finds its copy here.
@@ -297,7 +299,7 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
             if (since !== undefined && droppedSince(spaceId, since, id)) {
                 return false;
             }
-            if (since !== undefined && (replaced.get(id)?.at ?? 0) > since) {
+            if (since !== undefined && copies.replacedSince(id, since)) {
                 return true;
             }
             const key = dashboardCopyKey(spaceId, id);
@@ -342,6 +344,7 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
                 .filter((change) => change.at > since)
                 .reduce((shown, change) => withRow(shown, change.row), list),
         newest: (id) => versions.get(id) ?? 0,
+        replacedSince: (id, since) => (replaced.get(id)?.at ?? 0) > since,
         async locate(id) {
             const at = placed.get(id);
             if (at !== undefined) {

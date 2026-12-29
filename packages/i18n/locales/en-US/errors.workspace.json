@@ -37,5 +37,8 @@
     "transcript_length": "Transcript exceeds the 20,000 character limit.",
     "history_cursor": "Ask for runs after one run or before one, not both.",
     "stream_cursor": "Ask for the runs after one run.",
-    "tool_result_missing": "That step’s result isn’t stored."
+    "tool_result_missing": "That step’s result isn’t stored.",
+    "home_layout_invalid": "That isn’t a valid Home layout.",
+    "home_layout_conflict": "Your Home changed somewhere else.",
+    "home_layout_newer": "Your Home was saved by a newer version of Socio, so it can’t be changed here."
 }

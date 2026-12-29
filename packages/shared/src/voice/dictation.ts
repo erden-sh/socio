@@ -1,3 +1,4 @@
+import type { StoredHomeLayout } from '../home/layout.js';
 import type { NotificationPreferences } from '../notifications.js';
 import type { OnboardingPreferences } from '../onboarding.js';
 import type { RoomPresencePreference } from '../rooms/room-notices.js';
@@ -30,6 +31,8 @@ export function dictationAllowedFromEnv(env: Record<string, string | undefined>)
 
 /** One person's preferences, stored on the server (`/api/preferences`). */
 export interface UserPreferences {
+    /** Their own Home (socio-196), once they have changed it; saved by `PUT /api/home/layout`. */
+    home?: StoredHomeLayout;
     /** A specific workspace palette, or null to inherit the workspace default. */
     themeId?: ThemeId | null;
     colorMode?: ColorMode;
