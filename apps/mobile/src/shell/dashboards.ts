@@ -189,8 +189,9 @@ export function runLine(state: {
     return dashboards('page.updated', { time: run.at });
 }
 
-/** The list's offline line: the stored list and when it was read. */
-export const listOfflineLine = (storedAt: number): Words => dashboards('list.offline', { time: storedAt });
+/** The line over the list, always there: when it was read, and whether the last read got no answer. */
+export const listLine = (readAt: number, offline: boolean): Words =>
+    dashboards(offline ? 'list.offline' : 'list.updated', { time: readAt });
 
 // ----- Blocks -----
 
