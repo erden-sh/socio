@@ -534,6 +534,10 @@ describe('answers that cross', () => {
             const kept = await (await s.restart()).load('db1');
             expect(kept?.run?.params).toMatchObject({ basis: 'accrual' });
             expect(kept?.asked).toMatchObject({ basis: 'accrual' });
+            if (late === 'read') {
+                // Unchanged: its settings stay too.
+                expect(kept?.dashboard.state?.params).toMatchObject({ basis: 'accrual' });
+            }
         },
     );
 
