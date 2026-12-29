@@ -437,7 +437,10 @@ function mayBeKnown(iri: string, files: ProjectFiles): boolean {
     const whole = `(?<![\\p{L}\\p{N}_-])${name}(?![\\p{L}\\p{N}_-])`;
     const used = new RegExp(whole, 'u');
     // What follows a subject is a property: `a`, `<…` or `sh:path`, maybe after a comment.
-    const begins = new RegExp(`${whole}>?\\s+(?:#[^\\n]*\\n\\s*)*(?:a\\s|<|[\\p{L}\\p{N}_-]*:)`, 'u');
+    const begins = new RegExp(
+        `${whole}>?\\s+(?:#[^\\n]*\\n\\s*)*(?:a[\\s<#]|<|(?:\\p{L}[\\p{L}\\p{M}\\p{N}_.·‿⁀-]*)?:)`,
+        'u',
+    );
     return Object.entries(files).some(([file, turtle]) =>
         (file.endsWith(ERDEN_SHAPES_SUFFIX) ? begins : used).test(turtle),
     );

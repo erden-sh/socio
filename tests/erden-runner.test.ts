@@ -320,14 +320,23 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
             expect(await notes(words + more, ...idle)).toEqual([
                 { kind: 'rule_idle', message: expect.stringContaining('none of yet') },
             ]);
-            // Declared among the rules.
-            const among = {
-                'w.shapes.ttl': `${PREFIXES}${about('sh:targetClass :Here')}:Here # a class\n  a owl:Class .\n`,
-            };
-            expect(await check({ 'w.ttl': words, ...among })).toEqual({
-                status: 'passed',
-                notes: [expect.objectContaining({ kind: 'rule_idle' })],
-            });
+            // Declared among the rules, in any way Turtle has to begin a statement.
+            const RDFS = 'http://www.w3.org/2000/01/rdf-schema#';
+            for (const declared of [
+                ':Here # a class\n  a owl:Class .',
+                ':Here a<http://www.w3.org/2002/07/owl#Class> .',
+                `:Here <${RDFS}subClassOf> :Product .`,
+                `<${NS}Here> rdfs:subClassOf :Product .`,
+                `@prefix rdfs.vocab: <${RDFS}> .\n:Here rdfs.vocab:subClassOf :Product .`,
+                `@prefix a: <${RDFS}> .\n:Here a:subClassOf :Product .`,
+                `@prefix : <${RDFS}> .\n<${NS}Here> :subClassOf <${NS}Product> .`,
+            ]) {
+                const among = { 'w.shapes.ttl': `${PREFIXES}${about('sh:targetClass :Here')}${declared}\n` };
+                expect(await check({ 'w.ttl': words, ...among }), declared).toEqual({
+                    status: 'passed',
+                    notes: [expect.objectContaining({ kind: 'rule_idle' })],
+                });
+            }
             // A rule about one node is checked, whether anything else names that node or not.
             const node = { 'w.shapes.ttl': `${PREFIXES}${about('sh:targetNode :nobody')}` };
             expect(await check({ 'w.ttl': words, ...node })).toEqual({
