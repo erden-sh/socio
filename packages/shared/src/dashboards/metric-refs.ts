@@ -161,7 +161,7 @@ export const queryMetrics = ({ metric, metrics }: MetricQueryForm): string[] =>
     metrics ?? (metric === undefined ? [] : [metric]);
 
 /** Every query of `blocks` that names metrics, with its place, whatever else is wrong with them. */
-function metricQueries(blocks: unknown): Array<{ block: string; path: Path; query: MetricQueryForm }> {
+export function metricQueries(blocks: unknown): Array<{ block: string; path: Path; query: MetricQueryForm }> {
     return Object.entries(isObject(blocks) ? blocks : {}).flatMap(([block, written]) => {
         const { query: own, detail: rows } = isObject(written) ? written : {};
         return [
@@ -298,7 +298,8 @@ function metricQueryOf(def: MetricDashboard, name: string): MetricQueryForm | un
     const found = other === undefined ? own : written(other);
     return isMetricQuery(found) ? found : undefined;
 }
-const metricsOf = (def: MetricDashboard, name: string) => {
+/** The metrics whose figures a block may show. */
+export const metricsOf = (def: MetricDashboard, name: string): string[] => {
     const found = metricQueryOf(def, name);
     return found ? queryMetrics(found) : [];
 };
