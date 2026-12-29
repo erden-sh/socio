@@ -11,6 +11,7 @@ import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { z } from 'zod';
 
+import { DataError, dataErrorBody } from '@socio/foundation/dataspace/data-error';
 import { requireFlag, type FlagGate } from '@socio/foundation/flags/guard';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import {
@@ -76,6 +77,10 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
                 },
                 error.status,
             );
+        }
+        // The data space's own, such as too many checks a minute.
+        if (error instanceof DataError) {
+            return c.json(dataErrorBody(error), error.status);
         }
         throw error;
     };

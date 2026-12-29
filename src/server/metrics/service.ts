@@ -622,7 +622,7 @@ export class Metrics implements MetricUsesShape {
                 `Too many metric checks: at most ${max} a minute. Wait a minute, then try again.`,
                 429,
                 METRIC_ROUTE_CODES.checkLimit,
-                { max },
+                { params: { max } },
             );
         }
     }

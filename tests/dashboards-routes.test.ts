@@ -2122,6 +2122,14 @@ it('says nothing of metrics without their flag, and gives who has it the fields 
         expect([check.status, await check.json()]).toMatchObject(
             f === on ? [200, { ok: true }] : [400, { code: 'dashboards.bad_request' }],
         );
+        if (f === on) {
+            // The limit counts these checks like any other, and is answered as one.
+            for (let i = 1; i < DASHBOARD_LIMITS.validationsPerMinute; i++) {
+                await f.alice('/dashboards/validate', 'POST', { definition, dashboard: id });
+            }
+            const over = f.alice('/dashboards/validate', 'POST', { definition, dashboard: id });
+            expect(await codeOf(over, 429)).toBe('dataspace.query_rate_limited');
+        }
     }
 });
 
