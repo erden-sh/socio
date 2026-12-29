@@ -7,6 +7,7 @@ import { mayAct } from '../sync/dashboard-reader';
 import type { DashboardAction, DashboardSourceError } from '../sync/dashboard-source';
 
 import { ROUTE_COPY } from './dashboards';
+import { byOldest } from './spaces';
 
 // What a person may do to a dashboard on the phone, in words: its ⋯ menu
 // (Return to draft, Unshare, Share to a Space), the question each action asks and what came of
@@ -33,8 +34,9 @@ const MENU: Readonly<Record<string, DashboardAction>> = {
 /** The action a menu item names. */
 export const menuAction = (name: string): DashboardAction | null => MENU[name] ?? null;
 
-/** The Spaces a dashboard can be shared to: the ones the person edits. */
-export const editedSpaces = (spaces: readonly Space[]) => spaces.filter((space) => space.access === 'editor');
+/** The Spaces a dashboard can be shared to: the ones the person edits, oldest first. */
+export const editedSpaces = (spaces: readonly Space[]) =>
+    spaces.filter((space) => space.access === 'editor').sort(byOldest);
 
 /**
  * The ⋯ menu's items: only what the person may do, so none from a server that doesn't say. `shares`:
