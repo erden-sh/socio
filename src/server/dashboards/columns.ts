@@ -216,7 +216,12 @@ const isRows = ({ measures, windows, time }: Record<string, unknown>) =>
     !(time as { bucket?: unknown } | undefined)?.bucket;
 
 /** Whether a block shows the column out of the rows of one of `tables`: `columnProblems` knows each place that names one. */
-function showsColumn(def: DashboardDefinition, tables: ReadonlyMap<string, unknown>, column: string): boolean {
+function showsColumn(
+    def: DashboardDefinition,
+    tables: ReadonlyMap<string, unknown>,
+    column: string,
+    first: string | undefined,
+): boolean {
     let shown = false;
     const has = (name: string) => {
         shown ||= name.toLowerCase() === column;
@@ -234,9 +239,16 @@ function showsColumn(def: DashboardDefinition, tables: ReadonlyMap<string, unkno
         }
         if (block.type === 'table' && block.detail && overRows(block.detail.query)) {
             answers.set(at('blocks', name, 'detail', 'query'), rows);
-            // Its rows show in the table's own columns, and without a label under their first one, whichever that is.
-            shown ||= !block.detail.label;
-            block.columns.forEach((c) => has(c.column));
+            // Its rows show in the table's own columns, and without a label of its own under their first one.
+            if (!block.detail.label && first !== undefined) {
+                has(first);
+            }
+            for (const { column: figure, comparison } of block.columns) {
+                has(figure);
+                if (comparison) {
+                    has(comparison);
+                }
+            }
         }
     }
     if (answers.size) {
@@ -248,12 +260,12 @@ function showsColumn(def: DashboardDefinition, tables: ReadonlyMap<string, unkno
 /**
  * Whether a stored definition reads a table's column: in a block's query or
  * its detail's (or the rows either shows), a check's, a source's own filter, or one of `metrics`, the
- * ones it names.
+ * ones it names. `first`: the first column its rows answer.
  */
 export function usesColumn(
     definition: unknown,
     metrics: readonly DashboardMetric[],
-    { dataset, table, column }: { dataset: string; table: string; column: string },
+    { dataset, table, column, first }: { dataset: string; table: string; column: string; first?: string | undefined },
 ): boolean {
     const name = column.toLowerCase();
     const isTable = (source: unknown) => {
@@ -270,7 +282,7 @@ export function usesColumn(
             return true;
         }
     }
-    if (blocks && tables.size && showsColumn(definition as DashboardDefinition, tables, name)) {
+    if (blocks && tables.size && showsColumn(definition as DashboardDefinition, tables, name, first)) {
         return true;
     }
     const over = metrics.filter((metric) => readsOf(metric).some((def) => isTable(def.source)));

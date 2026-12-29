@@ -4,6 +4,11 @@
  * memory and output. Its files are in a temporary folder that is removed
  * whatever happens. One check runs at a time.
  *
+ * What fits in its 10 seconds: 1,000 metrics under Socio's rules, a fifth of
+ * them ratios, take 2 to 3, and 2,000 a little longer. It is the rules that
+ * decide it, not the size alone: one badly written query takes longer than that
+ * on 500 metrics.
+ *
  * For whoever adds layers from a registry: Erden runs as the server's own user,
  * so it can read what the server can. That is accepted only while Socio
  * writes the manifest and nothing here is fetched, linked or imported. Give it
@@ -22,6 +27,9 @@ import { metricsProject, type ProjectFiles } from './project.js';
 export interface ErdenProblem {
     /** What it is about, as an IRI; absent when it is the whole project. */
     about?: string;
+    /** The property it is about, and the rule it breaks, as IRIs. */
+    path?: string;
+    rule?: string;
     message: string;
 }
 export type Unavailable = 'missing' | 'unconfined' | 'broken';
@@ -313,13 +321,14 @@ export class ErdenRunner {
     }
 }
 
+type Finding = Partial<Record<'focus' | 'path' | 'shape' | 'message', unknown>>;
 interface Report {
     outcome?: unknown;
-    stages?: Record<
-        string,
-        { status?: unknown; details?: { findings?: Array<{ focus?: unknown; message?: unknown }> } | null }
-    >;
+    stages?: Record<string, { status?: unknown; details?: { findings?: Finding[] } | null }>;
 }
+
+const text = (key: 'about' | 'path' | 'rule', value: unknown) =>
+    typeof value === 'string' ? { [key]: value.slice(0, 500) } : {};
 
 /** What a finished check says; undefined when it isn't Erden's report. */
 function answerOf({ code, stdout }: Ran): ErdenAnswer | undefined {
@@ -336,7 +345,9 @@ function answerOf({ code, stdout }: Ran): ErdenAnswer | undefined {
         return undefined;
     }
     const problems = (report.stages?.shacl?.details?.findings ?? []).slice(0, MAX_PROBLEMS).map((finding) => ({
-        ...(typeof finding.focus === 'string' ? { about: finding.focus.slice(0, 500) } : {}),
+        ...text('about', finding.focus),
+        ...text('path', finding.path),
+        ...text('rule', finding.shape),
         message: String(finding.message).slice(0, 500),
     }));
     for (const [stage, { status }] of Object.entries(report.stages ?? {})) {

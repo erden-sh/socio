@@ -1,0 +1,296 @@
+/**
+ * How a figure is worked out: the same number as its block's, made of parts
+ * that add up to it, with what is left out; and to someone who can't read its
+ * data, its words and nothing that says something of that data.
+ */
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { sqliteData } from '@socio/data/open';
+import type { BlockAnswer } from '@socio/shared/dashboards/api';
+import type { ExplainedFigure } from '@socio/shared/dashboards/explain';
+
+import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboards.js';
+import { Dashboards } from '../src/server/dashboards/service.js';
+
+import {
+    flowMetric,
+    make,
+    metricsWorld,
+    published,
+    publishMetric,
+    ratioMetric,
+    refundsMetric,
+} from './helpers/metrics-world.js';
+
+const cleanup: Array<() => unknown> = [];
+afterEach(async () => {
+    vi.restoreAllMocks();
+    for (const fn of cleanup.splice(0).reverse()) {
+        await fn();
+    }
+});
+
+type Json = Record<string, unknown>;
+const row = (id: string, kind: string, amount_cents: number | null, day: string, more: Json = {}) => ({
+    ...{ id, kind, amount_cents, paid_on: `${day}T00:00:00Z`, region: 'north', is_test: false },
+    ...more,
+});
+const ROWS = [
+    row('p1', 'charge', 100_000, '2025-11-01'),
+    row('p2', 'charge', 50_050, '2025-11-02', { region: 'south' }),
+    row('p3', 'refund', 25_000, '2025-11-03'),
+    row('p4', 'charge', 300, '2025-11-02', { is_test: true }),
+    row('p5', 'charge', 900, '2025-12-01'),
+];
+const NOVEMBER = { between: ['2025-11-01', '2025-11-30'] };
+
+async function world() {
+    const f = await metricsWorld(cleanup, ROWS);
+    const flag = { on: true };
+    const dashboards = new Dashboards({
+        repo: new SqliteDashboards(sqliteData(f.db)),
+        spaces: { spaces: () => [{ id: 's1' }], readsSpace: () => true, editsSpace: () => true } as never,
+        specs: f.specs,
+        metrics: { on: () => flag.on, used: (...asked) => f.service.used(...asked), unrecorded: async () => [] },
+        workspaceTimeZone: () => 'UTC',
+    });
+    /** A dashboard of Alice's that everyone sees. */
+    const make = async (metrics: string[], query: Json, more: Json = {}) => {
+        const { dashboard } = await dashboards.create('alice', {
+            definition: {
+                schema: 1,
+                title: 'Acme',
+                sources: {},
+                metrics: Object.fromEntries(metrics.map((name) => [name, { version: 1 }])),
+                layout: { rows: [{ blocks: ['b'] }] },
+                blocks: { b: { type: 'tiles', title: 'B', query, tiles: metrics.map((measure) => ({ measure })) } },
+                ...more,
+            },
+        } as never);
+        f.db.prepare("UPDATE dashboards SET status = 'published', spaceId = 's1' WHERE id = ?").run(dashboard.id);
+        return dashboard.id;
+    };
+    const explain = (id: string, metric: string, who = 'alice', params?: Json) =>
+        dashboards.explain(who, id, { block: 'b', metric, ...(params ? { params } : {}) } as never);
+    /** Its figure, which is the one its block shows. */
+    const figure = async (id: string, metric: string, params?: Json) => {
+        const { answer } = await explain(id, metric, 'alice', params);
+        expect(answer).toMatchObject({ status: 'ok' });
+        const run = await dashboards.run('alice', id, { ...(params ? { params } : {}) } as never);
+        const block = run.blocks.b as Extract<BlockAnswer, { status: 'ok' }>;
+        expect((answer as ExplainedFigure).value).toBe(block.result.totals![metric]);
+        return answer as ExplainedFigure;
+    };
+    const net = flowMetric(f.sales, 'net_sales', {
+        label: 'Net sales',
+        meaning: 'Payments minus refunds.',
+        measures: [flowMetric(f.sales).measures[0], refundsMetric(f.sales).measures[0]],
+        value: { sub: ['charges', 'refunded'] },
+    });
+    return { ...f, dashboards, flag, make, explain, figure, net };
+}
+
+it('takes a figure apart: what it is made of, over which rows, and what it leaves out', async () => {
+    const f = await world();
+    await published(f, f.net);
+    const id = await f.make(['net_sales'], { metric: 'net_sales', window: NOVEMBER });
+    const cents = { unit: 'money', currency: 'USD', minorUnits: true };
+    const found = await f.figure(id, 'net_sales');
+    expect(found).toMatchObject({
+        value: 125_050,
+        range: { from: '2025-11-01', to: '2025-11-30' },
+        timeZone: 'UTC',
+        reads: [
+            {
+                ...{ metric: 'net_sales', label: 'Net sales', kind: 'flow', value: 125_050 },
+                arithmetic: { sub: ['charges', 'refunded'] },
+                measures: [
+                    { name: 'charges', op: 'sum', value: 150_050, rows: 2, unit: cents },
+                    { name: 'refunded', op: 'sum', value: 25_000, rows: 1, unit: cents },
+                ],
+                data: { dataset: f.sales, name: 'Acme sales', table: 'payments' },
+                datedBy: ['paid_on'],
+                leftOut: [{ label: 'Test orders', rows: 1, value: 300 }],
+                definition: expect.objectContaining({ metric: 'net_sales', dimensions: ['region'] }),
+            },
+        ],
+    });
+    expect(found).not.toHaveProperty('filter');
+    expect(found).not.toHaveProperty('definition');
+    expect((await f.explain(id, 'net_sales')).metric).toEqual({
+        ...{ metric: 'net_sales', version: 1, label: 'Net sales', meaning: 'Payments minus refunds.' },
+        unit: { ...cents, basis: 'collected' },
+        ownerUserId: 'alice',
+    });
+});
+
+it('explains a chart over all it shows, as its parameters narrow it', async () => {
+    const f = await world();
+    await published(f, f.net);
+    const parameters = [
+        {
+            ...{ name: 'where', label: 'Region', kind: 'choice', default: 'north' },
+            choices: ['north', 'south'].map((value) => ({ value, label: value })),
+        },
+    ];
+    const filter = { field: 'region', op: 'is', value: { $param: 'where' } };
+    const query = { metric: 'net_sales', window: NOVEMBER, bucket: 'week', filter };
+    const id = await f.make(['net_sales'], query, { parameters });
+    const north = await f.figure(id, 'net_sales');
+    expect(north).toMatchObject({ value: 75_000, filter: { field: 'region', op: 'is', value: 'north' } });
+    expect(north.reads[0]!.leftOut).toEqual([{ label: 'Test orders', rows: 1, value: 300 }]);
+    const south = await f.figure(id, 'net_sales', { where: 'south' });
+    expect(south).toMatchObject({ value: 50_050, filter: { value: 'south' } });
+    expect(south.reads[0]).toMatchObject({
+        measures: [{ rows: 1 }, { rows: 0, value: null }],
+        leftOut: [{ rows: 0, value: null }],
+    });
+});
+
+it('takes a ratio apart into the two it divides, each with its own rows and definition', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    await published(f, refundsMetric(f.sales));
+    await make(f, ratioMetric());
+    await publishMetric(f, 'refund_rate', 1, 1);
+    const id = await f.make(['refund_rate'], { metric: 'refund_rate', window: NOVEMBER });
+    expect(await f.figure(id, 'refund_rate')).toMatchObject({
+        value: 25_000 / 150_050,
+        definition: { kind: 'ratio' },
+        reads: [
+            { metric: 'refunds', value: 25_000, measures: [{ rows: 1 }] },
+            { metric: 'gross_sales', value: 150_050, measures: [{ rows: 2 }] },
+        ],
+    });
+});
+
+it('gives 0 where its block does, and says why a figure is empty', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    await published(f, refundsMetric(f.sales));
+    const december = { window: { between: ['2025-12-01', '2025-12-31'] } };
+    const both = await f.make(['gross_sales', 'refunds'], { metrics: ['gross_sales', 'refunds'], ...december });
+    expect(await f.figure(both, 'refunds')).toMatchObject({ value: 0, reads: [{ value: null, empty: 'no_rows' }] });
+    const alone = await f.make(['refunds'], { metric: 'refunds', ...december });
+    expect(await f.figure(alone, 'refunds')).toMatchObject({ value: null, empty: 'no_rows' });
+});
+
+it('counts the rows of different customers, and gives a level its day', async () => {
+    const f = await world();
+    const people = { measures: [{ name: 'regions', op: 'count_distinct', field: 'region' }], value: 'regions' };
+    await published(f, flowMetric(f.sales, 'regions_sold', { kind: 'distinct', basis: undefined, ...people }));
+    const sold = await f.make(['regions_sold'], { metric: 'regions_sold', window: NOVEMBER });
+    // Three payments and a refund that aren't tests, from two regions.
+    expect((await f.figure(sold, 'regions_sold')).reads[0]!.measures).toEqual([
+        { name: 'regions', op: 'count_distinct', value: 2, unit: { unit: 'number' }, rows: 3 },
+    ]);
+    const level = { kind: 'balance', time: undefined, measures: [{ name: 'open', op: 'count' }], value: 'open' };
+    await published(f, flowMetric(f.sales, 'open_orders', { basis: undefined, ...level }));
+    const open = await f.make(['open_orders'], { metric: 'open_orders' });
+    expect(await f.figure(open, 'open_orders')).toMatchObject({
+        ...{ value: 4, range: null, asOf: new Date().toISOString().slice(0, 10) },
+        reads: [{ datedBy: [], measures: [{ rows: 4 }] }],
+    });
+});
+
+it('counts the first few exclusions, and says of the others that they weren’t counted', async () => {
+    const f = await world();
+    const exclude = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({
+        label: id,
+        when: { field: 'id', op: 'is', value: id === 'a' ? 'p1' : id },
+    }));
+    await published(f, flowMetric(f.sales, 'gross_sales', { exclude }));
+    const id = await f.make(['gross_sales'], { metric: 'gross_sales', window: NOVEMBER });
+    const { leftOut } = (await f.figure(id, 'gross_sales')).reads[0]!;
+    expect(leftOut[0]).toEqual({ label: 'a', rows: 1, value: 100_000 });
+    expect(leftOut.map(({ rows }) => rows)).toEqual([1, 0, 0, 0, 0, null]);
+});
+
+it('tells who can’t read the data what it means and whom to ask, and nothing of the data', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.ledger, 'gross_sales'));
+    await published(f, refundsMetric(f.sales));
+    await make(f, ratioMetric());
+    await publishMetric(f, 'refund_rate', 1, 1);
+    // One of its own, and a ratio of which Bob reads one part.
+    for (const metric of ['gross_sales', 'refund_rate']) {
+        const id = await f.make([metric], { metric, window: NOVEMBER });
+        const told = await f.explain(id, metric, 'bob');
+        const run = await f.dashboards.run('bob', id, {});
+        expect(told.answer).toEqual(run.blocks.b);
+        expect(told.answer).toEqual({ status: 'no_access', source: expect.stringMatching(/^payments(_2)?$/) });
+        expect(told.metric).toMatchObject({ metric, ownerUserId: 'alice', meaning: expect.any(String) });
+        expect(Object.keys(told.metric!).sort()).toEqual(
+            ['label', 'meaning', 'metric', 'ownerUserId', 'unit', 'version'].sort(),
+        );
+        expect(JSON.stringify(told)).not.toMatch(/Acme ledger|Test orders|is_test|amount_cents/);
+        expect(JSON.stringify(told)).not.toContain(f.ledger);
+    }
+});
+
+it('gives the block’s own words when there is no figure to explain', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    const id = await f.make(['gross_sales'], { metric: 'gross_sales', window: NOVEMBER });
+    await expect(f.explain(id, 'refunds')).rejects.toMatchObject({ status: 400, code: 'dashboards.no_metric' });
+    await expect(f.explain('none', 'gross_sales')).rejects.toMatchObject({ status: 404 });
+
+    const { DataError } = await import('@socio/foundation/dataspace/data-error');
+    const busy = vi.spyOn(f.specs, 'run').mockRejectedValue(new DataError('Slow down.', 429, 'dataspace.rate_limited'));
+    const { answer } = await f.explain(id, 'gross_sales');
+    expect(answer).toEqual((await f.dashboards.run('alice', id, {})).blocks.b);
+    expect(answer).toMatchObject({ status: 'error' });
+    busy.mockRestore();
+
+    // The unit changes while it reads: no figure, as its block then has none.
+    const run = f.specs.run.bind(f.specs);
+    vi.spyOn(f.specs, 'run').mockImplementationOnce(async (...asked) => {
+        const result = await run(...asked);
+        await f.declare(f.sales, 'amount_cents', { kind: 'currency', settings: { currency: 'EUR' } }, 1);
+        return result;
+    });
+    expect((await f.explain(id, 'gross_sales')).answer).toMatchObject({ code: 'dashboards.figure_changed' });
+    f.db.prepare('DELETE FROM metric_versions').run();
+    expect(await f.explain(id, 'gross_sales')).toMatchObject({
+        ...{ metric: null, answer: { code: 'dashboards.figure_gone' } },
+    });
+});
+
+it('still gives the figure of a metric with no room in its query for more counts', async () => {
+    const f = await world();
+    const among = (n: number) => ({
+        any: Array.from({ length: n }, (_, i) => ({ field: 'region', op: 'is', value: i ? `r${i}` : 'north' })),
+    });
+    /** Ten measures of `each` conditions over a source verified by `verified`, of the 500 a query may have. */
+    const full = (name: string, each: number, verified: number, more: Json = {}) => {
+        const op = { op: 'count_distinct', field: 'kind', where: among(each) };
+        const def = flowMetric(f.sales, name, {
+            ...{ kind: 'distinct', basis: undefined, value: 'n0' },
+            measures: Array.from({ length: 10 }, (_, i) => ({ name: `n${i}`, ...op })),
+            ...more,
+        });
+        return { ...def, source: { ...def.source, ...(verified ? { verified: among(verified) } : {}) } };
+    };
+    const none = Array.from({ length: 10 }, () => null);
+    const counts = async (metric: string, filter?: Json) => {
+        const id = await f.make([metric], { metric, window: NOVEMBER, ...(filter ? { filter } : {}) });
+        const { value, reads } = await f.figure(id, metric);
+        return { value, rows: reads[0]!.measures.map(({ rows }) => rows), leftOut: reads[0]!.leftOut };
+    };
+    const tests = [{ label: 'Test orders', rows: 1, value: 1 }];
+    await published(f, full('kinds', 49, 0));
+    expect(await counts('kinds')).toEqual({ value: 2, rows: none, leftOut: tests });
+    // Only what the source is verified by takes it past.
+    await published(f, full('verified_kinds', 44, 50));
+    expect(await counts('verified_kinds')).toEqual({ value: 2, rows: none, leftOut: tests });
+    // The rows it leaves out take more conditions to find than the ones it keeps: 24 beside 6.
+    const pair = (id: string) => ({ all: ['id', 'raw'].map((field) => pick(field, id)) });
+    const pick = (field: string, id: string) =>
+        field === 'id' ? { field, op: 'is', value: id } : { field, op: 'is_empty' };
+    const exclude = [{ label: 'Three', when: { any: ['x', 'y', 'z'].map(pair) } }];
+    await published(f, full('paired_kinds', 44, 50, { exclude }));
+    expect(await counts('paired_kinds', { field: 'region', op: 'is_not', value: 'none' })).toEqual({
+        ...{ value: 2, rows: none },
+        leftOut: [{ label: 'Three', rows: null, value: null }],
+    });
+});

@@ -1,0 +1,113 @@
+/**
+ * How a dashboard's figure is worked out (`POST /dashboards/:id/explain`):
+ * what it means, the arithmetic behind it, the data it counts and what it
+ * leaves out, read as the person asking and only when they ask. Of a figure
+ * whose data they can't read they get its words alone: no figure, no counts,
+ * no definition, since what it filters by says something of the data.
+ */
+import { z } from 'zod';
+
+import type { EmptyReason, MissingAmounts, SpecCell } from '../dataset-query/result.js';
+import type { BaseMeasure, FilterNode, MeasureExpr } from '../dataset-query/spec.js';
+import type { MetricRange } from '../metrics/api.js';
+import type { MetricDefinition, MetricKind } from '../metrics/definition.js';
+import type { AmountUnit, MetricUnit } from '../metrics/units.js';
+
+import type { BlockAnswer } from './api.js';
+import { dashboardName, type DASHBOARDS_SCHEMA } from './definition.js';
+import { paramValues } from './params.js';
+
+export const dashboardExplainBody = z
+    .object({
+        block: dashboardName,
+        /** One of the metrics the block shows (`DashboardMetricsInfo.blocks`). */
+        metric: dashboardName,
+        /** As the page runs with them. */
+        params: paramValues.optional(),
+        fresh: z.boolean().optional(),
+    })
+    .strict();
+export type DashboardExplainBody = z.infer<typeof dashboardExplainBody>;
+
+/** A metric's own words, which whoever may open the dashboard gets. */
+export interface ExplainedMetric {
+    metric: string;
+    version: number;
+    label: string;
+    meaning: string;
+    unit: MetricUnit;
+    /** Who to ask about it, also for access to its data. */
+    ownerUserId: string;
+}
+
+/** One of the sums or counts a figure is made of. */
+export interface ExplainedMeasure {
+    name: string;
+    op: BaseMeasure['op'];
+    value: SpecCell;
+    unit: AmountUnit;
+    /** The rows it is over; null when they couldn't be counted. */
+    rows: number | null;
+}
+
+/** Rows an exclusion leaves out. One that two exclusions leave out is in both. */
+export interface ExplainedLeftOut {
+    label: string;
+    /** Null when they weren't counted: past `EXPLAIN_LIMITS.leftOut`, or more than one query may ask for. */
+    rows: number | null;
+    /** What the figure would be over these rows alone. */
+    value: SpecCell;
+}
+
+/** A figure that reads a table: the metric itself, or one of the two a ratio divides. */
+export interface ExplainedRead extends ExplainedMetric {
+    kind: Exclude<MetricKind, 'ratio'>;
+    value: SpecCell;
+    empty?: EmptyReason;
+    missing?: MissingAmounts[];
+    /** How `value` is made of `measures`: one's name, or arithmetic over them. */
+    arithmetic: MeasureExpr;
+    measures: ExplainedMeasure[];
+    data: { dataset: string; name: string; table: string };
+    /** The date its rows are counted on: a field, or the first of several that has one; none for a level. */
+    datedBy: string[];
+    leftOut: ExplainedLeftOut[];
+    definition: MetricDefinition;
+}
+
+export interface ExplainedFigure {
+    status: 'ok';
+    /** Over all the block shows, as the block works it out. */
+    value: SpecCell;
+    empty?: EmptyReason;
+    missing?: MissingAmounts[];
+    /** The amounts it may lack couldn't be counted, so that none are named says nothing. */
+    amountsUnchecked?: true;
+    /** The days it counts; null when it has none. */
+    range: MetricRange | null;
+    /** With a level in it: the day that is from. */
+    asOf?: string;
+    timeZone: string;
+    /** What the block narrows it to, its parameters filled in: part of the figure, not of what the metric means. */
+    filter?: FilterNode;
+    /** The metric itself, or the two parts a ratio divides, in that order. */
+    reads: ExplainedRead[];
+    /** A ratio's own; any other's is its read's. */
+    definition?: MetricDefinition;
+    at: number;
+}
+
+export interface DashboardExplainResponse {
+    schema: typeof DASHBOARDS_SCHEMA;
+    /** The dashboard's version that was read. */
+    version: number;
+    /** Null when the metric isn't there any more. */
+    metric: ExplainedMetric | null;
+    /** The figure, or why there is none, as the block says it. */
+    answer: ExplainedFigure | Exclude<BlockAnswer, { status: 'ok' }>;
+}
+
+export const EXPLAIN_LIMITS = {
+    /** Exclusions counted: each is a query of its own. */
+    leftOut: 5,
+} as const;

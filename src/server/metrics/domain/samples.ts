@@ -12,8 +12,8 @@ export interface SampleKey {
     split: string;
 }
 
-/** A split's group and its figure. */
-export type SampleGroup = Figure & { group: SpecCell };
+/** A split's group and its figure. `other`: all the values that aren't among its field's choices, together; which and how many isn't kept. */
+export type SampleGroup = Figure & { group: SpecCell; other?: true };
 
 interface SampleRead extends SampleKey {
     /** The dataset it was read from: the sample goes when that is purged. */

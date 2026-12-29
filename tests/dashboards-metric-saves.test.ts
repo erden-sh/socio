@@ -595,6 +595,17 @@ it('knows which dashboards read a column through a metric, for who sees them', a
     const opens = { query: summed, ...shown, detail: { query: rows, label: shown.label } };
     await f.dashboards.create('alice', { definition: raw('Opens to rows', opens) } as never);
     expect(await using('alice', 'amount_cents')).toEqual(['Opens to rows', 'Rows', 'Split', 'Through a metric']);
+    // Rows a detail opens to without a label of its own: under the table's first column, and no other hidden one.
+    const counted = { ...rows, groupBy: [{ field: 'kind' }], measures: [{ name: 'n', op: 'count' }] };
+    const unlabeled = {
+        query: counted,
+        label: shown.label,
+        columns: [{ column: 'n', label: 'N' }],
+        detail: { query: rows },
+    };
+    await f.dashboards.create('alice', { definition: raw('Unlabeled', unlabeled) } as never);
+    expect(await using('alice', 'amount_cents')).not.toContain('Unlabeled');
+    expect(await using('alice', 'id')).toEqual(['Unlabeled']);
     // Without metrics, their dashboards aren't there.
     f.flag.on = false;
     expect(await using('alice', 'amount_cents')).toEqual(['Opens to rows', 'Rows']);

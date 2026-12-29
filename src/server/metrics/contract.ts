@@ -70,11 +70,18 @@ export interface MetricUsesShape {
      * dashboard uses them, which keeps an older or archived version recorded.
      */
     unrecorded(userId: string, versions: readonly MetricStanding[], published: boolean): Promise<UnrecordedMetric[]>;
-    /** Drafts checked to be published together, and what publishes them in the caller's unit of work (`Metrics.preparePublish`). */
-    preparePublish(
+    /**
+     * The one way metrics go live: the drafts among `pins`, checked, then
+     * published in one unit of work with whatever `write` does in it. Everything
+     * is written or nothing is. The check runs Erden, for seconds, so it is
+     * done before that unit of work: never call this inside one. `write` gets the
+     * drafts just published.
+     */
+    publishWith<T>(
         userId: string,
         pins: readonly PublishPin[],
-    ): Promise<{ drafts: MetricPin[]; commit: () => Promise<void> }>;
+        write: (drafts: readonly MetricPin[]) => Promise<T>,
+    ): Promise<T>;
 }
 
 export class MetricUses extends Context.Service<MetricUses, MetricUsesShape>()('socio/metrics/MetricUses') {}

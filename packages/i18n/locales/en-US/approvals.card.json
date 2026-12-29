@@ -81,7 +81,8 @@
         "more_other": "Dashboards you see that use it: {{titles}} and {{count, number}} more.",
         "none": "No dashboard you can see uses it.",
         "unknown": "Couldn’t check which dashboards use it. Reload to try again.",
-        "column": "See the column"
+        "column": "See the column",
+        "undo-app": "You can change it back any time: open the table in the app, then More (⋯) and Field settings."
     },
     "request": {
         "crumb": "Approvals",

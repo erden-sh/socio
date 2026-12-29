@@ -20,7 +20,7 @@ import {
 import { metricDashboard, metricQueries, metricsOf, queryMetrics } from '@socio/shared/dashboards/metric-refs';
 
 import type { DataReader, DataSpecsShape } from '../dataspace/contract.js';
-import type { MetricStanding, UsedMetric } from '../metrics/contract.js';
+import type { UsedMetric } from '../metrics/contract.js';
 
 import type { StoredDashboard } from './domain/repositories.js';
 import { savedMetrics, type DashboardMetrics } from './metric-saves.js';
@@ -34,8 +34,8 @@ export interface MetricReading {
     info: DashboardMetricsInfo;
     /** How each query over metrics runs, or why it doesn't: by its block, and `<block>.detail` for a table's detail. */
     runs: MetricRuns;
-    /** The versions it reads, a ratio's parts among them. */
-    versions: MetricStanding[];
+    /** Each metric found, by its name. */
+    used: ReadonlyMap<string, UsedMetric>;
 }
 
 function infoOf({ standing, metric, parts, archived, reads, unitChanged }: UsedMetric): DashboardMetricInfo {
@@ -137,7 +137,7 @@ export async function readMetrics(
     return {
         expanded,
         runs: new Map(runs),
-        versions: found.flatMap(([, { standing, parts }]) => [standing, ...parts]),
+        used: metrics,
         info: {
             names: Object.fromEntries(
                 saved.map(({ metric, version }) => {
