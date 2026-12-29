@@ -31,6 +31,12 @@ export interface DashboardMetrics extends Pick<MetricUsesShape, 'used'> {
     on(userId: string): boolean;
 }
 
+/** What a save starts from: the metrics saved before, and the lost ones to choose again. */
+export interface SaveOver {
+    saved?: readonly SavedMetric[];
+    repick?: readonly string[] | undefined;
+}
+
 export type MetricSave =
     | { ok: true; definition: MetricDashboard; metrics: SavedMetric[]; expanded: ExpandedDashboard }
     | { ok: false; problems: SpecProblem[] };
@@ -50,6 +56,13 @@ export const sameMetrics = (a: readonly SavedMetric[] = [], b: readonly SavedMet
     a.length === b.length &&
     a.every(({ metric, versionId }) => b.some((m) => m.metric === metric && m.versionId === versionId));
 
+/** The problems of a `repick` of names that aren't of a lost metric. */
+export const notLost = (names: readonly string[] = []): SpecProblem[] =>
+    [...new Set(names)].map((name) => {
+        const message = `"${name}" isn’t a metric this dashboard lost, so there is nothing to choose again.`;
+        return coded('$.metrics', 'metric_not_gone', message, { name });
+    });
+
 /** The versions a stored definition names, each with the id it was saved over: '' for one without, which no version has. */
 export function savedMetrics(d: Pick<StoredDashboard, 'definition' | 'metrics'>): SavedMetric[] {
     const named = (d.definition as Partial<MetricDashboard> | null)?.metrics ?? {};
@@ -66,13 +79,14 @@ export function savedMetrics(d: Pick<StoredDashboard, 'definition' | 'metrics'>)
  * - A new reference is to a metric whose data they read, in use, whose columns
  *   still say its unit. One they may not see is refused as one that isn't there.
  * - One saved before stays while it means the same version, also when that is
- *   archived. Once it is gone, what has its name and number since isn't it.
+ *   archived. When it is gone, `repick` names it for the person to mean the
+ *   version that has its name and number now, held to the rules of a new one.
  */
 export async function checkMetricSave(
     { used }: DashboardMetrics,
     reader: DataReader,
     input: unknown,
-    saved: readonly SavedMetric[],
+    { saved = [], repick = [] }: SaveOver,
 ): Promise<MetricSave> {
     const form = checkMetricDashboard(input);
     if (!form.ok) {
@@ -88,6 +102,7 @@ export async function checkMetricSave(
     const params = ({ metric, version }: MetricUse) => ({ name: metric, version });
 
     const kept = saved.filter(({ metric, version }) => def.metrics[metric]?.version === version);
+    const again = new Set<string>();
     for (const { use, at, is } of await find(kept, 'dashboard')) {
         const { metric, version } = use;
         if (is?.reads) {
@@ -101,13 +116,17 @@ export async function checkMetricSave(
                     params(use),
                 ),
             );
+        } else if (repick.includes(metric)) {
+            again.add(metric);
         } else {
             const message = `Version ${version} of "${metric}" is gone: use another version or another metric.`;
             problems.push(coded(at, 'metric_gone', message, params(use)));
         }
     }
+    problems.push(...notLost(repick.filter((name) => !again.has(name))));
+
     const fresh = Object.entries(def.metrics)
-        .filter(([metric]) => !kept.some((k) => k.metric === metric))
+        .filter(([metric]) => again.has(metric) || !kept.some((k) => k.metric === metric))
         .map(([metric, { version }]) => ({ metric, version }));
     for (const { use, at, is } of await find(fresh, 'data')) {
         const { metric, version } = use;
