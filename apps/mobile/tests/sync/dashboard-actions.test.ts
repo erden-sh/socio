@@ -476,6 +476,47 @@ describe('an action that went through', () => {
         expect((await s.copies.read(SPACE, 'db1'))?.dashboard.dashboard.version).toBe(5);
     });
 
+    it('gives way to a newer version an ordinary read found, in the copy too, wherever it moved', async () => {
+        for (const spaceId of [SPACE, 'sales']) {
+            const s = await setup();
+            const [reader, other] = [await s.reader(), await s.reader()];
+            const releaseAction = s.hold('draft 3');
+            const acting = other.act('draft', 3);
+            s.change({ version: 5, status: 'published', spaceId });
+            const releaseRead = s.hold('read');
+            const refreshing = reader.refresh();
+            await expect.poll(() => s.asked.filter((name) => name === 'read').length).toBe(3);
+            s.fail('run', OFFLINE);
+            releaseAction();
+            await acting;
+            releaseRead();
+            await refreshing;
+            expect(shown(reader)).toMatchObject({ status: 'published', version: 5, spaceId });
+            expect(s.copies.newest('db1')).toBe(5);
+            s.fail('all', OFFLINE);
+            const reopened = await s.reader(await s.restart(), undefined);
+            expect(shown(reopened)).toMatchObject({ status: 'published', version: 5, spaceId });
+        }
+    });
+
+    it('stands against an older refusal with no copies kept too', async () => {
+        const s = await setup();
+        const reader = createDashboardReader({ source: s.source, copies: null, id: 'db1', spaceId: SPACE });
+        cleanups.push(() => reader.close());
+        await reader.open();
+        const release = s.hold('read');
+        s.failHeld('read', refusal(DASHBOARD_ROUTE_CODES.notFound, 404));
+        const refreshing = reader.refresh();
+        await expect.poll(() => s.asked.filter((name) => name === 'read').length).toBe(2);
+        s.letNext('read');
+        await reader.act('unshare', 3);
+        release();
+        await refreshing;
+        await settled(reader);
+        expect(reader.state().refused).toBeNull();
+        expect(shown(reader)).toMatchObject({ spaceId: null, version: 4 });
+    });
+
     it('isn’t dropped by a refusal to something asked before it', async () => {
         const gone = refusal(DASHBOARD_ROUTE_CODES.notFound, 404);
         for (const request of ['read', 'run', 'state']) {

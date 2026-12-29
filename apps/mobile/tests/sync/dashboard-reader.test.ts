@@ -75,6 +75,12 @@ function memoryCopies() {
             if (holdPut !== null) {
                 await holdPut;
             }
+            for (const k of [...rows.keys()]) {
+                // One copy of it: it moved.
+                if (k.endsWith(`/${id}`)) {
+                    rows.delete(k);
+                }
+            }
             rows.set(key(spaceId, id), stored);
             return true;
         },
