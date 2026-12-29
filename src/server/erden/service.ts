@@ -53,8 +53,8 @@ export interface ErdenProjectPorts {
     now?: () => number;
 }
 
-/** Addresses that are somebody's already: Socio's own words, and Erden's. */
-const TAKEN = /^https:\/\/(?:[a-z0-9-]+\.)*(?:socio\.sh|erden\.sh)[:/]/;
+/** Addresses that are somebody's already: Socio's own words, and Erden's. A workspace may be on a host under socio.sh. */
+const TAKEN = /^https:\/\/(?:(?:www\.)?socio\.sh|(?:[a-z0-9-]+\.)*erden\.sh)[:/]/;
 
 /** Saves whose words are kept in memory, once for each language. */
 const WORDS_KEPT = 20;
