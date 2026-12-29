@@ -139,6 +139,38 @@ const outcomeTone = (view: ApprovalView) =>
           ? 'text-amber-700 dark:text-amber-400'
           : 'text-muted-foreground';
 
+/** The dashboards a waiting request changes, as its person sees them now, and where to look at it. */
+function Affects({ affects: { link, dashboards, more } }: { affects: NonNullable<ApprovalView['affects']> }) {
+    const { t } = useTranslation(['approvals.card']);
+    const titles = dashboards.join(', ');
+    return (
+        <>
+            <p data-slot="approval-affects">
+                {!titles
+                    ? t('approvals.card:affects.none')
+                    : more
+                      ? t('approvals.card:affects.more', { titles, count: more })
+                      : t('approvals.card:affects.dashboards', { titles })}
+            </p>
+            {link.startsWith('/data/') && (
+                <a
+                    className="justify-self-start underline"
+                    href={link}
+                    onClick={(event) => {
+                        if (event.button || event.metaKey || event.ctrlKey) {
+                            return;
+                        }
+                        event.preventDefault();
+                        openAppPath(link);
+                    }}
+                >
+                    {t('approvals.card:affects.column')}
+                </a>
+            )}
+        </>
+    );
+}
+
 /** The status badge's text: decided by bypass or auto review shows how. */
 export function useStatusLabel() {
     const { t } = useTranslation(['approvals.card']);
@@ -321,6 +353,8 @@ function WordedApprovalCard({
                             {line}
                         </p>
                     ))}
+                    {view.affects === null && <p>{t('approvals.card:affects.unknown')}</p>}
+                    {view.affects && <Affects affects={view.affects} />}
                     {view.outcome && <p className={outcomeTone(view)}>{view.outcome}</p>}
                     <AutoReview view={view} />
                 </div>

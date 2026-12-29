@@ -407,6 +407,19 @@ it('says when nobody knows whether an approved action worked, never that it fail
     expect(card.querySelector('.text-destructive')).toBeNull();
 });
 
+it('shows whose figures a column’s unit changes, and where to look at the column', async () => {
+    const affects = { link: '/data/datasets/d1', dashboards: ['Sales', 'Rates'], more: 2 };
+    items = [request({ id: 'ap9', status: 'pending', affects })];
+    await open('/approvals/ap9');
+    await until(() => text().includes('See the column'), 'the link');
+    expect(text()).toContain('Dashboards you see that use it: Sales, Rates and 2 more.');
+    const link = [...host.querySelectorAll('a')].find((item) => item.textContent === 'See the column')!;
+    expect(link.getAttribute('href')).toBe('/data/datasets/d1');
+    items = [request({ id: 'ap9', status: 'pending', affects: null })];
+    await open('/approvals/ap9');
+    await until(() => text().includes('Couldn’t check which dashboards use it.'), 'the note');
+});
+
 it('links a chat’s approval card to its Approvals page', async () => {
     const { ApprovalCard } = await import('../src/modules/approvals/ApprovalCard');
     const { setAppNavigator } = await import('../src/modules/pages/page-navigation');

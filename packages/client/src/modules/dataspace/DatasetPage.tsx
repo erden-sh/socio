@@ -1,6 +1,6 @@
 import { Download, LayoutDashboard, Play, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
@@ -157,7 +157,13 @@ export function DatasetPage({
     const [detail, setDetail] = useState<DatasetDetail | undefined>(seed);
     const seeded = useRef(!!seed);
     const [missing, setMissing] = useState(false);
-    const [table, setTable] = useState(seed?.tables[0]?.name ?? '');
+    // The table a link asks for (`?table=`), else the first.
+    const linked = useSearchParams()[0].get('table');
+    const firstOf = useCallback(
+        (tables: DatasetDetail['tables']) => (tables.find((item) => item.name === linked) ?? tables[0])?.name ?? '',
+        [linked],
+    );
+    const [table, setTable] = useState(firstOf(seed?.tables ?? []));
     const [page, setPage] = useState<RowsPage>();
     const [offset, setOffset] = useState(0);
     const [sql, setSql] = useState('');
@@ -175,13 +181,14 @@ export function DatasetPage({
         rowid: number;
     }>();
     const base = `/data/datasets/${encodeURIComponent(datasetId)}`;
-    const show = useCallback((next: DatasetDetail) => {
-        setDetail(next);
-        setMissing(false);
-        setTable((current) =>
-            next.tables.some((item) => item.name === current) ? current : (next.tables[0]?.name ?? ''),
-        );
-    }, []);
+    const show = useCallback(
+        (next: DatasetDetail) => {
+            setDetail(next);
+            setMissing(false);
+            setTable((current) => (next.tables.some((item) => item.name === current) ? current : firstOf(next.tables)));
+        },
+        [firstOf],
+    );
     const load = useCallback(
         () =>
             api<DatasetDetail>(base)
