@@ -11,15 +11,18 @@
 import { randomUUID } from 'node:crypto';
 
 import { RateLimits } from '@socio/foundation/http/rate-limits';
+import { coded, specPath, type SpecProblem } from '@socio/shared/dataset-query/spec';
 import {
     ERDEN_PROJECT_CODES,
     ERDEN_PROJECT_LIMITS,
     type ErdenProject,
+    type ErdenProjectCheck,
     type ErdenProjectCode,
     type ErdenProjectSave,
     type ErdenProjectSummary,
 } from '@socio/shared/erden/api';
 
+import type { ErdenChecksShape, ErdenProblem } from './contract.js';
 import type { ErdenProjectChange, ErdenProjectRepository, StoredErdenProject } from './domain/repositories.js';
 import { filesProblems, ReaderBusy } from './reader.js';
 
@@ -41,6 +44,8 @@ export interface ErdenProjectPorts {
     isAdmin: (userId: string) => boolean;
     /** People's names by id: those the workspace still knows, deactivated ones included. */
     names: () => ReadonlyMap<string, string>;
+    /** Erden's check of a project's files (`ErdenChecks`). */
+    check: ErdenChecksShape['project'];
     now?: () => number;
 }
 
@@ -50,6 +55,19 @@ const TAKEN = /^https:\/\/(?:[a-z0-9-]+\.)*(?:socio\.sh|erden\.sh)[:/]/;
 const summary = (project: StoredErdenProject): ErdenProjectSummary => {
     const { createdBy: _, archivedBy: __, ...shown } = project;
     return shown;
+};
+
+/** Erden's problem in the shape every other one has: at its file, where Erden says which. */
+const problemOf = ({ kind, message, about, path, rule, file, line }: ErdenProblem): SpecProblem => {
+    const named = Object.entries({ about, property: path, rule, file, line }).flatMap(([key, value]) =>
+        value === undefined ? [] : [[key, value] as const],
+    );
+    return coded(
+        specPath(file ? ['files', file] : ['files']),
+        kind ?? 'check_failed',
+        message,
+        Object.fromEntries(named),
+    );
 };
 
 /** A project, or a change of one, too big to keep. */
@@ -65,6 +83,9 @@ export function tooLarge() {
 
 export class ErdenProjects {
     private recentSaves = new RateLimits(ERDEN_PROJECT_LIMITS.savesPerMinute, 60_000);
+    private recentChecks = new RateLimits(ERDEN_PROJECT_LIMITS.checksPerMinute, 60_000);
+    /** Who has a check waiting or running. */
+    private checking = new Set<string>();
 
     constructor(private ports: ErdenProjectPorts) {}
 
@@ -182,6 +203,56 @@ export class ErdenProjects {
             return Object.keys(files).length || name !== project.name ? { name, files } : undefined;
         });
         return this.read(userId, id);
+    }
+
+    /**
+     * What Erden says of a project, as its newest save or an earlier one left it.
+     * For who changes projects: a check takes seconds of the one Erden
+     * everybody shares, so a person has one at a time, and a few a minute.
+     */
+    async check(userId: string, id: string, revision?: number): Promise<ErdenProjectCheck> {
+        this.editor(userId);
+        const { namespace, revision: checked, files } = await this.read(userId, id, revision);
+        if (this.checking.has(userId)) {
+            throw this.checkBusy();
+        }
+        const max = ERDEN_PROJECT_LIMITS.checksPerMinute;
+        if (!this.recentChecks.take(userId, this.now())) {
+            throw new ErdenProjectError(
+                `Too many checks: at most ${max} a minute. Wait a minute, then try again.`,
+                429,
+                ERDEN_PROJECT_CODES.checkLimit,
+                { params: { max } },
+            );
+        }
+        this.checking.add(userId);
+        try {
+            const answer = await this.ports.check(files, namespace);
+            if (answer.status === 'busy') {
+                throw this.checkBusy();
+            }
+            const nothing = { revision: checked, problems: [], notes: [] };
+            if (answer.status === 'unavailable') {
+                return { ...nothing, status: 'not_checked' };
+            }
+            const notes = (answer.notes ?? []).map(problemOf);
+            if (answer.status === 'passed') {
+                return { ...nothing, status: 'passed', notes };
+            }
+            return answer.unfinished
+                ? { ...nothing, status: 'unfinished' }
+                : { ...nothing, status: 'failed', problems: answer.problems.map(problemOf), notes };
+        } finally {
+            this.checking.delete(userId);
+        }
+    }
+
+    private checkBusy() {
+        return new ErdenProjectError(
+            'Other checks are running. Try again in a moment.',
+            429,
+            ERDEN_PROJECT_CODES.checkBusy,
+        );
     }
 
     /** Taken out of use, or brought back; one that already is, stays as it is. */

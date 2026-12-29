@@ -4,6 +4,7 @@ import { Flags } from '../flags/contract.js';
 import type { ServerModule } from '../modules/contract.js';
 import { People } from '../workspace/contract.js';
 
+import { ErdenChecks } from './contract.js';
 import { SqliteErdenProjects } from './infra/sqlite/projects.js';
 import { erdenSchema } from './migrations.js';
 import { erdenRoutes } from './routes.js';
@@ -19,6 +20,7 @@ export const erdenModule: ServerModule = {
             isAdmin: (userId) =>
                 !people.isDeactivated(userId) &&
                 people.users().some((user) => user.id === userId && user.role === 'admin'),
+            check: (...asked) => services.get(ErdenChecks).project(...asked),
             names: () => new Map(people.users().map((user) => [user.id, user.name])),
         });
         return erdenRoutes(service, services.get(Flags));

@@ -33,6 +33,7 @@ const everyRoute = (id: string) =>
         [`${AT}/${id}`, 'GET'],
         [`${AT}/${id}`, 'PUT', { baseRevision: 1, name: 'Goods' }],
         [`${AT}/${id}/saves`, 'GET'],
+        [`${AT}/${id}/check`, 'POST', {}],
         [`${AT}/${id}/archive`, 'POST', { baseRevision: 1 }],
         [`${AT}/${id}/restore`, 'POST', { baseRevision: 1 }],
     ] as const;
@@ -110,6 +111,7 @@ it('lets someone who isn’t an admin read, and change nothing', async () => {
         '200 ok',
         forbidden,
         '200 ok',
+        forbidden,
         forbidden,
         forbidden,
     ]);
@@ -209,4 +211,38 @@ it('says the numbers of a limit where the app’s reader looks for them', async 
         expect(await refused(409)).toMatchObject({ code: 'erden.project_limit', params: { max: projects } });
     }
     expect(await refused(429)).toMatchObject({ code: 'erden.save_limit', params: { max: savesPerMinute } });
+});
+
+it.skipIf(process.platform !== 'linux')('checks a project with the server’s Erden', async () => {
+    const w = await world();
+    const rules = `@prefix : <https://example.com/words#> . @prefix sh: <http://www.w3.org/ns/shacl#> .
+        :Priced a sh:NodeShape ; sh:targetClass :Product ;
+            sh:property [ sh:path :price ; sh:minCount 1 ; sh:message "A product has a price." ] .`;
+    const words = `@prefix : <https://example.com/words#> . @prefix owl: <http://www.w3.org/2002/07/owl#> .
+        @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+        :Product a owl:Class . :price a owl:DatatypeProperty ; rdfs:domain :Product ; rdfs:range rdfs:Literal .`;
+    const files = { 'words.ttl': `${words} :pen a :Product ; :price 2 .`, 'words.shapes.ttl': rules };
+    const { id } = await json<ErdenProject>(w.alice(AT, 'POST', { ...NEW, files }), 201);
+    const check = () => json(w.alice(`${AT}/${id}/check`, 'POST', {}));
+    expect(await check()).toEqual({ revision: 1, status: 'passed', problems: [], notes: [] });
+    await json(
+        w.alice(`${AT}/${id}`, 'PUT', { baseRevision: 1, files: { 'words.ttl': `${words} :pen a :Product .` } }),
+    );
+    expect(await check()).toEqual({
+        revision: 2,
+        status: 'failed',
+        problems: [
+            {
+                path: '$.files',
+                code: 'rule_broken',
+                message: 'A product has a price.',
+                params: {
+                    about: 'https://example.com/words#pen',
+                    property: 'https://example.com/words#price',
+                    rule: 'https://example.com/words#Priced',
+                },
+            },
+        ],
+        notes: [],
+    });
 });

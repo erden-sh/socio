@@ -2,7 +2,7 @@
  * Erden projects kept in the workspace: who changes them, saves and archives,
  * how much a project holds, and what a file may say.
  */
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import { sqliteData } from '@socio/data/open';
 import {
@@ -13,6 +13,7 @@ import {
     type SaveErdenProjectBody,
 } from '@socio/shared/erden/api';
 
+import type { ErdenChecksShape } from '../src/server/erden/contract.js';
 import { fileProblem } from '../src/server/erden/files.js';
 import { SqliteErdenProjects } from '../src/server/erden/infra/sqlite/projects.js';
 import { filesProblems, startReader } from '../src/server/erden/reader.js';
@@ -30,6 +31,7 @@ function world() {
     const leaving = new Set<string>();
     // Each look at the clock is a minute on, so only a test that stops it meets the limit of saves.
     const clock = { now: 0, step: 60_000 };
+    const check = vi.fn<ErdenChecksShape['project']>(async () => ({ status: 'passed' }));
     const service = new ErdenProjects({
         repo: new SqliteErdenProjects(sqliteData(db)),
         isAdmin: (userId) => {
@@ -40,6 +42,7 @@ function world() {
             return is;
         },
         names: () => new Map([['alice', 'Alice']]),
+        check,
         now: () => (clock.now += clock.step),
     });
     const create = (who = 'alice', body: Partial<CreateErdenProjectBody> = {}) =>
@@ -54,7 +57,7 @@ function world() {
         );
     const save = (id: string, body: SaveErdenProjectBody, who = 'alice') =>
         service.save(who, id, saveErdenProjectBody.parse(body));
-    return { service, create, save, admins, leaving, clock };
+    return { service, create, save, admins, leaving, clock, check };
 }
 const refusal = (work: Promise<unknown>) =>
     work.then(
@@ -146,6 +149,72 @@ it('makes and saves nothing for someone who stops being an admin while their fil
     expect(await refusal(late)).toBe('403 erden.forbidden');
     expect(leaving.size).toBe(0);
     expect(await service.list()).toMatchObject([{ id, revision: 1 }]);
+});
+
+it('checks a project as a save left it, and says what came of it', async () => {
+    const { service, create, save, check } = world();
+    const { id } = await create();
+    await save(id, { baseRevision: 1, files: { 'b.ttl': null } });
+    expect(await service.check('alice', id)).toEqual({ revision: 2, status: 'passed', problems: [], notes: [] });
+    expect(check).toHaveBeenLastCalledWith({ 'a.ttl': word('a') }, 'https://example.com/words#');
+    const message = 'Line 2 of a.ttl isn’t Turtle that Erden can read.';
+    check.mockResolvedValueOnce({
+        status: 'failed',
+        problems: [{ kind: 'not_turtle', file: 'a.ttl', line: 2, message }, { message: 'Erden’s x check failed.' }],
+    });
+    expect(await service.check('ada', id, 1)).toEqual({
+        revision: 1,
+        status: 'failed',
+        problems: [
+            { path: '$.files["a.ttl"]', code: 'not_turtle', message, params: { file: 'a.ttl', line: 2 } },
+            { path: '$.files', code: 'check_failed', message: 'Erden’s x check failed.', params: {} },
+        ],
+        notes: [],
+    });
+    const note = { kind: 'property_undeclared' as const, about: 'https://example.com/words#x', file: 'a.ttl', line: 2 };
+    check.mockResolvedValueOnce({ status: 'passed', notes: [{ ...note, message: 'Nothing says.' }] });
+    expect(await service.check('ada', id)).toEqual({
+        revision: 2,
+        status: 'passed',
+        problems: [],
+        notes: [
+            {
+                path: '$.files["a.ttl"]',
+                code: 'property_undeclared',
+                message: 'Nothing says.',
+                params: { about: 'https://example.com/words#x', file: 'a.ttl', line: 2 },
+            },
+        ],
+    });
+    // Too much to check, or nothing to check it with: neither is a fault, and neither comes with one.
+    check.mockResolvedValueOnce({ status: 'failed', unfinished: true, problems: [{ message: 'It took too long.' }] });
+    expect(await service.check('alice', id)).toEqual({ revision: 2, status: 'unfinished', problems: [], notes: [] });
+    check.mockResolvedValueOnce({ status: 'unavailable', reason: 'missing' });
+    expect(await service.check('alice', id)).toEqual({ revision: 2, status: 'not_checked', problems: [], notes: [] });
+    expect(await refusal(service.check('bob', id))).toBe('403 erden.forbidden');
+    expect(await refusal(service.check('alice', id, 3))).toBe('404 erden.not_found');
+});
+
+it('checks one project at a time for each person, and a few a minute', async () => {
+    const { service, create, check, clock } = world();
+    const { id } = await create();
+    clock.step = 0;
+    let done!: () => void;
+    check.mockImplementationOnce(() => new Promise((resolve) => (done = () => resolve({ status: 'passed' }))));
+    const first = service.check('alice', id);
+    await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(1));
+    expect(await refusal(service.check('alice', id))).toBe('429 erden.check_busy');
+    expect(await refusal(service.check('ada', id))).toBe('done');
+    done();
+    await first;
+    check.mockResolvedValueOnce({ status: 'busy' });
+    expect(await refusal(service.check('alice', id))).toBe('429 erden.check_busy');
+    for (let n = 2; n < ERDEN_PROJECT_LIMITS.checksPerMinute; n++) {
+        expect(await refusal(service.check('alice', id))).toBe('done');
+    }
+    expect(await refusal(service.check('alice', id))).toBe('429 erden.check_limit');
+    clock.now += 60_000;
+    expect(await refusal(service.check('alice', id))).toBe('done');
 });
 
 it('archives a project whole, and brings it back', async () => {

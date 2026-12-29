@@ -1293,7 +1293,13 @@ export class Dashboards {
      * values and the request's (in that order). `blocks` narrows it to
      * those blocks and what they need.
      */
-    async run(who: string | DataReader, id: string, body: DashboardRunBody): Promise<DashboardRunResponse> {
+    async run(
+        who: string | DataReader,
+        id: string,
+        body: DashboardRunBody,
+        /** The request: when it is abandoned, its queries stop. */
+        signal?: AbortSignal,
+    ): Promise<DashboardRunResponse> {
         const { d, def, metrics, values, ctx } = await this.runnable(who, id, body.params);
         const unknown = (body.blocks ?? []).find((name) => !Object.hasOwn(def.blocks, name));
         if (unknown !== undefined) {
@@ -1309,6 +1315,7 @@ export class Dashboards {
             ...(body.blocks ? { only: body.blocks } : {}),
             fresh: body.fresh ?? false,
             at,
+            signal,
             metrics,
         });
         if (metrics) {
@@ -1346,7 +1353,9 @@ export class Dashboards {
         who: string | DataReader,
         input: unknown,
         params?: DashboardRunBody['params'],
-        how: { blocks?: readonly string[]; fresh?: boolean; unreadable?: 'blocks' } = { fresh: true },
+        how: { blocks?: readonly string[]; fresh?: boolean; unreadable?: 'blocks'; signal?: AbortSignal } = {
+            fresh: true,
+        },
     ): Promise<Omit<DashboardRunResponse, 'version'>> {
         const def = this.inline(who, input, how.unreadable === 'blocks');
         const unknown = (how.blocks ?? []).find((name) => !Object.hasOwn(def.blocks, name));
@@ -1365,6 +1374,7 @@ export class Dashboards {
             ...(how.blocks ? { only: how.blocks } : {}),
             fresh: how.fresh ?? false,
             at,
+            signal: how.signal,
         });
         return { schema: DASHBOARDS_SCHEMA, params: values, timeZone: dashboardTimeZone(def, ctx), blocks, checks, at };
     }
@@ -1378,11 +1388,15 @@ export class Dashboards {
         input: unknown,
         body: DashboardDetailBody,
         unreadable?: 'blocks',
+        signal?: AbortSignal,
     ): Promise<Omit<DashboardDetailResponse, 'version'>> {
         const def = this.inline(who, input, unreadable === 'blocks');
         const values = resolveParams(def, undefined, body.params);
         const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone() };
-        return { schema: DASHBOARDS_SCHEMA, answer: await this.rowDetail(who, def, values, ctx, body) };
+        return {
+            schema: DASHBOARDS_SCHEMA,
+            answer: await this.rowDetail(who, def, values, ctx, body, undefined, signal),
+        };
     }
 
     /** An unsaved definition checked as a save would check it, as the reader reads its sources. */
@@ -1449,12 +1463,17 @@ export class Dashboards {
      * `detail` query narrowed to the row's groups. The row is found by
      * its key in the block's own result, as the person reads it now.
      */
-    async detail(who: string | DataReader, id: string, body: DashboardDetailBody): Promise<DashboardDetailResponse> {
+    async detail(
+        who: string | DataReader,
+        id: string,
+        body: DashboardDetailBody,
+        signal?: AbortSignal,
+    ): Promise<DashboardDetailResponse> {
         const { d, def, metrics, values, ctx } = await this.runnable(who, id, body.params);
         return {
             schema: DASHBOARDS_SCHEMA,
             version: d.version,
-            answer: await this.rowDetail(who, def, values, ctx, body, metrics),
+            answer: await this.rowDetail(who, def, values, ctx, body, metrics, signal),
         };
     }
 
@@ -1465,6 +1484,7 @@ export class Dashboards {
         ctx: ResolveContext,
         body: DashboardDetailBody,
         metrics?: MetricRuns,
+        signal?: AbortSignal,
     ) {
         const block = Object.hasOwn(def.blocks, body.block) ? def.blocks[body.block] : undefined;
         if (!block) {
@@ -1496,7 +1516,7 @@ export class Dashboards {
             body.row,
             values,
             ctx,
-            { fresh: body.fresh ?? false, at: this.now() },
+            { fresh: body.fresh ?? false, at: this.now(), signal },
         );
         if (answer === 'row_not_found') {
             throw new DashboardError('That row isn’t in this table any more.', 404, DASHBOARD_ROUTE_CODES.rowNotFound, {

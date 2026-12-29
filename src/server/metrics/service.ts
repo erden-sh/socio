@@ -179,7 +179,7 @@ export interface MetricsPorts {
      */
     onDashboard?: (reader: DataReader, pin: MetricPin) => Promise<boolean>;
     /** Erden's check before drafts go live, for whom it is `on`. */
-    erden?: ErdenChecksShape & { on: (userId: string) => boolean };
+    erden?: Pick<ErdenChecksShape, 'metrics'> & { on: (userId: string) => boolean };
     now?: () => number;
 }
 

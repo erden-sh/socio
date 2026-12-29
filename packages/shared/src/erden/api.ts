@@ -1,6 +1,8 @@
 /** Erden projects kept in the workspace: their shapes, limits and codes. */
 import { z } from 'zod';
 
+import type { SpecProblem } from '../dataset-query/spec.js';
+
 export const ERDEN_PROJECT_LIMITS = {
     /** Projects in the workspace, archived ones included. */
     projects: 100,
@@ -11,6 +13,8 @@ export const ERDEN_PROJECT_LIMITS = {
     bytes: 1024 * 1024,
     /** Saves one person makes a minute, new projects included: reading one's files can take seconds, one save at a time. */
     savesPerMinute: 6,
+    /** Checks one person asks for a minute: they share one Erden with whoever publishes a metric. */
+    checksPerMinute: 4,
     /** Saves listed at a time. */
     saves: 50,
 } as const;
@@ -39,6 +43,8 @@ export const saveErdenProjectBody = z.strictObject({
     /** Files to write, or to take out (`null`); the others stay. */
     files: z.record(path, z.string().nullable()).default({}),
 });
+/** Which save to check; the newest when it doesn't say. */
+export const checkErdenProjectBody = z.strictObject({ revision: z.number().int().positive().optional() });
 export const archiveErdenProjectBody = z.strictObject({ baseRevision: z.number().int().positive() });
 export type CreateErdenProjectBody = z.input<typeof createErdenProjectBody>;
 export type SaveErdenProjectBody = z.input<typeof saveErdenProjectBody>;
@@ -69,6 +75,22 @@ export interface ErdenProjectSave {
     savedAt: number;
 }
 
+/** What Erden says of a project as one save left it. Nothing is kept of it. */
+export interface ErdenProjectCheck {
+    revision: number;
+    /**
+     * - `failed`: something is wrong, and `problems` says what.
+     * - `unfinished`: checking it takes more time or memory than a check has. That
+     *   says nothing of whether the project is right: never show it as a fault.
+     * - `not_checked`: Erden doesn't run on this server.
+     */
+    status: 'passed' | 'failed' | 'unfinished' | 'not_checked';
+    /** With `failed`. `params` names what each is about: a word (`about`), a property, a rule, a file and its line. */
+    problems: SpecProblem[];
+    /** With `passed` or `failed`: what Erden passed over, such as a property nothing declares. Show them with `passed` too. */
+    notes: SpecProblem[];
+}
+
 export const ERDEN_PROJECT_CODES = {
     badRequest: 'erden.bad_request',
     notFound: 'erden.not_found',
@@ -80,6 +102,8 @@ export const ERDEN_PROJECT_CODES = {
     tooLarge: 'erden.too_large',
     busy: 'erden.busy',
     saveLimit: 'erden.save_limit',
+    checkBusy: 'erden.check_busy',
+    checkLimit: 'erden.check_limit',
     namespaceTaken: 'erden.namespace_taken',
 } as const;
 export type ErdenProjectCode = (typeof ERDEN_PROJECT_CODES)[keyof typeof ERDEN_PROJECT_CODES];

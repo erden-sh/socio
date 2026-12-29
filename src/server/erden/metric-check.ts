@@ -9,9 +9,9 @@ import { coded } from '@socio/shared/dataset-query/spec';
 import type { MetricProblem } from '@socio/shared/metrics/api';
 import type { VersionedMetric } from '@socio/shared/metrics/turtle';
 
-import type { MetricsAnswer } from './contract.js';
+import type { ErdenProblem, MetricsAnswer } from './contract.js';
 import { metricsProject } from './project.js';
-import type { ErdenProblem, ErdenRunner } from './runner.js';
+import type { ErdenRunner } from './runner.js';
 
 /** Only a check ever reads these files, so their address is nobody's. */
 const NAMESPACE = 'https://workspace.invalid/metrics#';
@@ -52,7 +52,7 @@ export async function checkMetrics(
     log: (line: string) => void,
 ): Promise<MetricsAnswer> {
     const check = (metrics: readonly VersionedMetric[]) =>
-        runner.check(metricsProject(metrics, { prefix: 'ws', metrics: NAMESPACE }));
+        runner.check(metricsProject(metrics, { prefix: 'ws', metrics: NAMESPACE }), { urgent: true });
     const answer = await check([...drafts, ...parts]);
     if (answer.status !== 'failed') {
         return { status: answer.status };

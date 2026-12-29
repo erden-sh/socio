@@ -3,6 +3,7 @@ import { Effect, Layer } from 'effect';
 
 import { ErdenChecks } from './contract.js';
 import { checkMetrics } from './metric-check.js';
+import { writtenProject } from './project.js';
 import { ErdenRunner } from './runner.js';
 
 export const ErdenChecksLive = (log: (line: string) => void) =>
@@ -13,6 +14,9 @@ export const ErdenChecksLive = (log: (line: string) => void) =>
                 Effect.sync(() => new ErdenRunner({ log })),
                 (made) => Effect.sync(() => made.close()),
             );
-            return { metrics: (drafts, parts) => checkMetrics(runner, drafts, parts, log) };
+            return {
+                metrics: (drafts, parts) => checkMetrics(runner, drafts, parts, log),
+                project: (files, namespace) => runner.check(writtenProject(files, namespace), { notes: true }),
+            };
         }),
     );

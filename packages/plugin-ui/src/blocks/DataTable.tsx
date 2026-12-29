@@ -50,6 +50,7 @@ export interface DataTableProps {
     expanded?: readonly string[];
     onExpandedChange?: (keys: string[]) => void;
     state?: BlockStatus;
+    corner?: ReactNode;
     id?: string;
 }
 
@@ -182,6 +183,7 @@ export function DataTable(props: DataTableProps) {
             id={props.id}
             title={props.title}
             description={props.description}
+            corner={props.corner}
             state={state}
             footer={result?.truncated ? <TruncatedNote shown={result.rows.length} /> : undefined}
         >
@@ -229,7 +231,7 @@ export function DataTable(props: DataTableProps) {
                                                     ) : (
                                                         name
                                                     )}
-                                                    {rowPartial(row, undefined) && (
+                                                    {rowPartial(row) && (
                                                         <Mark tone="partial">{t('blocks:mark.partial')}</Mark>
                                                     )}
                                                     {row.unverified && (
@@ -356,7 +358,7 @@ function DetailRows({
                     <th scope="row">
                         <span className="row-label">
                             {bucketLabel(row.values[named.column] ?? null, named.bucket, 'full')}
-                            {rowPartial(row, undefined) && <Mark tone="partial">{t('blocks:mark.partial')}</Mark>}
+                            {rowPartial(row) && <Mark tone="partial">{t('blocks:mark.partial')}</Mark>}
                             {row.unverified && <Mark tone="warning">{t('blocks:mark.unverified')}</Mark>}
                         </span>
                     </th>

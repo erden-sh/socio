@@ -7,7 +7,9 @@
  * What fits in its 10 seconds: 1,000 metrics under Socio's rules, a fifth of
  * them ratios, take 2 to 3, and 2,000 a little longer. It is the rules that
  * decide it, not the size alone: one badly written query takes longer than that
- * on 500 metrics.
+ * on 500 metrics. Of a project people write, 8,000 simple things (500 KB) take 4,
+ * and Erden itself refuses 10,000: with its memory setting below, it takes no
+ * bigger request. A chain of 300 classes, each under the one before, takes too long.
  *
  * For whoever adds layers from a registry: Erden runs as the server's own user,
  * so it can read what the server can. That is accepted only while Socio
@@ -21,36 +23,11 @@ import { findPackageJSON } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
+import { ERDEN_SHAPES_SUFFIX } from '@socio/shared/erden/api';
+
 import { confined, NO_PROGRAM, UNCONFINED } from './confine.js';
+import type { ErdenAnswer, ErdenProblem, Unavailable } from './contract.js';
 import { metricsProject, type ProjectFiles } from './project.js';
-
-export interface ErdenProblem {
-    /** What it is about, as an IRI; absent when it is the whole project. */
-    about?: string;
-    /** The property it is about, and the rule it breaks, as IRIs. */
-    path?: string;
-    rule?: string;
-    message: string;
-}
-export type Unavailable = 'missing' | 'unconfined' | 'broken';
-
-/**
- * What a check says, and the one rule for whoever waits on it to publish:
- * - `passed`: go on.
- * - `failed`: refuse, with the problems. Also for a project Erden gave no answer
- *   on (too slow, too big, a crash) while it passes one known to be good: Erden
- *   works, so the files are at fault.
- * - `busy`: too many wait, or the server is stopping. Refuse, and ask the person
- *   to try again: anyone can fill a queue.
- * - `unavailable`: Erden isn't here, can't be shut in, or fails the known good
- *   project too. Go on without it: Socio's own checks stand, and a broken extra
- *   program must not stop a workspace. Nothing in a project can lead here.
- */
-export type ErdenAnswer =
-    | { status: 'passed' }
-    | { status: 'failed'; problems: ErdenProblem[] }
-    | { status: 'busy' }
-    | { status: 'unavailable'; reason: Unavailable };
 
 export interface RunnerOptions {
     /** The `erden` program; by default the installed package's. */
@@ -61,8 +38,9 @@ export interface RunnerOptions {
     goodTimeoutMs?: number;
     /** What it may print. */
     maxOutput?: number;
-    /** Checks that may wait, and for how long. */
+    /** Checks that may wait, how many of those places only urgent ones take, and for how long. */
     maxWaiting?: number;
+    keptForUrgent?: number;
     waitMs?: number;
     /** Where the temporary folders go. */
     tmp?: string;
@@ -106,11 +84,26 @@ export function erdenBin(): string | undefined {
 interface Ran {
     code: number | null;
     stdout: string;
+    stderr: string;
+}
+interface NoAnswer {
+    status: 'none';
+    problem?: ErdenProblem;
+}
+const UNFINISHED: ErdenAnswer = {
+    status: 'failed',
+    unfinished: true,
+    problems: [{ message: 'Erden couldn’t finish checking this project.' }],
+};
+
+interface Waiting {
+    urgent: boolean;
+    go: (mine: boolean) => void;
 }
 
 export class ErdenRunner {
     private running = false;
-    private waiting: Array<(go: boolean) => void> = [];
+    private waiting: Waiting[] = [];
     private child?: ChildProcess;
     private closed = false;
     private swept?: Promise<void>;
@@ -118,33 +111,44 @@ export class ErdenRunner {
 
     constructor(private options: RunnerOptions = {}) {}
 
-    async check(files: ProjectFiles): Promise<ErdenAnswer> {
+    /**
+     * `urgent` is for a publish: short, with a person waiting for it. It goes
+     * before every check that isn't, but for the one that runs. Such a check may
+     * lose its place, and is then `busy`. With `notes`, also what Erden passed over.
+     */
+    async check(files: ProjectFiles, { urgent = false, notes = false } = {}): Promise<ErdenAnswer> {
         if (Object.keys(files).some((name) => !/^[a-z0-9][a-z0-9._-]{0,99}$/.test(name))) {
             throw new Error('A project’s files are in one folder, under plain names.');
         }
         if (Object.values(files).reduce((sum, text) => sum + Buffer.byteLength(text), 0) > MAX_FILES_BYTES) {
-            return { status: 'failed', problems: [{ message: 'This project is too big to check.' }] };
+            return UNFINISHED;
         }
-        if (!(await this.slot())) {
+        if (!(await this.slot(urgent))) {
             return { status: 'busy' };
         }
         try {
             let answer = await this.once(files, this.options.timeoutMs ?? 10_000);
-            if (answer === 'none' && !this.closed) {
+            if (answer.status === 'none' && !this.closed) {
                 const known = metricsProject([], { prefix: 'known', metrics: 'https://example.invalid/known#' });
                 const good = await this.once(known, this.options.goodTimeoutMs ?? 10_000);
-                if (good === 'none' || good.status === 'failed') {
+                if (good.status === 'none' || good.status === 'failed') {
                     answer = this.unavailable('broken');
                 } else if (good.status === 'passed') {
-                    answer = { status: 'failed', problems: [{ message: 'Erden couldn’t read this project.' }] };
+                    answer = answer.problem ? { status: 'failed', problems: [answer.problem] } : UNFINISHED;
                 } else {
                     answer = good;
                 }
             }
-            return this.closed || answer === 'none' ? { status: 'busy' } : answer;
+            if (this.closed || answer.status === 'none') {
+                return { status: 'busy' };
+            }
+            if (!notes && (answer.status === 'passed' || answer.status === 'failed')) {
+                delete answer.notes;
+            }
+            return answer;
         } finally {
             this.running = false;
-            this.waiting.shift()?.(true);
+            this.waiting.shift()?.go(true);
         }
     }
 
@@ -152,7 +156,7 @@ export class ErdenRunner {
     close() {
         this.closed = true;
         this.stop();
-        for (const go of this.waiting.splice(0)) {
+        for (const { go } of this.waiting.splice(0)) {
             go(false);
         }
     }
@@ -172,13 +176,23 @@ export class ErdenRunner {
     }
 
     /** This check's turn; false when too many wait, or it waited too long. */
-    private slot(): Promise<boolean> {
-        if (this.closed || (this.running && this.waiting.length >= (this.options.maxWaiting ?? 8))) {
+    private slot(urgent: boolean): Promise<boolean> {
+        if (this.closed) {
             return Promise.resolve(false);
         }
         if (!this.running) {
             this.running = true;
             return Promise.resolve(true);
+        }
+        const { maxWaiting = 8, keptForUrgent = 3 } = this.options;
+        // The urgent ones wait first, so the others are the last ones.
+        const others = this.waiting.filter((one) => !one.urgent).length;
+        const full = this.waiting.length >= maxWaiting;
+        if (urgent ? full && !others : full || others >= maxWaiting - keptForUrgent) {
+            return Promise.resolve(false);
+        }
+        if (full) {
+            this.waiting.pop()!.go(false);
         }
         return new Promise((resolve) => {
             const go = (mine: boolean) => {
@@ -187,15 +201,17 @@ export class ErdenRunner {
                 resolve(mine);
             };
             const timer = setTimeout(() => {
-                this.waiting.splice(this.waiting.indexOf(go), 1);
+                this.waiting.splice(this.waiting.indexOf(one), 1);
                 resolve(false);
             }, this.options.waitMs ?? 20_000);
-            this.waiting.push(go);
+            const one = { urgent, go };
+            const before = this.waiting.filter((waits) => waits.urgent).length;
+            this.waiting.splice(urgent ? before : this.waiting.length, 0, one);
         });
     }
 
-    /** One check in a folder of its own; `none` when Erden gave no answer. */
-    private async once(files: ProjectFiles, timeoutMs: number): Promise<ErdenAnswer | 'none'> {
+    /** One check in a folder of its own; `none` when Erden gave no answer, with what it couldn't read if it said. */
+    private async once(files: ProjectFiles, timeoutMs: number): Promise<ErdenAnswer | NoAnswer> {
         const bin = this.options.bin ?? erdenBin();
         if (!bin) {
             return this.unavailable('missing');
@@ -219,17 +235,17 @@ export class ErdenRunner {
             let ran = await run('install');
             if (ran.code === 0) {
                 ran = await run('check');
-                const answer = answerOf(ran);
+                const answer = answerOf(ran, files);
                 if (answer) {
                     return answer;
                 }
             }
             return ran.code === UNCONFINED || ran.code === NO_PROGRAM
                 ? this.unavailable(ran.code === UNCONFINED ? 'unconfined' : 'missing')
-                : 'none';
+                : { status: 'none', ...refusalOf(ran) };
         } catch {
             // No room for the files, say: the known good project tells whose trouble it is.
-            return 'none';
+            return { status: 'none' };
         } finally {
             if (dir) {
                 await rm(dir, { recursive: true, force: true }).catch(() => undefined);
@@ -240,10 +256,10 @@ export class ErdenRunner {
     private run(command: string[], home: string, deadline: number): Promise<Ran> {
         const start = confined(command, LIMITS);
         if (!start) {
-            return Promise.resolve({ code: UNCONFINED, stdout: '' });
+            return Promise.resolve({ code: UNCONFINED, stdout: '', stderr: '' });
         }
         if (this.closed) {
-            return Promise.resolve({ code: null, stdout: '' });
+            return Promise.resolve({ code: null, stdout: '', stderr: '' });
         }
         return new Promise((resolve) => {
             const child = spawn(...start, {
@@ -261,7 +277,7 @@ export class ErdenRunner {
                 },
                 // A group of its own, so that all it started is stopped with it.
                 detached: true,
-                stdio: ['ignore', 'pipe', 'ignore'],
+                stdio: ['ignore', 'pipe', 'pipe'],
             });
             this.child = child;
             const chunks: Buffer[] = [];
@@ -280,18 +296,23 @@ export class ErdenRunner {
                     chunks.push(chunk);
                 }
             });
+            // Why it gave up: one short report. The rest is read, so that it never waits, and dropped.
+            let stderr = '';
+            child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+                stderr = (stderr + chunk).slice(0, 64_000);
+            });
             // Anything it left running goes with it, before `close` waits for its output to end.
             child.once('exit', () => this.stop());
             child.once('error', (error: NodeJS.ErrnoException) => {
                 clearTimeout(timer);
                 this.child = undefined;
                 // No `prlimit` here: nothing to hold it with.
-                resolve({ code: error.code === 'ENOENT' ? UNCONFINED : null, stdout: '' });
+                resolve({ code: error.code === 'ENOENT' ? UNCONFINED : null, stdout: '', stderr });
             });
             child.once('close', (code) => {
                 clearTimeout(timer);
                 this.child = undefined;
-                resolve({ code: stopped ? null : code, stdout: Buffer.concat(chunks).toString('utf8') });
+                resolve({ code: stopped ? null : code, stdout: Buffer.concat(chunks).toString('utf8'), stderr });
             });
         });
     }
@@ -322,16 +343,160 @@ export class ErdenRunner {
 }
 
 type Finding = Partial<Record<'focus' | 'path' | 'shape' | 'message', unknown>>;
+/** One rule, what it is about, and how much of that there is. */
+type Target = Partial<Record<'shape' | 'targetKind' | 'targetTerm' | 'targetCount', unknown>>;
+interface Stage {
+    status?: unknown;
+    failureCodes?: unknown[];
+}
 interface Report {
     outcome?: unknown;
-    stages?: Record<string, { status?: unknown; details?: { findings?: Finding[] } | null }>;
+    undeclaredAnnotationProperties?: Array<{ property?: unknown; firstUse?: { file?: unknown; line?: unknown } }>;
+    stages?: Record<string, Stage> & {
+        shacl?: Stage & {
+            details?: {
+                findings?: Finding[];
+                selfTest?: Array<{ fired?: unknown; shape?: unknown }>;
+                shapes?: Target[];
+            } | null;
+        };
+        core?: Stage & {
+            borrowedTerms?: { missing?: unknown[]; declared?: unknown[] };
+            propertyDomainRange?: { findings?: Array<{ property?: unknown }> };
+        };
+    };
 }
 
 const text = (key: 'about' | 'path' | 'rule', value: unknown) =>
     typeof value === 'string' ? { [key]: value.slice(0, 500) } : {};
+/** What Erden says of a broken rule that has no words of its own. */
+const NO_MESSAGE = 'the shape reported a result without a message';
+
+/** What each check that failed found, in words for whoever wrote the files. */
+function problemsOf(stages: NonNullable<Report['stages']>): ErdenProblem[] {
+    const { shacl, core, reasoning } = stages;
+    const of: Record<string, ErdenProblem[]> = {
+        shacl: [
+            ...(shacl?.details?.findings ?? []).map(({ focus, path, shape, message }) => ({
+                kind: 'rule_broken' as const,
+                ...text('about', focus),
+                ...text('path', path),
+                ...text('rule', shape),
+                message: message === NO_MESSAGE ? 'This breaks a rule.' : String(message).slice(0, 500),
+            })),
+            ...(shacl?.details?.selfTest ?? [])
+                .filter(({ fired }) => fired === false)
+                .map(({ shape }) => ({
+                    kind: 'rule_untested' as const,
+                    ...text('rule', shape),
+                    message:
+                        'Erden found no example that breaks this rule, so it can’t tell that the rule works. Add one with sx:selftestFixture.',
+                })),
+        ],
+        core: [
+            ...(core?.propertyDomainRange?.findings ?? []).map(({ property }) => ({
+                kind: 'property_incomplete' as const,
+                ...text('about', property),
+                message: 'Say what this property is said of (rdfs:domain) and what it holds (rdfs:range).',
+            })),
+            ...(core?.borrowedTerms?.missing ?? []).map((term) => ({
+                kind: 'term_unknown' as const,
+                ...text('about', term),
+                message: 'This project uses this word and doesn’t say what it is.',
+            })),
+        ],
+        reasoning: [
+            reasoning?.failureCodes?.includes('global-inconsistency')
+                ? {
+                      kind: 'contradiction',
+                      message: 'This project contradicts itself: something in it can’t be true with the rest.',
+                  }
+                : {
+                      kind: 'unresolved',
+                      message:
+                          'Erden couldn’t follow all of this project through. Look for a value of another kind than it says, such as text for a number.',
+                  },
+        ],
+    };
+    return Object.entries(stages)
+        .filter(([, stage]) => stage?.status === 'failed')
+        .flatMap(([stage]) => (of[stage]?.length ? of[stage] : [{ message: `Erden’s ${stage} check failed.` }]))
+        .slice(0, MAX_PROBLEMS);
+}
+
+/**
+ * Whether the files may say what a class is. Erden's own list has only what is an
+ * `owl:Class`, so its name anywhere in the words counts too, and at the start of a
+ * statement among the rules. In doubt, it is known: a note mustn't send someone after a mistake that isn't there.
+ */
+function mayBeKnown(iri: string, files: ProjectFiles): boolean {
+    const name = /[\p{L}\p{N}_-]+$/u.exec(iri)?.[0];
+    if (!name || iri.startsWith('http://www.w3.org/')) {
+        return true;
+    }
+    const whole = `(?<![\\p{L}\\p{N}_-])${name}(?![\\p{L}\\p{N}_-])`;
+    const used = new RegExp(whole, 'u');
+    // What follows a subject is a property: `a`, `<…` or `sh:path`, maybe after a comment.
+    const begins = new RegExp(
+        `${whole}>?\\s*(?:#[^\\n]*\\n\\s*)*(?:a[\\s<#]|<|(?:\\p{L}[\\p{L}\\p{M}\\p{N}_.·‿⁀-]*)?:)`,
+        'u',
+    );
+    return Object.entries(files).some(([file, turtle]) =>
+        (file.endsWith(ERDEN_SHAPES_SUFFIX) ? begins : used).test(turtle),
+    );
+}
+
+/** Rules that are about nothing: Erden passes them, and they checked nothing. */
+function idleRules({ shacl, core }: NonNullable<Report['stages']>, files: ProjectFiles): ErdenProblem[] {
+    const declared = new Set(core?.borrowedTerms?.declared);
+    // It tells of one target for each rule, whatever others the rule has, and of a node or none as `none`.
+    const idle = (shacl?.details?.shapes ?? []).filter((one) => one.targetCount === 0 && one.targetKind !== 'none');
+    const typos = idle.filter(
+        ({ targetKind, targetTerm }) =>
+            targetKind === 'targetClass' &&
+            typeof targetTerm === 'string' &&
+            !declared.has(targetTerm) &&
+            !mayBeKnown(targetTerm, files),
+    );
+    return [
+        ...typos.map(({ shape, targetTerm }): ErdenProblem => ({
+            kind: 'class_undeclared',
+            ...text('about', targetTerm),
+            ...text('rule', shape),
+            message: `This rule is about “${String(targetTerm)
+                .replace(/^.*[#/]/, '')
+                .slice(0, 100)}”, which nothing here declares.`,
+        })),
+        // One line for them all: normal for a project that only says what words mean.
+        ...(idle.length > typos.length
+            ? [
+                  {
+                      kind: 'rule_idle' as const,
+                      message:
+                          'Some rules are about things this project has none of yet, so there was nothing to check them on.',
+                  },
+              ]
+            : []),
+    ];
+}
+
+/** What Erden passed over, but for what is a problem already. */
+function notesOf(report: Report, files: ProjectFiles, problems: readonly ErdenProblem[] = []) {
+    const undeclared = (report.undeclaredAnnotationProperties ?? [])
+        .filter(({ property }) => !problems.some(({ about }) => about === property))
+        .map(({ property, firstUse: { file, line } = {} }): ErdenProblem => ({
+            kind: 'property_undeclared',
+            ...text('about', property),
+            ...(typeof file === 'string' && typeof line === 'number' ? { file, line } : {}),
+            message:
+                'Nothing here says what this property is, so what is said with it isn’t checked. Is it misspelled?',
+        }));
+    const notes = [...idleRules(report.stages ?? {}, files), ...undeclared].slice(0, MAX_PROBLEMS);
+    return notes.length ? { notes } : {};
+}
 
 /** What a finished check says; undefined when it isn't Erden's report. */
-function answerOf({ code, stdout }: Ran): ErdenAnswer | undefined {
+function answerOf({ code, stdout }: Ran, files: ProjectFiles): ErdenAnswer | undefined {
     let report: Report;
     try {
         report = JSON.parse(stdout) as Report;
@@ -339,21 +504,31 @@ function answerOf({ code, stdout }: Ran): ErdenAnswer | undefined {
         return undefined;
     }
     if (code === 0 && report?.outcome === 'passed') {
-        return { status: 'passed' };
+        return { status: 'passed', ...notesOf(report, files) };
     }
     if (code !== 1 || report?.outcome !== 'failed') {
         return undefined;
     }
-    const problems = (report.stages?.shacl?.details?.findings ?? []).slice(0, MAX_PROBLEMS).map((finding) => ({
-        ...text('about', finding.focus),
-        ...text('path', finding.path),
-        ...text('rule', finding.shape),
-        message: String(finding.message).slice(0, 500),
-    }));
-    for (const [stage, { status }] of Object.entries(report.stages ?? {})) {
-        if (status === 'failed' && !(stage === 'shacl' && problems.length)) {
-            problems.push({ message: `Erden’s ${stage} check failed.` });
+    const problems = problemsOf(report.stages ?? {});
+    return { status: 'failed', problems, ...notesOf(report, files, problems) };
+}
+
+/** What Erden couldn't read, when it stopped for that and says so; anything else it stops for tells nothing of the files. */
+function refusalOf({ stderr }: Ran): { problem?: ErdenProblem } {
+    try {
+        const { diagnostics } = JSON.parse(stderr) as { diagnostics?: Array<Record<string, unknown>> };
+        for (const { code, file, line, message } of diagnostics ?? []) {
+            if (code === 'TURTLE_SOURCE_PARSE_ERROR' && typeof file === 'string' && typeof line === 'number') {
+                const words = `Line ${line} of ${file} isn’t Turtle that Erden can read.`;
+                return { problem: { kind: 'not_turtle', file, line, message: words } };
+            }
+            const why = code === 'SHACL_REFUSED' && String(message).split('(shapes-invalid): ')[1];
+            if (why) {
+                return { problem: { kind: 'rule_invalid', message: `A rule can’t be read: ${why.slice(0, 500)}` } };
+            }
         }
+    } catch {
+        // Not its report.
     }
-    return { status: 'failed', problems };
+    return {};
 }
