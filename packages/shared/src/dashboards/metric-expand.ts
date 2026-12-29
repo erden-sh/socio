@@ -21,7 +21,7 @@ import {
     type QuerySort,
 } from '../dataset-query/spec.js';
 import { canonicalJson, type MetricKind } from '../metrics/definition.js';
-import { rowCounts } from '../metrics/figure.js';
+import { rowCounts, type CountedRows } from '../metrics/figure.js';
 import { metricQuery, zeroFilledMeasures } from '../metrics/query.js';
 import type { MetricUnit, ResolvedPart } from '../metrics/units.js';
 
@@ -41,7 +41,7 @@ import {
 import type { SourceQuery } from './resolve.js';
 
 /** One query of a plan: a metric that reads a table, at one version. */
-export interface MetricRead {
+export interface MetricRead extends CountedRows {
     /** Its figure's column in the answer: the metric's name. */
     metric: string;
     version: number;
@@ -52,10 +52,6 @@ export interface MetricRead {
     zeroFilled: string[];
     /** The figure as its measures make it. */
     value: MeasureExpr;
-    /** Measures of the query that count the rows its sums add up: with any, an empty figure isn't known; with none, there was nothing. */
-    rows: string[];
-    /** `rows` counts everything the query reads, not only what the sums add up (`rowCounts`). */
-    coarse?: true;
 }
 
 /** A figure the block shows: a read's, or one read's over another's. The numbers are places in `reads`. */
@@ -125,7 +121,7 @@ function readOf(
     const { source, time, measures = [] } = metricQuery(definition);
     const kept = metricFilter(definition, filter).filter;
     const value = definition.value!;
-    const { counts, coarse } = rowCounts(measures, value, new Set([...measures.map((m) => m.name), ...groupBy]), [
+    const { counts, ...counted } = rowCounts(measures, value, new Set([...measures.map((m) => m.name), ...groupBy]), [
         kept,
         source.verified,
     ]);
@@ -146,8 +142,7 @@ function readOf(
         },
         zeroFilled: zeroFilledMeasures(definition),
         value,
-        rows: counts.map(({ name }) => name),
-        ...(coarse ? { coarse } : {}),
+        ...counted,
     };
 }
 

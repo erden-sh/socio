@@ -4,9 +4,11 @@
  * the same metric over the same dates is the same everywhere.
  *
  * - Over rows that hold no amount, what they add up to isn't known. It is no 0,
- *   on its own or as a part of a ratio.
- * - Over no rows there is nothing to add up. As a part of a ratio that is 0:
- *   a day of sales without refunds has a refund rate of 0 (`ratioFigure`).
+ *   on its own, as a part of a ratio, or as one of the sums a metric adds up:
+ *   charges less a refund of an amount nobody entered aren't known either.
+ * - Over no rows there is nothing to add up. As a part, that is 0: a day of sales
+ *   without refunds has a refund rate of 0 (`ratioFigure`), and its net sales are
+ *   its charges (`zeroFilledMeasures`).
  * - A level no row says isn't known either.
  */
 import type { EmptyReason, SpecCell } from '../dataset-query/result.js';
@@ -24,9 +26,9 @@ type PartKind = Exclude<MetricKind, 'ratio'>;
 
 /** How a metric's query says what its figure was worked out from. */
 export interface CountedRows {
-    /** Measures that count the rows its sums add up (`rowCounts`). */
-    rows: readonly string[];
-    /** They count everything the query reads, not only what the sums add up. */
+    /** For each measure the figure is worked out from by adding up amounts, the one that counts its rows (`rowCounts`). */
+    rows: Readonly<Record<string, string>>;
+    /** That one counts everything the query reads, not only what the measure adds up. */
     coarse?: true;
 }
 
@@ -38,14 +40,18 @@ export function readFigure(
     row: Readonly<Record<string, SpecCell>> | undefined,
     truncated = false,
 ): Figure {
+    if (!row && truncated) {
+        return { value: null, why: 'cut_short' };
+    }
+    // The query's own arithmetic took such a sum for 0: it can't tell these rows from none.
+    const unknown = Object.entries(rows).some(
+        ([measure, count]) => (row?.[measure] ?? null) === null && Number(row?.[count] ?? 0) > 0,
+    );
+    if (unknown) {
+        return { value: null, ...(coarse ? {} : { why: 'no_amounts' }) };
+    }
     const value = row?.[metric] ?? null;
-    if (value !== null) {
-        return { value };
-    }
-    if (row ? rows.some((count) => Number(row[count] ?? 0) > 0) : truncated) {
-        return { value, ...(!row ? { why: 'cut_short' } : coarse ? {} : { why: 'no_amounts' }) };
-    }
-    return { value, why: kind === 'balance' ? 'no_level' : 'no_rows' };
+    return value === null ? { value, why: kind === 'balance' ? 'no_level' : 'no_rows' } : { value };
 }
 
 /** A ratio from its two parts; `kind`, the numerator's. */
@@ -84,14 +90,14 @@ function filterCost(parts: unknown): { conditions: number; values: number } {
  * Counts of the rows behind a figure's sums, since a sum over none is empty as
  * one over rows without amounts is. Where counting each sum's own rows would
  * take the query past its limits, one count of all it reads: with some, an
- * empty figure is then taken for unknown, never for 0.
+ * empty sum is then taken for unknown, never for 0. `rows`: the count of each.
  */
 export function rowCounts(
     measures: readonly QueryMeasure[],
     value: MeasureExpr,
     taken: ReadonlySet<string>,
     filters: unknown,
-) {
+): CountedRows & { counts: BaseMeasure[] } {
     const used = new Set(exprMeasures(value).map(({ name }) => name));
     const nameOf = (n: number) => {
         let name = `rows_${n}`;
@@ -101,11 +107,14 @@ export function rowCounts(
         return name;
     };
     const counts = new Map<string, BaseMeasure>();
+    const rows: Record<string, string> = {};
     for (const m of measures) {
         if ('op' in m && used.has(m.name) && m.op !== 'count' && m.op !== 'count_distinct') {
             const of = { ...(m.where ? { where: m.where } : {}), ...(m.verified ? { verified: m.verified } : {}) };
             const key = canonicalJson(of);
-            counts.set(key, counts.get(key) ?? { name: nameOf(counts.size + 1), op: 'count', ...of });
+            const count = counts.get(key) ?? { name: nameOf(counts.size + 1), op: 'count', ...of };
+            counts.set(key, count);
+            rows[m.name] = count.name;
         }
     }
     const each = [...counts.values()];
@@ -114,7 +123,13 @@ export function rowCounts(
         measures.length + each.length <= QUERY_SPEC_LIMITS.measures &&
         conditions <= QUERY_SPEC_LIMITS.specConditions &&
         values <= QUERY_SPEC_LIMITS.specValues;
-    return fits
-        ? { counts: each }
-        : { counts: [{ name: nameOf(1), op: 'count' } satisfies BaseMeasure], coarse: true as const };
+    if (fits) {
+        return { counts: each, rows };
+    }
+    const all = nameOf(1);
+    return {
+        counts: [{ name: all, op: 'count' }],
+        rows: Object.fromEntries(Object.keys(rows).map((name) => [name, all])),
+        coarse: true,
+    };
 }
