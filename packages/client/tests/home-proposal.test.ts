@@ -4,6 +4,7 @@ import { keepProposal } from '../src/shell/home-now/HomeToolCard';
 import { proposedOps } from '../src/shell/home-now/proposal';
 import { saidIn } from '../src/shell/home-now/surface/blocks';
 import { readRun } from '../src/shell/home-now/surface/Say';
+import { setOwner } from '../src/shell/owner';
 
 // What a run's events say a socio proposed for Home (socio-196).
 vi.mock('@copilotkit/react-core/v2', () => ({}));
@@ -45,6 +46,19 @@ it('says how much of a kept proposal still applied, and saves nothing when none 
     expect(saved).toEqual([]);
     expect(await keepProposal([gone, { op: 'move', place: 'upcoming', to: 'top' }])).toBe('partly');
     expect(saved).toHaveLength(1);
+    vi.unstubAllGlobals();
+});
+
+it('doesn’t write a kept proposal once another person has signed in', async () => {
+    let writes = 0;
+    setOwner('ada');
+    vi.stubGlobal('fetch', async (_: string, init?: RequestInit) => {
+        writes += init?.method === 'PUT' ? 1 : 0;
+        setOwner('bob');
+        return new Response(JSON.stringify({ home: { layout: null } }), { status: 200 });
+    });
+    await expect(keepProposal([{ op: 'move', place: 'upcoming', to: 'top' }])).rejects.toThrow();
+    expect(writes).toBe(0);
     vi.unstubAllGlobals();
 });
 

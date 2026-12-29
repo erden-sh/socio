@@ -18,6 +18,7 @@ import {
     METRIC_ROUTE_CODES,
     publishMetricBody,
     saveMetricBody,
+    tryMetricBody,
     validateMetricBody,
 } from '@socio/shared/metrics/api';
 import { METRIC_LIMITS } from '@socio/shared/metrics/definition';
@@ -72,6 +73,11 @@ export function metricRoutes(service: Metrics, flags: FlagGate) {
             const { definition, version } = await body(c, validateMetricBody);
             return service.validate(userId, definition, version);
         }),
+    );
+    app.post(
+        '/metrics/try',
+        limit,
+        answer(async (c, userId) => service.try(userId, await body(c, tryMetricBody))),
     );
     app.post(
         '/metrics',

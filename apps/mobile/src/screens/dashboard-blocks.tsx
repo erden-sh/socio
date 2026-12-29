@@ -44,7 +44,7 @@ function useStatusColors(status: CheckStatus | 'info') {
     return { ink, tint };
 }
 
-function Card(props: {
+export function Card(props: {
     name: string;
     title: string;
     description: string | null;
@@ -465,7 +465,7 @@ function StatusPill({ status, label, name }: { status: CheckStatus | null; label
     );
 }
 
-function CheckRow({ status, label, line }: { status: CheckStatus; label: string; line: string }) {
+export function CheckRow({ status, label, line }: { status: CheckStatus; label: string; line: string }) {
     const say = useSay();
     const look = useStatusColors(status);
     return (

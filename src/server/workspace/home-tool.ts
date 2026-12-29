@@ -3,7 +3,7 @@ import { defineTool } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
 import type { DotTurn } from '@socio/foundation/turns/turn';
-import { arrangeHome, homeOpSchema } from '@socio/shared/home/arrange';
+import { arrangeHome, homeOpSchema, type HomeOp } from '@socio/shared/home/arrange';
 import {
     defaultHomeLayout,
     HOME_LAYOUT_VERSION,
@@ -19,6 +19,8 @@ import {
 export function arrangeHomeTool(home: (userId: string) => StoredHomeLayout | undefined, turn: DotTurn) {
     /** The Home as this turn's proposals have it so far: a later call builds on an earlier one. */
     let draft: HomeLayout | undefined;
+    /** Every change that draft holds, so that the latest result is the whole proposal. */
+    let proposed: HomeOp[] = [];
     return defineTool({
         name: 'arrange_home',
         description: [
@@ -40,7 +42,7 @@ export function arrangeHomeTool(home: (userId: string) => StoredHomeLayout | und
             const { layout, applied, refused } = arrangeHome(draft ?? stored ?? defaultHomeLayout(), operations);
             draft = layout;
             return {
-                operations: applied,
+                operations: (proposed = [...proposed, ...applied]),
                 refused,
                 mode: layout.mode,
                 places: layout.widgets.map(({ id, type }) => ({ id, type })),

@@ -10,7 +10,7 @@
     "page.stale": "Banner on a dashboard in the phone app when refreshing failed: the figures shown are older ones from that time.",
     "page.unreachable": "Shown on a dashboard in the phone app when the server didn't answer; pull down on the page to try again.",
     "page.failed": "Shown on a dashboard in the phone app when it couldn't be read for any other reason; pull down to try again.",
-    "page.draft": "Note at the top of a draft dashboard in the phone app: nobody else sees it until it is published on the website.",
+    "page.draft": "Note at the top of a draft dashboard in the phone app: nobody else sees it until it is published. A Publish button may follow.",
     "page.unreadable": "Shown when a dashboard was made by a newer version of Socio than this app understands.",
     "page.open-web": "Button that opens the dashboard (or one of its blocks) in the web browser, on the website.",
     "page.settings": "Button in a dashboard's top bar in the phone app that opens its settings (choices such as the period or a filter).",
@@ -22,7 +22,7 @@
     "route.bad-request": "Shown when the server refused the app's request as malformed: the app may be too old.",
     "route.invalid": "Shown when a dashboard's definition has errors that must be fixed on the website.",
     "route.conflict": "Shown when someone else changed the dashboard at the same moment; pulling down reads it again.",
-    "route.checks-failing": "Shown when a dashboard can't be published or changed because some of its checks (tests of its data) fail. The phone app doesn't publish, so people rarely see it.",
+    "route.checks-failing": "Shown when a dashboard can't be published because some of its checks (tests of its data) fail, and the server didn't say which.",
     "route.reload-to-edit": "Shown when this app version can't save changes to a dashboard. The phone app doesn't edit dashboards, so people rarely see it.",
     "route.in-another-space": "Shown when a dashboard can't be shared to a Space because it is in another one. The phone app doesn't share dashboards, so people rarely see it.",
     "route.too-large": "Shown when a dashboard is too big for the phone app to open.",
@@ -97,5 +97,8 @@
     "window.from": "Label of the start date field of a date range in a dashboard's settings.",
     "window.to": "Label of the end date field of a date range in a dashboard's settings.",
     "window.between": "A date range in a dashboard's settings, from one date to another.",
-    "window.last": "A period in a dashboard's settings counting back from today: the last N days, weeks, months, quarters or years."
+    "window.last": "A period in a dashboard's settings counting back from today: the last N days, weeks, months, quarters or years.",
+    "move.lose": "In the phone app's confirmation before a dashboard is unshared or becomes a draft again: how many people will no longer see it. {{space}} is the Space's (shared area's) name; \"you\" is its owner, reading this. Plain text: the system's dialog shows no bold.",
+    "move.unshare-after": "Second sentence of the phone app's confirmation to take a dashboard out of its Space. Keep it short: it is in the system's dialog.",
+    "move.offline": "Shown in the phone app when publishing a dashboard, returning it to draft or unsharing it got no answer from the server: the phone is offline, or the server is down."
 }
