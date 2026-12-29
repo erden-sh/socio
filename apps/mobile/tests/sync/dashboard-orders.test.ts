@@ -9,7 +9,7 @@ import {
 import { salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
 
 import type { AuthedFetch } from '../../src/net/authed-fetch';
-import { createDashboardCopies, withReplaced } from '../../src/sync/dashboard-copies';
+import { createDashboardCopies, DASHBOARD_COPIES_KIND, type StoredDashboard } from '../../src/sync/dashboard-copies';
 import {
     createDashboardReader,
     type DashboardListState,
@@ -17,6 +17,7 @@ import {
     mayAct,
     NO_DASHBOARD_LIST,
     readDashboardList,
+    shownList,
 } from '../../src/sync/dashboard-reader';
 import { type DashboardAction, type DashboardSource, DashboardSourceError } from '../../src/sync/dashboard-source';
 
@@ -26,9 +27,10 @@ import { syncSetup } from './helpers';
 // orders of what can happen at once: reads, runs, actions, saved choices, a
 // screen closed and opened, changes made elsewhere, the Space lost and given
 // back, answers late, lost or refused. The server answers each request at one
-// moment and the phone hears it at another, in an order the seed picks. Once
-// every answer is in, all four say what the server says. A failure names its
-// seed; `trace` has the steps.
+// moment and the phone hears it at another, in an order the seed picks. Halfway
+// and at the end, once every answer is in, all four say what the server says;
+// and at no moment does a screen or the list go back to an older version than
+// it showed. A failure names its seed; `trace` has the steps.
 
 const SEEDS = 150;
 const STEPS = 40;
@@ -120,7 +122,8 @@ function server() {
                       ? now.status === 'draft'
                       : now.spaceId === (to ?? null);
             if (!done) {
-                if (!mayAct(summary(), action)) {
+                // Only to a Space the person edits.
+                if (!mayAct(summary(), action) || (action === 'share' && !inSpace)) {
                     refused(403, DASHBOARD_ROUTE_CODES.forbidden);
                 }
                 if (baseVersion !== now.version) {
@@ -184,6 +187,18 @@ async function story(seed: number, last: 'action' | 'refresh') {
         void work.finally(() => going.delete(work));
     };
 
+    /** Each time a screen or the list went back to an older version. */
+    const backward: string[] = [];
+    const watch = (what: string) => {
+        let newest = 0;
+        return (shown: DashboardSummary | undefined) => {
+            if (shown !== undefined && shown.version < newest) {
+                backward.push(`${what}: v${shown.version} after v${newest}, at step ${trace.length}`);
+                trace.push(`!! ${what} back to v${shown.version}`);
+            }
+            newest = Math.max(newest, shown?.version ?? 0);
+        };
+    };
     const readers: (DashboardReader | null)[] = [null, null];
     const open = (at: number) => {
         readers[at]?.close();
@@ -191,7 +206,6 @@ async function story(seed: number, last: 'action' | 'refresh') {
             source,
             copies,
             id: ID,
-            spaceId: pick([undefined, real.spaceId()]),
             now: () => (clock += 1),
             setTimer: (run) => {
                 timers.add(run);
@@ -200,24 +214,19 @@ async function story(seed: number, last: 'action' | 'refresh') {
             clearTimer: (timer) => timers.delete(timer as () => void),
         });
         readers[at] = made;
+        const see = watch(`screen ${at}`);
+        made.subscribe(() => see(made.state().dashboard?.dashboard));
         start(made.open());
     };
     // The Dashboards list as its screen holds it (screens/dashboards.tsx).
     let list: DashboardListState = NO_DASHBOARD_LIST;
-    copies.onReplace(({ dashboard }) => {
-        list = list.list === null ? list : { ...list, list: withReplaced(list.list, dashboard.dashboard) };
-    });
-    const readList = () =>
-        start(
-            readDashboardList(
-                source,
-                copies,
-                (next) => {
-                    list = next;
-                },
-                { now: () => (clock += 1), ...(list.list === null ? {} : { shown: list }) },
-            ),
-        );
+    const seeList = watch('list');
+    const showList = (next: DashboardListState) => {
+        list = next;
+        seeList(next.list?.dashboards.find((item) => item.id === ID));
+    };
+    copies.onChange(() => showList(shownList(copies, list)));
+    const readList = () => start(readDashboardList(source, copies, showList, { now: () => (clock += 1) }));
     const act = (reader: DashboardReader) => {
         const shown = reader.state().dashboard?.dashboard;
         const may = shown === undefined ? [] : ACTIONS.filter((action) => mayAct(shown, action));
@@ -262,9 +271,12 @@ async function story(seed: number, last: 'action' | 'refresh') {
                 timers.delete(run);
                 run();
             }
-            if (requests.length > 0) {
-                step(pick(requests));
-            }
+            // Sometimes several are heard before the phone has dealt with the first.
+            do {
+                if (requests.length > 0) {
+                    step(pick(requests));
+                }
+            } while (requests.length > 0 && chance(0.4));
             await quiet();
         }
     };
@@ -279,13 +291,69 @@ async function story(seed: number, last: 'action' | 'refresh') {
         }
     };
 
+    const facts = (of: DashboardSummary | undefined | null) =>
+        of == null ? null : { version: of.version, status: of.status, spaceId: of.spaceId };
+    const row = (from: DashboardListResponse | null | undefined) =>
+        facts(from?.dashboards.find((item) => item.id === ID));
+    /** What differs from the server once nothing is out: the screens, the copies wherever they are, and the list. */
+    const differences = async (when: string) => {
+        await quiet();
+        const truth = real.readable() ? facts(real.summary()) : null;
+        const disk = (
+            await s.db.all<{ key: string; json: string }>('SELECT key, json FROM rows WHERE collection = ?', [
+                DASHBOARD_COPIES_KIND,
+            ])
+        ).map(({ key, json }) => ({
+            key,
+            body: JSON.parse(json) as StoredDashboard & { list?: DashboardListResponse },
+        }));
+        const phone = {
+            screens: readers.map((reader) => facts(reader!.state().dashboard?.dashboard)),
+            copies: disk
+                .filter(({ key }) => key !== 'list')
+                .map(({ key, body }) => ({ key, copy: facts(body.dashboard.dashboard) })),
+            list: row(list.list),
+            storedList: row(disk.find(({ key }) => key === 'list')?.body.list),
+        };
+        const right = {
+            screens: [truth, truth],
+            copies:
+                truth === null
+                    ? []
+                    : [{ key: truth.spaceId === null ? `p/${ID}/` : `s/${truth.spaceId}/${ID}/`, copy: truth }],
+            list: truth,
+            storedList: truth,
+        };
+        return JSON.stringify(phone) === JSON.stringify(right) ? [] : [{ when, truth, phone }];
+    };
+    const refreshAll = async () => {
+        await drain();
+        for (const reader of readers) {
+            start(reader!.refresh());
+        }
+        readList();
+        await drain();
+    };
+
+    const wrong: unknown[] = [];
     try {
         open(0);
         open(1);
         readList();
         let member = true;
         for (let i = 0; i < STEPS; i += 1) {
-            await quiet();
+            if (i === STEPS / 2) {
+                trace.push('-- halfway');
+                healthy = true;
+                await refreshAll();
+                wrong.push(...(await differences('halfway')));
+                healthy = false;
+            }
+            if (chance(0.6)) {
+                await quiet();
+            } else if (chance(0.5)) {
+                await Promise.resolve();
+            }
             if (requests.length > 0 && chance(0.6)) {
                 step(pick(requests));
                 continue;
@@ -311,9 +379,7 @@ async function story(seed: number, last: 'action' | 'refresh') {
                     trace.push(`elsewhere: v${real.summary().version}`);
                     break;
                 case 'space':
-                    // Not before a last action: an answer from while the Space was lost, heard once it is
-                    // back, leaves the dashboard out until the next read.
-                    if (last === 'refresh' && chance(0.5)) {
+                    if (chance(0.5)) {
                         member = !member;
                         await setInSpace(member);
                     }
@@ -353,33 +419,11 @@ async function story(seed: number, last: 'action' | 'refresh') {
             act(readers[0]!);
             await drain();
         } else {
-            await drain();
-            for (const reader of readers) {
-                start(reader!.refresh());
-            }
-            readList();
-            await drain();
+            await refreshAll();
         }
         await Promise.all(going);
-        await quiet();
-        const stored = real.readable() ? await copies.read(real.spaceId(), ID) : null;
-        const elsewhere = [null, ...SPACES].filter((at) => !real.readable() || at !== real.spaceId());
-        const strays = (await Promise.all(elsewhere.map((at) => copies.read(at, ID)))).filter((copy) => copy !== null);
-        const facts = (of: DashboardSummary | undefined | null) =>
-            of == null ? null : { version: of.version, status: of.status, spaceId: of.spaceId };
-        const row = (from: DashboardListResponse | null | undefined) =>
-            facts(from?.dashboards.find((item) => item.id === ID));
-        return {
-            trace,
-            server: real.readable() ? facts(real.summary()) : null,
-            phone: {
-                screens: readers.map((reader) => facts(reader!.state().dashboard?.dashboard)),
-                stored: facts(stored?.dashboard.dashboard),
-                strays: strays.length,
-                list: row(list.list),
-                storedList: row((await copies.readList())?.list),
-            },
-        };
+        wrong.push(...(await differences('the end')));
+        return { trace, wrong: [...wrong, ...backward] };
     } finally {
         for (const reader of readers) {
             reader?.close();
@@ -395,14 +439,13 @@ async function story(seed: number, last: 'action' | 'refresh') {
 
 describe('any order of reads, actions, losses and answers', () => {
     it.each(['action', 'refresh'] as const)(
-        'ends with the screens, the copy and the list as the server is, after a last %s',
+        'shows and keeps what the server has, and never an older version again, with a last %s',
         async (last) => {
             const wrong: unknown[] = [];
             for (let seed = 1; seed <= SEEDS; seed += 1) {
-                const { trace, server: truth, phone } = await story(seed, last);
-                const right = { screens: [truth, truth], stored: truth, strays: 0, list: truth, storedList: truth };
-                if (JSON.stringify(phone) !== JSON.stringify(right)) {
-                    wrong.push({ seed, truth, phone, trace });
+                const { trace, wrong: found } = await story(seed, last);
+                if (found.length > 0) {
+                    wrong.push({ seed, found, trace });
                 }
             }
             expect(wrong.slice(0, 1), `${wrong.length} of ${SEEDS} orders`).toEqual([]);

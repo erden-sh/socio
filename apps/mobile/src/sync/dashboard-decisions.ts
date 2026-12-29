@@ -64,7 +64,10 @@ export type DashboardAnswer =
     | { readonly kind: 'dashboard'; readonly row: DashboardListItem }
     /** Anything else the server answered for one: a run, a detail, a count, a save. */
     | { readonly kind: 'answered'; readonly id: string }
-    /** A copy of one read from the phone's own disk: it may show, and says nothing about what is known already. */
+    /**
+     * A copy of one read from the phone's own disk: it may show, and says nothing about what is known already.
+     * It is older than anything heard since the app started, whenever its reading began.
+     */
     | { readonly kind: 'stored'; readonly row: DashboardListItem }
     /** The list as the phone last kept it: it stands only while no list is known. */
     | { readonly kind: 'stored-list'; readonly rows: readonly DashboardListItem[]; readonly readAt: number }
@@ -140,12 +143,15 @@ export function decide(before: Known, answer: DashboardAnswer, asked: number): D
         row.spaceId !== null && (known.lostSpaces.get(row.spaceId) ?? 0) > asked;
     /** Whether the dashboard was refused, or left out of a list, while this was out. */
     const crossedLoss = (id: string) => known.lostAll > asked || (known.lostDashboards.get(id) ?? 0) > asked;
-    /** Whether a list heard while this was out doesn't name the dashboard, known here before or not. */
-    const leftOut = (id: string) =>
+    /** Whether a list heard while this was out (or since `since`) doesn't name the dashboard, known here before or not. */
+    const leftOut = (id: string, since = asked) =>
         known.list !== null &&
         known.list.rows !== null &&
-        known.list.heard > asked &&
+        known.list.heard > since &&
         !known.list.rows.some((row) => row.id === id);
+    /** Whether the dashboard, or the Space a stored row places it in, was lost at any time since the app started. */
+    const lostSinceStart = ({ id, spaceId }: DashboardListItem) =>
+        known.lostAll > 0 || known.lostDashboards.has(id) || (spaceId !== null && known.lostSpaces.has(spaceId));
     /** Whether the server answered for the dashboard while this was out. */
     const crossedAnswer = (id: string) => (known.dashboards.get(id)?.heard ?? 0) > asked;
     /** Whether the server said the dashboard is the person's again since a loss, and this is newer than that. */
@@ -211,7 +217,7 @@ export function decide(before: Known, answer: DashboardAnswer, asked: number): D
         }
         case 'stored': {
             const { row } = answer;
-            if (spaceLost(row) || crossedLoss(row.id) || leftOut(row.id)) {
+            if (lostSinceStart(row) || leftOut(row.id, 0)) {
                 return nothing;
             }
             if (known.dashboards.has(row.id)) {
@@ -226,14 +232,7 @@ export function decide(before: Known, answer: DashboardAnswer, asked: number): D
             }
             // What was lost since the app started is gone from it, whenever this was asked for, and what was
             // heard is in it; of two rows for one, the higher version (a run says whose it is, not its version).
-            const rows = new Map(
-                answer.rows
-                    .filter(({ id, spaceId }) => {
-                        const spaceGone = spaceId !== null && known.lostSpaces.has(spaceId);
-                        return known.lostAll === 0 && !known.lostDashboards.has(id) && !spaceGone;
-                    })
-                    .map((row) => [row.id, row]),
-            );
+            const rows = new Map(answer.rows.filter((row) => !lostSinceStart(row)).map((row) => [row.id, row]));
             for (const { row, heard } of known.dashboards.values()) {
                 if (heard > 0 && row.version >= (rows.get(row.id)?.version ?? 0)) {
                     rows.set(row.id, row);

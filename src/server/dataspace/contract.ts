@@ -108,8 +108,11 @@ export interface DataSettings {
  * the Dot's scratch dataset plus what the user granted it.
  */
 export type DataActor =
-    /** `plugin`: a plugin's page asking as the person (step 15), named in the audit. */
-    | { kind: 'user'; userId: string; plugin?: string }
+    /**
+     * `plugin`: a plugin's page asking as the person (step 15), named in the audit.
+     * `scheduled`: Socio's own work with their access, which the audit says too.
+     */
+    | { kind: 'user'; userId: string; plugin?: string; scheduled?: true }
     | {
           kind: 'dot';
           userId: string;
@@ -154,9 +157,13 @@ export type AgentActor = Exclude<DataActor, { kind: 'user' }>;
  * person (`plugin`, step 15), which reads only what both the person reads
  * and the plugin reaches: a live binding its installed manifest declares,
  * or a dataset the person shared with it. Query timings keep only the kind.
+ * `scheduled`: Socio itself, on a schedule and with nobody there, reading what
+ * the person may (a metric's nightly sample, as its owner). It spends none of
+ * their queries a minute, and the audit doesn't take it for them. Set by the
+ * server's own work alone, never from a request.
  */
 export type DataReader =
-    | { kind: 'user'; userId: string; agent?: true; plugin?: string }
+    | { kind: 'user'; userId: string; agent?: true; plugin?: string; scheduled?: true }
     | { kind: 'dot'; userId: string; dotId: string; threadId?: string };
 
 /** A dataset a reader may query, as an agent's `list_data_sources` names it (step 13). */
@@ -1006,7 +1013,9 @@ export interface DataSpecsShape {
      * dashboard's queries all read the same "today". `exact`: only the
      * rows whose grouping value of each field is exactly `value` (a
      * table row's detail). `figure`: what the server says of a metric's
-     * measures.
+     * measures. `signal`: aborted, it answers 409 at once and its query
+     * stops; one on an analytical table still ends by itself, within its
+     * time limit.
      */
     run(
         reader: string | DataReader,
@@ -1015,6 +1024,7 @@ export interface DataSpecsShape {
         at?: number,
         exact?: ReadonlyArray<ExactGroup>,
         figure?: FigureMeasures,
+        signal?: AbortSignal,
     ): Promise<SpecResult | { ok: false; problems: SpecProblem[] }>;
 }
 

@@ -158,8 +158,8 @@ export const DataSpecsLive = Layer.effect(
             activePeople: () => space.viewPeople().flatMap((person) => (person.active ? [person.id] : [])),
             describe: (reader, id) => describeSource(space, reader, id),
             declaredFields: (reader, id, table) => declaredFields(space, reader, id, table),
-            run: (reader, body, surface, at, exact, figure) =>
-                sharedSpecRunner(space).run(reader, body, surface, 'person', at, exact, undefined, figure),
+            run: (reader, body, surface, at, exact, figure, signal) =>
+                sharedSpecRunner(space).run(reader, body, surface, 'person', at, exact, signal, figure),
         };
     }),
 );
