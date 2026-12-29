@@ -1,0 +1,275 @@
+/**
+ * `/api/metrics` behind the `metrics` flag: the life of a metric over HTTP,
+ * the list with its filters and pages, what each person's answers leave out,
+ * and the refusals' shapes.
+ */
+import { afterEach, expect, it } from 'vitest';
+
+import type { MetricListResponse, MetricResponse } from '@socio/shared/metrics/api';
+import { SERVICE_SCOPES } from '@socio/shared/service-accounts';
+
+import { json, makeWorld } from './helpers/dv-e2e.js';
+import {
+    flowMetric as flow,
+    METRIC_COLUMNS,
+    ratioMetric as rate,
+    refundsMetric as refunds,
+} from './helpers/metrics-world.js';
+
+const cleanup: Array<() => unknown> = [];
+afterEach(async () => {
+    for (const fn of cleanup.splice(0).reverse()) {
+        await fn();
+    }
+});
+
+async function world(metrics = true) {
+    const w = await makeWorld({ flags: { metrics } });
+    cleanup.push(w.dispose);
+    await w.table('payments', METRIC_COLUMNS as Parameters<typeof w.table>[1]);
+    const { id } = await w.dataset();
+    await w.share(id);
+    const declared = await w.platform.data.saveFieldSetting('alice', id, 'payments', 'amount_cents', {
+        schema: 1,
+        kind: 'currency',
+        settings: { currency: 'USD', minorUnits: true },
+        baseVersion: 0,
+    });
+    expect(declared.ok).toBe(true);
+    const make = async (definition: unknown, by = w.alice) =>
+        (await json<MetricResponse>(by('/metrics', 'POST', { definition }), 201)).metric;
+    const publish = async (definition: { metric: string }) => {
+        await make(definition);
+        await json(w.alice(`/metrics/${definition.metric}/publish`, 'POST', { version: 1, baseRevision: 1 }));
+    };
+    const list = async (query = '', as = w.alice) => {
+        const { metrics, next } = await json<MetricListResponse>(as(`/metrics${query}`));
+        return { names: metrics.map((m) => m.metric), next, metrics };
+    };
+    return { ...w, id, make, publish, list };
+}
+const code = async (response: Response | Promise<Response>, status: number) =>
+    (await json<{ code: string }>(response, status)).code;
+
+/** Every route with a request it takes, over a metric of Alice's (`gross_sales`, published, with a draft version 2). */
+const everyRoute = (id: string) => {
+    const at = '/metrics/gross_sales';
+    const definition = flow(id);
+    return [
+        ['/metrics', 'GET'],
+        ['/metrics', 'POST', { definition }],
+        ['/metrics/validate', 'POST', { definition }],
+        [at, 'GET'],
+        [at, 'PUT', { version: 1, baseRevision: 3, definition }],
+        [`${at}/publish`, 'POST', { version: 2, baseRevision: 3 }],
+        [`${at}/discard`, 'POST', { version: 2, baseRevision: 3 }],
+        [`${at}/archive`, 'POST', { baseRevision: 3 }],
+        [`${at}/restore`, 'POST', { baseRevision: 3 }],
+        [`${at}/take-over`, 'POST'],
+    ] as const;
+};
+const withDraft = async (metrics = true) => {
+    const w = await world(metrics);
+    if (metrics) {
+        await w.publish(flow(w.id));
+        const next = { ...flow(w.id), exclude: [] };
+        await json(w.alice('/metrics/gross_sales', 'PUT', { version: 1, baseRevision: 2, definition: next }));
+    }
+    return w;
+};
+type Call = Awaited<ReturnType<typeof world>>['alice'];
+const answers = async (call: Call, id: string) => {
+    const seen: Record<string, string> = {};
+    for (const [path, method, body] of everyRoute(id)) {
+        const response = await call(path, method, body);
+        const { code = 'ok' } = (await response.json()) as { code?: string };
+        seen[`${method} ${path}`] = `${response.status} ${code}`;
+    }
+    return seen;
+};
+const all = (answer: string) =>
+    Object.fromEntries(everyRoute('').map(([path, method]) => [`${method} ${path}`, answer]));
+
+it('answers as absent on every route while the metrics flag is off', async () => {
+    const w = await withDraft(false);
+    expect(await answers(w.alice, w.id)).toEqual(all('404 flags.unavailable'));
+});
+
+it('takes no one but a signed-in person: not a visitor, nor a socio’s data token', async () => {
+    const w = await withDraft();
+    const visitor: Call = async (path, method, body) =>
+        w.app.request(`/api${path}`, {
+            method,
+            headers: { 'Content-Type': 'application/json' },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+    expect(await answers(visitor, w.id)).toEqual(all('401 sign_in'));
+    const refused = await answers(w.computer as Call, w.id);
+    expect(new Set(Object.values(refused).map((answer) => answer.slice(0, 3)))).toEqual(new Set(['403']));
+    // Nothing of it happened.
+    expect((await json<MetricResponse>(w.alice('/metrics/gross_sales'))).metric).toMatchObject({
+        revision: 3,
+        draftVersion: 2,
+    });
+});
+
+it('refuses a service account’s key with every scope there is, on every route', async () => {
+    const w = await withDraft();
+    // Its account is an admin, so nothing but its scopes keeps it out; a scope added later is tried here too.
+    const { id } = await json<{ id: string }>(
+        w.alice('/service-accounts', 'POST', { name: 'Reports', role: 'admin', description: 'Reads the board' }),
+        201,
+    );
+    const { token } = await json<{ token: string }>(
+        w.alice(`/service-accounts/${id}/keys`, 'POST', { name: 'All', scopes: [...SERVICE_SCOPES], days: 30 }),
+        201,
+    );
+    const service: Call = async (path, method, body) =>
+        w.app.request(`/api${path}`, {
+            method,
+            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+    expect((await service('/service/whoami', 'GET')).status).toBe(200);
+    expect(await answers(service, w.id)).toEqual(all('403 scope'));
+});
+
+it('says to someone without its data what it says of a metric that isn’t there', async () => {
+    const w = await withDraft();
+    // Bob reads the data: he reads the metric, and changes nothing.
+    const reader = await answers(w.bob, w.id);
+    expect(reader).toEqual({
+        'GET /metrics': '200 ok',
+        'POST /metrics': '400 metrics.invalid',
+        'POST /metrics/validate': '200 ok',
+        'GET /metrics/gross_sales': '200 ok',
+        'PUT /metrics/gross_sales': '403 metrics.forbidden',
+        // Not even that there is a draft to publish.
+        'POST /metrics/gross_sales/publish': '404 metrics.not_found',
+        'POST /metrics/gross_sales/discard': '403 metrics.forbidden',
+        'POST /metrics/gross_sales/archive': '403 metrics.forbidden',
+        'POST /metrics/gross_sales/restore': '403 metrics.forbidden',
+        'POST /metrics/gross_sales/take-over': '403 metrics.not_yours',
+    });
+    await w.share(w.id, null);
+    expect((await w.list('', w.bob)).names).toEqual([]);
+    for (const [path, method, body] of everyRoute(w.id).slice(3)) {
+        const hidden = await w.bob(path, method, body);
+        const absent = await w.bob(path.replace('gross_sales', 'nothing_here'), method, body);
+        expect(hidden.status, `${method} ${path}`).toBe(404);
+        expect(await hidden.json()).toEqual(await absent.json());
+        expect(absent.status).toBe(404);
+    }
+});
+
+it('takes a metric from a check to a published version, reworded, changed and archived', async () => {
+    const w = await world();
+    const checked = await json(w.alice('/metrics/validate', 'POST', { definition: flow(w.id) }));
+    const unit = { unit: 'money', basis: 'collected', currency: 'USD', minorUnits: true };
+    expect(checked).toEqual({ ok: true, problems: [], unit });
+    await w.make(flow(w.id));
+    const at = '/metrics/gross_sales';
+    expect(await code(w.bob(at), 404)).toBe('metrics.not_found');
+    // The words of the draft stay its owner's once it is published.
+    const draft = { ...flow(w.id), label: 'Sales, to be decided' };
+    await json(w.alice(at, 'PUT', { version: 1, baseRevision: 1, definition: draft }));
+    await json(w.alice(at, 'PUT', { version: 1, baseRevision: 2, definition: flow(w.id) }));
+    await json(w.alice(`${at}/publish`, 'POST', { version: 1, baseRevision: 3 }));
+    await json(w.alice(at, 'PUT', { version: 1, baseRevision: 4, definition: { ...flow(w.id), label: 'Sales' } }));
+    const bobs = await json<MetricResponse>(w.bob(at));
+    expect(bobs.metric).toMatchObject({ label: 'Sales', unit, canEdit: false });
+    expect(bobs.wordings.map((x) => x.label)).toEqual(['Sales', 'Gross sales']);
+    const mine = await json<MetricResponse>(w.alice(at));
+    expect(mine.wordings.map((x) => x.label)).toEqual(['Sales', 'Gross sales', 'Sales, to be decided', 'Gross sales']);
+    const conflict = await json<{ code: string; current: { revision: number } }>(
+        w.alice(at, 'PUT', { version: 1, baseRevision: 4, definition: flow(w.id) }),
+        409,
+    );
+    expect(conflict).toMatchObject({ code: 'metrics.conflict', current: { revision: 5 } });
+    const next = { ...flow(w.id), exclude: [] };
+    const second = await json<MetricResponse>(w.alice(at, 'PUT', { version: 1, baseRevision: 5, definition: next }));
+    expect(second.metric).toMatchObject({ version: 2, status: 'draft' });
+    expect(await code(w.bob(`${at}?version=2`), 404)).toBe('metrics.not_found');
+    expect((await json<MetricResponse>(w.alice(`${at}?version=2`))).metric.definition).toEqual(next);
+    await json(w.alice(`${at}/archive`, 'POST', { baseRevision: 6 }));
+    expect((await json<MetricResponse>(w.bob(at))).metric.archivedAt).toEqual(expect.any(Number));
+    await json(w.alice(`${at}/restore`, 'POST', { baseRevision: 7 }));
+    expect((await json<MetricResponse>(w.bob(at))).metric).not.toHaveProperty('archivedAt');
+    // The draft it still has is thrown away; the published version stays.
+    const discarded = await json(w.alice(`${at}/discard`, 'POST', { version: 2, baseRevision: 8 }));
+    expect(discarded).toMatchObject({ metric: { version: 1, status: 'published' }, usedBy: [] });
+    expect(await code(w.bob(`${at}/take-over`, 'POST'), 403)).toBe('metrics.not_yours');
+});
+
+it('lists what the person sees by words, dataset, kind and basis, a page at a time', async () => {
+    const w = await world();
+    await w.publish(flow(w.id));
+    await w.publish(refunds(w.id));
+    await w.publish(rate());
+    await w.make(flow(w.id, 'All_payments', { measures: [{ name: 'n', op: 'count' }], value: 'n', basis: undefined }));
+    expect((await w.list()).names).toEqual(['All_payments', 'gross_sales', 'refund_rate', 'refunds']);
+    // Alice's draft shows to her alone, in the list, a search, a page's end and its `next`.
+    expect(await w.list('?limit=3', w.bob)).toMatchObject({ names: ['gross_sales', 'refund_rate', 'refunds'] });
+    expect((await w.list('?limit=3', w.bob)).next).toBeUndefined();
+    expect((await w.list('?q=payments', w.bob)).names).toEqual(['gross_sales', 'refunds']);
+    const first = await w.list('?limit=3');
+    expect(first).toMatchObject({ names: ['All_payments', 'gross_sales', 'refund_rate'], next: 'refund_rate' });
+    expect(await w.list(`?limit=3&after=${first.next}`)).toMatchObject({ names: ['refunds'], next: undefined });
+    expect((await w.list('?q=SHARE%20gross')).names).toEqual(['refund_rate']);
+    expect((await w.list('?kind=ratio')).names).toEqual(['refund_rate']);
+    expect((await w.list('?basis=collected')).names).toEqual(['gross_sales', 'refunds']);
+    expect((await w.list(`?dataset=${w.id}`)).names).toHaveLength(4);
+    expect((await w.list('?dataset=ds_other')).names).toEqual([]);
+    expect((await w.list('?archived=true')).names).toEqual([]);
+    // A draft of the next version leaves everyone's entry as it was; no definition is listed.
+    const before = await w.list('', w.bob);
+    await json(
+        w.alice('/metrics/refunds', 'PUT', {
+            version: 1,
+            baseRevision: 2,
+            definition: { ...refunds(w.id), exclude: [] },
+        }),
+    );
+    expect(await w.list('', w.bob)).toEqual(before);
+    expect(JSON.stringify(before)).not.toMatch(/amount_cents|definition|revision/);
+    expect((await json<MetricResponse>(w.bob('/metrics/refund_rate'))).metric.unit).toEqual({ unit: 'percent' });
+    // Without the data, nothing is left of it, the ratio over it included.
+    await w.share(w.id, null);
+    expect((await w.list('', w.bob)).names).toEqual([]);
+    expect(await code(w.bob('/metrics/refund_rate'), 404)).toBe('metrics.not_found');
+});
+
+it('still lists a draft ratio whose part was discarded, for its owner', async () => {
+    const w = await world();
+    await w.publish(flow(w.id));
+    await w.make(refunds(w.id));
+    await w.make(rate());
+    await json(w.alice('/metrics/refunds/discard', 'POST', { version: 1, baseRevision: 1 }));
+    // Someone else's draft under the freed name changes nothing, and says nothing of what it reads.
+    await w.make(refunds(w.id), w.bob);
+    expect((await w.list()).names).toEqual(['gross_sales', 'refund_rate']);
+    expect((await w.list('', w.bob)).names).toEqual(['gross_sales', 'refunds']);
+});
+
+it('refuses a request of the wrong shape or size', async () => {
+    const w = await world();
+    for (const [path, method, body] of [
+        ['/metrics?limit=1000', 'GET'],
+        ['/metrics?kind=average', 'GET'],
+        ['/metrics?page=2', 'GET'],
+        ['/metrics/net_sales?version=latest', 'GET'],
+        ['/metrics', 'POST', 'not json'],
+        ['/metrics', 'POST', { definition: {}, owner: 'bob' }],
+        ['/metrics/net_sales', 'PUT', { definition: {} }],
+        ['/metrics/net_sales/publish', 'POST', {}],
+    ] as const) {
+        expect(await code(w.alice(path, method, body), 400), `${method} ${path}`).toBe('metrics.bad_request');
+    }
+    const big = { definition: { ...flow(w.id), meaning: 'x'.repeat(90_000) } };
+    expect(await code(w.alice('/metrics', 'POST', big), 413)).toBe('metrics.too_large');
+    const refused = await json<{ code: string; problems: Array<{ path: string; code: string }> }>(
+        w.alice('/metrics', 'POST', { definition: { ...flow(w.id), value: 'nothing' } }),
+        400,
+    );
+    expect(refused).toMatchObject({ code: 'metrics.invalid', problems: [{ path: '$.value', code: 'no_measure' }] });
+});
