@@ -9,6 +9,8 @@ words, grouped by screen.
 
 Publish, return to draft and unshare a dashboard from the phone.
 
+What works depends on your workspace's server. On Socio 0.78.0, today's release, Publish shows on drafts you may publish, but it doesn't stop on failing checks, and there is no ⋯ menu. Return to draft, Unshare, and Publish stopping on failing checks need the next Socio server release.
+
 **What to test**
 
 Dashboards
