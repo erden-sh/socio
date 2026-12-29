@@ -45,7 +45,8 @@ import { type DashboardAction, type DashboardSource, DashboardSourceError } from
 //   while its run is out; the run's answer makes it `params`, and a run that
 //   fails puts it back, so the settings never label figures of others.
 // - Every answer goes through the copies' `hear`, which alone says whether it
-//   stands (dashboard-decisions.ts). What it changes shows in that same step,
+//   stands (dashboard-decisions.ts); but a refused count or action isn't one
+//   about the dashboard (an older server has no such route). What it changes shows in that same step,
 //   on every reader of the dashboard (`onChange`), and one that settles
 //   nothing is asked for again.
 // - `ask()` and `act()` publish the dashboard, return it to draft, unshare or
@@ -430,12 +431,13 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             const asked = copies.ask();
             try {
                 const read = await source.read(id, sent?.tag ?? null);
-                // Unchanged is the copy whose tag was sent, with the run and settings it has by now.
-                const held = stored !== null && stored.tag === sent?.tag ? stored : sent;
-                const next = read.status === 'fresh' ? whole(read.response, read.tag) : held;
-                if (next === null) {
+                // Unchanged is the copy whose tag was sent, with the settings it has by now.
+                const same = [copies.held(id), stored, sent].find((copy) => copy?.tag === sent?.tag);
+                const given = read.status === 'fresh' ? read : { response: same?.dashboard, tag: sent?.tag ?? null };
+                if (given.response === undefined) {
                     throw new Error('Unchanged, with no copy to be.');
                 }
+                const next = whole(given.response, given.tag);
                 const { stands, lost } = copies.hearDashboard(next, asked, api);
                 if (lost.includes(id)) {
                     return state.refused ?? new DashboardSourceError('refused', 'It was lost.');
@@ -500,7 +502,9 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         let others: number | null;
         let withoutData = 0;
         try {
+            const since = copies.ask();
             const counted = othersOf(await source.audience(id, publishing ? 'published' : undefined));
+            answered(since);
             // An older server counts a draft's owner alone, and doesn't say so: that is no count.
             others = publishing && counted.others === 0 ? null : counted.others;
             withoutData = counted.withoutData;
@@ -521,7 +525,10 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
 
     async function gain(space: string) {
         try {
-            return othersOf(await source.audience(id, { space }));
+            const since = copies.ask();
+            const others = othersOf(await source.audience(id, { space }));
+            answered(since);
+            return others;
         } catch {
             return null;
         }
@@ -632,7 +639,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                     ranAt: now(),
                     storedAt: now(),
                 };
-                copies.keep(stored);
+                copies.keep(stored, 'ran');
             }
             loadOpenDetails();
         } catch (error) {

@@ -166,8 +166,11 @@ export interface DashboardCopies {
     held(id: string): StoredDashboard | null;
     /** The same, else the disk's; null with none, or once lost. */
     load(id: string): Promise<StoredDashboard | null>;
-    /** Keeps more with a dashboard's copy (its run, its open rows), while that is the version held. */
-    keep(copy: StoredDashboard): void;
+    /**
+     * Keeps more with a dashboard's copy, while that is the version held: its open rows, and with `ran` the run
+     * it was just answered. Nothing else changes the run kept: a reader has only the last one it saw itself.
+     */
+    keep(copy: StoredDashboard, ran?: 'ran'): void;
     /** Calls `listener` with each change, as it happens. */
     onChange(listener: (change: DashboardChange) => void): () => void;
     /** The person is no longer in a Space: its dashboards go. */
@@ -186,6 +189,14 @@ export function rowOf({ definition, ...summary }: DashboardResponse['dashboard']
     const description = (definition as { description?: unknown } | null)?.description;
     return typeof description === 'string' ? { ...summary, description } : summary;
 }
+
+/** The copy with the run the phone keeps for the dashboard, none when it keeps none. */
+const withRunOf = (held: StoredDashboard | undefined, copy: StoredDashboard): StoredDashboard => ({
+    ...copy,
+    run: held?.run ?? null,
+    asked: held?.asked ?? null,
+    ranAt: held?.ranAt ?? null,
+});
 
 const keyOf = ({ dashboard: { dashboard } }: StoredDashboard) => dashboardCopyKey(dashboard.spaceId, dashboard.id);
 
@@ -303,6 +314,11 @@ export function createDashboardCopies(options: DashboardCopiesOptions = {}): Das
                   ])
               ).map(({ key }) => key);
 
+    const storedCopy = async (id: string) => {
+        const key = (await keys()).find((kept) => idOfKey(kept) === id);
+        return key === undefined ? null : checkDashboard(await onDisk(key));
+    };
+
     const api: DashboardCopies = {
         ready: Promise.resolve(),
         known: () => known,
@@ -317,6 +333,11 @@ export function createDashboardCopies(options: DashboardCopiesOptions = {}): Das
             }
             const decision = decide(known, answer, asked);
             known = decision.known;
+            const given = decision.stands ? (more.copy ?? null) : null;
+            const copy =
+                given === null || answer.kind === 'stored'
+                    ? given
+                    : withRunOf(copies.get(given.dashboard.dashboard.id), given);
             const gone = (id: string, spaceId: string | null) =>
                 decision.remove.some((removal) => goes(removal, id, spaceId));
             if (decision.remove.length > 0) {
@@ -330,7 +351,6 @@ export function createDashboardCopies(options: DashboardCopiesOptions = {}): Das
                     return id !== null && gone(id, spaceOfKey(key));
                 });
             }
-            const copy = decision.stands ? (more.copy ?? null) : null;
             if (copy !== null) {
                 copies.set(copy.dashboard.dashboard.id, copy);
                 if (answer.kind !== 'stored') {
@@ -364,18 +384,21 @@ export function createDashboardCopies(options: DashboardCopiesOptions = {}): Das
             if (held !== undefined || store === null) {
                 return held ?? null;
             }
-            // Read after the write under way. A removal waiting behind that drops the copy while it is read.
-            const asked = api.ask();
-            const key = (await keys()).find((kept) => idOfKey(kept) === id);
-            const copy = key === undefined || closed ? null : checkDashboard(await onDisk(key));
+            // A copy that can't be read is none: the server still is.
+            const copy = await storedCopy(id).catch((error: unknown) => {
+                onError(error);
+                return null;
+            });
             if (copy !== null && !copies.has(id)) {
-                api.hear({ kind: 'stored', row: rowOf(copy.dashboard.dashboard) }, asked, { copy });
+                api.hear({ kind: 'stored', row: rowOf(copy.dashboard.dashboard) }, 0, { copy });
             }
             return copies.get(id) ?? null;
         },
-        keep(copy) {
-            const { id, version } = copy.dashboard.dashboard;
-            if (copies.get(id)?.dashboard.dashboard.version === version) {
+        keep(next, ran) {
+            const { id, version } = next.dashboard.dashboard;
+            const held = copies.get(id);
+            if (held?.dashboard.dashboard.version === version) {
+                const copy = ran === undefined ? withRunOf(held, next) : next;
                 copies.set(id, copy);
                 write(keyOf(copy), copy);
                 void work();

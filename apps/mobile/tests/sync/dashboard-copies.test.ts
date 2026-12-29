@@ -114,9 +114,13 @@ describe('dashboard copies’ keys', () => {
     });
 });
 
-/** Hears a dashboard from the server, as asked just now. */
-const hear = (copies: DashboardCopies, id: string, spaceId: string | null, version = 3) =>
-    copies.hearDashboard({ ...stored(id, spaceId), dashboard: response(id, spaceId, version) }, copies.ask());
+/** Hears a dashboard from the server, as asked just now, and its run. */
+const hear = (copies: DashboardCopies, id: string, spaceId: string | null, version = 3) => {
+    const copy = { ...stored(id, spaceId), dashboard: response(id, spaceId, version) };
+    const decision = copies.hearDashboard(copy, copies.ask());
+    copies.keep(copy, 'ran');
+    return decision;
+};
 const hearList = (copies: DashboardCopies, ...rows: DashboardResponse[]) =>
     copies.hear({ kind: 'list', rows: rows.map(({ dashboard }) => rowOf(dashboard)), readAt: 5 }, copies.ask());
 const refusal = new DashboardSourceError('refused', 'gone', 404, DASHBOARD_ROUTE_CODES.notFound);
@@ -376,6 +380,58 @@ describe('the one queue to the disk', () => {
         hear(copies, 'db2', null, 4);
         copies.keep(stored('db2', null));
         expect(copies.held('db2')?.dashboard.dashboard.version).toBe(4);
+        await copies.close();
+    });
+
+    it.each([
+        ['refused', { kind: 'refused', id: 'db1' }],
+        ['in a lost Space', { kind: 'space-lost', spaceId: 'everyday' }],
+        ['off', { kind: 'list-refused', all: true }],
+        ['not listed', { kind: 'list', rows: [], readAt: 5 }],
+    ] as const)('never brings back a copy already in the store’s memory once it is %s', async (_why, loss) => {
+        const s = await setup();
+        const before = createDashboardCopies({ db: s.db });
+        hear(before, 'db1', 'everyday');
+        await before.flush();
+        await before.close();
+        const disk = await slowDisk(s);
+        const copies = disk.make();
+        // Loaded once, so reading it again needs no disk.
+        expect(await copies.load('db1')).not.toBeNull();
+        const { waiting, release } = disk.hold('write');
+        hear(copies, 'other', null);
+        await waiting;
+        copies.hear(loss, copies.ask(), { refused: refusal });
+        expect(await copies.load('db1')).toBeNull();
+        release();
+        await copies.close();
+    });
+
+    it('opens from the server when the copies can’t be read', async () => {
+        const s = await setup();
+        const errors: unknown[] = [];
+        const db = new Proxy(s.db, {
+            get(target, name) {
+                const own = Reflect.get(target, name) as unknown;
+                if (name === 'all') {
+                    return (sql: string, args?: never) =>
+                        sql.includes('SELECT DISTINCT key')
+                            ? Promise.reject(new Error('disk I/O error'))
+                            : target.all(sql, args);
+                }
+                return typeof own === 'function' ? own.bind(target) : own;
+            },
+        });
+        const copies = createDashboardCopies({ db, onError: (error) => errors.push(error) });
+        const source = {
+            read: async () => ({ status: 'fresh', response: response('db1', null), tag: null }),
+            run: async () => salesRun,
+        } as unknown as DashboardSource;
+        const reader = createDashboardReader({ source, copies, id: 'db1' });
+        await reader.open();
+        expect(reader.state()).toMatchObject({ from: 'server', run: { version: 3 } });
+        expect(errors).toHaveLength(1);
+        reader.close();
         await copies.close();
     });
 

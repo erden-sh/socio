@@ -1118,7 +1118,8 @@ fake server and a real `cache.db` (`node:sqlite`):
   version reads the definition once more. The copies are a bounded kind in the page store
   (`dashboard-copies`, 30 items, keyed `p/<id>/` or `s/<space>/<id>/`, found by id alone).
   **Which answer stands** is decided in one place, `decide` (`dashboard-decisions.ts`, pure; its four
-  rules are at its top): every answer about a dashboard or the list goes through the copies' `hear` with
+  rules are at its top): every answer about a dashboard or the list (but a refused count or action, which may be
+  an older server's missing route) goes through the copies' `hear` with
   the tick it was asked at (`ask`), and memory, every open screen (`onChange`) and what waits for the disk
   change in that same call. Never add a check beside it: change the rule, and the model its test holds it
   to (`tests/sync/dashboard-decisions.test.ts`, random orders). Disk steps go one at a time, removals

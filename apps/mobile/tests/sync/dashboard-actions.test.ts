@@ -508,6 +508,50 @@ describe('answers that cross', () => {
         expect((await reopened)?.run?.params).toMatchObject({ basis: 'accrual' });
     });
 
+    it.each(['read', 'fresh read', 'opened row'])(
+        'keeps the last run answered on any screen, whatever a %s of another one brings after it',
+        async (late) => {
+            const s = await setup();
+            const [reader, other] = [await s.reader(), await s.reader()];
+            const release = s.hold('read');
+            if (late === 'fresh read') {
+                s.change({ updatedAt: 9, canEdit: false });
+            }
+            s.asked.length = 0;
+            const reading = late === 'opened row' ? null : reader.ask('draft');
+            if (reading !== null) {
+                await expect.poll(() => s.asked.includes('read')).toBe(true);
+                reader.close();
+            }
+            other.choose('basis', 'accrual');
+            await expect.poll(() => s.copies.held('db1')?.run?.params).toMatchObject({ basis: 'accrual' });
+            if (reading === null) {
+                reader.toggleRow('by_region', 'West');
+            }
+            release();
+            await reading;
+            expect(other.state().params).toMatchObject({ basis: 'accrual' });
+            const kept = await (await s.restart()).load('db1');
+            expect(kept?.run?.params).toMatchObject({ basis: 'accrual' });
+            expect(kept?.asked).toMatchObject({ basis: 'accrual' });
+        },
+    );
+
+    it('reads a dashboard again when a count asked for before it was refused is answered after', async () => {
+        const s = await setup();
+        const reader = await s.reader();
+        const release = s.hold('audience');
+        const asking = reader.ask('draft');
+        await expect.poll(() => s.asked.includes('audience')).toBe(true);
+        const refused = new DashboardSourceError('refused', 'x', 404, DASHBOARD_ROUTE_CODES.notFound);
+        s.copies.hear({ kind: 'refused', id: 'db1' }, s.copies.ask(), { refused });
+        expect(reader.state().refused).toBe(refused);
+        release();
+        await asking;
+        await expect.poll(() => reader.state().run?.version).toBe(3);
+        expect(reader.state().refused).toBeNull();
+    });
+
     it('shows no error of a read that got no answer when another screen read the dashboard since', async () => {
         const s = await setup();
         const reader = await s.reader();
