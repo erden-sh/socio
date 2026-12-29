@@ -5630,7 +5630,8 @@ export class DataSpace implements DataSpaceShape {
                     'dataspace.analytics_off',
                 );
             }
-            const result = await this.runAnalyticsQuery(row, sql, params, undefined, true);
+            // A scheduled read never queues, before people's or past its own time: it is tried again later.
+            const result = await this.runAnalyticsQuery(row, sql, params, undefined, true, !scheduled);
             this.audit(actor, 'analytics_query', 'ok', {
                 datasetId: row.id,
                 target: row.name,
@@ -5682,7 +5683,8 @@ export class DataSpace implements DataSpaceShape {
         return out;
     }
     /**
-     * The longest a spec's query may go on, on either engine (ms). An
+     * The longest a scheduled spec's query may go on, on either engine (ms).
+     * It includes any wait: on analytical tables a scheduled one has none. An
      * analytical one past its limit is interrupted, and if that doesn't stop it
      * the analytics process is killed, with whatever else runs in it.
      */
@@ -5697,6 +5699,7 @@ export class DataSpace implements DataSpaceShape {
         params: Array<string | number | boolean | null>,
         maxRows?: number,
         numbersAsDouble = false,
+        wait = true,
     ) {
         const limits = this.limits;
         return this.analytics.run<QueryResult>(
@@ -5717,6 +5720,7 @@ export class DataSpace implements DataSpaceShape {
             {
                 timeoutMs: limits.analyticsQueryTimeoutMs + ANALYTICS_KILL_MS,
                 concurrency: limits.analyticsQueryConcurrency,
+                wait,
             },
         );
     }
