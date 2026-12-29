@@ -58,7 +58,11 @@ it('holds the server for a moment only, on the biggest project there is', async 
     const files = {
         'names.ttl': lines(':a :b :c .\n'),
         'comments.ttl': `:a # x\n${lines('#\n')} a :b .`,
-        'prefixes.ttl': lines(`@prefix p: <https://example.com/#${'x'.repeat(200)}> .\n`),
+        'prefixes.ttl': Array.from(
+            { length: 5000 },
+            (_, i) => `@prefix p${i}: <https://example.com/#x> . p${i}:a a p${i}:b .\n`,
+        ).join(''),
+        'tails.ttl': `@prefix p: <https://example.com/#${'x'.repeat(30_000)}> .\n${'p:a a p:b .\n'.repeat(15_000)}`,
         'strings.ttl': `:a :b """${lines('" \\" x ')}""" .`,
         'long.ttl': `<https://example.com/${'x'.repeat(100_000)}/> a :b . :a${'.'.repeat(100_000)}b a :b .`,
         'rules.shapes.ttl': lines(':R sh:targetClass :Produkt ; a sh:NodeShape .\n'),
@@ -69,7 +73,7 @@ it('holds the server for a moment only, on the biggest project there is', async 
         longest = Math.max(longest, performance.now() - last);
         last = performance.now();
     }, 1);
-    const wanted = Array.from({ length: 1000 }, (_, i) => `${'x'.repeat(200)}${i}`);
+    const wanted = Array.from({ length: 1000 }, (_, i) => `x${i}`).concat('x'.repeat(40_000));
     await knownNames(files, new Set(wanted));
     await new Promise((resolve) => setTimeout(resolve, 5));
     clearInterval(timer);
