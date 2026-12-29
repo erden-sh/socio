@@ -1166,6 +1166,10 @@ describe('a share check', () => {
         expect(shape.properties.of.anyOf ?? shape.properties.of.oneOf).toContainEqual(
             expect.objectContaining({ required: ['op', 'field'] }),
         );
+        const { fresh } = kinds.find((k: Json) => k.properties.fresh).properties;
+        for (const [name, property] of Object.entries<Json>({ fresh, ...fresh.properties })) {
+            expect(property.description, name).toBeTruthy();
+        }
         // The words of a share's fields stay in it.
         const count = kinds.find((k: Json) => k.properties.count).properties.count;
         expect(count.properties.where.description).toBeUndefined();

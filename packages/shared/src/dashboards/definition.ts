@@ -453,14 +453,9 @@ export const freshCheck = z
         fresh: z
             .object({
                 source: dashboardName,
-                field: z.unknown().describe('A date, or date and time, field. Values after today are ignored.'),
-                within: z
-                    .object({ count: z.number().int().min(1).max(366), unit: z.enum(RELATIVE_UNITS) })
-                    .strict()
-                    .describe(
-                        'How old the newest value may be. For a date, 1 day accepts today and yesterday; for a date and time, the same time yesterday or later.',
-                    ),
-                filter: z.unknown().optional().describe('The rows to look at; all when absent.'),
+                field: z.unknown(),
+                within: z.object({ count: z.number().int().min(1).max(366), unit: z.enum(RELATIVE_UNITS) }).strict(),
+                filter: z.unknown().optional(),
             })
             .strict(),
     })
@@ -581,6 +576,7 @@ const INNER_FIELD_HELP: Record<string, string> = {
     visibleWhen: 'When the callout shows; always, without it.',
     showExcluded: 'Show the unverified figures left out of the total, as their own row.',
     share: 'How much of the data has a problem, as a share, and the most allowed.',
+    fresh: 'Whether the newest value of a date field is recent enough.',
     severity: '"info" lists the check under known gaps; it never fails the status.',
     onFail: '"block" stops publishing, and saves of a published dashboard, until the check passes; "mark" (the default) stops nothing.',
 };
@@ -595,6 +591,12 @@ const CHECK_FIELD_HELP: Record<string, Record<string, string>> = {
         filter: 'The rows to look at; all without it.',
         time: 'The date field the window reads.',
         window: 'The dates to look at; all without it.',
+    },
+    fresh: {
+        source: 'The source to read, by its name in "sources".',
+        field: 'A date, or date and time, field. Dates after today are ignored.',
+        within: 'How old the newest value may be. For a date, 1 day accepts today and yesterday; for a date and time, the same time yesterday or later.',
+        filter: 'The rows to look at; all without it.',
     },
 };
 /** Adds each field's words to every `properties` in the schema. `inner`: the words of the fields further in. */
