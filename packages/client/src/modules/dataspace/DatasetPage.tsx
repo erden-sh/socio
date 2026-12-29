@@ -1,6 +1,6 @@
 import { Download, LayoutDashboard, Play, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
@@ -164,6 +164,16 @@ export function DatasetPage({
         [linked],
     );
     const [table, setTable] = useState(firstOf(seed?.tables ?? []));
+    // Such a link followed while this page is open picks its table then; a table chosen since stays through refreshes.
+    const visit = useLocation().key;
+    const [visited, setVisited] = useState(visit);
+    if (visit !== visited) {
+        setVisited(visit);
+        // Another dataset's tables aren't here yet: its load falls back to the first when this one isn't there.
+        if (linked && (detail?.dataset.id !== datasetId || detail.tables.some((item) => item.name === linked))) {
+            setTable(linked);
+        }
+    }
     const [page, setPage] = useState<RowsPage>();
     const [offset, setOffset] = useState(0);
     const [sql, setSql] = useState('');

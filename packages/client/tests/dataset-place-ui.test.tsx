@@ -116,6 +116,7 @@ const render = (on: boolean, initial: DatasetDetail, search = '') => {
             </ShellContext.Provider>,
         ),
     );
+    return router;
 };
 const options = (slot: string) =>
     [...(host.querySelector<HTMLSelectElement>(`[data-slot="${slot}"]`)?.options ?? [])].map(
@@ -142,8 +143,16 @@ it('opens the table a link asks for, else the first', async () => {
         ({ name, rowCount: 0, columns: [], indexes: [] }) as unknown as DatasetDetail['tables'][number];
     const two = { ...base, tables: [table('orders'), table('payments')] };
     const chosen = () => host.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
-    render(false, two, '?table=payments');
+    const router = render(false, two, '?table=payments');
     await until(() => !!chosen(), 'the tables');
+    expect(chosen()).toContain('payments');
+    // Followed while the page is open, each time; a table chosen by hand stays until then.
+    const go = (search: string) => act(() => router.navigate(`/data/datasets/d1${search}`));
+    act(() => host.querySelector<HTMLElement>('[role="tab"][aria-selected="false"]')!.click());
+    expect(chosen()).toContain('orders');
+    await go('?table=payments');
+    expect(chosen()).toContain('payments');
+    await go('?table=gone');
     expect(chosen()).toContain('payments');
     act(() => root.render(null));
     render(false, two, '?table=gone');
