@@ -30,6 +30,7 @@ vi.mock('react-native', () => ({
         native.grow = (height) => props.onContentSizeChange(402, height);
         return h('ScrollView', {
             testID: props.testID,
+            contentInset: props.contentInset,
             ref: () => {
                 props.innerViewRef.current = { getBoundingClientRect: () => ({ height: native.height }) };
             },
@@ -47,6 +48,20 @@ vi.mock('react-native-safe-area-context', () => ({
     useSafeAreaInsets: () => ({ top: 62, bottom: 34, left: 0, right: 0 }),
 }));
 vi.mock('../../src/ui', () => ({ Text: 'Text', keyboardScroll: () => ({}) }));
+const keyboard = vi.hoisted(() => ({
+    height: 0,
+    listeners: new Map<string, Set<(event: { height: number }) => void>>(),
+}));
+vi.mock('react-native-keyboard-controller', () => ({
+    KeyboardController: { isVisible: () => keyboard.height > 0, state: () => ({ height: keyboard.height }) },
+    KeyboardEvents: {
+        addListener: (name: string, listener: (event: { height: number }) => void) => {
+            const all = keyboard.listeners.get(name) ?? new Set();
+            keyboard.listeners.set(name, all.add(listener));
+            return { remove: () => all.delete(listener) };
+        },
+    },
+}));
 const route = vi.hoisted(() => ({ name: '', id: '' }));
 vi.mock('@react-navigation/native', () => {
     const navigation = {
@@ -64,6 +79,7 @@ let trees: ReactTestRenderer[] = [];
 beforeEach(() => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     native.os = 'ios';
+    keyboard.height = 0;
     native.setOptions.mockClear();
 });
 afterEach(() => {
@@ -115,5 +131,45 @@ describe('a sheet’s height on iOS', () => {
         native.os = 'android';
         open(share(LARGEST, 15));
         expect(native.setOptions).not.toHaveBeenCalled();
+    });
+});
+
+// What the sheet asks of UIKit, not what UIKit does with it: only a simulator shows that.
+describe('a sheet’s room for the keyboard', () => {
+    const KEYBOARD = 291;
+    const press = (height: number) =>
+        act(() => {
+            keyboard.height = height;
+            const name = height > 0 ? 'keyboardWillShow' : 'keyboardWillHide';
+            keyboard.listeners.get(name)?.forEach((listener) => listener({ height }));
+        });
+    const room = () => trees.at(-1)!.root.findByType('ScrollView' as never).props.contentInset;
+    const grown = () => act(() => native.grow(share(LARGEST, 15) + 16 + WINDOW.bottom));
+
+    it.each([
+        ['before the sheet opens', () => (press(KEYBOARD), open(share(NORMAL, 2)), grown())],
+        [
+            'between the sheet’s opening and its change to full height',
+            () => (open(share(NORMAL, 2)), press(KEYBOARD), grown()),
+        ],
+        ['after it', () => (open(share(LARGEST, 2)), press(KEYBOARD))],
+    ])('is the keyboard’s height when it comes %s', (_name, happen) => {
+        happen();
+        expect(native.setOptions.mock.calls).toEqual([[FULL]]);
+        expect(room()).toEqual({ bottom: KEYBOARD });
+        // It stays as the content grows, follows the keyboard's own change, and goes with it.
+        grown();
+        expect(room()).toEqual({ bottom: KEYBOARD });
+        press(KEYBOARD + 45);
+        expect(room()).toEqual({ bottom: KEYBOARD + 45 });
+        press(0);
+        expect(room()).toEqual({ bottom: 0 });
+    });
+
+    it('is Android’s own to keep', () => {
+        native.os = 'android';
+        open(share(LARGEST, 2));
+        press(KEYBOARD);
+        expect(room()).toBeUndefined();
     });
 });

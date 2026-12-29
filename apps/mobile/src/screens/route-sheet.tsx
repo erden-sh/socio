@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FULL_SHEET } from '../navigation/presets';
 import { createRouteSheets, fitsMedium, newSheetId, sheetRoute } from '../navigation/route-sheets';
 import { keyboardScroll, Text } from '../ui';
+import { useKeyboardHeight } from '../ui/use-keyboard-height';
 
 // A screen's picker in a native sheet (CB-421, navigation/route-sheets.ts):
 // the screen calls `useRouteSheet` with what the sheet shows, or null while
@@ -13,6 +14,11 @@ import { keyboardScroll, Text } from '../ui';
 // root is its ScrollView, its title row sticking at the top. There a sheet
 // whose content doesn't fit the medium detent opens at full height: measured
 // as it is first laid out, before it draws, and again as its content grows.
+// Whatever its height, and whenever it changes, the content scrolls to its end
+// above the keyboard: the sheet's bottom is the window's at every detent, so
+// the room kept is the keyboard's height (`contentInset`). React Native's own
+// insets are worked out once, as the keyboard moves, from where the sheet was
+// just then; they keep the larger of the two, and bring the field into view.
 
 export interface RouteSheetContent {
     readonly testID: string;
@@ -85,6 +91,7 @@ export function RouteSheetScreen({ route }: StaticScreenProps<{ id: string }>) {
     useEffect(() => () => sheets.dismissed(id), [id]);
     const { height } = useWindowDimensions();
     const inner = useRef<ViewInstance>(null);
+    const keyboard = useKeyboardHeight();
     const bottom = SHEET_BOTTOM + insets.bottom;
     const [full, setFull] = useState(false);
     // Never back to medium: a sheet that shrinks and grows as its choices change would jump each time.
@@ -117,6 +124,7 @@ export function RouteSheetScreen({ route }: StaticScreenProps<{ id: string }>) {
             contentContainerStyle={{ paddingBottom: bottom }}
             // A field low in the sheet (a report's note, CB-382) stays above the keyboard on iOS.
             automaticallyAdjustKeyboardInsets
+            {...(Platform.OS === 'ios' ? { contentInset: { bottom: keyboard } } : {})}
             {...keyboardScroll(Platform.OS)}
         >
             {content.title === undefined ? null : (

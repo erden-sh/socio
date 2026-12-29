@@ -137,7 +137,8 @@ A root native stack, with a native stack per tab, in `src/navigation/`:
   medium detent alone, a short list) or `TallSheet` (medium, then large: `tall`), which draws it with the
   system's grabber and swipe down. On iOS either opens at full height when its content doesn't fit the
   medium detent (`fitsMedium`, measured, whatever the text size or the list's length), and grows to it when
-  its content does; Android's scrolls to its end at medium. The screen keeps its state; null closes the sheet, and a swipe calls
+  its content does; Android's scrolls to its end at medium. On iOS it keeps the keyboard's height under its
+  content (`useKeyboardHeight`), at any height and text size. The screen keeps its state; null closes the sheet, and a swipe calls
   `onDismiss`. A compose screen (File an issue, New Space, New room) is `pageSheet()`: iOS's page sheet, a modal
   on Android, its own bar padded by `pageSheetTopInset`; while it holds a draft, React Navigation's
   `usePreventRemove` makes Cancel, the swipe and Back ask first, and its own replace (File, Create) passes.

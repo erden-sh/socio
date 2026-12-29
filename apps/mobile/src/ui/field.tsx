@@ -41,6 +41,13 @@ export interface FieldProps extends Omit<TextInputProps, 'style' | 'className' |
     readonly minHeight?: number;
 }
 
+/**
+ * Whether a field is as tall as its text, so it has nothing to scroll: on iOS a swipe that starts on it
+ * then scrolls the page or the sheet around it. One with `numberOfLines` stops growing there, and scrolls.
+ */
+const growsWithText = ({ multiline, numberOfLines, rows }: Omit<FieldProps, 'label'>) =>
+    multiline === true && numberOfLines === undefined && rows === undefined;
+
 export function Field({
     label,
     hint,
@@ -83,6 +90,7 @@ export function Field({
                 }
             >
                 <TextInput
+                    {...(growsWithText(props) && Platform.OS === 'ios' ? { scrollEnabled: false } : {})}
                     {...props}
                     ref={ref}
                     testID={testID}
