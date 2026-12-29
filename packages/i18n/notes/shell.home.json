@@ -162,5 +162,7 @@
     "now.proposal.partly": "The chat card after Keep, when some of the proposed changes no longer fit.",
     "now.proposal.nothing": "The chat card after Keep, when none of the proposed changes apply any more.",
     "now.edit": "Button: start changing the Home page (move, resize, add blocks).",
-    "now.done": "Button: stop changing the Home page."
+    "now.done": "Button: stop changing the Home page.",
+    "now.canvas.full": "Button on the Home canvas: show it over the whole screen.",
+    "now.canvas.leave-full": "Button: go back from full screen."
 }

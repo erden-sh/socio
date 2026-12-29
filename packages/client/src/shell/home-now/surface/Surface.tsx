@@ -77,19 +77,11 @@ export function Surface({
 
     useLayoutEffect(() => {
         const element = view.current!;
-        const measure = () =>
-            setSize({
-                width: element.clientWidth,
-                height: window.innerHeight - element.getBoundingClientRect().top - 12,
-            });
-        const observer = new ResizeObserver(measure);
+        const observer = new ResizeObserver(() =>
+            setSize({ width: element.clientWidth, height: element.clientHeight }),
+        );
         observer.observe(element);
-        // The canvas fills the window: a shorter one changes nothing about the element itself.
-        window.addEventListener('resize', measure);
-        return () => {
-            observer.disconnect();
-            window.removeEventListener('resize', measure);
-        };
+        return () => observer.disconnect();
     }, []);
 
     /** The document with what is being brought in from the gallery. */
@@ -303,10 +295,11 @@ export function Surface({
             className={cn(
                 'relative min-w-0',
                 gesture?.fresh && !canvas && 'z-50',
-                canvas && 'cursor-grab touch-none overflow-hidden rounded-2xl border bg-muted/30',
+                // The canvas is all of the room it is given, edge to edge.
+                canvas && 'min-h-0 flex-1 cursor-grab touch-none overflow-hidden bg-muted/30',
             )}
             style={{
-                height: canvas ? size.height : pageHeight,
+                height: canvas ? undefined : pageHeight,
                 transition: reduced || gesture ? undefined : 'height 200ms',
             }}
         >
@@ -468,7 +461,11 @@ export function Surface({
             {canvas && (
                 <div
                     data-nodrag
-                    className="absolute bottom-3 left-3 z-20 flex items-center gap-1 rounded-full border bg-popover p-1 text-sm shadow-md"
+                    // Above the socio's box where the two would meet.
+                    className={cn(
+                        'absolute left-3 z-20 flex items-center gap-1 rounded-full border bg-popover p-1 text-sm shadow-md',
+                        editing ? 'bottom-20 2xl:bottom-3' : 'bottom-3',
+                    )}
                 >
                     <button
                         data-slot="home-control"

@@ -13,6 +13,7 @@ import { useShell } from '../../shell-context';
 import { proposedOps } from '../proposal';
 
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 
 /** Reads a run's events for what the socio said and the changes it proposed. */
 export function readRun(events: string) {
@@ -82,10 +83,13 @@ async function ask(dotId: string, text: string, archived: () => void) {
  * with `arrange_home`. Home shows them at once; Keep saves them.
  */
 export function Say({
+    floating,
     onPropose,
     onKeep,
     onDrop,
 }: {
+    /** Over the canvas rather than after the page. */
+    floating: boolean;
     /** Shows the changes; false when they leave the page as it is. */
     onPropose: (operations: HomeOp[]) => boolean;
     onKeep: () => void;
@@ -139,7 +143,10 @@ export function Say({
         <div
             data-nodrag
             data-slot="home-say"
-            className="pointer-events-none sticky bottom-4 z-30 mt-2 flex flex-col items-center gap-2 transition-opacity [[data-home-gesture]_&]:opacity-0"
+            className={cn(
+                'pointer-events-none z-30 flex flex-col items-center gap-2 transition-opacity [[data-home-gesture]_&]:opacity-0',
+                floating ? 'absolute inset-x-3 bottom-3' : 'sticky bottom-4 mt-2',
+            )}
         >
             <AnimatePresence>
                 {(busy || reply) && (

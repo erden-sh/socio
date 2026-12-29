@@ -1,4 +1,4 @@
-import { Check, LayoutGrid, Maximize, Pencil, Plus, RotateCcw, Undo2 } from 'lucide-react';
+import { Check, Expand, LayoutGrid, Maximize, Pencil, Plus, RotateCcw, Shrink, Undo2 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 
@@ -54,6 +54,46 @@ function usePhone() {
         return () => query.removeEventListener('change', read);
     }, []);
     return phone;
+}
+
+/**
+ * The canvas over the whole window, the browser's chrome included where it
+ * allows that. Esc leaves it, after a gesture, a menu or a dialog had it.
+ */
+function useFullScreen(canvas: boolean) {
+    const [wanted, setWanted] = useState(false);
+    const full = wanted && canvas;
+    useEffect(() => {
+        if (!full) {
+            return undefined;
+        }
+        void document.documentElement.requestFullscreen?.().catch(() => {});
+        const left = () => !document.fullscreenElement && setWanted(false);
+        const escape = (event: KeyboardEvent) => {
+            const taken =
+                event.defaultPrevented ||
+                document.body.hasAttribute('data-home-gesture') ||
+                !!document.querySelector('[role="dialog"], [role="menu"]');
+            if (event.key === 'Escape' && !taken) {
+                setWanted(false);
+            }
+        };
+        document.addEventListener('fullscreenchange', left);
+        window.addEventListener('keydown', escape);
+        return () => {
+            document.removeEventListener('fullscreenchange', left);
+            window.removeEventListener('keydown', escape);
+            if (document.fullscreenElement) {
+                void document.exitFullscreen?.().catch(() => {});
+            }
+        };
+    }, [full]);
+    useEffect(() => {
+        if (!canvas) {
+            setWanted(false);
+        }
+    }, [canvas]);
+    return [full, setWanted] as const;
 }
 
 /**
@@ -194,6 +234,7 @@ function PersonHome() {
             save({ ...doc, mode }, label, doc, []);
         }
     };
+    const [full, setFull] = useFullScreen(canvas);
     const newer = layout.state === 'newer';
     const chooser = doc.widgets.find((widget) => widget.id === choosing);
 
@@ -217,24 +258,36 @@ function PersonHome() {
                     data-variant="now"
                     data-hero={fresh || undefined}
                     data-tour="home"
+                    data-full={full || undefined}
                     className={cn(
-                        'relative mx-auto flex w-full flex-col gap-5 px-4 pt-(--page-top) pb-4 md:px-8',
-                        canvas ? 'max-w-none' : fresh ? 'max-w-3xl' : 'max-w-5xl',
+                        'relative mx-auto flex w-full flex-col',
+                        // The canvas is the page: it takes the view's height and nothing scrolls.
+                        canvas
+                            ? 'min-h-0 max-w-none shrink basis-0 grow overflow-hidden'
+                            : cn('gap-5 px-4 pt-(--page-top) pb-4 md:px-8', fresh ? 'max-w-3xl' : 'max-w-5xl'),
+                        // Over the whole window; menus and dialogs still open above it.
+                        full && 'fixed inset-0 z-40 bg-background',
                         // Padding, so the page narrows beside the gallery rather than running under it.
-                        adding && !phone && '!max-w-none !pr-80',
+                        adding && !phone && !canvas && '!max-w-none !pr-80',
                     )}
                 >
                     <div
                         data-offer-clear
+                        data-slot="home-bar"
                         className={cn(
-                            'z-20 -my-2 flex flex-wrap items-center gap-2 bg-background py-2',
-                            fresh ? 'justify-end' : 'sticky top-0',
+                            'z-20 flex flex-wrap items-center gap-2',
+                            canvas
+                                ? 'pointer-events-none absolute inset-x-0 top-0 p-3 [&>*]:pointer-events-auto'
+                                : cn('-my-2 bg-background py-2', fresh ? 'justify-end' : 'sticky top-0'),
                         )}
                     >
                         {!fresh && (
                             <h1
                                 data-slot="home-title"
-                                className="mr-auto min-w-0 text-2xl font-medium tracking-tight break-words"
+                                className={cn(
+                                    'mr-auto min-w-0 text-2xl font-medium tracking-tight break-words',
+                                    canvas && 'rounded-full bg-background/80 px-3 py-0.5 backdrop-blur',
+                                )}
                             >
                                 {t('shell.home:now.greeting', { name: workspace.user.name })}
                             </h1>
@@ -243,7 +296,10 @@ function PersonHome() {
                             <div
                                 role="group"
                                 aria-label={t('shell.home:now.mode.group')}
-                                className="flex rounded-full border p-0.5 text-sm"
+                                className={cn(
+                                    'flex rounded-full border p-0.5 text-sm',
+                                    canvas && 'bg-popover shadow-md',
+                                )}
                             >
                                 {(
                                     [
@@ -271,6 +327,20 @@ function PersonHome() {
                                     </button>
                                 ))}
                             </div>
+                        )}
+                        {canvas && (
+                            <Button
+                                variant="outline"
+                                size="icon"
+                                className="rounded-full bg-popover shadow-md"
+                                data-action="full-screen"
+                                aria-pressed={full}
+                                aria-label={t(full ? 'shell.home:now.canvas.leave-full' : 'shell.home:now.canvas.full')}
+                                title={t(full ? 'shell.home:now.canvas.leave-full' : 'shell.home:now.canvas.full')}
+                                onClick={() => setFull(!full)}
+                            >
+                                {full ? <Shrink /> : <Expand />}
+                            </Button>
                         )}
                         {editing ? (
                             <>
@@ -334,39 +404,50 @@ function PersonHome() {
                         </div>
                     )}
 
-                    {newer && (
-                        <p role="alert" className="text-sm text-destructive">
-                            {t('shell.home:now.newer')}
-                        </p>
-                    )}
-                    {layout.dropped && (
-                        <p role="alert" className="text-sm text-muted-foreground">
-                            {t('shell.home:now.did-not-fit')}
-                        </p>
-                    )}
-                    {layout.state === 'failed' && (
-                        <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-destructive">
-                            <p>{t('shell.home:now.save-failed')}</p>
-                            <Button variant="outline" size="sm" data-action="retry-save" onClick={layout.retry}>
-                                {t('shell.home:now.retry')}
-                            </Button>
-                        </div>
-                    )}
-                    {failed && (
-                        <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-                            <p>{t('shell.home:now.failed')}</p>
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => {
-                                    data.retry();
-                                    void reloadInvites();
-                                }}
+                    <div
+                        className={cn(
+                            'contents',
+                            canvas &&
+                                'absolute inset-x-3 top-16 z-20 grid justify-items-start gap-2 *:rounded-lg *:bg-popover *:px-3 *:py-1.5 *:shadow-md',
+                        )}
+                    >
+                        {newer && (
+                            <p role="alert" className="text-sm text-destructive">
+                                {t('shell.home:now.newer')}
+                            </p>
+                        )}
+                        {layout.dropped && (
+                            <p role="alert" className="text-sm text-muted-foreground">
+                                {t('shell.home:now.did-not-fit')}
+                            </p>
+                        )}
+                        {layout.state === 'failed' && (
+                            <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-destructive">
+                                <p>{t('shell.home:now.save-failed')}</p>
+                                <Button variant="outline" size="sm" data-action="retry-save" onClick={layout.retry}>
+                                    {t('shell.home:now.retry')}
+                                </Button>
+                            </div>
+                        )}
+                        {failed && (
+                            <div
+                                role="alert"
+                                className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground"
                             >
-                                {t('shell.home:now.retry')}
-                            </Button>
-                        </div>
-                    )}
+                                <p>{t('shell.home:now.failed')}</p>
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => {
+                                        data.retry();
+                                        void reloadInvites();
+                                    }}
+                                >
+                                    {t('shell.home:now.retry')}
+                                </Button>
+                            </div>
+                        )}
+                    </div>
 
                     {ready && (
                         <Surface
@@ -406,7 +487,12 @@ function PersonHome() {
                                 animate={{ opacity: 1, y: 0 }}
                                 exit={{ opacity: 0, y: 10 }}
                                 data-slot="home-undo"
-                                className="fixed bottom-20 left-4 z-30 flex items-center gap-2 rounded-full border bg-popover py-1 pr-1 pl-4 text-sm shadow-lg [[data-home-gesture]_&]:hidden md:left-[calc(var(--sidebar-width,0px)+1rem)]"
+                                className={cn(
+                                    'fixed left-4',
+                                    canvas ? 'bottom-36 z-40' : 'bottom-20 z-30',
+                                    'flex items-center gap-2 rounded-full border bg-popover py-1 pr-1 pl-4 text-sm shadow-lg [[data-home-gesture]_&]:hidden md:left-[calc(var(--sidebar-width,0px)+1rem)]',
+                                    full && 'md:left-4',
+                                )}
                             >
                                 {layout.undo.label}
                                 <Button
@@ -424,6 +510,7 @@ function PersonHome() {
 
                     {editing && !fresh && !newer && (
                         <Say
+                            floating={canvas}
                             onPropose={(operations) => {
                                 const changes = !sameHome(arrangeHome(layout.doc, operations).layout, layout.doc);
                                 if (changes) {
@@ -444,6 +531,7 @@ function PersonHome() {
                                 full={doc.widgets.length >= HOME_WIDGET_LIMIT}
                                 pages={data.pages}
                                 phone={phone}
+                                underBar={canvas && !full}
                                 onBring={(event, block) => surface.current?.bring(event, block)}
                                 onAdd={(block) => {
                                     surface.current?.add(block);

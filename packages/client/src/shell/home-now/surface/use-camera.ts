@@ -1,7 +1,7 @@
 import { animate, useMotionValue, useMotionValueEvent, useReducedMotion } from 'motion/react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
-import { bounds, fitCamera, ZOOM, type Item, type Rect } from './geometry';
+import { bounds, CLEAR, fitCamera, ZOOM, type Item, type Rect } from './geometry';
 import { scrollerOf } from './scroller';
 
 /** The camera over the blocks: still on the page, pannable and zoomable on the canvas. */
@@ -62,17 +62,16 @@ export function useCamera(
         const now = live.current;
         const all = bounds(now.items.map((item) => now.canvasRect(item.id)));
         const box = view.current!;
-        const height = window.innerHeight - box.getBoundingClientRect().top - 12;
-        const to = fitCamera(all, box.clientWidth, height);
+        const to = fitCamera(all, box.clientWidth, box.clientHeight);
         fly(to.x, to.y, to.z);
     }, [fly, live, view]);
     /** Brings one rect to the middle of the view, at the zoom it has, or smaller if it needs that. */
     const reveal = useCallback(
         (rect: Rect) => {
             const box = view.current!;
-            const height = window.innerHeight - box.getBoundingClientRect().top - 12;
-            const z = Math.min(zoom.get(), fitCamera(rect, box.clientWidth, height).z);
-            fly(box.clientWidth / 2 - (rect.x + rect.w / 2) * z, height / 2 - (rect.y + rect.h / 2) * z, z);
+            const z = Math.min(zoom.get(), fitCamera(rect, box.clientWidth, box.clientHeight).z);
+            const middle = (CLEAR.top + box.clientHeight - CLEAR.bottom) / 2;
+            fly(box.clientWidth / 2 - (rect.x + rect.w / 2) * z, middle - (rect.y + rect.h / 2) * z, z);
         },
         [fly, view, zoom],
     );

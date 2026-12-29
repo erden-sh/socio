@@ -124,10 +124,16 @@ export function snap(rect: Rect, others: readonly Rect[], reach: number): { x: n
 /** The zoom the canvas goes between: the least shows the widest and tallest a layout can be stored. */
 export const ZOOM = { least: 0.01, most: 2 };
 
+/** The canvas's edges that its floating controls cover: nothing is fitted under them. */
+export const CLEAR = { top: 80, bottom: 84, side: 48 };
+
 /** The camera that shows all of `all` in a view so big, with room around it, at full size at most. */
-export function fitCamera(all: Rect, width: number, height: number) {
-    const z = Math.max(ZOOM.least, Math.min(1, (width - 96) / all.w, (height - 110) / all.h));
-    return { x: (width - all.w * z) / 2 - all.x * z, y: 24 - all.y * z, z };
+export function fitCamera(all: Rect, width: number, height: number, clear = CLEAR) {
+    const z = Math.max(
+        ZOOM.least,
+        Math.min(1, (width - 2 * clear.side) / all.w, (height - clear.top - clear.bottom) / all.h),
+    );
+    return { x: (width - all.w * z) / 2 - all.x * z, y: clear.top - all.y * z, z };
 }
 
 export function bounds(rects: readonly Rect[]): Rect {
