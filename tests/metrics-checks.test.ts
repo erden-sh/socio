@@ -98,6 +98,27 @@ it('keys a formula by what it counts, whatever its names, wording and order', ()
         d.value = { sub: ['a', 'b'] };
     });
     expect(same).toBe(key());
+    // Conditions, groups and lists count the same in any order.
+    const [paid, north] = [
+        { field: 'status', op: 'is_any_of', value: ['paid', 'sent'] },
+        { field: 'region', op: 'is', value: 'north' },
+    ];
+    const swapped = { ...paid, value: ['sent', 'paid'] };
+    const places: Array<(d: Json, filter: Json) => void> = [
+        (d, filter) => (d.source.verified = filter),
+        (d, filter) => (d.measures[0].where = filter),
+        (d, filter) => (d.measures[0].verified = filter),
+        (d, filter) => (d.exclude = [{ label: 'x', when: filter }]),
+    ];
+    for (const put of places) {
+        const filtered = (filter: Json) => key((d) => put(d, filter));
+        expect(filtered({ all: [paid, { any: [north, paid] }] })).toBe(
+            filtered({ all: [{ any: [swapped, north] }, swapped] }),
+        );
+        expect(filtered({ all: [paid, north] })).not.toBe(filtered({ any: [paid, north] }));
+    }
+    const range = (value: number[]) => key((d) => (d.measures[0].where = { field: 'raw', op: 'between', value }));
+    expect(range([1, 5])).not.toBe(range([5, 1]));
     for (const edit of [
         (d: Json) => (d.value = { sub: ['refunds', 'charges'] }),
         (d: Json) => (d.exclude = []),

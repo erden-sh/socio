@@ -18,6 +18,7 @@ import { telegramThreadOwnership } from '../src/server/integrations/infra/sqlite
 import { evidenceOwnership } from '../src/server/learning/infra/sqlite/ownership.js';
 import { mediaOwnership } from '../src/server/media/infra/sqlite/ownership.js';
 import { memoryOwnership } from '../src/server/memory/infra/sqlite/ownership.js';
+import { metricOwnership } from '../src/server/metrics/infra/sqlite/ownership.js';
 import { pageThreadOwnership } from '../src/server/pages/infra/sqlite/ownership.js';
 import { OWNERSHIP } from '../src/server/purge/ownership.js';
 import { REFERENCES } from '../src/server/purge/references.js';
@@ -132,6 +133,7 @@ async function fixture(options: { s3?: boolean } = {}) {
         spaces,
         data,
         media: mediaOwnership(db),
+        metrics: metricOwnership(db),
         conversations: conversationOwnership(db),
         memories,
         threadFollowers: [
@@ -296,6 +298,19 @@ async function seed(f: Fixture) {
         T,
         T,
     );
+    // A metric she published, and one she didn't.
+    for (const [name, publishedAt] of [
+        ['net_sales', T],
+        ['an_idea', null],
+    ] as const) {
+        run(
+            "INSERT INTO metrics (name, ownerUserId, revision, createdAt, updatedAt) VALUES (?, 'alice', 2, ?, ?)",
+            name,
+            T,
+            T,
+        );
+        run('INSERT INTO metric_versions (metric, version, publishedAt) VALUES (?, 1, ?)', name, publishedAt);
+    }
     run(
         "INSERT INTO media_embeds (id, fileId, ownerUserId, spaceId, sourceUrl, createdAt) VALUES ('emb-1', ?, 'alice', 'space-own', 'https://example.invalid/a', ?)",
         fileId,
@@ -339,20 +354,31 @@ describe('transfer of ownership (CB-360)', () => {
             schedules: 3,
             socios: 1,
             spaces: 2,
-            data: 5,
+            data: 6,
             conversations: 2,
             memories: 1,
         });
 
         const result = await f.transfers.transfer(ALICE, [], 'admin-1');
-        expect(leftWith(f.db, 'alice')).toEqual({});
+        // Only the metric nobody else ever saw stays hers.
+        expect(leftWith(f.db, 'alice')).toEqual({ 'metrics.ownerUserId': 1 });
+        expect({ ...f.db.prepare("SELECT ownerUserId, revision FROM metrics WHERE name='net_sales'").get() }).toEqual({
+            ownerUserId: 'bob',
+            revision: 3,
+        });
         // Its app restarts after the commit, as Bob's, and says so under Apps.
         expect(f.handedOver).toEqual([{ appIds: ['app-1'], owner: 'bob' }]);
         expect(result.find((entry) => entry.kind === 'apps')!.notes).toEqual(['restarted app-1']);
         const moved = Object.fromEntries(result.map((entry) => [entry.kind, entry.moved]));
         expect(moved.schedules).toEqual({ tasks: 1, jobs: 1, goals: 1, jobsRenamed: 1 });
         expect(moved.spaces).toEqual({ memberships: 1, membershipsMerged: 1 });
-        expect(moved.data).toMatchObject({ datasets: 2, files: 3, filesRenamed: 1, scratchAreasRenamed: 1 });
+        expect(moved.data).toMatchObject({
+            metrics: 1,
+            datasets: 2,
+            files: 3,
+            filesRenamed: 1,
+            scratchAreasRenamed: 1,
+        });
         expect(moved.conversations).toMatchObject({
             conversations: 2,
             contextLinks: 1,
@@ -442,7 +468,7 @@ describe('transfer of ownership (CB-360)', () => {
         );
         await expect(f.transfers.transfer(ALICE, ['data'], 'admin-1')).rejects.toThrow('no');
         expect(keys()).toEqual(before);
-        expect(f.transfers.assets('alice').find((kind) => kind.kind === 'data')!.count).toBe(5);
+        expect(f.transfers.assets('alice').find((kind) => kind.kind === 'data')!.count).toBe(6);
         expect(existsSync(f.data.datasetPath({ id: dataset.id, ownerUserId: 'bob' }))).toBe(false);
         expect((await f.data.getFile({ kind: 'user', userId: 'alice' }, 'notes/plan.md')).data.toString()).toBe(
             'alice plan',

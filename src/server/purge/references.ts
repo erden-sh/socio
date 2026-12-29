@@ -93,10 +93,6 @@ const CODING_HELD = "state<>'ended' OR sandboxGoneAt IS NULL OR volumeGoneAt IS 
 /** A coding session's events, by whether their session still holds one. */
 const CODING_EVENTS_HELD = `sessionId IN (SELECT id FROM coding_sessions WHERE ${CODING_HELD})`;
 
-/** A save of a metric's version that isn't published. */
-const METRIC_DRAFT =
-    'EXISTS (SELECT 1 FROM metric_versions v WHERE v.metric = metric_revisions.metric AND v.version = metric_revisions.version AND v.publishedAt IS NULL)';
-
 export const REFERENCES: Reference[] = [
     // ---- people and their sign-in accounts ---------------------------------
     owns('auth_user', 'appUserId', 'users'),
@@ -486,9 +482,9 @@ export const REFERENCES: Reference[] = [
     history('dashboards', 'deletedBy', 'users'),
     history('dashboard_versions', 'savedBy', 'users'),
     owns('dashboard_state', 'userId', 'users'),
-    // A metric nobody published goes with its owner, and so does what they
-    // saved of a version not published yet. Published ones stay, naming who
-    // made, saved and published them.
+    // A metric nobody published goes with its owner. A published one stays
+    // whole, a draft of its next version included, naming who made, saved and
+    // published it: a save alone never goes, or an older one would show again.
     owns(
         'metrics',
         'ownerUserId',
@@ -498,7 +494,7 @@ export const REFERENCES: Reference[] = [
     history('metrics', 'createdFor', 'users'),
     history('metrics', 'archivedBy', 'users'),
     history('metric_versions', 'publishedBy', 'users'),
-    owns('metric_revisions', 'savedBy', 'users', METRIC_DRAFT),
+    history('metric_revisions', 'savedBy', 'users'),
     // A dataset's attachment namespace (CB-451) goes with its dataset; who
     // uploaded each file is history (the file itself is its owner's).
     owns('data_dataset_files', 'datasetId', 'datasets'),

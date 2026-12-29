@@ -39,6 +39,10 @@ export const OWNERSHIP: Record<string, Ownership> = {
     'media_attachments.ownerUserId': moved('data', 'they name a file of the data space'),
     'media_folders.ownerUserId': moved('data', 'library folders; one the new owner has is kept once'),
     'media_embeds.ownerUserId': moved('data', 'they name a file of the data space'),
+    'metrics.ownerUserId': moved(
+        'data',
+        'the published ones, with a draft of their next version: someone has to be able to correct what others use; a metric never published stays theirs',
+    ),
     'thread_bindings.ownerId': moved('conversations', 'their own conversations, never rooms'),
     'context_threads.userId': moved('conversations', 'follows its conversation; dropped on a clash'),
     'page_threads.userId': moved('conversations', 'follows its conversation; dropped on a clash'),
@@ -61,10 +65,6 @@ export const OWNERSHIP: Record<string, Ownership> = {
     'dashboards.ownerUserId': personal(
         'their own dashboards and drafts (CB-452); a published Space dashboard is the Space’s and stays as it is',
     ),
-    'metrics.ownerUserId': personal(
-        'the metrics they define: a draft is theirs alone, and a published one is read by everyone who reads its data, whoever owns it',
-    ),
-    'metric_revisions.savedBy': personal('what they saved of a metric’s version that isn’t published'),
     'dashboard_state.userId': personal('the parameters and open rows they last left on a dashboard (CB-452)'),
     'user_profiles.userId': personal('what socios know about them'),
     'user_inference_connections.userId': personal('their own subscription logins: secrets, never handed over'),

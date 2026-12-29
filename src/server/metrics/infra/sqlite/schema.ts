@@ -1,6 +1,7 @@
 import { primaryKey, sqliteTable } from 'drizzle-orm/sqlite-core';
 
 import { int, json, ms, str } from '@socio/data/columns.sqlite';
+import type { MetricUnit } from '@socio/shared/metrics/units';
 
 /**
  * Metrics' tables on the data layer (CB-110), as `../../migrations.ts` makes
@@ -38,6 +39,7 @@ export const metricRevisions = sqliteTable(
         version: int().notNull(),
         definition: json<unknown>().notNull(),
         formula: str().notNull(),
+        unit: json<MetricUnit>().notNull(),
         savedBy: str().notNull(),
         savedAt: ms().notNull(),
         savedVia: str(),

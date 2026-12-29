@@ -96,7 +96,7 @@
     "assets.spaces.what": "Line under Spaces in the transfer dialog: the person's membership in each Space, as member or editor. \"Space\" is a product noun; keep it capitalized if your language allows.",
     "assets.data.title": "Their data space: datasets, files and media.",
     "assets.data.count": "How many items of their data space (datasets, files, folders…) the person owns.",
-    "assets.data.what": "Line under Data space in the transfer dialog: what moves, namely datasets (private scratch areas too), files and media, folders, embeds, and the access grants the person gave.",
+    "assets.data.what": "Line under Data space in the transfer dialog: what moves, namely datasets (private scratch areas too), files and media, folders, embeds, the access grants the person gave, and the metrics they published (figures defined once for the workspace, such as net sales).",
     "assets.conversations.title": "Kind of things a person owns: their own chats, not Rooms.",
     "assets.conversations.what": "Line under Conversations in the transfer dialog: what moves is their own private chats. Rooms (shared chats) don't move.",
     "assets.conversations.count": "How many of their own chats the person owns.",

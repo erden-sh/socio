@@ -38,6 +38,7 @@ import { evidenceOwnership } from '../../learning/infra/sqlite/ownership.js';
 import type { AppEdge } from '../../main.js';
 import { mediaOwnership } from '../../media/infra/sqlite/ownership.js';
 import { memoryOwnership } from '../../memory/infra/sqlite/ownership.js';
+import { metricOwnership } from '../../metrics/infra/sqlite/ownership.js';
 import { pageThreadOwnership } from '../../pages/infra/sqlite/ownership.js';
 import { personPurge } from '../../purge/person.js';
 import { purgeSupervisor } from '../../purge/supervisor.js';
@@ -131,6 +132,7 @@ export function wireAccounts(auth: AuthSetup, edge: AppEdge) {
         spaces: spaceMemberships,
         data,
         media: mediaOwnership(db),
+        metrics: metricOwnership(db),
         conversations: conversationOwnership(db),
         memories: memoryOwnership(db),
         threadFollowers: [

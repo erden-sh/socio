@@ -1,6 +1,7 @@
 import { and, count, desc, eq, isNotNull, isNull, max, ne, notExists, sql } from 'drizzle-orm';
 
 import type { SqliteData } from '@socio/data/open';
+import { canonicalJson } from '@socio/shared/metrics/definition';
 
 import {
     MetricMoved,
@@ -26,6 +27,7 @@ const versionColumns = {
     revision: r.revision,
     definition: r.definition,
     formula: r.formula,
+    unit: r.unit,
     savedBy: r.savedBy,
     savedAt: r.savedAt,
     savedVia: r.savedVia,
@@ -126,6 +128,20 @@ export class SqliteMetrics implements MetricRepository {
         });
     }
 
+    private version(name: string, version: number) {
+        return this.db
+            .select(versionColumns)
+            .from(v)
+            .innerJoin(r, and(eq(r.metric, v.metric), eq(r.version, v.version), newest))
+            .where(and(eq(v.metric, name), eq(v.version, version)))
+            .get();
+    }
+
+    /** Another published metric with this formula, whose version now it is. */
+    private async holder(formula: string, except: string) {
+        return (await this.withFormula(formula, except)).find((same) => same.published)?.metric;
+    }
+
     /** The live metric one revision on; false when it isn't at `baseRevision`. */
     private async moveOn(name: string, baseRevision: number, at: number) {
         const { changes } = await this.db
@@ -141,6 +157,10 @@ export class SqliteMetrics implements MetricRepository {
             if (!(await this.moveOn(name, baseRevision, save.savedAt))) {
                 return false;
             }
+            const before = await this.version(name, version);
+            if (before && before.publishedAt !== null && before.formula !== save.formula) {
+                throw new Error(`Version ${version} of "${name}" is published: what it counts can't change.`);
+            }
             await this.db.insert(v).values({ metric: name, version }).onConflictDoNothing().run();
             await this.db
                 .insert(r)
@@ -152,9 +172,29 @@ export class SqliteMetrics implements MetricRepository {
 
     publish(drafts: readonly MetricPublish[], by: string, at: number) {
         return this.write('publish metrics', async () => {
-            for (const { metric, version, revision, formula } of drafts) {
+            for (const { metric, version, revision, formula, unit } of drafts) {
                 if (!(await this.moveOn(metric, revision, at))) {
                     throw new MetricMoved('revision', metric);
+                }
+                const saved = await this.version(metric, version);
+                if (!saved) {
+                    throw new MetricMoved('revision', metric);
+                }
+                if (canonicalJson(saved.unit) !== canonicalJson(unit)) {
+                    const { definition } = saved;
+                    await this.db
+                        .insert(r)
+                        .values({
+                            metric,
+                            version,
+                            revision: revision + 1,
+                            definition,
+                            formula,
+                            unit,
+                            savedBy: by,
+                            savedAt: at,
+                        })
+                        .run();
                 }
                 const { changes } = await this.db
                     .update(v)
@@ -170,9 +210,9 @@ export class SqliteMetrics implements MetricRepository {
                     throw new MetricMoved('revision', metric);
                 }
                 // Another draft may share it: whichever is published first has the formula.
-                const other = (await this.withFormula(formula, metric)).find((same) => same.published);
-                if (other) {
-                    throw new MetricMoved('formula', metric, other.metric);
+                const other = await this.holder(formula, metric);
+                if (other !== undefined) {
+                    throw new MetricMoved('formula', metric, other);
                 }
             }
         });
@@ -196,6 +236,13 @@ export class SqliteMetrics implements MetricRepository {
                     ),
                 )
                 .run();
+            if (Number(changes) > 0 && !archived) {
+                const current = (await this.get(name))?.versions.find((version) => version.publishedAt !== null);
+                const other = current && (await this.holder(current.formula, name));
+                if (other !== undefined) {
+                    throw new MetricMoved('formula', name, other);
+                }
+            }
             return Number(changes) > 0;
         });
     }

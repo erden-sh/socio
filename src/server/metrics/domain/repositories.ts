@@ -1,3 +1,5 @@
+import type { MetricUnit } from '@socio/shared/metrics/units';
+
 /** A metric's own row: who changes it, and how many times it changed. */
 export interface StoredMetric {
     name: string;
@@ -17,6 +19,8 @@ export interface MetricSave {
     definition: unknown;
     /** What it counts, whatever it's called (`formulaKey`). */
     formula: string;
+    /** What its figures were in when it was checked. */
+    unit: MetricUnit;
     savedBy: string;
     savedAt: number;
     /** The agent or socio it came through (`agent:<grantId>`, `socio:<dotId>`); null for the person's own. */
@@ -44,6 +48,7 @@ export interface MetricPublish {
     version: number;
     revision: number;
     formula: string;
+    unit: MetricUnit;
 }
 
 /**
@@ -83,10 +88,20 @@ export interface MetricRepository {
         save: MetricSave,
         options?: { agentDraftLimit?: number },
     ): Promise<'made' | 'taken' | 'draft_limit'>;
-    /** A save of `version`, a new draft when there is none; false when the live metric isn't at `baseRevision`. */
+    /**
+     * A save of `version`, a new draft when there is none; false when the live
+     * metric isn't at `baseRevision`. A published version keeps its formula.
+     */
     save(name: string, version: number, save: MetricSave, baseRevision: number): Promise<boolean>;
-    /** Every draft published, or `MetricMoved` thrown. */
+    /**
+     * Every draft published, or `MetricMoved` thrown. One whose unit isn't what
+     * it was saved with is saved again by who publishes it: they confirmed this one.
+     */
     publish(drafts: readonly MetricPublish[], by: string, at: number): Promise<void>;
-    /** Archived, or (`archived: false`) brought back; false when it isn't at `baseRevision` or already is so. */
+    /**
+     * Archived, or (`archived: false`) brought back; false when it isn't at
+     * `baseRevision` or already is so. `MetricMoved` when what it brings back
+     * counts what another published metric does now.
+     */
     archive(name: string, archived: boolean, by: string, at: number, baseRevision: number): Promise<boolean>;
 }

@@ -12,7 +12,8 @@ import { MODULE_IDS } from '@socio/shared/modules';
  *   stopped changing, `publishedRevision` the save that went live then.
  * - `metric_revisions`: every save, never updated or deleted. A version reads
  *   as its newest one, so a wording edit to a published version is one more
- *   row here and the words it replaced stay.
+ *   row here and the words it replaced stay. `unit` is what its figures were
+ *   in when it was saved: a column's settings can change under it.
  */
 export const metricsSchema: SchemaSet = {
     id: MODULE_IDS.metrics,
@@ -44,6 +45,7 @@ export const metricsSchema: SchemaSet = {
         version INTEGER NOT NULL CHECK(version > 0),
         definition TEXT NOT NULL,
         formula TEXT NOT NULL,
+        unit TEXT NOT NULL,
         savedBy TEXT NOT NULL,
         savedAt INTEGER NOT NULL,
         savedVia TEXT,
