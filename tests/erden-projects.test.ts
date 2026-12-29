@@ -241,6 +241,20 @@ it('says where in the files a problem’s word stands, and gives a rule’s own 
     expect(notes[0]!.params).toMatchObject({ name: 'Gone', file: 'a.shapes.ttl', line: 3 });
 });
 
+it('gives the reason a rule can’t be read by itself, for a sentence in any language', async () => {
+    const { service, create, check } = world();
+    const { id } = await create();
+    const problem = {
+        kind: 'rule_invalid',
+        why: 'minCount is no number.',
+        message: 'A rule can’t be read: minCount is no number.',
+    } as const;
+    check.mockResolvedValueOnce({ status: 'failed', problems: [problem] });
+    const [told] = (await service.check('alice', id)).problems;
+    expect(told).toMatchObject({ message: problem.message, params: { why: problem.why } });
+    expect(words.problems.rule_invalid.replace('{{why}}', String(told!.params!.why))).toBe(problem.message);
+});
+
 it('has words for every problem', () => {
     const runner = readFileSync('src/server/erden/contract.ts', 'utf8');
     const kinds = /ProblemKind =([^;]+);/
