@@ -466,9 +466,9 @@ export class Dashboards {
     /** The titles of the dashboards the person sees that read the column, themselves or through a metric, by title. */
     async using(userId: string, at: { dataset: string; table: string; column: string }) {
         const reader = readerOf(userId);
-        // A rows answer has the table's columns in their order, without the binary ones.
-        const kinds = [...this.ports.specs.fieldKinds(reader, at.dataset, at.table)];
-        const first = kinds.find(([, kind]) => kind !== 'blob')?.[0];
+        // The columns a rows answer has, as the compiler plans them: the first one labels rows without a label.
+        const { dataset, table } = at;
+        const first = this.ports.specs.validate(reader, { spec: { source: { dataset, table } } }).columns?.[0];
         const listed = (await this.listedFor(reader)).filter(
             ({ outline }) => outline.usesMetrics || listedOutline(outline).datasets?.includes(at.dataset),
         );

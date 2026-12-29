@@ -28,6 +28,13 @@ it.each([
     ['a table’s rows under an amount', block({ source: 'pay' }, { label: { column: 'amount', label: 'Amount' } })],
     ['a detail of rows', block(pay({}), { ...shows('amount'), detail: { query: { source: 'pay' }, label } })],
     [
+        'a detail’s comparison',
+        block(pay({}), {
+            columns: [{ column: 'n', label: 'N', comparison: 'amount', show: 'change' }],
+            detail: { query: { source: 'pay' }, label },
+        }),
+    ],
+    [
         'a tile of another block’s rows',
         {
             sources,

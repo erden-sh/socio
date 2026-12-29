@@ -243,7 +243,12 @@ function showsColumn(
             if (!block.detail.label && first !== undefined) {
                 has(first);
             }
-            block.columns.forEach((c) => has(c.column));
+            for (const { column: figure, comparison } of block.columns) {
+                has(figure);
+                if (comparison) {
+                    has(comparison);
+                }
+            }
         }
     }
     if (answers.size) {

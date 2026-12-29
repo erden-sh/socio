@@ -113,7 +113,10 @@ async function world(flags: Record<string, boolean> = {}) {
                 layout: { rows: [{ blocks: ['total'] }] },
             },
         } as never);
-    return { dot, data, dataset, approvals, platform, workspace, context, tools, propose, field, dashboard };
+    return {
+        ...{ dot, data, dataset, approvals, platform, workspace, context },
+        ...{ tools, propose, field, dashboard, dashboards, writer },
+    };
 }
 
 const t = ((key: string, values: Record<string, unknown> = {}) => {
@@ -258,6 +261,33 @@ it('makes one card of the same question asked at once', async () => {
     expect(asked.map((one) => one.status).sort()).toEqual(['pending_approval', 'waiting_for_approval']);
     expect(asked[0].id).toBe(asked[1].id);
     expect(await f.approvals.list('alice', { status: 'pending' })).toHaveLength(1);
+});
+
+it('labels a detail’s rows as the query answers them: never by a binary key', async () => {
+    const f = await world();
+    const columns = [
+        { name: 'id', type: 'BLOB' as const, primaryKey: true },
+        { name: 'amount', type: 'INTEGER' as const },
+        { name: 'kind', type: 'TEXT' as const },
+    ];
+    await f.data.write(f.writer, f.dataset, { op: 'create_table', input: { table: 'scans', columns } });
+    const query = { source: 's', groupBy: [{ field: 'kind' }], measures: [{ name: 'n', op: 'count' }] };
+    const block = {
+        ...{ type: 'table', title: 'Scans', query, label: { column: 'kind', label: 'Kind' } },
+        ...{ columns: [{ column: 'n', label: 'N' }], detail: { query: { source: 's' } } },
+    };
+    const sources = { s: { dataset: f.dataset, table: 'scans' } };
+    const definition = {
+        schema: 1,
+        title: 'Scans',
+        sources,
+        blocks: { b: block },
+        layout: { rows: [{ blocks: ['b'] }] },
+    };
+    await f.dashboards.create('alice', { definition } as never);
+    const using = (column: string) => f.dashboards.using('alice', { dataset: f.dataset, table: 'scans', column });
+    expect(await using('amount')).toEqual(['Scans']);
+    expect(await using('id')).toEqual([]);
 });
 
 it('takes a column in any case as the one it is', async () => {
