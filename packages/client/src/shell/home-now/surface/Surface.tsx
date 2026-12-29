@@ -142,6 +142,10 @@ export function Surface({
 
     const nameOf = (type: string) => placeText(type).title;
     const add = (block: NewBlock) => {
+        // The gallery is still on its way out after Done.
+        if (!editing) {
+            return;
+        }
         const now = live.current;
         const from = now.materialized();
         if (from.widgets.length >= HOME_WIDGET_LIMIT) {
@@ -373,9 +377,10 @@ export function Surface({
                                     onDragStartCapture={editing ? (event) => event.preventDefault() : undefined}
                                     editing={editing}
                                     onContextMenu={(event) => {
+                                        // Holding a link outside Edit keeps the browser's own menu.
                                         if (
                                             active.current ||
-                                            (event.nativeEvent as PointerEvent).pointerType === 'touch'
+                                            (editing && (event.nativeEvent as PointerEvent).pointerType === 'touch')
                                         ) {
                                             event.preventDefault();
                                         }

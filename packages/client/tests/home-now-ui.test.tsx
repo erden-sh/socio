@@ -450,3 +450,44 @@ describe('asking a socio', () => {
         await until(() => document.body.textContent!.includes('That didn’t work.'), 'the failure');
     });
 });
+
+it('takes nothing from an answer that was still coming at Done, even once Edit is open again', async () => {
+    chatted();
+    let answer = () => {};
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) =>
+        input.includes('/api/copilotkit/')
+            ? new Promise<Response>((resolve) => {
+                  answer = () =>
+                      resolve(
+                          new Response(
+                              [
+                                  { type: 'TOOL_CALL_START', toolCallId: 'c1', toolCallName: 'arrange_home' },
+                                  {
+                                      type: 'TOOL_CALL_RESULT',
+                                      toolCallId: 'c1',
+                                      content: JSON.stringify({ operations: [{ op: 'remove', place: 'upcoming' }] }),
+                                  },
+                              ]
+                                  .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+                                  .join(''),
+                          ),
+                      );
+              })
+            : server(input, init),
+    );
+    await editHome();
+    const box = find<HTMLInputElement>('[data-slot="home-say"] input')!;
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, 'hide it');
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await press('[data-slot="home-say"] button[type="submit"]');
+    await press('[data-action="done"]');
+    await press('[data-action="edit"]');
+    await act(async () => {
+        answer();
+        await new Promise((done) => setTimeout(done, 50));
+    });
+    expect(blocks()).toContain('upcoming');
+    expect(saves).toEqual([]);
+});

@@ -85,9 +85,6 @@ function PersonHome() {
     const arranged = proposal && arrangeHome(layout.doc, proposal);
     const doc = arranged ? arranged.layout : layout.doc;
     const [editing, setEditing] = useState(false);
-    /** A socio's answer that comes after Done changes nothing. */
-    const open = useRef(false);
-    open.current = editing;
     const [adding, setAdding] = useState(false);
     const [choosing, setChoosing] = useState<string>();
     const surface = useRef<SurfaceHandle>(null);
@@ -428,9 +425,6 @@ function PersonHome() {
                     {editing && !fresh && !newer && (
                         <Say
                             onPropose={(operations) => {
-                                if (!open.current) {
-                                    return false;
-                                }
                                 const changes = !sameHome(arrangeHome(layout.doc, operations).layout, layout.doc);
                                 if (changes) {
                                     setProposal(operations);
