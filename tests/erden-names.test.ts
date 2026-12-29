@@ -53,6 +53,22 @@ it('puts what a prefix’s address ends in before its names, however long, until
     }
 });
 
+it('makes no copy of the wanted names for each prefix', async () => {
+    let copies = 0;
+    class Counted extends Set<string> {
+        override [Symbol.iterator]() {
+            copies++;
+            return super[Symbol.iterator]();
+        }
+    }
+    const wanted = new Counted(Array.from({ length: 2000 }, (_, i) => `v-Thing${i}`));
+    const prefixes = Array.from({ length: 5000 }, (_, i) => `@prefix p${i}: <https://example.com/x#v-> .\n`);
+    const known = await knownNames({ 'w.ttl': `${prefixes.join('')}p4999:Thing7 a p0:Thing8 .` }, wanted);
+    expect([...known].sort()).toEqual(['v-Thing7', 'v-Thing8']);
+    // 5,000 of them took hundreds of MB.
+    expect(copies).toBeLessThan(3);
+});
+
 it('holds the server for a moment only, on the biggest project there is', async () => {
     const lines = (line: string) => line.repeat(Math.floor((256 * 1024) / line.length));
     const files = {
