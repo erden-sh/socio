@@ -12,7 +12,7 @@ const INK: Record<JsonTokenKind, string | undefined> = {
     space: undefined,
     plain: undefined,
 };
-/** The longest text colored, in characters: a longer one takes the browser too long, and shows plain. */
+/** The longest text colored, in characters. A longer one shows plain, to keep the page's pieces few. */
 const COLORED = 64 * 1024;
 
 /** Tokens a line at a time: one that spans lines, such as a long string, is on each of them. */
