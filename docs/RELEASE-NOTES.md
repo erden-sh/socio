@@ -55,7 +55,7 @@ Dashboards can stop a publish when a check fails, go back to draft or out of the
 
 ### Changed
 
-- **Publishing:** publishing publishes the version the person saw, and first says how many other people in the Space will see it and how many of them can't read all of its data. A publish with an invalid JSON body or a wrong `baseVersion` answers 400. (analytics-1)
+- **Publishing:** publishing publishes the version the person saw, and first says how many other people in the Space will see it and how many of them can't read all of its data. A publish with an invalid JSON body or a malformed `baseVersion` answers 400, and one based on an older version answers 409. (analytics-1)
 
 - **Saving:** saving a dashboard without changing anything no longer makes a new version. A definition's `$schema` line is accepted but never stored. (analytics-1)
 
@@ -63,7 +63,7 @@ Dashboards can stop a publish when a check fails, go back to draft or out of the
 
 - **Approvals** lists every pending request. (socio-196)
 
-- **Plugin services update start-first:** the new copy starts before the old one stops, and the update is logged once it is healthy. (socio-194)
+- **Plugin services update start-first:** for a plugin without persistent volumes, the new copy starts before the old one stops; plugins with volumes still stop first. An update is logged once it is healthy. (socio-194)
 
 - The help page describes dashboard actions on the phone that arrive with Socio app 0.2.23. (analytics-1)
 
