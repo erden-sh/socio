@@ -100,6 +100,8 @@ export interface SpecRow {
     cut?: BucketCut[];
     /** The group holds rows that aren't verified. */
     unverified?: true;
+    /** A row behind a figure: what it brings to each measure that takes it (`RowBehind.brings`). */
+    brings?: Record<string, string | null>;
 }
 
 /** A window as the answer covers it: its dates in the spec's zone, and whether it contains today. */
@@ -117,7 +119,7 @@ export interface SpecResult {
     /**
      * The total row (`totals: true`), computed by the database over the
      * same filters and windows, so it is right even when `rows` is cut
-     * short. For a view, `{ count }`. Running values have none.
+     * short. For a view, `{ count }`; for the rows behind a figure, `{ rows, counted }`. Running values have none.
      */
     totals: Record<string, SpecCell> | null;
     /** A metric query's: why its empty totals are. */
