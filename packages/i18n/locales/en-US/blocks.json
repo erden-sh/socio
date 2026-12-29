@@ -1,4 +1,5 @@
 {
+    "no-value": "No value",
     "state": {
         "loading": "Loading…",
         "error": "Couldn’t load this block",

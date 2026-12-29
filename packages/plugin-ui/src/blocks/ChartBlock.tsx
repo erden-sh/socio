@@ -22,7 +22,7 @@ export interface ChartBlockProps extends ChartInput {
     description?: string;
     /** What the x axis is, for the table's first column and the summary ("Month"). */
     xLabel: string;
-    result?: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'truncated' | 'today'>;
+    result?: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'truncated' | 'today' | 'users'>;
     /** Bars: stacked (the default) or side by side. */
     stacked?: boolean;
     /** Instead of the chart: loading, an error, no access, or nothing to show. */
@@ -55,6 +55,7 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
                       bucket: props.bucket,
                       series: props.series,
                       comparison: props.comparison,
+                      noValue: t('blocks:no-value'),
                   })
                 : undefined,
         // oxlint-disable-next-line react/exhaustive-deps -- the labels follow the locale.

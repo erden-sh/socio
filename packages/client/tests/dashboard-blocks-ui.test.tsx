@@ -649,6 +649,74 @@ describe('charts', () => {
         }
     });
 
+    it('says a choice’s label, a person’s name and "No value", in tables, their details and charts', async () => {
+        const net = { name: 'net', measure: 'net', kind: 'number', role: 'measure' } as const;
+        const options = [{ id: 'north', label: 'North' }];
+        const region = { name: 'region', kind: 'select', role: 'group', options } as const;
+        const byRegion = result(
+            [region, net],
+            [
+                { values: { region: 'north', net: 3 } },
+                // A choice since removed, a row without one, and the values that aren't choices.
+                { values: { region: 'gone', net: 2 } },
+                { values: { region: null, net: 1 } },
+                { values: { region: null, net: 4 }, other: true },
+            ],
+        );
+        const byOwner = result(
+            [{ name: 'owner', kind: 'person', role: 'group' }, { ...region, role: 'field' }, net],
+            [{ values: { owner: 'u1', region: 'north', net: 3 } }, { values: { owner: null, region: null, net: 1 } }],
+            { users: { u1: { name: 'Ada' } } },
+        );
+        const loadDetail = vi.fn(async () => byOwner);
+        const view = render(
+            <DataTable
+                title="Net"
+                result={byRegion}
+                label={{ column: 'region', label: 'Region' }}
+                columns={[
+                    { column: 'region', label: 'Region' },
+                    { column: 'net', label: 'Net' },
+                ]}
+                detailLabel={{ column: 'owner', label: 'Owner' }}
+                loadDetail={loadDetail}
+            />,
+        );
+        const rows = (inside: string) =>
+            [...view.querySelectorAll(`tbody tr${inside}`)].map((row) =>
+                [...row.querySelectorAll('th, td')].map((cell) => cell.textContent),
+            );
+        expect(rows(':not([data-detail])')).toEqual([
+            ['North', 'North', '3'],
+            ['gone', 'gone', '2'],
+            ['No value', '—', '1'],
+            ['', '—', '4'],
+        ]);
+        await act(async () => view.querySelector<HTMLButtonElement>('.block-fold')!.click());
+        // Opened by what the row holds, not by what it says.
+        expect(loadDetail).toHaveBeenCalledWith(byRegion.rows[0]);
+        expect(rows('[data-detail]')).toEqual([
+            ['Ada', 'North', '3'],
+            ['No value', '—', '1'],
+        ]);
+        render(
+            <BarChart
+                title="Net"
+                result={byRegion}
+                x="region"
+                xLabel="Region"
+                series={[{ column: 'net', label: 'Net' }]}
+                view="table"
+            />,
+        );
+        expect([...host.querySelectorAll('tbody th')].map((cell) => cell.textContent)).toEqual([
+            'North',
+            'gone',
+            'No value',
+            '',
+        ]);
+    });
+
     it('names each card by its own heading, whatever its title', () => {
         const view = render(
             <>

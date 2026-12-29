@@ -140,7 +140,7 @@ import {
 import { formulaKey } from './formula.js';
 import { levelHistory, recordingOf, type LevelSamples, type NotedFigure } from './level-history.js';
 import { recordedLevels } from './recorded.js';
-import { choicesOf, splitsOf } from './splits.js';
+import { choicesOf, optionsOf, splitsOf } from './splits.js';
 
 /** A refused request, answered as `{ error, code, … }` with `status`. */
 export class MetricError extends Error {
@@ -1468,6 +1468,7 @@ export class Metrics implements MetricUsesShape {
             return { samples, ...(first === undefined ? {} : { first }) };
         };
         const sampled = new Map(splitsOf(this.ports.specs, reader, definition).map((split) => [split.field, split]));
+        const options = optionsOf(this.ports.specs, reader, definition);
         const [split, ...more] = splits;
         const never = split !== undefined && !more.length ? sampled.get(split)?.why : undefined;
         const kept: LevelKept = {
@@ -1477,6 +1478,7 @@ export class Metrics implements MetricUsesShape {
                 kind: sampled.get(field)?.kind ?? 'text',
                 role: 'group',
                 field,
+                ...(options.get(field)?.length ? { options: options.get(field) } : {}),
             })),
             ...(never ? { never } : {}),
             ...(split === undefined || more.length || never

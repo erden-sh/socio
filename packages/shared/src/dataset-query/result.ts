@@ -34,6 +34,8 @@ export interface SpecColumn {
     /** A currency measure's ISO 4217 code, and whether it is in minor units (cents). */
     currency?: string;
     minorUnits?: boolean;
+    /** The choices of a one-of-a-list field, as its settings name them now: the rows hold their ids. */
+    options?: readonly { id: string; label: string }[];
 }
 
 export type SpecCell = string | number | boolean | null;

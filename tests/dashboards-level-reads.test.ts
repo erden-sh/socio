@@ -445,3 +445,29 @@ it('leaves a level empty in what a month opens to, and gives the figures beside 
     const { totals } = await row(await f.make({ ...open, ...dated }, {}, compared));
     expect(totals).toMatchObject({ open_orders: null, 'open_orders:previous': null, gross_sales: 500 });
 });
+
+it('sends a choice’s label with its column, from the table and from samples alone, as it is named now', async () => {
+    const f = await world();
+    await f.keep('2026-11-30', [{ group: 'n', value: 400 }]);
+    const live = await f.make({ metric: 'gross_sales', window: NOVEMBER, groupBy: ['region'] });
+    const past = await f.make({ ...open, window: NOVEMBER, groupBy: ['region'] });
+    const region = async (id: string) => (await f.result(id)).columns.find(({ name }) => name === 'region');
+    const named = (label: string) => ({
+        ...{ name: 'region', kind: 'select', role: 'group', field: 'region' },
+        options: [
+            { id: 'n', label },
+            { id: 's', label: 'South' },
+        ],
+    });
+    expect(await region(live)).toEqual(named('North'));
+    expect(await region(past)).toEqual(named('North'));
+    // The rows keep the id: what a row is opened by.
+    expect((await f.result(live)).rows.map(({ values }) => values.region)).toContain('n');
+    const options = [
+        { id: 'n', label: 'Far North', color: 'green' },
+        { id: 's', label: 'South', color: 'blue' },
+    ];
+    await f.declare(f.sales, 'region', { kind: 'select', settings: { options } }, 1);
+    expect(await region(live)).toEqual(named('Far North'));
+    expect(await region(past)).toEqual(named('Far North'));
+});

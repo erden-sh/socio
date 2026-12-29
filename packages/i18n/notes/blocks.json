@@ -1,4 +1,5 @@
 {
+    "no-value": "Label of the row in a dashboard's table, or the column in its chart, for the records that have no value in the field it is grouped by (orders without a region). The same words as the group without a value in a dataset's views.",
     "state.loading": "Read by screen readers while a dashboard block (a chart, a table, a number tile) waits for its figures.",
     "state.error": "A dashboard block's one-line message when its figures failed to load. The _figure form is on a single number tile.",
     "state.retry": "Link-style button under a block that failed to load; it asks for the figures again.",

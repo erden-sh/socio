@@ -243,6 +243,44 @@ describe('the blocks', () => {
         );
     });
 
+    it('says a choice’s label, a person’s name and "No value" in tables and charts, and opens rows by their ids', () => {
+        const net = { name: 'net', measure: 'net', kind: 'number', role: 'measure' } as const;
+        const options = [{ id: 'north', label: 'North' }];
+        const by = (name: string, kind: 'select' | 'person') =>
+            result(
+                [{ name, kind, role: 'group', ...(kind === 'select' ? { options } : {}) }, net],
+                [
+                    { values: { [name]: kind === 'select' ? 'north' : 'u1', net: 3 } },
+                    { values: { [name]: null, net: 1 } },
+                ],
+                { users: { u1: { name: 'Ada' } } },
+            );
+        const answers = { by_month: by('month', 'person'), by_region: by('region', 'select') };
+        const run: DashboardRunResponse = {
+            ...salesRun,
+            blocks: {
+                ...salesRun.blocks,
+                by_month: { status: 'ok', result: answers.by_month },
+                by_region: { status: 'ok', result: answers.by_region },
+            },
+        };
+        const chart = {
+            ...definition,
+            blocks: {
+                ...definition.blocks,
+                by_month: { ...definition.blocks.by_month!, x: 'month', bucket: undefined },
+            },
+        } as ReadDefinition;
+        const noValue = en(dashboards('no-value'));
+        const table = byName(blocks(run, { noValue }), 'by_region');
+        expect(table.kind === 'table' && table.table?.rows.map(({ key, label }) => [key, label])).toEqual([
+            ['["north"]', 'North'],
+            ['[null]', 'No value'],
+        ]);
+        const drawn = byName(blocks(run, { definition: chart, noValue }), 'by_month');
+        expect(drawn.kind === 'chart' && drawn.chart?.model.titles).toEqual(['Ada', 'No value']);
+    });
+
     it('marks the chart buckets and table rows that hold unverified figures, without a check naming them', () => {
         type Ok = { result: ReturnType<typeof result> };
         const months = (salesRun.blocks.by_month as Ok).result;

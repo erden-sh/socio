@@ -168,6 +168,7 @@ function Dashboard({ id }: { id: string }) {
                   open: state.open,
                   details: state.details,
                   now: Date.now(),
+                  noValue: say(dashboards('no-value')),
               });
     const shown = { ...state, now: Date.now() };
     const line = runLine(shown);

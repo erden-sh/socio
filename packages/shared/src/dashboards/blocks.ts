@@ -262,6 +262,31 @@ export function bucketLabel(value: SpecCell, bucket: Bucket | undefined, size: '
     }
 }
 
+/** A choice's label or a person's name for the id a cell holds; anything else, or an id nobody knows now, as it is. */
+export function cellName(value: SpecCell, column: SpecColumn | undefined, users: SpecResult['users']): SpecCell {
+    if (typeof value !== 'string') {
+        return value;
+    }
+    const choice = column?.options?.find(({ id }) => id === value)?.label;
+    return choice ?? (column?.kind === 'person' && users && Object.hasOwn(users, value) ? users[value]!.name : value);
+}
+
+/** A row's label as it is read: its bucket, its choice's or person's name, its value, or `noValue` without one. */
+export function rowLabel(
+    result: Pick<SpecResult, 'columns' | 'users'>,
+    row: Pick<SpecRow, 'values' | 'other'>,
+    label: { column: string; bucket?: Bucket },
+    size: 'short' | 'full',
+    noValue: string,
+): string {
+    const value = row.values[label.column] ?? null;
+    // The values that aren't choices, together, are no row without a value.
+    if (value === null) {
+        return row.other ? '' : noValue;
+    }
+    return bucketLabel(cellName(value, columnOf(result, label.column), result.users), label.bucket, size);
+}
+
 /** A chart's series as a block names it: a measure column and its label. */
 export interface SeriesInput {
     column: string;
@@ -277,6 +302,8 @@ export interface ChartInput {
     series: SeriesInput[];
     /** A comparison window's column (`net:previous_year`), drawn in gray. */
     comparison?: SeriesInput;
+    /** What a column without a value on the x axis is called ("No value"). */
+    noValue?: string;
 }
 
 export interface ChartSeries {
@@ -322,13 +349,15 @@ export const rowPartial = (row: SpecRow) => {
 };
 
 /** The series, labels and markers a chart draws from `result`. */
-export function chartModel(result: Pick<SpecResult, 'columns' | 'rows'>, input: ChartInput): ChartModel {
+export function chartModel(result: Pick<SpecResult, 'columns' | 'rows' | 'users'>, input: ChartInput): ChartModel {
     const rows = result.rows;
+    const x = { column: input.x, bucket: input.bucket };
+    const labels = (size: 'short' | 'full') => rows.map((row) => rowLabel(result, row, x, size, input.noValue ?? ''));
     const column = columnOf(result, input.series[0]?.column ?? '');
     const values = (name: string) => rows.map((row) => figure(row.values[name]));
     return {
-        labels: rows.map((row) => bucketLabel(row.values[input.x] ?? null, input.bucket, 'short')),
-        titles: rows.map((row) => bucketLabel(row.values[input.x] ?? null, input.bucket, 'full')),
+        labels: labels('short'),
+        titles: labels('full'),
         series: input.series.map((series) => ({ label: series.label, values: values(series.column) })),
         ...(input.comparison
             ? { comparison: { label: input.comparison.label, values: values(input.comparison.column) } }

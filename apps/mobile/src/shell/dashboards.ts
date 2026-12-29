@@ -10,6 +10,7 @@ import {
 } from '@socio/shared/dashboards/api';
 import {
     bucketLabel,
+    cellName,
     change,
     chartModel,
     chartNote,
@@ -48,7 +49,7 @@ import {
 } from '@socio/shared/dashboards/evaluate';
 import { keptFigures, keptNote, keptTime, type ShownRun } from '@socio/shared/dashboards/kept';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
-import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
+import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { NAMED_WINDOWS, type QueryWindow, RELATIVE_UNITS, type RelativeUnit } from '@socio/shared/dataset-query/spec';
 import { dateTimeFormat, numberFormat } from '@socio/shared/locale';
 
@@ -302,15 +303,18 @@ export function columnOrTime(
     return time === undefined ? { name, fellBack: false } : { name: time.name, fellBack: true };
 }
 
-/** A label cell's words: a bucket's start, a datetime in the run's zone, else the value as text. */
+/** A label cell's words: a bucket's start, a datetime in the run's zone, a choice's or person's name, else the value as text. */
 export function labelText(
-    value: SpecCell | undefined,
-    column: SpecColumn | undefined,
-    bucket: Bucket | undefined,
+    result: Pick<SpecResult, 'columns' | 'users'>,
+    row: Pick<SpecRow, 'values' | 'other'>,
+    { column: name, bucket }: { column: string; bucket: Bucket | undefined },
     timeZone: string,
+    noValue: string,
 ): string {
-    if (value === null || value === undefined) {
-        return '—';
+    const column = columnOf(result, name);
+    const value = cellName(row.values[name] ?? null, column, result.users);
+    if (value === null) {
+        return row.other ? '—' : noValue;
     }
     if (bucket !== undefined) {
         return bucketLabel(value, bucket, 'full');
@@ -703,13 +707,18 @@ function noteWords({ key, values }: NoteText): Words {
     return dashboards(`chart.${key}`, Object.fromEntries(filled));
 }
 
-function chartView(block: Extract<DashboardBlock, { type: 'bar' | 'line' }>, result: SpecResult): ChartView {
+function chartView(
+    block: Extract<DashboardBlock, { type: 'bar' | 'line' }>,
+    result: SpecResult,
+    noValue: string,
+): ChartView {
     const x = columnOrTime(result, block.x).name;
     const input = {
         x,
         ...(block.bucket ? { bucket: block.bucket } : {}),
         series: block.series,
         ...(block.comparison ? { comparison: block.comparison } : {}),
+        noValue,
     };
     const model = chartModel(result, input);
     const note = chartNote(result, input, model);
@@ -735,7 +744,7 @@ function chartView(block: Extract<DashboardBlock, { type: 'bar' | 'line' }>, res
 type TableBlock = Extract<DashboardBlock, { type: 'table' }>;
 
 function cellsOf(
-    source: Pick<SpecResult, 'columns' | 'totals'>,
+    source: Pick<SpecResult, 'columns' | 'totals' | 'users'>,
     values: SpecRow['values'],
     columns: TableBlock['columns'],
     total: boolean,
@@ -760,9 +769,14 @@ function cellsOf(
                 share: Math.min(1, Math.abs(share)),
             };
         }
-        const raw = values[column.column];
+        const raw = values[column.column] ?? null;
         return {
-            text: value !== null ? formatFigure(value, spec) : raw === null || raw === undefined ? '—' : String(raw),
+            text:
+                value !== null
+                    ? formatFigure(value, spec)
+                    : raw === null
+                      ? '—'
+                      : String(cellName(raw, spec, source.users)),
         };
     });
 }
@@ -775,18 +789,18 @@ function rowsOf(
     block: TableBlock,
     label: { column: string; bucket: Bucket | undefined },
     timeZone: string,
+    noValue: string,
 ): TableRowView[] {
-    const labelColumn = columnOf(result, label.column);
     return result.rows.map((row) => ({
         key: tableRowKey(result, row, block.label.column),
-        label: labelText(row.values[label.column], labelColumn, label.bucket, timeZone),
+        label: labelText(result, row, label, timeZone, noValue),
         partial: rowPartial(row),
         unverified: row.unverified === true,
         cells: cellsOf(result, row.values, block.columns, false),
     }));
 }
 
-function detailView(block: TableBlock, detail: RowDetail | undefined, timeZone: string): DetailView {
+function detailView(block: TableBlock, detail: RowDetail | undefined, timeZone: string, noValue: string): DetailView {
     if (detail === undefined || detail.status === 'loading') {
         return { kind: 'loading' };
     }
@@ -815,7 +829,13 @@ function detailView(block: TableBlock, detail: RowDetail | undefined, timeZone: 
     const column = columnOrTime(result, named);
     return {
         kind: 'rows',
-        rows: rowsOf(result, block, { column: column.name, bucket: column.fellBack ? 'day' : undefined }, timeZone),
+        rows: rowsOf(
+            result,
+            block,
+            { column: column.name, bucket: column.fellBack ? 'day' : undefined },
+            timeZone,
+            noValue,
+        ),
         truncated: truncatedLine(result),
     };
 }
@@ -824,6 +844,7 @@ function tableView(
     block: TableBlock,
     result: SpecResult,
     timeZone: string,
+    noValue: string,
     open: readonly string[],
     details: Readonly<Record<string, RowDetail>>,
     name: string,
@@ -844,12 +865,12 @@ function tableView(
     return {
         label: block.label.label,
         columns: block.columns.map((column) => column.label),
-        rows: rowsOf(result, block, { column: label.name, bucket }, timeZone).map((row) => {
+        rows: rowsOf(result, block, { column: label.name, bucket }, timeZone, noValue).map((row) => {
             const isOpen = opens && open.includes(row.key);
             return {
                 ...row,
                 open: isOpen,
-                detail: isOpen ? detailView(block, details[detailKey(name, row.key)], timeZone) : null,
+                detail: isOpen ? detailView(block, details[detailKey(name, row.key)], timeZone, noValue) : null,
             };
         }),
         total: result.totals ? cellsOf(result, result.totals, block.columns, true) : null,
@@ -873,6 +894,8 @@ export interface BlocksInput {
     readonly details: Readonly<Record<string, RowDetail>>;
     /** The device's clock, for "Checked 3 minutes ago". */
     readonly now: number;
+    /** What a row without a value is called, in the app's language ("No value"); a dash when it isn't given. */
+    readonly noValue?: string;
 }
 
 /**
@@ -880,7 +903,7 @@ export interface BlocksInput {
  * its figures, or why it has none (loading, the person can't read its source, its error's line).
  */
 export function dashboardBlocks(input: BlocksInput): BlockView[] {
-    const { definition, run } = input;
+    const { definition, run, noValue = '—' } = input;
     const figures = figuresOf(run);
     const ran = run !== null;
     const views: BlockView[] = [];
@@ -893,7 +916,7 @@ export function dashboardBlocks(input: BlocksInput): BlockView[] {
             if (!shown(block, run, figures)) {
                 continue;
             }
-            const view = blockView(name, block, input, figures, ran);
+            const view = blockView(name, block, input, figures, ran, noValue);
             if (view !== null) {
                 views.push(view);
             }
@@ -908,6 +931,7 @@ function blockView(
     input: BlocksInput,
     figures: DashboardFigures,
     ran: boolean,
+    noValue: string,
 ): BlockView | null {
     const { run } = input;
     const note = keptNote(name, block, run);
@@ -936,7 +960,7 @@ function blockView(
                 state:
                     state ??
                     (result && result.rows.length === 0 ? { kind: 'empty', line: dashboards('block.empty') } : null),
-                chart: result && result.rows.length > 0 ? chartView(block, result) : null,
+                chart: result && result.rows.length > 0 ? chartView(block, result, noValue) : null,
                 unverified: blockUnverified(block, figures),
             };
         case 'table':
@@ -948,7 +972,7 @@ function blockView(
                     (result && result.rows.length === 0 ? { kind: 'empty', line: dashboards('block.empty') } : null),
                 table:
                     result && result.rows.length > 0
-                        ? tableView(block, result, timeZone, input.open[name] ?? [], input.details, name)
+                        ? tableView(block, result, timeZone, noValue, input.open[name] ?? [], input.details, name)
                         : null,
                 unverified: blockUnverified(block, figures),
             };
