@@ -183,6 +183,8 @@ export interface ApprovalRequestRepository {
         state: ContinuationState,
         options?: { continuationId?: string; detail?: string | null },
     ): Promise<void>;
+    /** Approved requests whose action a stopped process was running, with no outcome recorded. */
+    interrupted(): Promise<ApprovalRequest[]>;
     /**
      * Continuations a stopped process was running end as failed with
      * `detail`; decisions it was still carrying out wait again.

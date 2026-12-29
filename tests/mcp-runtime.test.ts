@@ -242,6 +242,39 @@ it('records unknown delivery without resending on authorization failures or rest
         expect(attempts).toBe(1);
     }
 });
+it('says how an approved call ended when the process stopped before the approval did', async () => {
+    const cases = {
+        sending: { status: 'approved', outcomeUnknown: true, outcome: expect.stringContaining('isn’t known') },
+        failed: { status: 'failed', outcome: expect.stringContaining('answered with an error') },
+        succeeded: { status: 'approved', outcome: expect.stringContaining('completed') },
+        planned: { status: 'failed', outcome: expect.stringContaining('not sent') },
+    };
+    for (const [state, told] of Object.entries(cases)) {
+        const f = await fixture();
+        const ask = () =>
+            f.runtime.request(f.turn, { connection_id: f.row.id, tool: 'read_records', arguments: { limit: 1 } });
+        const before = await ask();
+        const earlier = await f.approvals.decide(before.id, 'alice', true);
+        const pending = await ask();
+        // As the stopped process left them.
+        f.workspace.db
+            .prepare(
+                "UPDATE approval_requests SET status='approved', decidedVia='user', continuation='deciding' WHERE id=?",
+            )
+            .run(pending.id);
+        f.workspace.db.prepare('UPDATE mcp_calls SET state=? WHERE id=?').run(state, pending.call_id);
+        const sent = f.calls().length;
+        // Either recovery may come first.
+        if (state === 'sending') {
+            await f.repository.recoverCalls(Date.now());
+        }
+        await f.approvals.endRunningContinuations('Restarted.');
+        expect(await f.approvals.get(pending.id, 'alice')).toMatchObject(told);
+        expect(f.calls()).toHaveLength(sent);
+        // One decided and told before stays as it was.
+        expect((await f.approvals.get(before.id, 'alice')).outcome).toBe(earlier.outcome);
+    }
+});
 it('revokes active operations and suppresses late results after disconnect or stop', async () => {
     for (const action of ['disconnect', 'stop', 'catalog', 'deactivate']) {
         const f = await fixture(),

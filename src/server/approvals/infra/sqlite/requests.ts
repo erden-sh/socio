@@ -271,7 +271,7 @@ export class SqliteRequests extends SqliteRepository implements ApprovalRequestR
                 .set({
                     outcome,
                     undoData: undoData === undefined ? null : JSON.stringify(undoData),
-                    ...(unknown ? { outcomeUnknown: 1 } : {}),
+                    outcomeUnknown: unknown ? 1 : null,
                 })
                 .where(eq(approvalRequests.id, id));
         });
@@ -287,7 +287,7 @@ export class SqliteRequests extends SqliteRepository implements ApprovalRequestR
         return this.write('record approval failure', async () => {
             await this.db
                 .update(approvalRequests)
-                .set({ status: 'failed', outcome })
+                .set({ status: 'failed', outcome, outcomeUnknown: null })
                 .where(eq(approvalRequests.id, id));
         });
     }
@@ -310,6 +310,20 @@ export class SqliteRequests extends SqliteRepository implements ApprovalRequestR
                 })
                 .where(inArray(approvalRequests.id, [...ids]));
         });
+    }
+
+    async interrupted() {
+        const rows = await this.db
+            .select()
+            .from(approvalRequests)
+            .where(
+                and(
+                    eq(approvalRequests.continuation, 'deciding'),
+                    eq(approvalRequests.status, 'approved'),
+                    isNull(approvalRequests.outcome),
+                ),
+            );
+        return rows.map(request);
     }
 
     endRunning(detail: string) {

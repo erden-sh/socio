@@ -763,5 +763,7 @@ it('leaves decisions made while draining to the next process, which carries on',
     await f.settled(id);
     expect((await f.view(id)).continuation?.status).toBe('done');
     expect((await f.view(cut)).continuation?.id).toBe((await f.view(id)).continuation?.id);
+    // Nobody knows whether the cut-off action worked: never told as done.
+    expect(await f.view(cut)).toMatchObject({ status: 'approved', outcomeUnknown: true });
     expect(f.chats).toHaveLength(2);
 });

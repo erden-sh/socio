@@ -20,6 +20,8 @@ import { validateMcpInput } from './schema.js';
 
 const CAPABILITY = 'external.mcp';
 
+type Ending = 'succeeded' | 'failed' | 'unknown' | 'not_sent';
+
 /** What the person and the socio read on the approval. Never a provider's own words, codes or credentials. */
 const DONE = (callId: string) =>
     `External call ${callId} completed. Read its durable result with read_mcp_call_result; do not repeat the call.`;
@@ -63,6 +65,18 @@ export class McpRuntime implements McpToolsShape {
             manualOnly: true,
             auto: { allowed: false },
             execute: (record) => this.execute(record),
+            // Its call's own record outlives the process that sent it.
+            interrupted: ({ userId, payload }) => {
+                const state = this.connections.repository.call(userId, payload.callId)?.state;
+                return this.ending(
+                    payload.callId,
+                    state === 'succeeded' || state === 'failed'
+                        ? state
+                        : state === 'planned' || state === 'cancelled'
+                          ? 'not_sent'
+                          : 'unknown',
+                );
+            },
         });
     }
     private access(userId: string, dotId: string, threadId: string | null) {
@@ -203,8 +217,10 @@ export class McpRuntime implements McpToolsShape {
      * request; one cut off after it was sent is neither done nor failed.
      */
     private async execute(record: ApprovalRecord<Payload>): Promise<ApprovalExecution> {
-        const { callId } = record.payload;
-        const ended = await this.send(record);
+        return this.ending(record.payload.callId, await this.send(record));
+    }
+    /** What the approval says of a call that ended so. */
+    private ending(callId: string, ended: Ending): ApprovalExecution {
         if (ended === 'unknown') {
             return { outcome: UNKNOWN, unknown: true };
         }
@@ -213,7 +229,7 @@ export class McpRuntime implements McpToolsShape {
         }
         return { outcome: DONE(callId) };
     }
-    private async send(record: ApprovalRecord<Payload>): Promise<'succeeded' | 'failed' | 'unknown' | 'not_sent'> {
+    private async send(record: ApprovalRecord<Payload>): Promise<Ending> {
         const { payload, userId, dotId, threadId } = record;
         this.access(userId, dotId, threadId);
         const { row, tool } = this.reviewed(userId, dotId, payload);
