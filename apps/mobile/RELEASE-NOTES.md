@@ -7,23 +7,33 @@ words, grouped by screen.
 
 ## 0.2.23 (build pending)
 
-Publish, return to draft and unshare a dashboard from the phone.
+Publish, return to draft, unshare and share a dashboard from the phone, and sheets that open tall enough for what they hold.
 
-What works depends on your workspace's server. On Socio 0.78.0, today's release, Publish shows on drafts you may publish, but it doesn't stop on failing checks, and there is no ⋯ menu. Return to draft, Unshare, and Publish stopping on failing checks need the next Socio server release.
+What works depends on your workspace's server. On Socio 0.78.0, today's release, you see only Publish on drafts you may publish: there is no ⋯ menu, and Publish doesn't stop on failing checks. Return to draft, Unshare, Share to a Space, and checks that stop a publish or a share need the next Socio server release.
 
 **What to test**
 
 Dashboards
 
-- Open a draft dashboard you may publish: Publish shows on its screen. Tap it: Socio asks first and says who will see it ("Everyone in <Space> will see it.", or "Only you will see it." for one in no Space). Publish it: "Published." shows, and the list behind it changes at once.
-- Open a published dashboard you may change and tap ⋯ in the top bar: "Return to draft" and, for one in a Space, "Unshare from <Space>". Each asks first and says who loses access. Confirm: "Returned to draft." or "Unshared. It’s in your own list now."
+- Open a draft dashboard you may publish: Publish shows on its screen. Tap it: Socio asks first and says who will see it, for example "Everyone in <Space> will see it." or "Only you will see it." for one in no Space. With the next server release it gives a count, such as "3 other people in <Space> will see it." Publish it: "Published." shows, and the list behind it changes at once.
+- The rest needs the next server release. On a dashboard in a Space that you may change, ⋯ in the top bar has "Return to draft" and "Unshare from <Space>". Each asks first and says who loses access. Confirm: "Returned to draft." or "Unshared. It’s in your own list now."
+- On a dashboard of yours in no Space, ⋯ has "Share to a Space…". Its sheet lists the Spaces you edit, oldest first. Choose one: it says how many people gain access, and how many of them can't read all of its data. Share: "Shared to <Space>."
+- If a published dashboard's checks must pass first and don't, Socio says it wasn't published or shared, and lists the checks to fix with their figures.
+- If someone else changed the dashboard while you had it open, Socio says so and shows it as it is now.
 - Cancel each question instead: nothing changes. On Android, Back or a tap outside the question also cancels it.
 - A dashboard you may not change (someone else's) has no ⋯ and no Publish.
-- If one of a dashboard's checks must pass before it can be published and doesn't, Publish says "Not published" and lists the checks to fix with their figures.
-- If someone else changed the dashboard while you had it open, Socio says so and shows it as it is now.
-- Turn on airplane mode and try any of them: Socio says it couldn't reach the server, and nothing is sent later.
-- Dashboards with the newer checks (the share of rows that don't meet a rule, and whether the data is up to date) show a line for each that says what it found.
-- Sharing a dashboard to a Space from the phone isn't in this build yet.
+- Turn on airplane mode and try any of them: Socio says it couldn't reach the server, and nothing is sent later. The dashboards list's note reads "Offline. List last refreshed <time>."
+
+Sheets (iPhone)
+
+- A sheet whose content doesn't fit opens at full height, so its buttons are in reach without dragging it up. Try a page's Move sheet in a workspace with many Spaces, and try it at the largest text size (the phone's Settings, Accessibility, Display & Text Size, Larger Text).
+- Open a sheet with a text field, such as Add memory, at the largest text size and type a long text: you can still scroll to Save and Cancel with the keyboard open.
+- A short sheet still opens at half height.
+- On Android sheets are as before.
+
+Move (pages)
+
+- A page's Move sheet lists Spaces oldest first, as the web does. Its rows are a little taller.
 
 ## 0.2.22 (build 5906, 2026-12-25)
 
