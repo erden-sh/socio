@@ -55,6 +55,8 @@ export interface MetricRead {
     value: MeasureExpr;
     /** Measures of the query that count the rows its sums add up: with any, an empty figure isn't known; with none, there was nothing. */
     rows: string[];
+    /** `rows` counts everything the query reads, not only what the sums add up (`rowCounts`). */
+    coarse?: true;
 }
 
 /** A figure the block shows: a read's, or one read's over another's. The numbers are places in `reads`. */
@@ -169,7 +171,9 @@ function rowCounts(
         measures.length + each.length <= QUERY_SPEC_LIMITS.measures &&
         conditions <= QUERY_SPEC_LIMITS.specConditions &&
         values <= QUERY_SPEC_LIMITS.specValues;
-    return fits ? each : [{ name: nameOf(1), op: 'count' } satisfies BaseMeasure];
+    return fits
+        ? { counts: each }
+        : { counts: [{ name: nameOf(1), op: 'count' } satisfies BaseMeasure], coarse: true as const };
 }
 
 /** A metric's own query with what the block chose. */
@@ -181,7 +185,7 @@ function readOf(
     const { source, time, measures = [] } = metricQuery(definition);
     const kept = metricFilter(definition, filter).filter;
     const value = definition.value!;
-    const counts = rowCounts(measures, value, new Set([...measures.map((m) => m.name), ...groupBy]), [
+    const { counts, coarse } = rowCounts(measures, value, new Set([...measures.map((m) => m.name), ...groupBy]), [
         kept,
         source.verified,
     ]);
@@ -203,6 +207,7 @@ function readOf(
         zeroFilled: zeroFilledMeasures(definition),
         value,
         rows: counts.map(({ name }) => name),
+        ...(coarse ? { coarse } : {}),
     };
 }
 
