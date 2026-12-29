@@ -17,7 +17,15 @@ import { SqliteMetrics } from '../src/server/metrics/infra/sqlite/metrics.js';
 import { SqliteMetricSamples } from '../src/server/metrics/infra/sqlite/samples.js';
 import { applyPurgeRows, planPurge, type PurgeList } from '../src/server/purge/purge.js';
 
-import { flowMetric, make, metricsWorld, problems, published } from './helpers/metrics-world.js';
+import {
+    flowMetric,
+    make,
+    metricsWorld,
+    problems,
+    publishAsIs,
+    publishMetric,
+    stored,
+} from './helpers/metrics-world.js';
 import { testDatabase } from './helpers/test-database.js';
 
 const cleanup: Array<() => unknown> = [];
@@ -131,8 +139,14 @@ it('purges samples with the dataset they were read from, and keeps them when the
 it('refuses to save or publish a level sampled every hour, and still reads one stored that way', async () => {
     const f = await metricsWorld(cleanup, [{ id: 'a', amount_cents: 500, kind: 'charge' }]);
     const { time: _, ...level } = flowMetric(f.sales, 'open_orders', { kind: 'balance', sample: 'hourly' });
-    expect(await problems(make(f, level))).toEqual(['$.sample sample_daily']);
-    await published(f, level);
+    const refused = ['$.sample sample_daily'];
+    expect(await problems(make(f, level))).toEqual(refused);
+    // One stored that way, its draft can't go live, nor be saved again as it is.
+    await stored(f, level);
+    expect(await problems(publishMetric(f, 'open_orders', 1, 1))).toEqual(refused);
+    const again = { version: 1, baseRevision: 1, definition: level };
+    expect(await problems(f.service.save('alice', 'open_orders', again))).toEqual(refused);
+    await publishAsIs(f, 'open_orders');
     expect((await f.service.read('bob', 'open_orders')).metric).toMatchObject({ kind: 'balance', definition: level });
     expect(await f.service.query('bob', 'open_orders')).toMatchObject({ value: 500 });
 });

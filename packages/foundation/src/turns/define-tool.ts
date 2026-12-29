@@ -23,6 +23,16 @@ type UnreadOne<Answer> = Answer extends { status: ApprovedStatus | RefusedStatus
             : never
       : never;
 
+/** `Tool` when its answer can be read, else what is wrong with the answer. */
+export type ReadAnswer<Answer, Tool> = [Unread<Answer>] extends [never] ? Tool : { unread: Unread<Answer> };
+
+/**
+ * What a helper gives that adds fields of its own to an answer: `Given` when
+ * the answer it was handed can be read, else `unknown`, which no tool takes.
+ * Without this, the added fields hide that the answer's own were lost.
+ */
+export type WhenRead<Answer, Given> = [Unread<Answer>] extends [never] ? Given : unknown;
+
 /**
  * What a tool passes on from outside Socio, such as a computer or an app's
  * page: no `outcome` of Socio's is in it. Say so where it is passed on.
@@ -43,7 +53,7 @@ export function defineTool<Input extends z.ZodType, const Answer>(tool: {
     description: string;
     parameters: Input;
     execute: (input: z.output<Input>) => Promise<Answer>;
-}): [Unread<Answer>] extends [never] ? ToolDefinition<Input> : { unread: Unread<Answer> } {
+}): ReadAnswer<Answer, ToolDefinition<Input>> {
     // What the runtime's own makes of it, without loading the runtime here.
     const { name, description, parameters, execute } = tool;
     return { name, description, parameters, execute } as never;

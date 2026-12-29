@@ -237,6 +237,8 @@
         "done": "Uploaded to a Space",
         "files_one": "{{count, number}} file",
         "files_other": "{{count, number}} files",
+        "some_one": "{{stored, number}} of {{count, number}} file",
+        "some_other": "{{stored, number}} of {{count, number}} files",
         "none": "files"
     },
     "files-copy": {
