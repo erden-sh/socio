@@ -9,14 +9,14 @@ words, grouped by screen.
 
 Publish, return to draft, unshare and share a dashboard from the phone, and sheets that open tall enough for what they hold.
 
-What works depends on your workspace's server. On Socio 0.78.0, today's release, you see only Publish on drafts you may publish: there is no ⋯ menu, and Publish doesn't stop on failing checks. Return to draft, Unshare, Share to a Space, and checks that stop a publish or a share need the next Socio server release.
+What works depends on your workspace's server. Return to draft, Unshare, Share to a Space, and checks that stop a publish or a share need Socio 0.79.0 or later. On 0.78.0 or earlier you see only Publish on drafts you may publish: there is no ⋯ menu, and Publish doesn't stop on failing checks.
 
 **What to test**
 
 Dashboards
 
-- Open a draft dashboard you may publish: Publish shows on its screen. Tap it: Socio asks first and says who will see it, for example "Everyone in <Space> will see it." or "Only you will see it." for one in no Space. With the next server release it gives a count, such as "3 other people in <Space> will see it." Publish it: "Published." shows, and the list behind it changes at once.
-- The rest needs the next server release. On a dashboard in a Space that you may change, ⋯ in the top bar has "Return to draft" and "Unshare from <Space>". Each asks first and says who loses access. Confirm: "Returned to draft." or "Unshared. It’s in your own list now."
+- Open a draft dashboard you may publish: Publish shows on its screen. Tap it: Socio asks first and says who will see it, for example "Everyone in <Space> will see it." or "Only you will see it." for one in no Space. With Socio 0.79.0 or later it gives a count, such as "3 other people in <Space> will see it." Publish it: "Published." shows, and the list behind it changes at once.
+- The rest needs Socio 0.79.0 or later. On a dashboard in a Space that you may change, ⋯ in the top bar has "Return to draft" and "Unshare from <Space>". Each asks first and says who loses access. Confirm: "Returned to draft." or "Unshared. It’s in your own list now."
 - On a dashboard of yours in no Space, ⋯ has "Share to a Space…". Its sheet lists the Spaces you edit, oldest first. Choose one: it says how many people gain access, and how many of them can't read all of its data. Share: "Shared to <Space>."
 - If a published dashboard's checks must pass first and don't, Socio says it wasn't published or shared, and lists the checks to fix with their figures.
 - If someone else changed the dashboard while you had it open, Socio says so and shows it as it is now.
