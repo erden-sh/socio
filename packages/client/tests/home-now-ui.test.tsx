@@ -178,6 +178,11 @@ async function openHome() {
     act(() => root.render(<RouterProvider router={createTestRouter('/')} />));
     await until(() => !!find('[data-variant="now"] [data-block]'), 'Home');
 }
+/** Home, with Edit pressed. */
+async function editHome() {
+    await openHome();
+    await press('[data-action="edit"]');
+}
 const blocks = () => all('[data-block]').map((element) => element.dataset.type);
 const chatted = () => {
     workspace.conversations = [{ id: 'c', dotId: 'd1', ownerId: 'cam', title: 'Old', createdAt: 1 }];
@@ -225,10 +230,43 @@ describe('a new person', () => {
     });
 });
 
+it('changes nothing until Edit is pressed', async () => {
+    chatted();
+    await openHome();
+    const block = () => find('[data-block="waiting"]')!;
+    // Nothing to grab, open or type a layout wish into.
+    expect(find('[data-slot="home-say"]')).toBeNull();
+    expect(find('[aria-label^="Remove"]')).toBeNull();
+    expect(find('[data-action="add"]')).toBeNull();
+    for (const pointerType of ['mouse', 'touch']) {
+        await act(async () => {
+            for (const [type, at] of [
+                ['pointerdown', 10],
+                ['pointermove', 200],
+                ['pointerup', 200],
+            ] as const) {
+                const event = new MouseEvent(type, { bubbles: true, clientX: at, clientY: at });
+                (type === 'pointerdown' ? block() : window).dispatchEvent(
+                    Object.assign(event, { pointerId: 1, pointerType }),
+                );
+                await new Promise((done) => setTimeout(done, 450));
+            }
+        });
+    }
+    expect(saves).toEqual([]);
+    await press('[data-action="edit"]');
+    expect(find('[aria-label="Remove Coming up"]')).not.toBeNull();
+    expect(find('[data-slot="home-say"]')).not.toBeNull();
+    await press('[data-action="done"]');
+    expect(find('[aria-label^="Remove"]')).toBeNull();
+    expect(find('[data-slot="home-say"]')).toBeNull();
+    expect(saves).toEqual([]);
+});
+
 describe('saving', () => {
     it('saves a removal at once, and Undo goes back to the live default', async () => {
         chatted();
-        await openHome();
+        await editHome();
         await press('[data-block="upcoming"] [aria-label="Remove Coming up"]');
         await until(() => stored?.revision === 1, 'the save');
         expect(stored!.layout!.widgets.map((widget) => widget.id)).not.toContain('upcoming');
@@ -240,7 +278,7 @@ describe('saving', () => {
 
     it('keeps another tab’s change when this one was behind', async () => {
         chatted();
-        await openHome();
+        await editHome();
         // Another tab removed a block after this page was read.
         const base = defaultHomeLayout();
         stored = {
@@ -265,7 +303,7 @@ describe('saving', () => {
 
     it('keeps a change that didn’t reach the server, and saves it on retry', async () => {
         chatted();
-        await openHome();
+        await editHome();
         refusals = [{ status: 500 }];
         await press('[data-block="upcoming"] [aria-label="Remove Coming up"]');
         await until(() => !!find('[data-action="retry-save"]'), 'the failure');
@@ -280,9 +318,9 @@ describe('saving', () => {
         chatted();
         saved({ ...defaultHomeLayout(), version: 2 } as unknown as HomeLayout);
         await openHome();
-        expect(find<HTMLButtonElement>('[data-action="add"]')!.disabled).toBe(true);
+        expect(find<HTMLButtonElement>('[data-action="edit"]')!.disabled).toBe(true);
         expect(document.body.textContent).toContain('saved by a newer version');
-        await press('[data-block="upcoming"] [aria-label="Remove Coming up"]');
+        expect(find('[aria-label="Remove Coming up"]')).toBeNull();
         expect(saves).toEqual([]);
     });
 });
@@ -300,6 +338,9 @@ describe('blocks for things', () => {
         await openHome();
         await until(() => all('[data-why="gone"]').length === 3, 'three clear states');
         expect(document.body.textContent).toContain('It was removed, or you no longer have access.');
+        // Taking it off is editing.
+        expect(find('[data-block="page-a"] [data-why="gone"] button')).toBeNull();
+        await press('[data-action="edit"]');
         await press('[data-block="page-a"] [data-why="gone"] button');
         await until(() => stored!.revision === 2, 'the save');
         expect(stored!.layout!.widgets.map((widget) => widget.id)).toEqual(['chat-a', 'space-a']);
@@ -328,7 +369,7 @@ describe('blocks for things', () => {
 
 it('lets the person choose which shortcuts show and how many', async () => {
     chatted();
-    await openHome();
+    await editHome();
     const menu = find('[data-block="shortcuts"] [aria-label="Shortcuts: options"]')!;
     act(() => void menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
     await until(() => all('[role="menuitem"]').length > 0, 'the menu');
@@ -378,7 +419,7 @@ describe('asking a socio', () => {
     it('shows the proposal and saves it only when kept', async () => {
         chatted();
         events = proposed;
-        await openHome();
+        await editHome();
         await say('what is coming up goes first');
         await until(() => !!find('[data-action="keep"]'), 'the proposal');
         expect(saves).toEqual([]);
@@ -391,7 +432,7 @@ describe('asking a socio', () => {
     it('drops it on Undo', async () => {
         chatted();
         events = proposed;
-        await openHome();
+        await editHome();
         await say('what is coming up goes first');
         await press('[data-slot="home-say"] [data-action="undo"]');
         expect(saves).toEqual([]);
@@ -400,7 +441,7 @@ describe('asking a socio', () => {
     it('says what the socio said when it proposed nothing, and when the run failed', async () => {
         chatted();
         events = [{ type: 'TEXT_MESSAGE_CONTENT', delta: 'I can’t change colors.' }];
-        await openHome();
+        await editHome();
         await say('make it pink');
         await until(() => document.body.textContent!.includes('I can’t change colors.'), 'the answer');
         expect(find('[data-action="keep"]')).toBeNull();
@@ -408,4 +449,49 @@ describe('asking a socio', () => {
         await say('again');
         await until(() => document.body.textContent!.includes('That didn’t work.'), 'the failure');
     });
+});
+
+it('takes nothing from an answer that was still coming at Done, even once Edit is open again', async () => {
+    chatted();
+    let answer = () => {};
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) =>
+        input.includes('/api/copilotkit/')
+            ? new Promise<Response>((resolve) => {
+                  answer = () =>
+                      resolve(
+                          new Response(
+                              [
+                                  { type: 'TOOL_CALL_START', toolCallId: 'c1', toolCallName: 'arrange_home' },
+                                  {
+                                      type: 'TOOL_CALL_RESULT',
+                                      toolCallId: 'c1',
+                                      content: JSON.stringify({ operations: [{ op: 'remove', place: 'upcoming' }] }),
+                                  },
+                              ]
+                                  .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+                                  .join(''),
+                          ),
+                      );
+              })
+            : server(input, init),
+    );
+    await editHome();
+    const box = find<HTMLInputElement>('[data-slot="home-say"] input')!;
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, 'hide it');
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await press('[data-slot="home-say"] button[type="submit"]');
+    await press('[data-action="done"]');
+    await press('[data-action="edit"]');
+    await act(async () => {
+        answer();
+        await new Promise((done) => setTimeout(done, 50));
+    });
+    // Another change saves what Home holds, with whatever proposal is up.
+    await press('[data-block="waiting"] [aria-label="Remove Waiting on you"]');
+    await until(() => saves.length === 1, 'the removal saved');
+    expect(
+        (saves[0] as { layout: { widgets: { type: string }[] } }).layout.widgets.map((widget) => widget.type),
+    ).toContain('upcoming');
 });

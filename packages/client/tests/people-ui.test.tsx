@@ -147,6 +147,7 @@ const impacts: Record<string, DeactivationImpact> = {
         jobRuns: 0,
         subscriptionConnections: 1,
         mcpConnections: 0,
+        metricsRecorded: 3,
         rooms: { handedOver: 1, archived: 0 },
         appsOwned: 2,
         owned: { apps: 2, schedules: 3 },
@@ -501,6 +502,7 @@ it('previews a deactivation, keys first, and names the person on the button', as
         '1 socio access grantrevoked',
         '3 scheduled taskspaused, kept',
         '1 model subscription connectiondisconnected',
+        '3 metrics recorded each night with their accessstop until someone takes them over',
         '1 room where Ben is the last adminhanded to its earliest member',
     ]);
     expect(preview.querySelector('[aria-label="Stays Ben’s"]')?.textContent).toContain('2 apps they own');

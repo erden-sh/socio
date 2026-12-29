@@ -60,6 +60,7 @@ export const OWNERSHIP: Record<string, Ownership> = {
     'metric_freed_names.ownerUserId': personal(
         'names of metrics they discarded; only their own next one goes on from it',
     ),
+    'metric_lost_access.ownerUserId': personal('that they were told of a metric whose data they can’t read any more'),
     'data_view_drafts.userId': personal('their drafts of dataset views (CB-451)'),
     'data_view_recent.userId': personal('the dataset view they last opened (CB-451)'),
     'data_plugin_grants.userId': personal(

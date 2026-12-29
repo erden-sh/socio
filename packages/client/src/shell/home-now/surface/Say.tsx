@@ -1,7 +1,7 @@
 import { randomUUID } from '@ag-ui/client';
 import { ArrowUp, Sparkles } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { HomeOp } from '@socio/shared/home/arrange';
@@ -96,6 +96,14 @@ export function Say({
     const [text, setText] = useState('');
     const [busy, setBusy] = useState(false);
     const [reply, setReply] = useState<{ answer: string; proposed: boolean }>();
+    /** Done takes the box away: an answer still on its way then changes nothing. */
+    const here = useRef(true);
+    useEffect(() => {
+        here.current = true;
+        return () => {
+            here.current = false;
+        };
+    }, []);
     const send = async (event: FormEvent) => {
         event.preventDefault();
         const said = text.trim();
@@ -107,6 +115,9 @@ export function Say({
         onDrop();
         try {
             const result = await ask(homeDot.id, said, () => void refresh());
+            if (!here.current) {
+                return;
+            }
             const proposed = !!result.operations.length && onPropose(result.operations);
             const none = proposed ? t('shell.home:now.say.proposed') : t('shell.home:now.say.nothing');
             setReply({ answer: result.answer || none, proposed });

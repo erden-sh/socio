@@ -1,4 +1,3 @@
-import type { DashboardDefinition, ReadDefinition } from '@socio/shared/dashboards/definition';
 /**
  * What `POST /dashboards/:id/explain` reads: the block's own plan
  * (`MetricPlan`) once more, whole instead of by its steps and splits, with a
@@ -6,6 +5,7 @@ import type { DashboardDefinition, ReadDefinition } from '@socio/shared/dashboar
  * query, and `mergeMetricResults` makes the figure as it makes the block's,
  * so they are the same number by the same rules.
  */
+import type { DashboardDefinition, ReadDefinition } from '@socio/shared/dashboards/definition';
 import {
     EXPLAIN_LIMITS,
     type ExplainedFigure,
