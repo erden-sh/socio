@@ -342,6 +342,8 @@ function runSummary(run: Omit<DashboardRunResponse, 'version'> & { version?: num
             delete block.partialDays;
             delete block.emptyInRows;
             delete block.missingInRows;
+            delete block.recordedInRows;
+            delete block.otherValuesRows;
             cut = true;
         }
     }

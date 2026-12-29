@@ -289,6 +289,40 @@ it('tells an agent the day in words', async () => {
     });
 });
 
+it('says nothing of rows it leaves out of a preview that is too large', async () => {
+    const texts = ['a', 'b', 'c', 'd', 'e'];
+    const row: SpecResult['rows'][number] = {
+        values: Object.fromEntries(texts.map((name) => [name, name.repeat(5000)])),
+        recorded: { a: { sampledOn: '2026-11-28' } },
+        other: true,
+    };
+    const result: SpecResult = {
+        ...{ engine: 'sqlite', rows: [row], totals: null, truncated: false, timeZone: 'UTC', today: '2026-12-10' },
+        columns: texts.map((name) => ({ name, kind: 'text', role: 'group' })),
+        ...{ sourceRange: { from: '2026-11-01', to: '2026-11-30' }, at: 1, cached: false },
+    };
+    const names = Array.from({ length: 40 }, (_, i) => `b${i}`);
+    const run = {
+        ...{ schema: 1, version: 1, params: {}, timeZone: 'UTC', checks: [], at: 1 },
+        blocks: Object.fromEntries(names.map((name) => [name, { status: 'ok', result }])),
+    };
+    const reads = dataReads({ specs: {}, dashboards: { run: async () => run } } as never);
+    const { blocks, truncated } = (await reads.previewDashboard(
+        { kind: 'user', userId: 'alice' },
+        {
+            id: 'd',
+        },
+    )) as unknown as { blocks: Json[]; truncated: boolean };
+    expect(truncated).toBe(true);
+    const about = blocks.map((block) => [
+        (block.sample as unknown[]).length > 0,
+        'recordedInRows' in block,
+        'otherValuesRows' in block,
+    ]);
+    expect(about).toContainEqual([false, false, false]);
+    expect(about.filter(([rows, ...said]) => said.some((is) => is !== rows))).toEqual([]);
+});
+
 it('doesn’t explain the past from today’s rows, and explains what stands beside it', async () => {
     const f = await world();
     await f.keep('2026-11-30', 450);
