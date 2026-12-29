@@ -3,6 +3,7 @@ import {
     CircleDot,
     Database,
     FileText,
+    House,
     MessageCircleQuestion,
     Sparkles,
     X,
@@ -65,10 +66,11 @@ const KIND_ICON: Record<AskContextKind, LucideIcon> = {
     dataset: Database,
     schedule: CalendarClock,
     general: Sparkles,
+    home: House,
 };
 
 /** The kind of item a sentence is about, as its context: none for a screen with no item. */
-const kindContext = (kind: AskContextKind) => (kind === 'general' ? undefined : kind);
+const kindContext = (kind: AskContextKind) => (kind === 'general' || kind === 'home' ? undefined : kind);
 
 /**
  * "Ask a socio" in the phone header's ⋯ menu: opens the panel of the
@@ -471,7 +473,8 @@ export function AskPanel({
     const dots = askableSocios(workspace.dots, ref.spaceId);
     const [picked, setPicked] = useState<string>();
     // A pick that can't answer here gives way to the person's default.
-    const pick = dots.some((dot) => dot.id === picked) ? picked : undefined;
+    const wanted = picked ?? opening?.dotId;
+    const pick = dots.some((dot) => dot.id === wanted) ? wanted : undefined;
     const path = `/ask/conversation?${new URLSearchParams({
         kind: ref.kind,
         id: ref.id,
@@ -514,6 +517,16 @@ export function AskPanel({
         scope: string;
         conversation: Conversation;
     }>();
+    // Opening again asks again: for the socio and the conversation it means now (Home
+    // may have started a new one), whatever was picked or read here before.
+    const [asked, setAsked] = useState(opening?.seq);
+    if (asked !== opening?.seq) {
+        setAsked(opening?.seq);
+        setPicked(undefined);
+        setOpened(undefined);
+        setLookup({ path: '' });
+        setAttempt((value) => value + 1);
+    }
     const thread =
         (opened?.scope === scope ? opened.conversation : undefined) ??
         (current.data?.conversation?.dotId === dot?.id ? current.data?.conversation : undefined) ??
@@ -713,7 +726,9 @@ export function AskPanel({
                     />
                 </span>
             ) : (
-                <span className="min-w-0 truncate">{t('ask:nothing-shared')}</span>
+                <span className="min-w-0 truncate">
+                    {t(ref.kind === 'home' ? 'ask:about-home' : 'ask:nothing-shared')}
+                </span>
             )}
         </div>
     );

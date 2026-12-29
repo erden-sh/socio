@@ -1139,6 +1139,10 @@ fake server and a real `cache.db` (`node:sqlite`):
   ("Updated …", "Offline. Updated …"), in place, so the rows don't move as it changes: keep both short. It
   is no live region; going offline is announced once, a new time never. A dashboard's
   own line does the same (`staleNotice`: once per outage, however often it is read again). `tests/sync/catch-up.test.ts`.
+  After a refresh that found the data busy, that line says it once for the page (`runLine`): when it refreshed, how
+  many blocks show older figures and since when, and why; with every figure older, or the refresh refused whole for
+  the settings shown (429: the reader's `keepAll`), only the figures' own time. The counting is shared's `keptFigures`
+  (`dashboards/kept.ts`), as on the web; a block says only "From 12:37 PM", and tiles with new figures over an older small line "Small line from 12:37 PM" (`keptNote`). It is announced once for each pull to refresh, also when it reads the same again, never per block; an automatic read says it only when it changed. The copy keeps what is older, so a reopening says it too and asks again.
   Offline the last run shows with its time, and with the settings it ran with: a run's choices go
   into the copy's remembered state. The settings chips label the figures shown (`params`, the shown
   run's); a choice whose run is out is `asked`, which the settings sheet shows, and a run that fails
