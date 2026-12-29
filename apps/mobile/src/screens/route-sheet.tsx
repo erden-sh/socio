@@ -34,8 +34,7 @@ const SHEET_BOTTOM = 16;
  * Whether a sheet needs the full height. Never on Android, which lays a sheet out at the one detent it
  * keeps, so its content scrolls to the end there.
  */
-const outgrows = (end: number, height: number, top: number) =>
-    Platform.OS === 'ios' && !fitsMedium(end, { height, top });
+const outgrows = (end: number, height: number, top: number) => Platform.OS === 'ios' && !fitsMedium(end, height, top);
 
 const sheets = createRouteSheets<RouteSheetContent>();
 

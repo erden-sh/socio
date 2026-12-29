@@ -91,7 +91,7 @@ describe('a sheet’s height on iOS', () => {
         ['2 Spaces at the largest text, none chosen', share(LARGEST, 2, false), false],
         ['15 Spaces at the largest text', share(LARGEST, 15), false],
     ])('for %s', (_name, end, fits) => {
-        expect(fitsMedium(end, WINDOW)).toBe(fits);
+        expect(fitsMedium(end, WINDOW.height, WINDOW.top)).toBe(fits);
         for (const tall of [true, false]) {
             native.setOptions.mockClear();
             open(end, tall);

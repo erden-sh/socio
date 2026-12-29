@@ -17,8 +17,8 @@ export const MEDIUM_DETENT = 0.5;
  * iOS (screens/route-sheet.tsx): there what lies below the medium detent, its buttons included, is
  * out of reach until the sheet is dragged up. `end` is where the content ends, the empty space under it left out.
  */
-export const fitsMedium = (end: number, window: { readonly height: number; readonly top: number }) =>
-    end <= (window.height - window.top) * MEDIUM_DETENT;
+export const fitsMedium = (end: number, windowHeight: number, topInset: number) =>
+    end <= (windowHeight - topInset) * MEDIUM_DETENT;
 
 /** The two sheet routes: a short picker opens at the medium detent alone, a long one at medium, then large. */
 export const SHEET_ROUTES = { short: 'Sheet', tall: 'TallSheet' } as const;
