@@ -103,6 +103,7 @@ import {
     type DataSpecsShape,
     type DataWriter,
 } from '../dataspace/contract.js';
+import type { UsedMetric } from '../metrics/contract.js';
 
 import { columnProblems, usesColumn, type QueryAnswer } from './columns.js';
 import {
@@ -573,7 +574,10 @@ export class Dashboards {
     }
 
     /** A stored definition as this server draws it, its metrics filled in, and what those answer; without `def`, it can't be read. */
-    private async readable(who: string | DataReader, { definition, metrics }: StoredDashboard) {
+    private async readable(
+        who: string | DataReader,
+        { definition, metrics }: Pick<StoredDashboard, 'definition' | 'metrics'>,
+    ) {
         const reading = await this.reading(who, definition, metrics);
         return {
             def: readDashboardDefinition(reading?.expanded.definition ?? definition),
@@ -1308,7 +1312,7 @@ export class Dashboards {
         /** The request: when it is abandoned, its queries stop. */
         signal?: AbortSignal,
     ): Promise<DashboardRunResponse> {
-        const { d, def, metrics, values, ctx } = await this.runnable(who, id, body.params);
+        const { d, def, metrics, used, values, ctx } = await this.runnable(who, id, body.params);
         const unknown = (body.blocks ?? []).find((name) => !Object.hasOwn(def.blocks, name));
         if (unknown !== undefined) {
             throw new DashboardError(
@@ -1326,25 +1330,50 @@ export class Dashboards {
             signal,
             metrics,
         });
-        if (metrics) {
-            // A figure is in the unit its metric was saved with: one that changed, or went, while it ran isn't shown.
-            const { metrics: after } = await this.readable(who, d);
-            for (const name of Object.keys(blocks)) {
-                const now = after?.get(blockSource(def as DashboardDefinition, name)!.block);
-                if (now && 'status' in now) {
-                    blocks[name] = now;
-                }
-            }
-        }
         return {
             schema: DASHBOARDS_SCHEMA,
             version: d.version,
             params: values,
             timeZone: dashboardTimeZone(def, ctx),
-            blocks,
+            blocks: metrics ? await this.stillShown(who, def, d, blocks) : blocks,
             checks,
+            ...this.draftsOf(who, used),
             at,
         };
+    }
+
+    /**
+     * The answers of a run over metrics, once it has read them. A figure is in the
+     * unit its metric was saved with: one that changed, or went, while it ran isn't shown.
+     */
+    private async stillShown(
+        who: string | DataReader,
+        def: ReadDefinition,
+        d: Pick<StoredDashboard, 'definition' | 'metrics'>,
+        blocks: DashboardRunResponse['blocks'],
+    ): Promise<DashboardRunResponse['blocks']> {
+        const { metrics: after } = await this.readable(who, d);
+        return Object.fromEntries(
+            Object.entries(blocks).map(([name, answer]) => {
+                const now = after?.get(blockSource(def as DashboardDefinition, name)!.block);
+                return [name, now && 'status' in now ? now : answer];
+            }),
+        );
+    }
+
+    /** The metrics among `used` that are still drafts, for who has metrics; nothing without any. */
+    private draftsOf(
+        who: string | DataReader,
+        used: ReadonlyMap<string, UsedMetric> | undefined,
+    ): Pick<DashboardRunResponse, 'draftMetrics'> {
+        const drafts = [...(used ?? [])].flatMap(([name, { standing }]) => (standing.published ? [] : [name]));
+        return drafts.length && this.hasMetrics(readerOf(who).userId) ? { draftMetrics: drafts } : {};
+    }
+
+    /** `draftsOf` a dashboard just read or saved. */
+    async draftMetrics(who: string | DataReader, dashboard: DashboardResponse['dashboard']): Promise<string[]> {
+        const reading = await this.reading(who, dashboard.definition, this.answered.get(dashboard));
+        return this.draftsOf(who, reading?.used).draftMetrics ?? [];
     }
 
     /**
@@ -1356,6 +1385,7 @@ export class Dashboards {
      * A plugin's page (step 15) passes `how`: only some blocks, the
      * cache unless it asks for a fresh read, and `unreadable: 'blocks'`: a
      * source it can't read isn't a problem, its blocks answer `no_access`.
+     * Metrics are held to what a save holds them to; a plugin's page names none yet.
      */
     async preview(
         who: string | DataReader,
@@ -1365,7 +1395,13 @@ export class Dashboards {
             fresh: true,
         },
     ): Promise<Omit<DashboardRunResponse, 'version'>> {
-        const def = this.inline(who, input, how.unreadable === 'blocks');
+        const onPage = how.unreadable === 'blocks';
+        const metrics = !onPage && this.hasMetrics(readerOf(who).userId);
+        const written = metrics ? withoutEmptyMetrics(input) : input;
+        // One with metrics is run as a save would store it.
+        const saved = metrics && usesMetrics(written) ? await this.valid(who, written) : undefined;
+        const reading = saved && (await this.readable(who, saved));
+        const def = reading?.def ?? this.inline(who, written, onPage);
         const unknown = (how.blocks ?? []).find((name) => !Object.hasOwn(def.blocks, name));
         if (unknown !== undefined) {
             throw new DashboardError(
@@ -1383,8 +1419,17 @@ export class Dashboards {
             fresh: how.fresh ?? false,
             at,
             signal: how.signal,
+            metrics: reading?.metrics,
         });
-        return { schema: DASHBOARDS_SCHEMA, params: values, timeZone: dashboardTimeZone(def, ctx), blocks, checks, at };
+        return {
+            schema: DASHBOARDS_SCHEMA,
+            params: values,
+            timeZone: dashboardTimeZone(def, ctx),
+            blocks: saved ? await this.stillShown(who, def, saved, blocks) : blocks,
+            checks,
+            ...this.draftsOf(who, reading?.used),
+            at,
+        };
     }
 
     /**

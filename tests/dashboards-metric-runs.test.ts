@@ -722,6 +722,16 @@ it('gives no figure in a unit its metric wasn’t saved with, wherever it is ask
     await (
         await meanwhile(gone)
     )();
+    const previewed = async () => {
+        const { definition } = (await f.alice<DashboardResponse>(`/dashboards/${id}?form=edit`)).dashboard;
+        const { blocks } = await f.socio('preview_dashboard', { definition });
+        expect(blocks).toContainEqual(
+            expect.objectContaining({ name: 'refunds', status: 'error', code: changed.code }),
+        );
+    };
+    await (
+        await meanwhile(previewed)
+    )();
     for (const metric of ['refunds', 'refund_rate']) {
         const range = '2025-11-01..2025-11-27';
         const asked = async () => {
@@ -1140,6 +1150,45 @@ it.each([
         why && expect.stringMatching(why === 'no_rows' ? /nothing to count.*not zero/ : /isn’t known.*not zero/),
     );
     expect(asked.rowsWithoutAmountInSteps).toEqual(inSteps && Object.fromEntries(inSteps));
+});
+
+it('tells a socio which metrics are still drafts, when it tries a dashboard and when it saves one', async () => {
+    const metric = 'draft_sales';
+    // Test orders counted too, so it is a number of its own.
+    const draft = { ...f.definitions.sales, metric, exclude: undefined };
+    await f.alice('/metrics', { definition: draft });
+    const definition = (title: string, names: string[]) => ({
+        schema: 1,
+        title,
+        sources: {},
+        metrics: Object.fromEntries(names.map((name) => [name, { version: 1 }])),
+        layout: { rows: [{ blocks: ['b'] }] },
+        blocks: { b: tiles({ metrics: names, window: NOVEMBER }) },
+    });
+    const both = definition('Both', ['sales', metric]);
+    const tried = await f.alice<MetricTry>('/metrics/try', {
+        definition: draft,
+        range: NOVEMBER,
+    });
+    const preview = await f.socio('preview_dashboard', { definition: both });
+    expect(preview.blocks).toMatchObject([{ status: 'ok', totals: { sales: 2400, [metric]: tried.value } }]);
+    expect(await f.agent('preview_dashboard', { definition: both })).toEqual(preview);
+    const made = await f.socio('create_dashboard', { definition: both });
+    const { id, version } = made.dashboard as { id: string; version: number };
+    const changed = { id, baseVersion: version, definition: definition('Again', ['sales', metric]) };
+    const saved = await f.socio('update_dashboard', changed);
+    const note = 'Metrics that are still drafts, which only the person sees: draft_sales.';
+    for (const answer of [preview, made, saved, await f.socio('preview_dashboard', { id })]) {
+        expect(answer).toMatchObject({ draftMetrics: [metric], note: expect.stringContaining(note) });
+    }
+    const plain = { id, baseVersion: version + 1, definition: definition('Plain', ['sales']) };
+    const without = await f.socio('update_dashboard', plain);
+    expect(without).not.toHaveProperty('draftMetrics');
+    expect(without.note).not.toContain('Metrics');
+    // Who has no metrics isn't told of any.
+    await f.socio('update_dashboard', { ...changed, baseVersion: version + 2 });
+    f.metricsOff();
+    expect(JSON.stringify(await f.alice(`/dashboards/${id}/run`, {}, 404))).not.toContain('draftMetrics');
 });
 
 it('says of each row, and of the dates before, which amounts are missing', async () => {
