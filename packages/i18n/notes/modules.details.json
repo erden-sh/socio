@@ -43,5 +43,6 @@
     "keywords.page": "Never shown: words, separated by spaces, that find each page's row (a document in a Space) in search (Ctrl K) when someone types them. Give the words people would type in your language; the English ones always work too, so leave them out. A word may be part of a longer one.",
     "keywords.guides": "Never shown: words, separated by spaces, that find the Getting started & guides row (the product's guided tours) in search (Ctrl K) when someone types them. Give the words people would type in your language; the English ones always work too, so leave them out. A word may be part of a longer one.",
     "keywords.getting-started": "Never shown: words, separated by spaces, that find the Getting started guide's row in search (Ctrl K) when someone types them. Give the words people would type in your language; the English ones always work too, so leave them out. A word may be part of a longer one.",
-    "description.dashboards": "One line under the Dashboards feature's name on Home and in search: what a dashboard shows, and that it is kept for yourself or shared in a Space (a shared area of the workspace)."
+    "description.dashboards": "One line under the Dashboards feature's name on Home and in search: what a dashboard shows, and that it is kept for yourself or shared in a Space (a shared area of the workspace).",
+    "description.erden": "One line under the Erden feature's name on Home and in search. The same sentence as the page's own subtitle (erden:subtitle)."
 }

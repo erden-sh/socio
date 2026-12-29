@@ -40,6 +40,8 @@ interface Explaining {
     values: ParamValues;
     ctx: ResolveContext;
     plan: MetricPlan;
+    /** Its levels whose figure is a past one, none of them this metric's own (`DashboardRuns.pastLevels`). */
+    past: ReturnType<DashboardRuns['pastLevels']>;
     /** The block's query as it is written, for what it filters by. */
     query: MetricQueryForm;
     metric: string;
@@ -153,7 +155,7 @@ export function explainedRows(
         key: key.map(shown),
         dates: dates.map(shown),
         rows: listed,
-        total,
+        ...(total ? { total } : {}),
         truncated,
         ...(known.length ? { users: Object.fromEntries(known) } : {}),
         ...(files.size ? { files: views!.fileNames(who, dataset, table, [...files]) } : {}),
@@ -166,7 +168,7 @@ export async function explainFigure(
     runs: Pick<DashboardRuns, 'query'>,
     specs: Pick<DataSpecsShape, 'sources'>,
     who: DataReader,
-    { def, values, ctx, plan, query, metric, used }: Explaining,
+    { def, values, ctx, plan, past, query, metric, used }: Explaining,
     how: RunHow,
 ): Promise<ExplainedFigure | NotRun> {
     const figure = plan.figures.find((one) => one.metric === metric)!;
@@ -186,7 +188,7 @@ export async function explainFigure(
         whole(read, mine.find(({ place }) => place === i)?.part.definition.measures ?? [], verifiedOf(read)),
     );
     const ask = (read: MetricRead) => runs.query(who, def, read.query, values, ctx, how, { figure: read.figure });
-    const answers = await Promise.all(wholes.map(({ read }) => ask(read)));
+    const answers = await Promise.all(wholes.map(({ read }, i) => past.get(i)?.() ?? ask(read)));
     const refused = answers.filter((answer) => answer.status !== 'ok');
     if (refused.length) {
         return refused.find(({ status }) => status === 'no_access') ?? refused[0]!;

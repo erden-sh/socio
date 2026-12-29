@@ -1002,15 +1002,32 @@ it('keeps the skip link’s target on the page’s area, not the docked panel, w
 });
 
 it('asks again on each opening: its socio, and the conversation there is now (socio-196)', async () => {
+    const home = { context: { kind: 'home' as const, id: '' }, dotId: 'd1' };
+    const chat = () => document.querySelector<HTMLElement>('[data-testid="chat"]')?.dataset;
+    existing = thread;
     await render('/');
-    await ask({ context: { kind: 'home', id: '' }, dotId: 'd1' });
-    const lookups = () => requests.filter((request) => request.method === 'GET').map((request) => request.url);
-    expect(lookups().at(-1)).toBe('/api/ask/conversation?kind=home&id=&dotId=d1');
-    const before = lookups().length;
-    // The box on Home may have started a new conversation since: opening again reads it.
-    await ask({ context: { kind: 'home', id: '' }, dotId: 'd1' });
-    expect(lookups().length).toBeGreaterThan(before);
-    // Another socio picked here gives way to the one an opening names.
-    await ask({ context: { kind: 'home', id: '' }, dotId: 'd2' });
-    expect(lookups().at(-1)).toBe('/api/ask/conversation?kind=home&id=&dotId=d2');
+    await ask(home);
+    expect(chat()?.thread).toBe('t1');
+    // A socio picked here gives way to the one the next opening names.
+    await pickSocio('Mingo (yours)');
+    await settle();
+    expect(chat()).toBeUndefined();
+    await ask(home);
+    expect(chat()).toMatchObject({ dot: 'd1', thread: 't1' });
+    // One started here is kept only until an opening reads what there is now.
+    existing = null;
+    await ask(home);
+    const box = document.querySelector<HTMLTextAreaElement>('#ask-prompt')!;
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'hello');
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+        box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await settle();
+    expect(chat()?.thread).toBe('t1');
+    existing = { ...thread, id: 't2' };
+    await ask(home);
+    expect(chat()?.thread).toBe('t2');
 });

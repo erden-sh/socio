@@ -59,7 +59,12 @@ async function world(stored = ROWS) {
             get: (...asked) => f.data.tableViews.get(...asked),
             fileNames: (...asked) => f.data.tableViews.fileNames(...asked),
         },
-        metrics: { on: () => flag.on, used: (...asked) => f.service.used(...asked), unrecorded: async () => [] },
+        metrics: {
+            on: () => flag.on,
+            used: (...asked) => f.service.used(...asked),
+            unrecorded: async () => [],
+            kept: (...asked) => f.service.kept(...asked),
+        },
         workspaceTimeZone: () => 'UTC',
     });
     /** A dashboard of Alice's that everyone sees. */
