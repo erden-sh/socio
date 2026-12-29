@@ -98,7 +98,7 @@ export const ROUTES = {
     // or an issue, which open it in the tab they are in.
     Media: { gates: ['shell'], linking: 'media', preset: page({ header: 'large' }), tab: 'More' },
     MediaFile: { gates: ['shell'], preset: page(), tab: 'More' },
-    // Dashboards (CB-452, viewing only), from More while the workspace has the `dashboards` flag, at
+    // Dashboards (CB-452), from More while the workspace has the `dashboards` flag, at
     // the web's paths: the list (personal, then each Space's) with a large title, and one dashboard,
     // an inline title. A link to one names no Space; its stored copy is found through the stored list.
     Dashboards: { gates: ['shell'], linking: 'dashboards', preset: page({ header: 'large' }), tab: 'More' },

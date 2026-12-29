@@ -64,6 +64,12 @@ import { CoverAwareModal } from './cover-aware-modal';
 
 export interface MenuRequest {
     readonly title?: string;
+    /**
+     * One or two short sentences under the title: what the action changes, for an ask that confirms one.
+     * Only `useActionMenu().open` shows it, in the system's own dialogs, which screen readers read whole;
+     * a menu (`ActionMenu`) has no place for one.
+     */
+    readonly message?: string;
     readonly actions: readonly MenuAction[];
     readonly onAction: (name: string) => void;
 }
@@ -177,7 +183,8 @@ export function ActionMenu(props: {
 /**
  * An ask with no button to hang a menu from: `open(request)` shows the
  * system's action sheet on iOS (in Liquid Glass on iOS 26) and an alert on
- * Android, its actions then Cancel. `element` is kept for the screens that
+ * Android, its actions then Cancel. With a `message` it confirms an action:
+ * both show the message, and Android's Back and a tap outside cancel. `element` is kept for the screens that
  * mount it; it draws nothing now.
  */
 export function useActionMenu(): { open: (request: MenuRequest) => void; element: ReactNode } {
@@ -203,6 +210,7 @@ export function useActionMenu(): { open: (request: MenuRequest) => void; element
                     destructiveButtonIndex: destructive,
                     ...(disabled.length === 0 ? {} : { disabledButtonIndices: disabled }),
                     ...(next.title === undefined ? {} : { title: next.title }),
+                    ...(next.message === undefined ? {} : { message: next.message }),
                 },
                 (index) => {
                     const action = next.actions[index];
@@ -214,14 +222,20 @@ export function useActionMenu(): { open: (request: MenuRequest) => void; element
             return;
         }
         // Material's alert holds three buttons: Cancel and up to two actions.
-        Alert.alert(next.title ?? '', undefined, [
-            { text: cancel, style: 'cancel' },
+        const buttons = [
+            { text: cancel, style: 'cancel' as const },
             ...next.actions.slice(0, 2).map((action) => ({
                 text: action.label,
                 style: action.destructive === true ? ('destructive' as const) : ('default' as const),
                 onPress: () => pick(action),
             })),
-        ]);
+        ];
+        if (next.message === undefined) {
+            Alert.alert(next.title ?? '', undefined, buttons);
+        } else {
+            // React Native's alerts ignore Back unless they are cancelable.
+            Alert.alert(next.title ?? '', next.message, buttons, { cancelable: true });
+        }
     };
     return { open, element: null };
 }

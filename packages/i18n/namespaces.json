@@ -17,7 +17,7 @@
     },
     "app.dashboards": {
         "label": "Mobile app · Dashboards",
-        "where": "The phone app's Dashboards, from the More tab: the list of dashboards by Space, a dashboard's figures, charts, tables and checks, its settings sheet (period and filters), and why a part couldn't show."
+        "where": "The phone app's Dashboards, from the More tab: the list of dashboards by Space, a dashboard's figures, charts, tables and checks, its settings sheet (period and filters), what its confirmations to unshare or return to draft say, and why a part couldn't show."
     },
     "app.datasets": {
         "label": "Mobile app · Datasets",
@@ -209,7 +209,7 @@
     },
     "dashboards": {
         "label": "Dashboards · Pages and editor",
-        "where": "Dashboards: the list, a dashboard's page with its settings row (period, basis …) above the blocks, the JSON editor for advanced users, and a dashboard's card in a chat when a socio makes or changes one. The phone app says some too: a period setting's Dates and Last, with its count and unit."
+        "where": "Dashboards: the list, a dashboard's page with its settings row (period, basis …) above the blocks, the JSON editor for advanced users, and a dashboard's card in a chat when a socio makes or changes one. The phone app says some too: a period setting's, publishing, returning to draft and unsharing."
     },
     "dataspace": {
         "label": "Data · Shared words",

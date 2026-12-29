@@ -54,7 +54,7 @@ import { detailKey } from '../sync/dashboard-reader';
 import type { DashboardSourceError } from '../sync/dashboard-source';
 import type { ShellWorkspace } from '../sync/shell';
 
-// Dashboards on the phone (CB-452), viewing only, under Node: whether the
+// Dashboards on the phone (CB-452), under Node: whether the
 // workspace has them, the list's groups, every block's view model from a
 // definition and its run, the settings sheet's rows, and every line in words
 // (`app.dashboards`). The figures and rules are shared's
