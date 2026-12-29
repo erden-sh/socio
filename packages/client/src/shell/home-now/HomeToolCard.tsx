@@ -11,6 +11,7 @@ import type { UserPreferences } from '@socio/shared/voice/dictation';
 
 import { onDemand } from '../../i18n/on-demand';
 import { api, ApiError } from '../../lib/api';
+import { ownerEpoch } from '../owner';
 
 import { proposedOps } from './proposal';
 
@@ -21,6 +22,8 @@ export type Kept = 'kept' | 'partly' | 'nothing';
 
 /** Replays the proposal on the Home as it is now, once more if it changed meanwhile. */
 export async function keepProposal(operations: readonly HomeOp[]): Promise<Kept> {
+    // Every write is this person's: another sign-in ends it (`shell/owner.ts`).
+    const epoch = ownerEpoch();
     for (let attempt = 1; ; attempt += 1) {
         const stored = (await api<UserPreferences>('/preferences')).home;
         if (((stored?.layout?.version as number | undefined) ?? 0) > HOME_LAYOUT_VERSION) {
@@ -29,6 +32,9 @@ export async function keepProposal(operations: readonly HomeOp[]): Promise<Kept>
         const { layout, applied, refused } = arrangeHome(stored?.layout ?? defaultHomeLayout(), operations);
         if (!applied.length) {
             return 'nothing';
+        }
+        if (ownerEpoch() !== epoch) {
+            throw new Error('signed over');
         }
         try {
             await api<StoredHomeLayout>('/home/layout', 'PUT', { expectedRevision: stored?.revision ?? 0, layout });

@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button';
 /** Reads a run's events for what the socio said and the changes it proposed. */
 export function readRun(events: string) {
     let answer = '';
-    const operations: HomeOp[] = [];
+    let operations: HomeOp[] = [];
     /** The calls to `arrange_home`: another tool's result is never a proposal. */
     const calls = new Set<string>();
     for (const line of events.split('\n')) {
@@ -41,7 +41,8 @@ export function readRun(events: string) {
             answer += event.delta ?? '';
         }
         if (event.type === 'TOOL_CALL_RESULT' && calls.has(event.toolCallId ?? '')) {
-            operations.push(...(proposedOps(event.content) ?? []));
+            // Each result holds the whole proposal so far.
+            operations = proposedOps(event.content) ?? operations;
         }
     }
     return { answer: answer.trim(), operations };
