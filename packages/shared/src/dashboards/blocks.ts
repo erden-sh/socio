@@ -148,19 +148,30 @@ export function formatFigure(
     return numberFormat({ maximumFractionDigits: 2 }).format(value);
 }
 
+/** A whole number's digits (as a result gives one past 2^53) with the point `places` further left. */
+function movePoint(digits: string, places: number): string {
+    const sign = digits.startsWith('-') ? '-' : '';
+    const padded = digits.slice(sign.length).padStart(places + 1, '0');
+    return places ? `${sign}${padded.slice(0, -places)}.${padded.slice(-places)}` : digits;
+}
+
 /** A figure to its last cent, for lines a person adds up themselves ("$217,691.37"). */
 export function formatExact(value: SpecCell, column: FigureColumn | undefined): string {
-    if (value === null || !Number.isFinite(Number(value))) {
+    if (value === null || value === '' || !Number.isFinite(Number(value))) {
         return '';
     }
-    const amount = amountOf(Number(value), column);
-    if (column?.kind === 'currency' && column.currency) {
-        return numberFormat({ style: 'currency', currency: column.currency }).format(amount);
+    const money = column?.kind === 'currency' && column.currency ? column.currency : undefined;
+    const format = numberFormat(
+        money
+            ? { style: 'currency', currency: money }
+            : { ...(column?.kind === 'percent' ? { style: 'percent' } : {}), maximumFractionDigits: 2 },
+    );
+    if (typeof value === 'string' && /^-?\d+$/.test(value)) {
+        // As text, which is formatted digit by digit: a number would round it.
+        const places = money && column?.minorUnits ? (format.resolvedOptions().maximumFractionDigits ?? 2) : 0;
+        return format.format(movePoint(value, places) as Intl.StringNumericLiteral);
     }
-    return numberFormat({
-        ...(column?.kind === 'percent' ? { style: 'percent' as const } : {}),
-        maximumFractionDigits: 2,
-    }).format(amount);
+    return format.format(amountOf(Number(value), column));
 }
 
 /** Days as text: "Sep 30 – Dec 28, 2026". */

@@ -302,14 +302,44 @@ it('puts a button that asks how a figure is worked out on each card over a metri
     const { violations } = await axe.run(view, { rules: { 'color-contrast': { enabled: false } } });
     expect(violations.map((v) => v.id)).toEqual([]);
 
+    // On each kind of chart; and a column that shows an earlier period asks about its metric.
+    const { by_month, trend, by_region } = sales.blocks as Record<string, Record<string, unknown>>;
+    const charts = readDashboardDefinition({
+        ...salesDashboard,
+        layout: { rows: [{ blocks: ['by_month', 'trend'] }, { blocks: ['by_region'] }] },
+        blocks: {
+            by_month,
+            trend: { ...trend, series: [{ column: 'net', label: 'Net' }] },
+            by_region: { ...by_region, columns: [{ column: 'net:previous_year', label: 'Before' }] },
+        },
+    })!;
+    const live = {
+        names: { net: info, online: info, in_store: info },
+        blocks: { by_month: ['online', 'in_store'], trend: ['net'], by_region: ['net'] },
+    };
+    asked.length = 0;
+    const drawn = { def: charts, explain: { ...explain, metrics: live } };
+    render({ ...drawn, run: salesRun });
+    buttons().forEach((button) => button.click());
+    expect(asked.map(({ block, metrics }) => [block, metrics])).toEqual([
+        ['by_month', ['online', 'in_store']],
+        ['trend', ['net']],
+        ['by_region', ['net']],
+    ]);
+
     // Who can't read the data may still ask what the figure means; while it loads there is nothing to ask about.
     const refused = Object.fromEntries(
         Object.keys(salesRun.blocks).map((name) => [name, { status: 'no_access' as const, source: 'orders' }]),
     );
-    render({ def: sales, run: { ...salesRun, blocks: refused }, explain });
-    expect(names()).toHaveLength(2);
-    render({ def: sales, explain });
-    expect(names()).toEqual([]);
+    for (const [shown, count] of [
+        [{ def: sales, explain }, 2],
+        [drawn, 3],
+    ] as const) {
+        render({ ...shown, run: { ...salesRun, blocks: refused } });
+        expect(names()).toHaveLength(count);
+        render(shown);
+        expect(names()).toEqual([]);
+    }
     render({ def: sales, run: salesRun });
     expect(names()).toEqual([]);
 });

@@ -29,6 +29,14 @@ export function measureLabel(name: string): string {
     return words ? words[0]!.toUpperCase() + words.slice(1) : name;
 }
 
+/** Taken away instead of added; a whole number that came as its digits stays exact. */
+function negated(value: SpecCell): SpecCell {
+    if (typeof value === 'string') {
+        return value.startsWith('-') ? value.slice(1) : `-${value}`;
+    }
+    return typeof value === 'number' && value !== 0 ? -value : value;
+}
+
 /** An expression that only adds and takes away, as its names and signs; undefined for any other. */
 function terms(expr: MeasureExpr, sign: 1 | -1 = 1): Array<{ name: string; sign: 1 | -1 }> | undefined {
     if (typeof expr === 'string') {
@@ -85,7 +93,7 @@ export function figureLines(read: Pick<ExplainedRead, 'arithmetic' | 'measures' 
         return [
             {
                 label: measureLabel(name),
-                value: sign === -1 && value !== null && Number(value) !== 0 ? -Number(value) : value,
+                value: sign === -1 ? negated(value) : value,
                 unit,
                 ...(rows === null || op === 'count' ? {} : { rows }),
             },

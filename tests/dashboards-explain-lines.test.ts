@@ -54,7 +54,17 @@ it('says how other arithmetic goes, and leaves a lone figure without a total', (
 it('writes amounts to the cent, and days once', () => {
     expect(formatExact(20_806_181, unitColumn(usd))).toBe('$208,061.81');
     expect(formatExact(-25_000, unitColumn(usd))).toBe('-$250.00');
-    expect(formatExact('9007199254740993', unitColumn({ unit: 'number' }))).toMatch(/^9,007,199,254,740,99\d$/);
+    // Past 2^53 an amount comes as its digits, and none of them may change.
+    const huge = '9007199254740993';
+    expect(formatExact(huge, unitColumn({ unit: 'number' }))).toBe('9,007,199,254,740,993');
+    expect(formatExact(huge, unitColumn(usd))).toBe('$90,071,992,547,409.93');
+    expect(formatExact(huge, unitColumn({ ...usd, minorUnits: false }))).toBe('$9,007,199,254,740,993.00');
+    expect(formatExact(huge, unitColumn({ ...usd, currency: 'JPY' }))).toBe('¥9,007,199,254,740,993');
+    const measures = [part('charges', 1, 1), part('refunds', huge as never, 1)];
+    const { lines } = figureLines({ value: -1, measures, arithmetic: { sub: ['charges', 'refunds'] } });
+    expect(lines[1]!.value).toBe(`-${huge}`);
+    expect(formatExact(lines[1]!.value, unitColumn(usd))).toBe('-$90,071,992,547,409.93');
+    expect(formatExact('-5', unitColumn(usd))).toBe('-$0.05');
     expect(formatExact(1 / 6, unitColumn({ unit: 'percent' }))).toBe('16.67%');
     expect(formatExact(null, undefined)).toBe('');
     expect(formatDays('2025-11-01', '2025-11-30').replaceAll(/\s/g, ' ')).toBe('Nov 1 – 30, 2025');
