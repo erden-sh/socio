@@ -10,15 +10,18 @@ import { fileURLToPath } from 'node:url';
 
 import { coded, specPath, type SpecProblem } from '@socio/shared/dataset-query/spec';
 
-/** For all of a save's files: ordinary ones at the size limit take well under a second. */
+import type { Asked } from './files-main.js';
+import type { Place } from './places.js';
+
+/** For all of the files: ordinary ones at the size limit take well under a second. */
 const READ_MS = 5_000;
 /** For the process to start, on a busy machine. */
 const START_MS = 30_000;
 const MEMORY_MB = 256;
-/** Saves that may wait: one is read at a time. */
+/** How many may wait. */
 const WAITING = 8;
 
-/** Too many saves wait to be read. */
+/** Too many wait to be read. */
 export class ReaderBusy extends Error {}
 
 /** The process's entry: built JS, or the source under tsx. */
@@ -34,22 +37,53 @@ export interface ReadOptions {
     ended?: (how: 'answered' | 'slow' | 'died') => void;
 }
 
-let last: Promise<unknown> = Promise.resolve();
-/** The save being read, and those that wait. */
-let taken = 0;
+/** One at a time, and few that wait. */
+function line() {
+    let last: Promise<unknown> = Promise.resolve();
+    let taken = 0;
+    return async <T>(work: () => Promise<T>): Promise<T> => {
+        if (taken > WAITING) {
+            throw new ReaderBusy();
+        }
+        taken++;
+        const mine = last.then(work).finally(() => taken--);
+        last = mine.catch(() => undefined);
+        return mine;
+    };
+}
+// A check never keeps someone from saving.
+const saves = line();
+const places = line();
 
 /** Every problem of these files, once it is their turn. */
 export async function filesProblems(files: Record<string, string>, options: ReadOptions = {}): Promise<SpecProblem[]> {
     if (!Object.keys(files).length) {
         return [];
     }
-    if (taken > WAITING) {
-        throw new ReaderBusy();
+    const read = await saves(() => ask<SpecProblem[]>({ files }, options));
+    if ('answer' in read) {
+        return read.answer;
     }
-    taken++;
-    const mine = last.then(() => read(files, options)).finally(() => taken--);
-    last = mine.catch(() => undefined);
-    return mine;
+    const message = `${read.at} takes too long to read: make it simpler, or split it.`;
+    return [coded(specPath(['files', read.at]), 'turtle_too_complex', message, { file: read.at })];
+}
+
+/**
+ * Where each of these addresses stands in the files. A line only helps to find
+ * what is wrong, so there is none, and no refusal, when this can't be read now.
+ */
+export async function filesPlaces(
+    files: Record<string, string>,
+    addresses: readonly string[],
+    options: ReadOptions = {},
+): Promise<ReadonlyMap<string, Place>> {
+    if (!addresses.length) {
+        return new Map();
+    }
+    const read = await places(() => ask<[string, Place][]>({ files, addresses: [...addresses] }, options)).catch(
+        () => undefined,
+    );
+    return new Map(read && 'answer' in read ? read.answer : []);
 }
 
 /** The process, waiting for its files. `errors`: what becomes of what it prints as it fails. */
@@ -63,7 +97,8 @@ export function startReader(errors: 'ignore' | 'pipe' = 'ignore') {
     });
 }
 
-function read(files: Record<string, string>, { readMs = READ_MS, ended }: ReadOptions): Promise<SpecProblem[]> {
+/** Its answer, or the file it was at when it was stopped. */
+function ask<T>(asked: Asked, { readMs = READ_MS, ended }: ReadOptions): Promise<{ answer: T } | { at: string }> {
     return new Promise((resolve, reject) => {
         const child = startReader();
         let at: string | undefined;
@@ -78,11 +113,11 @@ function read(files: Record<string, string>, { readMs = READ_MS, ended }: ReadOp
             child.kill('SIGKILL');
             settle();
         };
-        child.on('message', (message: { file: string } | { problems: SpecProblem[] }) => {
-            if ('problems' in message) {
+        child.on('message', (message: { file: string } | { answer: T }) => {
+            if ('answer' in message) {
                 child.removeAllListeners('exit');
                 ended?.('answered');
-                return end(() => resolve(message.problems));
+                return end(() => resolve({ answer: message.answer }));
             }
             if (at === undefined) {
                 clearTimeout(timer);
@@ -97,10 +132,9 @@ function read(files: Record<string, string>, { readMs = READ_MS, ended }: ReadOp
                 if (at === undefined) {
                     return reject(new Error('The process that reads Erden files didn’t start.'));
                 }
-                const message = `${at} takes too long to read: make it simpler, or split it.`;
-                resolve([coded(specPath(['files', at]), 'turtle_too_complex', message, { file: at })]);
+                resolve({ at });
             });
         });
-        child.send(files, (error) => error && end(() => reject(error)));
+        child.send(asked, (error) => error && end(() => reject(error)));
     });
 }

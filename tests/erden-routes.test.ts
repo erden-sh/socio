@@ -116,6 +116,9 @@ it('lets someone who isn’t an admin read, and change nothing', async () => {
         forbidden,
     ]);
     expect(await json(w.bob(`${AT}/${id}`))).toMatchObject({ name: 'Products', revision: 1, canEdit: false });
+    // Nor is it told whether this server checks: it can't ask.
+    expect(await json(w.bob(`${AT}/${id}`))).not.toHaveProperty('canCheck');
+    expect(await json(w.alice(`${AT}/${id}`))).toMatchObject({ canCheck: process.platform === 'linux' });
 });
 
 it('refuses with a code, and with every problem of the files', async () => {
@@ -233,13 +236,17 @@ it.skipIf(process.platform !== 'linux')('checks a project with the server’s Er
         status: 'failed',
         problems: [
             {
-                path: '$.files',
+                path: '$.files["words.ttl"]',
                 code: 'rule_broken',
                 message: 'A product has a price.',
                 params: {
                     about: 'https://example.com/words#pen',
+                    name: 'pen',
                     property: 'https://example.com/words#price',
                     rule: 'https://example.com/words#Priced',
+                    why: 'A product has a price.',
+                    file: 'words.ttl',
+                    line: 3,
                 },
             },
         ],

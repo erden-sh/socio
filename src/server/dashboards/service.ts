@@ -23,6 +23,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
 import {
+    type BlockAnswer,
     AGENT_DRAFT_LIMITS,
     DASHBOARD_AGENT_CODES,
     DASHBOARD_PROBLEM_CODES,
@@ -116,7 +117,7 @@ import {
     type StoredDashboardSummary,
 } from './domain/repositories.js';
 import { explainedMetric, explainFigure } from './explain.js';
-import { readMetrics, type MetricRuns } from './metric-reads.js';
+import { readMetrics, type MetricRun, type MetricRuns } from './metric-reads.js';
 import {
     authored,
     checkMetricSave,
@@ -127,10 +128,17 @@ import {
     type SaveOver,
     type DashboardMetrics,
 } from './metric-saves.js';
-import { DashboardRuns, detailProbes, detailProblems } from './runs.js';
+import { DashboardRuns, detailProbes, detailProblems, tableFor } from './runs.js';
 
 /** The other values' name for clients from before they had one of their own. */
 const OTHER_VALUES = 'Other values';
+
+/**
+ * An answer for a client that can't say which day a level's figure is from: only what is
+ * sent is shortened, the query's own answers stay whole for whoever shares them.
+ */
+const undated = (answer: BlockAnswer): BlockAnswer =>
+    answer.status === 'ok' ? { status: 'ok', result: withoutRecorded(answer.result, OTHER_VALUES) } : answer;
 
 /** A refused request, answered as `{ error, code, … }` with `status`. */
 export class DashboardError extends Error {
@@ -157,6 +165,21 @@ const MOVE_REFUSED: Record<DashboardMove, string> = {
     shared: 'Only its owner can share this dashboard, and only to a Space they edit.',
 };
 
+const noDetail = (block: string) =>
+    new DashboardError(`"${block}" has no detail for its rows.`, 400, DASHBOARD_ROUTE_CODES.noDetail, { block });
+/** A row's answer; refused when the row isn't there or opens to nothing. */
+function openedRow(answer: BlockAnswer | 'row_not_found' | 'no_detail', block: string): BlockAnswer {
+    if (answer === 'row_not_found') {
+        throw new DashboardError('That row isn’t in this table any more.', 404, DASHBOARD_ROUTE_CODES.rowNotFound, {
+            block,
+        });
+    }
+    if (answer === 'no_detail') {
+        throw noDetail(block);
+    }
+    return answer;
+}
+
 /**
  * The two queries of each table with a detail; one pair per read of a detail
  * over metrics. The rows of a metric's table are grouped by the same fields
@@ -177,14 +200,7 @@ function detailPairs(def: DashboardDefinition, plans?: ExpandedDashboard['plans'
         if (!counted.length) {
             return [{ at, parentQuery, detailQuery: block.detail.query as SourceQuery }];
         }
-        return counted.map(({ query }) => ({
-            at,
-            detailQuery: query,
-            parentQuery:
-                parentQuery.time && query.time
-                    ? { ...parentQuery, time: { ...parentQuery.time, field: (query.time as { field: unknown }).field } }
-                    : parentQuery,
-        }));
+        return counted.map(({ query }) => ({ at, detailQuery: query, parentQuery: tableFor(parentQuery, query) }));
     });
 }
 
@@ -1331,11 +1347,7 @@ export class Dashboards {
                 if (now && 'status' in now) {
                     blocks[name] = now;
                 }
-                const answer = blocks[name]!;
-                if (!dated && answer.status === 'ok') {
-                    // Only what is sent is shortened: the query's own answers stay whole for whoever shares them.
-                    blocks[name] = { status: 'ok', result: withoutRecorded(answer.result, OTHER_VALUES) };
-                }
+                blocks[name] = dated ? blocks[name]! : undated(blocks[name]!);
             }
         }
         return {
@@ -1405,7 +1417,7 @@ export class Dashboards {
         const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone() };
         return {
             schema: DASHBOARDS_SCHEMA,
-            answer: await this.rowDetail(who, def, values, ctx, body, undefined, signal),
+            answer: openedRow(await this.rowDetail(who, def, values, ctx, body, undefined, signal), body.block),
         };
     }
 
@@ -1491,13 +1503,21 @@ export class Dashboards {
         id: string,
         body: DashboardDetailBody,
         signal?: AbortSignal,
+        /** As `run`'s. */
+        dated = false,
     ): Promise<DashboardDetailResponse> {
         const { d, def, metrics, values, ctx } = await this.runnable(who, id, body.params);
-        return {
-            schema: DASHBOARDS_SCHEMA,
-            version: d.version,
-            answer: await this.rowDetail(who, def, values, ctx, body, metrics, signal),
-        };
+        const answer = await this.rowDetail(who, def, values, ctx, body, metrics, signal);
+        // As `run` checks after its reads: a unit, or an access, that changed meanwhile gives no figure.
+        const after = metrics && (await this.readable(who, d)).metrics;
+        const parts = [blockSource(def as DashboardDefinition, body.block)!.block, `${body.block}.detail`];
+        const refused = parts.flatMap((part) => {
+            const now = after?.get(part);
+            return now && 'status' in now ? [now] : [];
+        })[0];
+        // Only then whether the row is there, which says something of the figures too.
+        const found = refused ?? openedRow(answer, body.block);
+        return { schema: DASHBOARDS_SCHEMA, version: d.version, answer: metrics && !dated ? undated(found) : found };
     }
 
     private async rowDetail(
@@ -1519,36 +1539,27 @@ export class Dashboards {
             );
         }
         const source = blockSource(def as DashboardDefinition, body.block);
-        const noDetail = () =>
-            new DashboardError(`"${body.block}" has no detail for its rows.`, 400, DASHBOARD_ROUTE_CODES.noDetail, {
-                block: body.block,
-            });
         if (block.type !== 'table' || !block.detail || !source) {
-            throw noDetail();
+            throw noDetail(body.block);
         }
-        const counted = [metrics?.get(source.block), metrics?.get(`${body.block}.detail`)].filter((run) => !!run);
-        if (counted.length) {
-            const notRun = counted.find((run) => 'status' in run);
-            return notRun ?? { status: 'error' as const, code: DASHBOARD_RUN_CODES.queryFailed };
+        const [shown, opened] = [metrics?.get(source.block), metrics?.get(`${body.block}.detail`)];
+        for (const run of [shown, opened]) {
+            if (run && 'status' in run) {
+                return run;
+            }
         }
-        const label = block.label.column;
-        const answer = await this.runs.detail(
+        return this.runs.detail(
             who,
             def,
-            { name: body.block, query: source.query, detail: block.detail.query as SourceQuery, label },
+            {
+                table: { query: source.query, plan: shown as MetricRun | undefined },
+                detail: { query: block.detail.query as SourceQuery, plan: opened as MetricRun | undefined },
+                label: block.label.column,
+            },
             body.row,
             values,
             ctx,
             { fresh: body.fresh ?? false, at: this.now(), signal },
         );
-        if (answer === 'row_not_found') {
-            throw new DashboardError('That row isn’t in this table any more.', 404, DASHBOARD_ROUTE_CODES.rowNotFound, {
-                block: body.block,
-            });
-        }
-        if (answer === 'no_detail') {
-            throw noDetail();
-        }
-        return answer;
     }
 }
