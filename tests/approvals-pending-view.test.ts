@@ -1,6 +1,12 @@
-import { expect, it } from 'vitest';
+import { afterEach, expect, it } from 'vitest';
+
+import type { ApprovalsState } from '@socio/shared/approvals';
 
 import { approvalsView, type ApprovalsViewSources } from '../src/server/approvals/views.js';
+
+import { closeHomeApps, homeApp, json } from './helpers/home-app.js';
+
+afterEach(closeHomeApps);
 
 // `GET /api/approvals` (socio-196): what waits is asked for by status.
 it('lists a pending approval however many newer ones were decided', async () => {
@@ -22,4 +28,19 @@ it('lists a pending approval however many newer ones were decided', async () => 
     expect(view.pending.map((item) => item.id)).toEqual(['waiting']);
     expect(view.recent).toHaveLength(50);
     expect(view.recent.every((item) => item.status !== 'pending')).toBe(true);
+});
+
+it('lists every pending approval, past any page size', async () => {
+    const { db, as } = await homeApp();
+    const alice = await as('alice');
+    const add = db.prepare(
+        "INSERT INTO approval_requests(id, userId, dotId, capability, summary, payload, status, createdAt, expiresAt) VALUES (?, 'alice', 'sebas', 'fixture', 'Do it', '{}', 'pending', ?, ?)",
+    );
+    const now = Date.now();
+    for (let index = 0; index < 501; index += 1) {
+        add.run(`waiting-${index}`, now - index, now + 3_600_000);
+    }
+    const { pending } = await json<ApprovalsState>(alice('/approvals'));
+    expect(pending).toHaveLength(501);
+    expect(pending.at(-1)!.id).toBe('waiting-500');
 });

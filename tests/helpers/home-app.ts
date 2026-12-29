@@ -40,6 +40,7 @@ export async function homeApp() {
     vi.spyOn(console, 'log').mockImplementation((line) => logs.push(line));
     const db = testDatabase();
     const store = new Store(testDatabase());
+    const runs = testDatabase();
     const workspace = new WorkspaceStore(db);
     // The server's graph and runtime: the operator's routes read page
     // search through it (appHandle).
@@ -48,7 +49,7 @@ export async function homeApp() {
         store,
         workspace,
         config: CONFIG,
-        runner: new LocalAgentRunner(testDatabase()),
+        runner: new LocalAgentRunner(runs),
         auth: testAuth(),
     });
     cleanup.push(async () => {
@@ -90,6 +91,6 @@ export async function homeApp() {
     for (const user of USERS) {
         workspace.recordUser(user);
     }
-    return { app, db, workspace, as, call, logs };
+    return { app, db, runs, platform, workspace, as, call, logs };
 }
 export const json = async <T>(response: Response | Promise<Response>) => (await (await response).json()) as T;
