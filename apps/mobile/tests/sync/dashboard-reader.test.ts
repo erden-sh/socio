@@ -633,6 +633,27 @@ describe('catching up after no answer', () => {
         },
     );
 
+    it('keeps a pull it took over fresh when a row then answers with a newer version', async () => {
+        const { fake, reader } = await offlineReader({
+            dashboard: dashboard(3, { params: {}, open: { by_region: ['West'] } }),
+        });
+        fake.offline(false);
+        const [read, detail] = [fake.calls.read.length, fake.calls.detail.length];
+        const reads = fake.holdReads();
+        const details = fake.holdDetails();
+        const catching = reader.catchUp();
+        await vi.waitFor(() => expect(fake.calls.read).toHaveLength(read + 1));
+        const pulled = reader.refresh();
+        reads();
+        await vi.waitFor(() => expect(fake.calls.detail).toHaveLength(detail + 1));
+        fake.setVersion(4);
+        details();
+        await Promise.all([catching, pulled]);
+        expect(fake.calls.run.map((body) => body.fresh)).toEqual([true, true]);
+        expect(reader.state().run?.version).toBe(4);
+        reader.close();
+    });
+
     it('counts no outage as over while its rows are cleared to be read again and fail once more', async () => {
         const { fake, reader } = await offlineReader({
             dashboard: dashboard(3, { params: {}, open: { by_region: ['West'] } }),

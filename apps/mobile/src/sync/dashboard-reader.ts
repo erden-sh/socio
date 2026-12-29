@@ -295,6 +295,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     /** The catch-up out, and whether a pull to refresh waits for it. */
     let catching: Promise<void> | null = null;
     let pulled = false;
+    /** The catch-up out took a pull to refresh over: every run it starts from then is fresh. */
+    let tookPull = false;
     let outages = 0;
     let wasLacking = false;
     let reads = 0;
@@ -788,7 +790,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 const shown = state.run !== null ? state.params : null;
                 const read = await readWhole(true);
                 if (read === 'changed' || read === 'unchanged') {
-                    await run(false, false, shown);
+                    // Within a recovery that took a pull to refresh over, this run replaces the pull's: fresh too.
+                    await run(tookPull, false, shown);
                 } else if (
                     !closed &&
                     state.refused === null &&
@@ -916,6 +919,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }
         set({ opening: false });
         if (fresh) {
+            tookPull = true;
             await run(true, false, shown);
             return;
         }
@@ -1006,6 +1010,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                     await recovery;
                 } finally {
                     catching = null;
+                    tookPull = false;
                 }
             }
             return !closed && lacking();
