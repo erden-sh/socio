@@ -8,6 +8,7 @@ import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { z } from 'zod';
 
+import { DataError, dataErrorBody } from '@socio/foundation/dataspace/data-error';
 import { requireFlag, type FlagGate } from '@socio/foundation/flags/guard';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import {
@@ -57,6 +58,9 @@ export function metricRoutes(service: Metrics, flags: FlagGate) {
             } catch (error) {
                 if (error instanceof MetricError) {
                     return c.json({ error: error.message, code: error.code, ...error.extra }, error.status);
+                }
+                if (error instanceof DataError) {
+                    return c.json(dataErrorBody(error), error.status);
                 }
                 throw error;
             }
