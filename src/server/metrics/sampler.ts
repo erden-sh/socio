@@ -19,6 +19,8 @@
  * It runs on the leader alone, one read at a time. What one tick doesn't get to,
  * the next does, until the day ends.
  */
+import { setImmediate as othersTurn } from 'node:timers/promises';
+
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { addDays, todayIn, zoneStart } from '@socio/shared/dataset-query/dates';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
@@ -63,11 +65,17 @@ interface Target {
     metric: string;
     version: number;
     versionId: string;
+    /** The dataset and table it reads. */
+    table: string;
 }
 /** One go at a night: what is left of it, and what was kept before. */
 interface Run extends Night {
     targets: Target[];
     kept: ReadonlyMap<string, StoredSample>;
+    /** The tables whose allowance is used up: asked again at the next tick, not once for each figure. */
+    full: Set<string>;
+    /** What is left to read without a leave, by owner and dataset; made once, when a leave is first needed. */
+    due?: Map<string, Set<string>>;
 }
 /** A version as its owner may read it now, or why they can't. */
 type Look = { ownerUserId: string; datasetId: string } & (
@@ -86,7 +94,15 @@ const figureKey = (versionId: string, split: string) => JSON.stringify([versionI
 const dayName = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
 const isSettled = ({ state }: Pick<StoredSample, 'state'>) => SETTLED.includes(state);
 /** Where a stored definition reads; nothing for a ratio. */
-const sourceOf = (definition: unknown) => (definition as { source?: { dataset?: string } } | null)?.source ?? {};
+const sourceOf = (definition: unknown) =>
+    (definition as { source?: { dataset?: string; table?: string } } | null)?.source ?? {};
+const tableOf = (definition: unknown) => {
+    const { dataset, table } = sourceOf(definition);
+    return JSON.stringify([dataset, table]);
+};
+const groupKey = ({ ownerUserId, datasetId }: Look) => JSON.stringify([ownerUserId, datasetId]);
+const leaveKey = (look: Look, versionId: string, split: string) =>
+    JSON.stringify([look.ownerUserId, look.datasetId, versionId, split]);
 
 export class MetricSampler {
     private now: () => number;
@@ -172,7 +188,7 @@ export class MetricSampler {
         const kept = new Map(
             (await this.ports.samples.ofDay(night.day)).map((s) => [figureKey(s.versionId, s.split), s] as const),
         );
-        const run: Run = { ...night, targets, kept };
+        const run: Run = { ...night, targets, kept, full: new Set() };
         /** Versions with a sample to try again later. */
         const open = new Set<string>();
         const settle = async (target: Target, split: string): Promise<Took> => {
@@ -180,7 +196,7 @@ export class MetricSampler {
             const took =
                 sample && isSettled(sample)
                     ? 'settled'
-                    : sample && this.now() - sample.takenAt < SAMPLE_RETRY_MS
+                    : run.full.has(target.table) || (sample && this.now() - sample.takenAt < SAMPLE_RETRY_MS)
                       ? 'again'
                       : await this.take(run, target, split);
             if (took !== 'settled') {
@@ -190,6 +206,7 @@ export class MetricSampler {
         };
         // Every whole figure first: a night cut short lacks splits before it lacks a metric.
         for (const target of targets) {
+            await othersTurn();
             if ((await settle(target, '')) === 'stop') {
                 return;
             }
@@ -200,6 +217,10 @@ export class MetricSampler {
             ),
         );
         for (const target of targets.filter(({ versionId }) => !open.has(versionId))) {
+            if (run.full.has(target.table)) {
+                continue;
+            }
+            await othersTurn();
             // Where the whole ran out of time, its splits would too.
             for (const split of slow.has(target.versionId) ? [] : this.splits(await this.look(target))) {
                 if ((await settle(target, split)) === 'stop') {
@@ -238,7 +259,7 @@ export class MetricSampler {
             const { metric, version } = published.get(versionId) ?? {};
             const level = (version?.definition as { kind?: unknown } | undefined)?.kind === 'balance';
             return metric && version && level && this.ports.enabled(metric.ownerUserId)
-                ? [{ metric: metric.name, version: version.version, versionId }]
+                ? [{ metric: metric.name, version: version.version, versionId, table: tableOf(version.definition) }]
                 : [];
         });
     }
@@ -284,31 +305,42 @@ export class MetricSampler {
      */
     private async leaveFor(run: Run, versionId: string, split: string, look: Look): Promise<[string, ScheduledReads]> {
         const { ownerUserId: userId, datasetId } = look;
-        const key = (of: string, by: string) => JSON.stringify([userId, datasetId, of, by]);
-        const mine = key(versionId, split);
+        const mine = leaveKey(look, versionId, split);
         const had = this.leave.get(mine);
         if (had) {
             return [mine, had];
         }
-        const due = new Set([mine]);
-        for (const target of run.targets) {
-            const other = await this.look(target);
-            if (other?.ownerUserId === userId && other.datasetId === datasetId && !('why' in other)) {
-                for (const by of ['', ...this.splits(other)]) {
-                    const sample = run.kept.get(figureKey(target.versionId, by));
-                    const one = key(target.versionId, by);
-                    if (!(sample && isSettled(sample)) && !this.leave.has(one)) {
-                        due.add(one);
-                    }
-                }
-            }
-        }
+        run.due ??= await this.due(run);
+        const due = new Set([...(run.due.get(groupKey(look)) ?? []), mine]);
+        run.due.delete(groupKey(look));
         const what = `Nightly samples of ${dayName.format(Date.parse(run.day))}`;
         const reads = await this.ports.specs.scheduledReads({ userId, datasetId, upTo: due.size, what });
         for (const one of due) {
             this.leave.set(one, reads);
         }
         return [mine, reads];
+    }
+
+    /** What is left to read that no leave covers, by owner and dataset. */
+    private async due(run: Run): Promise<Map<string, Set<string>>> {
+        const due = new Map<string, Set<string>>();
+        for (const target of run.targets) {
+            await othersTurn();
+            const look = await this.look(target);
+            if (!look || 'why' in look) {
+                continue;
+            }
+            const group = due.get(groupKey(look)) ?? new Set();
+            due.set(groupKey(look), group);
+            for (const split of ['', ...this.splits(look)]) {
+                const sample = run.kept.get(figureKey(target.versionId, split));
+                const one = leaveKey(look, target.versionId, split);
+                if (!(sample && isSettled(sample)) && !this.leave.has(one)) {
+                    group.add(one);
+                }
+            }
+        }
+        return due;
     }
 
     /** One sample read and kept, or why there is none. */
@@ -431,7 +463,9 @@ export class MetricSampler {
             }
             const status = error instanceof DataError ? error.status : 500;
             if (status === 429) {
-                if ((error as DataError).code === 'dataspace.analytics_busy' && this.saidBusy !== run.day) {
+                if ((error as DataError).code !== 'dataspace.analytics_busy') {
+                    run.full.add(target.table);
+                } else if (this.saidBusy !== run.day) {
                     this.saidBusy = run.day;
                     this.ports.log(
                         `Metrics: analytical queries leave no room for samples of ${run.day}; trying again each minute.`,

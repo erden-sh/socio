@@ -457,6 +457,36 @@ it('leaves one audit entry however often it finds the engine busy or fails the s
     expect(lines()).toHaveLength(2);
 });
 
+it('looks at each level once to know what is left, however many owners and datasets, and asks a spent allowance once a table', async () => {
+    const f = await world();
+    await f.share(f.ledger);
+    const levels = 12;
+    for (let i = 0; i < levels; i++) {
+        const source = { dataset: [f.sales, f.ledger][i % 2], table: 'payments' };
+        const own = { metric: `level_${i}`, source, dimensions: [], value: { mul: ['open', i + 1] } };
+        await stored(f, f.level(own), i % 4 < 2 ? 'alice' : 'bob');
+        await publishAsIs(f, `level_${i}`);
+    }
+    const looks = vi.spyOn(f.service, 'used');
+    const sampler = f.sampler();
+    f.run.mockRejectedValue(new DataError('Wait.', 429, 'dataspace.query_rate_limited'));
+    await sampler.tick();
+    // One table of each dataset is asked, and looked at before that; the rest wait.
+    expect(f.run).toHaveBeenCalledTimes(2);
+    expect(looks).toHaveBeenCalledTimes(levels + 2);
+    f.run.mockImplementation(f.specs.run);
+    await sampler.tick();
+    expect(await f.day()).toHaveLength(levels);
+    const entries = ['alice', 'bob'].flatMap((id) =>
+        f.data
+            .auditFor(id)
+            .filter(({ action }) => action === 'scheduled_reads')
+            .map(({ detail }) => detail),
+    );
+    expect(entries).toHaveLength(4);
+    expect(entries.every((detail) => detail!.includes('up to 3 figures'))).toBe(true);
+});
+
 it('reads nothing when the audit entry can’t be stored, and tries again later', async () => {
     const f = await world();
     await published(f, f.level({ dimensions: [] }));
