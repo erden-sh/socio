@@ -1,3 +1,5 @@
+// Must stay first: see packages/foundation/src/no-vendor-telemetry.ts.
+import '../no-vendor-telemetry.js';
 import { defineTool as define, type ToolDefinition } from '@copilotkit/runtime/v2';
 import type { z } from 'zod';
 

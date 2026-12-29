@@ -39,3 +39,9 @@ it('is what every socio tool on the server is defined with', () => {
     );
     expect(around).toEqual([]);
 });
+
+it('opts out of the runtime’s telemetry before it loads the runtime', () => {
+    const imports = readFileSync('packages/foundation/src/turns/define-tool.ts', 'utf8').match(/^import .*$/gm);
+    expect(imports?.[0]).toContain('no-vendor-telemetry');
+    expect(process.env.COPILOTKIT_TELEMETRY_DISABLED).toBe('true');
+});
