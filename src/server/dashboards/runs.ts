@@ -467,6 +467,22 @@ function tableOf({ reads, bucket }: MetricPlan): SourceQuery {
 }
 const undatedTable = ({ time }: SourceQuery) => (time as { field?: unknown } | undefined)?.field === METRIC_TIME_COLUMN;
 
+/** A result without the steps that have no day in `dates`: a query fills all of its own dates, a row's are fewer. */
+function stepsWithin(result: SpecResult, bucket: DateBucket, dates: ClosedRange): SpecResult {
+    const inside = (rows: SpecRow[]) =>
+        rows.filter(({ values: { [METRIC_TIME_COLUMN]: start } }) => {
+            return typeof start !== 'string' || !!overlap({ from: start, to: bucketEnd(start, bucket) }, dates);
+        });
+    const { subtotals } = result;
+    return {
+        ...result,
+        rows: inside(result.rows),
+        ...(subtotals
+            ? { subtotals: Object.fromEntries(Object.entries(subtotals).map(([by, rows]) => [by, inside(rows)])) }
+            : {}),
+    };
+}
+
 /** What narrows a query to a row: a group's value, a time bucket, or a segment's rules (`ExactGroup`). */
 export type RowGroup = ExactGroup;
 
@@ -1097,6 +1113,16 @@ export class DashboardRuns {
         const exact = [...places, ...beside.map((place) => place.exact)];
         const detail = this.reading(who, def, opened, values, ctx, how, { earlier, ranges, exact, onDates });
         const answers = await Promise.all(detail.reads.map((read) => read()));
-        return mergedAnswer(opened, answers, earlier, detail.choices());
+        const answer = mergedAnswer(opened, answers, earlier, detail.choices());
+        const step = parent.result.columns.find(({ role }) => role === 'time');
+        const start = step && found.values[step.name];
+        const grouped = resolveBlockQuery(def as DashboardDefinition, shown, values, ctx);
+        const bucket = grouped.ok ? grouped.spec.time?.bucket : undefined;
+        return answer.status === 'ok' && opened.bucket && typeof start === 'string' && bucket
+            ? {
+                  status: 'ok',
+                  result: stepsWithin(answer.result, opened.bucket, { from: start, to: bucketEnd(start, bucket) }),
+              }
+            : answer;
     }
 }
