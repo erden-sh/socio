@@ -3,6 +3,7 @@ import { useId, useState } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import { daysText, useRangeWords } from '@socio/plugin-ui/blocks';
+import { encodeWindow } from '@socio/shared/dashboards/params';
 import { rangeDays, sameDates, type RangeParam } from '@socio/shared/dashboards/range';
 import type { QueryWindow } from '@socio/shared/dataset-query/spec';
 
@@ -86,12 +87,12 @@ export function DateRange({
                 >
                     <div className="p-1">
                         {[...RANGES, ...(extra.length ? [extra] : [])].map((group) => (
-                            <div key={name(group[0]!)} className="grid border-b py-1 last:border-b-0">
+                            <div key={encodeWindow(group[0]!)} className="grid border-b py-1 last:border-b-0">
                                 {group.map((window) => {
                                     const current = sameDates(window, value);
                                     return (
                                         <Button
-                                            key={name(window)}
+                                            key={encodeWindow(window)}
                                             variant="ghost"
                                             size="sm"
                                             aria-current={current || undefined}

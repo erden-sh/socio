@@ -145,7 +145,7 @@ beforeEach(() => {
             : path.endsWith('/run')
               ? body.blocks
                   ? ((await server.refresh?.()) ?? run(130_000, body.blocks))
-                  : server.run
+                  : await server.run
               : path.endsWith('/people/lookup')
                 ? {
                       schema: 1,
@@ -276,6 +276,42 @@ it('says what a figure is now when it changed, and refreshes only its block', as
     expect(host.querySelector('[data-block="regions"]')!.textContent).toContain('$1,251');
     expect(panel()!.textContent).toContain('This is now $1,300. The dashboard shows it too.');
     expect(explains()).toHaveLength(1);
+});
+
+it('never puts a block refreshed for one date range among another’s figures', async () => {
+    const LAST_30 = { last_n: { count: 30, unit: 'day' } };
+    const definition = server.dashboard.dashboard.definition as Record<string, unknown>;
+    definition.parameters = [{ name: 'range', label: 'Date range', kind: 'window', default: LAST_30, remember: 'url' }];
+    const over = (net: number, range: unknown, blocks?: string[]) => ({ ...run(net, blocks), params: { range } });
+    server.run = over(125_050, LAST_30) as unknown as DashboardRunResponse;
+    server.explain = () => explained(figure({ value: 130_000 }));
+    await page();
+    const later = <T,>() => {
+        let give!: (value: T) => void;
+        return { value: new Promise<T>((resolve) => (give = resolve)), give: (value: T) => give(value) };
+    };
+    const [whole, block] = [later<unknown>(), later<unknown>()];
+    server.run = whole.value as never;
+    server.refresh = () => block.value;
+    const runs = () => asked.filter(({ path }) => path.endsWith('/run'));
+    act(() => host.querySelector<HTMLButtonElement>('[data-slot="dashboard-range"] button')!.click());
+    const choice = () => [...document.querySelectorAll('button')].find((one) => one.textContent === 'Last 90 days');
+    await until(() => !!choice(), 'the menu');
+    act(() => choice()!.click());
+    await until(() => runs().length === 2, 'the run of the other range');
+    // The figures of the last 30 days still show: explaining one reads its block again, for those.
+    await open();
+    await until(() => runs().length === 3, 'the refresh');
+    expect(runs()[2]!.body).toMatchObject({ params: { range: LAST_30 }, blocks: ['total'] });
+    const LAST_90 = { last_n: { count: 90, unit: 'day' } };
+    // Explained again for the new range, the figure is the one shown: nothing newer is read for the block.
+    server.explain = () => explained(figure({ value: 900_000 }));
+    await act(async () => whole.give(over(900_000, LAST_90)));
+    await until(() => host.querySelector('.tile-value')!.textContent === '$9,000', 'the new figures');
+    await act(async () => block.give(over(130_000, LAST_30, ['total'])));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(runs()).toHaveLength(3);
+    expect(host.querySelector('.tile-value')!.textContent).toBe('$9,000');
 });
 
 it('doesn’t say the dashboard shows it when refreshing its block fails', async () => {

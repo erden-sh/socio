@@ -56,10 +56,21 @@ let root: Root;
 let router: ReturnType<typeof createMemoryRouter>;
 let runs: Array<{ range: unknown; signal: AbortSignal }>;
 let answer: (params: Record<string, unknown>) => Promise<Response> | Response;
-const ran = (params: Record<string, unknown>): DashboardRunResponse => ({
-    ...salesRun,
-    params: { ...salesRun.params, ...params } as DashboardRunResponse['params'],
-});
+/** A run's answer: over another range than the default, what follows the range and its check count differently. */
+const ran = (params: Record<string, unknown>): DashboardRunResponse => {
+    const run = { ...salesRun, params: { ...salesRun.params, ...params } };
+    const { kpis: fixed, ...following } = run.blocks;
+    const other = JSON.stringify(params.range ?? LAST_30) !== JSON.stringify(LAST_30);
+    return (
+        other
+            ? {
+                  ...run,
+                  blocks: { kpis: fixed, ...JSON.parse(JSON.stringify(following).replaceAll('431060', '777770')) },
+                  checks: JSON.parse(JSON.stringify(run.checks).replaceAll('18204', '20001')),
+              }
+            : run
+    ) as DashboardRunResponse;
+};
 
 beforeEach(async () => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -111,6 +122,15 @@ async function until(check: () => boolean, what: string) {
     throw new Error(`Timed out waiting for ${what}: ${document.body.textContent}`);
 }
 const rows = () => document.querySelector('[data-block="by_region"] tbody tr');
+const blockText = (name: string) => document.querySelector(`[data-block="${name}"]`)!.textContent!;
+/** What the page shows of one range: a figure that follows it, its check's, and one with dates of its own. */
+const figures = () => [
+    blockText('by_region').match(/\$(431,060|777,770)/)?.[0],
+    blockText('checks').match(/18,204|20,001/)?.[0],
+    blockText('kpis').includes('$1,418,240'),
+];
+const OLD = ['$431,060', '18,204', true];
+const NEW = ['$777,770', '20,001', true];
 const control = () => document.querySelector<HTMLButtonElement>('[data-slot="dashboard-range"] button')!;
 const still = () => document.querySelector('[data-slot="dashboard-range-shown"]')?.textContent;
 const line = () => document.querySelector('[data-slot="dashboard-kept"]')!.textContent!;
@@ -132,12 +152,13 @@ it('opens on its default, changes for every block at once, and goes in the link'
     await choose('Last 90 days');
     expect(router.state.location.search).toBe('?param.range=last_90_day');
     // The figures stay, under the range they are for.
-    expect(rows()).not.toBeNull();
+    expect(figures()).toEqual(OLD);
     expect(control().textContent).toContain('Last 90 days');
     expect(still()).toBe('Loading. The figures are still for the last 30 days.');
     await until(() => runs.length === 2, 'the run');
     await act(async () => release());
     await until(() => still() === undefined, 'the new figures');
+    expect(figures()).toEqual(NEW);
     expect(control().textContent).toContain('Last 90 days');
     // Back at its default, the link is plain again.
     answer = (params) => Response.json(ran(params));
@@ -158,6 +179,61 @@ it('asks only once for quick choices, and cancels the run before', async () => {
     expect(runs.map(({ range }) => range).slice(1)).toEqual(['this_month', { last_n: { count: 90, unit: 'day' } }]);
 });
 
+it('asks for nothing when quick choices come back to the range it shows, and once for one after it', async () => {
+    await choose('Last 90 days');
+    await choose('Last 30 days');
+    expect(still()).toBeUndefined();
+    expect(figures()).toEqual(OLD);
+    await wait(350);
+    expect(runs).toHaveLength(1);
+    await choose('Last 90 days');
+    await choose('Last 30 days');
+    await choose('Last 7 days');
+    await until(() => runs.length === 2, 'the run');
+    await wait(350);
+    expect(runs.map(({ range }) => range).slice(1)).toEqual([{ last_n: { count: 7, unit: 'day' } }]);
+    // One already asked for is canceled, and its late answer isn't drawn.
+    let release = () => {};
+    answer = (params) => new Promise((resolve) => (release = () => resolve(Response.json(ran(params)))));
+    await choose('Last 30 days');
+    await until(() => runs.length === 3, 'the run of the default');
+    await choose('Last 7 days');
+    expect(runs[2]!.signal.aborted).toBe(true);
+    await act(async () => release());
+    await wait(350);
+    expect(runs).toHaveLength(3);
+    expect(figures()).toEqual(NEW);
+});
+
+it.each([
+    [401, 'auth.required'],
+    [403, 'http.forbidden'],
+    [404, 'dashboards.not_found'],
+])('keeps no figure, check or offer once the person can’t read the dashboard (%i)', async (status, code) => {
+    answer = () => Response.json({ error: 'No.', code }, { status });
+    await choose('Last 90 days');
+    await until(() => !rows(), 'the figures gone');
+    // As when it is opened without access: why, and nothing of the dashboard.
+    expect(document.querySelectorAll('[data-block], [data-slot="dashboard-range"], .status-pill')).toHaveLength(0);
+    expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    expect(document.body.textContent).not.toMatch(/431,060|1,418,240|18,204|Couldn’t load the last/);
+    await wait(350);
+    expect(runs).toHaveLength(2);
+});
+
+it('names a rolling month and the calendar month before this one differently', async () => {
+    const warned = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await act(() => router.navigate('/dashboards/db1?param.range=last_1_month'));
+    await until(() => runs.length === 2 && still() === undefined, 'the run');
+    expect(control().textContent).toContain('Past month');
+    act(() => control().click());
+    await until(() => !!button('Last month'), 'the menu');
+    expect(button('Past month').getAttribute('aria-current')).toBe('true');
+    expect(button('Last month').getAttribute('aria-current')).toBeNull();
+    expect(warned.mock.calls.filter(([text]) => String(text).includes('same key'))).toEqual([]);
+    warned.mockRestore();
+});
+
 it('goes back to the range it shows when another can’t be read, says so, and tries that one again', async () => {
     answer = () => Response.json({ error: 'Too many.', code: 'http.rate_limited' }, { status: 429 });
     await choose('Last 90 days');
@@ -168,7 +244,7 @@ it('goes back to the range it shows when another can’t be read, says so, and t
     expect(control().textContent).toContain('Last 30 days');
     expect(still()).toBeUndefined();
     expect(router.state.location.search).toBe('');
-    expect(rows()).not.toBeNull();
+    expect(figures()).toEqual(OLD);
     // Going back asks for nothing.
     await wait(350);
     expect(runs).toHaveLength(2);

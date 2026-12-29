@@ -94,6 +94,9 @@ function queueSave(person: string, id: string, save: () => Promise<unknown>) {
     });
 }
 
+/** Whether the person can't read the dashboard any more: signed out, no access, or it (or Dashboards) is gone. */
+const lostAccess = (error: unknown) => error instanceof ApiError && [401, 403, 404].includes(error.status);
+
 /** Quick changes of the date range ask only for the last. */
 const RANGE_WAIT_MS = 300;
 
@@ -276,6 +279,8 @@ function OpenDashboard({ id }: { id: string }) {
     };
     const latestRange = useRef({ beforeRange, goBack });
     latestRange.current = { beforeRange, goBack };
+    /** Another date range was chosen, and its figures aren't here yet. */
+    const awaitingRange = useRef(false);
 
     const runNow = useCallback(
         (fresh: boolean) => {
@@ -293,6 +298,7 @@ function OpenDashboard({ id }: { id: string }) {
                     if (n !== latest.current) {
                         return;
                     }
+                    awaitingRange.current = false;
                     if (answer.version !== shownVersion.current) {
                         if (reloadedFor.current !== answer.version) {
                             // Someone saved the dashboard since it loaded: load it again, which runs it again.
@@ -339,6 +345,18 @@ function OpenDashboard({ id }: { id: string }) {
                     if (n !== latest.current || signal.aborted) {
                         return;
                     }
+                    awaitingRange.current = false;
+                    if (lostAccess(error)) {
+                        // Figures never outlive the person's access: the page is as if opened without it.
+                        setRun(undefined);
+                        setRangeFailed(undefined);
+                        setAsked(undefined);
+                        setLoaded(undefined);
+                        setLoadError(error);
+                        setRunError(error);
+                        setRunning(false);
+                        return;
+                    }
                     const shown = lastShown.current;
                     const before = latestRange.current.beforeRange(paramsKey);
                     if (before) {
@@ -376,14 +394,24 @@ function OpenDashboard({ id }: { id: string }) {
             return;
         }
         answeredKey.current = undefined;
-        if (!latestRange.current.beforeRange(paramsKey)) {
+        const shown = lastShown.current;
+        const back =
+            awaitingRange.current && shown?.asked === paramsKey && shown.answer.version === shownVersion.current;
+        if (!back && !latestRange.current.beforeRange(paramsKey)) {
+            awaitingRange.current = false;
             runNow(false);
             return;
         }
         // The run before is no longer wanted, whatever it answers.
         latest.current += 1;
         asking.current?.abort();
-        setRunning(true);
+        awaitingRange.current = !back;
+        setRunning(!back);
+        if (back) {
+            // The figures of this range still show.
+            setRangeFailed(undefined);
+            return;
+        }
         const wait = setTimeout(() => runNow(false), RANGE_WAIT_MS);
         return () => clearTimeout(wait);
     }, [def, runNow, paramsKey]);
@@ -446,6 +474,7 @@ function OpenDashboard({ id }: { id: string }) {
         }
         const sourceOf = (name: string) => blockSource(def as DashboardDefinition, name)?.block;
         const n = latest.current;
+        const ranFor = lastRun?.asked;
         const rerun = ++reruns.current.last;
         /** Whether this is the newest answer of `key` so far. One that says "not now" leaves room for an older one. */
         const newest = (key: string, answered: boolean) => {
@@ -477,16 +506,18 @@ function OpenDashboard({ id }: { id: string }) {
                 );
                 // The checks its figures wait on ran with them, and other blocks show those too.
                 const checks = answer.checks.filter((check) => newest(`check ${check.name}`, !isCheckNotNow(check)));
-                setRun(
-                    (current) =>
-                        current && {
-                            ...current,
-                            answer: keepOthers(current.answer, {
-                                blocks: Object.fromEntries(read),
-                                checks,
-                                at: answer.at,
-                            }),
-                        },
+                setRun((current) =>
+                    // Another date range's figures may have come first: these aren't for them.
+                    current?.asked === ranFor && current
+                        ? {
+                              ...current,
+                              answer: keepOthers(current.answer, {
+                                  blocks: Object.fromEntries(read),
+                                  checks,
+                                  at: answer.at,
+                              }),
+                          }
+                        : current,
                 );
             },
             // The page keeps what it shows; its Refresh asks again.
