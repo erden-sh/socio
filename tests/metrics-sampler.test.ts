@@ -304,8 +304,54 @@ it('says why a level has no value, reads it as nobody but its owner, and tries a
     await f.declare(f.sales, 'amount_cents', { kind: 'currency', settings: { currency: 'USD', minorUnits: true } }, 2);
     expect(await next()).toEqual([['', 700]]);
     for (const [reader] of f.run.mock.calls) {
-        expect(reader).toEqual({ kind: 'user', userId: 'bob', scheduled: true });
+        expect(reader).toEqual({ kind: 'user', userId: 'bob', scheduled: { id: expect.any(String) } });
     }
+});
+
+it('stores one audit entry a night for an owner’s dataset before it reads, and a new leader its own for the rest', async () => {
+    const f = await world();
+    await published(f, f.level({ dimensions: ['is_test'] }));
+    await published(f, f.level({ metric: 'stock', dimensions: [], value: { mul: ['open', 2] } }));
+    const entries = () =>
+        f.data
+            .auditFor('alice', { datasetId: f.sales })
+            .filter(({ action, detail }) => action === 'scheduled_reads' || detail?.includes('on a schedule'))
+            .map(({ detail }) => detail)
+            .reverse();
+    const all = 'Nightly samples of November 30: up to 3 figures, with Alice’s access';
+    const seen: unknown[] = [];
+    f.run.mockImplementation(async (...asked) => {
+        seen.push(entries());
+        return seen.length === 2
+            ? Promise.reject(new DataError('Wait.', 429, 'dataspace.query_rate_limited'))
+            : f.specs.run(...asked);
+    });
+    // The second read has to wait: the next tick goes on under the same entry.
+    const sampler = f.sampler();
+    await sampler.tick();
+    await sampler.tick();
+    expect(seen).toEqual([[all], [all], [all], [all]]);
+    expect(entries()).toEqual([all]);
+    await sampler.tick();
+    expect(entries()).toEqual([all]);
+    // Another leader finds one split missing.
+    f.db.exec("DELETE FROM metric_samples WHERE split = 'is_test'");
+    await f.sampler().tick();
+    expect(entries()).toEqual([all, 'Nightly samples of November 30: up to 1 figure, with Alice’s access']);
+});
+
+it('reads nothing when the audit entry can’t be stored, and tries again later', async () => {
+    const f = await world();
+    await published(f, f.level({ dimensions: [] }));
+    const sampler = f.sampler();
+    const store = vi.spyOn(f.data['repos'].audit, 'recordNow').mockRejectedValue(new Error('disk full'));
+    await sampler.tick();
+    expect(f.run).not.toHaveBeenCalled();
+    expect(await f.day()).toEqual([['', 'failed']]);
+    store.mockRestore();
+    f.clock.now += 10 * MINUTE;
+    await sampler.tick();
+    expect(await f.day()).toEqual([['', 700]]);
 });
 
 it('asks the flag, and nothing else, while metrics are off for everybody', () => {

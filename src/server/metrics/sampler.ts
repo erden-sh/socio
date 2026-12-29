@@ -6,7 +6,8 @@
  *   dashboards use, however old, and the levels a ratio among those divides.
  * - As whom: its owner, on a schedule (`DataReader.scheduled`), checked before a
  *   read and again as it is kept. An owner who left, or can't read the data any
- *   more, is why there is no sample; nobody else's access stands in.
+ *   more, is why there is no sample; nobody else's access stands in. One audit
+ *   entry for a night, dataset and owner is stored before the first read.
  * - When: in the last hour before the next day starts in the workspace's zone.
  *   A value counts for the day it was read on, from start to end, so a day that
  *   wasn't sampled stays without one: no later value ever takes its place.
@@ -26,7 +27,7 @@ import { figureMeasures, readFigure, rowCounts } from '@socio/shared/metrics/fig
 import { metricQuery } from '@socio/shared/metrics/query';
 import { METRIC_SAMPLE_LIMITS, sampleSplits, type MetricSampleState } from '@socio/shared/metrics/samples';
 
-import type { DataReader, DataSpecsShape } from '../dataspace/contract.js';
+import type { DataSpecsShape, ScheduledReads } from '../dataspace/contract.js';
 
 import type { MetricUsesShape } from './contract.js';
 import type { MetricRepository, StoredMetricVersion } from './domain/repositories.js';
@@ -41,7 +42,7 @@ export interface SamplerPorts {
     metrics: Pick<MetricUsesShape, 'used'>;
     repo: Pick<MetricRepository, 'all' | 'get' | 'together'>;
     samples: Pick<SampleRepository, 'record' | 'ofDay' | 'statesBefore'>;
-    specs: Pick<DataSpecsShape, 'run' | 'fieldKinds' | 'activePeople' | 'longestReadMs'>;
+    specs: Pick<DataSpecsShape, 'run' | 'fieldKinds' | 'activePeople' | 'longestReadMs' | 'scheduledReads'>;
     /** The version ids published dashboards use. */
     pinnedVersions: () => Promise<string[]>;
     /** Whether a person has metrics: only what they own is sampled then. */
@@ -62,9 +63,14 @@ interface Target {
     version: number;
     versionId: string;
 }
+/** One go at a night: what is left of it, and what was kept before. */
+interface Run extends Night {
+    targets: Target[];
+    kept: ReadonlyMap<string, StoredSample>;
+}
 /** A version as its owner may read it now, or why they can't. */
 type Look = { ownerUserId: string; datasetId: string } & (
-    | { reader: DataReader; definition: MetricDefinition }
+    | { definition: MetricDefinition }
     | { why: Extract<MetricSampleState, 'unit_changed' | 'owner_left' | 'owner_no_access'> }
 );
 /** How one sample went: settled for the day, to be tried again, or no more reads in this run. */
@@ -74,6 +80,9 @@ const none = (state: Exclude<MetricSampleState, 'taken'>): SampleOutcome => ({ s
 const isPublished = ({ publishedAt }: Pick<StoredMetricVersion, 'publishedAt'>) => publishedAt !== null;
 /** The states that aren't tried again the same night: the others may pass. */
 const SETTLED: readonly MetricSampleState[] = ['taken', 'too_many_groups', 'timed_out', 'too_slow'];
+const figureKey = (versionId: string, split: string) => JSON.stringify([versionId, split]);
+/** A day as the audit names it. */
+const dayName = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
 const isSettled = ({ state }: Pick<StoredSample, 'state'>) => SETTLED.includes(state);
 /** Where a stored definition reads; nothing for a ratio. */
 const sourceOf = (definition: unknown) => (definition as { source?: { dataset?: string } } | null)?.source ?? {};
@@ -86,6 +95,8 @@ export class MetricSampler {
     private busyUntil = 0;
     /** The versions with nothing left to take on `day`. */
     private complete = { day: '', versions: new Set<string>() };
+    /** The leave to read each figure still to be read, by owner and dataset too: from the audit entry that counts it. */
+    private leave = new Map<string, ScheduledReads>();
     /** The day it was last said that some samples weren't taken. */
     private said = '';
 
@@ -105,6 +116,7 @@ export class MetricSampler {
         this.stopping.abort();
         // What it failed with is the tick's to report.
         await this.running?.catch(() => undefined);
+        this.leave.clear();
     }
 
     /** Takes what is due now, if anything; one run at a time. */
@@ -155,22 +167,23 @@ export class MetricSampler {
         }
         if (this.complete.day !== night.day) {
             this.complete = { day: night.day, versions: new Set() };
+            this.leave.clear();
         }
         const targets = (await this.targets()).filter(({ versionId }) => !this.complete.versions.has(versionId));
-        const key = (versionId: string, split: string) => JSON.stringify([versionId, split]);
         const kept = new Map(
-            (await this.ports.samples.ofDay(night.day)).map((s) => [key(s.versionId, s.split), s] as const),
+            (await this.ports.samples.ofDay(night.day)).map((s) => [figureKey(s.versionId, s.split), s] as const),
         );
+        const run: Run = { ...night, targets, kept };
         /** Versions with a sample to try again later. */
         const open = new Set<string>();
         const settle = async (target: Target, split: string): Promise<Took> => {
-            const sample = kept.get(key(target.versionId, split));
+            const sample = kept.get(figureKey(target.versionId, split));
             const took =
                 sample && isSettled(sample)
                     ? 'settled'
                     : sample && this.now() - sample.takenAt < SAMPLE_RETRY_MS
                       ? 'again'
-                      : await this.take(night, target, split);
+                      : await this.take(run, target, split);
             if (took !== 'settled') {
                 open.add(target.versionId);
             }
@@ -189,7 +202,7 @@ export class MetricSampler {
         );
         for (const target of targets.filter(({ versionId }) => !open.has(versionId))) {
             // Where the whole ran out of time, its splits would too.
-            for (const split of slow.has(target.versionId) ? [] : await this.splits(target)) {
+            for (const split of slow.has(target.versionId) ? [] : this.splits(await this.look(target))) {
                 if ((await settle(target, split)) === 'stop') {
                     return;
                 }
@@ -244,28 +257,63 @@ export class MetricSampler {
         if (!this.ports.specs.activePeople().includes(ownerUserId)) {
             return { ...of, why: 'owner_left' };
         }
-        const reader = { kind: 'user' as const, userId: ownerUserId, scheduled: true as const };
-        const [use] = await this.ports.metrics.used(reader, [target], 'data');
+        const [use] = await this.ports.metrics.used({ kind: 'user', userId: ownerUserId }, [target], 'data');
         if (!use) {
             return { ...of, why: 'owner_no_access' };
         }
-        return use.unitChanged ? { ...of, why: 'unit_changed' } : { ...of, reader, definition: use.metric.definition };
+        return use.unitChanged ? { ...of, why: 'unit_changed' } : { ...of, definition: use.metric.definition };
     }
 
     /** The fields a version is sampled by, as its owner reads them now. */
-    private async splits(target: Target): Promise<string[]> {
-        const look = await this.look(target);
+    private splits(look: Look | undefined): string[] {
         if (!look || 'why' in look) {
             return [];
         }
-        const { reader, datasetId, definition } = look;
+        const { ownerUserId: userId, datasetId, definition } = look;
         const { source, dimensions = [] } = definition;
-        const kinds = this.ports.specs.fieldKinds(reader, datasetId, (source as { table: string }).table);
+        const kinds = this.ports.specs.fieldKinds(
+            { kind: 'user', userId },
+            datasetId,
+            (source as { table: string }).table,
+        );
         return sampleSplits(dimensions, (field) => kinds.get(field)).flatMap(({ field, why }) => (why ? [] : [field]));
     }
 
+    /**
+     * The leave to read one figure of a dataset, as its owner. Without one yet,
+     * an audit entry is stored first, for all that is left to read there tonight.
+     */
+    private async leaveFor(run: Run, versionId: string, split: string, look: Look): Promise<[string, ScheduledReads]> {
+        const { ownerUserId: userId, datasetId } = look;
+        const key = (of: string, by: string) => JSON.stringify([userId, datasetId, of, by]);
+        const mine = key(versionId, split);
+        const had = this.leave.get(mine);
+        if (had) {
+            return [mine, had];
+        }
+        const due = new Set([mine]);
+        for (const target of run.targets) {
+            const other = await this.look(target);
+            if (other?.ownerUserId === userId && other.datasetId === datasetId && !('why' in other)) {
+                for (const by of ['', ...this.splits(other)]) {
+                    const sample = run.kept.get(figureKey(target.versionId, by));
+                    const one = key(target.versionId, by);
+                    if (!(sample && isSettled(sample)) && !this.leave.has(one)) {
+                        due.add(one);
+                    }
+                }
+            }
+        }
+        const what = `Nightly samples of ${dayName.format(Date.parse(run.day))}`;
+        const reads = await this.ports.specs.scheduledReads({ userId, datasetId, upTo: due.size, what });
+        for (const one of due) {
+            this.leave.set(one, reads);
+        }
+        return [mine, reads];
+    }
+
     /** One sample read and kept, or why there is none. */
-    private async take(night: Night, target: Target, split: string): Promise<Took> {
+    private async take(night: Run, target: Target, split: string): Promise<Took> {
         if (!this.mayRead(night)) {
             return 'stop';
         }
@@ -280,9 +328,7 @@ export class MetricSampler {
                 : (await this.tooSlow({ versionId: target.versionId, day: night.day, split }))
                   ? none('too_slow')
                   : // One that can't even be asked for holds up no other.
-                    await this.read(before.reader, before.definition, split, night.timeZone, takenAt).catch(() =>
-                        none('failed'),
-                    );
+                    await this.read(night, target.versionId, before, split, takenAt).catch(() => none('failed'));
         // A value read past the day's end, or in another zone's day, is no value of this one.
         if (!outcome || !this.still(night)) {
             return 'stop';
@@ -319,13 +365,15 @@ export class MetricSampler {
 
     /** A level's figure now, whole or for each group of a split; undefined when it was stopped, or has to wait its turn. */
     private async read(
-        reader: DataReader,
-        def: MetricDefinition,
+        run: Run,
+        versionId: string,
+        look: Extract<Look, { definition: MetricDefinition }>,
         split: string,
-        timeZone: string,
         at: number,
     ): Promise<SampleOutcome | undefined> {
         const { signal } = this.stopping;
+        const { definition: def, ownerUserId: userId } = look;
+        const [figureOf, scheduled] = await this.leaveFor(run, versionId, split, look);
         const query = metricQuery(def);
         const measures = query.measures ?? [];
         const names = new Set([...measures.map(({ name }) => name), split]);
@@ -334,13 +382,23 @@ export class MetricSampler {
             ...query,
             measures: [...measures, ...counts],
             ...(split ? { groupBy: [{ field: split }] } : {}),
-            timeZone,
+            timeZone: run.timeZone,
         };
         let result: SpecResult;
         try {
             const told = figureMeasures(def, counted);
             const body = { spec, fresh: true };
-            const answer = await this.ports.specs.run(reader, body, 'dashboard', at, undefined, told, signal);
+            const answer = await this.ports.specs.run(
+                { kind: 'user', userId, scheduled },
+                body,
+                'dashboard',
+                at,
+                undefined,
+                told,
+                signal,
+            );
+            // It is spent: reading this figure again takes an entry of its own.
+            this.leave.delete(figureOf);
             if ('ok' in answer) {
                 return none('failed');
             }
