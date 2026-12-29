@@ -31,7 +31,13 @@ import {
     type WorkLease,
 } from '@socio/data/runtime-ownership';
 import { applyConnectionPragmas } from '@socio/data/sqlite-pragmas';
-import { withToolActors } from '@socio/foundation/context/room-context';
+import {
+    callActorKey,
+    noteActorKey,
+    reasoningActorKey,
+    resultActorKey,
+    withToolActors,
+} from '@socio/foundation/context/room-context';
 import { TURN_FAILURE_MESSAGES, failureDetail, turnError } from '@socio/foundation/observability/failures';
 import { replayableEvents } from '@socio/foundation/replay/replayable-events';
 import { runRefRecorder } from '@socio/foundation/runs/run-refs';
@@ -848,9 +854,13 @@ export class LocalAgentRunner extends AgentRunner implements RunnerShape {
                 }
                 // Whose turn each stored tool result was (CB-210), for a chat with
                 // other people in it, where only that person's turns see it: set
-                // here, never taken from what a message brought.
+                // here, never taken from what a message brought. The run's own new
+                // messages are its own.
                 const current = request.agent.messages;
-                const stamped = withToolActors(current, this.toolActors(threadId));
+                const own = new Set(
+                    (input.messages ?? []).filter((message) => !known.has(message.id)).map((message) => message.id),
+                );
+                const stamped = withToolActors(current, this.toolActors(threadId), own);
                 if (stamped.some((message, at) => message !== current[at])) {
                     request.agent.setMessages(stamped);
                 }
@@ -1449,11 +1459,14 @@ export class LocalAgentRunner extends AgentRunner implements RunnerShape {
     }
 
     /**
-     * Whose turn produced each of the thread's stored tool results (CB-210),
-     * by tool call id: the person its run's trace says started it (CB-185,
-     * the person a turn acts for), or '' when no person did (a scheduled
-     * turn) or its run was stored before traces said. A result a request
-     * brought (a page review's answer) is that run's too, as is an
+     * Whose turn produced each of the thread's stored tool results (CB-210):
+     * the person its run's trace says started it (CB-185, the person a turn
+     * acts for), or '' when no person did (a scheduled turn) or its run was
+     * stored before traces said. Each result is keyed by its own message
+     * (`resultActorKey`) and its turn; its call id (`callActorKey`) names
+     * the person only while every stored result with it is that person's
+     * turn's, and no one ('') otherwise. A result a
+     * request brought (a page review's answer) is that run's too, as is an
      * approval's note (keyed `message:<id>`, `noteActorKey`), which quotes
      * the approved action's result, and the model's reasoning (keyed
      * `reasoning:<id>`, `reasoningActorKey`), which can retell it.
@@ -1464,9 +1477,11 @@ export class LocalAgentRunner extends AgentRunner implements RunnerShape {
                 `SELECT json_extract(r.trace, '$.trigger.kind') AS kind,
            json_extract(r.trace, '$.trigger.id') AS id,
            CASE json_extract(e.value, '$.type')
-             WHEN 'TOOL_CALL_RESULT' THEN json_extract(e.value, '$.toolCallId')
-             ELSE 'reasoning:' || json_extract(e.value, '$.messageId')
-           END AS call
+             WHEN 'TOOL_CALL_RESULT' THEN 'result'
+             ELSE 'reasoning'
+           END AS what,
+           json_extract(e.value, '$.messageId') AS message,
+           json_extract(e.value, '$.toolCallId') AS call
          FROM agent_runs AS r, json_each(r.events) AS e
          WHERE r.threadId=? AND r.status!='running'
            AND json_extract(e.value, '$.type')
@@ -1474,6 +1489,8 @@ export class LocalAgentRunner extends AgentRunner implements RunnerShape {
          UNION ALL
          SELECT json_extract(r.trace, '$.trigger.kind'),
            json_extract(r.trace, '$.trigger.id'),
+           'result',
+           json_extract(m.value, '$.id'),
            json_extract(m.value, '$.toolCallId')
          FROM agent_runs AS r, json_each(r.events) AS e,
            json_each(json_extract(e.value, '$.input.messages')) AS m
@@ -1483,7 +1500,9 @@ export class LocalAgentRunner extends AgentRunner implements RunnerShape {
          UNION ALL
          SELECT json_extract(r.trace, '$.trigger.kind'),
            json_extract(r.trace, '$.trigger.id'),
-           'message:' || json_extract(m.value, '$.id')
+           'note',
+           json_extract(m.value, '$.id'),
+           NULL
          FROM agent_runs AS r, json_each(r.events) AS e,
            json_each(json_extract(e.value, '$.input.messages')) AS m
          WHERE r.threadId=? AND r.status!='running'
@@ -1502,12 +1521,27 @@ export class LocalAgentRunner extends AgentRunner implements RunnerShape {
             ) as {
             kind: unknown;
             id: unknown;
+            what: 'result' | 'reasoning' | 'note';
+            message: unknown;
             call: unknown;
         }[];
         const actors = new Map<string, string>();
-        for (const { kind, id, call } of rows) {
-            if (typeof call === 'string' && call) {
-                actors.set(call, kind === 'person' && typeof id === 'string' ? id : '');
+        for (const { kind, id, what, message, call } of rows) {
+            const actor = kind === 'person' && typeof id === 'string' ? id : '';
+            if (typeof message === 'string' && message) {
+                actors.set(
+                    what === 'result'
+                        ? resultActorKey(message)
+                        : what === 'note'
+                          ? noteActorKey(message)
+                          : reasoningActorKey(message),
+                    actor,
+                );
+            }
+            if (what === 'result' && typeof call === 'string' && call) {
+                const key = callActorKey(call);
+                const before = actors.get(key);
+                actors.set(key, before === undefined || before === actor ? actor : '');
             }
         }
         return actors;

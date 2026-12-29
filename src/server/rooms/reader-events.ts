@@ -4,6 +4,7 @@ import {
     OWN_CHATS_TOOLS,
     noteActorKey,
     reasoningActorKey,
+    resultActorKey,
     withPrivateResultsWithheld,
     withheldResult,
 } from '@socio/foundation/context/room-context';
@@ -73,9 +74,10 @@ export function readerFilter(reader: string, source: ReaderEventSource) {
                 return message;
             }
             stored ??= source.toolActors();
+            // By the message's own key; one not stored yet is the run's.
             const key =
                 message.role === 'tool'
-                    ? message.toolCallId
+                    ? resultActorKey(message.id)
                     : message.role === 'reasoning'
                       ? reasoningActorKey(message.id)
                       : noteActorKey(message.id);

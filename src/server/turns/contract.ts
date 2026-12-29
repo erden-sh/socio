@@ -416,7 +416,7 @@ export interface RunnerShape {
     runningPersonMessageIds(threadId: string): string[];
     /** The person a run acted for (CB-185), or ''. */
     runActor(runId: string): string;
-    /** Whose turn produced each of the thread's stored tool results (CB-210), by tool call id. */
+    /** Whose turn produced each of the thread's stored tool results (CB-210), by each result's own message (`storedActor`). */
     toolActors(threadId: string): Map<string, string>;
     /**
      * For each of the threads with a run: when its latest turn that no

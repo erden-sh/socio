@@ -9,7 +9,9 @@ import { from, lastValueFrom, mergeMap, Observable, of, toArray } from 'rxjs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import {
+    callActorKey,
     conversationSpeakers,
+    resultActorKey,
     roomNote,
     withPrivateResultsWithheld,
     withToolActors,
@@ -275,8 +277,8 @@ const bobsTurn = (actor = 'bob'): Message[] =>
             { id: 'a2', role: 'assistant', content: 'You have one meeting.' },
         ],
         new Map([
-            ['c1', actor],
-            ['c2', actor],
+            [resultActorKey('t1'), actor],
+            [resultActorKey('t2'), actor],
         ]),
     );
 
@@ -542,8 +544,10 @@ it('stamps each stored tool result with whose turn it was, and recall withholds 
         [...(await runner.messages('team')), said('u2', 'Logs?')],
     );
     expect([...runner.toolActors('team')]).toEqual([
-        ['c-bob', 'bob'],
-        ['c-nobody', ''],
+        [resultActorKey('r-r1'), 'bob'],
+        [callActorKey('c-bob'), 'bob'],
+        [resultActorKey('r-r2'), ''],
+        [callActorKey('c-nobody'), ''],
     ]);
     // The next turn runs on the stored conversation, stamped by the
     // runner; a stamp a message brought is taken off.

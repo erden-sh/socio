@@ -1,7 +1,7 @@
 import { EventType, type BaseEvent, type Message } from '@ag-ui/core';
 import { Hono } from 'hono';
 
-import { roomReaderView, withheldResult } from '@socio/foundation/context/room-context';
+import { roomReaderView, storedActor, withheldResult } from '@socio/foundation/context/room-context';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import {
     HISTORY_PAGE_CHARS,
@@ -159,7 +159,11 @@ function readerView(runner: RunnerShape, threadId: string, reader: string) {
     return (messages: Message[]) => roomReaderView(messages, actors, reader);
 }
 
-/** One tool call's whole result, as stored: what a cut preview stands for. */
+/**
+ * One tool call's whole result, as stored: what a cut preview stands for.
+ * In a room, only one of the reader's own turns' results with that call id
+ * (`storedActor`, by its own message); any other is withheld.
+ */
 export async function fullToolResult(
     runner: RunnerShape,
     replay: EventReplayShape,
@@ -168,22 +172,20 @@ export async function fullToolResult(
     /** A room's reader: another person's private result is withheld. */
     roomReader?: string,
 ): Promise<string | undefined> {
-    if (roomReader !== undefined) {
-        const actor = runner.toolActors(threadId).get(toolCallId);
-        if (actor !== undefined && actor !== roomReader) {
-            const content = await fullToolResult(runner, replay, threadId, toolCallId);
-            return content === undefined ? undefined : withheldResult('tool', content);
-        }
-    }
+    const actors = roomReader === undefined ? undefined : runner.toolActors(threadId);
+    let withheld: string | undefined;
     for (const row of runner.rowsMentioning(threadId, toolCallId)) {
-        const found = (await replay.messages(threadId, row.events)).find(
-            (message) => message.role === 'tool' && message.toolCallId === toolCallId,
-        );
-        if (found && typeof found.content === 'string') {
-            return found.content;
+        for (const found of await replay.messages(threadId, row.events)) {
+            if (found.role !== 'tool' || found.toolCallId !== toolCallId || typeof found.content !== 'string') {
+                continue;
+            }
+            if (!actors || storedActor(found, actors) === roomReader) {
+                return found.content;
+            }
+            withheld ??= withheldResult('tool', found.content);
         }
     }
-    return undefined;
+    return withheld;
 }
 
 /**

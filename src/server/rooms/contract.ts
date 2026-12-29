@@ -408,7 +408,7 @@ export interface ReaderEventSource {
      * none it knows: as `LocalAgentRunner.toolActors` names a result's.
      */
     runActor(runId: string): string;
-    /** `LocalAgentRunner.toolActors`: whose turn each stored result was. */
+    /** `LocalAgentRunner.toolActors`: whose turn each stored result was, by its own message. */
     toolActors(): ReadonlyMap<string, string>;
 }
 

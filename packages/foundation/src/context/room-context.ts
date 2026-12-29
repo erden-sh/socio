@@ -39,33 +39,58 @@ const metadataOf = (message: object) => {
         : undefined;
 };
 
-/** An approval's note's key in `toolActors`, beside tool call ids. */
+/** A stored tool result's key in `toolActors`: its own message's id, with its run. */
+export const resultActorKey = (messageId: string) => `result:${messageId}`;
+
+/**
+ * A tool call id's key in `toolActors`, for a stored result no
+ * `resultActorKey` names: the person of every stored result with that call
+ * id, or '' (no one) when they were different people's turns.
+ */
+export const callActorKey = (toolCallId: string) => `call:${toolCallId}`;
+
+/** An approval's note's key in `toolActors`. */
 export const noteActorKey = (messageId: string) => `message:${messageId}`;
 
 /** A reasoning message's key in `toolActors` (its turn's person). */
 export const reasoningActorKey = (messageId: string) => `reasoning:${messageId}`;
 
-/** The key `message`'s turn is found by in `toolActors`, if it has one. */
-const actorKeyOf = (message: Message) =>
-    message.role === 'tool'
-        ? message.toolCallId
-        : message.role === 'user' && isApprovalNote(message)
-          ? noteActorKey(message.id)
-          : message.role === 'reasoning'
-            ? reasoningActorKey(message.id)
-            : undefined;
+/**
+ * Whose turn a stored `message` was, as `actors` (`toolActors`) names it:
+ * a tool result by its own message, else by its call id
+ * (`callActorKey`), an approval's note and a reasoning message by their
+ * own; undefined when `actors` doesn't name it.
+ */
+export function storedActor(message: Message, actors: ReadonlyMap<string, string>): string | undefined {
+    if (message.role === 'tool') {
+        const own = typeof message.id === 'string' ? actors.get(resultActorKey(message.id)) : undefined;
+        return own ?? actors.get(callActorKey(message.toolCallId));
+    }
+    if (message.role === 'user' && isApprovalNote(message)) {
+        return actors.get(noteActorKey(message.id));
+    }
+    if (message.role === 'reasoning') {
+        return actors.get(reasoningActorKey(message.id));
+    }
+    return undefined;
+}
+
+const NONE: ReadonlySet<string> = new Set();
 
 /**
  * `messages` with each stored tool result, approval's note and reasoning
- * message stamped with whose turn it was (`actors`, by tool call id,
- * `noteActorKey` or `reasoningActorKey`), and any other stamp taken off:
- * one not in `actors` is this turn's own, so it gets none.
+ * message stamped with whose turn it was (`storedActor`), and any other
+ * stamp taken off: one not in `actors`, or in `own` (the ids of this
+ * turn's own messages, not stored yet), is this turn's own, so it gets none.
  */
-export function withToolActors(messages: readonly Message[], actors: ReadonlyMap<string, string>): Message[] {
+export function withToolActors(
+    messages: readonly Message[],
+    actors: ReadonlyMap<string, string>,
+    own: ReadonlySet<string> = NONE,
+): Message[] {
     return messages.map((message) => {
         const metadata = metadataOf(message);
-        const key = actorKeyOf(message);
-        const actor = key === undefined ? undefined : actors.get(key);
+        const actor = own.has(message.id) ? undefined : storedActor(message, actors);
         if (actor === undefined && !(metadata && TOOL_ACTOR_METADATA in metadata)) {
             return message;
         }
@@ -210,16 +235,15 @@ export function withheldReasoning<T extends Message>(message: T): T {
  * but for `OWN_CHATS_TOOLS`', withheld from all.
  */
 export function withPrivateResultsWithheld(messages: readonly Message[], actingUserId: string): Message[] {
+    // Each result's tool is its call's, the nearest before it.
     const names = new Map<string, string>();
-    for (const message of messages) {
+    let changed = false;
+    const out = messages.map((message) => {
         if (message.role === 'assistant') {
             for (const call of message.toolCalls ?? []) {
                 names.set(call.id, call.function.name);
             }
         }
-    }
-    let changed = false;
-    const out = messages.map((message) => {
         if (message.role === 'reasoning') {
             const actor = toolResultActor(message);
             if (actor === undefined || artifactVisibleTo({ visibility: 'actor', actingUserId: actor }, actingUserId)) {
@@ -254,7 +278,8 @@ export function withPrivateResultsWithheld(messages: readonly Message[], actingU
 
 /**
  * A room's stored messages as `reader` sees them in its history (CB-210):
- * whose turn each result was stamped from `actors` (`toolActors`),
+ * whose turn each result was stamped from `actors` (`toolActors`, by
+ * `storedActor`),
  * `withPrivateResultsWithheld` for the reader, and the stamp left out.
  * The room's history and its reply reports (CB-382) both read this.
  */
