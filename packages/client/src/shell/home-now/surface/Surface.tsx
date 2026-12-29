@@ -37,6 +37,7 @@ export function Surface({
     phone,
     onChooseShortcuts,
     showing,
+    editing,
     ref,
 }: {
     doc: HomeLayout;
@@ -59,6 +60,8 @@ export function Surface({
     onChooseShortcuts: (id: string) => void;
     /** A socio's proposal on show: the canvas brings everything into view, so what moved is seen. */
     showing?: unknown;
+    /** Blocks can be moved, stretched and removed. Without it they are only used. */
+    editing: boolean;
     ref: Ref<SurfaceHandle>;
 }) {
     const { t } = useTranslation(['shell.home']);
@@ -181,6 +184,7 @@ export function Surface({
         setPending,
         setSaid,
         setSelected,
+        editing,
         handlers: {
             add,
             commit,
@@ -365,8 +369,9 @@ export function Surface({
                                             all[item.id] === height ? all : { ...all, [item.id]: height },
                                         )
                                     }
-                                    onPointerDown={(event) => press(event, item.id)}
-                                    onDragStartCapture={(event) => event.preventDefault()}
+                                    onPointerDown={editing ? (event) => press(event, item.id) : undefined}
+                                    onDragStartCapture={editing ? (event) => event.preventDefault() : undefined}
+                                    editing={editing}
                                     onContextMenu={(event) => {
                                         if (
                                             active.current ||
@@ -389,10 +394,11 @@ export function Surface({
                                     )}
                                     {/* Kept in the page while folded: a touch that began on it keeps working. */}
                                     <div className={folded ? 'hidden' : 'h-full'}>
-                                        <Grow.Provider value={growFor(item.id)}>
+                                        <Grow.Provider value={editing ? growFor(item.id) : undefined}>
                                             <div
                                                 className={cn(
-                                                    'h-full rounded-xl ring-primary/40 transition-shadow group-hover/block:ring-1',
+                                                    'h-full rounded-xl ring-primary/40 transition-shadow',
+                                                    editing && 'ring-1 group-hover/block:ring-2',
                                                     held && 'shadow-2xl ring-1',
                                                     selected === item.id && 'ring-2',
                                                     natural && type === 'shortcuts' && 'p-0.5',
@@ -408,38 +414,46 @@ export function Surface({
                                             </div>
                                         </Grow.Provider>
                                     </div>
-                                    <BlockToolbar
-                                        type={type}
-                                        name={name}
-                                        selected={selected === item.id}
-                                        hidden={folded}
-                                        canvas={canvas}
-                                        phone={phone}
-                                        index={index}
-                                        count={resting.order.length}
-                                        onGrip={(event) => press(event, item.id, undefined, undefined, true)}
-                                        onNudge={(change) => nudge(item.id, change)}
-                                        onRemove={() => remove(item.id)}
-                                        onChoose={type === 'shortcuts' ? () => onChooseShortcuts(item.id) : undefined}
-                                    />
-                                    {!phone && (
-                                        <ResizeHandles
-                                            type={type}
-                                            resizing={
-                                                resizing
-                                                    ? {
-                                                          height: canvas
-                                                              ? rect.h
-                                                              : gesture!.items!.find((o) => o.id === item.id)!.h,
-                                                          width: rect.w,
-                                                          span: canvas
-                                                              ? undefined
-                                                              : gesture!.items!.find((o) => o.id === item.id)!.span,
-                                                      }
-                                                    : undefined
-                                            }
-                                            onStretch={(event, edge) => press(event, item.id, edge)}
-                                        />
+                                    {editing && (
+                                        <>
+                                            <BlockToolbar
+                                                type={type}
+                                                name={name}
+                                                selected={selected === item.id}
+                                                hidden={folded}
+                                                canvas={canvas}
+                                                phone={phone}
+                                                index={index}
+                                                count={resting.order.length}
+                                                onGrip={(event) => press(event, item.id, undefined, undefined, true)}
+                                                onNudge={(change) => nudge(item.id, change)}
+                                                onRemove={() => remove(item.id)}
+                                                onChoose={
+                                                    type === 'shortcuts' ? () => onChooseShortcuts(item.id) : undefined
+                                                }
+                                            />
+                                            {!phone && (
+                                                <ResizeHandles
+                                                    type={type}
+                                                    resizing={
+                                                        resizing
+                                                            ? {
+                                                                  height: canvas
+                                                                      ? rect.h
+                                                                      : gesture!.items!.find((o) => o.id === item.id)!
+                                                                            .h,
+                                                                  width: rect.w,
+                                                                  span: canvas
+                                                                      ? undefined
+                                                                      : gesture!.items!.find((o) => o.id === item.id)!
+                                                                            .span,
+                                                              }
+                                                            : undefined
+                                                    }
+                                                    onStretch={(event, edge) => press(event, item.id, edge)}
+                                                />
+                                            )}
+                                        </>
                                     )}
                                 </Block>
                             );

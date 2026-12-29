@@ -1,4 +1,4 @@
-import { LayoutGrid, Maximize, Plus, RotateCcw, Undo2 } from 'lucide-react';
+import { Check, LayoutGrid, Maximize, Pencil, Plus, RotateCcw, Undo2 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 
@@ -57,10 +57,10 @@ function usePhone() {
 }
 
 /**
- * `/` with the `home-now` flag (socio-196): the person's blocks, moved and
- * stretched where they are. Every gesture saves and can be undone; a gallery
- * adds more, a canvas places them freely, and a sentence to the socio
- * proposes changes.
+ * `/` with the `home-now` flag (socio-196): the person's blocks, to use. Edit
+ * turns them into things to move and stretch where they are: every gesture
+ * saves and can be undone, a gallery adds more, and a sentence to the socio
+ * proposes changes. A canvas places them freely.
  */
 export default function HomeNow() {
     // Keyed by the person: after an account switch nothing of the last one's page is left.
@@ -84,6 +84,10 @@ function PersonHome() {
     const [proposal, setProposal] = useState<HomeOp[]>();
     const arranged = proposal && arrangeHome(layout.doc, proposal);
     const doc = arranged ? arranged.layout : layout.doc;
+    const [editing, setEditing] = useState(false);
+    /** A socio's answer that comes after Done changes nothing. */
+    const open = useRef(false);
+    open.current = editing;
     const [adding, setAdding] = useState(false);
     const [choosing, setChoosing] = useState<string>();
     const surface = useRef<SurfaceHandle>(null);
@@ -181,6 +185,12 @@ function PersonHome() {
         return () => clearTimeout(timer);
     }, [layout.undo, layout.clearUndo]);
 
+    const done = () => {
+        setEditing(false);
+        setAdding(false);
+        setChoosing(undefined);
+        setProposal(undefined);
+    };
     const setMode = (mode: 'boxed' | 'canvas') => {
         if (mode !== doc.mode) {
             const label = mode === 'canvas' ? t('shell.home:now.did.canvas') : t('shell.home:now.did.page-mode');
@@ -196,11 +206,13 @@ function PersonHome() {
                 value={{
                     issues: data.issues,
                     failed: (type) => data.failed((SOURCES[type] ?? []).filter((source) => needs.has(source))),
-                    remove: (id) => {
-                        const type = doc.widgets.find((widget) => widget.id === id)?.type ?? '';
-                        const name = placeText(type).title;
-                        save(without(doc, id), t('shell.home:now.did.removed', { name }), doc, [id]);
-                    },
+                    remove: editing
+                        ? (id) => {
+                              const type = doc.widgets.find((widget) => widget.id === id)?.type ?? '';
+                              const name = placeText(type).title;
+                              save(without(doc, id), t('shell.home:now.did.removed', { name }), doc, [id]);
+                          }
+                        : undefined,
                 }}
             >
                 <main
@@ -263,29 +275,48 @@ function PersonHome() {
                                 ))}
                             </div>
                         )}
-                        {layout.saved && (
+                        {editing ? (
+                            <>
+                                <Button
+                                    variant="outline"
+                                    className="rounded-full pointer-coarse:h-10"
+                                    data-action="add"
+                                    aria-pressed={adding}
+                                    disabled={newer}
+                                    onClick={() => setAdding(!adding)}
+                                >
+                                    <Plus />
+                                    {t('shell.home:now.add')}
+                                </Button>
+                                {layout.saved && (
+                                    <Button
+                                        variant="ghost"
+                                        size="icon"
+                                        aria-label={t('shell.home:now.reset')}
+                                        title={t('shell.home:now.reset')}
+                                        data-action="reset"
+                                        onClick={() => save(null, t('shell.home:now.did.reset'), doc, [])}
+                                    >
+                                        <RotateCcw />
+                                    </Button>
+                                )}
+                                <Button className="rounded-full pointer-coarse:h-10" data-action="done" onClick={done}>
+                                    <Check />
+                                    {t('shell.home:now.done')}
+                                </Button>
+                            </>
+                        ) : (
                             <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label={t('shell.home:now.reset')}
-                                title={t('shell.home:now.reset')}
-                                data-action="reset"
-                                onClick={() => save(null, t('shell.home:now.did.reset'), doc, [])}
+                                variant="outline"
+                                className="rounded-full pointer-coarse:h-10"
+                                data-action="edit"
+                                disabled={newer}
+                                onClick={() => setEditing(true)}
                             >
-                                <RotateCcw />
+                                <Pencil />
+                                {t('shell.home:now.edit')}
                             </Button>
                         )}
-                        <Button
-                            variant="outline"
-                            className="rounded-full pointer-coarse:h-10"
-                            data-action="add"
-                            aria-pressed={adding}
-                            disabled={newer}
-                            onClick={() => setAdding(!adding)}
-                        >
-                            <Plus />
-                            {t('shell.home:now.add')}
-                        </Button>
                     </div>
 
                     {fresh && (
@@ -350,6 +381,7 @@ function PersonHome() {
                             stored={layout.stored}
                             phone={phone}
                             showing={proposal}
+                            editing={editing}
                             onChooseShortcuts={setChoosing}
                         />
                     )}
@@ -358,7 +390,11 @@ function PersonHome() {
                         <button
                             data-slot="home-control"
                             type="button"
-                            onClick={() => setAdding(true)}
+                            disabled={newer}
+                            onClick={() => {
+                                setEditing(true);
+                                setAdding(true);
+                            }}
                             className="flex min-h-48 flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed text-sm text-muted-foreground hover:border-primary/50 hover:text-foreground"
                         >
                             <Plus className="size-6" />
@@ -389,9 +425,12 @@ function PersonHome() {
                         )}
                     </AnimatePresence>
 
-                    {!fresh && !newer && (
+                    {editing && !fresh && !newer && (
                         <Say
                             onPropose={(operations) => {
+                                if (!open.current) {
+                                    return false;
+                                }
                                 const changes = !sameHome(arrangeHome(layout.doc, operations).layout, layout.doc);
                                 if (changes) {
                                     setProposal(operations);
