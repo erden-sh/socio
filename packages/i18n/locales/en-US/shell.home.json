@@ -140,7 +140,9 @@
             "rows_other": "Show {{count, number}}",
             "remove": "Remove",
             "remove-named": "Remove {{name}}",
-            "choose-shortcuts": "Choose shortcuts"
+            "choose-shortcuts": "Choose shortcuts",
+            "taller": "Taller",
+            "shorter": "Shorter"
         },
         "size": {
             "rows_one": "{{count, number}} row",
@@ -182,7 +184,8 @@
             "link-address": "Link address",
             "link-placeholder": "example.com/page",
             "link-add": "Add",
-            "link-bad": "Enter a web address, like example.com."
+            "link-bad": "Enter a web address, like example.com.",
+            "full": "Your Home is full. Remove something to add more."
         },
         "say": {
             "label": "Tell {{socio}} how to arrange Home",
@@ -200,7 +203,9 @@
             "title_other": "{{count, number}} proposed changes to your Home",
             "kept": "Your Home is changed.",
             "failed": "Your Home couldn’t be saved.",
-            "open": "Open Home"
+            "open": "Open Home",
+            "partly": "Your Home is changed, but not all of it could be applied.",
+            "nothing": "Nothing to change: your Home was changed since."
         },
         "chooser": {
             "title": "Shortcuts",
@@ -214,7 +219,8 @@
             "earlier": "Move {{name}} earlier",
             "later": "Move {{name}} later",
             "remove": "Remove {{name}}",
-            "moved": "{{name}} is now {{position, number}} of {{total, number}}."
+            "moved": "{{name}} is now {{position, number}} of {{total, number}}.",
+            "unavailable": "Not available to you now"
         },
         "did-not-fit": "Your Home is full, so that wasn’t added."
     }
