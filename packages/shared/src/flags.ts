@@ -211,6 +211,17 @@ export const FLAGS = [
         removeBy: '2027-06-30',
     },
     {
+        // The routes under `/api/erden/projects`. No screen yet, and nothing
+        // else reads a project. Off: they answer 404, as if they weren't there.
+        key: 'erden-projects',
+        title: 'Erden projects',
+        description: 'Files kept in the workspace that say what its words mean, in a form other tools can read too.',
+        stage: 'dev',
+        default: false,
+        owner: 'server',
+        removeBy: '2027-06-30',
+    },
+    {
         // CB-452: the dashboards routes under `/api/dashboards` and the
         // web's Dashboards section. On by default; an admin may turn it off.
         // Off: the routes answer 404, as if they weren't there.
