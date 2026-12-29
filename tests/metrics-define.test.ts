@@ -98,27 +98,41 @@ it('saves one of two metrics with the same formula made at the same moment', asy
     }
 });
 
-it('checks a ratio again when a part changes between its check and its save', async () => {
+it('checks again in the save’s own transaction what changed since the first check', async () => {
     const f = await fixture();
-    await make(f, flow(f.sales));
-    await make(f, refunds(f.sales));
-    /** Once, just before the store takes a new metric. */
-    const justBefore = (change: () => Promise<unknown>) => {
-        const insert = f.repo.insert.bind(f.repo);
-        f.repo.insert = async (...args) => {
-            f.repo.insert = insert;
+    await published(f, flow(f.sales));
+    await published(f, refunds(f.sales));
+    /** Once, after the first check and before the transaction. */
+    const inBetween = (change: () => Promise<unknown>) => {
+        const together = f.repo.together.bind(f.repo);
+        f.repo.together = async (work) => {
+            f.repo.together = together;
             await change();
-            return insert(...args);
+            return together(work);
         };
     };
-    justBefore(() => f.repo.archive('refunds', true, 'alice', 2, 1));
+    const currency = (code: string, times: number) =>
+        f.declare(f.sales, 'amount_cents', { kind: 'currency', settings: { currency: code, minorUnits: true } }, times);
+    inBetween(() => f.repo.archive('refunds', true, 'alice', 3, 2));
     expect(await problems(make(f, rate()))).toEqual(['$.numerator part_archived']);
+    await f.repo.archive('refunds', false, 'alice', 4, 3);
+    // The parts' columns say something else, and so does a new metric's own.
+    inBetween(() => currency('EUR', 1));
+    expect(await problems(make(f, rate()))).toEqual(['$.numerator part_unfit', '$.denominator part_unfit']);
     expect(await f.repo.get('refund_rate')).toBeUndefined();
-    // A change that leaves the part fit is no reason to refuse.
-    await f.repo.archive('refunds', false, 'alice', 3, 2);
-    justBefore(async () => {
+    const other = flow(f.sales, 'all_sales', { exclude: [] });
+    inBetween(() => currency('CAD', 2));
+    expect(await make(f, other)).toMatchObject({ unit: { currency: 'CAD' } });
+    expect((await f.service.read('alice', 'all_sales')).metric).not.toHaveProperty('unitChanged');
+    // Bob loses the data.
+    inBetween(async () => f.share(f.sales, false));
+    const rows = { dimensions: [], measures: [{ name: 'n', op: 'count' }], value: 'n', basis: undefined };
+    expect(await problems(make(f, flow(f.sales, 'bobs_rows', rows), 'bob'))).toEqual(['$.source source_unreadable']);
+    // A change that leaves the parts fit is no reason to refuse.
+    await currency('USD', 3);
+    inBetween(async () => {
         const { revision, versions } = (await f.repo.get('refunds'))!;
-        await f.repo.save('refunds', 1, { ...versions[0]!, savedAt: 4 }, revision);
+        await f.repo.save('refunds', 1, { ...versions[0]!, savedAt: 5 }, revision);
     });
     expect(await make(f, rate())).toMatchObject({ metric: 'refund_rate', unit: { unit: 'percent' } });
 });

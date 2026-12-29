@@ -51,22 +51,14 @@ export interface MetricPublish {
     unit: MetricUnit;
 }
 
-/** What a check of a definition found in the store; a write that relies on it holds only while it is still so. */
-export interface MetricBasis {
-    /** The metrics `withFormula` answered for its formula. */
-    formula: { key: string; except: string; same: Awaited<ReturnType<MetricRepository['withFormula']>> };
-    /** A ratio's parts, at the revisions read. */
-    parts: Array<Pick<StoredMetric, 'name' | 'revision'>>;
-}
-
 /**
- * Why a unit of work can't go on: the metric changed since it was checked, what
- * its check relied on did (`basis`), or another published metric took its formula. Thrown, never answered, so that a
+ * Why a unit of work can't go on: the metric changed since it was checked, or
+ * another published metric took its formula. Thrown, never answered, so that a
  * caller's transaction that publishes metrics rolls back whole.
  */
 export class MetricMoved extends Error {
     constructor(
-        readonly why: 'revision' | 'basis' | 'formula',
+        readonly why: 'revision' | 'formula',
         readonly metric: string,
         /** With `formula`: the published metric that has it. */
         readonly other?: string,
@@ -77,6 +69,12 @@ export class MetricMoved extends Error {
 
 /** Metrics' storage. Each write is a unit of work, or part of the caller's. */
 export interface MetricRepository {
+    /**
+     * Everything `work` reads and writes, in one unit of work: what it reads,
+     * here or of the data space, can't change before it writes. It awaits
+     * nothing but the database.
+     */
+    together<T>(work: () => Promise<T>): Promise<T>;
     /** A metric by its exact name, archived or not. */
     get(name: string): Promise<StoredMetricWithVersions | undefined>;
     /** Whether a name is used, in any case. */
@@ -89,13 +87,12 @@ export interface MetricRepository {
     /**
      * A new metric with its version 1, a draft. Nothing is written when its
      * name is `taken`, or when `agentDraftLimit` live metrics made for the
-     * same person by agents were never published (`draft_limit`). `MetricMoved`
-     * when `basis` no longer holds.
+     * same person by agents were never published (`draft_limit`).
      */
     insert(
         metric: Pick<StoredMetric, 'name' | 'ownerUserId' | 'createdFor'>,
         save: MetricSave,
-        options?: { basis?: MetricBasis; agentDraftLimit?: number },
+        options?: { agentDraftLimit?: number },
     ): Promise<'made' | 'taken' | 'draft_limit'>;
     /**
      * A save of `version`, a new draft when there is none; false when the live
