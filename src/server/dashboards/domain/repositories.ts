@@ -3,6 +3,13 @@ import type { DashboardEvent, DashboardState, DashboardStatus, DashboardVersion 
 /** A stored `via` as the API names it (shared with the views' `createdVia`). */
 export { viaOf } from '@socio/shared/dataspace/write-via';
 
+/** A metric a dashboard's definition names, with the id its version had when that was saved. */
+export interface SavedMetric {
+    metric: string;
+    version: number;
+    versionId: string;
+}
+
 /** A dashboard as stored: its definition is checked before every write, and read leniently. */
 export interface StoredDashboard {
     id: string;
@@ -11,6 +18,8 @@ export interface StoredDashboard {
     createdFor: string | null;
     title: string;
     definition: unknown;
+    /** Beside its definition, never in it, and for the server alone. Left out without any. */
+    metrics?: readonly SavedMetric[];
     version: number;
     status: DashboardStatus;
     createdAt: number;
@@ -23,7 +32,7 @@ export interface StoredDashboard {
 }
 
 /** A dashboard without its definition (up to 256 KB): what a list needs. */
-export type StoredDashboardSummary = Omit<StoredDashboard, 'definition'>;
+export type StoredDashboardSummary = Omit<StoredDashboard, 'definition' | 'metrics'>;
 
 /**
  * What a list shows of a dashboard's definition, read in the list's own
@@ -69,7 +78,7 @@ export interface DashboardRepository {
      */
     save(
         id: string,
-        change: Pick<StoredDashboard, 'title' | 'definition' | 'updatedBy' | 'updatedAt' | 'updatedVia'>,
+        change: Pick<StoredDashboard, 'title' | 'definition' | 'metrics' | 'updatedBy' | 'updatedAt' | 'updatedVia'>,
         baseVersion: number,
         options?: { draftOnly?: boolean },
     ): Promise<boolean>;

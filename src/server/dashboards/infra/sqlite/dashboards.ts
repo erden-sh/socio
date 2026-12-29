@@ -7,11 +7,12 @@ import {
     viaOf,
     type DashboardMove,
     type DashboardRepository,
+    type SavedMetric,
     type StoredDashboard,
     type StoredDashboardListing,
 } from '../../domain/repositories.js';
 
-import { dashboards, dashboardState, dashboardVersions } from './schema.js';
+import { dashboardMetrics, dashboards, dashboardState, dashboardVersions } from './schema.js';
 
 const d = dashboards;
 const live = (id: string) => and(eq(d.id, id), isNull(d.deletedAt));
@@ -30,7 +31,13 @@ const { definition: _definition, ...summaryColumns } = {
     updatedVia: d.updatedVia,
     publishedAt: d.publishedAt,
 };
-const columns = { ...summaryColumns, definition: d.definition };
+const columns = {
+    ...summaryColumns,
+    definition: d.definition,
+    // In the definition's own read, so they are always of the same save.
+    metrics: sql<string>`(SELECT json_group_array(json_object('metric', m.metric, 'version', m.version, 'versionId', m.versionId))
+        FROM dashboard_metrics AS m WHERE m.dashboardId = ${d.id})`,
+};
 /**
  * What a list shows of each definition, taken out by SQLite's JSON
  * functions in the list's query: the definition itself (up to 256 KB)
@@ -67,7 +74,24 @@ export class SqliteDashboards implements DashboardRepository {
     }
 
     async get(id: string) {
-        return (await this.db.select(columns).from(d).where(live(id)).get()) as StoredDashboard | undefined;
+        const row = await this.db.select(columns).from(d).where(live(id)).get();
+        if (!row) {
+            return undefined;
+        }
+        const { metrics, ...dashboard } = row;
+        const saved = JSON.parse(metrics) as SavedMetric[];
+        return { ...dashboard, ...(saved.length ? { metrics: saved } : {}) } as StoredDashboard;
+    }
+
+    /** The metrics the definition saved in this unit names, in place of those of the one before. */
+    private async keepMetrics(dashboardId: string, metrics: readonly SavedMetric[] = []) {
+        await this.db.delete(dashboardMetrics).where(eq(dashboardMetrics.dashboardId, dashboardId)).run();
+        if (metrics.length) {
+            await this.db
+                .insert(dashboardMetrics)
+                .values(metrics.map((metric) => ({ dashboardId, ...metric })))
+                .run();
+        }
     }
 
     async candidates(userId: string, spaceIds: readonly string[]) {
@@ -95,7 +119,7 @@ export class SqliteDashboards implements DashboardRepository {
         return Number(row?.n ?? 0);
     }
 
-    insert(dashboard: StoredDashboard, { agentDraftLimit }: { agentDraftLimit?: number } = {}) {
+    insert({ metrics, ...dashboard }: StoredDashboard, { agentDraftLimit }: { agentDraftLimit?: number } = {}) {
         return this.write('insert dashboard', async () => {
             if (
                 agentDraftLimit !== undefined &&
@@ -105,6 +129,7 @@ export class SqliteDashboards implements DashboardRepository {
                 return false;
             }
             await this.db.insert(d).values(dashboard).run();
+            await this.keepMetrics(dashboard.id, metrics);
             await this.db
                 .insert(dashboardVersions)
                 .values({
@@ -123,7 +148,10 @@ export class SqliteDashboards implements DashboardRepository {
 
     save(
         id: string,
-        change: Pick<StoredDashboard, 'title' | 'definition' | 'updatedBy' | 'updatedAt' | 'updatedVia'>,
+        {
+            metrics,
+            ...change
+        }: Pick<StoredDashboard, 'title' | 'definition' | 'metrics' | 'updatedBy' | 'updatedAt' | 'updatedVia'>,
         baseVersion: number,
         { draftOnly = false }: { draftOnly?: boolean } = {},
     ) {
@@ -139,6 +167,7 @@ export class SqliteDashboards implements DashboardRepository {
             if (Number(changes) === 0) {
                 return false;
             }
+            await this.keepMetrics(id, metrics);
             await this.db
                 .insert(dashboardVersions)
                 .values({
