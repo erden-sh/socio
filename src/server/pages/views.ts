@@ -5,6 +5,7 @@ import {
     type PageSummary,
     type PageTitle,
     type PageTreeItem,
+    type RecentPage,
 } from '@socio/shared/pages/page-library';
 import type { SpaceRadar } from '@socio/shared/pages/page-radar';
 import type { PageSearchResult } from '@socio/shared/pages/page-search';
@@ -31,7 +32,7 @@ export interface PageViewSources {
     readonly spaceAccess: Pick<SpaceAccessShape, 'require' | 'readable'>;
     readonly pages: Pick<
         PageStoreShape,
-        'list' | 'recent' | 'get' | 'hasCovers' | 'titles' | 'search' | 'tree' | 'radar' | 'items'
+        'list' | 'recent' | 'get' | 'hasCovers' | 'titles' | 'search' | 'tree' | 'radar' | 'items' | 'touchedBy'
     >;
     readonly counters: PageCountersShape;
 }
@@ -89,6 +90,18 @@ export function spaceLibraryView(
 export function pageTitlesView(source: PageViewSources, viewer: string): PageTitle[] {
     return source.spaceAccess.readable({ userId: viewer }).flatMap((space) => source.pages.titles(space.id));
 }
+
+/**
+ * `GET /api/pages/recent`: the viewer's latest pages (`touchedBy`), from
+ * the live Spaces they may read now (CB-181).
+ */
+export function recentPagesView(source: PageViewSources, viewer: string): RecentPage[] {
+    const spaces = source.spaceAccess.readable({ userId: viewer }).map((space) => space.id);
+    return source.pages.touchedBy(viewer, spaces, RECENT_PAGES);
+}
+
+/** Enough for Home's largest count, and what its "more" opens. */
+const RECENT_PAGES = 50;
 
 /**
  * `GET /api/spaces/search`: live pages whose title or text matches `q`,
@@ -188,6 +201,7 @@ export function pagesViews(source: PageViewSources): PagesViewsShape {
         spacePagesView: (viewer, spaceId) => spacePagesView(source, viewer, spaceId),
         spaceLibraryView: (viewer, spaceId, options) => spaceLibraryView(source, viewer, spaceId, options),
         pageTitlesView: (viewer) => pageTitlesView(source, viewer),
+        recentPagesView: (viewer) => recentPagesView(source, viewer),
         pageSearchView: (viewer, query) => pageSearchView(source, viewer, query),
         pageTreeView: (viewer, spaceId) => pageTreeView(source, viewer, spaceId),
         spaceRadarView: (viewer, spaceId, options) => spaceRadarView(source, viewer, spaceId, options),
