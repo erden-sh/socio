@@ -14,11 +14,11 @@ const last = (count: number, unit: 'day' | 'week' | 'month' | 'quarter' | 'year'
 const between = (from: string, to: string): QueryWindow => ({ between: [from, to] });
 /** "from..to" of what `window` is compared with on `today`. */
 const previous = (window: QueryWindow, today: string) => {
-    const { from, to } = comparedRange(window, 'previous', today);
+    const { from, to } = comparedRange(window, 'previous', today)!;
     return `${from}..${to}`;
 };
 const lastYear = (window: QueryWindow, today: string) => {
-    const { from, to } = comparedRange(window, 'previous_year', today);
+    const { from, to } = comparedRange(window, 'previous_year', today)!;
     return `${from}..${to}`;
 };
 
@@ -36,7 +36,14 @@ describe('the dates a window is compared with', () => {
         expect(previous(december, '2026-12-12')).toBe('2026-10-31..2026-11-11');
         expect(lastYear(december, '2026-12-12')).toBe('2025-12-01..2025-12-12');
         expect(previous(december, '2027-03-01')).toBe('2026-10-31..2026-11-30');
-        expect(lastYear(december, '2026-11-30')).toBe('2025-12-01..2025-12-31');
+        expect(lastYear(december, '2026-12-01')).toBe('2025-12-01..2025-12-01');
+        // One that hasn't started has nothing to hold against anything yet.
+        for (const compare of ['previous', 'previous_year'] as const) {
+            expect(comparedRange(december, compare, '2026-11-30')).toBeNull();
+            const steps = comparedSteps(december, compare, 'day', '2026-11-30');
+            expect(steps.size).toBe(31);
+            expect(new Set(steps.values())).toEqual(new Set([null]));
+        }
     });
 
     it('end with the month where it is shorter', () => {
@@ -77,7 +84,7 @@ describe('the dates a window is compared with', () => {
         for (let today = '2027-01-01'; today < '2030-01-01'; today = addDays(today, 1)) {
             for (const window of [...stretches, ...periods]) {
                 const { from } = windowRange(window, today);
-                const { from: start, to } = comparedRange(window, 'previous', today);
+                const { from: start, to } = comparedRange(window, 'previous', today)!;
                 expect(start <= to && to < from, `${JSON.stringify(window)} on ${today}`).toBe(true);
                 if (typeof window === 'object') {
                     expect(addDays(to, 1), `${JSON.stringify(window)} on ${today}`).toBe(from);
@@ -113,6 +120,13 @@ describe('the steps of a chart', () => {
         expect(december.size).toBe(31);
         expect(december.get('2026-12-12')).toBe('2025-12-12');
         expect(december.get('2026-12-13')).toBeNull();
+        // The earlier dates may fall in one step more: it isn't lent to a step to come.
+        for (const compare of ['previous', 'previous_year'] as const) {
+            const weeks = steps(between('2025-12-01', '2025-12-31'), compare, 'week', '2025-12-07');
+            expect([...weeks.values()].map((week) => week !== null)).toEqual([true, false, false, false, false]);
+            const quarters = steps(between('2026-02-01', '2026-06-30'), compare, 'quarter', '2026-03-20');
+            expect(quarters.get('2026-04-01')).toBeNull();
+        }
     });
 
     it('go by their place otherwise: days in a stretch of days, weeks, months and quarters', () => {
@@ -176,8 +190,8 @@ describe('days of 23 and 25 hours', () => {
             const after = addDays(today, 1);
             const day = last(1, 'day');
             expect(comparedRange(day, 'previous', today)).toEqual({ from: before, to: before });
-            expect(await count(comparedRange(day, 'previous', today))).toBe(24);
-            expect(await count(comparedRange(day, 'previous', after))).toBe(long);
+            expect(await count(comparedRange(day, 'previous', today)!)).toBe(24);
+            expect(await count(comparedRange(day, 'previous', after)!)).toBe(long);
             // Two days up to the change, and the two before: neither loses or repeats an hour.
             expect(await count(windowRange(last(2, 'day'), today))).toBe(24 + long);
         }

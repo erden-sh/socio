@@ -15,7 +15,8 @@
  *
  * A date the earlier month or year doesn't have is that month's last day: on
  * March 31, March so far is held against all of February, and February 29
- * against February 28. A `between` that ends after today counts as far as today.
+ * against February 28. A `between` that ends after today counts as far as
+ * today, and one that starts after it is compared with nothing yet.
  *
  * Dates are calendar days, whatever a clock change makes of their hours. A
  * query's own comparison window named `previous_year` is something else: the
@@ -54,8 +55,11 @@ const wholePeriod = (day: string, unit: 'month' | 'year', months: number): Compa
 /** The days from `from` to `to`, both counted. */
 const daysIn = ({ from, to }: ClosedRange) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
 
-function compared(window: QueryWindow, compare: MetricComparison, today: string): Compared {
+function compared(window: QueryWindow, compare: MetricComparison, today: string): Compared | null {
     const range = windowRange(window, today);
+    if (range.from > today) {
+        return null;
+    }
     if (window === 'previous_month') {
         return wholePeriod(range.from, 'month', compare === 'previous' ? 1 : 12);
     }
@@ -63,7 +67,7 @@ function compared(window: QueryWindow, compare: MetricComparison, today: string)
         return wholePeriod(range.from, 'year', 12);
     }
     // Nothing is known of the days after today, so their counterparts would be held against nothing.
-    const soFar = range.from <= today && today < range.to ? { ...range, to: today } : range;
+    const soFar = today < range.to ? { ...range, to: today } : range;
     if (compare === 'previous_year' || window === 'ytd' || window === 'trailing_12_months') {
         return monthsBack(soFar, 12);
     }
@@ -81,16 +85,16 @@ function compared(window: QueryWindow, compare: MetricComparison, today: string)
     return { range: { from: addDays(back(2), 1), to: back(1) }, ...(months ? { months } : {}) };
 }
 
-/** The dates `window` is compared with, on `today` in the query's zone. */
-export const comparedRange = (window: QueryWindow, compare: MetricComparison, today: string): ClosedRange =>
-    compared(window, compare, today).range;
+/** The dates `window` is compared with, on `today` in the query's zone; null for one that hasn't started. */
+export const comparedRange = (window: QueryWindow, compare: MetricComparison, today: string): ClosedRange | null =>
+    compared(window, compare, today)?.range ?? null;
 
 /**
  * For each step a chart of `window` draws, by its first day, the step it is
  * compared with. Days go by their date when the comparison does (March 5 with
  * March 5), so a leap day shifts nothing after it; anything else goes by its
  * place, the first week with the first week. Null for a step with no
- * counterpart: a February 29, the 31st beside a shorter month, a day still to come.
+ * counterpart: a February 29, the 31st beside a shorter month, a day or week still to come.
  *
  * The earlier dates may have a step no other is compared with, such as last
  * year's February 29. It counts in the total and is drawn beside nothing.
@@ -101,17 +105,20 @@ export function comparedSteps(
     bucket: DateBucket,
     today: string,
 ): Map<string, string | null> {
-    const { range, months } = compared(window, compare, today);
-    const starts = (of: ClosedRange) => bucketsOf(of, bucket, today).map(({ start }) => start);
-    const earlier = starts(range);
-    if (bucket !== 'day' || months === undefined) {
-        return new Map(starts(windowRange(window, today)).map((start, i) => [start, earlier[i] ?? null]));
-    }
-    const has = new Set(earlier);
-    return new Map(
-        starts(windowRange(window, today)).map((day) => {
-            const same = addMonths(day, -months);
-            return [day, same.slice(8) === day.slice(8) && has.has(same) ? same : null];
-        }),
-    );
+    const steps = bucketsOf(windowRange(window, today), bucket, today).map(({ start }) => start);
+    const earlier = compared(window, compare, today);
+    const starts = earlier ? bucketsOf(earlier.range, bucket, today).map(({ start }) => start) : [];
+    const has = new Set(starts);
+    const months = bucket === 'day' ? earlier?.months : undefined;
+    const counterpart = (start: string, place: number) => {
+        if (start > today) {
+            return null;
+        }
+        if (months === undefined) {
+            return starts[place] ?? null;
+        }
+        const same = addMonths(start, -months);
+        return same.slice(8) === start.slice(8) && has.has(same) ? same : null;
+    };
+    return new Map(steps.map((start, place) => [start, counterpart(start, place)]));
 }
