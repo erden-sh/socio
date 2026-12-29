@@ -27,7 +27,7 @@ import type { SpecCell, SpecResult } from '@socio/shared/dataset-query/result';
 import type { MetricDefinition } from '@socio/shared/metrics/definition';
 import { figureMeasures, readFigure, rowCounts } from '@socio/shared/metrics/figure';
 import { metricQuery } from '@socio/shared/metrics/query';
-import { addedUp, METRIC_SAMPLE_LIMITS, sampleSplits, type MetricSampleState } from '@socio/shared/metrics/samples';
+import { addedUp, METRIC_SAMPLE_LIMITS, type MetricSampleState } from '@socio/shared/metrics/samples';
 
 import type { DataSpecsShape, ScheduledReads } from '../dataspace/contract.js';
 
@@ -35,6 +35,7 @@ import type { MetricUsesShape } from './contract.js';
 import type { MetricRepository } from './domain/repositories.js';
 import type { SampleKey, SampleOutcome, SampleRepository, StoredSample } from './domain/samples.js';
 import { recordedLevels } from './recorded.js';
+import { choicesOf, splitsOf } from './splits.js';
 
 /** How long before the day ends its samples are taken. */
 export const SAMPLE_WINDOW_MS = 60 * 60_000;
@@ -285,25 +286,16 @@ export class MetricSampler {
         if (!look || 'why' in look) {
             return [];
         }
-        const { ownerUserId: userId, datasetId, definition } = look;
-        const { source, dimensions = [] } = definition;
-        const kinds = this.ports.specs.fieldKinds(
-            { kind: 'user', userId },
-            datasetId,
-            (source as { table: string }).table,
-        );
-        return sampleSplits(dimensions, (field) => kinds.get(field)).flatMap(({ field, why }) => (why ? [] : [field]));
+        const reader = { kind: 'user' as const, userId: look.ownerUserId };
+        return splitsOf(this.ports.specs, reader, look.definition).flatMap(({ field, why }) => (why ? [] : [field]));
     }
 
-    /** What tells whether a value is one of the choices the split's field has now, a yes or no, or empty. A column may hold anything else. */
-    private choices(look: Extract<Look, { definition: MetricDefinition }>, split: string) {
-        const { ownerUserId: userId, datasetId, definition } = look;
-        const { table } = definition.source as { table: string };
-        const field = this.ports.specs
-            .declaredFields({ kind: 'user', userId }, datasetId, table)
-            .find(({ column, kind }) => column === split && kind === 'select');
-        const choices = new Set(field?.settings?.options?.map(({ id }) => id));
-        return (value: SpecCell) => value === null || typeof value === 'boolean' || choices.has(String(value));
+    /** What tells a split's choices from anything else its column holds, by those it has now (`choicesOf`). */
+    private choices(
+        { ownerUserId: userId, definition }: Extract<Look, { definition: MetricDefinition }>,
+        split: string,
+    ) {
+        return choicesOf(this.ports.specs, { kind: 'user', userId }, definition, split);
     }
 
     /**

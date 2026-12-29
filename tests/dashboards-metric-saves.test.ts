@@ -48,6 +48,7 @@ async function fixture() {
             on: () => flag.on,
             used: (...asked) => f.service.used(...asked),
             unrecorded: (...asked) => f.service.unrecorded(...asked),
+            kept: (...asked) => f.service.kept(...asked),
         },
         workspaceTimeZone: () => 'UTC',
     });
