@@ -12,7 +12,8 @@ const PUBLISHED = 'name IN (SELECT metric FROM metric_versions WHERE publishedAt
  * left behind, that draft would stand in the new owner's way unseen. A metric
  * never published stays the person's. The revision moves on, past where
  * a metric of this name that the new owner discarded ended too, so a change made
- * from before the transfer, or for that one, conflicts.
+ * from before the transfer, or for that one, conflicts. The database gives its
+ * draft a new id (`../../migrations.ts`).
  */
 export function metricOwnership(db: DatabaseSync): MetricOwnershipShape {
     return {
