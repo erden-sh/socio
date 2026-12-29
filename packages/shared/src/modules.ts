@@ -56,6 +56,8 @@ export const MODULE_IDS = {
     chatNames: 'chat-names',
     // CB-452: dashboards (build step 12); the web's Dashboards section comes with 12d.
     dashboards: 'dashboards',
+    // What a number means, once per workspace: server only until it has a screen.
+    metrics: 'metrics',
     // CB-452: the socios' help-docs tools, server only (no tables, no screen).
     helpDocs: 'help-docs',
 } as const;

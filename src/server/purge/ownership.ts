@@ -61,6 +61,10 @@ export const OWNERSHIP: Record<string, Ownership> = {
     'dashboards.ownerUserId': personal(
         'their own dashboards and drafts (CB-452); a published Space dashboard is the Space’s and stays as it is',
     ),
+    'metrics.ownerUserId': personal(
+        'the metrics they define: a draft is theirs alone, and a published one is read by everyone who reads its data, whoever owns it',
+    ),
+    'metric_revisions.savedBy': personal('what they saved of a metric’s version that isn’t published'),
     'dashboard_state.userId': personal('the parameters and open rows they last left on a dashboard (CB-452)'),
     'user_profiles.userId': personal('what socios know about them'),
     'user_inference_connections.userId': personal('their own subscription logins: secrets, never handed over'),

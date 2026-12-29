@@ -28,6 +28,7 @@ import { changeCountersSchema } from '../live/change-counters.js';
 import { mcpConnectionsModule } from '../mcp/module.js';
 import { mediaModule } from '../media/module.js';
 import { memoriesModule } from '../memory/module.js';
+import { metricsModule } from '../metrics/module.js';
 import { notificationsModule } from '../notifications/module.js';
 import { operationsModule } from '../operations/module.js';
 import { pagesSchema } from '../pages/pages.js';
@@ -87,6 +88,7 @@ export const serverModules = [
     soulsModule,
     chatNamesModule,
     dashboardsModule,
+    metricsModule,
     helpDocsModule,
 ] as const satisfies readonly ServerModule[];
 

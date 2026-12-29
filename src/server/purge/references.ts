@@ -93,6 +93,10 @@ const CODING_HELD = "state<>'ended' OR sandboxGoneAt IS NULL OR volumeGoneAt IS 
 /** A coding session's events, by whether their session still holds one. */
 const CODING_EVENTS_HELD = `sessionId IN (SELECT id FROM coding_sessions WHERE ${CODING_HELD})`;
 
+/** A save of a metric's version that isn't published. */
+const METRIC_DRAFT =
+    'EXISTS (SELECT 1 FROM metric_versions v WHERE v.metric = metric_revisions.metric AND v.version = metric_revisions.version AND v.publishedAt IS NULL)';
+
 export const REFERENCES: Reference[] = [
     // ---- people and their sign-in accounts ---------------------------------
     owns('auth_user', 'appUserId', 'users'),
@@ -482,6 +486,19 @@ export const REFERENCES: Reference[] = [
     history('dashboards', 'deletedBy', 'users'),
     history('dashboard_versions', 'savedBy', 'users'),
     owns('dashboard_state', 'userId', 'users'),
+    // A metric nobody published goes with its owner, and so does what they
+    // saved of a version not published yet. Published ones stay, naming who
+    // made, saved and published them.
+    owns(
+        'metrics',
+        'ownerUserId',
+        'users',
+        'name NOT IN (SELECT metric FROM metric_versions WHERE publishedAt IS NOT NULL)',
+    ),
+    history('metrics', 'createdFor', 'users'),
+    history('metrics', 'archivedBy', 'users'),
+    history('metric_versions', 'publishedBy', 'users'),
+    owns('metric_revisions', 'savedBy', 'users', METRIC_DRAFT),
     // A dataset's attachment namespace (CB-451) goes with its dataset; who
     // uploaded each file is history (the file itself is its owner's).
     owns('data_dataset_files', 'datasetId', 'datasets'),
@@ -598,6 +615,8 @@ export const NESTED: Nested[] = [
     { table: 'data_view_recent', column: 'viewId', parent: 'data_views', key: 'id' },
     { table: 'dashboard_versions', column: 'dashboardId', parent: 'dashboards', key: 'id' },
     { table: 'dashboard_state', column: 'dashboardId', parent: 'dashboards', key: 'id' },
+    { table: 'metric_versions', column: 'metric', parent: 'metrics', key: 'name' },
+    { table: 'metric_revisions', column: 'metric', parent: 'metrics', key: 'name' },
     { table: 'coding_runs', column: 'sessionId', parent: 'coding_sessions', key: 'id' },
     { table: 'coding_denials', column: 'sessionId', parent: 'coding_sessions', key: 'id' },
     { table: 'coding_thread_events', column: 'sessionId', parent: 'coding_sessions', key: 'id' },
