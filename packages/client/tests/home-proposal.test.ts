@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest';
 import { keepProposal } from '../src/shell/home-now/HomeToolCard';
 import { proposedOps } from '../src/shell/home-now/proposal';
 import { saidIn } from '../src/shell/home-now/surface/blocks';
-import { readRun } from '../src/shell/home-now/surface/Say';
+import { readRun, runReader } from '../src/shell/home-now/surface/run';
 import { setOwner } from '../src/shell/owner';
 
 // What a run's events say a socio proposed for Home (socio-196).
@@ -75,4 +75,48 @@ it('quotes what people and socios said, not a turn’s inner steps', () => {
         ['Looks right.', false, undefined],
         ['Ship it', false, 'Bob'],
     ]);
+});
+
+it('keeps the thinking and the tool calls of a run that arrives in pieces', () => {
+    const run = events(
+        { type: 'REASONING_MESSAGE_CONTENT', messageId: 'r', delta: 'Approvals ', timestamp: 1 },
+        { type: 'REASONING_MESSAGE_CONTENT', messageId: 'r', delta: 'first.', timestamp: 2 },
+        { type: 'TOOL_CALL_START', toolCallId: 'c', toolCallName: 'arrange_home', timestamp: 3 },
+        { type: 'TOOL_CALL_ARGS', toolCallId: 'c', delta: '{"operations":[]}', timestamp: 4 },
+    );
+    const reader = runReader();
+    for (const part of run.match(/[\s\S]{1,7}/g)!) {
+        reader.push(part);
+    }
+    expect(reader.steps()).toMatchObject([
+        { kind: 'reasoning', text: 'Approvals first.', streaming: false },
+        { kind: 'tool', call: { function: { name: 'arrange_home', arguments: '{"operations":[]}' } } },
+    ]);
+    expect(reader.steps()[1]).not.toHaveProperty('result');
+});
+
+it('times thinking from its start to its end, and leaves none "thinking" after a failure', () => {
+    const reader = runReader();
+    reader.push(
+        events(
+            { type: 'REASONING_MESSAGE_START', messageId: 'r', timestamp: 1_000 },
+            { type: 'REASONING_MESSAGE_CONTENT', messageId: 'r', delta: 'Hm.', timestamp: 11_000 },
+            { type: 'REASONING_MESSAGE_END', messageId: 'r', timestamp: 21_000 },
+        ),
+    );
+    expect(reader.steps()).toMatchObject([{ streaming: false, span: { start: 1_000, end: 21_000 } }]);
+
+    for (const end of [(it: ReturnType<typeof runReader>) => it.push(events({ type: 'RUN_ERROR' })), () => {}]) {
+        const failed = runReader();
+        failed.push(events({ type: 'REASONING_MESSAGE_CONTENT', messageId: 'r', delta: 'Hm' }));
+        expect(failed.steps()).toMatchObject([{ streaming: true }]);
+        // The error throws; a stream that breaks just stops. Either way the run is finished.
+        try {
+            end(failed);
+        } catch {
+            // Expected for RUN_ERROR.
+        }
+        failed.finish();
+        expect(failed.steps()).toMatchObject([{ streaming: false }]);
+    }
 });

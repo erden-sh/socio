@@ -515,9 +515,10 @@ it('gives who can’t read one of the metrics the blocks without it, and says wh
     f.goLive(id);
     const { blocks } = await run(f.bob, id);
     const refused = { status: 'no_access', source: 'refunds' };
-    // Nothing beside the refusal, and of the third block its own figure alone. Not looked for as digits: the time holds any.
-    expect([blocks.regions, blocks.rate]).toEqual([refused, refused]);
-    expect((blocks.sales as { result: SpecResult }).result.totals).toEqual({ sales: 2400 });
+    expect(blocks).toMatchObject({ regions: refused, rate: refused, sales: { result: { totals: { sales: 2400 } } } });
+    // Without the time it ran at, whose digits may be the same.
+    const said = JSON.stringify(blocks, (key, value: unknown) => (key === 'at' ? undefined : value));
+    expect(said).not.toMatch(/260|0\.125/);
 });
 
 /** Refunds over sales for a month whose rows are all on its second day, and why it is empty. */
@@ -1261,6 +1262,11 @@ it('explains a figure over HTTP to who has metrics, and isn’t there for anyone
     expect(explain.mock.calls[0]![3]).toBeInstanceOf(AbortSignal);
     expect(await f.alice(path, { ...body, metric: 'refunds' }, 400)).toMatchObject({ code: 'dashboards.no_metric' });
     expect(await f.alice(path, { ...body, rows: 5 }, 400)).toMatchObject({ code: 'dashboards.bad_request' });
+    const rows = vi.spyOn(Dashboards.prototype, 'explainRows');
+    expect(await f.alice(`${path}/rows`, body)).toMatchObject({ answer: { status: 'ok', dates: [{ field: 'day' }] } });
+    expect(rows.mock.calls[0]![3]).toBeInstanceOf(AbortSignal);
+    expect(await f.alice(`${path}/rows`, { ...body, read: 2 }, 400)).toMatchObject({ code: 'dashboards.bad_request' });
     f.metricsOff();
     expect(await f.alice(path, body, 404)).toMatchObject({ code: 'flags.unavailable' });
+    expect(await f.alice(`${path}/rows`, body, 404)).toMatchObject({ code: 'flags.unavailable' });
 });

@@ -2,8 +2,12 @@
 import { Context } from 'effect';
 
 import type { OwnedItem, TransferParties, TransferTally } from '@socio/shared/auth';
+import type { LevelSamples } from '@socio/shared/dashboards/level-results';
 import type { DashboardMetric } from '@socio/shared/dashboards/metric-refs';
+import type { ClosedRange } from '@socio/shared/dataset-query/dates';
+import type { SpecCell, SpecColumn } from '@socio/shared/dataset-query/result';
 import type { MetricPin, UnrecordedMetric } from '@socio/shared/metrics/api';
+import type { UnsampledSplit } from '@socio/shared/metrics/samples';
 
 import type { DataReader } from '../dataspace/contract.js';
 
@@ -46,6 +50,26 @@ export interface UsedMetric {
     unitChanged?: true;
 }
 
+/** A level's samples over some dates, whole and by a split. */
+export interface LevelAsk {
+    use: MetricUse;
+    /** From its first day to its last, both included. */
+    range: ClosedRange;
+    /** The fields its figure is split by. */
+    splits: readonly string[];
+}
+/** What was kept of them. A sample has one split: by more, only the whole is here. */
+export interface LevelKept {
+    whole: LevelSamples;
+    split?: LevelSamples;
+    /** Why there are none by the one split asked for. */
+    never?: UnsampledSplit;
+    /** Tells the split's choices from any other value, as it is sampled. */
+    isChoice?: (value: SpecCell) => boolean;
+    /** The splits' columns. */
+    columns: SpecColumn[];
+}
+
 /** What dashboards ask of metrics. */
 export interface MetricUsesShape {
     /**
@@ -70,6 +94,12 @@ export interface MetricUsesShape {
      * recorded, such as a version that was replaced, isn't told.
      */
     unrecorded(userId: string, versions: readonly MetricStanding[]): Promise<UnrecordedMetric[]>;
+    /**
+     * A level's nightly samples, for who reads its data now and in its unit: that is
+     * checked before and after they are read. Undefined for anyone else. The caller
+     * vouches as for `used` through a dashboard.
+     */
+    kept(who: string | DataReader, asked: LevelAsk): Promise<LevelKept | undefined>;
     /**
      * The one way metrics go live: the drafts among `pins`, checked, then
      * published in one unit of work with whatever `write` does in it. Everything

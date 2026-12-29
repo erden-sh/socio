@@ -62,7 +62,13 @@ import {
     type DashboardDefinition,
     type ReadDefinition,
 } from '@socio/shared/dashboards/definition';
-import type { DashboardExplainBody, DashboardExplainResponse } from '@socio/shared/dashboards/explain';
+import type {
+    DashboardExplainBody,
+    DashboardExplainResponse,
+    DashboardExplainRowsBody,
+    DashboardExplainRowsResponse,
+} from '@socio/shared/dashboards/explain';
+import { withoutRecorded } from '@socio/shared/dashboards/level-results';
 import {
     planColumns,
     type ExpandedDashboard,
@@ -101,6 +107,7 @@ import {
     writerVia,
     type DataReader,
     type DataSpecsShape,
+    type DataTableViewsShape,
     type DataWriter,
 } from '../dataspace/contract.js';
 import type { UsedMetric } from '../metrics/contract.js';
@@ -116,8 +123,8 @@ import {
     type StoredDashboardOutline,
     type StoredDashboardSummary,
 } from './domain/repositories.js';
-import { explainedMetric, explainFigure } from './explain.js';
-import { readMetrics, type MetricRuns } from './metric-reads.js';
+import { explainedMetric, explainedRows, explainFigure, readsBehind } from './explain.js';
+import { readMetrics, type MetricRun, type MetricRuns, type NotRun } from './metric-reads.js';
 import {
     authored,
     checkMetricSave,
@@ -129,6 +136,16 @@ import {
     type DashboardMetrics,
 } from './metric-saves.js';
 import { DashboardRuns, detailProbes, detailProblems, tableFor } from './runs.js';
+
+/** The other values' name for clients from before they had one of their own. */
+const OTHER_VALUES = 'Other values';
+
+/**
+ * An answer for a client that can't say which day a level's figure is from: only what is
+ * sent is shortened, the query's own answers stay whole for whoever shares them.
+ */
+const undated = (answer: BlockAnswer): BlockAnswer =>
+    answer.status === 'ok' ? { status: 'ok', result: withoutRecorded(answer.result, OTHER_VALUES) } : answer;
 
 /** A refused request, answered as `{ error, code, … }` with `status`. */
 export class DashboardError extends Error {
@@ -213,6 +230,8 @@ export interface DashboardsPorts {
     };
     /** Specs checked against live tables as a person (`DataSpecs`). */
     specs: DataSpecsShape;
+    /** What a table's views title its rows by. Without it, the rows behind a figure have no names. */
+    views?: Pick<DataTableViewsShape, 'list' | 'get' | 'fileNames'>;
     /** The metrics a definition may name, for the people who have them. Without it, nobody does. */
     metrics?: DashboardMetrics;
     /** The workspace's zone, for a definition in `workspace` time. */
@@ -307,7 +326,7 @@ export class Dashboards {
 
     constructor(private ports: DashboardsPorts) {
         this.now = ports.now ?? (() => Date.now());
-        this.runs = new DashboardRuns({ specs: ports.specs });
+        this.runs = new DashboardRuns({ specs: ports.specs, levels: ports.metrics });
     }
 
     /** Whether a person may name metrics in a dashboard (`DashboardMetrics.on`). */
@@ -1311,6 +1330,8 @@ export class Dashboards {
         body: DashboardRunBody,
         /** The request: when it is abandoned, its queries stop. */
         signal?: AbortSignal,
+        /** Who asks can say which day a level's figure is from: nobody yet, so they get none of another day. */
+        dated = false,
     ): Promise<DashboardRunResponse> {
         const { d, def, metrics, used, values, ctx } = await this.runnable(who, id, body.params);
         const unknown = (body.blocks ?? []).find((name) => !Object.hasOwn(def.blocks, name));
@@ -1335,7 +1356,7 @@ export class Dashboards {
             version: d.version,
             params: values,
             timeZone: dashboardTimeZone(def, ctx),
-            blocks: metrics ? this.stillShown(def, blocks, await this.afterReads(who, d)) : blocks,
+            blocks: metrics ? this.stillShown(def, blocks, await this.afterReads(who, d), dated) : blocks,
             checks,
             ...this.draftsOf(who, used),
             at,
@@ -1360,16 +1381,18 @@ export class Dashboards {
         return metrics;
     }
 
-    /** A run's answers, but for the blocks whose metrics `after` refuses. */
+    /** A run's answers, but for the blocks whose metrics `after` refuses; `dated` as `run`'s. */
     private stillShown(
         def: ReadDefinition,
         blocks: DashboardRunResponse['blocks'],
         after: MetricRuns | undefined,
+        dated = false,
     ): DashboardRunResponse['blocks'] {
         return Object.fromEntries(
             Object.entries(blocks).map(([name, answer]) => {
                 const now = after?.get(blockSource(def as DashboardDefinition, name)!.block);
-                return [name, now && 'status' in now ? now : answer];
+                const shown = now && 'status' in now ? now : answer;
+                return [name, dated ? shown : undated(shown)];
             }),
         );
     }
@@ -1485,6 +1508,46 @@ export class Dashboards {
     }
 
     /**
+     * What a figure of a block is explained from, or `notRun`: why there is
+     * none, as its block says it. `settled` takes what was read and gives it
+     * back, or that reason when there is one by then.
+     */
+    private async explaining(who: string | DataReader, id: string, body: DashboardExplainBody) {
+        const { d, def, metrics, used, values, ctx } = await this.runnable(who, id, body.params);
+        const source = blockSource(def as DashboardDefinition, body.block);
+        const written = metricQueries((d.definition as DashboardDefinition).blocks).find(
+            ({ block, path }) => block === source?.block && !path.includes('detail', 2),
+        );
+        const run = source && metrics?.get(source.block);
+        if (!run || !written || !queryMetrics(written.query).includes(body.metric)) {
+            throw this.noMetric(body);
+        }
+        const metric = used?.get(body.metric);
+        /** As `run` checks after its reads: a unit, or an access, that changed meanwhile gives no figure. */
+        const settled = async <Read>(answer: Read): Promise<Read | NotRun> => {
+            const after = (await this.afterReads(who, d))?.get(source.block);
+            return after && 'status' in after ? after : answer;
+        };
+        const asked = { version: d.version, metric };
+        const refused = (notRun: NotRun) => ({ ...asked, notRun });
+        if ('status' in run || !metric) {
+            return refused('status' in run ? run : { status: 'error', code: DASHBOARD_RUN_CODES.figureGone });
+        }
+        const at = this.now();
+        const past = this.runs.pastLevels(who, def, run, values, ctx, at);
+        if (readsBehind(run, body.metric).some((read) => past.has(run.reads.indexOf(read)))) {
+            // Worked out from the table it would be today's figure, over today's rows, not the one shown.
+            return refused({ status: 'error', code: DASHBOARD_RUN_CODES.queryFailed });
+        }
+        return { ...asked, metric, def, values, ctx, plan: run, past, at, query: written.query, settled };
+    }
+
+    private noMetric({ block, metric }: DashboardExplainBody) {
+        const message = `The block "${block}" doesn't show "${metric}".`;
+        return new DashboardError(message, 400, DASHBOARD_ROUTE_CODES.noMetric, { block, metric });
+    }
+
+    /**
      * `POST /dashboards/:id/explain`: how one figure of a block is worked
      * out, over all the block shows, for whoever may open the dashboard.
      */
@@ -1494,42 +1557,57 @@ export class Dashboards {
         body: DashboardExplainBody,
         signal?: AbortSignal,
     ): Promise<DashboardExplainResponse> {
-        const { d, def, metrics, used, values, ctx } = await this.runnable(who, id, body.params);
-        const source = blockSource(def as DashboardDefinition, body.block);
-        const written = metricQueries((d.definition as DashboardDefinition).blocks).find(
-            ({ block, path }) => block === source?.block && !path.includes('detail', 2),
-        );
-        const run = source && metrics?.get(source.block);
-        if (!run || !written || !queryMetrics(written.query).includes(body.metric)) {
-            throw new DashboardError(
-                `The block "${body.block}" doesn't show "${body.metric}".`,
-                400,
-                DASHBOARD_ROUTE_CODES.noMetric,
-                { block: body.block, metric: body.metric },
-            );
-        }
-        const metric = used?.get(body.metric);
+        const asked = await this.explaining(who, id, body);
+        const { version, metric } = asked;
         const answered = (answer: DashboardExplainResponse['answer']): DashboardExplainResponse => ({
             schema: DASHBOARDS_SCHEMA,
-            version: d.version,
+            version,
             metric: metric ? explainedMetric(metric.standing, metric.metric) : null,
             answer,
         });
-        if ('status' in run || !metric) {
-            return answered('status' in run ? run : { status: 'error', code: DASHBOARD_RUN_CODES.figureGone });
+        if ('notRun' in asked) {
+            return answered(asked.notRun);
         }
+        const { settled, at, metric: used, ...rest } = asked;
         // All its reads in the time of one run, and no longer than the panel is open.
-        const answer = await this.runs.within({ fresh: body.fresh ?? false, at: this.now(), signal }, (how) =>
-            explainFigure(
-                this.runs,
-                this.ports.specs,
-                readerOf(who),
-                { def, values, ctx, plan: run, query: written.query, metric: body.metric, used: metric },
-                how,
-            ),
+        const answer = await this.runs.within({ fresh: body.fresh ?? false, at, signal }, (how) =>
+            explainFigure(this.runs, this.ports.specs, readerOf(who), { ...rest, metric: body.metric, used }, how),
         );
-        const after = (await this.afterReads(who, d))?.get(source.block);
-        return answered(after && 'status' in after ? after : answer);
+        return answered(await settled(answer));
+    }
+
+    /**
+     * `POST /dashboards/:id/explain/rows`: the rows that figure is made of,
+     * or one of the two a ratio divides, to whoever may read all of it.
+     */
+    async explainRows(
+        who: string | DataReader,
+        id: string,
+        body: DashboardExplainRowsBody,
+        signal?: AbortSignal,
+    ): Promise<DashboardExplainRowsResponse> {
+        const asked = await this.explaining(who, id, body);
+        const answered = (answer: DashboardExplainRowsResponse['answer']): DashboardExplainRowsResponse => ({
+            schema: DASHBOARDS_SCHEMA,
+            version: asked.version,
+            answer,
+        });
+        if ('notRun' in asked) {
+            return answered(asked.notRun);
+        }
+        const { def, values, ctx, plan, at, settled } = asked;
+        const { parts } = asked.metric.metric;
+        const read = readsBehind(plan, body.metric)[body.read ?? 0];
+        if (!read) {
+            throw this.noMetric(body);
+        }
+        const how = { fresh: body.fresh ?? false, at, signal };
+        const answer = await settled(await this.runs.rowsBehind(who, def, read, values, ctx, how));
+        if (answer.status !== 'ok') {
+            return answered(answer);
+        }
+        const part = parts ? (body.read ? parts.denominator : parts.numerator) : asked.metric.metric;
+        return answered(explainedRows(this.ports.views, readerOf(who), part, answer.result));
     }
 
     /**
@@ -1542,6 +1620,8 @@ export class Dashboards {
         id: string,
         body: DashboardDetailBody,
         signal?: AbortSignal,
+        /** As `run`'s. */
+        dated = false,
     ): Promise<DashboardDetailResponse> {
         const { d, def, metrics, values, ctx } = await this.runnable(who, id, body.params);
         const answer = await this.rowDetail(who, def, values, ctx, body, metrics, signal);
@@ -1552,7 +1632,8 @@ export class Dashboards {
             return now && 'status' in now ? [now] : [];
         })[0];
         // Only then whether the row is there, which says something of the figures too.
-        return { schema: DASHBOARDS_SCHEMA, version: d.version, answer: refused ?? openedRow(answer, body.block) };
+        const found = refused ?? openedRow(answer, body.block);
+        return { schema: DASHBOARDS_SCHEMA, version: d.version, answer: metrics && !dated ? undated(found) : found };
     }
 
     private async rowDetail(
@@ -1587,8 +1668,8 @@ export class Dashboards {
             who,
             def,
             {
-                table: { query: source.query, plan: shown as MetricPlan | undefined },
-                detail: { query: block.detail.query as SourceQuery, plan: opened as MetricPlan | undefined },
+                table: { query: source.query, plan: shown as MetricRun | undefined },
+                detail: { query: block.detail.query as SourceQuery, plan: opened as MetricRun | undefined },
                 label: block.label.column,
             },
             body.row,

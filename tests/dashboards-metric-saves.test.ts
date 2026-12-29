@@ -50,6 +50,7 @@ async function fixture(rows: Json[] = []) {
             on: () => flag.on,
             used: (...asked) => f.service.used(...asked),
             unrecorded: (...asked) => f.service.unrecorded(...asked),
+            kept: (...asked) => f.service.kept(...asked),
         },
         workspaceTimeZone: () => 'UTC',
     });
@@ -314,6 +315,8 @@ describe('an unsaved dashboard, tried', () => {
         }
         const explained = () => f.dashboards.explain('alice', id, { block: 'one', metric: 'gross_sales' });
         expect(await during(explained)).toMatchObject(gone);
+        const listed = () => f.dashboards.explainRows('alice', id, { block: 'one', metric: 'gross_sales' });
+        expect(await during(listed)).toMatchObject(gone);
         const unsaved = () => f.dashboards.preview('alice', naming('gross_sales'));
         const refusedNow = await during(unsaved);
         expect(refusedNow).toMatchObject({ code: 'dashboards.invalid' });
