@@ -85,8 +85,8 @@ export class AskService implements AskShape {
         // One unit of work: two tabs asking at once get the same thread.
         const conversation = await transaction(db, 'ask conversation', () => {
             const existing = this.current(userId, item, dotId);
-            // Starting fresh leaves the old conversation among their chats.
-            if (existing && !fresh) {
+            // Starting fresh (Home only) leaves the old conversation among their chats.
+            if (existing && !(fresh && home)) {
                 return existing;
             }
             const thread = conversations.bindThread(randomUUID(), dotId, title, userId);
@@ -118,8 +118,16 @@ export class AskService implements AskShape {
     private homeNote(userId: string) {
         const home = this.needs.people.preferences(userId).home?.layout ?? defaultHomeLayout();
         const types = new Map(home.widgets.map((widget) => [widget.id, widget.type]));
-        const order = home.boxed.flatMap((placed) => types.get(placed.id) ?? []);
-        return ` This conversation is this person's box for changing their Home page. Results of arrange_home earlier in it were only proposals, which they may not have kept; arrange_home starts from Home as it is saved now. Saved now, in ${home.mode} mode, top to bottom: ${order.join(', ') || 'nothing'}.`;
+        const listed = (ids: readonly { id: string }[]) =>
+            ids.flatMap((placed) => types.get(placed.id) ?? []).join(', ') || 'nothing';
+        // The canvas is placed by hand: its order is where things are, not the page's.
+        const places = home.mode === 'canvas' ? (home.canvas ?? []) : [];
+        const placed = new Set(places.map((one) => one.id));
+        const rest = home.widgets.filter((widget) => !placed.has(widget.id));
+        const now = places.length
+            ? `on the canvas, top to bottom then left to right: ${listed([...places].sort((a, b) => a.y - b.y || a.x - b.x))}${rest.length ? `; not placed by hand: ${listed(rest)}` : ''}`
+            : `in ${home.mode} mode, in the page's order, top to bottom: ${listed(home.boxed)}`;
+        return ` This conversation is this person's box for changing their Home page. Results of arrange_home earlier in it were only proposals, which they may not have kept; arrange_home starts from Home as it is saved now. Saved now ${now}.`;
     }
 
     /**

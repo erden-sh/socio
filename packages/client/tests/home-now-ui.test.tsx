@@ -555,3 +555,28 @@ it('keeps what was typed while the socio is still answering', async () => {
     await until(() => answer().includes('still answering'), 'why');
     expect(find<HTMLInputElement>('[data-slot="home-say"] input')!.value).toBe('tidy up');
 });
+
+it('never brings an old answer back once a new chat is started', async () => {
+    chatted();
+    homeChat = { id: 'say' };
+    said = [{ id: 'm1', role: 'assistant', content: 'From long ago.' }];
+    events = answered('Done.');
+    let read = () => {};
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) =>
+        input.includes('/transcript')
+            ? new Promise<Response>((resolve) => {
+                  read = () => resolve(json({ messages: said }));
+              })
+            : server(input, init),
+    );
+    await editHome();
+    await tell('tidy up');
+    await until(() => answer().includes('Done.'), 'the answer');
+    await press('[data-action="fresh-chat"]');
+    await act(async () => {
+        read();
+        await new Promise((done) => setTimeout(done, 50));
+    });
+    await until(() => !find('[data-slot="home-say"] [role="status"]'), 'no answer');
+    expect(document.body.textContent).not.toContain('From long ago.');
+});

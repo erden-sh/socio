@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import type { AskLookup, AskOpened } from '@socio/shared/ask';
+import { defaultHomeLayout } from '@socio/shared/home/layout';
 import type { User } from '@socio/shared/types';
 
 import { MockAuthProvider } from '../src/server/auth/mock.js';
@@ -119,6 +120,20 @@ it('gives a follow-up the turns before it, in one conversation until a new one i
     }
     expect(second).toContain('were only proposals');
     expect(second).toContain('top to bottom: ask, shortcuts, waiting');
+    // Only Home starts over: another item's conversation is never replaced.
+    expect((await call('/ask/conversation', { kind: 'general', id: '', dotId: dot.id, fresh: true })).status).toBe(400);
+    // On the canvas, the order told is where things are.
+    const saved = defaultHomeLayout();
+    workspace.saveHomeLayout('alice', 0, {
+        ...saved,
+        mode: 'canvas',
+        canvas: [
+            { id: 'ask', x: 0, y: 400, w: 400, h: 100 },
+            { id: 'waiting', x: 0, y: 0, w: 400, h: 200 },
+        ],
+    });
+    await say(thread.id, 'and now?');
+    expect(sent.at(-1)).toContain('left to right: waiting, ask; not placed by hand: shortcuts');
 
     const fresh = await open(true);
     expect(fresh.id).not.toBe(thread.id);

@@ -124,12 +124,14 @@ export function Say({
             here.current = false;
         };
     }, []);
+    /** Something has been said or started here since: what was read at first is old. */
+    const moved = useRef(false);
     // Where they left off, so that a question the socio asked can be answered here.
     useEffect(() => {
         let current = true;
         void earlier(homeDot.id).then(
             ({ conversation, said }) => {
-                if (current && conversation) {
+                if (current && !moved.current && conversation) {
                     setThread((now) => now ?? conversation);
                     if (said) {
                         setReply((now) => now ?? { answer: said, proposed: false });
@@ -144,6 +146,7 @@ export function Say({
         };
     }, [homeDot.id]);
     const startFresh = async () => {
+        moved.current = true;
         try {
             setThread(await openThread(homeDot.id, true));
             setReply(undefined);
@@ -159,6 +162,7 @@ export function Say({
         if (!said || busy) {
             return;
         }
+        moved.current = true;
         setBusy(true);
         setReply(undefined);
         onDrop();

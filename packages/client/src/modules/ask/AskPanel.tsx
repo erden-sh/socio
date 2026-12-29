@@ -517,6 +517,16 @@ export function AskPanel({
         scope: string;
         conversation: Conversation;
     }>();
+    // Opening again asks again: for the socio and the conversation it means now (Home
+    // may have started a new one), whatever was picked or read here before.
+    const [asked, setAsked] = useState(opening?.seq);
+    if (asked !== opening?.seq) {
+        setAsked(opening?.seq);
+        setPicked(undefined);
+        setOpened(undefined);
+        setLookup({ path: '' });
+        setAttempt((value) => value + 1);
+    }
     const thread =
         (opened?.scope === scope ? opened.conversation : undefined) ??
         (current.data?.conversation?.dotId === dot?.id ? current.data?.conversation : undefined) ??

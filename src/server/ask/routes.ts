@@ -47,7 +47,9 @@ export function askRoutes(service: AskShape) {
             .object({ ...contextRef, dotId: z.string().min(1).max(200), fresh: z.boolean().optional() })
             .strict()
             .safeParse(await c.req.json());
-        if (!body.success) {
+        // Only Home starts over: another item's row is also what hides its chat from
+        // whoever loses the item (CB-181), so it is never pointed elsewhere.
+        if (!body.success || (body.data.fresh && body.data.kind !== 'home')) {
             return c.json({ error: 'Choose a socio.', code: 'ask.choose_socio' }, 400);
         }
         const { dotId, fresh, ...ref } = body.data;
