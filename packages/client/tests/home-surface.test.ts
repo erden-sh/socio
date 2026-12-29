@@ -4,7 +4,15 @@ import { describe, expect, it, test } from 'vitest';
 import { defaultHomeLayout, type HomeLayout } from '@socio/shared/home/layout';
 
 import { clearance } from '../src/shell/home-now/surface/clearance';
-import { fitCamera, pack, placeDragged, snap, type Item, type Rect } from '../src/shell/home-now/surface/geometry';
+import {
+    fitCamera,
+    revealCamera,
+    pack,
+    placeDragged,
+    snap,
+    type Item,
+    type Rect,
+} from '../src/shell/home-now/surface/geometry';
 import { drawnLayout, freeId } from '../src/shell/home-now/surface/model';
 import { LayoutStore } from '../src/shell/home-now/surface/store';
 
@@ -90,6 +98,23 @@ it('fits and reveals clear of whatever floats over the canvas', () => {
         true,
     ]);
     document.body.replaceChildren();
+});
+
+it('gets smaller, never under a control, in a view with little room left', () => {
+    // A short window: the bar and the zoom controls leave 96 px of 312.
+    const clear = { top: 80, right: 48, bottom: 136, left: 48 };
+    const all = { x: 0, y: 0, w: 3000, h: 450 };
+    for (const camera of [fitCamera(all, 936, 312, clear), revealCamera(all, 936, 312, clear, 1)]) {
+        const { x, y, z } = camera;
+        expect([x >= 48, x + all.w * z <= 936 - 48, y >= 80, y + all.h * z <= 312 - 136]).toEqual([
+            true,
+            true,
+            true,
+            true,
+        ]);
+    }
+    // Zoomed out already: bringing one into view zooms no closer.
+    expect(revealCamera({ x: 0, y: 0, w: 100, h: 50 }, 936, 312, clear, 0.5).z).toBe(0.5);
 });
 
 const newer = (revision: number, layout: HomeLayout | null = null) => ({ revision, layout });
