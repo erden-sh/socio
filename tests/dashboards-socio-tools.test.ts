@@ -11,7 +11,10 @@ import { join } from 'node:path';
 import { Context } from 'effect';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { withheldResult } from '@socio/foundation/context/room-context';
+import { DataError } from '@socio/foundation/dataspace/data-error';
 import type { DotTurn } from '@socio/foundation/turns/turn';
+import { toolOutcome } from '@socio/shared/runs/turn-steps';
 
 import { DEFAULT_MOCK_USERS } from '../src/server/auth/config.js';
 import { LegacyModuleContext } from '../src/server/composition/base.js';
@@ -96,6 +99,17 @@ async function fixture(flags: Record<string, boolean> = { dashboards: true, 'dat
         dashboards: dashboardsService(context),
         spaceId: dot.spaceId!,
     };
+}
+
+/** The data space at its limit, for the tools that take nothing they could refuse. */
+function limits(f: Awaited<ReturnType<typeof fixture>>) {
+    const over = () => {
+        throw new DataError('Too many data operations.', 429, 'dataspace.rate_limited');
+    };
+    return [
+        vi.spyOn(f.platform.data, 'list').mockImplementation(over),
+        vi.spyOn(f.dashboards, 'list').mockImplementation(over),
+    ];
 }
 
 it('offers the data tools only while the dashboards flag is on, the view tools only with dataset views too, and lists them as a capability', async () => {
@@ -246,4 +260,47 @@ it('throws a failed check instead of answering that the socio reaches nothing', 
     } finally {
         specs.sources = sources;
     }
+});
+
+it('shows every tool’s refusal as a failed step, with its reason only for the person the turn acted for', async () => {
+    const f = await fixture();
+    const source = await f.dataset('Acme sales', true);
+    const none = { source, table: 'payments', view: 'no-such-view', baseVersion: 1, definition: {} };
+    /** Input each tool refuses; the two that take none meet a data limit instead. */
+    const refusing: Record<(typeof DASHBOARD_TOOL_NAMES)[number], Record<string, unknown> | undefined> = {
+        list_data_sources: undefined,
+        describe_source: { source: 'no-such-dataset' },
+        preview_query: { spec: { source: { dataset: source, table: 'payments' }, filter: { field: 'nope' } } },
+        list_dashboards: undefined,
+        read_dashboard: { id: 'no-such-dashboard' },
+        validate_dashboard: { definition: { title: 'Broken' } },
+        preview_dashboard: { definition: { title: 'Broken' } },
+        create_dashboard: { definition: { title: 'Broken' } },
+        update_dashboard: { id: 'no-such-dashboard', baseVersion: 1, definition: { title: 'Broken' } },
+        list_views: { source: 'no-such-dataset', table: 'payments' },
+        create_view: { source, table: 'payments', definition: { layout: 'nope' } },
+        update_view: none,
+    };
+    for (const name of DASHBOARD_TOOL_NAMES) {
+        const input = refusing[name];
+        const limited = input ? [] : limits(f);
+        const answer = await f.call(name, input ?? {});
+        limited.forEach((spy) => spy.mockRestore());
+        const result = JSON.stringify(answer);
+        const step = toolOutcome(result, false);
+        expect(step.state, `${name}: ${result}`).toBe('failed');
+        // A definition or a query that was checked answers its problems (`ok: false`), not a refusal.
+        expect('outcome' in answer || answer.ok === false, name).toBe(true);
+        if ('outcome' in answer) {
+            expect(step.message, name).toBe(answer.message);
+            expect(step.message, name).toBeTruthy();
+        }
+        const others = withheldResult(name, result);
+        expect(toolOutcome(others, false), name).toEqual({ state: 'failed', message: undefined });
+        if (answer.message) {
+            expect(others, name).not.toContain(answer.message);
+        }
+    }
+    const works = await f.call('describe_source', { source });
+    expect(toolOutcome(JSON.stringify(works), false)).toEqual({ state: 'done' });
 });
