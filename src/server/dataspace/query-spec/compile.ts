@@ -66,6 +66,7 @@ import type { FilterOp } from '@socio/shared/dataset-query/operators';
 import {
     specSegments,
     type DateBucket,
+    type DerivedMeasure,
     type ExactGroup,
     type FilterNode,
     type FilterValue,
@@ -131,6 +132,15 @@ export interface CompileInput {
      * field is one `exactProblems` passed.
      */
     exact?: ReadonlyArray<ExactGroup>;
+    /**
+     * The derived measures that are a metric's figure (`zeroFilledMeasures`):
+     * in their arithmetic a `sum` or `count` over no rows is 0 when another
+     * measure they name has a value, so a day of sales without refunds has
+     * net sales, and the days add up to the total. With no value at all the
+     * figure stays empty. Named by the server beside the spec, which can't
+     * say it: any other derived measure is empty when a part is.
+     */
+    zeroFilled?: readonly string[];
     /** The key columns in key order (`PRAGMA table_info`'s `pk`); default: in column order. */
     keys?: readonly string[];
     /** The engine the statement is for: SQLite (the default) or DuckDB. */
@@ -1133,16 +1143,18 @@ class Compiler {
         return 'op' in m ? (this.hasVerified() ? `c_v${i}` : `c_m${i}`) : `c_r${i}`;
     }
     /** A derived measure's arithmetic over its inputs' columns: each one named once, never inlined. */
-    private exprSql(e: MeasureExpr): string {
+    private exprSql(e: MeasureExpr, zeroFilled = false): string {
         if (typeof e === 'number') {
             // Floating point, as SQLite binds it, even alone (a whole number binds as an integer in DuckDB).
             return this.d.real(this.b.bind(e));
         }
         if (typeof e === 'string') {
-            return this.inputCol(e);
+            const m = this.byName.get(e)!;
+            const zero = zeroFilled && 'op' in m && (m.op === 'sum' || m.op === 'count');
+            return zero ? `coalesce(${this.inputCol(e)}, 0)` : this.inputCol(e);
         }
         const [op, args] = Object.entries(e)[0] as [string, MeasureExpr[]];
-        const parts = args.map((x) => this.exprSql(x));
+        const parts = args.map((x) => this.exprSql(x, zeroFilled));
         switch (op) {
             case 'add':
             case 'sub':
@@ -1155,6 +1167,14 @@ class Compiler {
                 // Null on zero.
                 return `(CASE WHEN ${parts[1]} = 0 THEN NULL ELSE ${this.d.real(parts[0]!)} / ${parts[1]} END)`;
         }
+    }
+    /** A derived measure's column: its arithmetic, a metric's figure with its gaps filled (`CompileInput.zeroFilled`). */
+    private derivedSql(m: DerivedMeasure): string {
+        if (!this.input.zeroFilled?.includes(m.name)) {
+            return this.exprSql(m.expr);
+        }
+        const present = or([...new Set(this.depsOf(m))].map((name) => `${this.inputCol(name)} IS NOT NULL`));
+        return `CASE WHEN ${present} THEN ${this.exprSql(m.expr, true)} END`;
     }
     /** Whether an expression is an exact integer: see `Dialect.arith`. */
     private exprInt(e: MeasureExpr): boolean {
@@ -1230,7 +1250,7 @@ class Compiler {
                 if ('running' in m) {
                     return [`${options.running ? options.running(this.inputCol(m.running.of), m) : 'NULL'} AS c_r${i}`];
                 }
-                return [`${this.exprSql(m.expr)} AS c_r${i}`];
+                return [`${this.derivedSql(m)} AS c_r${i}`];
             });
             sql = `SELECT ${['*', ...cols].join(', ')} FROM (${sql})`;
         }
