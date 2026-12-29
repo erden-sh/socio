@@ -428,6 +428,10 @@ export function useImpactWords() {
                 what: t('settings.person-dialogs:deactivate.ends.mcpConnections', { count: impact.mcpConnections }),
                 outcome: t('settings.person-dialogs:deactivate.outcomes.disconnected'),
             },
+            !!impact.metricsRecorded && {
+                what: t('settings.person-dialogs:deactivate.ends.metricsRecorded', { count: impact.metricsRecorded }),
+                outcome: t('settings.person-dialogs:deactivate.outcomes.notRecorded'),
+            },
             impact.rooms.handedOver > 0 && {
                 what: t('settings.person-dialogs:deactivate.ends.roomsHandedOver', {
                     count: impact.rooms.handedOver,

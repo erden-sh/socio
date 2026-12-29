@@ -114,6 +114,7 @@ export function wireAccounts(auth: AuthSetup, edge: AppEdge) {
             inference: Context.get(services, LegacyInference),
             mcpConnections: Context.get(services, LegacyMcpConnections),
             rooms: Context.get(services, LegacyRooms),
+            metrics: metricOwnership(workspace.db),
             spacesFor: (userId) => workspace.spaceAccess.spacesFor(userId),
             telegramLink: (userId) => workspace.telegram.linkFor(userId),
             mayRunCode: async (userId) => (await auth.provider.mayRunCode?.(userId)) ?? false,
