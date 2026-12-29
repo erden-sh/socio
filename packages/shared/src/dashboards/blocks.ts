@@ -148,6 +148,28 @@ export function formatFigure(
     return numberFormat({ maximumFractionDigits: 2 }).format(value);
 }
 
+/** A figure to its last cent, for lines a person adds up themselves ("$217,691.37"). */
+export function formatExact(value: SpecCell, column: FigureColumn | undefined): string {
+    if (value === null || !Number.isFinite(Number(value))) {
+        return '';
+    }
+    const amount = amountOf(Number(value), column);
+    if (column?.kind === 'currency' && column.currency) {
+        return numberFormat({ style: 'currency', currency: column.currency }).format(amount);
+    }
+    return numberFormat({
+        ...(column?.kind === 'percent' ? { style: 'percent' as const } : {}),
+        maximumFractionDigits: 2,
+    }).format(amount);
+}
+
+/** Days as text: "Sep 30 – Dec 28, 2026". */
+export const formatDays = (from: string, to: string) =>
+    dateTimeFormat({ dateStyle: 'medium', timeZone: 'UTC' }).formatRange(
+        Date.parse(`${from.slice(0, 10)}T00:00:00Z`),
+        Date.parse(`${to.slice(0, 10)}T00:00:00Z`),
+    );
+
 /** A fresh check's date, or date and time, as text: the day and time written in it, whatever the reader's zone. */
 export function formatMoment(value: string) {
     const timed = value.length > 10;

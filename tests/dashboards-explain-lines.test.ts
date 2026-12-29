@@ -1,0 +1,80 @@
+import { expect, it } from 'vitest';
+
+import { formatDays, formatExact } from '@socio/shared/dashboards/blocks';
+import type { ExplainedMeasure } from '@socio/shared/dashboards/explain';
+import { figureLines, measureLabel, unitColumn } from '@socio/shared/dashboards/explain-lines';
+import { jsonTokens } from '@socio/shared/text/json-tokens';
+
+// What the panel "How it's worked out" shows, on the web and on the phone.
+
+const usd = { unit: 'money', currency: 'USD', minorUnits: true } as const;
+const part = (name: string, value: number | null, rows: number | null, op = 'sum') =>
+    ({ name, op, value, rows, unit: usd }) as ExplainedMeasure;
+const sales = [part('net_charges', 150_050, 2), part('refunds', 25_000, 1), part('fees', 100, 3)];
+
+it('lists what is added up, with what is taken away as negative, so the lines give the figure', () => {
+    const read = {
+        value: 125_150,
+        measures: sales,
+        arithmetic: { sub: [{ add: ['net_charges', 'fees'] }, 'refunds'] },
+    };
+    const { lines, adds, formula } = figureLines(read);
+    expect(lines).toEqual([
+        { label: 'Net charges', value: 150_050, rows: 2, unit: usd },
+        { label: 'Fees', value: 100, rows: 3, unit: usd },
+        { label: 'Refunds', value: -25_000, rows: 1, unit: usd },
+    ]);
+    expect([adds, formula]).toEqual([true, undefined]);
+    expect(lines.reduce((sum, { value }) => sum + Number(value), 0)).toBe(read.value);
+    // Taking away a difference adds its second part back.
+    const twice = figureLines({ ...read, arithmetic: { sub: ['net_charges', { sub: ['refunds', 'fees'] }] } });
+    expect(twice.lines.map(({ value }) => value)).toEqual([150_050, -25_000, 100]);
+});
+
+it('counts a part without rows as 0, as the figure does, and one without amounts as unknown', () => {
+    const arithmetic = { sub: ['charges', 'refunds'] as [string, string] };
+    const none = [part('charges', 500, 1), part('refunds', null, 0)];
+    expect(figureLines({ value: 500, measures: none, arithmetic }).lines[1]!.value).toBe(0);
+    const unknown = [part('charges', 500, 1), part('refunds', null, 2)];
+    expect(figureLines({ value: null, measures: unknown, arithmetic }).lines[1]!.value).toBeNull();
+});
+
+it('says how other arithmetic goes, and leaves a lone figure without a total', () => {
+    const read = { value: 1, measures: sales, arithmetic: { div: [{ sub: ['net_charges', 'refunds'] }, 100] } };
+    expect(figureLines(read as never)).toMatchObject({
+        lines: [{ value: 150_050 }, { value: 25_000 }],
+        formula: '(Net charges − Refunds) ÷ 100',
+    });
+    expect(figureLines({ value: 2, measures: [part('orders', 2, 2, 'count')], arithmetic: 'orders' })).toEqual({
+        lines: [{ label: 'Orders', value: 2, unit: usd }],
+    });
+    expect(measureLabel('_')).toBe('_');
+});
+
+it('writes amounts to the cent, and days once', () => {
+    expect(formatExact(20_806_181, unitColumn(usd))).toBe('$208,061.81');
+    expect(formatExact(-25_000, unitColumn(usd))).toBe('-$250.00');
+    expect(formatExact('9007199254740993', unitColumn({ unit: 'number' }))).toMatch(/^9,007,199,254,740,99\d$/);
+    expect(formatExact(1 / 6, unitColumn({ unit: 'percent' }))).toBe('16.67%');
+    expect(formatExact(null, undefined)).toBe('');
+    expect(formatDays('2025-11-01', '2025-11-30').replaceAll(/\s/g, ' ')).toBe('Nov 1 – 30, 2025');
+});
+
+it('takes JSON apart without changing it', () => {
+    const value = { 'a "key": ': ['te\\xt: 1', -1.5e3, true, null], empty: {} };
+    const text = JSON.stringify(value, null, 2);
+    const tokens = jsonTokens(text);
+    expect(tokens.map((token) => token.text).join('')).toBe(text);
+    const of = (kind: string) => tokens.filter((token) => token.kind === kind).map((token) => token.text);
+    expect(of('key')).toEqual([JSON.stringify('a "key": '), '"empty"']);
+    expect(of('string')).toEqual([JSON.stringify('te\\xt: 1')]);
+    expect(of('number')).toEqual(['-1500']);
+    expect(of('word')).toEqual(['true', 'null']);
+    expect(of('plain')).toEqual([]);
+    const broken = '{"a": oops "b';
+    expect(
+        jsonTokens(broken)
+            .map((token) => token.text)
+            .join(''),
+    ).toBe(broken);
+});
