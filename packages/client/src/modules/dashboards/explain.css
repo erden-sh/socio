@@ -35,6 +35,13 @@
     margin-top: 8px;
     font-size: 13px;
 }
+.explain-lacking {
+    display: grid;
+    gap: 4px;
+    margin: 8px 0;
+    color: var(--muted-foreground);
+    font-size: 13px;
+}
 .explain-no-access {
     display: grid;
     gap: 12px;

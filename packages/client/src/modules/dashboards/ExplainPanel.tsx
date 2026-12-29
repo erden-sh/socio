@@ -286,18 +286,10 @@ function Figure({
     shownToo: boolean;
 }) {
     const { t } = useTranslation(['dashboards']);
-    const { range, asOf, missing, empty, reads } = figure;
+    const { range, asOf, empty } = figure;
     const value = numberOf(figure.value);
     const text = formatFigure(value, unitColumn(unit));
     const days = range && formatDays(range.from, range.to);
-    // By measure, since one row may lack the amounts of several.
-    const lacks = new Map(
-        (missing ?? []).map(({ metric, measure, rows }) => {
-            const read = reads.length > 1 ? reads.find((one) => one.metric === metric) : undefined;
-            const label = read ? `${read.label}, ${measureLabel(measure)}` : measureLabel(measure);
-            return [`${metric} ${measure}`, { label, rows }];
-        }),
-    );
     return (
         <>
             {value === null ? (
@@ -315,13 +307,34 @@ function Figure({
                         : t(shownToo ? 'dashboards:explain.now-shown' : 'dashboards:explain.now', { value: text })}
                 </p>
             )}
-            {[...lacks].map(([key, { label, rows }]) => (
-                <p key={key} className="explain-note">
-                    {t('dashboards:explain.missing', { label, count: rows })}
-                </p>
-            ))}
-            {figure.amountsUnchecked && <p className="explain-note">{t('dashboards:explain.unchecked')}</p>}
+            {value === null && <Lacking figure={figure} />}
         </>
+    );
+}
+
+/** The rows whose amounts are empty: under the arithmetic, whose counts leave them out, or under the reason there is none. */
+function Lacking({ figure: { missing, reads, amountsUnchecked } }: { figure: ExplainedFigure }) {
+    const { t } = useTranslation(['dashboards']);
+    // By measure, since one row may lack the amounts of several.
+    const lacks = new Map(
+        (missing ?? []).map(({ metric, measure, rows }) => {
+            const read = reads.length > 1 ? reads.find((one) => one.metric === metric) : undefined;
+            const own = measureLabel(measure);
+            // As the ratio's arithmetic names it: a part of one line by the part's own name.
+            const label = !read ? own : figureLines(read).lines.length === 1 ? read.label : `${read.label}, ${own}`;
+            return [`${metric} ${measure}`, { label, rows }];
+        }),
+    );
+    if (!lacks.size && !amountsUnchecked) {
+        return null;
+    }
+    return (
+        <div className="explain-lacking">
+            {[...lacks].map(([key, { label, rows }]) => (
+                <p key={key}>{t('dashboards:explain.missing', { label, count: rows })}</p>
+            ))}
+            {amountsUnchecked && <p>{t('dashboards:explain.unchecked')}</p>}
+        </div>
     );
 }
 
@@ -343,6 +356,7 @@ function Details({
         ...(definition ? [{ label, definition }] : []),
         ...reads.map((read) => ({ label: read.label, definition: read.definition })),
     ];
+    const lacking = value !== null && <Lacking figure={figure} />;
     const rest = (
         <>
             {figure.filter && <Narrowed filter={figure.filter} />}
@@ -352,25 +366,28 @@ function Details({
     return (
         <>
             {ratio && value !== null && (
-                <Lines
-                    lines={reads.map((read, i) => {
-                        const { lines } = figureLines(read);
-                        return {
-                            label: i ? t('dashboards:explain.divided-by', { label: read.label }) : read.label,
-                            // Without rows a part counts as 0, as the figure counts it.
-                            value: read.value ?? (read.empty === 'no_rows' ? 0 : null),
-                            unit: read.unit,
-                            ...(lines.length === 1 && lines[0]!.rows !== undefined ? { rows: lines[0]!.rows } : {}),
-                        };
-                    })}
-                    total={{ label, value, unit }}
-                />
+                <div>
+                    <Lines
+                        lines={reads.map((read, i) => {
+                            const { lines } = figureLines(read);
+                            return {
+                                label: i ? t('dashboards:explain.divided-by', { label: read.label }) : read.label,
+                                // Without rows a part counts as 0, as the figure counts it.
+                                value: read.value ?? (read.empty === 'no_rows' ? 0 : null),
+                                unit: read.unit,
+                                ...(lines.length === 1 && lines[0]!.rows !== undefined ? { rows: lines[0]!.rows } : {}),
+                            };
+                        })}
+                        total={{ label, value, unit }}
+                    />
+                    {lacking}
+                </div>
             )}
             {reads.map((read, i) => (
                 // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
                 <section key={i} aria-label={read.label}>
                     {ratio && <h3>{read.label}</h3>}
-                    <Read read={read} part={ratio}>
+                    <Read read={read} part={ratio} notes={!ratio && lacking}>
                         {!ratio && rest}
                     </Read>
                 </section>
@@ -396,7 +413,18 @@ function Details({
  * What one figure over a table is made of, where it reads and what it leaves
  * out. A ratio's `part` with one line says it in the ratio's own arithmetic.
  */
-function Read({ read, part, children }: { read: ExplainedRead; part: boolean; children: ReactNode }) {
+function Read({
+    read,
+    part,
+    notes,
+    children,
+}: {
+    read: ExplainedRead;
+    part: boolean;
+    /** Right under its arithmetic. */
+    notes: ReactNode;
+    children: ReactNode;
+}) {
     const { t } = useTranslation(['dashboards']);
     const { lines, adds, formula } = figureLines(read);
     const { dataset: _, name, table } = read.data;
@@ -409,6 +437,7 @@ function Read({ read, part, children }: { read: ExplainedRead; part: boolean; ch
                     {...(adds || formula ? { total: { label: read.label, value: read.value, unit: read.unit } } : {})}
                 />
             )}
+            {notes}
             <dl>
                 <Row label={t('dashboards:explain.data')}>
                     {t('dashboards:explain.table', { dataset: name, table })}

@@ -461,6 +461,25 @@ it('says which day a level is from, that a period isn’t over, and which rows l
     expect(panel()!.textContent).toContain('As of Dec 1, 2025');
     expect(panel()!.textContent).toContain('Charges: 2 rows have no amount, so they aren’t counted there.');
     expect(panel()!.textContent).toContain('Refunds: 1 row has no amount, so it isn’t counted there.');
+    // In this order: what it means, its arithmetic, and right under it the rows its counts leave out.
+    const parts = () => [...panel()!.querySelectorAll('.explain-figure, .explain-empty, .explain p, table, dl')];
+    const at = (words: string) => parts().findIndex((part) => part.textContent!.includes(words));
+    await until(() => parts().some((part) => part.tagName === 'DL'), 'the details');
+    const table = parts().findIndex((part) => part.tagName === 'TABLE');
+    expect([at('What Net sales means.'), at('Charges: 2 rows'), at('Refunds: 1 row')]).toEqual([
+        table - 1,
+        table + 1,
+        table + 2,
+    ]);
+    // Without arithmetic, under the reason there is none.
+    await escape();
+    await until(() => !panel(), 'the panel closed');
+    const none = { value: null, empty: 'no_amounts' as const, missing };
+    server.explain = () => explained(figure({ ...none, reads: [{ ...figure().reads[0]!, ...none }] }));
+    await open();
+    await until(() => at('Charges: 2 rows') > 0, 'the rows');
+    expect(at('its rows have no amounts')).toBeLessThan(at('Charges: 2 rows'));
+    expect(at('Refunds: 1 row')).toBeLessThan(at('What Net sales means.'));
 });
 
 it('takes "from before" off a block it refreshed, and leaves it on one that is still busy', async () => {
@@ -570,8 +589,9 @@ it('shows a ratio as what it divides, each part once, and an empty figure withou
     });
     const reads = [one('Refunds', 25_000, 1), one('Sales', 150_050, 2)];
     server.run = run(1 / 6);
+    const missing = [{ metric: 'Sales', measure: 'Sales', rows: 1 }];
     server.explain = () => ({
-        ...explained(figure({ value: 1 / 6, reads, definition: { ...definition, kind: 'ratio' } as never })),
+        ...explained(figure({ value: 1 / 6, reads, missing, definition: { ...definition, kind: 'ratio' } as never })),
         metric: { metric: 'net', ...info('Refund rate'), unit: { unit: 'percent' } },
     });
     await page();
@@ -582,6 +602,8 @@ it('shows a ratio as what it divides, each part once, and an empty figure withou
         ['Divided by Sales (2 rows)', '$1,500.50'],
         ['Refund rate', '16.67%'],
     ]);
+    const notes = [...panel()!.querySelectorAll('.explain-lacking p')].map((note) => note.textContent);
+    expect(notes).toEqual(['Sales: 1 row has no amount, so it isn’t counted there.']);
     expect([...panel()!.querySelectorAll('h3')].map((head) => head.textContent)).toEqual([
         ...['Refunds', 'Sales'],
         ...['Refund rate', 'Refunds', 'Sales'].map((label) => `Definition of ${label}`),
