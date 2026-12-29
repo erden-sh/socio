@@ -7,5 +7,7 @@
     "drafts_only": "Metrics: a connected agent or a socio tried to change the label or description of a published metric, which has no draft step. Usually read by the agent.",
     "forbidden": "Metrics: a person tried to change, publish or archive a metric someone else owns.",
     "invalid": "Metrics: a metric's definition has problems, so it wasn't saved or published; each problem is listed beside it (in English, with where it is).",
-    "not_found": "Metrics: a person asked for a metric or a version of one that doesn't exist or that they can't see. A metric is a number defined once for the workspace, such as net sales."
+    "not_found": "Metrics: a person asked for a metric or a version of one that doesn't exist or that they can't see. A metric is a number defined once for the workspace, such as net sales.",
+    "not_its_draft": "Metrics: a connected agent or a socio tried to throw away a draft that the person, or another agent, also worked on. Usually read by the agent.",
+    "published": "Metrics: someone tried to throw away a version that is already published. Published versions stay; archiving takes the whole metric out of use."
 }

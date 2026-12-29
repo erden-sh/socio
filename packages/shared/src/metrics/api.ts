@@ -42,6 +42,10 @@ export const METRIC_ROUTE_CODES = {
     draftExists: 'metrics.draft_exists',
     /** 409: it is archived: restore it first. */
     archived: 'metrics.archived',
+    /** 409: that version is published: nothing discards it. */
+    published: 'metrics.published',
+    /** 403: an agent or a socio tried to discard a draft someone else saved too. */
+    notItsDraft: 'metrics.not_its_draft',
     /** 429: agents already hold `max` never-published metrics for the person. */
     draftLimit: 'metrics.draft_limit',
     /** 429: more than `max` definitions checked in a minute. */
@@ -125,9 +129,23 @@ export type ValidateMetricBody = z.infer<typeof validateMetricBody>;
 export const saveMetricBody = z.object({ version, baseRevision, definition: z.unknown() }).strict();
 export type SaveMetricBody = z.infer<typeof saveMetricBody>;
 
-/** The draft the person looked at, to publish. */
+/** The draft the person looked at, to publish or to discard. */
 export const publishMetricBody = z.object({ version, baseRevision }).strict();
 export type PublishMetricBody = z.infer<typeof publishMetricBody>;
+
+export const discardMetricBody = publishMetricBody;
+export type DiscardMetricBody = z.infer<typeof discardMetricBody>;
+
+export interface MetricDiscarded {
+    schema: typeof METRICS_SCHEMA;
+    discarded: MetricPin;
+    /** Whether all of it is gone, since it was never published: its name is free again. */
+    freed: boolean;
+    /** What is left of it; null when nothing is, or when it is over data the caller can't read. */
+    metric: MetricResponse['metric'] | null;
+    /** The person's other draft metrics that use the version discarded, by name: they need another. */
+    usedBy: string[];
+}
 
 export const archiveMetricBody = z.object({ baseRevision }).strict();
 export type ArchiveMetricBody = z.infer<typeof archiveMetricBody>;
