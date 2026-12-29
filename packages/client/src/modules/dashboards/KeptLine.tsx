@@ -6,11 +6,15 @@ export function KeptLine({ at, older }: { at: number; older: KeptFigures }) {
     const { t } = useTranslation(['dashboards']);
     const since = keptTime(older.since);
     if (!older.updated) {
-        return t(older.later ? 'dashboards:page.kept-later' : 'dashboards:page.kept', { since });
+        return <span>{t(older.later ? 'dashboards:page.kept-later' : 'dashboards:page.kept', { since })}</span>;
     }
-    return t(older.later ? 'dashboards:page.updated-kept-later' : 'dashboards:page.updated-kept', {
-        time: keptTime(at),
-        count: older.count,
-        since,
-    });
+    return (
+        <span>
+            {t(older.later ? 'dashboards:page.updated-kept-later' : 'dashboards:page.updated-kept', {
+                time: keptTime(at),
+                count: older.count,
+                since,
+            })}
+        </span>
+    );
 }

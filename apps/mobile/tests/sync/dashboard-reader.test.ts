@@ -423,6 +423,40 @@ describe('refreshing and choosing', () => {
         reader.close();
     });
 
+    it('keeps a refused refresh in the copy, so opening again soon says the same and asks again', async () => {
+        const fake = fakeSource();
+        const { copies } = memoryCopies();
+        const open = () => createDashboardReader({ source: fake.source, copies, id: 'db1', now: () => 1_000 });
+        const reader = open();
+        await reader.open();
+        const answer = fake.source.run;
+        Object.assign(fake.source, { run: () => Promise.reject(new DashboardSourceError('failed', 'Too many.', 429)) });
+        await reader.refresh();
+        await reader.refresh();
+        expect(reader.state().pulls).toBe(2);
+        const { kept } = reader.state().run!;
+        expect(kept).toBeDefined();
+        reader.close();
+        let release = () => {};
+        const held = new Promise<void>((resolve) => (release = resolve));
+        Object.assign(fake.source, {
+            run: async (...asked: Parameters<typeof answer>) => {
+                await held;
+                return answer(...asked);
+            },
+        });
+        const again = open();
+        const opened = again.open();
+        await vi.waitFor(() => expect(again.state().running).toBe(true));
+        expect(again.state().run?.kept).toEqual(kept);
+        release();
+        await opened;
+        expect(again.state().run).not.toHaveProperty('kept');
+        // Opening is no pull.
+        expect(again.state().pulls).toBe(0);
+        again.close();
+    });
+
     it('keeps figures through a busy refresh, in the stored copy too, and asks again on the next opening', async () => {
         const fake = fakeSource();
         const { copies } = memoryCopies();

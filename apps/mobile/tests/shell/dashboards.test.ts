@@ -560,7 +560,7 @@ describe('words for codes', () => {
 describe('the run’s line', () => {
     const offline = new DashboardSourceError('offline', 'x');
     const failed = new DashboardSourceError('failed', 'x', 500);
-    const settledRun = { run: salesRun as ShownRun, definition, error: null, running: false, now: NOW };
+    const settledRun = { run: salesRun as ShownRun, definition, error: null, running: false, now: NOW, pulls: 0 };
 
     it('says when the run shown ran, and that it is the last one offline', () => {
         expect(runLine({ ...settledRun, run: null })).toBeNull();
@@ -618,6 +618,12 @@ describe('the run’s line', () => {
         expect(staleNotice(null, { ...settledRun, run, reading: true })).toBeNull();
         const next = staleNotice(said, { ...settledRun, run: { ...run, at: 120_000 }, reading: false });
         expect(next).not.toBe(said);
+        // Pulled again and refused again: the same words, for another pull.
+        expect(staleNotice(said, { ...settledRun, run, pulls: 1, reading: true })).toBe(said);
+        expect(staleNotice(said, { ...settledRun, run, pulls: 1, reading: false })).toMatchObject({
+            line: said.line,
+            pulls: 1,
+        });
         expect(staleNotice(next, { ...settledRun, reading: false })).toBeNull();
     });
 
@@ -626,7 +632,7 @@ describe('the run’s line', () => {
         const settled = { ...settledRun, reading: false };
         expect(staleNotice(null, settled)).toBeNull();
         const said = staleNotice(null, { ...settled, error: offline });
-        expect(said).toEqual({ of: `${run.at}`, line: runLine({ ...settled, error: offline }) });
+        expect(said).toEqual({ of: `${run.at}`, line: runLine({ ...settled, error: offline }), pulls: 0 });
         // The definition is answered and the run is out, or fails again, one way or the other: nothing new.
         for (const state of [
             { ...settled, error: offline, reading: true },

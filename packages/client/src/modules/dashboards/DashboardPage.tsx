@@ -105,7 +105,12 @@ function OpenDashboard({ id }: { id: string }) {
     const [loadError, setLoadError] = useState<unknown>();
     const [chosen, setChosen] = useState<ParamValues>({});
     /** The latest run's answer, with the settings it was asked for (`paramsKey`). */
-    const [lastRun, setRun] = useState<{ answer: ShownRun; asked: string }>();
+    const [lastRun, setRun] = useState<{
+        answer: ShownRun;
+        asked: string;
+        /** The refresh the person asked for last that ended: its outcome is said, though it reads the same. */
+        refresh?: number | undefined;
+    }>();
     const [runError, setRunError] = useState<unknown>();
     const [running, setRunning] = useState(false);
     const [open, setOpen] = useState<Record<string, string[]>>({});
@@ -260,9 +265,17 @@ function OpenDashboard({ id }: { id: string }) {
                         const key = JSON.stringify({ ...latestLinked.current, ...kept });
                         answeredKey.current = key;
                         setChosen(kept);
-                        setRun((last) => ({ answer: keepFigures(last?.answer, answer), asked: key }));
+                        setRun((last) => ({
+                            answer: keepFigures(last?.answer, answer),
+                            asked: key,
+                            refresh: fresh ? n : last?.refresh,
+                        }));
                     } else {
-                        setRun((last) => ({ answer: keepFigures(last?.answer, answer), asked: paramsKey }));
+                        setRun((last) => ({
+                            answer: keepFigures(last?.answer, answer),
+                            asked: paramsKey,
+                            refresh: fresh ? n : last?.refresh,
+                        }));
                     }
                     setRunError(undefined);
                     setRunning(false);
@@ -279,7 +292,7 @@ function OpenDashboard({ id }: { id: string }) {
                         shown.answer.version === shownVersion.current
                     ) {
                         // Asked too often, or too much at once: what shows stays, and says so.
-                        setRun({ ...shown, answer: keepAll(shown.answer) });
+                        setRun({ ...shown, answer: keepAll(shown.answer), ...(fresh ? { refresh: n } : {}) });
                         setRunError(undefined);
                     } else {
                         setRunError(error);
@@ -496,9 +509,9 @@ function OpenDashboard({ id }: { id: string }) {
                                 components={{ time: <LocalTime value={run.at} format={(at) => ago(at)} /> }}
                             />
                         )}
-                        {/* Always there, so a screen reader hears it fill, once for the whole page. */}
+                        {/* Always there, so a screen reader hears it fill, once for the whole page and again after each refresh. */}
                         <span role="status" data-slot="dashboard-kept">
-                            {run && older && <KeptLine at={run.at} older={older} />}
+                            {run && older && <KeptLine key={lastRun?.refresh} at={run.at} older={older} />}
                         </span>
                         {older && (
                             <>

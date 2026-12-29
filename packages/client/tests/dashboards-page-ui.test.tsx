@@ -270,6 +270,18 @@ it('keeps the figures through a refresh that finds the data busy, and says so on
     // Nothing on the page is of a newer time than the figures': no "Updated".
     expect(said()).toMatch(new RegExp(`^Figures from ${time}( or later)?\\. Too much was asked for at once\\.$`));
     expect(line().parentElement!.textContent).not.toContain('Updated');
+    // Refused again with the same words: they are put there anew, so a screen reader says them again.
+    const words = line().firstChild!;
+    const text = said();
+    const asked = () => button(/Refresh/).disabled;
+    act(() => button(/Refresh/).click());
+    await until(() => !asked() && line().firstChild !== words, 'the line said again');
+    expect(said()).toBe(text);
+    expect(line().childNodes).toHaveLength(1);
+    // Another change of the page doesn't.
+    const now = line().firstChild!;
+    act(() => block().querySelector<HTMLButtonElement>('tbody button')!.click());
+    expect(line().firstChild).toBe(now);
 });
 
 it('says which small line under new tiles is older, and leaves their figures alone', async () => {

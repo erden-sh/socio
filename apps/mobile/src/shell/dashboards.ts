@@ -220,19 +220,22 @@ export function runLine(state: RunLineState): Words | null {
 export interface StaleNotice {
     readonly of: string;
     readonly line: Words;
+    /** The pull to refresh it is from: after another, the same words are said again. */
+    readonly pulls: number;
 }
 
 /**
  * What a screen reader is told once the run shown stops being current: `runLine`'s offline or stale
- * line, said once per outage, or its line about figures from before a refresh, once per refresh.
+ * line, said once per outage, or its line about figures from before a refresh, once for each pull to
+ * refresh, and when an automatic read changes it.
  * `held` stays while a read or a run is out, and while the same run fails again, and goes only once
  * the dashboard is settled with every figure the run's, or shows no run.
  */
 export function staleNotice(
     held: StaleNotice | null,
-    state: RunLineState & { readonly reading: boolean },
+    state: RunLineState & { readonly reading: boolean; readonly pulls: number },
 ): StaleNotice | null {
-    const { run, error, running, reading } = state;
+    const { run, error, running, reading, pulls } = state;
     if (run === null) {
         return null;
     }
@@ -241,9 +244,9 @@ export function staleNotice(
         return running || reading ? held : null;
     }
     // By what is older, not by the words: "today" ending changes the line with nothing new to say.
-    const of = older === undefined ? `${run.at}` : `${run.at} ${older.updated} ${older.count} ${older.since}`;
+    const of = older === undefined ? `${run.at}` : `${run.at} ${older.updated} ${older.count} ${older.since} ${pulls}`;
     const line = runLine(state);
-    return line === null || held?.of === of ? held : { of, line };
+    return line === null || held?.of === of ? held : { of, line, pulls };
 }
 
 /** The line over the list, always there: when it was read, and whether the last read got no answer. */

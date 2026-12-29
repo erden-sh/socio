@@ -101,6 +101,8 @@ export interface DashboardReadState {
     readonly running: boolean;
     /** Anything is out: a read, a run or a row's detail. */
     readonly reading: boolean;
+    /** The pulls to refresh so far: each one's outcome is said, though it reads the same. */
+    readonly pulls: number;
     /** The last read's or run's failure; what shows is the copy from before it. */
     readonly error: DashboardSourceError | null;
     /** The dashboard can't be read any more (gone, refused, the flag off): nothing shows. */
@@ -211,6 +213,7 @@ const EMPTY: DashboardReadState = {
     opening: true,
     running: false,
     reading: false,
+    pulls: 0,
     error: null,
     refused: null,
     open: {},
@@ -728,6 +731,11 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             // With no figure to keep, only the failure says anything.
             const says = keptFigures(def, kept) === undefined ? { error: failed } : { run: kept, error: null };
             set({ running: false, asked: null, ...(refusal === 'again' ? {} : says) });
+            // In the copy too, with the time it ran: a reopening says the same, and asks again.
+            if (refusal !== 'again' && says.error === null && stored !== null) {
+                stored = { ...stored, run: kept };
+                copies.keep(stored, 'ran');
+            }
             // The run shown stays: its open rows read their details, so each settles (a failure with Retry).
             loadOpenDetails();
         }
@@ -1010,6 +1018,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         },
         async refresh() {
             await whileOut(async () => {
+                // As `reading`: the next change carries it.
+                state = { ...state, pulls: state.pulls + 1 };
                 await opened;
                 if (catching !== null) {
                     // One at a time: the catch-up takes the pull over, unless its own run is out already.

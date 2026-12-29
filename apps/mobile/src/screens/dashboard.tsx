@@ -66,6 +66,7 @@ const NOTHING: DashboardReadState = {
     opening: true,
     running: false,
     reading: false,
+    pulls: 0,
     error: null,
     refused: null,
     open: {},
@@ -176,7 +177,11 @@ function Dashboard({ id }: { id: string }) {
     if (notice !== held) {
         setHeld(notice);
     }
-    useAnnouncement(notice === null ? undefined : say(notice.line), { onAppear: true, shown: false });
+    useAnnouncement(notice === null ? undefined : say(notice.line), {
+        onAppear: true,
+        shown: false,
+        again: notice?.pulls,
+    });
     const actions = {
         toggleRow: (block: string, row: string) => reader?.toggleRow(block, row),
         retryRow: (block: string, row: string) => reader?.retryRow(block, row),
