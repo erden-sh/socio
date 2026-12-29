@@ -66,10 +66,10 @@ export interface MetricUsesShape {
     ): Promise<Array<UsedMetric | undefined>>;
     /**
      * Which levels among `versions` aren't recorded each night any more, of those
-     * the person owns, or of all of them for an admin. `published`: a published
-     * dashboard uses them, which keeps an older or archived version recorded.
+     * the person owns, or of all of them for an admin. One that nothing keeps
+     * recorded, such as a version that was replaced, isn't told.
      */
-    unrecorded(userId: string, versions: readonly MetricStanding[], published: boolean): Promise<UnrecordedMetric[]>;
+    unrecorded(userId: string, versions: readonly MetricStanding[]): Promise<UnrecordedMetric[]>;
     /**
      * The one way metrics go live: the drafts among `pins`, checked, then
      * published in one unit of work with whatever `write` does in it. Everything

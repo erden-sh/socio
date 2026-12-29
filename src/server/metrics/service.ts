@@ -129,6 +129,7 @@ import {
 } from './domain/repositories.js';
 import { formulaKey } from './formula.js';
 import { levelHistory, recordingOf, type LevelSamples, type NotedFigure } from './level-history.js';
+import { recordedLevels } from './recorded.js';
 
 /** A refused request, answered as `{ error, code, … }` with `status`. */
 export class MetricError extends Error {
@@ -160,6 +161,8 @@ export interface MetricsPorts {
     samples: LevelSamples;
     /** Specs checked, run and described against live tables as a reader (`DataSpecs`). */
     specs: Pick<DataSpecsShape, 'validate' | 'declaredFields' | 'sources' | 'readsDataset' | 'activePeople' | 'run'>;
+    /** The version ids published dashboards use, which stay recorded. */
+    pinnedVersions: () => Promise<string[]>;
     /** Whether an active person is a workspace admin. */
     isAdmin: (userId: string) => boolean;
     /** The workspace's audit: a metric taken over from someone who left. */
@@ -653,33 +656,38 @@ export class Metrics implements MetricUsesShape {
     }
 
     /** `MetricUsesShape.unrecorded`. One night that failed isn't told: the next may go well. */
-    async unrecorded(
-        userId: string,
-        versions: readonly MetricStanding[],
-        published: boolean,
-    ): Promise<UnrecordedMetric[]> {
+    async unrecorded(userId: string, versions: readonly MetricStanding[]): Promise<UnrecordedMetric[]> {
         const admin = this.ports.isAdmin(userId);
         const theirs = new Map(
-            versions.flatMap((v) => (admin || v.ownerUserId === userId ? [[v.versionId, v] as const] : [])),
+            versions.flatMap((v) => (admin || v.ownerUserId === userId ? [[v.versionId, v.metric] as const] : [])),
         );
         const today = todayIn(this.ports.workspaceTimeZone(), this.now());
         const found = await Promise.all(
-            [...theirs.values()].map(async ({ metric: name, versionId }) => {
-                const metric = await this.ports.repo.get(name);
-                const version = metric?.versions.find(({ id }) => id === versionId);
-                const def = definitionOf(version);
-                const newest = metric?.archivedAt === null && metric.versions.find(isPublished) === version;
-                if (def?.kind !== 'balance' || !(newest || published)) {
+            [...theirs].map(async ([versionId, name]) => {
+                const def = definitionOf(
+                    (await this.ports.repo.get(name))?.versions.find(({ id }) => id === versionId),
+                );
+                if (def?.kind !== 'balance') {
                     return [];
                 }
                 const { stopped } = await recordingOf(this.ports.samples, versionId, today);
-                const lasts = LASTING.includes(stopped?.why);
-                return stopped && (lasts || stopped.since < addDays(today, -1))
-                    ? [{ metric: name, label: def.label, ...stopped }]
-                    : [];
+                const told = stopped && (LASTING.includes(stopped.why) || stopped.since < addDays(today, -1));
+                return told ? [{ versionId, metric: name, label: def.label, ...stopped }] : [];
             }),
         );
-        return found.flat();
+        const stopped = found.flat().sort((a, b) => a.since.localeCompare(b.since));
+        if (!stopped.length) {
+            return [];
+        }
+        const levels = recordedLevels(await this.ports.repo.all(), new Set(await this.ports.pinnedVersions()));
+        // A metric is named once, also where a dashboard has two versions of it: by the one that stopped first.
+        const first = new Map<string, UnrecordedMetric>();
+        for (const { versionId, ...metric } of stopped) {
+            if (levels.has(versionId) && !first.has(metric.metric)) {
+                first.set(metric.metric, metric);
+            }
+        }
+        return [...first.values()];
     }
 
     private async summary(

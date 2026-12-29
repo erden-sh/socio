@@ -540,7 +540,6 @@ export class Dashboards {
                 ? await this.ports.metrics!.unrecorded(
                       userId,
                       [...reading.used.values()].flatMap(({ standing, parts }) => [standing, ...parts]),
-                      dashboard.status === 'published',
                   )
                 : [];
         const shown = whole ? definition : readerForm(reading?.expanded.definition ?? definition);

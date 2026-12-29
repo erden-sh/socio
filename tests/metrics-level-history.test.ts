@@ -32,6 +32,7 @@ async function world() {
     const service = new Metrics({
         repo: f.repo,
         samples: f.samples,
+        pinnedVersions: async () => f.pinned,
         specs: f.specs,
         isAdmin: (id) => f.admins.has(id),
         audit: () => {},
@@ -210,7 +211,7 @@ it('says on a dashboard which levels stopped, but not of one night that went wro
     const f = await world();
     const versionId = await f.service.versionId('alice', { metric: 'open_orders', version: 1 });
     const of = { metric: 'open_orders', version: 1, versionId, ownerUserId: 'alice', published: true };
-    const told = (who = 'alice', live = false) => f.service.unrecorded(who, [of, of], live);
+    const told = (who = 'alice') => f.service.unrecorded(who, [of, of]);
     const stopped = (since: string, why?: string) => [
         { metric: 'open_orders', label: 'Gross sales', since, ...(why ? { why } : {}) },
     ];
@@ -229,7 +230,44 @@ it('says on a dashboard which levels stopped, but not of one night that went wro
     const { revision } = (await f.service.read('alice', 'open_orders')).metric;
     await f.service.archive('alice', 'open_orders', { baseRevision: revision! });
     expect(await told()).toEqual([]);
-    expect(await told('alice', true)).toEqual(stopped('2026-12-09', 'owner_left'));
+    f.pinned.push(versionId);
+    expect(await told()).toEqual(stopped('2026-12-09', 'owner_left'));
+});
+
+it('says it of an archived level that a ratio in use keeps recorded, and names a metric once', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    const numerator = { metric: 'open_orders', version: 1 };
+    await published(f, ratioMetric(1, { metric: 'open_rate', numerator }));
+    const versions = [1, 2].map((version) => ({
+        metric: 'open_orders',
+        version,
+        ownerUserId: 'alice',
+        published: true,
+    }));
+    const { metric } = await f.service.read('alice', 'open_orders');
+    const { definition } = (await f.repo.get('open_orders'))!.versions[0]! as { definition: Record<string, unknown> };
+    const [measure] = definition.measures as Array<Record<string, unknown>>;
+    await f.service.save('alice', 'open_orders', {
+        version: 1,
+        baseRevision: metric.revision!,
+        definition: { ...definition, measures: [{ ...measure, where: { field: 'kind', op: 'is', value: 'charge' } }] },
+    });
+    await publishAsIs(f, 'open_orders');
+    const of = await Promise.all(
+        versions.map(async (v) => ({ ...v, versionId: await f.service.versionId('alice', v) })),
+    );
+    await f.keep('2026-12-07', 'owner_left');
+    await f.keep('2026-12-08', 'owner_left', { versionId: of[1]!.versionId });
+    const first = [{ metric: 'open_orders', label: 'Gross sales', since: '2026-12-07', why: 'owner_left' }];
+    expect(await f.service.unrecorded('alice', of.toReversed())).toEqual(first);
+    const { revision } = (await f.service.read('alice', 'open_orders')).metric;
+    await f.service.archive('alice', 'open_orders', { baseRevision: revision! });
+    // The app's own says the same, with the dashboards' own list of what they use.
+    expect(await f.uses.unrecorded('alice', of)).toMatchObject([{ metric: 'open_orders', why: 'owner_left' }]);
+    // Its second version isn't recorded any more, by anyone's choice.
+    expect(await f.service.unrecorded('alice', [of[1]!])).toEqual([]);
+    expect(await f.service.unrecorded('alice', of)).toEqual(first);
 });
 
 it('says two nights that went wrong', async () => {
@@ -238,7 +276,7 @@ it('says two nights that went wrong', async () => {
     await f.keep('2026-12-08', 'failed');
     await f.keep('2026-12-09', 'failed');
     const of = { metric: 'open_orders', version: 1, versionId, ownerUserId: 'alice', published: true };
-    expect(await f.service.unrecorded('alice', [of], false)).toMatchObject([{ since: '2026-12-08', why: 'failed' }]);
+    expect(await f.service.unrecorded('alice', [of])).toMatchObject([{ since: '2026-12-08', why: 'failed' }]);
 });
 
 it('gives an agent the day, or the reason in words', async () => {

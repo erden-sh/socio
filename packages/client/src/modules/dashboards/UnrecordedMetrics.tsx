@@ -27,9 +27,13 @@ function isRead(
         return name === metric || (!!info && 'parts' in info && !!info.parts?.some((part) => part.metric === metric));
     };
     const answers = Object.entries(blocks).flatMap(([block, shown]) => {
-        const answer = shown.some(shows) ? run?.blocks[block] : undefined;
+        const mine = shown.filter(shows);
+        const answer = mine.length ? run?.blocks[block] : undefined;
         const drawn = def.blocks[block];
-        return answer ? [answer.status === 'ok' && !(drawn && keptSince(block, drawn, run))] : [];
+        // A metric only in the rows a table opens to isn't in the table's own answer: nothing has read it yet.
+        const has = (name: string) =>
+            answer?.status === 'ok' && answer.result.columns.some((column) => column.name === name);
+        return answer ? [mine.every(has) && !(drawn && keptSince(block, drawn, run))] : [];
     });
     return answers.length > 0 && answers.every(Boolean);
 }
