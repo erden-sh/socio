@@ -9,7 +9,7 @@ import {
     type DashboardSummary,
 } from '@socio/shared/dashboards/api';
 
-import type { StoredDashboard } from '../../src/sync/dashboard-copies';
+import { createDashboardCopies, type StoredDashboard } from '../../src/sync/dashboard-copies';
 import type { DashboardReader, DashboardReadState } from '../../src/sync/dashboard-reader';
 import { DashboardSourceError } from '../../src/sync/dashboard-source';
 
@@ -428,30 +428,18 @@ describe('a refused publish', () => {
 describe('the list under the screen', () => {
     it('moves a dashboard to where an action left it', async () => {
         const list: DashboardListResponse = { schema: 1, dashboards: [published] };
-        let replaced: (stored: StoredDashboard) => void = () => {};
+        const copies = createDashboardCopies();
         live.scope = {
             fetch: () => Promise.resolve(new Response(JSON.stringify(list))),
-            pages: {
-                dashboards: {
-                    mark: () => 0,
-                    droppedSince: () => false,
-                    current: (read: DashboardListResponse) => read,
-                    readList: async () => null,
-                    putList: async () => {},
-                    keepListed: async () => {},
-                    onReplace: (listener: typeof replaced) => {
-                        replaced = listener;
-                        return () => {};
-                    },
-                },
-            },
+            pages: { dashboards: copies },
         };
         await act(async () => {
             renderer = create(h(DashboardsScreen));
         });
         await expect.poll(() => byId('dashboards-group-space')).toBeDefined();
-        const dashboard = { ...draft, spaceId: null, definition: {} };
-        act(() => replaced({ dashboard: { dashboard } as DashboardResponse } as StoredDashboard));
+        const dashboard = { ...draft, version: draft.version + 1, spaceId: null, definition: {} };
+        const copy = { dashboard: { dashboard } as DashboardResponse } as StoredDashboard;
+        act(() => void copies.hearDashboard(copy, copies.ask()));
         expect(byId('dashboards-group-space')).toBeUndefined();
         expect(byId('dashboards-group-personal')!.findByType('ListRow' as never).props.subtitle).toBe('Draft');
     });
