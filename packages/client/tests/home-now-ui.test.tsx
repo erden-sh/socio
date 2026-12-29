@@ -654,3 +654,44 @@ it('never brings an old answer back once a new chat is started', async () => {
     await until(() => !find('[data-slot="home-say"] [role="status"]'), 'no answer');
     expect(document.body.textContent).not.toContain('From long ago.');
 });
+
+/** A canvas stored with these blocks, open for editing. */
+async function canvasWith(blocks: { x: number; y: number; w: number; h: number }[]) {
+    chatted();
+    const widgets = blocks.map((_, index) => ({
+        id: `link-${index}`,
+        type: 'link',
+        config: { url: 'https://example.com/', title: 'Example' },
+    }));
+    saved({
+        ...only(widgets),
+        mode: 'canvas',
+        canvas: blocks.map((at, index) => ({ id: widgets[index]!.id, ...at })),
+    });
+    document.documentElement.scrollTo = () => {};
+    Object.defineProperty(document, 'scrollingElement', { configurable: true, get: () => document.documentElement });
+    await editHome();
+}
+const overlapping = () => {
+    const places = stored!.layout!.canvas!;
+    return places.some((a, i) =>
+        places.slice(i + 1).some((b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h),
+    );
+};
+
+it('saves a block added at the edge of what can be stored beside, not on, what is there', async () => {
+    await canvasWith([{ x: 10_000, y: 0, w: 200, h: 200 }]);
+    await press('[data-action="add"]');
+    await press('[aria-label="Add Waiting on you"]');
+    await until(() => stored!.revision === 2, 'the save');
+    expect(stored!.layout!.canvas!.length).toBeGreaterThan(1);
+    expect(overlapping()).toBe(false);
+});
+
+it('draws blocks stored too large for the canvas smaller and apart, and saves them so', async () => {
+    await canvasWith(Array.from({ length: 12 }, () => ({ x: 0, y: 0, w: 10_000, h: 10_000 })));
+    await press('[data-block="link-0"] [aria-label^="Remove"]');
+    await until(() => stored!.revision === 2, 'the save');
+    expect(stored!.layout!.canvas!.every((at) => at.w <= 2000 && at.h <= 2000)).toBe(true);
+    expect(overlapping()).toBe(false);
+});

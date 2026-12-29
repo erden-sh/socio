@@ -15,6 +15,7 @@ import {
     type CreateErdenProjectBody,
     type SaveErdenProjectBody,
 } from '@socio/shared/erden/api';
+import { suggestedNamespace } from '@socio/shared/erden/example';
 
 import type { ErdenChecksShape } from '../src/server/erden/contract.js';
 import { fileProblem } from '../src/server/erden/files.js';
@@ -335,9 +336,19 @@ it('takes a namespace of the workspace’s own', async () => {
     for (const namespace of ['http://example.com/a#', 'https://example.com/a', 'https://a:b@example.com/#', 'x#']) {
         expect(createErdenProjectBody.safeParse({ name: 'P', namespace }).success, namespace).toBe(false);
     }
-    for (const namespace of ['https://socio.sh/ontology/analytics#', 'https://erden.sh/o/x/']) {
+    for (const namespace of [
+        'https://socio.sh/ontology/analytics#',
+        'https://www.socio.sh/x#',
+        'https://erden.sh/o/x/',
+        'https://a.erden.sh/x#',
+    ]) {
         expect(await refusal(create('alice', { namespace }))).toBe('400 erden.namespace_taken');
     }
+    // What the page suggests on a workspace that Socio hosts.
+    const namespace = suggestedNamespace('acme.socio.sh', 'Acme words');
+    expect(await create('alice', { namespace })).toMatchObject({
+        namespace: 'https://acme.socio.sh/erden/acme-words#',
+    });
 });
 
 it('says which file can’t be read, and where', async () => {

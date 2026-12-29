@@ -21,36 +21,49 @@
  * (`comparedSteps`), so an earlier step no other is compared with is in the total
  * and on no row. Dates without rows stay empty beside a figure: there may have been
  * nothing, or the data may not go back that far.
+ *
+ * A level's past comes from its nightly samples (`./level-results.ts`), as rows that
+ * have their figure already and what is to be said of it (`ReadRow`).
  */
 import { bucketCuts, bucketStart, type ClosedRange } from '../dataset-query/dates.js';
-import type {
-    EmptyFigures,
-    MissingFigures,
-    SpecCell,
-    SpecColumn,
-    SpecResult,
-    SpecRow,
-} from '../dataset-query/result.js';
+import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
 import type { MeasureExpr, QuerySort } from '../dataset-query/spec.js';
 import { amountsUnchecked, dividedFigure, readFigure, type Figure } from '../metrics/figure.js';
+import { noteOfBoth, type SampleNote } from '../metrics/samples.js';
 import type { MetricUnit } from '../metrics/units.js';
 
 import type { MetricFigure, MetricPlan } from './metric-expand.js';
 import { METRIC_TIME_COLUMN } from './metric-refs.js';
 
-type Values = Readonly<Record<string, SpecCell>>;
 /** The same reads over the dates `plan.compare` names. */
 export interface EarlierAnswers {
     range: ClosedRange;
     /** For each step of the answer, the earlier one it is compared with (`comparedSteps`); without steps, empty. */
     steps: ReadonlyMap<string, string | null>;
-    results: readonly SpecResult[];
+    results: readonly ReadResult[];
+}
+
+/** A row that may have its figure made already, as a sample has, with what is to be said of it. */
+export interface ReadRow extends SpecRow {
+    figure?: Figure;
+    note?: SampleNote;
+}
+/** What one read of a plan answered: a query, or a level's samples. */
+export interface ReadResult extends SpecResult {
+    rows: ReadRow[];
+    subtotals?: Record<string, ReadRow[]>;
+    /** Its total, where that is made already. */
+    total?: ReadRow;
+    /** By step (`''` without steps): what stands for a group it has no row for, where that isn't told by there being none. */
+    absent?: ReadonlyMap<string, ReadRow>;
+    /** Why it has no groups at all. */
+    ungroupedNote?: SampleNote;
 }
 
 /** One read's row: its steps and splits in the merged result's order, apart from its measures, whose names are the metric's own. */
 interface Part {
     at: SpecCell[];
-    row: SpecRow;
+    row: ReadRow;
 }
 
 /** A figure's column, in the unit its version was published with. */
@@ -64,11 +77,14 @@ function figureColumn(metric: string, unit: MetricUnit): SpecColumn {
 /** The figures of one row from each read's values there (`undefined` where a read has no row), and why the empty ones are. */
 function figuresOf(
     { reads, figures }: MetricPlan,
-    results: readonly SpecResult[],
-    values: ReadonlyArray<Values | undefined>,
-): Array<readonly [string, Figure]> {
+    results: readonly ReadResult[],
+    rows: ReadonlyArray<ReadRow | undefined>,
+): Array<readonly [string, Figure, SampleNote | undefined]> {
     /** Each read's own figure, before any is taken for 0. */
-    const found = reads.map((read, i) => readFigure(read.metric, read.kind, read, values[i], results[i]!.truncated));
+    const found = reads.map(
+        (read, i) =>
+            rows[i]?.figure ?? readFigure(read.metric, read.kind, read, rows[i]?.values, results[i]!.truncated),
+    );
     const some = found.some(({ value }) => value !== null);
     const figure = (of: MetricFigure): Figure => {
         if ('read' in of) {
@@ -77,29 +93,33 @@ function figuresOf(
         }
         return dividedFigure(found[of.numerator]!, found[of.denominator]!, reads[of.numerator]!.kind);
     };
-    return figures.map((of) => [of.metric, figure(of)] as const);
+    const note = (of: MetricFigure) =>
+        'read' in of ? rows[of.read]?.note : noteOfBoth(rows[of.numerator]?.note, rows[of.denominator]?.note);
+    return figures.map((of) => [of.metric, figure(of), note(of)] as const);
 }
 
 /** One row's cells: its figures, and with a comparison those of its earlier dates, none of which are there without `earlier`. */
 function cellsOf(
     plan: MetricPlan,
-    results: readonly SpecResult[],
-    values: ReadonlyArray<Values | undefined>,
+    results: readonly ReadResult[],
+    rows: ReadonlyArray<ReadRow | undefined>,
     earlier: EarlierAnswers | undefined,
-): { values: Record<string, SpecCell>; empty?: EmptyFigures; missing?: MissingFigures } {
+): Pick<SpecRow, 'values' | 'empty' | 'missing' | 'recorded'> {
     const { compare, figures } = plan;
     const none: Figure = { value: null, why: 'no_dates' };
     const before = earlier
-        ? figuresOf(plan, earlier.results, values.slice(results.length))
-        : figures.map(({ metric }) => [metric, none] as const);
+        ? figuresOf(plan, earlier.results, rows.slice(results.length))
+        : figures.map(({ metric }) => [metric, none, undefined] as const);
     const all = [
-        ...figuresOf(plan, results, values.slice(0, results.length)),
-        ...(compare ? before.map(([metric, figure]) => [`${metric}:${compare}`, figure] as const) : []),
+        ...figuresOf(plan, results, rows.slice(0, results.length)),
+        ...(compare ? before.map(([metric, ...figure]) => [`${metric}:${compare}`, ...figure] as const) : []),
     ];
     const empty = all.flatMap(([metric, { why }]) => (why ? [[metric, why] as const] : []));
     const missing = all.flatMap(([metric, { missing }]) => (missing ? [[metric, missing] as const] : []));
+    const recorded = all.flatMap(([metric, , note]) => (note ? [[metric, note] as const] : []));
     return {
         values: Object.fromEntries(all.map(([metric, { value }]) => [metric, value])),
+        ...(recorded.length ? { recorded: Object.fromEntries(recorded) } : {}),
         ...(empty.length ? { empty: Object.fromEntries(empty) } : {}),
         ...(missing.length ? { missing: Object.fromEntries(missing) } : {}),
     };
@@ -196,7 +216,7 @@ function placesOf(lists: ReadonlyArray<readonly Part[]>, at: number): Map<SpecCe
 /** The reads' rows as one list, matched by `dims` and ordered by `sort`, then by those, as a query orders them. */
 function mergeRows(
     /** The cells of a row, from its place and each read's values there. */
-    cells: (at: readonly SpecCell[], values: ReadonlyArray<Values | undefined>) => ReturnType<typeof cellsOf>,
+    cells: (at: readonly SpecCell[], rows: ReadonlyArray<ReadRow | undefined>) => ReturnType<typeof cellsOf>,
     lists: ReadonlyArray<readonly Part[]>,
     dims: readonly string[],
     sort: readonly QuerySort[],
@@ -204,7 +224,8 @@ function mergeRows(
     const found = new Map<string, Array<Part | undefined>>();
     lists.forEach((parts, i) => {
         for (const part of parts) {
-            const key = JSON.stringify(part.at);
+            // The values that aren't choices, together, aren't the rows without one.
+            const key = JSON.stringify([part.at, !!part.row.other]);
             const same = found.get(key) ?? lists.map(() => undefined);
             same[i] = part;
             found.set(key, same);
@@ -213,14 +234,14 @@ function mergeRows(
     const rows = [...found.values()].map((same): SpecRow => {
         const present = same.filter((part) => part !== undefined);
         const { at } = present[0]!;
-        const { values, empty, missing } = cells(
+        const { values, ...said } = cells(
             at,
-            same.map((part) => part?.row.values),
+            same.map((part) => part?.row),
         );
         return {
             values: { ...Object.fromEntries(dims.map((dim, i) => [dim, at[i]!])), ...values },
-            ...(empty ? { empty } : {}),
-            ...(missing ? { missing } : {}),
+            ...said,
+            ...(present[0]!.row.other ? { other: true as const } : {}),
             ...(present.some(({ row }) => row.partial) ? { partial: true as const } : {}),
             ...(present.some(({ row }) => row.unverified) ? { unverified: true as const } : {}),
         };
@@ -231,6 +252,9 @@ function mergeRows(
         for (const { field, dir, empty } of terms) {
             const [x, y] = [a.values[field] ?? null, b.values[field] ?? null];
             if (x === y) {
+                if (x === null && places.has(field) && a.other !== b.other) {
+                    return a.other ? 1 : -1;
+                }
                 continue;
             }
             if (x === null || y === null) {
@@ -249,7 +273,7 @@ function mergeRows(
 /** One result from the answers of `plan.reads`, in their order. `earlier`: what it is compared with; none for dates that haven't started. */
 export function mergeMetricResults(
     plan: MetricPlan,
-    results: readonly SpecResult[],
+    results: readonly ReadResult[],
     earlier?: EarlierAnswers,
 ): SpecResult {
     const first = results[0]!;
@@ -262,14 +286,14 @@ export function mergeMetricResults(
     /** Where a result keeps each of `dims`. */
     const kept = ({ columns }: SpecResult, by: readonly string[]) =>
         by.map((dim) => columns.find((column) => column.role !== 'measure' && nameOf(column) === dim)!.name);
-    const partsOf = (rows: readonly SpecRow[], names: readonly string[]) =>
+    const partsOf = (rows: readonly ReadRow[], names: readonly string[]) =>
         rows.map((row): Part => ({ at: names.map((name) => row.values[name] ?? null), row }));
     /** The step's column among `dims`, which is first. */
     const step = splits.some((column) => column.role === 'time') ? METRIC_TIME_COLUMN : undefined;
     const nowAt = new Map([...(earlier?.steps ?? [])].flatMap(([now, then]) => (then === null ? [] : [[then, now]])));
     const running = plan.bucket && bucketStart(first.today, plan.bucket);
     /** Earlier rows, each at the step it is compared with: it is that step which may still be running. */
-    const earlierParts = (rows: readonly SpecRow[], names: readonly string[], stepped: boolean) =>
+    const earlierParts = (rows: readonly ReadRow[], names: readonly string[], stepped: boolean) =>
         partsOf(rows, names).flatMap(({ at, row: { partial: _, ...row } }): Part[] => {
             if (!stepped) {
                 return [{ at, row }];
@@ -283,6 +307,11 @@ export function mergeMetricResults(
     // The words a client has for a query's own comparison of the same kind.
     const label = compare === 'previous' ? 'previous_period' : compare;
     const window = results.find((result) => result.window)?.window;
+    /**
+     * Whether any figure is of all the days of its step. A level is of one of them: it says
+     * itself which, where that isn't the last (`SpecRow.recorded`), and no days of it are missing.
+     */
+    const ofDays = plan.reads.some(({ kind }) => kind !== 'balance');
     /** A step's row with how much of it counts, and of the earlier step it is compared with. */
     const withCuts = (row: SpecRow): SpecRow => {
         const start = String(row.values[METRIC_TIME_COLUMN]);
@@ -295,7 +324,7 @@ export function mergeMetricResults(
         return cut ? { ...row, cut } : row;
     };
     const merged = (
-        rowsOf: (result: SpecResult, names: readonly string[]) => readonly SpecRow[],
+        rowsOf: (result: ReadResult, names: readonly string[]) => readonly ReadRow[],
         by: readonly string[],
         sort: readonly QuerySort[],
     ) => {
@@ -311,15 +340,22 @@ export function mergeMetricResults(
             }),
         ];
         const rows = mergeRows(
-            (at, values) => {
-                const has = !stepped || typeof earlier?.steps.get(String(at[0])) === 'string';
-                return cellsOf(plan, results, values, has ? earlier : undefined);
+            (at, rows) => {
+                const step = stepped ? String(at[0]) : '';
+                const then = stepped ? earlier?.steps.get(step) : '';
+                const found = rows.map((row, i) => {
+                    const before = i < results.length ? undefined : earlier?.results[i - results.length];
+                    return row ?? (before ? before.absent?.get(then ?? '') : results[i]?.absent?.get(step));
+                });
+                return cellsOf(plan, results, found, typeof then === 'string' ? earlier : undefined);
             },
             lists,
             by,
             sort,
         );
-        return stepped ? rows.map((row) => (row.values[METRIC_TIME_COLUMN] === null ? row : withCuts(row))) : rows;
+        return stepped && ofDays
+            ? rows.map((row) => (row.values[METRIC_TIME_COLUMN] === null ? row : withCuts(row)))
+            : rows;
     };
 
     const subtotals = first.subtotals
@@ -338,12 +374,22 @@ export function mergeMetricResults(
     const totals = cellsOf(
         plan,
         results,
-        every.map((result) => result.totals ?? {}),
+        every.map((result) => result.total ?? { values: result.totals ?? {} }),
         earlier,
     );
     const unchecked = plan.figures.filter((of) =>
         ('read' in of ? [of.read] : [of.numerator, of.denominator]).some((i) => amountsUnchecked(plan.reads[i]!)),
     );
+    const ungrouped = plan.figures.flatMap((of) =>
+        [results, ...(earlier ? [earlier.results] : [])].flatMap((from, i) => {
+            const note =
+                'read' in of
+                    ? from[of.read]!.ungroupedNote
+                    : noteOfBoth(from[of.numerator]!.ungroupedNote, from[of.denominator]!.ungroupedNote);
+            return note ? [[i ? `${of.metric}:${compare}` : of.metric, note] as const] : [];
+        }),
+    );
+    const zone = every.find((result) => result.recordedZone)?.recordedZone;
     return {
         engine: first.engine,
         columns: [
@@ -357,6 +403,9 @@ export function mergeMetricResults(
         totals: totals.values,
         ...(totals.empty ? { totalsEmpty: totals.empty } : {}),
         ...(totals.missing ? { totalsMissing: totals.missing } : {}),
+        ...(totals.recorded ? { totalsRecorded: totals.recorded } : {}),
+        ...(ungrouped.length ? { ungrouped: Object.fromEntries(ungrouped) } : {}),
+        ...(zone ? { recordedZone: zone } : {}),
         ...(unchecked.length ? { amountsUnchecked: unchecked.map(({ metric }) => metric) } : {}),
         ...(subtotals.length ? { subtotals: Object.fromEntries(subtotals) as SpecResult['subtotals'] } : {}),
         ...(excluded.length
