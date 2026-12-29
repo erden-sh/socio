@@ -454,7 +454,7 @@ describe('a row opened to its detail', () => {
         it('with as many days before them, whichever months those are in', async () => {
             const window = { between: ['2025-11-10', '2025-11-20'] };
             const byMonth = plain({ time: { field: 'day', bucket: 'month' }, window: NOVEMBER });
-            const { totals, windows } = await read(byMonth, { ...sales, window }, ['2025-11-01']);
+            const { totals, windows } = await read(byMonth, { ...sales, window }, ['2025-11-01'], 'day');
             expect(totals).toEqual({ sales: null, 'sales:previous': 2400 });
             expect(windows).toMatchObject([{ from: '2025-10-30', to: '2025-11-09' }]);
         });
@@ -467,11 +467,11 @@ describe('a row opened to its detail', () => {
         });
 
         it.each([
-            ['by month', { groupBy: [{ field: 'day', bucket: 'month' }] }, 'day', '2025-11-01', 2400],
-            ['by day', { groupBy: ['day'] }, 'day', '2025-11-02', 1500],
-        ])('when a table groups its rows %s by the metric’s own date', async (_, more, label, row, now) => {
+            ['by month', { field: 'day', bucket: 'month' }, '2025-11-01', 2400],
+            ['by day', { field: 'day' }, '2025-11-02', 1500],
+        ])('when a table groups its rows %s by the metric’s own date', async (_, group, row, now) => {
             const window = { between: ['2025-08-31', '2025-11-30'] };
-            const { totals } = await read(plain(more), { ...sales, window }, [row], label);
+            const { totals } = await read(plain({ groupBy: [group] }), { ...sales, window }, [row], 'day');
             expect(totals).toEqual({ sales: now, 'sales:previous': 100 });
         });
 
