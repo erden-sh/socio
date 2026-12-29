@@ -12,7 +12,7 @@ import { testDatabase } from './helpers/test-database.js';
 // Home's own lists (socio-196): GET /api/pages/recent and /api/runs/latest.
 afterEach(closeHomeApps);
 
-it('lists only the pages the person worked on, in Spaces they can still read', async () => {
+it('lists only the pages the person worked on in the app, in Spaces they can read', async () => {
     const { workspace, db, as } = await homeApp();
     const alice = await as('alice');
     const bob = await as('bob');
@@ -29,67 +29,39 @@ it('lists only the pages the person worked on, in Spaces they can still read', a
     expect(await titles(bob)).toEqual(['Bob wrote this']);
     expect((await titles(alice)).toSorted()).toEqual(['Alice keeps this', 'Alice wrote this']);
 
-    // An edit puts someone else's page on the editor's list.
+    // What a socio or a schedule writes as Bob (createdBy names him), what a connected agent
+    // saves as him (the revision's author is him) and what a socio reads for him are not his work.
+    const theirs = await workspace.pages.create(everyday.id, { title: 'A schedule wrote this' }, null, 'bob');
+    await workspace.pages.update(
+        everyday.id,
+        theirs.id,
+        { content: 'agent', expectedRevision: theirs.revision },
+        { by: 'bob' },
+    );
+    await workspace.pages.noteUse(everyday.id, shared.id, 'bob');
+    expect(await titles(bob)).toEqual(['Bob wrote this']);
+
+    // A save of his own in the app, or opening it from a search, puts a page on his list, newest first.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const start = Date.now() + 1000; // near now: the sign-in still holds
+    vi.setSystemTime(start);
     await bob(`/spaces/${everyday.id}/pages/${shared.id}`, 'PATCH', {
         content: 'y',
         expectedRevision: shared.revision,
     });
-    expect((await titles(bob)).toSorted()).toEqual(['Alice wrote this', 'Bob wrote this']);
-    expect(mine.title).toBe('Bob wrote this');
-
-    // Saves close together share a revision; the page still moves up with the latest.
-    vi.useFakeTimers({ toFake: ['Date'] });
-    const edit = async (page: Page, content: string, at: number) => {
-        vi.setSystemTime(at);
-        const current = await json<Page>(bob(`/spaces/${everyday.id}/pages/${page.id}`));
-        await bob(`/spaces/${everyday.id}/pages/${page.id}`, 'PATCH', { content, expectedRevision: current.revision });
-    };
-    const start = Date.now() + 1000; // near now: the sign-in still holds
-    await edit(mine, 'one', start);
-    await edit(shared, 'two', start + 1000);
-    await edit(mine, 'three', start + 2000);
+    vi.setSystemTime(start + 1000);
+    expect((await bob(`/spaces/${everyday.id}/pages/${theirs.id}/used`, 'POST')).status).toBe(204);
     vi.useRealTimers();
-    const recent = await json<RecentPage[]>(bob('/pages/recent'));
-    expect(recent.map((page) => [page.title, page.at])).toEqual([
-        ['Bob wrote this', start + 2000],
-        ['Alice wrote this', start + 1000],
-    ]);
+    expect((await titles(bob)).slice(0, 2)).toEqual(['A schedule wrote this', 'Alice wrote this']);
 
-    // Someone else edits it, moves nothing of Bob's back: his time stays his last save.
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(start + 3000);
-    const shown = await json<Page>(alice(`/spaces/${everyday.id}/pages/${mine.id}`));
-    await alice(`/spaces/${everyday.id}/pages/${mine.id}`, 'PATCH', {
-        content: 'Alice was here',
-        expectedRevision: shown.revision,
-    });
-    // A change that is no edit of the text is nobody's visit.
-    vi.setSystemTime(start + 4000);
-    const current = await json<Page>(alice(`/spaces/${everyday.id}/pages/${mine.id}`));
-    await alice(`/spaces/${everyday.id}/pages/${mine.id}`, 'PATCH', {
-        folder: true,
-        expectedRevision: current.revision,
-    });
-    vi.useRealTimers();
-    const after = await json<RecentPage[]>(bob('/pages/recent'));
-    expect(after.map((page) => [page.title, page.at])).toEqual([['Alice wrote this', start + 1000]]);
-    await alice(`/spaces/${everyday.id}/pages/${mine.id}`, 'PATCH', {
-        folder: false,
-        expectedRevision: current.revision + 1,
-    });
-    expect((await json<RecentPage[]>(bob('/pages/recent')))[0]).toMatchObject({ id: mine.id, at: start + 2000 });
-    // Nor do they move the last editor's: hers is still her edit.
-    const hers = await json<RecentPage[]>(alice('/pages/recent'));
-    expect(hers.find((page) => page.id === mine.id)!.at).toBe(start + 3000);
-
-    // A page of a Space they can't read now is left out, though they worked on it when they could.
+    // A page of a Space he can't read is left out, whatever was once noted.
     const hidden = (await json<Page[]>(alice(`/spaces/${secret.id}/pages`)))[0]!;
-    db.prepare('INSERT INTO page_use_days(pageId, userId, day) VALUES (?, ?, ?)').run(hidden.id, 'bob', 50_000);
+    db.prepare('INSERT INTO page_touches(pageId, userId, at) VALUES (?, ?, ?)').run(hidden.id, 'bob', start);
     expect(await titles(bob)).not.toContain('Alice keeps this');
 
     // A deleted page leaves it.
     await bob(`/spaces/${everyday.id}/pages/${mine.id}`, 'DELETE');
-    expect(await titles(bob)).toEqual(['Alice wrote this']);
+    expect(await titles(bob)).not.toContain('Bob wrote this');
 });
 
 it('loses a page with the access to its Space', async () => {

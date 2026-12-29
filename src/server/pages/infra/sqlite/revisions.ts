@@ -22,10 +22,4 @@ export class SqlitePageRevisions extends SqliteRepository implements PageRevisio
             await this.db.insert(r).values(revision);
         });
     }
-
-    saved(id: number, at: number) {
-        return this.write('note page revision save', async () => {
-            await this.db.update(r).set({ savedAt: at }).where(eq(r.id, id));
-        });
-    }
 }

@@ -215,6 +215,8 @@ export const REFERENCES: Reference[] = [
     owns('cloud_outbox', 'threadId', 'threads'),
     owns('page_use_days', 'userId', 'users'),
     owns('page_use_days', 'pageId', 'pages'),
+    owns('page_touches', 'userId', 'users'),
+    owns('page_touches', 'pageId', 'pages'),
     owns('page_threads', 'userId', 'users'),
     owns('page_threads', 'dotId', 'socios'),
     owns('page_threads', 'pageId', 'pages'),

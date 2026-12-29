@@ -714,6 +714,7 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         ['page_search_daily', 0],
         // CB-328: page tags (pages migration 11), new and empty.
         ['page_tags', 0],
+        ['page_touches', 0],
         ['page_use', 0],
         ['page_use_days', 0],
         ['person_seeds', 0],
@@ -1788,7 +1789,7 @@ it('compresses every kept revision body, keeping every row and column (pages 7)'
             .prepare("SELECT version, name FROM schema_migrations WHERE module='pages' ORDER BY version DESC LIMIT 1")
             .get(),
         // Later additive steps preserve migration 7's compression guarantees.
-    ).toEqual({ version: 16, name: 'page revision last save' });
+    ).toEqual({ version: 17, name: 'page work by a person' });
     expect(revisionSchema(db)).toEqual([
         {
             name: 'page_revisions',
@@ -1938,6 +1939,7 @@ it('compresses the revisions of a release-1 database migrated to pages 6, matchi
             name: 'page revision last save',
             action: 'apply',
         },
+        { module: 'pages', version: 17, name: 'page work by a person', action: 'apply' },
     ]);
     boot(fresh, join(dir, 'fresh-backups'));
     const prodDb = open(prod);
@@ -1961,6 +1963,8 @@ it('compresses the revisions of a release-1 database migrated to pages 6, matchi
         // new and empty.
         page_links: [],
         page_tags: [],
+        // socio-196: who worked on which page (pages migration 17), new and empty.
+        page_touches: [],
     });
     expect(
         new Pages(prodDb, () => true)
