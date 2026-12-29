@@ -16,7 +16,7 @@ import {
 } from '@socio/shared/metrics/agent-tools';
 import { METRIC_ROUTE_CODES, type MetricFigure, type MetricSummary } from '@socio/shared/metrics/api';
 import { RANGE_EXAMPLES, rangeWindow } from '@socio/shared/metrics/range-text';
-import type { MetricUnit } from '@socio/shared/metrics/units';
+import type { AmountUnit, MetricUnit } from '@socio/shared/metrics/units';
 
 import type { DataReader } from '../dataspace/contract.js';
 
@@ -26,13 +26,13 @@ import { MetricError, type Metrics } from './service.js';
 export const LISTED = 20;
 /** Characters of a meaning, and of a label, in a list. */
 export const LISTED_TEXT = 240;
-const LISTED_LABEL = 80;
+export const LISTED_LABEL = 80;
 /** The exclusions a list names of one metric. */
 const LISTED_EXCLUSIONS = 5;
 /** The most steps one answer has: a year of days. */
 export const STEPS = 366;
 
-const cut = (text: string, most: number) => {
+export const cut = (text: string, most: number) => {
     const letters = [...text];
     return letters.length > most ? `${letters.slice(0, most).join('')}…` : text;
 };
@@ -41,7 +41,7 @@ const cut = (text: string, most: number) => {
 const unitWords = (unit: MetricUnit) =>
     unit.unit !== 'money' ? unit.unit : unit.minorUnits ? `${unit.currency}, stored in minor units` : unit.currency;
 /** Which kind of money: its definition's, or for a ratio that is an amount, its part's. */
-const basisOf = ({ unit }: Pick<MetricSummary, 'unit'>) => (unit.unit === 'money' ? { basis: unit.basis } : {});
+export const basisOf = ({ unit }: Pick<MetricSummary, 'unit'>) => (unit.unit === 'money' ? { basis: unit.basis } : {});
 
 /** A currency's code, and the digits its amounts have after the point. */
 const currencyDigits = (currency: string) =>
@@ -51,7 +51,7 @@ const currencyDigits = (currency: string) =>
 const amount = (value: number | null, unit: MetricUnit) =>
     value !== null && unit.unit === 'money' && unit.minorUnits ? value / 10 ** currencyDigits(unit.currency) : value;
 /** The same as a dashboard writes it. */
-const written = (value: number, unit: MetricUnit, timeZone: string) =>
+export const written = (value: number, unit: AmountUnit, timeZone: string) =>
     formatCell(
         value,
         {
@@ -67,7 +67,7 @@ const written = (value: number, unit: MetricUnit, timeZone: string) =>
     );
 
 /** The labels of what a metric leaves out, the first few of them. */
-function leavesOut({ leavesOut: labels }: Pick<MetricSummary, 'leavesOut'>) {
+export function leavesOut({ leavesOut: labels }: Pick<MetricSummary, 'leavesOut'>) {
     if (!labels?.length) {
         return {};
     }
@@ -96,14 +96,14 @@ function listed(m: MetricSummary) {
 const REFUSED = [400, 403, 404, 409, 413, 429];
 
 /** An error the agent can act on, in the shape every tool refuses in. */
-const refusal = (error: MetricError | DataError) => ({
+export const refusal = (error: MetricError | DataError) => ({
     outcome: error.status === 404 ? 'not_found' : error.status === 409 ? 'conflict' : 'error',
     ...(error.code ? { code: error.code } : {}),
     message: error.message,
 });
 
 /** The work's answer, or a refusal the agent can act on; anything else is the tool's own failure. */
-async function answered(work: () => Promise<object>) {
+export async function answered(work: () => Promise<object>) {
     try {
         return { ...(await work()), untrusted: METRIC_UNTRUSTED };
     } catch (error) {
@@ -115,7 +115,7 @@ async function answered(work: () => Promise<object>) {
 }
 
 /** The window a range's text names, none for none; or why it can't be read. */
-function askedRange(range: string | undefined): { range?: QueryWindow } | { refused: object } {
+export function askedRange(range: string | undefined): { range?: QueryWindow } | { refused: object } {
     if (range === undefined) {
         return {};
     }
@@ -132,7 +132,7 @@ function askedRange(range: string | undefined): { range?: QueryWindow } | { refu
 }
 
 /** A figure with what says which it is: its unit, its days, and its steps. `chosen`: the agent gave the range. */
-function figure(
+export function figure(
     { value, series, range, timeZone, asOf }: Pick<MetricFigure, 'value' | 'series' | 'range' | 'timeZone' | 'asOf'>,
     unit: MetricUnit,
     chosen: boolean,
