@@ -107,6 +107,7 @@ export class DashboardError extends Error {
         message: string,
         readonly status: 400 | 403 | 404 | 409 | 413 | 429,
         readonly code: DashboardRouteCode | DashboardAgentCode,
+        /** What the answer has beside the message; the numbers its translation names go in `params`. */
         readonly extra: Record<string, unknown> = {},
     ) {
         super(message);
@@ -773,7 +774,7 @@ export class Dashboards {
                 `You already have ${AGENT_DRAFT_LIMITS.dashboards} draft dashboards made by agents. Delete or publish some drafts first, then try again.`,
                 429,
                 DASHBOARD_AGENT_CODES.draftLimit,
-                { max: AGENT_DRAFT_LIMITS.dashboards },
+                { params: { max: AGENT_DRAFT_LIMITS.dashboards } },
             );
         }
         return (await this.read(reader, d.id)).answer;

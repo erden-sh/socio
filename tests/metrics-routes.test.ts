@@ -5,7 +5,9 @@
  */
 import { afterEach, expect, it } from 'vitest';
 
-import type { MetricListResponse, MetricResponse } from '@socio/shared/metrics/api';
+import { readApiErrorBody } from '@socio/shared/api-error';
+import { DASHBOARD_LIMITS } from '@socio/shared/dashboards/definition';
+import { METRIC_API_LIMITS, type MetricListResponse, type MetricResponse } from '@socio/shared/metrics/api';
 import { SERVICE_SCOPES } from '@socio/shared/service-accounts';
 
 import { json, makeWorld } from './helpers/dv-e2e.js';
@@ -279,4 +281,32 @@ it('refuses a request of the wrong shape or size', async () => {
         400,
     );
     expect(refused).toMatchObject({ code: 'metrics.invalid', problems: [{ path: '$.value', code: 'no_measure' }] });
+});
+
+it('sends a refusal’s numbers where the app reads them, for its words in any language', async () => {
+    const w = await withDraft();
+    const read = async (response: Response | Promise<Response>, status: number) =>
+        readApiErrorBody(await json(response, status));
+    // Version 2 waits as a draft, so a change of version 1 is refused.
+    const definition = flow(w.id, 'gross_sales', { dimensions: [] });
+    const { revision } = (await json<MetricResponse>(w.alice('/metrics/gross_sales'))).metric;
+    expect(
+        await read(w.alice('/metrics/gross_sales', 'PUT', { version: 1, baseRevision: revision, definition }), 409),
+    ).toMatchObject({ code: 'metrics.draft_exists', params: { version: 2 } });
+    const last = async (path: string, max: number) => {
+        for (let i = 0; i < max; i++) {
+            await w.bob(path, 'POST', { definition: {} });
+        }
+        return read(w.bob(path, 'POST', { definition: {} }), 429);
+    };
+    const checks = METRIC_API_LIMITS.validationsPerMinute;
+    expect(await last('/metrics/validate', checks)).toMatchObject({
+        code: 'metrics.check_limit',
+        params: { max: checks },
+    });
+    const dashboardChecks = DASHBOARD_LIMITS.validationsPerMinute;
+    expect(await last('/dashboards/validate', dashboardChecks)).toMatchObject({
+        code: 'dataspace.query_rate_limited',
+        params: { max: dashboardChecks },
+    });
 });
