@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { checkDashboardDefinition, readDashboardDefinition } from '@socio/shared/dashboards/definition';
-import { expandMetricDashboard, type MetricPlan } from '@socio/shared/dashboards/metric-expand';
+import { expandMetricDashboard, planColumns, type MetricPlan } from '@socio/shared/dashboards/metric-expand';
 import { mergeMetricResults } from '@socio/shared/dashboards/metric-merge';
 import { checkMetricDashboard, metricUseProblems, type DashboardMetric } from '@socio/shared/dashboards/metric-refs';
 import { defaultParams, resolveBlockQuery } from '@socio/shared/dashboards/resolve';
@@ -54,6 +54,12 @@ const TABLES = [
         ['2026-11-04', 'South', 50],
         ['2026-11-06', null, 10],
     ]),
+    // A gift to the West whose amount nobody entered, and one from a customer who isn't verified.
+    table('gifts', 'given_on', [
+        ['2026-11-03', 'West', null, 'c1'],
+        ['2026-11-04', 'North', 40, 'c3'],
+        ['2026-11-04', 'North', 25, 'c9'],
+    ]),
     table('stock', 'counted_on', [['2026-01-01', 'West', 4000]]),
 ];
 
@@ -78,7 +84,21 @@ function metricsOver(dataset: string) {
         ...more,
     });
     const sales = part(over('sales', 'payments', 'paid_on', { exclude }));
-    const refunds = part(over('refunds', 'refunds', 'refunded_on'));
+    // A measure may have the name the merged answer gives its steps.
+    const refunds = part(
+        over('refunds', 'refunds', 'refunded_on', {
+            measures: [{ name: 'time', op: 'sum', field: 'amount' }],
+            value: 'time',
+        }),
+    );
+    const gifts = part(over('gifts', 'gifts', 'given_on'));
+    const verified = { field: 'customer', op: 'is_not', value: 'c9' };
+    const checked = part(
+        over('checked', 'gifts', 'given_on', {
+            source: { dataset, table: 'gifts', verified },
+            value: { mul: ['total', 2] },
+        }),
+    );
     const buyers = part(
         over('buyers', 'payments', 'paid_on', {
             kind: 'distinct',
@@ -106,7 +126,16 @@ function metricsOver(dataset: string) {
             parts: { numerator, denominator },
         };
     };
-    const all = [sales, refunds, buyers, stock, ratio('refund_rate', refunds, sales), ratio('turnover', sales, stock)];
+    const all = [
+        sales,
+        refunds,
+        gifts,
+        checked,
+        buyers,
+        stock,
+        ratio('refund_rate', refunds, sales),
+        ratio('turnover', sales, stock),
+    ];
     return new Map(all.map((metric) => [metric.definition.metric, metric]));
 }
 
@@ -158,7 +187,9 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
     }
     const run = async (query: Json) => {
         const { plan, answers } = await read(query);
-        return mergeMetricResults(plan, answers);
+        const result = mergeMetricResults(plan, answers);
+        expect(new Set(result.columns.map(({ name }) => name))).toEqual(new Set(planColumns(plan)));
+        return result;
     };
     /** The rows as cells: the steps, the splits, then the figures. */
     const rowsOf = ({ rows }: SpecResult) =>
@@ -226,6 +257,41 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
         expect(result.subtotals!.region![3]!.values.refund_rate).toBe(0.125);
     });
 
+    it('keeps a figure unknown over rows without amounts, alone or not', async () => {
+        const [alone, together] = [
+            await run({ metric: 'gifts', ...november, groupBy: ['region'] }),
+            await run({ metrics: ['sales', 'gifts'], ...november, groupBy: ['region'] }),
+        ];
+        expect(rowsOf(alone)).toEqual([
+            ['North', 65],
+            ['West', null],
+        ]);
+        expect(rowsOf(together)).toEqual([
+            ['East', 500, 0],
+            ['North', 300, 65],
+            ['West', 1600, null],
+        ]);
+        const third = { window: { between: ['2026-11-03', '2026-11-03'] } };
+        expect((await run({ metrics: ['sales', 'gifts'], ...third })).totals).toEqual({ sales: 600, gifts: null });
+    });
+
+    it('tells what was left out of a figure as unverified, through its arithmetic', async () => {
+        const result = await run({ metrics: ['sales', 'checked'], ...november, groupBy: ['region'] });
+        expect(result.excluded).toEqual({ rows: 1, value: { sales: null, checked: 50 } });
+        expect(result.totals).toEqual({ sales: 2400, checked: 80 });
+    });
+
+    it('filters by either of two groups beside what the metric leaves out', async () => {
+        const both = (region: string, customer: string) => ({
+            all: [
+                { field: 'region', op: 'is', value: region },
+                { field: 'region', op: 'is_not', value: customer },
+            ],
+        });
+        const filter = { any: [both('West', 'x'), both('North', 'x')] };
+        expect((await run({ metric: 'sales', ...november, filter })).totals).toEqual({ sales: 1900 });
+    });
+
     it('leaves a level empty where no row says what it was', async () => {
         const result = await run({ metric: 'turnover', window: 'ytd', groupBy: ['region'] });
         expect(rowsOf(result)).toEqual([
@@ -251,6 +317,33 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
         for (const { values } of result.rows.filter((row) => !kept.has(row.values.region!))) {
             expect(values).toMatchObject({ refunds: null, refund_rate: null });
         }
+    });
+
+    it('orders text by its code and large figures by every digit', async () => {
+        const { plan, answers } = await read({
+            metrics: ['sales', 'refunds'],
+            ...november,
+            groupBy: ['region'],
+            sort: [{ field: 'sales' }],
+        });
+        const [sales, refunds] = answers as [SpecResult, SpecResult];
+        const rows = (metric: string, values: Array<[string, string | number]>) =>
+            values.map(([region, value]) => ({ values: { region, [metric]: value } }));
+        const large = {
+            ...sales,
+            rows: rows('sales', [
+                ['a', '9007199254740993'],
+                ['b', '9007199254740992'],
+            ]),
+        };
+        const order = (of: MetricPlan, first: SpecResult, second: SpecResult) =>
+            mergeMetricResults(of, [first, second]).rows.map(({ values }) => values.region);
+        expect(order(plan, large, { ...refunds, rows: [] })).toEqual(['b', 'a']);
+        const [upper, lower] = [rows('sales', [['Z', 1]]), rows('refunds', [['a', 1]])];
+        expect(order({ ...plan, sort: [] }, { ...sales, rows: upper }, { ...refunds, rows: lower })).toEqual([
+            'Z',
+            'a',
+        ]);
     });
 
     it('sorts by any figure after the ratios are worked out, a parameter setting the dates', async () => {
@@ -287,6 +380,7 @@ describe('the expanded definition', () => {
         const def = dashboard({ metrics: ['refund_rate', 'sales'], ...november });
         def.sources.payments = { dataset: 'ds_acme', table: 'other' };
         def.blocks.sales.tiles[1].label = 'Ours';
+        def.sources.ours = { table: 'payments', dataset: 'ds_acme' };
         const { definition } = expand(def);
         expect(JSON.stringify(definition)).not.toMatch(/metric/i);
         const { sales } = readDashboardDefinition(definition)!.blocks;
@@ -294,7 +388,7 @@ describe('the expanded definition', () => {
             type: 'tiles',
             tiles: [{ measure: 'refund_rate', label: 'Refund rate', better: 'down' }, { label: 'Ours' }],
         });
-        expect(Object.keys(definition.sources)).toEqual(['payments', 'refunds', 'payments_2']);
+        expect(Object.keys(definition.sources)).toEqual(['payments', 'ours', 'refunds']);
     });
 
     it('keeps the metric’s exclusions beside the block’s filter', () => {

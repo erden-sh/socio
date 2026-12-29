@@ -4,23 +4,33 @@
  * how to run what a plain definition can't say.
  *
  * - `definition` has each metric's table among its sources and its words where
- *   the author left a label out. A query over one metric is that metric's own.
- *   One over a ratio, or over several metrics, takes more than one query, so
- *   there the block holds a query of the right shape that nobody runs: clients
- *   never run queries, and the server runs the plan.
+ *   the author left a label out. A metric query becomes one with the block's own
+ *   dates, splits and filter and the answer's columns, which nobody runs:
+ *   clients never run queries, and the server runs the plan.
  * - A `MetricPlan` is what a metric query runs as: one read per metric that
  *   reads a table, then `mergeMetricResults` (`./metric-merge.ts`).
  *
  * A block over a metric that wasn't found still expands, with its title and no
  * figures, so the rest of the dashboard shows.
  */
-import { SPEC_NAME, type FilterNode, type QuerySort } from '../dataset-query/spec.js';
-import type { MetricDefinition, MetricKind } from '../metrics/definition.js';
+import {
+    QUERY_SPEC_LIMITS,
+    SPEC_NAME,
+    type DateBucket,
+    type FilterNode,
+    type MeasureExpr,
+    type QueryMeasure,
+    type QuerySort,
+} from '../dataset-query/spec.js';
+import { canonicalJson, exprMeasures, type MetricKind } from '../metrics/definition.js';
 import { metricQuery, zeroFilledMeasures } from '../metrics/query.js';
 import type { MetricUnit, ResolvedPart } from '../metrics/units.js';
 
 import type { DashboardDefinition, DashboardSource } from './definition.js';
 import {
+    isMetricQuery,
+    METRIC_TIME_COLUMN,
+    metricFilter,
     metricQueries,
     metricsOf,
     queryMetrics,
@@ -41,6 +51,10 @@ export interface MetricRead {
     query: SourceQuery;
     /** What the runner is given beside the query (`zeroFilledMeasures`). */
     zeroFilled: string[];
+    /** The figure as its measures make it. */
+    value: MeasureExpr;
+    /** Measures of the query that count the rows its sums add up, so that no rows and no amounts can be told apart. */
+    rows: string[];
 }
 
 /** A figure the block shows: a read's, or one read's over another's. The numbers are places in `reads`. */
@@ -52,9 +66,20 @@ export type MetricFigure = { metric: string; unit: MetricUnit } & (
 export interface MetricPlan {
     reads: MetricRead[];
     figures: MetricFigure[];
+    /** The fields the answer is split by; `bucket`, its steps. */
+    splits: string[];
+    bucket?: DateBucket;
     sort: QuerySort[];
     compare?: MetricComparison;
 }
+
+/** The columns of a plan's answer, which a block's own columns must be among. */
+export const planColumns = ({ figures, splits, bucket, compare }: MetricPlan): string[] => [
+    ...splits,
+    ...(bucket ? [METRIC_TIME_COLUMN] : []),
+    ...figures.flatMap(({ metric }) => (compare ? [metric, `${metric}:${compare}`] : [metric])),
+];
+
 /** Why there is no plan: the metrics that weren't found. */
 export interface MetricsMissing {
     missing: string[];
@@ -64,24 +89,15 @@ export interface ExpandedDashboard {
     definition: DashboardDefinition;
     /** By block: its own query's plan, and its detail's. A block without metrics has neither. */
     plans: Map<string, { query?: MetricPlan | MetricsMissing; detail?: MetricPlan | MetricsMissing }>;
-    /** A problem's place in the expanded definition as its place in what the author wrote. */
+    /** A problem's place in the expanded definition, or in a read put at its query's place, as its place in what the author wrote. */
     authorPath: (path: string) => string;
 }
 
-/** The metric's own filter and the block's, both of which hold. Side by side, so they nest no deeper than either. */
-function bothFilters(own: FilterNode | undefined, block: FilterNode | undefined): FilterNode | undefined {
-    if (!own || !block) {
-        return own ?? block;
-    }
-    const all = (node: FilterNode) => ('all' in node ? node.all : [node]);
-    return { all: [...all(own), ...all(block)] };
-}
-
-/** Adds the metrics' tables to a dashboard's sources, each once, under names the author hasn't used. */
+/** Adds the metrics' tables to a dashboard's sources, each once: under the author's name for the same table, else one they haven't used. */
 function sourceNames(sources: Record<string, DashboardSource>) {
-    const names = new Map<string, string>();
+    const names = new Map(Object.entries(sources).map(([name, source]) => [canonicalJson(source), name]));
     return (source: DashboardSource): string => {
-        const key = JSON.stringify(source);
+        const key = canonicalJson(source);
         let name = names.get(key);
         if (name === undefined) {
             // The table's name: a person who can't read it is told which source that is.
@@ -99,30 +115,52 @@ function sourceNames(sources: Record<string, DashboardSource>) {
     };
 }
 
+/** A count of the rows behind each sum of a figure: a sum over none is empty, as one over rows without amounts is. */
+function rowCounts(measures: readonly QueryMeasure[], value: MeasureExpr, taken: ReadonlySet<string>) {
+    const used = new Set(exprMeasures(value).map(({ name }) => name));
+    const counts = new Map<string, { name: string; op: 'count'; where?: FilterNode }>();
+    for (const m of measures) {
+        if ('op' in m && used.has(m.name) && m.op !== 'count' && m.op !== 'count_distinct') {
+            const key = canonicalJson(m.where ?? null);
+            let name = `rows_${counts.size + 1}`;
+            while (taken.has(name)) {
+                name += '_';
+            }
+            counts.set(key, counts.get(key) ?? { name, op: 'count', ...(m.where ? { where: m.where } : {}) });
+        }
+    }
+    // Ten sums, each over rows of its own, leave no room for the last count.
+    return [...counts.values()].slice(0, QUERY_SPEC_LIMITS.measures - measures.length);
+}
+
 /** A metric's own query with what the block chose. */
 function readOf(
     { definition, version }: ResolvedPart,
-    { window, bucket, groupBy, filter }: MetricQueryForm,
+    { window, bucket, groupBy = [], filter }: MetricQueryForm,
     nameSource: (source: DashboardSource) => string,
 ): MetricRead {
-    const { source, time, filter: own, measures } = metricQuery(definition as MetricDefinition);
-    const kept = bothFilters(own, filter);
+    const { source, time, measures = [] } = metricQuery(definition);
+    const kept = metricFilter(definition, filter).filter;
+    const value = definition.value!;
+    const counts = rowCounts(measures, value, new Set([...measures.map((m) => m.name), ...groupBy]));
     return {
         metric: definition.metric,
         version,
         kind: definition.kind as MetricRead['kind'],
         query: {
             source: nameSource(source),
-            measures,
+            measures: [...measures, ...counts],
             // A level has no date, so in a ratio over one the dates are the other part's alone.
             ...(time ? { time: { ...time, ...(bucket ? { bucket } : {}) } } : {}),
             ...(time && window !== undefined ? { window } : {}),
             ...(kept ? { filter: kept } : {}),
-            ...(groupBy ? { groupBy: groupBy.map((field) => ({ field })) } : {}),
+            ...(groupBy.length ? { groupBy: groupBy.map((field) => ({ field })) } : {}),
             // The database's own, never the rows added up: a ratio and a distinct count don't add up.
             totals: true,
         },
         zeroFilled: zeroFilledMeasures(definition),
+        value,
+        rows: counts.map(({ name }) => name),
     };
 }
 
@@ -150,18 +188,23 @@ function planOf(
             ? { metric, unit, numerator: place(parts.numerator), denominator: place(parts.denominator) }
             : { metric, unit, read: place(found) };
     });
-    return { reads, figures, sort: query.sort ?? [], ...(query.compare ? { compare: query.compare } : {}) };
+    const { groupBy: splits = [], bucket, sort = [], compare } = query;
+    return { reads, figures, splits, sort, ...(bucket ? { bucket } : {}), ...(compare ? { compare } : {}) };
 }
 
-/** The query a block shows clients: the one that runs, or for more than one read, a stand-in with the same columns. */
-function shownQuery(plan: MetricPlan | MetricsMissing): SourceQuery {
+/** The query clients get: what the block chose and the answer's columns, whatever it runs as. */
+function shownQuery({ window, filter }: MetricQueryForm, plan: MetricPlan | MetricsMissing): SourceQuery {
     if ('missing' in plan) {
         return { source: plan.missing[0]! };
     }
-    const { query } = plan.reads[0]!;
-    return plan.reads.length === 1
-        ? query
-        : { ...query, measures: plan.figures.map(({ metric }) => ({ name: metric, op: 'count' })) };
+    const { reads, figures, splits, bucket } = plan;
+    return {
+        source: reads[0]!.query.source,
+        measures: figures.map(({ metric }) => ({ name: metric, op: 'count' })),
+        ...(window === undefined ? {} : { window, time: { field: METRIC_TIME_COLUMN, ...(bucket ? { bucket } : {}) } }),
+        ...(splits.length ? { groupBy: splits.map((field) => ({ field })) } : {}),
+        ...(filter ? { filter } : {}),
+    };
 }
 
 /**
@@ -196,9 +239,11 @@ export function expandMetricDashboard(
         const plan = plans.get(name);
         const shown = {
             ...block,
-            ...(plan?.query ? { query: shownQuery(plan.query) } : {}),
-            ...('detail' in block && block.detail && plan?.detail
-                ? { detail: { ...block.detail, query: shownQuery(plan.detail) } }
+            ...('query' in block && isMetricQuery(block.query) && plan?.query
+                ? { query: shownQuery(block.query, plan.query) }
+                : {}),
+            ...('detail' in block && block.detail && isMetricQuery(block.detail.query) && plan?.detail
+                ? { detail: { ...block.detail, query: shownQuery(block.detail.query, plan.detail) } }
                 : {}),
         };
         switch (shown.type) {

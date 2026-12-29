@@ -28,12 +28,14 @@ import {
     querySort,
     queryWindow,
     specPath,
+    type FilterCondition,
     type FilterNode,
     type SpecProblem,
     zodProblems,
 } from '../dataset-query/spec.js';
 import { listFormat } from '../locale.js';
 import { metricName, metricPin, type MetricDefinition } from '../metrics/definition.js';
+import { keptRows } from '../metrics/query.js';
 import type { ResolvedPart } from '../metrics/units.js';
 
 import {
@@ -337,6 +339,49 @@ export function sharedDimensions(metrics: readonly DashboardMetric[]): string[] 
     return first.filter((field) => rest.every((fields) => fields.includes(field)));
 }
 
+/**
+ * A filter as lists of conditions, one of each of which must hold: "and" of
+ * "or", however it is written. Nothing when that takes more than a filter may have.
+ */
+function clauses(node: FilterNode): FilterCondition[][] | undefined {
+    if ('field' in node) {
+        return [[node]];
+    }
+    const members = ('all' in node ? node.all : node.any).map(clauses);
+    let lists: FilterCondition[][] = 'all' in node ? [] : [[]];
+    for (const member of members) {
+        if (!member) {
+            return undefined;
+        }
+        // Any of several "ands": for every way to pick a list from each, one of those picked holds.
+        lists =
+            'all' in node ? [...lists, ...member] : lists.flatMap((list) => member.map((other) => [...list, ...other]));
+        if (lists.reduce((n, list) => n + list.length, 0) > QUERY_SPEC_LIMITS.filterConditions) {
+            return undefined;
+        }
+    }
+    return lists;
+}
+
+/**
+ * A metric's exclusions and a block's filter as one, in the two levels a
+ * query's filter may nest; `tooLong` when that takes more conditions than it may have.
+ */
+export function metricFilter(
+    { exclude }: MetricDefinition,
+    block: FilterNode | undefined,
+): { filter?: FilterNode; tooLong?: true } {
+    const own = keptRows(exclude).filter;
+    if (!own || !block) {
+        const filter = own ?? block;
+        return filter ? { filter } : {};
+    }
+    const lists = clauses({ all: [own, block] });
+    return lists
+        ? { filter: { all: lists.map((list) => (list.length === 1 ? list[0]! : { any: list })) } }
+        : { filter: { all: [own, block] }, tooLong: true };
+}
+
 /** The windows that end today. A balance is known only as it is now, so nothing divides by it for any other. */
 const endsToday = (window: unknown) =>
     window === 'ytd' ||
@@ -449,6 +494,12 @@ function fieldProblems(
     });
     if (filter) {
         conditions(filter, [...path, 'filter']).forEach((c) => fits(c.field, c.path, 'filter_unknown', 'filtered'));
+        const long = metrics.find((m) => readsOf(m).some((def) => metricFilter(def, filter).tooLong));
+        if (long) {
+            const params = { name: long.definition.metric, max: QUERY_SPEC_LIMITS.filterConditions };
+            const message = `With what "${params.name}" leaves out, this filter takes more than ${params.max} conditions: use fewer.`;
+            problem([...path, 'filter'], 'metric_filter_long', message, params);
+        }
     }
     // The answer's columns stand side by side: the steps, the splits and the metrics.
     const columns = [...(bucket ? [METRIC_TIME_COLUMN] : []), ...new Set(groupBy), ...names];
