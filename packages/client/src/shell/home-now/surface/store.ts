@@ -10,6 +10,8 @@ export interface LayoutServer {
     read: () => Promise<StoredHomeLayout | undefined>;
     /** Every change has been saved. */
     settled: () => void;
+    /** Changes with every sign-out and change of person. */
+    epoch?: () => number;
 }
 
 /** `newer`: saved by a later Socio, so never written here. `failed`: kept, to be tried again. */
@@ -28,6 +30,8 @@ const isNewer = (stored: StoredHomeLayout | undefined) =>
 export class LayoutStore {
     private server: StoredHomeLayout;
     private pending: HomeChange[] = [];
+    /** Who was signed in when the waiting changes were made (`shell/owner.ts`). */
+    private epoch: number | undefined;
     private running = false;
     state: SaveState;
     /** The last change added a block the Home, changed elsewhere, had no room for. */
@@ -67,6 +71,16 @@ export class LayoutStore {
         return true;
     }
 
+    /** Another person, or nobody, since these changes were made: none of them is sent. */
+    private signedOver(): boolean {
+        if (this.epoch === this.io.epoch?.()) {
+            return false;
+        }
+        this.pending = [];
+        this.state = 'saved';
+        return true;
+    }
+
     /** A Home from a later version is only read: nothing is left to save over it. */
     private settleNewer(): boolean {
         if (!isNewer(this.server)) {
@@ -82,6 +96,10 @@ export class LayoutStore {
             return;
         }
         this.dropped = false;
+        if (this.epoch !== this.io.epoch?.()) {
+            this.pending = [];
+            this.epoch = this.io.epoch?.();
+        }
         this.pending.push(change);
         this.changed();
         void this.flush();
@@ -96,7 +114,7 @@ export class LayoutStore {
         this.changed();
         let attempts = 0;
         // Read again after every wait: a newer copy may have arrived meanwhile.
-        while (this.pending.length && !this.settleNewer()) {
+        while (this.pending.length && !this.settleNewer() && !this.signedOver()) {
             const change = this.pending[0]!;
             try {
                 const next = rebaseHome(change, this.server.layout);
@@ -106,7 +124,7 @@ export class LayoutStore {
                 this.dropped ||= droppedBy(change, next).length > 0;
                 attempts = 0;
             } catch (error) {
-                if (this.settleNewer()) {
+                if (this.settleNewer() || this.signedOver()) {
                     break;
                 }
                 attempts += 1;
@@ -125,6 +143,10 @@ export class LayoutStore {
                 }
                 if (code === 'workspace.home_layout_conflict' && attempts < ATTEMPTS) {
                     const latest = await this.io.read().catch(() => undefined);
+                    // A later version's Home may have been adopted while this was read.
+                    if (this.settleNewer() || this.signedOver()) {
+                        break;
+                    }
                     if (latest) {
                         this.take(latest);
                         continue;
