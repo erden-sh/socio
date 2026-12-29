@@ -77,14 +77,18 @@ function surface(stored: StoredHomeLayout, phone = false) {
     return {
         open: () => show(stored),
         show,
-        /** A finger held still on a block until it is picked up. */
-        press: async (id: string) => {
-            await act(async () => {
-                press({ ...pressed('touch'), target: document.createElement('div') } as never, id);
-                await new Promise((done) => setTimeout(done, 450));
-            });
+        /** A finger held on a block until it is picked up, drifting that much on the way. */
+        press: async (id: string, drift = 0) => {
+            await act(async () => press({ ...pressed('touch'), target: document.createElement('div') } as never, id));
+            await pointer('pointermove', 10, 10 + drift);
+            await act(() => new Promise((done) => setTimeout(done, 450)));
         },
-        lift: () => pointer('pointerup', 10, 10),
+        /** The finger moves, and stays long enough for the others to make way. */
+        slide: async (y: number) => {
+            await pointer('pointermove', 10, y);
+            await act(() => new Promise((done) => setTimeout(done, 150)));
+        },
+        lift: (y = 10) => pointer('pointerup', 10, y),
         /** A mouse press on a block, and a first move that starts the gesture. */
         hold: async (id: string, edge?: 's' | 'e') => {
             await act(async () =>
@@ -189,5 +193,44 @@ it.each([
     await page.hold('waiting', edge);
     await page.release();
     expect(saved[0]!.canvas!.find((item) => item.id === 'waiting')![kept]).toBe(value);
+    page.close();
+});
+
+const orderOf = (layout: HomeLayout) => layout.boxed.map((item) => item.id);
+
+it('counts no movement a finger made while still holding', async () => {
+    server();
+    const page = surface({ revision: 1, layout: defaultHomeLayout() }, true);
+    await page.open();
+    await page.press('waiting', 6);
+    await page.lift(16);
+    expect(saved).toEqual([]);
+    page.close();
+});
+
+it.each([0, 6])('keeps a folded block in its place for a small move after a %s px drift', async (drift) => {
+    server();
+    const start = defaultHomeLayout();
+    const page = surface({ revision: 1, layout: start }, true);
+    await page.open();
+    await page.press('waiting', drift);
+    await page.slide(16 + drift);
+    await page.lift(16 + drift);
+    expect(orderOf(saved[0] ?? start)).toEqual(orderOf(start));
+    page.close();
+});
+
+it.each([1, 2])('keeps a %s-column block that wide when it is stretched down', async (span) => {
+    server();
+    const start = defaultHomeLayout();
+    const layout = {
+        ...start,
+        boxed: start.boxed.map((item) => (item.id === 'waiting' ? { ...item, x: 0, span } : item)),
+    };
+    const page = surface({ revision: 1, layout });
+    await page.open();
+    await page.hold('waiting', 's');
+    await page.release();
+    expect(saved[0]!.boxed.find((item) => item.id === 'waiting')!.span).toBe(span);
     page.close();
 });

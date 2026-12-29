@@ -147,8 +147,10 @@ export function useGesture({
         let frame = 0;
         /** Cleaned up: a frame or timer already running schedules nothing more. */
         let over = false;
-        /** The pointer has gone somewhere since the press: until then nothing changes places. */
+        /** The pointer has gone somewhere since the block was picked up: until then nothing changes places. */
         let travelled = false;
+        /** Where it was picked up: what a finger drifted while holding is no movement. */
+        let picked = origin;
 
         function begin() {
             const now = live.current;
@@ -219,6 +221,9 @@ export function useGesture({
                 others: others.filter((o) => o.id !== blockId),
                 /** Everything, as it stood when picked up. */
                 all: others,
+                /** A phone's folded stack is elsewhere than the finger: how far, once it moves. */
+                folded: item.h === FOLDED,
+                shift: undefined as number | undefined,
                 index: undefined as number | undefined,
                 wanted: { key: '', since: 0 },
                 dwell: 0,
@@ -257,7 +262,13 @@ export function useGesture({
                     // Folding moved the others under a still finger; that is no choice of place.
                     s.gesture = { kind: 'drag', id: s.id, rect: free, items: s.all, guides: [] };
                 } else {
-                    const spot = placeDragged(s.others, s.item, free, now.width, now.phone, s.index);
+                    if (s.folded && s.shift === undefined) {
+                        // Measured from the first movement, once the folded page has settled: the
+                        // block starts from its own place in the stack.
+                        s.shift = free.y - pack(s.all, now.width, now.phone).rects.get(s.id)!.y;
+                    }
+                    const inStack = { ...free, y: free.y - (s.shift ?? 0) };
+                    const spot = placeDragged(s.others, s.item, inStack, now.width, now.phone, s.index);
                     const key = spot.items.map((o) => `${o.id}:${o.x}`).join();
                     if (key !== s.wanted.key) {
                         s.wanted = { key, since: performance.now() };
@@ -302,11 +313,15 @@ export function useGesture({
                     : LISTS.has(s.type)
                       ? listHeight(rows)
                       : Math.round(h / HOME_STEP) * HOME_STEP;
-                s.snapped = {
-                    span: west ? Math.min(span, col + s.item.span) : Math.min(span, COLUMNS - col),
-                    x: west ? Math.max(0, col + s.item.span - span) : col,
-                    h: tall,
-                };
+                // Only a side handle changes the columns: a narrow block stretched down stays narrow.
+                s.snapped =
+                    east || west
+                        ? {
+                              span: west ? Math.min(span, col + s.item.span) : Math.min(span, COLUMNS - col),
+                              x: west ? Math.max(0, col + s.item.span - span) : col,
+                              h: tall,
+                          }
+                        : { span: s.item.span, x: col, h: tall };
                 const item = { id: s.id, x: s.snapped.x, span: s.snapped.span, h: tall };
                 // What was above stays above; the rest makes room below.
                 const above = s.others.filter((o) => now.resting.rects.get(o.id)!.y < s.start.y);
@@ -340,6 +355,10 @@ export function useGesture({
         };
 
         const start = () => {
+            if (hold) {
+                picked = last;
+                travelled = false;
+            }
             session = begin();
             clearTimeout(hold);
             if (!session) {
@@ -363,7 +382,7 @@ export function useGesture({
             }
             last = { x: e.clientX, y: e.clientY };
             const far = Math.hypot(last.x - origin.x, last.y - origin.y);
-            travelled ||= far > 4;
+            travelled ||= Math.hypot(last.x - picked.x, last.y - picked.y) > 4;
             if (session) {
                 update();
             } else if (hold) {
