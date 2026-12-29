@@ -55,7 +55,6 @@ import {
     DASHBOARD_BLOCK_TYPES,
     DASHBOARD_LIMITS,
     DASHBOARDS_SCHEMA,
-    withSchemaRef,
     checkSides,
     readDashboardDefinition,
     readerForm,
@@ -755,7 +754,7 @@ export class Dashboards {
             spaceId,
             createdFor: draftsOnly(writer) ? userId : null,
             title: checked.definition.title,
-            definition: withSchemaRef(checked.definition),
+            definition: checked.definition,
             version: 1,
             status: 'draft',
             createdAt: at,
@@ -787,7 +786,8 @@ export class Dashboards {
      * socio changes drafts only (`403 dashboards.drafts_only`), and a draft
      * published while it worked is not changed: that is a conflict. A
      * published dashboard changes at once, so its blocking checks must pass
-     * on the new definition (`mustPass`). `partial`: the client was sent the
+     * on the new definition (`mustPass`). A save that changes nothing makes
+     * no version. `partial`: the client was sent the
      * reader's form (`readerForm`), so its save would lose what that leaves out.
      */
     async update(
@@ -826,6 +826,11 @@ export class Dashboards {
             throw await conflict(d);
         }
         const definition = this.valid(reader, body.definition);
+        // Nothing changed, a `$schema` sent with it aside: no new version.
+        if (JSON.stringify(definition) === JSON.stringify(d.definition)) {
+            await this.ports.repo.dropSchemaRef(id);
+            return (await this.read(reader, id)).answer;
+        }
         if (d.status === 'published') {
             await this.mustPass(reader, id, definition);
         }
@@ -833,7 +838,7 @@ export class Dashboards {
             id,
             {
                 title: definition.title,
-                definition: withSchemaRef(definition),
+                definition,
                 updatedBy: userId,
                 updatedAt: this.now(),
                 updatedVia: writerVia(writer),

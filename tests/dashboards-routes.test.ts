@@ -21,7 +21,12 @@ import type {
     DashboardValidation,
     DashboardVersionsResponse,
 } from '@socio/shared/dashboards/api';
-import { compareCheck, countCheck, DASHBOARD_LIMITS } from '@socio/shared/dashboards/definition';
+import {
+    compareCheck,
+    countCheck,
+    DASHBOARD_LIMITS,
+    DASHBOARD_SCHEMA_PATH as SCHEMA_PATH,
+} from '@socio/shared/dashboards/definition';
 import type { DatasetView } from '@socio/shared/data-types';
 
 import { DEFAULT_MOCK_USERS } from '../src/server/auth/config.js';
@@ -1337,21 +1342,16 @@ it('says so when a table and its detail make too many switch combinations to che
     expect(refused.problems[0]!.message).toContain('more than 64 queries');
 });
 
-it('serves the definition’s JSON Schema from its own address and stamps $schema on a save', async () => {
+it('serves the definition’s JSON Schema from its own address', async () => {
     const f = await fixture();
     const served = await f.alice('/dashboards/schema/1.json');
     expect(served.status).toBe(200);
     expect(served.headers.get('content-type')).toContain('application/schema+json');
     expect(await served.json()).toMatchObject({ $id: '/api/dashboards/schema/1.json', type: 'object' });
     expect((await f.alice('/dashboards/schema/2.json')).status).toBe(404);
-    const made = await json<DashboardResponse>(
-        f.alice('/dashboards', 'POST', { definition: definitionOf(f.dataset.id) }),
-        201,
-    );
-    expect(made.dashboard.definition).toMatchObject({ $schema: '/api/dashboards/schema/1.json', schema: 1 });
 });
 
-it('keeps a definition at the size limit valid once a save adds $schema', async () => {
+it('takes a definition at the size limit, a $schema beside it not counted', async () => {
     const f = await fixture();
     /** `definitionOf`, filled with notes to exactly `bytes` of JSON. */
     const sized = (bytes: number) => {
@@ -1386,22 +1386,14 @@ it('keeps a definition at the size limit valid once a save adds $schema', async 
     expect(refused.problems.map((p) => p.code)).toEqual(['dashboard_too_large']);
 
     const { dashboard } = await json<DashboardResponse>(
-        f.alice('/dashboards', 'POST', { definition: sized(limit) }),
+        f.alice('/dashboards', 'POST', { definition: { $schema: SCHEMA_PATH, ...sized(limit) } }),
         201,
     );
-    // Stored with its `$schema`, it saves again as it was read, and publishes.
-    expect(Buffer.byteLength(JSON.stringify(dashboard.definition))).toBeGreaterThan(limit);
+    expect(Buffer.byteLength(JSON.stringify(dashboard.definition))).toBe(limit);
     const saved = await json<DashboardResponse>(
         f.alice(`/dashboards/${dashboard.id}`, 'PUT', { baseVersion: 1, definition: dashboard.definition }),
     );
-    // A definition from before `$schema` gets it on an update, at the same limit.
-    const updated = await json<DashboardResponse>(
-        f.alice(`/dashboards/${dashboard.id}`, 'PUT', {
-            baseVersion: saved.dashboard.version,
-            definition: sized(limit),
-        }),
-    );
-    expect(updated.dashboard.definition).toEqual(dashboard.definition);
+    expect(saved.dashboard).toEqual(dashboard);
     await json<DashboardResponse>(f.alice(`/dashboards/${dashboard.id}/publish`, 'POST', {}));
 });
 
@@ -2003,4 +1995,83 @@ it('counts only others who can’t read the data, never the person asking', asyn
     await json(f.bob(`/dashboards/${id}/draft`, 'POST', { baseVersion: 3 }));
     expect(await ask()).toEqual(alone);
     expect(await ask('?as=published')).toEqual(others);
+});
+
+/** v0.78.0's rule for a definition's top level: these keys and no other. A release we may go back to reads what we store. */
+const V0_78_0 = z.strictObject({
+    schema: z.literal(1),
+    title: z.string(),
+    sources: z.record(z.string(), z.unknown()),
+    layout: z.unknown(),
+    blocks: z.record(z.string(), z.unknown()),
+    ...Object.fromEntries(
+        ['description', 'timeZone', 'parameters', 'checks'].map((key) => [key, z.unknown().optional()]),
+    ),
+});
+/** Every definition stored of a dashboard: the current one, then its versions, newest first. */
+const storedOf = (f: Awaited<ReturnType<typeof fixture>>, id: string) =>
+    [
+        ...f.db.prepare('SELECT definition FROM dashboards WHERE id=?').all(id),
+        ...f.db.prepare('SELECT definition FROM dashboard_versions WHERE dashboardId=? ORDER BY version DESC').all(id),
+    ].map((row) => JSON.parse(String(row.definition)) as unknown);
+
+it('stores a definition exactly as sent, its $schema aside, so the release before can still save it', async () => {
+    const f = await fixture();
+    // Uses only what v0.78.0 has. Anything a save adds by itself fails here, whatever it is and however deep.
+    const sent = runnable(f.dataset.id);
+    const changed = { ...sent, title: 'Changed' };
+    const id = await makeDraft(f, { $schema: SCHEMA_PATH, ...sent });
+    await json(
+        f.alice(`/dashboards/${id}`, 'PUT', { baseVersion: 1, definition: { ...changed, $schema: SCHEMA_PATH } }),
+    );
+    await json(f.alice(`/dashboards/${id}/publish`, 'POST'));
+    const last = await json<DashboardResponse>(
+        f.alice(`/dashboards/${id}/share`, 'POST', { baseVersion: 3, spaceId: f.spaceId }),
+    );
+    expect(last.dashboard.definition).toEqual(changed);
+    const stored = storedOf(f, id);
+    expect(stored).toEqual([changed, changed, changed, changed, sent]);
+    stored.forEach((definition) => V0_78_0.parse(definition));
+    expect(V0_78_0.safeParse({ $schema: SCHEMA_PATH, ...sent }).success).toBe(false);
+});
+
+it('makes no version of a save that changes nothing but $schema', async () => {
+    const f = await fixture();
+    const definition = definitionOf(f.dataset.id);
+    const id = await makeDraft(f, definition);
+    const before = await json<DashboardResponse>(f.alice(`/dashboards/${id}`));
+    for (const same of [definition, { $schema: SCHEMA_PATH, ...definition }]) {
+        expect(await json(f.alice(`/dashboards/${id}`, 'PUT', { baseVersion: 1, definition: same }))).toEqual(before);
+    }
+    expect((await json<DashboardVersionsResponse>(f.alice(`/dashboards/${id}/versions`))).versions).toHaveLength(1);
+    // A real change still does, and an unchanged save of a version behind is still a conflict.
+    await json(f.alice(`/dashboards/${id}`, 'PUT', { baseVersion: 1, definition: { ...definition, title: 'New' } }));
+    expect(await codeOf(f.alice(`/dashboards/${id}`, 'PUT', { baseVersion: 1, definition }), 409)).toBe(
+        'dashboards.conflict',
+    );
+});
+
+it('leaves a stored $schema out of every answer, and drops it at the next save or publish', async () => {
+    const f = await fixture();
+    const definition = definitionOf(f.dataset.id);
+    const id = await makeDraft(f, definition);
+    const stamp = () =>
+        f.db
+            .prepare(`UPDATE dashboards SET definition=json_set(definition, '$."$schema"', ?) WHERE id=?`)
+            .run(SCHEMA_PATH, id);
+    const save = (baseVersion: number, title: string) =>
+        f.alice(`/dashboards/${id}`, 'PUT', { baseVersion, definition: { ...definition, title } });
+    stamp();
+    expect((await json<DashboardResponse>(f.alice(`/dashboards/${id}`))).dashboard.definition).toEqual(definition);
+    const behind = await json<{ current: DashboardResponse['dashboard'] }>(save(9, 'New'), 409);
+    expect(behind.current.definition).toEqual(definition);
+    // Unchanged: no version, but the line goes.
+    expect((await json<DashboardResponse>(save(1, definition.title))).dashboard.version).toBe(1);
+    expect(storedOf(f, id)).toEqual([definition, definition]);
+    stamp();
+    await json(save(1, 'New'));
+    stamp();
+    await json(f.alice(`/dashboards/${id}/publish`, 'POST'));
+    const changed = { ...definition, title: 'New' };
+    expect(storedOf(f, id)).toEqual([changed, changed, changed, definition]);
 });

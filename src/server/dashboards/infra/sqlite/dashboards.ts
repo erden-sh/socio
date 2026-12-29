@@ -2,6 +2,7 @@ import { and, asc, count, desc, eq, inArray, isNotNull, isNull, or, sql, type SQ
 
 import type { SqliteData } from '@socio/data/open';
 import { DASHBOARD_EVENTS, type DashboardEvent, type DashboardState } from '@socio/shared/dashboards/api';
+import { withoutSchemaRef } from '@socio/shared/dashboards/definition';
 
 import {
     viaOf,
@@ -30,6 +31,9 @@ const { definition: _definition, ...summaryColumns } = {
     updatedVia: d.updatedVia,
     publishedAt: d.publishedAt,
 };
+const SCHEMA_REF = '$."$schema"';
+/** The stored definition without a `$schema` (`withoutSchemaRef`). */
+const withoutRef = sql`json_remove(${d.definition}, ${SCHEMA_REF})`;
 const columns = { ...summaryColumns, definition: d.definition };
 /**
  * What a list shows of each definition, taken out by SQLite's JSON
@@ -67,7 +71,8 @@ export class SqliteDashboards implements DashboardRepository {
     }
 
     async get(id: string) {
-        return (await this.db.select(columns).from(d).where(live(id)).get()) as StoredDashboard | undefined;
+        const row = (await this.db.select(columns).from(d).where(live(id)).get()) as StoredDashboard | undefined;
+        return row && { ...row, definition: withoutSchemaRef(row.definition) };
     }
 
     async candidates(userId: string, spaceIds: readonly string[]) {
@@ -155,6 +160,16 @@ export class SqliteDashboards implements DashboardRepository {
         });
     }
 
+    dropSchemaRef(id: string) {
+        return this.write('drop a dashboard’s $schema', async () => {
+            await this.db
+                .update(d)
+                .set({ definition: withoutRef })
+                .where(and(live(id), sql`json_type(${d.definition}, ${SCHEMA_REF}) IS NOT NULL`))
+                .run();
+        });
+    }
+
     publish(id: string, by: string, at: number, baseVersion: number) {
         return this.happened('published', id, by, at, baseVersion);
     }
@@ -175,7 +190,7 @@ export class SqliteDashboards implements DashboardRepository {
             const version = baseVersion + 1;
             const { changes } = await this.db
                 .update(d)
-                .set({ ...change, updatedAt: at, updatedBy: by, updatedVia: null, version })
+                .set({ ...change, definition: withoutRef, updatedAt: at, updatedBy: by, updatedVia: null, version })
                 .where(and(live(id), from, eq(d.version, baseVersion)))
                 .run();
             if (Number(changes) === 0) {

@@ -49,7 +49,7 @@ export type DashboardMove = Exclude<DashboardEvent, 'published'>;
 
 /** Dashboards' storage (CB-452). Writes are units of work; every update names the version it starts from. */
 export interface DashboardRepository {
-    /** A live (not deleted) dashboard. */
+    /** A live (not deleted) dashboard, its definition without `$schema` (`withoutSchemaRef`). */
     get(id: string): Promise<StoredDashboard | undefined>;
     /** Live dashboards that are personal to `userId`, made for them, or in one of `spaceIds`. */
     candidates(userId: string, spaceIds: readonly string[]): Promise<StoredDashboardListing[]>;
@@ -73,6 +73,8 @@ export interface DashboardRepository {
         baseVersion: number,
         options?: { draftOnly?: boolean },
     ): Promise<boolean>;
+    /** Takes a `$schema` an unreleased build stored out of the definition, at the same version. */
+    dropSchemaRef(id: string): Promise<void>;
     /**
      * A draft published by `by` at `at` as version `baseVersion + 1` (a history
      * entry with the same definition); false when it isn't a live draft at
