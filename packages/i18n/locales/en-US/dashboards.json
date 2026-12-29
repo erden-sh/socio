@@ -110,6 +110,7 @@
         "title": "Edit {{title}}",
         "subtitle": "The definition as JSON. Every query is checked against its source when you save.",
         "json": "Definition (JSON)",
+        "keys": "Ctrl+Space suggests what fits, F8 goes to the next problem, and Tab leaves the editor.",
         "where": "Where",
         "personal": "Personal",
         "check": "Check",

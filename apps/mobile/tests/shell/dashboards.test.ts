@@ -6,7 +6,12 @@ import {
     type DashboardRunResponse,
     type DashboardSummary,
 } from '@socio/shared/dashboards/api';
-import { readDashboardDefinition, type ReadDefinition } from '@socio/shared/dashboards/definition';
+import {
+    checkDashboardDefinition,
+    readDashboardDefinition,
+    readerForm,
+    type ReadDefinition,
+} from '@socio/shared/dashboards/definition';
 import {
     futureBlockDashboard,
     salesDashboard,
@@ -651,4 +656,31 @@ describe('a table’s columns on a phone (CB-452)', () => {
             expect(layout.width).toBe(TABLE_LABEL_MIN + columns * (TABLE_FIGURE_MIN + TABLE_GAP));
         }
     });
+});
+
+it('shows a share a text binds, on the definition a reader gets', () => {
+    // Both read the dashboard without `?form=edit`, where the check is a stand-in count.
+    const stored = {
+        ...salesDashboard,
+        blocks: {
+            ...salesDashboard.blocks,
+            summary: { type: 'text', title: 'Summary', markdown: 'Without a region: {{ check.has_region.share }}.' },
+        },
+        checks: [
+            ...salesDashboard.checks!,
+            {
+                name: 'has_region',
+                label: 'Orders have a region',
+                share: { source: 'orders', where: { field: 'region', op: 'is_empty' }, of: { op: 'count' }, max: 0.02 },
+            },
+        ],
+    };
+    expect(checkDashboardDefinition(stored).ok).toBe(true);
+    const def = readDashboardDefinition(readerForm(stored))!;
+    expect(def.checks!.at(-1)).toHaveProperty('count');
+    const figures = { status: 'fail' as const, share: 14 / 124, max: 0.02, rows: 124, unmatched: 14 };
+    const share = { name: 'has_region', label: 'Orders have a region', at: 0, ...figures };
+    const run = { ...salesRun, checks: [...salesRun.checks, share] };
+    const summary = byName(blocks(run, { definition: def }), 'summary');
+    expect(summary.kind === 'text' && summary.markdown).toBe('Without a region: **11\\.3\\%**.');
 });

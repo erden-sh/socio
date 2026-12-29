@@ -428,30 +428,20 @@ export const shareCheck = z
         share: z
             .object({
                 source: dashboardName,
-                where: z
-                    .unknown()
-                    .describe('The condition of the rows that count against the limit, such as no region.'),
-                of: z
-                    .discriminatedUnion('op', [
-                        z.object({ op: z.literal('count') }).strict(),
-                        z
-                            .object({
-                                op: z.literal('sum'),
-                                field: z
-                                    .unknown()
-                                    .describe('A number field. Its amounts must all be positive or all negative.'),
-                            })
-                            .strict(),
-                    ])
-                    .describe('What the share is of: the rows, or the sum of a field.'),
-                max: z
-                    .number()
-                    .min(0)
-                    .lt(1, 'Write the limit as a fraction below 1: 0.02 is 2%.')
-                    .describe('The largest share that passes, as a fraction: 0.02 is 2%.'),
-                filter: z.unknown().optional().describe('The rows to look at; all when absent.'),
-                time: z.unknown().optional().describe('The date field the window reads.'),
-                window: z.unknown().optional().describe('The dates to look at; all when absent.'),
+                where: z.unknown(),
+                of: z.discriminatedUnion('op', [
+                    z.object({ op: z.literal('count') }).strict(),
+                    z
+                        .object({
+                            op: z.literal('sum'),
+                            field: z.unknown(),
+                        })
+                        .strict(),
+                ]),
+                max: z.number().min(0).lt(1, 'Write the limit as a fraction below 1: 0.02 is 2%.'),
+                filter: z.unknown().optional(),
+                time: z.unknown().optional(),
+                window: z.unknown().optional(),
             })
             .strict(),
     })
@@ -564,6 +554,70 @@ export const dashboardDefinition = z
 export type DashboardDefinition = z.infer<typeof dashboardDefinition>;
 
 /**
+ * What an editor says about a field: the definition's own fields, and
+ * those further in, by name. They go into the JSON Schema only, not on the
+ * zod schemas, which every page's bundle holds.
+ */
+const FIELD_HELP: Record<string, string> = {
+    schema: 'The version of this format.',
+    title: 'The dashboard’s name, in the list and at the top of its page.',
+    description: 'A line under the title.',
+    timeZone: 'The time zone days and months are counted in: "workspace" (the default) or an IANA zone.',
+    sources: 'The dataset tables and plugin sources the blocks read, each by a name of your own.',
+    parameters: 'The settings above the blocks that a reader can change.',
+    layout: 'The rows of the page, and the blocks in each by name.',
+    blocks: 'What the dashboard shows, each block by a name the layout uses.',
+    checks: 'Comparisons that say whether the figures can be trusted.',
+};
+const INNER_FIELD_HELP: Record<string, string> = {
+    verified: 'Which rows count as verified.',
+    remember: 'Where the reader’s choice is kept: for the person on any device (the default), or in the link only.',
+    widths: 'Relative widths, one per block; equal without it.',
+    query: 'The figures to read: a query on one of the sources, or { "block": … } to share another block’s.',
+    unverifiedWhen: 'Checks that, when not passing, mark the block’s figures unverified.',
+    better: 'Which direction of change is good.',
+    x: 'The column along the x axis. Without it, the query’s time column.',
+    warnWhen: 'When the tile shows a warning.',
+    visibleWhen: 'When the callout shows; always, without it.',
+    showExcluded: 'Show the unverified figures left out of the total, as their own row.',
+    share: 'How much of the data has a problem, as a share, and the most allowed.',
+    severity: '"info" lists the check under known gaps; it never fails the status.',
+    onFail: '"block" stops publishing, and saves of a published dashboard, until the check passes; "mark" (the default) stops nothing.',
+};
+/** The fields of a check's own kind, whose names mean something else further out. */
+const CHECK_FIELD_HELP: Record<string, Record<string, string>> = {
+    share: {
+        source: 'The source to read, by its name in "sources".',
+        where: 'The condition of the rows that count against the limit, such as an empty region.',
+        of: 'What the share is of: the rows, or the sum of a field.',
+        field: 'A number field whose amounts are all positive or all negative.',
+        max: 'The largest share that passes, as a fraction below 1: 0.02 is 2%.',
+        filter: 'The rows to look at; all without it.',
+        time: 'The date field the window reads.',
+        window: 'The dates to look at; all without it.',
+    },
+};
+/** Adds each field's words to every `properties` in the schema. `inner`: the words of the fields further in. */
+function describeFields(node: unknown, help: Record<string, string>, inner = INNER_FIELD_HELP): void {
+    if (!node || typeof node !== 'object') {
+        return;
+    }
+    for (const [key, value] of Object.entries(node)) {
+        if (key === 'properties') {
+            for (const [name, field] of Object.entries(value as Record<string, Record<string, unknown>>)) {
+                if (help[name]) {
+                    field.description = help[name];
+                }
+                const words = Object.hasOwn(CHECK_FIELD_HELP, name) ? { ...inner, ...CHECK_FIELD_HELP[name] } : inner;
+                describeFields(field, words, words);
+            }
+        } else {
+            describeFields(value, inner, inner);
+        }
+    }
+}
+
+/**
  * The JSON Schema (draft 2020-12) of what a save accepts, generated from
  * `dashboardDefinition` so it can't drift. It carries the shape, the
  * limits and the closed enums; the rules between parts and the live
@@ -573,6 +627,7 @@ export function dashboardDefinitionJsonSchema(): Record<string, unknown> {
     const json = z.toJSONSchema(dashboardDefinition, { unrepresentable: 'any', io: 'input' }) as {
         properties: Record<string, unknown>;
     };
+    describeFields(json, FIELD_HELP);
     json.properties.$schema = {
         type: 'string',
         description: 'Where this schema is served; keep it as it is.',

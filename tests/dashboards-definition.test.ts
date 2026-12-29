@@ -988,6 +988,19 @@ describe('the definition’s JSON Schema ($schema)', () => {
         );
         expect(withSchemaRef<{ $schema?: string }>({}).$schema).toBe(DASHBOARD_SCHEMA_PATH);
     });
+
+    it('describes the fields, which editors show on hover', () => {
+        const { properties } = dashboardDefinitionJsonSchema() as {
+            properties: Record<string, { description?: string }>;
+        };
+        for (const [name, field] of Object.entries(properties)) {
+            expect(field.description, name).toBeTruthy();
+        }
+        // Further in, a name means what it means there.
+        const json = JSON.stringify(dashboardDefinitionJsonSchema());
+        expect(json).toContain('Which direction of change is good.');
+        expect(json.split('A line under the title.')).toHaveLength(2);
+    });
 });
 
 it('takes onFail on a check, except blocking on an informational one', () => {
@@ -1148,8 +1161,15 @@ describe('a share check', () => {
         expect(shape.required).toEqual(['source', 'where', 'of', 'max']);
         expect(shape.properties.max).toMatchObject({ minimum: 0, exclusiveMaximum: 1 });
         for (const [name, property] of Object.entries<Json>(shape.properties)) {
-            expect(name === 'source' || property.description, name).toBeTruthy();
+            expect(property.description, name).toBeTruthy();
         }
+        expect(shape.properties.of.anyOf ?? shape.properties.of.oneOf).toContainEqual(
+            expect.objectContaining({ required: ['op', 'field'] }),
+        );
+        // The words of a share's fields stay in it.
+        const count = kinds.find((k: Json) => k.properties.count).properties.count;
+        expect(count.properties.where.description).toBeUndefined();
+        expect(shape.description).toContain('share');
     });
 });
 
