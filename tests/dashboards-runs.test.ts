@@ -364,7 +364,8 @@ it('has no detail for a segment row when the detail reads in another zone', asyn
     const run = async (zone?: string) => {
         const { runs, ran } = runner(async () => parent);
         const b = block(zone);
-        const answer = await runs.detail('ada', definition(), b as never, '["Early"]', {}, ctx, how);
+        const opened = { table: { query: b.query }, detail: { query: b.detail }, label: b.label };
+        const answer = await runs.detail('ada', definition(), opened as never, '["Early"]', {}, ctx, how);
         return { answer, ran: ran.length };
     };
     // The segment's rules read days in the table's zone: another zone's detail would miss rows.

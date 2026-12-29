@@ -2,7 +2,7 @@
 // is of this one, across leap days, short months, New Year and clock changes.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { comparedRange, comparedSteps } from '@socio/shared/dashboards/metric-compare';
+import { comparedDates, comparedRange, comparedSteps } from '@socio/shared/dashboards/metric-compare';
 import { addDays, todayIn, windowRange } from '@socio/shared/dataset-query/dates';
 import type { QueryWindow } from '@socio/shared/dataset-query/spec';
 
@@ -88,6 +88,59 @@ describe('the dates a window is compared with', () => {
                 expect(start <= to && to < from, `${JSON.stringify(window)} on ${today}`).toBe(true);
                 if (typeof window === 'object') {
                     expect(addDays(to, 1), `${JSON.stringify(window)} on ${today}`).toBe(from);
+                }
+            }
+        }
+    });
+});
+
+describe('some of a window’s days', () => {
+    const beside = (
+        window: QueryWindow,
+        compare: 'previous' | 'previous_year',
+        from: string,
+        to: string,
+        at: string,
+    ) => {
+        const dates = comparedDates(window, compare, { from, to }, at);
+        return dates && `${dates.from}..${dates.to}`;
+    };
+    const later = '2029-12-31';
+
+    it('are compared with the days as far back as the window’s are', () => {
+        const quarter = between('2025-09-01', '2025-11-30');
+        expect(beside(quarter, 'previous', '2025-11-01', '2025-11-30', later)).toBe('2025-08-02..2025-08-31');
+        expect(beside(quarter, 'previous', '2025-09-01', '2025-09-30', later)).toBe('2025-06-02..2025-07-01');
+        expect(beside(last(12, 'month'), 'previous', '2026-12-01', '2026-12-31', '2026-12-12')).toBe(
+            '2025-12-01..2025-12-12',
+        );
+        // Only its days in the window count, and those that have come.
+        expect(beside(between('2025-11-10', '2025-11-20'), 'previous', '2025-11-01', '2025-11-30', later)).toBe(
+            '2025-10-30..2025-11-09',
+        );
+        expect(beside(quarter, 'previous', '2025-12-01', '2025-12-31', later)).toBeNull();
+        expect(beside(quarter, 'previous', '2025-11-20', '2025-11-20', '2025-11-12')).toBeNull();
+    });
+
+    it('go with the same dates, and all of a month with all of the earlier one', () => {
+        const years = between('2028-01-01', '2029-12-31');
+        expect(beside(years, 'previous_year', '2029-02-01', '2029-02-28', later)).toBe('2028-02-01..2028-02-29');
+        expect(beside(years, 'previous_year', '2029-02-28', '2029-02-28', later)).toBe('2028-02-28..2028-02-28');
+        expect(beside(years, 'previous_year', '2028-02-29', '2028-02-29', later)).toBeNull();
+        expect(beside(years, 'previous_year', '2028-02-29', '2028-03-06', later)).toBe('2027-03-01..2027-03-06');
+    });
+
+    it('are, day by day, the ones a chart of days draws beside them', () => {
+        const windows = [last(10, 'day'), last(3, 'month'), 'ytd', 'this_month', 'trailing_12_months'] as const;
+        for (const today of ['2028-02-29', '2028-03-31', '2029-03-01']) {
+            for (const window of [...windows, 'previous_month', between('2028-02-20', '2028-04-05')] as const) {
+                for (const compare of ['previous', 'previous_year'] as const) {
+                    const steps = [...comparedSteps(window, compare, 'day', today)];
+                    // A window of one day is held against all it is compared with.
+                    for (const [day, then] of steps.length > 1 ? steps : []) {
+                        const same = then && `${then}..${then}`;
+                        expect(beside(window, compare, day, day, today), `${JSON.stringify(window)} ${day}`).toBe(same);
+                    }
                 }
             }
         }
