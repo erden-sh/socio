@@ -5,6 +5,7 @@
  * cut, and nothing a person's screen needs is in them.
  */
 import { DataError } from '@socio/foundation/dataspace/data-error';
+import type { QueryWindow } from '@socio/shared/dataset-query/spec';
 import { formatCell } from '@socio/shared/dataset-views/format';
 import { APP_LOCALE } from '@socio/shared/locale';
 import {
@@ -13,7 +14,7 @@ import {
     type QueryMetricInput,
     type ReadMetricInput,
 } from '@socio/shared/metrics/agent-tools';
-import { METRIC_ROUTE_CODES, type MetricSummary } from '@socio/shared/metrics/api';
+import { METRIC_ROUTE_CODES, type MetricFigure, type MetricSummary } from '@socio/shared/metrics/api';
 import { RANGE_EXAMPLES, rangeWindow } from '@socio/shared/metrics/range-text';
 import type { MetricUnit } from '@socio/shared/metrics/units';
 
@@ -40,7 +41,7 @@ const cut = (text: string, most: number) => {
 const unitWords = (unit: MetricUnit) =>
     unit.unit !== 'money' ? unit.unit : unit.minorUnits ? `${unit.currency}, stored in minor units` : unit.currency;
 /** Which kind of money: its definition's, or for a ratio that is an amount, its part's. */
-const basisOf = ({ unit }: MetricSummary) => (unit.unit === 'money' ? { basis: unit.basis } : {});
+const basisOf = ({ unit }: Pick<MetricSummary, 'unit'>) => (unit.unit === 'money' ? { basis: unit.basis } : {});
 
 /** A currency's code, and the digits its amounts have after the point. */
 const currencyDigits = (currency: string) =>
@@ -70,8 +71,8 @@ const written = (value: number, unit: MetricUnit, timeZone: string) =>
     );
 
 /** The labels of what a metric leaves out, the first few of them. */
-function leavesOut({ leavesOut: labels }: MetricSummary) {
-    if (!labels) {
+function leavesOut({ leavesOut: labels }: Pick<MetricSummary, 'leavesOut'>) {
+    if (!labels?.length) {
         return {};
     }
     const more = labels.length - LISTED_EXCLUSIONS;
@@ -98,6 +99,13 @@ function listed(m: MetricSummary) {
 
 const REFUSED = [400, 403, 404, 409, 413, 429];
 
+/** An error the agent can act on, in the shape every tool refuses in. */
+const refusal = (error: MetricError | DataError) => ({
+    outcome: error.status === 404 ? 'not_found' : error.status === 409 ? 'conflict' : 'error',
+    ...(error.code ? { code: error.code } : {}),
+    message: error.message,
+});
+
 /** The work's answer, or a refusal the agent can act on; anything else is the tool's own failure. */
 async function answered(work: () => Promise<object>) {
     try {
@@ -106,13 +114,52 @@ async function answered(work: () => Promise<object>) {
         if (!(error instanceof MetricError || error instanceof DataError) || !REFUSED.includes(error.status)) {
             throw error;
         }
-        return {
-            outcome: error.status === 404 ? 'not_found' : error.status === 409 ? 'conflict' : 'error',
-            ...(error.code ? { code: error.code } : {}),
-            message: error.message,
-            untrusted: METRIC_UNTRUSTED,
-        };
+        return { ...refusal(error), untrusted: METRIC_UNTRUSTED };
     }
+}
+
+/** The window a range's text names, none for none; or why it can't be read. */
+function askedRange(range: string | undefined): { range?: QueryWindow } | { refused: object } {
+    if (range === undefined) {
+        return {};
+    }
+    const window = rangeWindow(range);
+    return window
+        ? { range: window }
+        : {
+              refused: {
+                  outcome: 'error',
+                  code: METRIC_ROUTE_CODES.badRequest,
+                  message: `“${cut(range, 40)}” isn’t a range of days. Write one such as ${RANGE_EXAMPLES}, with days that exist and the first day first.`,
+              },
+          };
+}
+
+/** A figure with what says which it is: its unit, its days, and its steps. `chosen`: the agent gave the range. */
+function figure(
+    { value, series, range, timeZone, asOf }: Pick<MetricFigure, 'value' | 'series' | 'range' | 'timeZone' | 'asOf'>,
+    unit: MetricUnit,
+    chosen: boolean,
+) {
+    if (series && series.length > STEPS) {
+        throw new MetricError(
+            `This is ${series.length} steps, and an answer has at most ${STEPS}. Ask for longer steps or a shorter range.`,
+            400,
+            METRIC_ROUTE_CODES.tooManySteps,
+        );
+    }
+    return {
+        value: amount(value, unit),
+        unit: unit.unit === 'money' ? unit.currency : unit.unit,
+        ...(value === null
+            ? { noValue: 'There is nothing to count here, or to divide by. That is not zero.' }
+            : { shown: written(value, unit, timeZone) }),
+        ...(range && !chosen ? { defaultRange: true } : {}),
+        ...range,
+        ...(asOf ? { asOf } : {}),
+        timeZone,
+        ...(series ? { steps: series.map((step) => [step.from.slice(0, 10), amount(step.value, unit)]) } : {}),
+    };
 }
 
 export function metricReads(service: Pick<Metrics, 'list' | 'read' | 'query'>) {
@@ -177,28 +224,17 @@ export function metricReads(service: Pick<Metrics, 'list' | 'read' | 'query'>) {
             }),
         query: (reader: DataReader, { metric: name, version, range, by }: QueryMetricInput) =>
             answered(async () => {
-                const window = range === undefined ? undefined : rangeWindow(range);
-                if (range !== undefined && !window) {
-                    return {
-                        outcome: 'error',
-                        code: METRIC_ROUTE_CODES.badRequest,
-                        message: `“${cut(range, 40)}” isn’t a range of days. Write one such as ${RANGE_EXAMPLES}, with days that exist and the first day first.`,
-                    };
+                const asked = askedRange(range);
+                if ('refused' in asked) {
+                    return asked.refused;
                 }
                 const body = {
                     ...(version ? { version } : {}),
-                    ...(window ? { range: window } : {}),
+                    ...asked,
                     ...(by ? { bucket: by } : {}),
                 };
-                const { metric, value, series, range: days, timeZone, asOf } = await service.query(reader, name, body);
-                if (series && series.length > STEPS) {
-                    return {
-                        outcome: 'error',
-                        code: METRIC_ROUTE_CODES.tooManySteps,
-                        message: `This is ${series.length} steps, and an answer has at most ${STEPS}. Ask for longer steps or a shorter range.`,
-                    };
-                }
-                const { unit } = metric;
+                const found = await service.query(reader, name, body);
+                const { metric } = found;
                 return {
                     metric: metric.metric,
                     version: metric.version,
@@ -208,18 +244,7 @@ export function metricReads(service: Pick<Metrics, 'list' | 'read' | 'query'>) {
                     meaning: cut(metric.meaning, LISTED_TEXT),
                     ...basisOf(metric),
                     ...leavesOut(metric),
-                    value: amount(value, unit),
-                    unit: unit.unit === 'money' ? unit.currency : unit.unit,
-                    ...(value === null
-                        ? { note: 'No value: there is nothing to count here, or to divide by. That is not zero.' }
-                        : { shown: written(value, unit, timeZone) }),
-                    ...(days && !window ? { defaultRange: true } : {}),
-                    ...days,
-                    ...(asOf ? { asOf } : {}),
-                    timeZone,
-                    ...(series
-                        ? { steps: series.map((step) => [step.from.slice(0, 10), amount(step.value, unit)]) }
-                        : {}),
+                    ...figure(found, metric.unit, !!asked.range),
                 };
             }),
     };
