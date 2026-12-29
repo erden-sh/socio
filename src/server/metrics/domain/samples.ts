@@ -51,10 +51,12 @@ export interface SampleRepository {
     between(of: Pick<SampleKey, 'versionId' | 'split'>, from: string, to: string): Promise<StoredSample[]>;
 }
 
-/** Whose metrics they were told aren't recorded any more, since they can't read them. */
+/** Who was told that versions of their metrics aren't recorded any more, since they can't read them. */
 export interface ToldRepository {
-    /** Keeps that a person is told of these; which of them they weren't told of before. */
-    tell(ownerUserId: string, metrics: readonly string[], at: number): Promise<string[]>;
-    /** These were recorded again: if it stops again, that is told again. */
-    recordedAgain(metrics: readonly string[]): Promise<void>;
+    /**
+     * Keeps that a person is told of these, which weren't recorded on `day`, and
+     * answers which are news to them: those they weren't told of, or that were
+     * recorded again since the day they were told of.
+     */
+    tell(ownerUserId: string, versionIds: readonly string[], day: string): Promise<string[]>;
 }

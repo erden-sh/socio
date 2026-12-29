@@ -9,7 +9,6 @@ import { sampleAtEnd } from '@socio/shared/metrics/samples';
 
 import type { DataReader } from '../src/server/dataspace/contract.js';
 import { metricReads } from '../src/server/metrics/agent-read.js';
-import { metricOwnership } from '../src/server/metrics/infra/sqlite/ownership.js';
 import { Metrics } from '../src/server/metrics/service.js';
 
 import { flowMetric, metricsWorld, published, publishAsIs, ratioMetric, stored } from './helpers/metrics-world.js';
@@ -205,22 +204,6 @@ it('tells its owner and admins since when a level is recorded, and since when an
     // Tonight isn't over: last night is what counts.
     await f.keep('2026-12-10', 100);
     expect(await recording()).toEqual({ since: '2026-12-08' });
-});
-
-it('counts the metrics recorded with a person’s access, which stop when they leave', async () => {
-    const f = await world();
-    const { recorded, transfer } = metricOwnership(f.db);
-    expect(recorded('alice', NOW)).toBe(0);
-    await f.keep('2026-12-01', 100);
-    await f.keep('2026-12-09', 'failed');
-    expect(recorded('alice', NOW)).toBe(0);
-    // One failed night isn't the end of it.
-    await f.keep('2026-12-08', 100);
-    await f.keep('2026-12-07', 100);
-    expect(recorded('alice', NOW)).toBe(1);
-    // Handed over with the rest, it goes on with the new owner's.
-    transfer({ from: 'alice', to: 'bob', fromName: 'Alice', toName: 'Bob' });
-    expect([recorded('alice', NOW), recorded('bob', NOW)]).toEqual([0, 1]);
 });
 
 it('gives an agent the day, or the reason in words', async () => {

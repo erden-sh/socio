@@ -125,6 +125,10 @@ function metricSampler({ db, services, log }: Pick<ModuleContext, 'db' | 'servic
     return sampler;
 }
 
+/** How many of a person's metrics stop being recorded if they leave: a number alone, for admins who may not read them. */
+export const metricsRecorded = (context: Pick<ModuleContext, 'db' | 'services' | 'log'>) => (userId: string) =>
+    metricSampler(context).recorded(userId);
+
 /** The metric tools' work, for connected agents' and socios' tools alike. */
 export function metricAgentTools(context: Pick<ModuleContext, 'db' | 'services'>): MetricTools {
     const service = metricsService(context);

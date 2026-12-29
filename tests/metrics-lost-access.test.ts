@@ -124,6 +124,56 @@ it('says nothing of a night that failed, of access that is back, or to someone w
     expect(await f.at('2026-12-04T12:00:00')).toEqual([]);
 });
 
+it('tells of a loss after nights nobody looked at, by the last value there is', async () => {
+    const f = await world();
+    const orders = await f.metric('open_orders', 'Open orders');
+    f.share(f.sales, false);
+    await f.night('2026-12-01', { [orders]: 'owner_no_access' });
+    expect(await f.at('2026-12-02T09:00:00')).toHaveLength(1);
+    // Recorded once more, and then the server is down all the next day.
+    await f.night('2026-12-02', { [orders]: 'taken' });
+    await f.night('2026-12-04', { [orders]: 'owner_no_access' });
+    expect(await f.at('2026-12-05T09:00:00')).toEqual([['bob', 'Open orders is no longer recorded']]);
+    await f.night('2026-12-05', { [orders]: 'owner_no_access' });
+    expect(await f.at('2026-12-06T09:00:00')).toEqual([]);
+});
+
+it('looks at each version by itself, and names their metric once', async () => {
+    const f = await world();
+    const first = await f.metric('open_orders', 'Open orders');
+    // Bob reads the first version's data, and not the others', which is Alice's ledger.
+    const later = (version: number) => {
+        const versionId = `ledger-${version}`;
+        const { time: _, exclude: _e, ...rest } = flowMetric(f.ledger, 'open_orders', { kind: 'balance' });
+        const definition = { ...rest, label: 'Open orders', measures: [{ name: 'n', op: 'count' }], value: 'n' };
+        f.db
+            .prepare(
+                `INSERT INTO metric_versions (metric, version, publishedAt, publishedBy, publishedRevision, id)
+            VALUES ('open_orders', ?, 1, 'bob', ?, ?)`,
+            )
+            .run(version, 10 + version, versionId);
+        f.db
+            .prepare(
+                `INSERT INTO metric_revisions (metric, revision, version, definition, formula, unit, savedBy, savedAt)
+            VALUES ('open_orders', ?, ?, ?, ?, '{"unit":"number"}', 'bob', 1)`,
+            )
+            .run(10 + version, version, JSON.stringify(definition), `formula ${version}`);
+        return versionId;
+    };
+    const [second, third] = [later(2), later(3)];
+    await f.night('2026-12-01', { [first]: 'taken', [second]: 'owner_no_access' });
+    expect(await f.at('2026-12-02T09:00:00')).toEqual([['bob', 'Open orders is no longer recorded']]);
+    // The first is readable again by morning; the third, which isn't, is news, and the second isn't.
+    await f.night('2026-12-02', {
+        [first]: 'owner_no_access',
+        [second]: 'owner_no_access',
+        [third]: 'owner_no_access',
+    });
+    expect(await f.at('2026-12-03T09:00:00')).toEqual([['bob', 'Open orders is no longer recorded']]);
+    await f.night('2026-12-03', { [first]: 'taken', [second]: 'owner_no_access', [third]: 'owner_no_access' });
+    expect(await f.at('2026-12-04T09:00:00')).toEqual([]);
+});
+
 it('names ten at most', () => {
     const labels = Array.from({ length: 12 }, (_, i) => `Level ${i + 1}`);
     const { message, words } = lostAccessNotice('bob', labels);

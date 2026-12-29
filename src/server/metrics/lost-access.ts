@@ -4,7 +4,7 @@
  *
  * The morning after, once for all of their metrics it happened to: access taken
  * and given back in the night isn't worth a message. Who was told is kept, so it
- * isn't said again until the metric was recorded once more. It is kept before the
+ * isn't said again until that version was recorded once more. It is kept before the
  * message goes: a crash in between loses the message rather than sending two.
  */
 import { addDays, todayIn, zoneStart } from '@socio/shared/dataset-query/dates';
@@ -78,9 +78,11 @@ export class LostAccess {
         if (this.done === today || now - zoneStart(today, timeZone) < TELL_AFTER_MS) {
             return;
         }
-        for (const [userId, lost] of await this.lostSince(addDays(today, -1))) {
-            const fresh = new Set(await this.ports.told.tell(userId, [...lost.keys()], now));
-            const labels = [...lost].flatMap(([name, label]) => (fresh.has(name) ? [label] : []));
+        const yesterday = addDays(today, -1);
+        for (const [userId, lost] of await this.lostOn(yesterday)) {
+            const news = await this.ports.told.tell(userId, [...lost.keys()], yesterday);
+            // Two versions of a metric are one to its owner.
+            const labels = [...new Map(news.map((id) => [lost.get(id)!.metric, lost.get(id)!.label])).values()];
             if (labels.length) {
                 await this.ports.notify(lostAccessNotice(userId, labels)).catch((error: unknown) => {
                     const why = error instanceof Error ? error.name : 'unknown';
@@ -91,31 +93,30 @@ export class LostAccess {
         this.done = today;
     }
 
-    /** By owner, the labels of the metrics that weren't recorded on `day` for want of access, and still can't be. */
-    private async lostSince(day: string) {
-        const states = new Map(
+    /** By owner, the versions that weren't recorded on `day` for want of access, and still can't be. */
+    private async lostOn(day: string) {
+        const denied = new Set(
             (await this.ports.samples.ofDay(day)).flatMap(({ versionId, split, state }) =>
-                split === '' ? [[versionId, state] as const] : [],
+                split === '' && state === 'owner_no_access' ? [versionId] : [],
             ),
         );
         const active = new Set(this.ports.specs.activePeople());
-        const lost = new Map<string, Map<string, string>>();
-        const back: string[] = [];
-        for (const { name, ownerUserId, versions } of states.size ? await this.ports.repo.all() : []) {
-            const tried = versions.filter(({ id }) => id !== null && states.has(id));
-            const without = tried.find(({ id }) => states.get(id!) === 'owner_no_access');
-            if (tried.some(({ id }) => states.get(id!) === 'taken')) {
-                back.push(name);
-            } else if (without && active.has(ownerUserId) && this.ports.enabled(ownerUserId)) {
-                const pin = { metric: name, version: without.version, versionId: without.id! };
-                const [reads] = await this.ports.metrics.used({ kind: 'user', userId: ownerUserId }, [pin], 'data');
-                if (!reads) {
-                    const label = readMetricDefinition(without.definition)?.label ?? name;
-                    lost.set(ownerUserId, (lost.get(ownerUserId) ?? new Map()).set(name, label));
-                }
+        const lost = new Map<string, Map<string, { metric: string; label: string }>>();
+        for (const { name, ownerUserId, versions } of denied.size ? await this.ports.repo.all() : []) {
+            if (!active.has(ownerUserId) || !this.ports.enabled(ownerUserId)) {
+                continue;
+            }
+            // Each version by itself: another may read other data, and still be recorded.
+            const without = versions.flatMap(({ id, version, definition }) =>
+                id !== null && denied.has(id) ? [{ metric: name, version, versionId: id, definition }] : [],
+            );
+            const reads = await this.ports.metrics.used({ kind: 'user', userId: ownerUserId }, without, 'data');
+            for (const { versionId, definition } of without.filter((_, i) => !reads[i])) {
+                const label = readMetricDefinition(definition)?.label ?? name;
+                const theirs = lost.get(ownerUserId) ?? new Map();
+                lost.set(ownerUserId, theirs.set(versionId, { metric: name, label }));
             }
         }
-        await this.ports.told.recordedAgain(back);
         return lost;
     }
 }
