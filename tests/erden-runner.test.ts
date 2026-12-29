@@ -307,6 +307,12 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
                     message: 'This rule is about “Produkt”, which nothing here declares.',
                 },
             ]);
+            // However the rule is laid out, its target isn't a declaration.
+            for (const space of ['  ', '\n        ', ' # which one?\n    ', '\n# a note: it\n']) {
+                expect(await notes(words, `sh:targetClass :Produkt${space}`)).toMatchObject([
+                    { kind: 'class_undeclared', about: `${NS}Produkt` },
+                ]);
+            }
             // Declared one way or another, or not a class: nothing says that it is a mistake.
             const more = ':Old a rdfs:Class .\n:Pen rdfs:subClassOf :Product .\n';
             const idle = ['Service', 'Old', 'Pen'].map((name) => `sh:targetClass :${name}`);
@@ -315,7 +321,9 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
                 { kind: 'rule_idle', message: expect.stringContaining('none of yet') },
             ]);
             // Declared among the rules.
-            const among = { 'w.shapes.ttl': `${PREFIXES}${about('sh:targetClass :Here')}:Here a owl:Class .\n` };
+            const among = {
+                'w.shapes.ttl': `${PREFIXES}${about('sh:targetClass :Here')}:Here # a class\n  a owl:Class .\n`,
+            };
             expect(await check({ 'w.ttl': words, ...among })).toEqual({
                 status: 'passed',
                 notes: [expect.objectContaining({ kind: 'rule_idle' })],

@@ -7,8 +7,9 @@
  * What fits in its 10 seconds: 1,000 metrics under Socio's rules, a fifth of
  * them ratios, take 2 to 3, and 2,000 a little longer. It is the rules that
  * decide it, not the size alone: one badly written query takes longer than that
- * on 500 metrics. Of a project people write, 15,000 things in 1 MB take 2, but a
- * chain of 300 classes, each under the one before, takes 16 and prints 30 MB.
+ * on 500 metrics. Of a project people write, 8,000 simple things (500 KB) take 4,
+ * and Erden itself refuses 10,000: with its memory setting below, it takes no
+ * bigger request. A chain of 300 classes, each under the one before, takes too long.
  *
  * For whoever adds layers from a registry: Erden runs as the server's own user,
  * so it can read what the server can. That is accepted only while Socio
@@ -434,7 +435,9 @@ function mayBeKnown(iri: string, files: ProjectFiles): boolean {
         return true;
     }
     const whole = `(?<![\\p{L}\\p{N}_-])${name}(?![\\p{L}\\p{N}_-])`;
-    const [used, begins] = [new RegExp(whole, 'u'), new RegExp(`${whole}>?\\s+(?![;.,\\])])`, 'u')];
+    const used = new RegExp(whole, 'u');
+    // What follows a subject is a property: `a`, `<…` or `sh:path`, maybe after a comment.
+    const begins = new RegExp(`${whole}>?\\s+(?:#[^\\n]*\\n\\s*)*(?:a\\s|<|[\\p{L}\\p{N}_-]*:)`, 'u');
     return Object.entries(files).some(([file, turtle]) =>
         (file.endsWith(ERDEN_SHAPES_SUFFIX) ? begins : used).test(turtle),
     );
