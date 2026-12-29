@@ -97,6 +97,19 @@ export interface ApprovalAutoView {
     undoable: boolean;
 }
 
+/**
+ * What a waiting request would touch, worked out each time it is read, for
+ * its person as they are then: never stored with it, nor told to the socio.
+ */
+export interface ApprovalAffects {
+    /** Where they look at it, a path of this workspace. */
+    link: string;
+    /** Titles of dashboards they see that it changes, some of them… */
+    dashboards: string[];
+    /** …and how many more. */
+    more: number;
+}
+
 /** One approval request, as its user sees it (card, page, list). */
 export interface ApprovalView {
     id: string;
@@ -134,6 +147,8 @@ export interface ApprovalView {
      * beside `outcome`'s words.
      */
     outcomeUnknown?: boolean;
+    /** Null: it couldn't be worked out just now, which its card says. */
+    affects?: ApprovalAffects | null;
     /** The auto review, when the policy was `auto`. */
     auto?: ApprovalAutoView | null;
     /**

@@ -1,6 +1,6 @@
 import { Download, LayoutDashboard, Play, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
@@ -158,6 +158,19 @@ export function DatasetPage({
     const seeded = useRef(!!seed);
     const [missing, setMissing] = useState(false);
     const [table, setTable] = useState(seed?.tables[0]?.name ?? '');
+    // The table a link asks for (`?table=`), at each visit: picked as soon as the dataset is known to have it,
+    // unless the person picks one first.
+    const linked = useSearchParams()[0].get('table');
+    const visit = useLocation().key;
+    const [visited, setVisited] = useState(visit);
+    const [wanted, setWanted] = useState(linked);
+    if (visit !== visited) {
+        setVisited(visit);
+        setWanted(linked);
+    } else if (wanted && detail?.dataset.id === datasetId && detail.tables.some((item) => item.name === wanted)) {
+        setWanted(null);
+        setTable(wanted);
+    }
     const [page, setPage] = useState<RowsPage>();
     const [offset, setOffset] = useState(0);
     const [sql, setSql] = useState('');
@@ -504,7 +517,10 @@ export function DatasetPage({
                                         variant={item.name === table ? 'default' : 'outline'}
                                         size="sm"
                                         className="h-auto min-h-8 max-w-full whitespace-normal break-all py-1 text-left"
-                                        onClick={() => setTable(item.name)}
+                                        onClick={() => {
+                                            setWanted(null);
+                                            setTable(item.name);
+                                        }}
                                     >
                                         {item.name}{' '}
                                         <span className="opacity-70">

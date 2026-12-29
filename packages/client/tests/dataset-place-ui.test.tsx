@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { createMemoryRouter, RouterProvider } from 'react-router';
+import { createMemoryRouter, RouterProvider, useLoaderData } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { DatasetDetail } from '@socio/shared/data-types';
@@ -55,6 +55,9 @@ beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     calls = [];
     vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+        if (/\/rows/.test(input)) {
+            return Response.json({ columns: [], rows: [], rowids: [], total: 0, offset: 0, limit: 50 });
+        }
         const url = new URL(input, 'http://app.test');
         const method = init?.method ?? 'GET';
         calls.push({ method, path: url.pathname, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
@@ -100,11 +103,13 @@ const shell = (on: boolean) =>
         } as unknown as WorkspaceState,
     }) as unknown as Shell;
 
-const render = (on: boolean, initial: DatasetDetail) => {
+const render = (on: boolean, initial: DatasetDetail, search = '') => {
     current = initial;
+    // As its route: the loader runs again at each visit.
+    const Page = () => <DatasetPage initial={useLoaderData<DatasetDetail>()} />;
     const router = createMemoryRouter(
-        [{ path: '/data/datasets/:datasetId', element: <DatasetPage initial={initial} /> }],
-        { initialEntries: ['/data/datasets/d1'] },
+        [{ path: '/data/datasets/:datasetId', element: <Page />, loader: () => current }],
+        { initialEntries: [`/data/datasets/d1${search}`], hydrationData: { loaderData: { '0': initial } } },
     );
     act(() =>
         root.render(
@@ -113,6 +118,7 @@ const render = (on: boolean, initial: DatasetDetail) => {
             </ShellContext.Provider>,
         ),
     );
+    return router;
 };
 const options = (slot: string) =>
     [...(host.querySelector<HTMLSelectElement>(`[data-slot="${slot}"]`)?.options ?? [])].map(
@@ -131,6 +137,37 @@ it('keeps listing a Space it is in that the person only reads', async () => {
     render(false, { ...detail(null), dataset: { ...detail(null).dataset, sharedSpaceId: 's-read' } });
     await until(() => !!host.querySelector('[data-slot="dataset-share"]'), 'the settings');
     expect(options('dataset-share')).toEqual(['Nobody (private)', 'Edited', 'Read only']);
+});
+
+it('opens the table a link asks for, else the first', async () => {
+    const base = detail(null);
+    const table = (name: string) =>
+        ({ name, rowCount: 0, columns: [], indexes: [] }) as unknown as DatasetDetail['tables'][number];
+    const two = { ...base, tables: [table('orders'), table('payments')] };
+    const chosen = () => host.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
+    const router = render(false, two, '?table=payments');
+    await until(() => !!chosen(), 'the tables');
+    expect(chosen()).toContain('payments');
+    // Followed while the page is open, each time; a table chosen by hand stays until then.
+    const go = (search: string) => act(() => router.navigate(`/data/datasets/d1${search}`));
+    act(() => host.querySelector<HTMLElement>('[role="tab"][aria-selected="false"]')!.click());
+    expect(chosen()).toContain('orders');
+    await go('?table=payments');
+    expect(chosen()).toContain('payments');
+    await go('?table=refunds');
+    expect(chosen()).toContain('payments');
+    // One made since the page opened: picked once the page hears of it, and then a refresh leaves the choice alone.
+    current = { ...two, tables: [...two.tables, table('refunds')] };
+    await go('?table=refunds');
+    expect(chosen()).toContain('refunds');
+    act(() => host.querySelector<HTMLElement>('[role="tab"][aria-selected="false"]')!.click());
+    current = { ...current };
+    await act(() => router.revalidate());
+    expect(chosen()).toContain('orders');
+    act(() => root.render(null));
+    render(false, two, '?table=gone');
+    await until(() => !!chosen(), 'the tables');
+    expect(chosen()).toContain('orders');
 });
 
 it('moves it under a page of its Space with the flag on', async () => {

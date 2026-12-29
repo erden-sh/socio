@@ -94,7 +94,7 @@ describe('shared’s approval rules, as the app runs them', () => {
         });
         expect(upperStart('create a Space')).toBe('Create a Space');
         expect(mustOpenFirst({ review: { mustOpen: true, opened: false } })).toBe(true);
-        expect(decidedOnCard(null)).toBe(false);
+        expect(decidedOnCard({ card: null })).toBe(false);
         expect(carryingOn({ continuation: { status: 'running', id: null, detail: null, waitingFor: 0 } })).toBe(true);
     });
 });
