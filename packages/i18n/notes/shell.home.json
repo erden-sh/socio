@@ -162,5 +162,8 @@
     "now.proposal.partly": "The chat card after Keep, when some of the proposed changes no longer fit.",
     "now.proposal.nothing": "The chat card after Keep, when none of the proposed changes apply any more.",
     "now.edit": "Button: start changing the Home page (move, resize, add blocks).",
-    "now.done": "Button: stop changing the Home page."
+    "now.done": "Button: stop changing the Home page.",
+    "now.say.still": "Shown in the Home box when the socio’s previous answer is still being written.",
+    "now.say.open": "Button beside the Home box: show the whole conversation in a side panel.",
+    "now.say.fresh": "Button beside the Home box: forget this conversation and begin another."
 }

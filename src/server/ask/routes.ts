@@ -44,14 +44,14 @@ export function askRoutes(service: AskShape) {
     // The first message: makes the conversation, or returns the one there is.
     app.post('/ask/conversation', async (c) => {
         const body = z
-            .object({ ...contextRef, dotId: z.string().min(1).max(200) })
+            .object({ ...contextRef, dotId: z.string().min(1).max(200), fresh: z.boolean().optional() })
             .strict()
             .safeParse(await c.req.json());
         if (!body.success) {
             return c.json({ error: 'Choose a socio.', code: 'ask.choose_socio' }, 400);
         }
-        const { dotId, ...ref } = body.data;
-        return c.json(await service.open(c.get('user').id, ref, dotId));
+        const { dotId, fresh, ...ref } = body.data;
+        return c.json(await service.open(c.get('user').id, ref, dotId, fresh));
     });
     // The socio picked in the panel, remembered for the next screen.
     app.put('/ask/socio', async (c) => {

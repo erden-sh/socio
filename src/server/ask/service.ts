@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { transaction } from '@socio/data/open';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import { askContextNoun, type AskContextRef, type AskLookup, type AskOpened } from '@socio/shared/ask';
+import { defaultHomeLayout } from '@socio/shared/home/layout';
 import type { Conversation } from '@socio/shared/types';
 
 import { AskError, contextId, resolveContext, type AskNeeds, type ResolvedContext } from './contexts.js';
@@ -70,17 +71,22 @@ export class AskService implements AskShape {
     }
 
     /** The person's conversation about the item with this socio, made on first use. */
-    async open(userId: string, ref: AskContextRef, dotId: string): Promise<AskOpened> {
+    async open(userId: string, ref: AskContextRef, dotId: string, fresh = false): Promise<AskOpened> {
         const item = await resolveContext(this.needs, userId, ref);
         if (!this.eligible(userId, dotId, item)) {
             this.refuse(userId, dotId);
         }
         const { db, conversations } = this.needs;
-        const title = (item.context.title ? `About ${item.context.title}` : 'Quick question').slice(0, 120);
+        const home = item.context.kind === 'home';
+        const title = (item.context.title ? `About ${item.context.title}` : home ? 'Home' : 'Quick question').slice(
+            0,
+            120,
+        );
         // One unit of work: two tabs asking at once get the same thread.
         const conversation = await transaction(db, 'ask conversation', () => {
             const existing = this.current(userId, item, dotId);
-            if (existing) {
+            // Starting fresh leaves the old conversation among their chats.
+            if (existing && !fresh) {
                 return existing;
             }
             const thread = conversations.bindThread(randomUUID(), dotId, title, userId);
@@ -93,7 +99,10 @@ export class AskService implements AskShape {
             });
             return thread;
         });
-        this.threads.setLastSocio(userId, dotId);
+        // Home has its own socio: it changes nothing about who the panel asks.
+        if (!home) {
+            this.threads.setLastSocio(userId, dotId);
+        }
         return { context: item.context, conversation };
     }
 
@@ -103,6 +112,14 @@ export class AskService implements AskShape {
             throw new AskError('Socio not found.', 404, 'ask.socio_not_found');
         }
         this.threads.setLastSocio(userId, dotId);
+    }
+
+    /** What a socio must know on each turn of Home's conversation: earlier proposals are not Home. */
+    private homeNote(userId: string) {
+        const home = this.needs.people.preferences(userId).home?.layout ?? defaultHomeLayout();
+        const types = new Map(home.widgets.map((widget) => [widget.id, widget.type]));
+        const order = home.boxed.flatMap((placed) => types.get(placed.id) ?? []);
+        return ` This conversation is this person's box for changing their Home page. Results of arrange_home earlier in it were only proposals, which they may not have kept; arrange_home starts from Home as it is saved now. Saved now, in ${home.mode} mode, top to bottom: ${order.join(', ') || 'nothing'}.`;
     }
 
     /**
@@ -119,6 +136,9 @@ export class AskService implements AskShape {
         const thread = this.needs.conversations.thread(turn.threadId);
         if (!thread || thread.ownerId !== row.userId || turn.userId !== row.userId || turn.dot.id !== row.dotId) {
             return '';
+        }
+        if (row.contextKind === 'home') {
+            return this.homeNote(row.userId);
         }
         const noun = askContextNoun[row.contextKind];
         let item: ResolvedContext | undefined;

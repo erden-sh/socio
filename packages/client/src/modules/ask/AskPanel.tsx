@@ -3,6 +3,7 @@ import {
     CircleDot,
     Database,
     FileText,
+    House,
     MessageCircleQuestion,
     Sparkles,
     X,
@@ -65,10 +66,11 @@ const KIND_ICON: Record<AskContextKind, LucideIcon> = {
     dataset: Database,
     schedule: CalendarClock,
     general: Sparkles,
+    home: House,
 };
 
 /** The kind of item a sentence is about, as its context: none for a screen with no item. */
-const kindContext = (kind: AskContextKind) => (kind === 'general' ? undefined : kind);
+const kindContext = (kind: AskContextKind) => (kind === 'general' || kind === 'home' ? undefined : kind);
 
 /**
  * "Ask a socio" in the phone header's ⋯ menu: opens the panel of the
@@ -471,7 +473,8 @@ export function AskPanel({
     const dots = askableSocios(workspace.dots, ref.spaceId);
     const [picked, setPicked] = useState<string>();
     // A pick that can't answer here gives way to the person's default.
-    const pick = dots.some((dot) => dot.id === picked) ? picked : undefined;
+    const wanted = picked ?? opening?.dotId;
+    const pick = dots.some((dot) => dot.id === wanted) ? wanted : undefined;
     const path = `/ask/conversation?${new URLSearchParams({
         kind: ref.kind,
         id: ref.id,
