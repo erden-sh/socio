@@ -317,3 +317,43 @@ name: dashboards
     visible:
       text: '.*in your own list now.*'
     timeout: 30000
+# "Returns", published in no Space: sharing it runs its blocking check, which fails, so it isn't shared.
+- runFlow: common/back.yaml
+- extendedWaitUntil:
+    visible:
+      text: '.*Returns.*'
+    timeout: 30000
+- tapOn:
+    text: '.*Returns.*'
+- extendedWaitUntil:
+    visible:
+      id: dashboard-tile-kpis-0-value
+    timeout: 30000
+- tapOn: 'More actions'
+- extendedWaitUntil:
+    visible: 'Share to a Space…'
+    timeout: 5000
+- tapOn: 'Share to a Space…'
+- extendedWaitUntil:
+    visible:
+      text: 'Share to a Space\?'
+    timeout: 30000
+- tapOn: 'A only'
+- extendedWaitUntil:
+    visible:
+      text: '.*2 people gain access: everyone else in A only.*'
+    timeout: 10000
+- takeScreenshot: dashboards-share-published
+- scrollUntilVisible:
+    element:
+      id: dashboard-share-save
+    direction: DOWN
+- tapOn:
+    id: dashboard-share-save
+- extendedWaitUntil:
+    visible:
+      id: dashboard-not-published
+    timeout: 30000
+- assertVisible:
+    text: '.*Failed. 4 rows checked, 1 unmatched.*'
+- takeScreenshot: dashboards-not-shared
