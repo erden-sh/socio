@@ -94,8 +94,6 @@ export class MetricUses extends Context.Service<MetricUses, MetricUsesShape>()('
 export interface MetricOwnershipShape {
     /** The metrics that would move, archived ones as deleted. */
     owned(userId: string): OwnedItem[];
-    /** How many of a person's metrics had a value recorded these last nights, with their access. */
-    recorded(userId: string, now?: number): number;
     transfer(parties: TransferParties): TransferTally;
 }
 

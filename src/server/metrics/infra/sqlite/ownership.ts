@@ -28,18 +28,6 @@ export function metricOwnership(db: DatabaseSync): MetricOwnershipShape {
                 deleted: row.archivedAt !== null,
             }));
         },
-        recorded(userId, now = Date.now()) {
-            // Two days back, whatever the workspace's zone: tonight's isn't there yet, and one night may fail.
-            const since = new Date(now - 3 * 86_400_000).toISOString().slice(0, 10);
-            const { n } = db
-                .prepare(
-                    `SELECT count(DISTINCT m.name) AS n FROM metric_samples AS s
-                    JOIN metric_versions AS v ON v.id=s.versionId JOIN metrics AS m ON m.name=v.metric
-                    WHERE m.ownerUserId=? AND s.split='' AND s.state='taken' AND s.day>=?`,
-                )
-                .get(userId, since) as { n: number };
-            return n;
-        },
         transfer({ from, to }) {
             return transactionSync(db, 'transfer metrics', () => {
                 const { changes } = db

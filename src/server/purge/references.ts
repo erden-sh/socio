@@ -624,7 +624,7 @@ export const NESTED: Nested[] = [
     { table: 'metric_versions', column: 'metric', parent: 'metrics', key: 'name' },
     { table: 'metric_revisions', column: 'metric', parent: 'metrics', key: 'name' },
     { table: 'metric_samples', column: 'versionId', parent: 'metric_versions', key: 'id' },
-    { table: 'metric_lost_access', column: 'metric', parent: 'metrics', key: 'name' },
+    { table: 'metric_lost_access', column: 'versionId', parent: 'metric_versions', key: 'id' },
     { table: 'coding_runs', column: 'sessionId', parent: 'coding_sessions', key: 'id' },
     { table: 'coding_denials', column: 'sessionId', parent: 'coding_sessions', key: 'id' },
     { table: 'coding_thread_events', column: 'sessionId', parent: 'coding_sessions', key: 'id' },

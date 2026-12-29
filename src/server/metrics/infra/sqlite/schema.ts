@@ -82,8 +82,8 @@ export const metricSamples = sqliteTable(
 
 export const metricLostAccess = sqliteTable(
     'metric_lost_access',
-    { metric: str().notNull(), ownerUserId: str().notNull(), toldAt: ms().notNull() },
-    (table) => [primaryKey({ columns: [table.metric, table.ownerUserId] })],
+    { versionId: str().notNull(), ownerUserId: str().notNull(), day: str().notNull() },
+    (table) => [primaryKey({ columns: [table.versionId, table.ownerUserId] })],
 );
 
 export const metricTables = [

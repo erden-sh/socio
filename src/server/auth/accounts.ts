@@ -166,7 +166,8 @@ export interface PeopleFactServices {
     inference: Pick<InferenceShape, 'connectionCountOf'>;
     mcpConnections?: Pick<McpConnectionsShape, 'connectionCountOf'>;
     rooms?: Pick<RoomsShape, 'handOverPreview' | 'personEvents'>;
-    metrics?: Pick<MetricOwnershipShape, 'recorded'>;
+    /** How many metrics are recorded each night with a person's access. */
+    metricsRecorded?: (userId: string) => Promise<number>;
     /** The workspace audit: the person's lines, and an admin's action on them. */
     workspace: Pick<AuditShape, 'audit'> & AuditTrailShape;
     /** The Spaces a person can read (the one Space access rule, CB-181), with their level and privacy. */
@@ -475,7 +476,7 @@ export function peopleFacts(platform: PeopleFactServices): PeopleFacts {
                 jobRuns: platform.jobs.runningCountOf(userId),
                 subscriptionConnections: await platform.inference.connectionCountOf(userId),
                 mcpConnections: platform.mcpConnections?.connectionCountOf(userId) ?? 0,
-                metricsRecorded: platform.metrics?.recorded(userId) ?? 0,
+                metricsRecorded: (await platform.metricsRecorded?.(userId)) ?? 0,
                 rooms: (await platform.rooms?.handOverPreview(userId)) ?? { handedOver: 0, archived: 0 },
                 appsOwned: appsOwned(userId),
             };
