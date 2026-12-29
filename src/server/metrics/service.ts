@@ -886,33 +886,38 @@ export class Metrics {
     async discard(who: string | DataWriter, name: string, body: DiscardMetricBody): Promise<MetricDiscarded> {
         const writer = writerOf(who);
         const reader = writerReader(writer);
-        await this.checkedTwice(
+        const gone = await this.checkedTwice(
             () => this.toDiscard(writer, name, body),
             async () => {
-                if (!(await this.ports.repo.discard(name, body.version, body.baseRevision))) {
+                const what = await this.ports.repo.discard(name, body.version, body.baseRevision);
+                if (!what) {
                     throw await this.conflict(reader, name);
                 }
+                return what;
             },
         );
-        const access = this.access(reader);
-        const left = await access.find(name);
+        const freed = gone === 'metric';
         const pin = { metric: name, version: body.version };
         return {
             schema: METRICS_SCHEMA,
             discarded: pin,
-            freed: !left,
-            // It is discarded whatever they still see of the rest.
-            metric: await this.read(reader, name).then(
-                ({ metric }) => metric,
-                (error: unknown) => {
-                    if (error instanceof MetricError) {
-                        return null;
-                    }
-                    throw error;
-                },
-            ),
-            usedBy: (await this.draftsOver(access, pin)).seen,
+            freed,
+            // Whoever has a freed name since, it isn't what is left of this one.
+            metric: freed ? null : await this.stillReads(reader, name),
+            usedBy: (await this.draftsOver(this.access(reader), pin)).seen,
         };
+    }
+
+    /** The metric as the reader sees it now; null when they see nothing of it. */
+    private async stillReads(reader: DataReader, name: string) {
+        try {
+            return (await this.read(reader, name)).metric;
+        } catch (error) {
+            if (error instanceof MetricError) {
+                return null;
+            }
+            throw error;
+        }
     }
 
     /** Refuses a discard of what isn't the person's draft now, or isn't the agent's own. */

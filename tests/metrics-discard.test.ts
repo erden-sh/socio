@@ -4,6 +4,8 @@
  */
 import { afterEach, expect, it } from 'vitest';
 
+import { metricOwnership } from '../src/server/metrics/infra/sqlite/ownership.js';
+
 import {
     flowMetric as flow,
     make,
@@ -153,6 +155,39 @@ it('discards nothing of someone who took the name since it was checked', async (
     };
     await expect(f.service.discard('alice', 'gross_sales', draft)).rejects.toMatchObject(NOT_FOUND);
     expect((await f.service.read('bob', 'gross_sales')).metric).toMatchObject({ ownerUserId: 'bob', revision: 1 });
+});
+
+it('lets no such request through either once the next one comes to them by a transfer', async () => {
+    const f = await fixture();
+    await make(f, flow(f.sales));
+    await f.service.save('alice', 'gross_sales', { version: 1, baseRevision: 1, definition: flow(f.sales) });
+    await f.service.save('alice', 'gross_sales', { version: 1, baseRevision: 2, definition: flow(f.sales) });
+    await f.service.discard('alice', 'gross_sales', { version: 1, baseRevision: 3 });
+    await make(f, flow(f.sales), 'bob');
+    await f.service.publish('bob', 'gross_sales', { version: 1, baseRevision: 1 });
+    metricOwnership(f.db).transfer({ from: 'bob', to: 'alice', fromName: 'Bob', toName: 'Alice' });
+    expect((await f.service.read('alice', 'gross_sales')).metric).toMatchObject({ ownerUserId: 'alice', revision: 5 });
+    const conflict = { code: 'metrics.conflict' };
+    for (let baseRevision = 1; baseRevision < 5; baseRevision++) {
+        await expect(f.service.archive('alice', 'gross_sales', { baseRevision })).rejects.toMatchObject(conflict);
+        const reworded = { version: 1, baseRevision, definition: flow(f.sales, 'gross_sales', { label: 'Old' }) };
+        await expect(f.service.save('alice', 'gross_sales', reworded)).rejects.toMatchObject(conflict);
+    }
+});
+
+it('says what it discarded, whoever takes the name right after', async () => {
+    const f = await fixture();
+    await make(f, flow(f.sales));
+    const together = f.repo.together.bind(f.repo);
+    f.repo.together = async (work) => {
+        f.repo.together = together;
+        const done = await together(work);
+        await make(f, flow(f.sales), 'bob');
+        await f.service.publish('bob', 'gross_sales', { version: 1, baseRevision: 1 });
+        return done;
+    };
+    const gone = await f.service.discard('alice', 'gross_sales', { version: 1, baseRevision: 1 });
+    expect(gone).toMatchObject({ freed: true, metric: null });
 });
 
 it('answers a discard that was done, though its owner can’t read what is left', async () => {

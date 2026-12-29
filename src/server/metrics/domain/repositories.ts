@@ -107,9 +107,9 @@ export interface MetricRepository {
     /**
      * A draft version deleted with its saves, and the metric with it when it
      * was never published: the owner's next one of that name goes on from its
-     * revision. False when it isn't a draft at `baseRevision`.
+     * revision. Which of the two went; false when it isn't a draft at `baseRevision`.
      */
-    discard(name: string, version: number, baseRevision: number): Promise<boolean>;
+    discard(name: string, version: number, baseRevision: number): Promise<false | 'version' | 'metric'>;
     /** What a version's saves came through, each once (`savedVia`). */
     savers(name: string, version: number): Promise<Array<string | null>>;
     /** The person's draft ratios that divide this version, by name. */

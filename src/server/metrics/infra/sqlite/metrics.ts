@@ -240,7 +240,7 @@ export class SqliteMetrics implements MetricRepository {
                 .where(and(named(name), eq(m.revision, baseRevision), exists(this.db.select().from(v).where(at))))
                 .run();
             if (Number(moved.changes) === 0) {
-                return false;
+                return false as const;
             }
             await this.db
                 .delete(r)
@@ -260,7 +260,7 @@ export class SqliteMetrics implements MetricRepository {
                     .onConflictDoUpdate({ target: [freed.name, freed.ownerUserId], set: { revision } })
                     .run();
             }
-            return true;
+            return gone.length ? 'metric' : 'version';
         });
     }
 
