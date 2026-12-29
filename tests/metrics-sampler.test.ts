@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { sqliteData } from '@socio/data/open';
 import { DataError } from '@socio/foundation/dataspace/data-error';
+import { addedUp } from '@socio/shared/metrics/samples';
 
 import { SqliteMetricSamples } from '../src/server/metrics/infra/sqlite/samples.js';
 import { metricsModule } from '../src/server/metrics/module.js';
@@ -236,17 +237,15 @@ it('keeps no split whose field stopped being a choice, before its read or during
 
 it('keeps no split with a value that isn’t one of its choices, whatever the column holds', async () => {
     const f = await world([...ROWS, { id: 'c', amount_cents: 1, region: 'ada@example.com' }]);
-    await published(f, f.level());
+    // Of an average, nothing can be said of them together.
+    await published(f, f.level({ measures: [{ name: 'open', op: 'avg', field: 'amount_cents' }] }));
     const north = { id: 'north', label: 'North', color: 'green' };
     const choices = (...more: Array<typeof north>) => ({ kind: 'select', settings: { options: [north, ...more] } });
     await f.declare(f.sales, 'region', choices());
     const sampler = f.sampler();
     await sampler.tick();
     await sampler.tick();
-    expect(await f.day()).toEqual([
-        ['', 701],
-        ['region', 'other_values'],
-    ]);
+    expect((await f.day())[1]).toEqual(['region', 'other_values']);
     expect(f.run).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(f.db.prepare('SELECT * FROM metric_samples').all())).not.toContain('ada@');
     // The next night it is one of them; the night after, it stops being one while it is read.
@@ -303,7 +302,7 @@ it('samples by choice fields alone, and says when one has too many groups', asyn
     }));
     const f = await world(rows);
     await published(f, f.level({ dimensions: ['kind', 'is_test', 'region'] }));
-    const options = rows.slice(0, 3).map(({ region }) => ({ id: region, label: region, color: 'green' }));
+    const options = rows.map(({ region }) => ({ id: region, label: region, color: 'green' }));
     await f.declare(f.sales, 'region', { kind: 'select', settings: { options } });
     await f.sampler().tick();
     expect(await f.day()).toEqual([
@@ -519,6 +518,38 @@ it('looks at each level once to know what is left, however many owners and datas
     );
     expect(entries).toHaveLength(4);
     expect(entries.every((detail) => detail!.includes('up to 3 figures'))).toBe(true);
+});
+
+it('adds up the values that aren’t choices as one group, with nothing of what or how many they were', async () => {
+    const f = await world([
+        ...ROWS,
+        { id: 'c', amount_cents: 40, tax_cents: 5, region: 'ada@example.com' },
+        { id: 'd', amount_cents: 2, region: 'bob@example.com' },
+        { id: 'e', region: 'bob@example.com' },
+    ]);
+    const measures = [
+        { name: 'open', op: 'sum', field: 'amount_cents' },
+        { name: 'held', op: 'count', where: { field: 'region', op: 'is_not_empty' } },
+    ];
+    await published(f, f.level({ measures, value: { sub: [{ mul: ['open', 2] }, 'open'] } }));
+    const options = [{ id: 'north', label: 'North', color: 'green' }];
+    await f.declare(f.sales, 'region', { kind: 'select', settings: { options } });
+    await f.sampler().tick();
+    const [whole, split] = await f.samples.ofDay('2026-11-30');
+    expect(whole!.figure).toMatchObject({ value: 742, missing: [{ rows: 1 }] });
+    expect(split!.groups).toHaveLength(3);
+    expect(split!.groups).toEqual(
+        expect.arrayContaining([
+            { group: 'north', value: 500 },
+            { group: null, value: 200 },
+            { group: null, other: true, value: 42, missing: [{ metric: 'open_orders', measure: 'open', rows: 1 }] },
+        ]),
+    );
+    expect(JSON.stringify(f.db.prepare('SELECT * FROM metric_samples').all())).not.toContain('@example');
+    // What doesn't add up exactly isn't guessed, and nothing to add up isn't 0.
+    expect(addedUp([{ n: Number.MAX_SAFE_INTEGER }, { n: 1 }], ['n'])).toBeUndefined();
+    expect(addedUp([{ n: '90071992547409930' }, { n: 1 }], ['n'])).toBeUndefined();
+    expect(addedUp([{ n: null }, {}], ['n'])).toEqual({ n: null });
 });
 
 it('covers all that is left with one audit entry, also when the first try to store it failed', async () => {

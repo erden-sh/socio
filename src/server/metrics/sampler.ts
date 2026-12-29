@@ -23,17 +23,17 @@ import { setImmediate as othersTurn } from 'node:timers/promises';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { addDays, todayIn, zoneStart } from '@socio/shared/dataset-query/dates';
-import type { SpecResult } from '@socio/shared/dataset-query/result';
+import type { SpecCell, SpecResult } from '@socio/shared/dataset-query/result';
 import type { MetricDefinition } from '@socio/shared/metrics/definition';
 import { figureMeasures, readFigure, rowCounts } from '@socio/shared/metrics/figure';
 import { metricQuery } from '@socio/shared/metrics/query';
-import { METRIC_SAMPLE_LIMITS, sampleSplits, type MetricSampleState } from '@socio/shared/metrics/samples';
+import { addedUp, METRIC_SAMPLE_LIMITS, sampleSplits, type MetricSampleState } from '@socio/shared/metrics/samples';
 
 import type { DataSpecsShape, ScheduledReads } from '../dataspace/contract.js';
 
 import type { MetricUsesShape } from './contract.js';
 import type { MetricRepository, StoredMetricVersion } from './domain/repositories.js';
-import type { SampleGroup, SampleKey, SampleOutcome, SampleRepository, StoredSample } from './domain/samples.js';
+import type { SampleKey, SampleOutcome, SampleRepository, StoredSample } from './domain/samples.js';
 
 /** How long before the day ends its samples are taken. */
 export const SAMPLE_WINDOW_MS = 60 * 60_000;
@@ -85,6 +85,8 @@ type Look = { ownerUserId: string; datasetId: string } & (
     | { definition: MetricDefinition }
     | { why: Extract<MetricSampleState, 'unit_changed' | 'owner_left' | 'owner_no_access'> }
 );
+/** What was read of a split, by what its field's choices are when it is kept. */
+type SplitRead = (isChoice: (value: SpecCell) => boolean) => SampleOutcome;
 /** How one sample went: settled for the day, to be tried again, or no more reads in this run. */
 type Took = 'settled' | 'again' | 'stop';
 
@@ -302,15 +304,15 @@ export class MetricSampler {
         return sampleSplits(dimensions, (field) => kinds.get(field)).flatMap(({ field, why }) => (why ? [] : [field]));
     }
 
-    /** Whether every group is one of the choices the split's field has now, a yes or no, or empty. A column may hold anything else. */
-    private onlyChoices(look: Extract<Look, { definition: MetricDefinition }>, split: string, groups: SampleGroup[]) {
+    /** What tells whether a value is one of the choices the split's field has now, a yes or no, or empty. A column may hold anything else. */
+    private choices(look: Extract<Look, { definition: MetricDefinition }>, split: string) {
         const { ownerUserId: userId, datasetId, definition } = look;
         const { table } = definition.source as { table: string };
         const field = this.ports.specs
             .declaredFields({ kind: 'user', userId }, datasetId, table)
             .find(({ column, kind }) => column === split && kind === 'select');
         const choices = new Set(field?.settings?.options?.map(({ id }) => id));
-        return groups.every(({ group }) => group === null || typeof group === 'boolean' || choices.has(String(group)));
+        return (value: SpecCell) => value === null || typeof value === 'boolean' || choices.has(String(value));
     }
 
     /**
@@ -405,8 +407,8 @@ export class MetricSampler {
                 timeZone: night.timeZone,
                 ...('why' in after
                     ? none(after.why)
-                    : outcome.groups && !this.onlyChoices(after, split, outcome.groups)
-                      ? none('other_values')
+                    : typeof outcome === 'function'
+                      ? outcome(this.choices(after, split))
                       : outcome),
             };
             await this.ports.samples.record(kept);
@@ -431,7 +433,7 @@ export class MetricSampler {
         look: Extract<Look, { definition: MetricDefinition }>,
         split: string,
         starts: (at: number) => void,
-    ): Promise<SampleOutcome | 'later' | undefined> {
+    ): Promise<SampleOutcome | SplitRead | 'later' | undefined> {
         const { signal } = run;
         const { definition: def, ownerUserId: userId } = look;
         const [figureOf, scheduled] = await this.leaveFor(run, target.versionId, split, look);
@@ -498,10 +500,30 @@ export class MetricSampler {
         if (!split) {
             return { state: 'taken', figure: figure(result.rows[0]?.values), groups: null };
         }
-        if (result.truncated || result.rows.length > METRIC_SAMPLE_LIMITS.groups) {
+        if (result.truncated) {
             return none('too_many_groups');
         }
-        const groups = result.rows.map(({ values }) => ({ group: values[split] ?? null, ...figure(values) }));
-        return { state: 'taken', figure: null, groups };
+        const rows = result.rows.map(({ values }) => values);
+        return (isChoice) => {
+            const known = rows.filter((row) => isChoice(row[split] ?? null));
+            const others = rows.filter((row) => !isChoice(row[split] ?? null));
+            const adds = measures.every((m) => !('op' in m) || m.op === 'sum' || m.op === 'count');
+            const other = adds
+                ? addedUp(
+                      others,
+                      [...measures, ...counts].map(({ name }) => name),
+                  )
+                : undefined;
+            if (others.length && !other) {
+                return none('other_values');
+            }
+            const groups = [
+                ...known.map((row) => ({ group: row[split] ?? null, ...figure(row) })),
+                ...(others.length ? [{ group: null, other: true as const, ...figure(other) }] : []),
+            ];
+            return groups.length > METRIC_SAMPLE_LIMITS.groups
+                ? none('too_many_groups')
+                : { state: 'taken', figure: null, groups };
+        };
     }
 }

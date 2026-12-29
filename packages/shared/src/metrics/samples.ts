@@ -7,6 +7,7 @@
  * sample was tried (the server was down). It is never filled in afterwards.
  */
 import type { FieldKind } from '../dataset-query/kinds.js';
+import type { SpecCell } from '../dataset-query/result.js';
 
 /** The bounds of a day's samples. */
 export const METRIC_SAMPLE_LIMITS = {
@@ -21,7 +22,7 @@ export const METRIC_SAMPLE_LIMITS = {
 /**
  * How a sample went. Only `taken` has a figure; the others say why there is none:
  * - `too_many_groups`: a split with more than `METRIC_SAMPLE_LIMITS.groups` groups.
- * - `other_values`: a split with a value that isn't one of its field's choices, which may be a name or free text.
+ * - `other_values`: a split with a value that isn't one of its field's choices, which may be a name or free text, of a figure that doesn't add up (`addedUp`).
  * - `unit_changed`: what its columns hold changed since the version was published.
  * - `owner_left`: it is read as its owner, who is no longer an active person.
  * - `owner_no_access`: its owner can't read its data any more.
@@ -63,4 +64,27 @@ export function sampleSplits(
         sampled += 1;
         return sampled > METRIC_SAMPLE_LIMITS.splits ? { field, why: 'too_many_splits' } : { field };
     });
+}
+
+/**
+ * Several groups' rows of a level's own query as one, each column added up;
+ * undefined when that isn't exactly what the query would say of them together:
+ * its numbers are too large, or come as text. Only for a level whose measures
+ * are all sums and counts: its arithmetic then adds up too (`exprDegree`).
+ */
+export function addedUp(
+    rows: ReadonlyArray<Readonly<Record<string, SpecCell>>>,
+    columns: readonly string[],
+): Record<string, SpecCell> | undefined {
+    const sums: Record<string, SpecCell> = {};
+    for (const column of columns) {
+        const cells = rows.map((row) => row[column] ?? null).filter((cell) => cell !== null);
+        const sum = cells.reduce<number>((total, cell) => (typeof cell === 'number' ? total + cell : NaN), 0);
+        if (Number.isNaN(sum) || Math.abs(sum) > Number.MAX_SAFE_INTEGER) {
+            return undefined;
+        }
+        // Nothing to add up isn't 0, as in the query.
+        sums[column] = cells.length ? sum : null;
+    }
+    return sums;
 }
