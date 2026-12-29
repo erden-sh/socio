@@ -94,6 +94,7 @@
     "dashboards:new": ["dashboards"],
     "dashboards:edit": ["dashboards"],
     "erden": ["erden"],
+    "erden:project": ["erden"],
     "data:dataset": ["dataspace", "dataspace.dataset"],
     "media": ["media"],
     "operator": ["operator"],
