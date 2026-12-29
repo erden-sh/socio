@@ -237,63 +237,84 @@ it('answers by one deadline for the whole run, and has the figure ready for the 
     }
 });
 
-it('draws the blocks over other tables while those on the engine wait', async () => {
+it('draws the blocks over other tables while those on the engine wait, the ones that share a read too', async () => {
     quick = false;
     const specs = runner();
-    const def = dashboard(8);
-    const asked: string[] = [];
-    const runs = new DashboardRuns({
-        specs: {
-            run: (reader, body, surface, at, exact, figure, stop, patient) => {
-                const { table } = (body.spec as { source: { table: string } }).source;
-                asked.push(table);
-                return table === 'small'
-                    ? Promise.resolve({ ok: false, problems: [] })
-                    : specs.run(reader, body, surface, 'person', at, exact, stop, figure, patient);
-            },
-        },
-    });
-    const sources = { ...def.sources, small: { dataset: f.dataset.id, table: 'small' } };
-    const blocks = { ...def.blocks, last: { ...def.blocks.b0!, query: { source: 'small', ...query(0) } } };
-    const running = runs.run(
-        'u_ana',
-        { ...def, sources, blocks } as unknown as DashboardDefinition,
-        {},
-        {
-            workspaceTimeZone: 'UTC',
-        },
-        { fresh: false, at: Date.now() },
-    );
-    await until(() => asked.includes('small'));
-    expect(line.queued).toBe(6);
-    quick = true;
-    begun.forEach((one) => one.end());
-    await until(() => line.running === 0);
-    await running;
-});
-
-it('gives a run as long as the workspace lets one read take', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
-        let signal: AbortSignal | undefined;
+    /** Runs `def` with a last block over another table; says when that one is asked for. */
+    const mixed = (def: DashboardDefinition) => {
+        let small = false;
         const runs = new DashboardRuns({
             specs: {
-                longestReadMs: () => 2 * RUN_MS,
-                run: (_reader, _body, _surface, _at, _exact, _figure, stop) =>
-                    new Promise((_, reject) => {
-                        signal = stop;
-                        stop!.addEventListener('abort', () => reject(stop!.reason as Error));
-                    }),
+                run: (reader, body, surface, at, exact, figure, stop, patient) => {
+                    if ((body.spec as { source: { table: string } }).source.table === 'small') {
+                        small = true;
+                        return Promise.resolve({ ok: false, problems: [] });
+                    }
+                    return specs.run(reader, body, surface, 'person', at, exact, stop, figure, patient);
+                },
             },
         });
-        const running = runs.run('u_ana', dashboard(1), {}, { workspaceTimeZone: 'UTC' }, { fresh: false, at: 0 });
-        // Not `waitFor`, which moves the clock.
-        await new Promise((resolve) => setImmediate(resolve));
-        vi.advanceTimersByTime(2 * RUN_MS - 1);
-        expect(signal!.aborted).toBe(false);
-        vi.advanceTimersByTime(1);
-        expect((await running).blocks).toMatchObject({ b0: { status: 'error', code: busy } });
+        const sources = { ...def.sources, small: { dataset: f.dataset.id, table: 'small' } };
+        const blocks = { ...def.blocks, last: { ...def.blocks.b0!, query: { source: 'small', ...query(0) } } };
+        const whole = { ...def, sources, blocks } as unknown as DashboardDefinition;
+        const how = { fresh: false, at: Date.now() };
+        return { running: runs.run('u_ana', whole, {}, { workspaceTimeZone: 'UTC' }, how), asked: () => small };
+    };
+    const first = mixed(dashboard(8));
+    await until(first.asked);
+    expect(line.queued).toBe(6);
+    // The same page in another tab: all its blocks join reads that run or wait already.
+    const second = mixed(dashboard(8));
+    await until(second.asked);
+    expect(line.queued).toBe(6);
+    // One page whose blocks ask for the same three things over and over.
+    const { blocks, ...rest } = dashboard(3, 50);
+    const again = Array.from({ length: 9 }, (_, i) => [`c${i}`, blocks[`b${i % 3}`]!]);
+    const third = mixed({ ...rest, blocks: Object.fromEntries(again) } as DashboardDefinition);
+    await until(third.asked);
+    quick = true;
+    begun.forEach((one) => one.end());
+    const all = await Promise.all([first.running, second.running, third.running]);
+    // The small table's block fails here, on purpose; every other one is drawn.
+    for (const { blocks } of all) {
+        const { last, ...others } = blocks;
+        expect(last!.status).toBe('error');
+        expect(Object.values(others).every((answer) => answer.status === 'ok')).toBe(true);
+    }
+});
+
+it('gives a run 30 seconds, or as long as the workspace lets one query take, and no longer', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const limits = vi.spyOn(f.space, 'limits', 'get');
+    const usual = f.space.limits;
+    try {
+        for (const [seconds, given] of [
+            [5, 30],
+            [30, 30],
+            [50, 50],
+        ] as const) {
+            limits.mockReturnValue({ ...usual, analyticsQueryTimeoutMs: seconds * 1_000 });
+            let signal: AbortSignal | undefined;
+            const runs = new DashboardRuns({
+                specs: {
+                    readLimitMs: () => f.space.readLimitMs(),
+                    run: (_reader, _body, _surface, _at, _exact, _figure, stop) =>
+                        new Promise((_, reject) => {
+                            signal = stop;
+                            stop!.addEventListener('abort', () => reject(stop!.reason as Error));
+                        }),
+                },
+            });
+            const running = runs.run('u_ana', dashboard(1), {}, { workspaceTimeZone: 'UTC' }, { fresh: false, at: 0 });
+            // Not `waitFor`, which moves the clock.
+            await new Promise((resolve) => setImmediate(resolve));
+            vi.advanceTimersByTime(given * 1_000 - 1);
+            expect(signal!.aborted).toBe(false);
+            vi.advanceTimersByTime(1);
+            expect((await running).blocks).toMatchObject({ b0: { status: 'error', code: busy } });
+        }
     } finally {
+        limits.mockRestore();
         vi.useRealTimers();
     }
 });

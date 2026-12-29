@@ -47,7 +47,7 @@ import {
 } from '@socio/shared/dataset-query/spec';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
-import { ANALYTICS_KILL_MS, engineBusy, type DataReader, type DataSpecsShape } from '../dataspace/contract.js';
+import { engineBusy, type DataReader, type DataSpecsShape } from '../dataspace/contract.js';
 
 import type { MetricRuns, NotRun } from './metric-reads.js';
 
@@ -74,7 +74,7 @@ export interface RunHow {
 }
 
 export interface RunPorts {
-    specs: Pick<DataSpecsShape, 'run'> & Partial<Pick<DataSpecsShape, 'longestReadMs'>>;
+    specs: Pick<DataSpecsShape, 'run'> & Partial<Pick<DataSpecsShape, 'readLimitMs'>>;
 }
 
 /**
@@ -555,11 +555,9 @@ export class DashboardRuns {
     /** Does `work` in `RUN_MS`: past it, its queries answer that the engine is busy. */
     private async within<How extends RunHow, T>(how: How, work: (how: How) => Promise<T>): Promise<T> {
         const late = new AbortController();
-        // With the default limits a query is stopped at 30 seconds, and killed `ANALYTICS_KILL_MS` later.
-        const longest = this.ports.specs.longestReadMs?.() ?? 0;
         const timer = setTimeout(
             () => late.abort(engineBusy()),
-            longest > RUN_MS + ANALYTICS_KILL_MS ? longest : RUN_MS,
+            Math.max(RUN_MS, this.ports.specs.readLimitMs?.() ?? 0),
         );
         const signal = how.signal ? AbortSignal.any([how.signal, late.signal]) : late.signal;
         try {

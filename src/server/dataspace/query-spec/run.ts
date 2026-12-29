@@ -300,6 +300,10 @@ interface Shared {
     waiters: number;
     /** The analytics process has it. */
     begun: boolean;
+    /** It waits in the engine's line, or did. */
+    queued: boolean;
+    /** Who to tell when it does: every dashboard that asked for it. */
+    onWait: Array<() => void>;
     /** Takes it off the list: whoever asks from now on starts another. */
     forget(): void;
 }
@@ -526,6 +530,13 @@ export class SpecRunner {
             this.running.get(place) ??
             ['person', 'dashboard', 'agent'].map((kind) => this.running.get(placeOf(kind))).find((one) => one?.begun);
         if (pending) {
+            if (waits?.onWait) {
+                if (pending.queued) {
+                    waits.onWait();
+                } else {
+                    pending.onWait.push(waits.onWait);
+                }
+            }
             const entry = await this.join(pending, signal);
             timing(
                 { readMs: 0, rows: entry.result.rows.length, bytes: entry.bytes, truncated: entry.result.truncated },
@@ -550,6 +561,8 @@ export class SpecRunner {
             abort,
             waiters: 0,
             begun: false,
+            queued: false,
+            onWait: waits?.onWait ? [waits.onWait] : [],
             forget: () => {
                 if (this.running.get(place) === shared) {
                     this.running.delete(place);
@@ -566,7 +579,11 @@ export class SpecRunner {
             onStart: () => {
                 shared.begun = true;
             },
-            ...(waits ? { patient: true, ...(waits.onWait ? { onWait: waits.onWait } : {}) } : {}),
+            onWait: () => {
+                shared.queued = true;
+                shared.onWait.forEach((tell) => tell());
+            },
+            ...(waits ? { patient: true } : {}),
         };
         const read =
             engine === 'duckdb'

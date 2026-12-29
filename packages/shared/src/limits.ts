@@ -212,7 +212,7 @@ export const LIMIT_SPECS = {
         env: 'DATA_ANALYTICS_QUERY_CONCURRENCY',
         label: 'Analytical queries at once',
         unit: 'queries',
-        help: 'The rest wait up to 30 seconds. At most 16 of people’s own queries wait, and as many of agents’; a dashboard someone opened always gets a place.',
+        help: 'The rest wait. A query waits up to 30 seconds, and at most 16 of people’s and 16 of agents’ do. A dashboard someone opened always gets a place, and its figures have 30 seconds together, or as long as one analytical query may run if that is longer.',
         min: 1,
         max: 16,
     }),
