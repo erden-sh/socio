@@ -3,9 +3,13 @@ import { expect, it } from 'vitest';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import type { BlockAnswer, DashboardRunResponse } from '@socio/shared/dashboards/api';
-import type { DashboardBlock, DashboardDefinition } from '@socio/shared/dashboards/definition';
-import { salesRun } from '@socio/shared/dashboards/definition-fixtures';
-import { keepAll, keepFigures, keptSince } from '@socio/shared/dashboards/kept';
+import {
+    readDashboardDefinition,
+    type DashboardBlock,
+    type DashboardDefinition,
+} from '@socio/shared/dashboards/definition';
+import { salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
+import { keepAll, keepFigures, keptFigures, keptSince, keptTime } from '@socio/shared/dashboards/kept';
 
 import { DashboardRuns, refusalOf } from '../src/server/dashboards/runs.js';
 import { engineBusy } from '../src/server/dataspace/contract.js';
@@ -111,6 +115,57 @@ it('says a block is older than the run when what it quotes is', () => {
     expect(since({ ...callout, visibleWhen: { any: [{ measure: 'by_region.net', lt: 1 }] } })).toBe(3);
     expect(since(callout)).toBeUndefined();
     expect(keptSince('by_month', text('') as DashboardBlock, {})).toBeUndefined();
+});
+
+it('counts the blocks people see with an older figure, those that quote one included, and when the oldest was read', () => {
+    const minute = (at: number) => at * 60_000;
+    const figures = (blocks: Record<string, number>, checks: Record<string, number> = {}, more = {}) =>
+        keptFigures(def, { ...salesRun, kept: { blocks, checks }, ...more });
+    const def = readDashboardDefinition(salesDashboard)!;
+    expect(keptFigures(def, salesRun)).toBeUndefined();
+    expect(keptFigures(def, undefined)).toBeUndefined();
+    expect(figures({ by_region: minute(5) })).toEqual({ count: 1, since: minute(5), later: false, all: false });
+    // The tiles, and the text that quotes them.
+    expect(figures({ kpis: minute(5) })).toMatchObject({ count: 2 });
+    expect(figures({ kpis: minute(5), by_region: minute(3) })).toEqual({
+        count: 3,
+        since: minute(3),
+        later: true,
+        all: false,
+    });
+    // Within a minute they read the same.
+    expect(figures({ kpis: minute(5), by_region: minute(5) + 900 })).toMatchObject({ later: false });
+    // The status, the list and the text show the check. The callout about it counts only while it shows.
+    expect(figures({}, { payouts_match: minute(5) })).toMatchObject({ count: 3 });
+    const failing = salesRun.checks.map((check) =>
+        check.name === 'payouts_match'
+            ? { ...check, status: 'fail' as const, left: 10, right: 400, difference: 390 }
+            : check,
+    );
+    expect(figures({}, { payouts_match: minute(5) }, { checks: failing })).toMatchObject({ count: 4 });
+    // A block no row places, or that isn't in the definition any more, counts for nothing.
+    expect(figures({ gone: minute(5) })).toBeUndefined();
+    const unplaced = { ...def, layout: { rows: [{ blocks: ['by_region'] }] } };
+    expect(keptFigures(unplaced, { ...salesRun, kept: { blocks: { kpis: 1 }, checks: {} } })).toBeUndefined();
+});
+
+it('says every figure is older only when none on the page is the run’s own', () => {
+    const def = readDashboardDefinition(salesDashboard)!;
+    const whole = keepAll(salesRun);
+    // The notes show no figure, and don't count.
+    expect(keptFigures(def, whole)).toMatchObject({ all: true, count: 7 });
+    // Nor does a block that shows an error hold it back.
+    const failed = keepAll({ ...salesRun, blocks: { ...salesRun.blocks, trend: busy } });
+    expect(keptFigures(def, failed)).toMatchObject({ all: true, count: 6 });
+    const { trend: _, ...others } = whole.kept!.blocks;
+    expect(keptFigures(def, { ...whole, kept: { ...whole.kept!, blocks: others } })).toMatchObject({ all: false });
+});
+
+it('says a time by the clock, with its date on another day', () => {
+    const at = new Date(2026, 11, 26, 23, 58).getTime();
+    const said = (now: number) => keptTime(at, now).replace(/\s/g, ' ');
+    expect(said(at + 60_000)).toBe('11:58 PM');
+    expect(said(at + 180_000)).toBe('Dec 26, 11:58 PM');
 });
 
 it('answers "busy" for a check or a metric only when nothing else is wrong, whichever part comes first', async () => {

@@ -10,7 +10,7 @@ import {
 } from '@socio/shared/dashboards/api';
 import { tableRowKey } from '@socio/shared/dashboards/blocks';
 import { readDashboardDefinition, type DashboardParam, type ReadDefinition } from '@socio/shared/dashboards/definition';
-import { keepFigures, type ShownRun } from '@socio/shared/dashboards/kept';
+import { keepAll, keepFigures, keptFigures, type ShownRun } from '@socio/shared/dashboards/kept';
 import { acceptParam, rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 
@@ -717,7 +717,17 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 return;
             }
             putBack();
-            set({ running: false, asked: null, ...(refusal === 'again' ? {} : { error: failed }) });
+            // Asked too often, or too much at once, for the settings shown: what shows stays, and says since when.
+            const shownRun = state.run;
+            const kept =
+                failed.status === 429 &&
+                shownRun?.version === dashboard.dashboard.version &&
+                sameValues(state.params, params)
+                    ? keepAll(shownRun)
+                    : null;
+            // With no figure to keep, only the failure says anything.
+            const says = keptFigures(def, kept) === undefined ? { error: failed } : { run: kept, error: null };
+            set({ running: false, asked: null, ...(refusal === 'again' ? {} : says) });
             // The run shown stays: its open rows read their details, so each settles (a failure with Retry).
             loadOpenDetails();
         }

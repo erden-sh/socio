@@ -198,7 +198,7 @@ it('cancels a run’s request when a setting changes meanwhile, and when the pag
     expect(canceled()).toEqual([true, true]);
 });
 
-it('keeps the figures through a refresh that finds the data busy, says so, and asks again', async () => {
+it('keeps the figures through a refresh that finds the data busy, and says so once, over the blocks', async () => {
     render('/dashboards/db1');
     const block = () => document.querySelector('[data-block="by_region"]')!;
     await until(() => !!block()?.querySelector('tbody tr'), 'the figures');
@@ -215,7 +215,38 @@ it('keeps the figures through a refresh that finds the data busy, says so, and a
     act(() => button(/Refresh/).click());
     await until(() => !!block().querySelector('[data-slot="block-kept"]'), 'the note');
     expect(block().querySelector('tbody')!.textContent).toBe(figures);
-    expect(block().textContent).toContain('Couldn’t refresh this just now');
+    const line = () => document.querySelector('[data-slot="dashboard-kept"]')!;
+    const said = () => line().textContent!.replace(/\u202f/g, ' ');
+    const time = String.raw`(\w+ \d+, )?\d+:\d\d [AP]M`;
+    // Under the block only since when; how many, why and the one way to ask again are in the header.
+    expect(block().querySelector('[data-slot="block-kept"]')!.textContent).toMatch(/^From /);
+    expect(block().querySelector('[data-slot="block-kept"][role], [data-slot="block-kept"] button')).toBeNull();
+    expect(said()).toMatch(new RegExp(`^Updated ${time}, 1 block from ${time}\\. Too much was asked for at once\\.$`));
+    expect(line().getAttribute('role')).toBe('status');
+    const again = () => [...document.querySelectorAll('button')].filter((b) => b.textContent === 'Try again');
+    expect(again()).toHaveLength(1);
+    // A block with nothing to show has its error, and no second button for the same thing.
+    server.run = () => ({
+        ...answered({ status: 'error', code: 'dataspace.analytics_busy' }),
+        blocks: {
+            ...answered({ status: 'error', code: 'dataspace.analytics_busy' }).blocks,
+            trend: { status: 'no_access', source: 'orders' },
+        },
+    });
+    act(() => again()[0]!.click());
+    await until(() => !!document.querySelector('[data-block="trend"] [data-state="no-access"]'), 'the refusal');
+    server.run = () => ({
+        ...answered({ status: 'error', code: 'dataspace.analytics_busy' }),
+        blocks: {
+            ...salesRun.blocks,
+            by_region: { status: 'error', code: 'dataspace.analytics_busy' },
+            trend: { status: 'error', code: 'dataspace.analytics_busy' },
+        },
+    });
+    act(() => again()[0]!.click());
+    await until(() => !!document.querySelector('[data-block="trend"] [data-state="error"]'), 'the busy block');
+    expect(again()).toHaveLength(1);
+    expect(line().parentElement!.contains(again()[0]!)).toBe(true);
     const checked = () => document.querySelector('[data-block="checks"]')!.textContent;
     // The whole refresh refused for now: every block with figures says so.
     vi.stubGlobal(
@@ -234,6 +265,9 @@ it('keeps the figures through a refresh that finds the data busy, says so, and a
     // The text quotes the tiles and a check. The checks ran long ago, and no longer say "just now".
     expect(['summary', 'checks', 'health', 'notes'].map(noted)).toEqual([true, true, true, false]);
     expect(checked()).not.toMatch(/checked just now/i);
+    // Nothing on the page is of a newer time than the figures': no "Updated".
+    expect(said()).toMatch(new RegExp(`^Figures from ${time}( or later)?\\. Too much was asked for at once\\.$`));
+    expect(line().parentElement!.textContent).not.toContain('Updated');
 });
 
 const bob = {

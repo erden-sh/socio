@@ -6,12 +6,13 @@ import { chartX, formatMoment, formatShare } from '@socio/shared/dashboards/bloc
 import type { DashboardBlock, ReadDefinition, UnsupportedBlock } from '@socio/shared/dashboards/definition';
 import {
     bindingsFor,
+    blockShown,
     blockUnverified,
     conditionHolds,
     type DashboardCheckResult,
     type DashboardFigures,
 } from '@socio/shared/dashboards/evaluate';
-import { isNotNow, keptSince, type ShownRun } from '@socio/shared/dashboards/kept';
+import { isNotNow, keptSince, keptTime, type ShownRun } from '@socio/shared/dashboards/kept';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { dateTimeFormat } from '@socio/shared/locale';
 
@@ -111,7 +112,7 @@ function checksOf(names: readonly string[], checks: readonly DashboardCheckResul
 
 /** Whether a block takes its place: a callout only once the run says its condition holds. */
 const shown = (block: DashboardBlock | UnsupportedBlock, run: DashboardAnswer | undefined, figures: DashboardFigures) =>
-    block.type !== 'callout' || (!!run && (!block.visibleWhen || conditionHolds(block.visibleWhen, figures)));
+    block.type !== 'callout' || (!!run && blockShown(block, figures));
 
 /**
  * The x column a chart reads: the one it names, or its answer's time column
@@ -180,21 +181,12 @@ export function DashboardBlocks(props: DashboardBlocksProps) {
     );
 }
 
-/** Under a block whose figures are from before a refresh that couldn't read them. */
-function KeptNote({ at, retry }: { at: number; retry?: () => void }) {
+/** Under a block with figures from before a refresh that couldn't read them: since when. The page says why, once. */
+function KeptNote({ at }: { at: number }) {
     const { t } = useTranslation(['blocks']);
-    const time = dateTimeFormat({ dateStyle: 'medium', timeStyle: 'short' }).format(at);
     return (
-        <p className="block-note" data-slot="block-kept" role="status">
-            {t('blocks:state.kept', { time })}
-            {retry && (
-                <>
-                    {' '}
-                    <button type="button" className="block-link" onClick={retry}>
-                        {t('blocks:state.retry')}
-                    </button>
-                </>
-            )}
+        <p className="block-note" data-slot="block-kept">
+            {t('blocks:state.kept', { time: keptTime(at) })}
         </p>
     );
 }
@@ -228,7 +220,7 @@ function OneBlock({
                 }
               : undefined;
     const keptAt = props.failed ? undefined : keptSince(name, block, props.run);
-    const kept = keptAt !== undefined && <KeptNote at={keptAt} {...(props.onRetry ? { retry: props.onRetry } : {})} />;
+    const kept = keptAt !== undefined && <KeptNote at={keptAt} />;
     /** The button for the metrics among `columns`, a comparison's under its own metric; none without any. */
     const corner = (label: string, columns: readonly string[]) => {
         const { explain } = props;

@@ -40,12 +40,13 @@ import type {
 } from '@socio/shared/dashboards/definition';
 import {
     bindingsFor,
+    blockShown,
     blockUnverified,
     conditionHolds,
     type DashboardCheckResult,
     type DashboardFigures,
 } from '@socio/shared/dashboards/evaluate';
-import { keptSince, type ShownRun } from '@socio/shared/dashboards/kept';
+import { keptFigures, keptSince, keptTime, type ShownRun } from '@socio/shared/dashboards/kept';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { NAMED_WINDOWS, type QueryWindow, RELATIVE_UNITS, type RelativeUnit } from '@socio/shared/dataset-query/spec';
@@ -175,48 +176,74 @@ export function dashboardGroups(
 
 // ----- A dashboard's lines -----
 
-/** The line under the title: when the run shown ran, and whether it is an offline copy. */
-export function runLine(state: {
-    readonly run: Pick<DashboardRunResponse, 'at'> | null;
+/** What the line under the title is decided from. */
+export interface RunLineState {
+    readonly run: ShownRun | null;
+    readonly definition: ReadDefinition | null;
     readonly error: Pick<DashboardSourceError, 'kind' | 'code' | 'status'> | null;
     readonly running: boolean;
-}): Words | null {
+    readonly now: number;
+}
+
+/** What the page shows from before a refresh. */
+const olderOf = ({ definition, run }: RunLineState) => (definition === null ? undefined : keptFigures(definition, run));
+
+/**
+ * The line under the title: when the run shown ran, whether it is an offline copy, and what of it is
+ * from before a refresh that found the data busy (as the web's page says it).
+ */
+export function runLine(state: RunLineState): Words | null {
     const { run, error } = state;
     if (run === null) {
         return null;
     }
+    const older = olderOf(state);
     if (error !== null && !state.running) {
-        return error.kind === 'offline'
-            ? dashboards('page.offline', { time: run.at })
-            : dashboards('page.stale', { time: run.at });
+        // With nothing of the run itself showing, its time would be that of a refresh that read nothing.
+        const time = older?.all ? older.since : run.at;
+        return error.kind === 'offline' ? dashboards('page.offline', { time }) : dashboards('page.stale', { time });
     }
-    return dashboards('page.updated', { time: run.at });
+    if (older === undefined) {
+        return dashboards('page.updated', { time: run.at });
+    }
+    const since = keptTime(older.since, state.now);
+    return older.all
+        ? dashboards(older.later ? 'page.kept-later' : 'page.kept', { since })
+        : dashboards(older.later ? 'page.updated-kept-later' : 'page.updated-kept', {
+              time: keptTime(run.at, state.now),
+              count: older.count,
+              since,
+          });
 }
 
-/** What a screen reader was told of figures that are no longer current: the run's time, and its line. */
+/** What a screen reader was told of figures that are no longer current: of which run and why, and its line. */
 export interface StaleNotice {
-    readonly at: number;
+    readonly of: string;
     readonly line: Words;
 }
 
 /**
  * What a screen reader is told once the run shown stops being current: `runLine`'s offline or stale
- * line, said once per outage. `held` stays while a read or a run is out, and while the same run
- * fails again, and goes only once the dashboard is settled with no failure, or shows no run.
+ * line, said once per outage, or its line about figures from before a refresh, once per refresh.
+ * `held` stays while a read or a run is out, and while the same run fails again, and goes only once
+ * the dashboard is settled with every figure the run's, or shows no run.
  */
 export function staleNotice(
     held: StaleNotice | null,
-    state: Parameters<typeof runLine>[0] & { readonly reading: boolean },
+    state: RunLineState & { readonly reading: boolean },
 ): StaleNotice | null {
     const { run, error, running, reading } = state;
     if (run === null) {
         return null;
     }
-    if (running || error === null) {
+    const older = error === null ? olderOf(state) : undefined;
+    if (running || (error === null && (reading || older === undefined))) {
         return running || reading ? held : null;
     }
+    // By what is older, not by the words: "today" ending changes the line with nothing new to say.
+    const of = older === undefined ? `${run.at}` : `${run.at} ${older.all} ${older.count} ${older.since}`;
     const line = runLine(state);
-    return line === null || held?.at === run.at ? held : { at: run.at, line };
+    return line === null || held?.of === of ? held : { of, line };
 }
 
 /** The line over the list, always there: when it was read, and whether the last read got no answer. */
@@ -830,9 +857,7 @@ function tableView(
 
 /** Whether a block takes its place: a callout only once the run says its condition holds. */
 function shown(block: DashboardBlock | UnsupportedBlock, run: DashboardRunResponse | null, figures: DashboardFigures) {
-    return (
-        block.type !== 'callout' || (run !== null && (!block.visibleWhen || conditionHolds(block.visibleWhen, figures)))
-    );
+    return block.type !== 'callout' || (run !== null && blockShown(block, figures));
 }
 
 export interface BlocksInput {
@@ -886,7 +911,7 @@ function blockView(
         name,
         title: block.title,
         description: 'description' in block && typeof block.description === 'string' ? block.description : null,
-        kept: since === undefined ? null : dashboards('block.kept', { time: since }),
+        kept: since === undefined ? null : dashboards('block.from', { time: keptTime(since, input.now) }),
     };
     const answer = run !== null && Object.hasOwn(run.blocks, name) ? run.blocks[name] : undefined;
     const failed: BlockState | null = input.failed !== null && !ran ? { kind: 'error', line: input.failed } : null;

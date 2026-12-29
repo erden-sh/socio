@@ -168,10 +168,11 @@ function Dashboard({ id }: { id: string }) {
                   details: state.details,
                   now: Date.now(),
               });
-    const line = runLine(state);
+    const shown = { ...state, now: Date.now() };
+    const line = runLine(shown);
     // Said once as the figures stop being current; the line itself is no live region, so a new time isn't said.
     const [held, setHeld] = useState<ReturnType<typeof staleNotice>>(null);
-    const notice = staleNotice(held, state);
+    const notice = staleNotice(held, shown);
     if (notice !== held) {
         setHeld(notice);
     }

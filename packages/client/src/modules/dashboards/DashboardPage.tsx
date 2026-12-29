@@ -13,7 +13,7 @@ import {
 } from '@socio/shared/dashboards/api';
 import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
 import type { DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
-import { keepAll, keepFigures, type ShownRun } from '@socio/shared/dashboards/kept';
+import { keepAll, keepFigures, keptFigures, type ShownRun } from '@socio/shared/dashboards/kept';
 import { paramQueryKey, paramsFromQuery, paramsToQuery } from '@socio/shared/dashboards/params';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
@@ -32,6 +32,7 @@ import { DashboardBlocks } from './DashboardBlocks';
 import { DashboardMenu } from './DashboardMenu';
 import { FailingChecks } from './FailingChecks';
 import { ago } from './format';
+import { keptLine } from './kept-line';
 import { listPrefsSession, noteOpened } from './list-prefs';
 import { ParamBar } from './ParamBar';
 import { send } from './send';
@@ -409,6 +410,8 @@ function OpenDashboard({ id }: { id: string }) {
         );
     }
     const { dashboard } = loaded;
+    /** What shows from before the last refresh: the header says so and offers to try again, for every block. */
+    const older = runError ? undefined : keptFigures(def, run);
     // The header's pill counts the checks people act on, not the informational ones.
     const checks = (run?.checks ?? []).filter((check) => check.severity !== 'info');
     const checksBlock = Object.entries(def.blocks).find(([, block]) => block.type === 'checks')?.[0];
@@ -420,15 +423,32 @@ function OpenDashboard({ id }: { id: string }) {
             description={
                 <>
                     {def.description}{' '}
-                    {run && (
-                        <span className="text-muted-foreground">
+                    <span className="text-muted-foreground">
+                        {run && !older && (
                             <Trans
                                 t={t}
                                 i18nKey="dashboards:page.updated"
                                 components={{ time: <LocalTime value={run.at} format={(at) => ago(at)} /> }}
                             />
+                        )}
+                        {/* Always there, so a screen reader hears it fill, once for the whole page. */}
+                        <span role="status" data-slot="dashboard-kept">
+                            {run && older && keptLine(t, run.at, older)}
                         </span>
-                    )}
+                        {older && (
+                            <>
+                                {' '}
+                                <Button
+                                    variant="link"
+                                    className="h-auto min-h-0 p-0 align-baseline underline"
+                                    onClick={() => runNow(false)}
+                                    disabled={running}
+                                >
+                                    {t('dashboards:page.retry')}
+                                </Button>
+                            </>
+                        )}
+                    </span>
                 </>
             }
             actions={
@@ -496,7 +516,7 @@ function OpenDashboard({ id }: { id: string }) {
                           },
                       }
                     : {})}
-                onRetry={() => runNow(false)}
+                {...(older ? {} : { onRetry: () => runNow(false) })}
                 loadDetail={loadDetail}
                 open={open}
                 onOpen={openRows}

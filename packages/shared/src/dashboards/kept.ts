@@ -5,8 +5,17 @@
  * figures never outlive the person's access. The same on the web and Socio
  * Mobile.
  */
+import { dateTimeFormat } from '../locale.js';
+
 import { DASHBOARD_RUN_CODES, type DashboardRunResponse } from './api.js';
-import { bindingRefs, parseBinding, type DashboardBlock, type UnsupportedBlock } from './definition.js';
+import {
+    bindingRefs,
+    parseBinding,
+    type DashboardBlock,
+    type ReadDefinition,
+    type UnsupportedBlock,
+} from './definition.js';
+import { blockShown } from './evaluate.js';
 
 /** A run as it is shown. */
 export interface ShownRun extends DashboardRunResponse {
@@ -113,12 +122,77 @@ export function keptSince(
     block: DashboardBlock | UnsupportedBlock,
     run: Pick<ShownRun, 'kept'> | null | undefined,
 ): number | undefined {
-    if (!run?.kept) {
-        return undefined;
+    const times = keptTimes(name, block, run?.kept);
+    return times.length ? Math.min(...times) : undefined;
+}
+
+/** When each older figure a block shows was read. */
+function keptTimes(name: string, block: DashboardBlock | UnsupportedBlock, kept: ShownRun['kept']): number[] {
+    if (!kept) {
+        return [];
     }
     const { blocks, checks } = quoted(block);
     const of = (times: Readonly<Record<string, number>>, names: string[]) =>
         names.flatMap((one) => (Object.hasOwn(times, one) ? [times[one]!] : []));
-    const times = [...of(run.kept.blocks, [name, ...blocks]), ...of(run.kept.checks, checks)];
-    return times.length ? Math.min(...times) : undefined;
+    return [...of(kept.blocks, [name, ...blocks]), ...of(kept.checks, checks)];
+}
+
+/** What a dashboard shows from before a refresh, for the line over it. */
+export interface KeptFigures {
+    /** The blocks people see with an older figure, those that only quote one included. */
+    count: number;
+    /** When the oldest was read. */
+    since: number;
+    /** Others were read later, by the minutes people see. */
+    later: boolean;
+    /** Nothing on the page is from the run itself. */
+    all: boolean;
+}
+
+/** What `run` shows from before a refresh; undefined when every figure on the page is its own. */
+export function keptFigures(
+    def: Pick<ReadDefinition, 'blocks' | 'layout'>,
+    run: Pick<ShownRun, 'blocks' | 'checks' | 'kept'> | null | undefined,
+): KeptFigures | undefined {
+    if (!run?.kept) {
+        return undefined;
+    }
+    const { kept } = run;
+    const results = Object.fromEntries(
+        Object.entries(run.blocks).flatMap(([name, answer]) => (answer.status === 'ok' ? [[name, answer.result]] : [])),
+    );
+    const known = new Set(run.checks.flatMap(({ name, status }) => (status === 'unknown' ? [] : [name])));
+    const places = new Set(def.layout.rows.flatMap(({ blocks }) => blocks));
+    const times: number[] = [];
+    let count = 0;
+    let all = true;
+    for (const name of places) {
+        const block = Object.hasOwn(def.blocks, name) ? def.blocks[name]! : undefined;
+        if (!block || block.type === 'unsupported' || !blockShown(block, { results, checks: run.checks })) {
+            continue;
+        }
+        const own = keptTimes(name, block, kept);
+        count += own.length ? 1 : 0;
+        times.push(...own);
+        const shows = quoted(block);
+        all &&=
+            [name, ...shows.blocks].every((one) => !Object.hasOwn(results, one) || Object.hasOwn(kept.blocks, one)) &&
+            shows.checks.every((one) => !known.has(one) || Object.hasOwn(kept.checks, one));
+    }
+    if (!count) {
+        return undefined;
+    }
+    const minute = (at: number) => Math.floor(at / 60_000);
+    const since = Math.min(...times);
+    return { count, since, later: minute(Math.max(...times)) > minute(since), all };
+}
+
+const clock = { hour: 'numeric', minute: '2-digit' } as const;
+const clockTime = dateTimeFormat(clock);
+const dayTime = dateTimeFormat({ month: 'short', day: 'numeric', ...clock });
+
+/** A time as the lines about older figures say it: the clock's, with the date when it isn't today. */
+export function keptTime(at: number, now = Date.now()): string {
+    const today = new Date(at).toDateString() === new Date(now).toDateString();
+    return (today ? clockTime : dayTime).format(at);
 }
