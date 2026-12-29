@@ -5,7 +5,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
+import { DASHBOARD_RUN_CODES, type DashboardResponse, type DashboardRunResponse } from '@socio/shared/dashboards/api';
 import { salesDashboard, salesDetail, salesRun } from '@socio/shared/dashboards/definition-fixtures';
 import type { WorkspaceState } from '@socio/shared/types';
 
@@ -910,4 +910,143 @@ it('publishes the version on screen, and shows the newest one instead when it ch
         { baseVersion: 3 },
         { baseVersion: 4 },
     ]);
+});
+
+describe('metrics whose nightly history stopped', () => {
+    const part = (metric: string) => ({ metric, version: 1, label: metric, meaning: '', ownerUserId: 'u-ada' });
+    const metric = {
+        version: 1,
+        label: '',
+        meaning: '',
+        unit: { unit: 'number' as const },
+        ownerUserId: 'u-ada',
+        reads: true,
+    };
+    const ORDERS = { metric: 'open_orders', label: 'Open orders', since: '2020-11-30', why: 'owner_left' as const };
+    const QUOTES = { ...ORDERS, metric: 'open_quotes', label: 'Open quotes' };
+    const STOCK = { metric: 'stock', label: 'Stock', since: '2020-12-02' };
+    const CREDIT = { metric: 'credit', label: 'Credit', since: '2020-12-05', why: 'failed' as const };
+    /** Opens a dashboard on which these stopped; `kpis` and `trend` show them, `trend` through a ratio. */
+    const opened = (
+        unrecorded: Array<typeof ORDERS | typeof STOCK | typeof CREDIT>,
+        kpis = ['open_orders'],
+        details?: Record<string, string[]>,
+    ) => {
+        const answer = stored(3);
+        const names = { open_orders: metric, turnover: { ...metric, parts: [part('sales'), part('stock')] } };
+        const metrics = { names, blocks: { kpis, trend: ['turnover'] }, unrecorded, ...(details ? { details } : {}) };
+        server.dashboard = () => ({ ...answer, dashboard: { ...answer.dashboard, metrics } });
+        render('/dashboards/db1');
+        return until(() => !!notice(), 'the notice');
+    };
+    const notice = () => document.querySelector('[data-slot="dashboard-unrecorded"]');
+    const list = () => notice()!.querySelector('ul')!;
+    beforeEach(() => {
+        // "How is this worked out" beside a metric asks for the page's width.
+        vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    });
+    const without = (block: string, answer: DashboardRunResponse['blocks'][string]) => () => ({
+        ...salesRun,
+        blocks: { ...salesRun.blocks, [block]: answer },
+    });
+
+    it('says first that a figure is up to date', async () => {
+        await opened([ORDERS]);
+        expect(notice()!.textContent).toBe(
+            'Open orders is up to date, but its nightly history stopped on November 30, 2020, because the owner left.',
+        );
+    });
+
+    it('doesn’t say it of one the person can’t read, or that failed, also through a ratio', async () => {
+        server.run = without('kpis', { status: 'no_access', source: 'orders' });
+        await opened([ORDERS]);
+        expect(notice()!.textContent).toBe(
+            'The nightly history of Open orders stopped on November 30, 2020, because the owner left.',
+        );
+        act(() => root.render(null));
+        server.run = without('trend', { status: 'error', code: DASHBOARD_RUN_CODES.queryFailed });
+        await opened([STOCK]);
+        expect(notice()!.textContent).toBe('The nightly history of Stock stopped on December 2, 2020.');
+        act(() => root.render(null));
+        await opened([ORDERS, STOCK]);
+        expect(notice()!.textContent).toContain('The nightly history of 2 metrics has stopped.');
+    });
+
+    it('doesn’t say it while the header says that something on the page is older', async () => {
+        const older = () => document.querySelector('[data-slot="dashboard-kept"]')!.textContent;
+        await opened([ORDERS]);
+        expect(notice()!.textContent).toContain('Open orders is up to date');
+        const press = async () => {
+            const before = runs().length;
+            const refresh = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Refresh')!;
+            act(() => refresh.click());
+            await until(() => runs().length > before && !refresh.disabled, 'the refresh');
+        };
+        expect(older()).toBe('');
+        // Its own figure, or another block's: the two lines never say different things.
+        for (const block of ['kpis', 'trend']) {
+            server.run = without(block, { status: 'error', code: DASHBOARD_RUN_CODES.analyticsBusy });
+            await press();
+            expect(notice()!.textContent).toMatch(/^The nightly history of Open orders stopped on/);
+            expect(older()).toContain('Too much was asked for at once.');
+        }
+        // Read again, it is.
+        server.run = () => salesRun;
+        await press();
+        expect(older()).toBe('');
+        expect(notice()!.textContent).toContain('Open orders is up to date');
+    });
+
+    it('doesn’t say it of one that is only in the rows a table opens to', async () => {
+        await opened([CREDIT], ['open_orders', 'credit'], { kpis: ['credit'] });
+        expect(notice()!.textContent).toMatch(/^The nightly history of Credit stopped on/);
+        act(() => root.render(null));
+        await opened([ORDERS], ['open_orders'], { trend: ['turnover'] });
+        expect(notice()!.textContent).toContain('Open orders is up to date');
+        // Through a ratio in those rows alone.
+        act(() => root.render(null));
+        await opened([STOCK], ['open_orders'], { trend: ['turnover'] });
+        expect(notice()!.textContent).toMatch(/^The nightly history of Stock stopped on/);
+    });
+
+    it('doesn’t say it of figures that were taken away for other settings', async () => {
+        await opened([ORDERS]);
+        const { promise, resolve } = Promise.withResolvers<DashboardRunResponse>();
+        server.run = () => promise;
+        await press('basis', 'Accrual');
+        await until(() => runs().length === 2, 'the run with the new setting');
+        expect(notice()!.textContent).toMatch(/^The nightly history of Open orders stopped on/);
+        await act(async () => resolve({ ...salesRun, params: { ...salesRun.params, basis: 'accrual' } }));
+        await until(() => notice()!.textContent!.includes('is up to date'), 'the new figures');
+    });
+
+    it('lists several, those that stopped together on one line', async () => {
+        await opened([ORDERS, STOCK, QUOTES], ['open_orders', 'open_quotes']);
+        expect(notice()!.querySelector('p')!.textContent!.trim()).toBe(
+            'The figures below are up to date, but the nightly history of 3 metrics has stopped.',
+        );
+        expect([...list().children].map((line) => line.textContent)).toEqual([
+            'Open orders and Open quotes: since November 30, 2020, the owner left',
+            'Stock: since December 2, 2020',
+        ]);
+        expect(list().hidden).toBe(false);
+        expect(notice()!.querySelector('button')).toBeNull();
+    });
+
+    it('folds more than two lines', async () => {
+        await opened([ORDERS, STOCK, CREDIT]);
+        const button = notice()!.querySelector('button')!;
+        expect([list().hidden, button.textContent, button.getAttribute('aria-expanded')]).toEqual([
+            true,
+            'Show details',
+            'false',
+        ]);
+        act(() => button.click());
+        expect([list().hidden, button.textContent, button.getAttribute('aria-expanded')]).toEqual([
+            false,
+            'Hide details',
+            'true',
+        ]);
+        expect(list().children).toHaveLength(3);
+    });
 });
