@@ -1,4 +1,4 @@
-import { and, count, desc, eq, exists, isNotNull, isNull, max, ne, notExists, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, exists, gte, isNotNull, isNull, max, ne, notExists, sql } from 'drizzle-orm';
 
 import type { SqliteData } from '@socio/data/open';
 import { canonicalJson } from '@socio/shared/metrics/definition';
@@ -9,6 +9,7 @@ import {
     type MetricRepository,
     type MetricSave,
     type StoredMetric,
+    type StoredMetricWithVersions,
 } from '../../domain/repositories.js';
 
 import { metricFreedNames, metricRevisions, metrics, metricVersions } from './schema.js';
@@ -67,6 +68,47 @@ export class SqliteMetrics implements MetricRepository {
         return { ...metric, versions };
     }
 
+    async all() {
+        const rows = await this.db
+            .select({
+                metric: m,
+                version: {
+                    ...versionColumns,
+                    // The query part (up to 64 KB) never leaves the database for a list.
+                    definition: sql<unknown>`json_remove(${r.definition}, '$.measures', '$.value', '$.exclude',
+                        '$.dimensions', '$.time', '$.source.verified')`.mapWith(r.definition),
+                },
+            })
+            .from(m)
+            .innerJoin(v, eq(v.metric, m.name))
+            .innerJoin(r, and(eq(r.metric, v.metric), eq(r.version, v.version), newest))
+            .orderBy(asc(m.name), desc(v.version))
+            .all();
+        const all = new Map<string, StoredMetricWithVersions>();
+        for (const { metric, version } of rows) {
+            const known = all.get(metric.name) ?? { ...metric, versions: [] };
+            known.versions.push(version);
+            all.set(metric.name, known);
+        }
+        return [...all.values()];
+    }
+
+    async wordings(name: string, version: number, from: number, limit: number) {
+        return this.db
+            .select({
+                label: sql<unknown>`json_extract(${r.definition}, '$.label')`,
+                meaning: sql<unknown>`json_extract(${r.definition}, '$.meaning')`,
+                savedBy: r.savedBy,
+                savedAt: r.savedAt,
+                savedVia: r.savedVia,
+            })
+            .from(r)
+            .where(and(eq(r.metric, name), eq(r.version, version), gte(r.revision, from)))
+            .orderBy(desc(r.revision))
+            .limit(limit)
+            .all();
+    }
+
     async taken(name: string) {
         return !!(await this.db.select({ name: m.name }).from(m).where(eq(m.name, name)).get());
     }
@@ -121,12 +163,7 @@ export class SqliteMetrics implements MetricRepository {
                     return 'draft_limit' as const;
                 }
             }
-            const before = await this.db
-                .select({ revision: freed.revision })
-                .from(freed)
-                .where(and(eq(freed.name, metric.name), eq(freed.ownerUserId, metric.ownerUserId)))
-                .get();
-            const revision = (before?.revision ?? 0) + 1;
+            const revision = (await this.freedAt(metric.name, metric.ownerUserId)) + 1;
             await this.db
                 .insert(m)
                 .values({ ...metric, revision, createdAt: save.savedAt, updatedAt: save.savedAt })
@@ -138,6 +175,16 @@ export class SqliteMetrics implements MetricRepository {
                 .run();
             return 'made' as const;
         });
+    }
+
+    /** The last revision of a metric of this name that the person discarded; 0 when they didn't. */
+    private async freedAt(name: string, ownerUserId: string) {
+        const row = await this.db
+            .select({ revision: freed.revision })
+            .from(freed)
+            .where(and(eq(freed.name, name), eq(freed.ownerUserId, ownerUserId)))
+            .get();
+        return row?.revision ?? 0;
     }
 
     private version(name: string, version: number) {
@@ -261,6 +308,19 @@ export class SqliteMetrics implements MetricRepository {
                     .run();
             }
             return gone.length ? 'metric' : 'version';
+        });
+    }
+
+    handOver(name: string, from: string, to: string, at: number) {
+        return this.write('hand over metric', async () => {
+            // Past where a metric of this name that they discarded ended: a request meant for that one conflicts.
+            const before = await this.freedAt(name, to);
+            const { changes } = await this.db
+                .update(m)
+                .set({ ownerUserId: to, revision: sql`1 + max(${m.revision}, ${before})`, updatedAt: at })
+                .where(and(named(name), eq(m.ownerUserId, from)))
+                .run();
+            return Number(changes) > 0;
         });
     }
 

@@ -202,3 +202,90 @@ it('checks a change exactly as saving it does', async () => {
         ),
     ).rejects.toMatchObject({ code: 'metrics.draft_exists' });
 });
+
+it('lets an admin take over a metric once its owner has left, with the draft waiting on it', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    const next = flow(f.sales, 'gross_sales', { exclude: [] });
+    await f.service.save('alice', 'gross_sales', { version: 1, baseRevision: 2, definition: next });
+    await make(f, refunds(f.sales));
+    const refused = { status: 403, code: 'metrics.not_yours' };
+    // Not while she is here, and not by just anyone after.
+    f.admins.add('bob');
+    await expect(f.service.takeOver('bob', 'gross_sales')).rejects.toMatchObject(refused);
+    f.admins.clear();
+    f.left.add('alice');
+    await expect(f.service.takeOver('bob', 'gross_sales')).rejects.toMatchObject(refused);
+    f.admins.add('bob');
+    expect((await f.service.read('bob', 'gross_sales')).metric).toMatchObject({ canEdit: false, canTakeOver: true });
+    const { metric, versions } = await f.service.takeOver('bob', 'gross_sales');
+    expect(metric).toMatchObject({ ownerUserId: 'bob', canEdit: true, revision: 4, draftVersion: 2 });
+    expect(versions).toHaveLength(2);
+    expect(f.audited).toMatchObject([{ actor: 'bob', targetKind: 'metric', targetId: 'gross_sales' }]);
+    // He can go on from there. What she never published stays unseen.
+    await f.service.publish('bob', 'gross_sales', { version: 2, baseRevision: 4 });
+    await expect(f.service.takeOver('bob', 'refunds')).rejects.toMatchObject(NOT_FOUND);
+    await f.service.takeOver('bob', 'gross_sales');
+    expect(f.audited).toHaveLength(1);
+});
+
+it('lets an admin take over a metric whose owner can no longer read its data, if the admin can', async () => {
+    const f = await fixture();
+    const refused = { status: 403, code: 'metrics.not_yours' };
+    f.admins.add('alice');
+    // Bob's ratio divides a metric over Alice's ledger, while she shares it with him.
+    await f.share(f.ledger);
+    await published(f, flow(f.ledger));
+    await published(f, refunds(f.sales));
+    await make(f, rate(), 'bob');
+    await f.service.publish('bob', 'refund_rate', { version: 1, baseRevision: 1 });
+    await expect(f.service.takeOver('alice', 'refund_rate')).rejects.toMatchObject(refused);
+    expect((await f.service.read('alice', 'refund_rate')).metric).not.toHaveProperty('canTakeOver');
+    // One part lost is the ratio lost: nobody could correct it.
+    await f.share(f.ledger, false);
+    await expect(f.service.read('bob', 'refund_rate')).rejects.toMatchObject(NOT_FOUND);
+    expect((await f.service.list('alice')).metrics.filter((m) => m.canTakeOver).map((m) => m.metric)).toEqual([
+        'refund_rate',
+    ]);
+    f.admins.clear();
+    await expect(f.service.takeOver('alice', 'refund_rate')).rejects.toMatchObject(refused);
+    f.admins.add('alice');
+    expect((await f.service.takeOver('alice', 'refund_rate')).metric).toMatchObject({ ownerUserId: 'alice' });
+    expect(f.audited).toMatchObject([
+        {
+            actor: 'alice',
+            action: 'transfer',
+            targetId: 'refund_rate',
+            detail: 'taken over from bob, who can’t read its data',
+        },
+    ]);
+});
+
+it('moves a metric taken over past the revisions of one the admin discarded', async () => {
+    const f = await fixture();
+    f.admins.add('bob');
+    await make(f, flow(f.sales), 'bob');
+    for (const baseRevision of [1, 2, 3]) {
+        await f.service.save('bob', 'gross_sales', { version: 1, baseRevision, definition: flow(f.sales) });
+    }
+    await f.service.discard('bob', 'gross_sales', { version: 1, baseRevision: 4 });
+    await published(f, flow(f.sales));
+    f.left.add('alice');
+    expect((await f.service.takeOver('bob', 'gross_sales')).metric.revision).toBe(6);
+    await expect(f.service.archive('bob', 'gross_sales', { baseRevision: 3 })).rejects.toMatchObject({
+        code: 'metrics.conflict',
+    });
+});
+
+it('gives no metric to an admin who can’t read its data either', async () => {
+    const f = await fixture();
+    await published(f, flow(f.ledger));
+    f.admins.add('bob');
+    f.left.add('alice');
+    await expect(f.service.takeOver('bob', 'gross_sales')).rejects.toMatchObject(NOT_FOUND);
+    // Seen on a dashboard alone, it can be read, not looked after.
+    f.onBobsDashboard.push({ metric: 'gross_sales', version: 1 });
+    expect((await f.service.read('bob', 'gross_sales')).metric).not.toHaveProperty('canTakeOver');
+    await expect(f.service.takeOver('bob', 'gross_sales')).rejects.toMatchObject({ code: 'metrics.not_yours' });
+    expect(f.audited).toEqual([]);
+});
