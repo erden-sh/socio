@@ -107,6 +107,8 @@ export interface DashboardRepository {
     ): Promise<boolean>;
     /** Soft-deleted; false when it was already gone. */
     remove(id: string, by: string, at: number): Promise<boolean>;
+    /** The ids of the metric versions that live published dashboards were saved over, each once. */
+    pinnedVersions(): Promise<string[]>;
     versions(id: string): Promise<DashboardVersion[]>;
     state(id: string, userId: string): Promise<(DashboardState & { updatedAt: number }) | undefined>;
     /** The person's state as `merge` makes it from the one before, read and written as one unit. */
