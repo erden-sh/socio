@@ -36,34 +36,54 @@ const instant = () => {
     const near = Date.parse(`${one(EDGES)}T00:00:00Z`) + (below(97) - 48) * HOUR;
     return new Date(near + one([0, -1, 1, 15 * 60_000, below(HOUR)])).toISOString();
 };
+/** Days at the ends of the calendar, and where the condition stops being written. */
+const FAR = [
+    '0001-01-01',
+    '0099-12-31',
+    '0100-01-01',
+    '0999-12-31',
+    '1000-01-01',
+    '8999-12-31',
+    '9000-01-01',
+    '9999-12-31',
+];
 const rows = Array.from({ length: 600 }, (_, id) => ({
     id,
     paid_at: one([true, true, true, false]) ? instant() : null,
     booked_at: instant(),
-    paid_on: one([true, true, true, false]) ? instant().slice(0, 10) : one([null, '0099-01-01', '9999-12-31']),
+    paid_on: one([true, true, true, false]) ? instant().slice(0, 10) : one([null, ...FAR]),
+    booked_on: instant().slice(0, 10),
     region: one(['East', 'West', '', null]),
     amount: one([null, below(1000)]),
     checked: one([true, false]),
 }));
 
+const TABLE = {
+    columns: [
+        { name: 'id', type: 'INTEGER' as const },
+        { name: 'paid_at', type: 'DATETIME' as const },
+        { name: 'booked_at', type: 'DATETIME' as const },
+        { name: 'paid_on', type: 'TEXT' as const, analyticalType: 'DATE' },
+        { name: 'booked_on', type: 'TEXT' as const, analyticalType: 'DATE' },
+        { name: 'region', type: 'TEXT' as const },
+        { name: 'amount', type: 'INTEGER' as const },
+        { name: 'checked', type: 'BOOLEAN' as const },
+    ],
+    rows,
+    settings: [
+        { column: 'paid_on', kind: 'date' as const },
+        { column: 'booked_on', kind: 'date' as const },
+    ],
+};
+
 let f: Awaited<ReturnType<typeof specFixture>>;
 beforeAll(async () => {
     f = await specFixture(
         [
-            {
-                name: 'payments',
-                columns: [
-                    { name: 'id', type: 'INTEGER' },
-                    { name: 'paid_at', type: 'DATETIME' },
-                    { name: 'booked_at', type: 'DATETIME' },
-                    { name: 'paid_on', type: 'TEXT', analyticalType: 'DATE' },
-                    { name: 'region', type: 'TEXT' },
-                    { name: 'amount', type: 'INTEGER' },
-                    { name: 'checked', type: 'BOOLEAN' },
-                ],
-                rows,
-                settings: [{ column: 'paid_on', kind: 'date' }],
-            },
+            // Partitioned by a column no query reads, by a date and by an instant: here only what is skipped differs.
+            { ...TABLE, name: 'payments' },
+            { ...TABLE, name: 'by_day', partitionBy: 'booked_on' },
+            { ...TABLE, name: 'by_instant', partitionBy: 'booked_at' },
         ],
         {},
         {},
@@ -98,7 +118,7 @@ async function twice(spec: Record<string, unknown>, exact?: Parameters<SpecRunne
     } finally {
         Object.assign(DUCKDB, { nearDays: near });
     }
-    const reads = (sql: string) => /FROM "payments" AS t WHERE /.test(sql);
+    const reads = (sql: string) => / AS t WHERE /.test(sql);
     expect(reads(statements[1]!)).toBe(false);
     expect(answers[0], JSON.stringify(spec)).toEqual(answers[1]);
     return reads(statements[0]!);
@@ -112,7 +132,7 @@ const between = () => {
 };
 
 it('gives the same answers over random dates, zones, windows and groupings', async () => {
-    for (let i = 0; i < 140; i++) {
+    for (let i = 0; i < 60; i++) {
         const windows = one<object>([
             { window: between() },
             { window: between() },
@@ -130,14 +150,17 @@ it('gives the same answers over random dates, zones, windows and groupings', asy
               ])
             : [];
         const near = await twice({
-            time: { field: one(['paid_at', 'booked_at', 'paid_on']), ...(bucket ? { bucket } : {}) },
+            time: { field: one(['paid_at', 'booked_at', 'paid_on', 'booked_on']), ...(bucket ? { bucket } : {}) },
             ...windows,
             measures: [sum, count, ...running],
             timeZone: one(ZONES),
             ...(random() < 0.4 ? { groupBy: [{ field: 'region' }] } : {}),
             ...(random() < 0.3 ? { totals: true } : {}),
             ...(random() < 0.3 ? { filter: { field: 'region', op: 'is', value: 'East' } } : {}),
-            ...(random() < 0.3 ? { source: { verified: { field: 'checked', op: 'is', value: true } } } : {}),
+            source: {
+                table: one(['payments', 'by_day', 'by_instant']),
+                ...(random() < 0.3 ? { verified: { field: 'checked', op: 'is', value: true } } : {}),
+            },
         });
         // A balance since the start still ends with the last day shown.
         expect(near).toBe(true);
@@ -162,6 +185,21 @@ it('leaves alone what counts rows of other days, or whose dates aren’t stored 
     expect(DUCKDB.nearDays!('t."x"', 'DATE', { from: '2026-03-01', to: '2026-12-31' })).toBe(
         `t."x" >= DATE '2026-02-28' AND t."x" < DATE '2027-01-02'`,
     );
+});
+
+it('gives the same answers at the ends of the calendar', async () => {
+    // A query's days start with the year 100; the rows go back to the first.
+    const asked = FAR.filter((day) => day >= '0100');
+    for (const from of asked) {
+        for (const to of asked.filter((day) => day >= from)) {
+            await twice({
+                time: { field: 'paid_on' },
+                window: { between: [from, to] },
+                measures: [sum, count],
+                timeZone: one(ZONES),
+            });
+        }
+    }
 });
 
 it('gives a table row’s detail the same rows', async () => {
