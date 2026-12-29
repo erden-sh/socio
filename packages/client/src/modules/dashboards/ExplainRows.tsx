@@ -1,0 +1,222 @@
+import { useEffect, useRef, useState } from 'react';
+
+import { useTranslation } from '@socio/i18n/react';
+import { BlockState } from '@socio/plugin-ui/blocks';
+import { DASHBOARD_RUN_CODES } from '@socio/shared/dashboards/api';
+import { formatExact } from '@socio/shared/dashboards/blocks';
+import type {
+    DashboardExplainRowsBody,
+    DashboardExplainRowsResponse,
+    ExplainedField,
+    ExplainedRead,
+    ExplainedRow,
+    ExplainedRows,
+} from '@socio/shared/dashboards/explain';
+import { unitColumn } from '@socio/shared/dashboards/explain-lines';
+import { addsUp, rowAmounts } from '@socio/shared/dashboards/explain-rows';
+import type { ParamValues } from '@socio/shared/dashboards/resolve';
+import type { FieldDisplay, ViewUser } from '@socio/shared/dataset-views/contract';
+import { formatCell } from '@socio/shared/dataset-views/format';
+import { activeLocale } from '@socio/shared/locale';
+
+import { useErrorText } from '../../i18n/error-text';
+import { useInlinedOrOnDemand } from '../../i18n/on-demand';
+import { api, ApiError } from '../../lib/api';
+import { useCellText } from '../dataspace/views/ViewTable';
+
+/** The rows shown at first, and with each "Show more": they are all read at once. */
+const STEP = 50;
+
+/** What to ask for rows with: what the figure above them was asked with. */
+export interface RowsAsked {
+    dashboardId: string;
+    body: Pick<DashboardExplainRowsBody, 'block' | 'metric'> & { params: ParamValues };
+    /** The dashboard's version the figure is of. */
+    version: number;
+    /** The dashboard, or what this person may see of it, has changed since: the figure is asked for again. */
+    onStale: () => void;
+}
+
+type Answer = DashboardExplainRowsResponse['answer'] | { failure: unknown };
+
+/** The rows one read of the figure is made of. Asked for when they show, and no longer once they don't. */
+export function ExplainRows({ asked, read, at }: { asked: RowsAsked; read: ExplainedRead; at: 0 | 1 }) {
+    const { t } = useTranslation(['dashboards', 'dataspace.views']);
+    const ready = useInlinedOrOnDemand(['dataspace.views']);
+    const errorText = useErrorText(['dashboards', 'dataspace']);
+    const [answer, setAnswer] = useState<Answer>();
+    const [tries, setTries] = useState(0);
+    const { dashboardId, version } = asked;
+    const body = JSON.stringify({ ...asked.body, read: at });
+    const stale = useRef(asked.onStale);
+    stale.current = asked.onStale;
+    useEffect(() => {
+        setAnswer(undefined);
+        const ended = new AbortController();
+        api<DashboardExplainRowsResponse>(
+            `/dashboards/${encodeURIComponent(dashboardId)}/explain/rows`,
+            'POST',
+            JSON.parse(body),
+            ended.signal,
+        ).then(
+            (response) => {
+                if (ended.signal.aborted) {
+                    return;
+                }
+                setAnswer(response.answer);
+                if (response.version !== version || response.answer.status === 'no_access') {
+                    stale.current();
+                }
+            },
+            (failure: unknown) => !ended.signal.aborted && setAnswer({ failure }),
+        );
+        return () => ended.abort();
+    }, [dashboardId, body, version, tries]);
+
+    const again = () => setTries((n) => n + 1);
+    if (!answer || !ready) {
+        return (
+            <div className="explain-waiting" aria-busy="true">
+                <span className="sr-only">{t('dashboards:explain.rows.loading')}</span>
+                <i />
+                <i />
+            </div>
+        );
+    }
+    if ('status' in answer && answer.status === 'ok') {
+        return <List read={read} answer={answer} />;
+    }
+    const code = 'code' in answer ? answer.code : undefined;
+    if (code === DASHBOARD_RUN_CODES.queryTimeout || code === DASHBOARD_RUN_CODES.analyticsTimeout) {
+        // Asking again would take as long.
+        return <p className="explain-quiet">{t('dashboards:explain.rows.too-many')}</p>;
+    }
+    const failure =
+        'failure' in answer ? answer.failure : new ApiError(('message' in answer && answer.message) || '', 200, code);
+    return (
+        <BlockState
+            compact
+            state={{
+                status: 'error',
+                message: errorText(failure, t('dashboards:explain.rows.error')),
+                onRetry: again,
+            }}
+        />
+    );
+}
+
+function List({ read, answer }: { read: ExplainedRead; answer: ExplainedRows }) {
+    const { t } = useTranslation(['dashboards']);
+    const [shown, setShown] = useState(STEP);
+    const body = useRef<HTMLTableSectionElement>(null);
+    /** The first row "Show more" brought, which gets the focus: the button may be gone. */
+    const next = useRef<number>(undefined);
+    useEffect(() => {
+        if (next.current !== undefined) {
+            body.current?.rows[next.current]?.focus();
+            next.current = undefined;
+        }
+    }, [shown]);
+    const { rows, truncated } = answer;
+    const amounts = rows.some((row) => rowAmounts(read, row).length > 0);
+    if (!rows.length) {
+        return <p className="explain-quiet">{t('dashboards:explain.rows.none')}</p>;
+    }
+    const counted = rows.filter((row) => row.counted).length;
+    // The server may not say how many there are in all.
+    const total = answer.total as ExplainedRows['total'] | undefined;
+    const value = formatExact(read.value, unitColumn(read.unit));
+    const says = truncated
+        ? total
+            ? t('dashboards:explain.rows.first-of', { count: rows.length, total: total.rows })
+            : t('dashboards:explain.rows.first', { count: rows.length })
+        : !amounts || !addsUp(read, answer)
+          ? t('dashboards:explain.rows.all', { count: rows.length })
+          : counted < rows.length
+            ? t('dashboards:explain.rows.with-amount-add-up', { count: counted, value })
+            : t('dashboards:explain.rows.add-up', { count: rows.length, value });
+    return (
+        <div className="explain-rows">
+            <table>
+                <thead className="sr-only">
+                    <tr>
+                        <th scope="col">{t('dashboards:explain.rows.row')}</th>
+                        {amounts && <th scope="col">{t('dashboards:explain.rows.amount')}</th>}
+                    </tr>
+                </thead>
+                <tbody ref={body}>
+                    {rows.slice(0, shown).map((row, i) => (
+                        // The list is read once and never changes its order.
+                        // oxlint-disable-next-line react/no-array-index-key -- a row is its place
+                        <tr key={i} tabIndex={-1}>
+                            <Name row={row} answer={answer} />
+                            {amounts && <Amounts row={row} read={read} />}
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+            {rows.length > shown && (
+                <button
+                    type="button"
+                    className="explain-more"
+                    onClick={() => {
+                        next.current = shown;
+                        setShown(shown + STEP);
+                    }}
+                >
+                    {t('dashboards:explain.rows.more', { count: Math.min(STEP, rows.length - shown) })}
+                </button>
+            )}
+            <p className="explain-quiet">{says}</p>
+        </div>
+    );
+}
+
+/** What the table calls a row, or its key; and the day it counts on, in the dashboard's time zone. */
+function Name({ row, answer }: { row: ExplainedRow; answer: ExplainedRows }) {
+    const { t } = useTranslation(['dashboards']);
+    const text = useCellText((answer.users ?? {}) as Record<string, ViewUser>, {});
+    const has = ({ field }: ExplainedField) => Object.hasOwn(row.values, field);
+    const { title } = answer;
+    const titled = title && has(title) ? text(row.values[title.field], title as FieldDisplay) : '';
+    const key = answer.key
+        .filter(has)
+        .map((field) => text(row.values[field.field], field as FieldDisplay))
+        .join(', ');
+    const date = answer.dates.find(has);
+    const day =
+        date &&
+        formatCell(
+            row.values[date.field] ?? null,
+            { ...date, settings: { ...date.settings, dateFormat: 'date' } },
+            { locale: activeLocale(), timeZone: answer.timeZone },
+        );
+    return (
+        <th scope="row">
+            {titled || <span className="explain-key">{key || t('dashboards:explain.rows.unnamed')}</span>}
+            {day && <span className="explain-day">{day}</span>}
+        </th>
+    );
+}
+
+function Amounts({ row, read }: { row: ExplainedRow; read: ExplainedRead }) {
+    const { t } = useTranslation(['dashboards']);
+    return (
+        <td>
+            {rowAmounts(read, row).map(({ label, value, unit }) => {
+                const amount =
+                    value === null ? (
+                        <span className="explain-key">{t('dashboards:explain.rows.no-amount')}</span>
+                    ) : (
+                        formatExact(value, unitColumn(unit))
+                    );
+                return (
+                    <div key={label ?? ''}>
+                        {label && <span className="explain-key">{label} </span>}
+                        {amount}
+                    </div>
+                );
+            })}
+        </td>
+    );
+}

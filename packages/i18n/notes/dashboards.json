@@ -256,5 +256,22 @@
     "explain.definition": "Heading over a figure's definition, shown as code (JSON).",
     "explain.definition-of": "Heading over one of the definitions a ratio is made of.",
     "explain.show-all": "Button under the first lines of a figure's definition (JSON): shows the rest.",
-    "explain.show-less": "The same button once all of the definition shows: back to its first lines."
+    "explain.show-less": "The same button once all of the definition shows: back to its first lines.",
+    "explain.tabs": "Name of the two tabs Rows and Definition, for screen readers.",
+    "explain.rows.tab": "Tab: the rows of the table a figure is made of.",
+    "explain.rows.of": "Heading over the rows of one of the two figures a ratio divides.",
+    "explain.rows.loading": "For screen readers, while the rows are read.",
+    "explain.rows.error": "In place of the rows; a Try again button follows.",
+    "explain.rows.too-many": "In place of the rows, when reading them took too long. The dates are the dashboard's.",
+    "explain.rows.none": "In place of the rows: the figure has none.",
+    "explain.rows.row": "Column heading for screen readers: a row's name and date.",
+    "explain.rows.amount": "Column heading for screen readers: what a row adds to the figure.",
+    "explain.rows.no-amount": "In place of a row's amount when it is empty.",
+    "explain.rows.unnamed": "In place of a row's name when it has neither a title nor a key.",
+    "explain.rows.more": "Button under the rows: shows the next ones.",
+    "explain.rows.all": "Under the rows when these are all of them.",
+    "explain.rows.add-up": "Under the rows when these are all of them and their amounts give the figure, such as $1,250.50.",
+    "explain.rows.with-amount-add-up": "The same when some of the rows have no amount.",
+    "explain.rows.first": "Under the rows when there are more than can be listed, and how many isn't known.",
+    "explain.rows.first-of": "Under the rows when there are more than can be listed: \"The first 500 of 12,400 rows.\""
 }
