@@ -1262,6 +1262,25 @@ it('sends a level’s figure of an earlier day only to a client that asks for it
         totals: { stock: 4200 },
         totalsRecorded: { stock: { sampledOn: '2025-11-28' } },
     });
+    // The same of the rows a table opens to.
+    const opens = await f.make({
+        stock: {
+            ...byRegion,
+            query: { ...byRegion.query, metrics: ['sales'] },
+            columns: [{ column: 'sales' }],
+            detail: { query: { metric: 'stock' } },
+        },
+    });
+    f.db
+        .prepare(
+            "UPDATE dashboards SET definition = json_set(definition, '$.blocks.stock.detail.query.window', json(?)) WHERE id = ?",
+        )
+        .run(JSON.stringify(NOVEMBER), opens);
+    const row = { block: 'stock', row: '["West"]' };
+    const detail = async (query: string) =>
+        (await f.alice<{ answer: { result: SpecResult } }>(`/dashboards/${opens}/detail${query}`, row)).answer.result;
+    expect(await detail('')).not.toHaveProperty('totalsRecorded');
+    expect((await detail('?levels=dated')).totalsRecorded).toEqual({ stock: { notSampled: { never: 'filtered' } } });
     for (const call of [f.socio, f.agent]) {
         const { blocks } = await call('preview_dashboard', { id });
         expect(blocks).toMatchObject([

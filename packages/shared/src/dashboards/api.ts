@@ -21,7 +21,7 @@
  * - `POST /dashboards/validate`: a definition's problems, with JSON paths.
  * - `POST /dashboards/:id/run` (`dashboardRunBody`): each block's answer
  *   and the checks, every query run as the person asking (`?levels=dated`: `DASHBOARD_DATED_LEVELS`).
- * - `POST /dashboards/:id/detail` (`dashboardDetailBody`): a table row's folded detail.
+ * - `POST /dashboards/:id/detail` (`dashboardDetailBody`): a table row's folded detail (`?levels=dated` too).
  * - `PUT /dashboards/:id/state` (`dashboardStateBody`): the person's parameters and open rows.
  *
  * Seeing a dashboard never grants its data: a block whose source the
@@ -48,7 +48,7 @@ import type { ParamValues } from './resolve.js';
 export const DASHBOARD_EDIT_FORM = 'form=edit';
 
 /**
- * The query a client adds to a run when it says which day a level's figure is
+ * The query a client adds to a run and a row's detail when it says which day a level's figure is
  * from, and why one is empty (`SpecRow.recorded`). Without it a figure of
  * another day than its period's last comes empty: a client that can't say so
  * would show it as the last day's. An older server leaves it alone.
