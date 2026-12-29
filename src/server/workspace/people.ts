@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import { transactionSync } from '@socio/data/open';
 import { nonPersonOwnerId } from '@socio/shared/data-types';
+import { HOME_LAYOUT_VERSION, type HomeLayout, type StoredHomeLayout } from '@socio/shared/home/layout';
 import { mergeOnboarding } from '@socio/shared/onboarding';
 import { reservedOwnerId } from '@socio/shared/rooms/rooms';
 import type { User } from '@socio/shared/types';
@@ -105,6 +106,25 @@ export class SqlitePeople implements PeopleShape {
             )
             .run(userId, JSON.stringify(next), Date.now());
         return next;
+    }
+    saveHomeLayout(
+        userId: string,
+        expectedRevision: number,
+        layout: HomeLayout | null,
+    ): StoredHomeLayout | 'conflict' | 'newer' {
+        // Read and write in one transaction: two tabs can't overwrite each other.
+        let saved: StoredHomeLayout | 'conflict' | 'newer' = 'conflict';
+        this.inTransaction(() => {
+            const stored = this.preferences(userId).home;
+            // Written by a later version (rolled back since): not ours to replace.
+            if (((stored?.layout?.version as number | undefined) ?? 0) > HOME_LAYOUT_VERSION) {
+                saved = 'newer';
+            } else if ((stored?.revision ?? 0) === expectedRevision) {
+                saved = { revision: expectedRevision + 1, layout };
+                this.setPreferences(userId, { home: saved });
+            }
+        });
+        return saved;
     }
     /** The newest release the person has seen in What's new (CB-166). */
     lastSeenRelease(userId: string): string | null {

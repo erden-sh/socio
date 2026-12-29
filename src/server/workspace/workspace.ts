@@ -575,6 +575,9 @@ export class WorkspaceStore<W extends WorkspaceStoreTypes = WorkspaceStoreTypes>
     preferences(...args: Parameters<PeopleShape['preferences']>) {
         return this.slices.people.preferences(...args);
     }
+    saveHomeLayout(...args: Parameters<PeopleShape['saveHomeLayout']>) {
+        return this.slices.people.saveHomeLayout(...args);
+    }
     setPreferences(...args: Parameters<PeopleShape['setPreferences']>) {
         return this.slices.people.setPreferences(...args);
     }
