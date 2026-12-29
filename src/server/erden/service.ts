@@ -1,0 +1,214 @@
+/**
+ * Erden projects the workspace keeps: Turtle files that say what its words
+ * mean. They need no Erden account and reach no registry.
+ *
+ * - A project is the workspace's, not a person's: who made it leaves, and it
+ *   stays. `mayEdit` is the one place that says who changes projects.
+ * - Everyone in the workspace reads them.
+ * - A save names the revision it started from, and keeps every one before it.
+ * - Archiving takes a project out of use, not away.
+ */
+import { randomUUID } from 'node:crypto';
+
+import {
+    ERDEN_PROJECT_CODES,
+    ERDEN_PROJECT_LIMITS,
+    type ErdenProject,
+    type ErdenProjectCode,
+    type ErdenProjectSave,
+    type ErdenProjectSummary,
+} from '@socio/shared/erden/api';
+
+import type { ErdenProjectChange, ErdenProjectRepository, StoredErdenProject } from './domain/repositories.js';
+import { fileProblem } from './files.js';
+
+/** A refused request, answered as `{ error, code, … }` with `status`. */
+export class ErdenProjectError extends Error {
+    constructor(
+        message: string,
+        readonly status: 400 | 403 | 404 | 409 | 413,
+        readonly code: ErdenProjectCode,
+        readonly extra: Record<string, unknown> = {},
+    ) {
+        super(message);
+    }
+}
+
+export interface ErdenProjectPorts {
+    repo: ErdenProjectRepository;
+    /** Whether an active person is a workspace admin. */
+    isAdmin: (userId: string) => boolean;
+    now?: () => number;
+}
+
+/** Addresses that are somebody's already: Socio's own words, and Erden's. */
+const TAKEN = /^https:\/\/(?:[a-z0-9-]+\.)*(?:socio\.sh|erden\.sh)[:/]/;
+
+const summary = (project: StoredErdenProject): ErdenProjectSummary => {
+    const { createdBy: _, archivedBy: __, ...shown } = project;
+    return shown;
+};
+
+export class ErdenProjects {
+    constructor(private ports: ErdenProjectPorts) {}
+
+    private now() {
+        return (this.ports.now ?? Date.now)();
+    }
+
+    /** Who changes projects: the workspace's admins, for now. */
+    private mayEdit(userId: string) {
+        return this.ports.isAdmin(userId);
+    }
+
+    private async found(id: string) {
+        const project = await this.ports.repo.get(id);
+        if (!project) {
+            throw new ErdenProjectError('There is no such project.', 404, ERDEN_PROJECT_CODES.notFound);
+        }
+        return project;
+    }
+
+    private editor(userId: string) {
+        if (!this.mayEdit(userId)) {
+            throw new ErdenProjectError('Only an admin can change projects.', 403, ERDEN_PROJECT_CODES.forbidden);
+        }
+    }
+
+    async list(archived = false): Promise<ErdenProjectSummary[]> {
+        const all = await this.ports.repo.all();
+        return all.filter((project) => (project.archivedAt !== null) === archived).map(summary);
+    }
+
+    /** A project with its files, now or as an earlier save left them. */
+    async read(userId: string, id: string, revision?: number): Promise<ErdenProject> {
+        const project = await this.found(id);
+        if (revision !== undefined && (revision < 1 || revision > project.revision)) {
+            throw new ErdenProjectError('There is no such project.', 404, ERDEN_PROJECT_CODES.notFound);
+        }
+        const files = await this.ports.repo.files(id, revision ?? project.revision);
+        return { ...summary(project), files, canEdit: this.mayEdit(userId) };
+    }
+
+    async saves(id: string): Promise<ErdenProjectSave[]> {
+        await this.found(id);
+        return this.ports.repo.saves(id, ERDEN_PROJECT_LIMITS.saves);
+    }
+
+    async create(
+        userId: string,
+        { name, namespace, files }: { name: string; namespace: string; files: Record<string, string> },
+    ): Promise<ErdenProject> {
+        this.editor(userId);
+        if (TAKEN.test(namespace)) {
+            throw new ErdenProjectError(
+                'This address is taken: use one of your own.',
+                400,
+                ERDEN_PROJECT_CODES.badRequest,
+            );
+        }
+        this.checked(files, files);
+        const id = randomUUID();
+        await this.ports.repo.together(async () => {
+            const max = ERDEN_PROJECT_LIMITS.projects;
+            if ((await this.ports.repo.all()).length >= max) {
+                throw new ErdenProjectError(
+                    `The workspace already has ${max} projects.`,
+                    409,
+                    ERDEN_PROJECT_CODES.tooMany,
+                    { max },
+                );
+            }
+            await this.ports.repo.insert({ id, name, namespace, files }, userId, this.now());
+        });
+        return this.read(userId, id);
+    }
+
+    /** New files, changed ones and ones taken out, and a new name: only what the change names. */
+    async save(
+        userId: string,
+        id: string,
+        {
+            baseRevision,
+            ...change
+        }: { baseRevision: number; name?: string | undefined; files: Record<string, string | null> },
+    ): Promise<ErdenProject> {
+        await this.changed(userId, id, baseRevision, async (project) => {
+            if (project.archivedAt !== null) {
+                throw new ErdenProjectError(
+                    'This project is archived. Restore it first.',
+                    409,
+                    ERDEN_PROJECT_CODES.archived,
+                );
+            }
+            const before = await this.ports.repo.files(id, baseRevision);
+            this.checked(change.files, { ...before, ...change.files });
+            const files = Object.fromEntries(
+                Object.entries(change.files).filter(([path, text]) => text !== (before[path] ?? null)),
+            );
+            const { name = project.name } = change;
+            return Object.keys(files).length || name !== project.name ? { name, files } : undefined;
+        });
+        return this.read(userId, id);
+    }
+
+    /** Taken out of use, or brought back; one that already is, stays as it is. */
+    async archive(userId: string, id: string, baseRevision: number, archived = true): Promise<ErdenProject> {
+        await this.changed(userId, id, baseRevision, async (project) =>
+            (project.archivedAt !== null) === archived ? undefined : { archivedAt: archived ? this.now() : null },
+        );
+        return this.read(userId, id);
+    }
+
+    /** A change of the project at the revision the person saw, worked out and written in one unit of work. */
+    private async changed(
+        userId: string,
+        id: string,
+        baseRevision: number,
+        work: (project: StoredErdenProject) => Promise<ErdenProjectChange | undefined>,
+    ) {
+        await this.ports.repo.together(async () => {
+            const project = await this.found(id);
+            this.editor(userId);
+            const conflict = () =>
+                new ErdenProjectError(
+                    'Someone changed this project since you opened it. Read it again, then make your change.',
+                    409,
+                    ERDEN_PROJECT_CODES.conflict,
+                    { revision: project.revision },
+                );
+            if (project.revision !== baseRevision) {
+                throw conflict();
+            }
+            const change = await work(project);
+            if (change && !(await this.ports.repo.change(id, baseRevision, change, userId, this.now()))) {
+                throw conflict();
+            }
+        });
+    }
+
+    /** Refuses new text that can't be kept, or a project (`all`) too big with it. */
+    private checked(files: Record<string, string | null>, all: Record<string, string | null>) {
+        const kept = Object.values(all).filter((text) => text !== null);
+        const sizes = kept.map((text) => Buffer.byteLength(text));
+        const { files: most, fileBytes, bytes } = ERDEN_PROJECT_LIMITS;
+        if (
+            kept.length > most ||
+            sizes.some((size) => size > fileBytes) ||
+            sizes.reduce((sum, size) => sum + size, 0) > bytes
+        ) {
+            throw new ErdenProjectError(
+                `A project has up to ${most} files, each up to ${fileBytes / 1024} KB and ${bytes / 1024} KB together.`,
+                413,
+                ERDEN_PROJECT_CODES.tooLarge,
+                { files: most, fileKb: fileBytes / 1024, kb: bytes / 1024 },
+            );
+        }
+        const problems = Object.entries(files).flatMap(([path, text]) =>
+            text === null ? [] : (fileProblem(path, text) ?? []),
+        );
+        if (problems.length) {
+            throw new ErdenProjectError('This project has problems.', 400, ERDEN_PROJECT_CODES.invalid, { problems });
+        }
+    }
+}
