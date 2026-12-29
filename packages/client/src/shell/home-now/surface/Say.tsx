@@ -143,6 +143,7 @@ export function Say({
         <div
             data-nodrag
             data-slot="home-say"
+            data-covers={floating ? 'bottom' : undefined}
             className={cn(
                 'pointer-events-none z-30 flex flex-col items-center gap-2 transition-opacity [[data-home-gesture]_&]:opacity-0',
                 floating ? 'absolute inset-x-3 bottom-3' : 'sticky bottom-4 mt-2',

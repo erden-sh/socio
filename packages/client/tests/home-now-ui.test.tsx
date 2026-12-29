@@ -495,3 +495,47 @@ it('takes nothing from an answer that was still coming at Done, even once Edit i
         (saves[0] as { layout: { widgets: { type: string }[] } }).layout.widgets.map((widget) => widget.type),
     ).toContain('upcoming');
 });
+
+it('leaves the browser’s full screen without dropping the canvas from under a menu', async () => {
+    chatted();
+    let native: Element | null = null;
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => native });
+    document.documentElement.requestFullscreen = async () => {
+        native = document.documentElement;
+    };
+    document.exitFullscreen = async () => {
+        native = null;
+    };
+    /** As the browser does it: the page hears no key, only that it left. */
+    const leaveNative = async () => {
+        await act(async () => {
+            native = null;
+            document.dispatchEvent(new Event('fullscreenchange'));
+        });
+    };
+    // jsdom scrolls nothing: the canvas goes back to the top of its view.
+    document.documentElement.scrollTo = () => {};
+    Object.defineProperty(document, 'scrollingElement', { configurable: true, get: () => document.documentElement });
+    await openHome();
+    await press('[role="group"] button[aria-pressed="false"]');
+    await until(() => !!find('[data-action="full-screen"]'), 'the canvas');
+    await press('[data-action="full-screen"]');
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    let escaped = 0;
+    menu.addEventListener('keydown', (event) => {
+        escaped += (event as KeyboardEvent).key === 'Escape' ? 1 : 0;
+        menu.remove();
+    });
+    menu.tabIndex = -1;
+    document.body.append(menu);
+    menu.focus();
+    await leaveNative();
+    expect(escaped).toBe(1);
+    expect(find('[data-full]')).not.toBeNull();
+    await act(async () => {
+        native = document.documentElement;
+    });
+    await leaveNative();
+    expect(find('[data-full]')).toBeNull();
+});

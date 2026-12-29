@@ -461,6 +461,7 @@ export function Surface({
             {canvas && (
                 <div
                     data-nodrag
+                    data-covers="bottom"
                     // Above the socio's box where the two would meet.
                     className={cn(
                         'absolute left-3 z-20 flex items-center gap-1 rounded-full border bg-popover p-1 text-sm shadow-md',

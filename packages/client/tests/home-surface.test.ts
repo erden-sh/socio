@@ -1,7 +1,9 @@
-import { describe, expect, test } from 'vitest';
+// @vitest-environment jsdom
+import { describe, expect, it, test } from 'vitest';
 
 import { defaultHomeLayout, type HomeLayout } from '@socio/shared/home/layout';
 
+import { clearance } from '../src/shell/home-now/surface/clearance';
 import { fitCamera, pack, placeDragged, snap, type Item, type Rect } from '../src/shell/home-now/surface/geometry';
 import { drawnLayout, freeId } from '../src/shell/home-now/surface/model';
 import { LayoutStore } from '../src/shell/home-now/surface/store';
@@ -57,6 +59,37 @@ test('Fit shows the whole of a wide or tall canvas', () => {
         expect([x + all.x * z >= 0, x + (all.x + all.w) * z <= 960]).toEqual([true, true]);
         expect([y + all.y * z >= 0, y + (all.y + all.h) * z <= 700]).toEqual([true, true]);
     }
+});
+
+it('fits and reveals clear of whatever floats over the canvas', () => {
+    const place = (element: Element, top: number, height: number, left = 0, width = 960) => {
+        element.getBoundingClientRect = () => new DOMRect(left, top, width, height);
+        return element as HTMLElement;
+    };
+    const view = place(document.createElement('div'), 100, 600);
+    // A bar that wrapped, a popup grown tall above the zoom controls, and the gallery.
+    for (const [covers, top, height] of [
+        ['top', 100, 120],
+        ['bottom', 660, 30],
+        ['bottom', 500, 190],
+        ['right', 164, 500],
+    ] as const) {
+        const over = place(document.createElement('div'), top, height);
+        over.dataset.covers = covers;
+        Object.defineProperty(over, 'offsetLeft', { value: 660 });
+        document.body.append(over);
+    }
+    const clear = clearance(view);
+    expect(clear).toEqual({ top: 136, right: 316, bottom: 216, left: 48 });
+    const all = { x: 0, y: 0, w: 3000, h: 2000 };
+    const { x, y, z } = fitCamera(all, 960, 600, clear);
+    expect([x >= 48, x + all.w * z <= 960 - 316, y >= 136, y + all.h * z <= 600 - 216]).toEqual([
+        true,
+        true,
+        true,
+        true,
+    ]);
+    document.body.replaceChildren();
 });
 
 const newer = (revision: number, layout: HomeLayout | null = null) => ({ revision, layout });
