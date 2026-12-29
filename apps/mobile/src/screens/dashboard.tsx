@@ -22,6 +22,7 @@ import { DateField } from './dataset-date-field';
 import { useOpenLink } from './open-link';
 import { useRouteSheet } from './route-sheet';
 import { StatusBanners } from './shell-parts';
+import { useCatchUp } from './use-catch-up';
 
 // One dashboard (CB-452): the `Dashboard` route at the web's
 // `/dashboards/:id`, pushed from the Dashboards list. Its blocks stacked in
@@ -112,6 +113,10 @@ function Dashboard({ id }: { id: string }) {
         ],
     });
     const refreshControl = usePullToRefresh(() => reader?.refresh() ?? Promise.resolve());
+    useCatchUp(
+        () => reader?.behind() ?? false,
+        () => reader?.catchUp() ?? Promise.resolve(false),
+    );
     // The chips label the figures shown (the shown run's settings); the sheet shows a choice whose run is out.
     const rows = paramRows(parameters, state.params);
     const choices = paramRows(parameters, state.asked ?? state.params);

@@ -1131,6 +1131,12 @@ fake server and a real `cache.db` (`node:sqlite`):
   (signed out, another workspace), the copies hear, tell and write nothing. A copy whose
   removal the app was killed before is still on disk at the next start: it shows until the server
   answers, and a refusal clears it.
+  **After no answer** (or a 5xx; for the list, any failure but a refusal, as its line says) the list and an open dashboard read again by themselves as soon as the
+  server answers anything (`useCatchUp`, `catch-up.ts`: the scheduler's `onAnswered`), only in view, one read
+  at a time, and less often while that read alone keeps failing. A dashboard does what opening does, so a
+  run under `RUN_REUSE_MS` old isn't repeated. Over the list one line always says when it was read
+  ("Updated …", "Offline. Updated …"), in place, so the rows don't move as it changes: keep both short. It
+  is no live region; going offline is announced once, a new time never. `tests/sync/catch-up.test.ts`.
   Offline the last run shows with its time, and with the settings it ran with: a run's choices go
   into the copy's remembered state. The settings chips label the figures shown (`params`, the shown
   run's); a choice whose run is out is `asked`, which the settings sheet shows, and a run that fails
