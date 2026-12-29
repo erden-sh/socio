@@ -27,6 +27,8 @@ const PROPERTIES = new Set([
     ...['ObjectProperty', 'DatatypeProperty', 'AnnotationProperty'].map((name) => OWL + name),
 ]);
 const SHAPES = new Set([`${SH}NodeShape`, `${SH}PropertyShape`]);
+/** Rules made of other rules: no message of theirs says which. */
+const COMBINED = new Set(['node', 'and', 'or', 'not', 'xone', 'qualifiedValueShape'].map((name) => SH + name));
 const TARGETS = new Set(['targetClass', 'targetSubjectsOf', 'targetObjectsOf'].map((name) => SH + name));
 
 interface Said extends ErdenText {
@@ -47,7 +49,14 @@ class Thing {
     parts = new Set<string>();
 }
 
-const cut = (text: string, most: number) => (text.length > most ? `${text.slice(0, most).trimEnd()}…` : text);
+/** Never between the two halves of a character. */
+const cut = (text: string, most: number) =>
+    text.length > most
+        ? `${text
+              .slice(0, most)
+              .replace(/[\uD800-\uDBFF]$/, '')
+              .trimEnd()}…`
+        : text;
 const shortName = (iri: string) => cut(lastName(iri) || iri, ERDEN_WORD_LIMITS.name);
 const textOf = ({ text, lang }: ErdenText, most: number = ERDEN_WORD_LIMITS.text): ErdenText => ({
     text: cut(text, most),
@@ -156,6 +165,8 @@ export function wordsOf(
             }
         }
         for (const target of targets) {
+            // About something the project doesn't declare: no word to show it under.
+            rest ||= !things.get(target)?.kind;
             const all = rulesOf.get(target) ?? new Set();
             rulesOf.set(target, all);
             for (const at of about) {
@@ -164,6 +175,12 @@ export function wordsOf(
         }
     }
 
+    const { text: longest, rules: most } = ERDEN_WORD_LIMITS;
+    rest ||= [...things.values()].some(
+        ({ labels, meanings, messages, broader }) =>
+            broader.size > most ||
+            [labels, meanings, messages].some((all) => all.some(({ text }) => text.length > longest)),
+    );
     return {
         words: shown.map(([iri, thing]) => {
             const label = chosen(thing.labels, locale);
@@ -239,5 +256,5 @@ function note(thing: Thing, says: string, object: Term, file: string): boolean {
         thing.off = value === 'true' || value === '1';
     }
     // What a rule asks for, its message says.
-    return says.startsWith(SH);
+    return says.startsWith(SH) && !COMBINED.has(says);
 }

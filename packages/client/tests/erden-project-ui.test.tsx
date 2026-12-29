@@ -51,6 +51,7 @@ let refusal: Response | undefined;
 let archivedAt: number | null;
 let now: Record<string, string>;
 let newest: number;
+let latest: number;
 let host: HTMLDivElement;
 let root: Root;
 let router: ReturnType<typeof createMemoryRouter>;
@@ -62,6 +63,7 @@ beforeEach(() => {
     archivedAt = null;
     now = NOW;
     newest = 3;
+    latest = 3;
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
         const url = new URL(String(input), 'https://socio.example.com');
         if (url.pathname.endsWith('/words')) {
@@ -83,7 +85,7 @@ beforeEach(() => {
                 name: 'Acme words',
                 namespace: 'https://example.com/words#',
                 revision,
-                latestRevision: newest,
+                latestRevision: Math.max(latest, newest),
                 createdAt: 1,
                 updatedAt: 1,
                 archivedAt,
@@ -269,6 +271,14 @@ it('puts a newer save in words when the tab comes back', async () => {
     newest = 4;
     await act(() => refreshShown());
     expect(host.querySelectorAll('[data-slot="erden-word"]')).toHaveLength(3);
+});
+
+it('takes the newest save for no earlier one, though the project was archived since', async () => {
+    latest = 4;
+    await show('/erden/p1?save=3');
+    expect(host.querySelector('[data-slot="erden-earlier"]')).toBeNull();
+    await press(/Someone no longer here/);
+    expect(host.querySelector('[data-slot="erden-earlier"]')).not.toBeNull();
 });
 
 it('splits tokens at every line, however it ends', () => {

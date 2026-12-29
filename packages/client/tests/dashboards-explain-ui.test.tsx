@@ -147,7 +147,15 @@ beforeEach(() => {
                   ? ((await server.refresh?.()) ?? run(130_000, body.blocks))
                   : server.run
               : path.endsWith('/people/lookup')
-                ? { schema: 1, users: { 'u-bob': { name: 'Bob', avatar: null, active: true } } }
+                ? {
+                      schema: 1,
+                      users: Object.fromEntries(
+                          Object.entries({ 'u-bob': 'Bob', 'u-ada': 'Ada' }).map(([id, name]) => [
+                              id,
+                              { name, avatar: null, active: true },
+                          ]),
+                      ),
+                  }
                 : path === '/api/dashboards/db1'
                   ? server.dashboard
                   : {};
@@ -319,8 +327,11 @@ it('asks for a newer version once, also when the page doesn’t get it', async (
 });
 
 it('closes when the newer version no longer shows the figure', async () => {
+    // The answer closes the panel, so it waits until the panel was seen open.
+    let seen: () => void = () => {};
+    const wasOpen = new Promise<void>((resolve) => (seen = resolve));
     server.explain = async () => {
-        await new Promise((resolve) => setTimeout(resolve, 30));
+        await wasOpen;
         const newer = dashboard(true, 4);
         newer.dashboard.metrics!.blocks = { regions: ['net'] };
         server.dashboard = newer;
@@ -329,6 +340,7 @@ it('closes when the newer version no longer shows the figure', async () => {
     };
     await page();
     await open();
+    seen();
     await until(() => !panel(), 'the panel closed');
 });
 
@@ -483,6 +495,25 @@ it('says which day a level is from, that a period isn’t over, and which rows l
     expect(panel()!.textContent).toContain('As of Dec 1, 2025');
     expect(panel()!.textContent).toContain('Charges: 2 rows have no amount, so they aren’t counted there.');
     expect(panel()!.textContent).toContain('Refunds: 1 row has no amount, so it isn’t counted there.');
+    // In this order: what it means, its arithmetic, and right under it the rows its counts leave out.
+    const parts = () => [...panel()!.querySelectorAll('.explain-figure, .explain-empty, .explain p, table, dl')];
+    const at = (words: string) => parts().findIndex((part) => part.textContent!.includes(words));
+    await until(() => parts().some((part) => part.tagName === 'DL'), 'the details');
+    const table = parts().findIndex((part) => part.tagName === 'TABLE');
+    expect([at('What Net sales means.'), at('Charges: 2 rows'), at('Refunds: 1 row')]).toEqual([
+        table - 1,
+        table + 1,
+        table + 2,
+    ]);
+    // Without arithmetic, under the reason there is none.
+    await escape();
+    await until(() => !panel(), 'the panel closed');
+    const none = { value: null, empty: 'no_amounts' as const, missing };
+    server.explain = () => explained(figure({ ...none, reads: [{ ...figure().reads[0]!, ...none }] }));
+    await open();
+    await until(() => at('Charges: 2 rows') > 0, 'the rows');
+    expect(at('its rows have no amounts')).toBeLessThan(at('Charges: 2 rows'));
+    expect(at('Refunds: 1 row')).toBeLessThan(at('What Net sales means.'));
 });
 
 it('takes "from before" off a block it refreshed, and leaves it on one that is still busy', async () => {
@@ -544,4 +575,173 @@ it('stops the refresh of a block when the page is left', async () => {
     act(() => root.unmount());
     expect(refresh()!.signal!.aborted).toBe(true);
     root = createRoot(host);
+});
+
+const lines = () =>
+    [...panel()!.querySelectorAll('.explain-lines tr')].map((tr) => [...tr.children].map((cell) => cell.textContent));
+
+it('shows what the figure is made of, where it is from and what it leaves out', async () => {
+    const filter = {
+        all: [
+            { field: 'region', op: 'is_any_of', value: ['north', 'south'] },
+            {
+                any: [
+                    { field: 'kind', op: 'is', value: 'card' },
+                    { field: 'note', op: 'is_empty' },
+                ],
+            },
+        ],
+    } as ExplainedFigure['filter'];
+    server.explain = () => explained(figure({ filter }));
+    await page();
+    await open();
+    await until(() => panel()!.textContent!.includes('Narrowed to'), 'the conditions');
+    expect(lines()).toEqual([
+        ['Charges (2 rows)', '$1,500.50'],
+        ['Refunds (1 row)', '-$250.00'],
+        ['Net sales', '$1,250.50'],
+    ]);
+    const facts = Object.fromEntries(
+        [...panel()!.querySelectorAll('dl > div')].map((one) => [...one.children].map((cell) => cell.textContent)),
+    ) as Record<string, string>;
+    expect(facts).toMatchObject({
+        Data: 'Acme sales, table payments',
+        'Dated by': 'paid_on',
+        'Left out': 'Test orders (3 rows, $3.00)Old ones (not counted)',
+        'Narrowed to': 'region is any of north, south and (kind is card or note is empty)',
+    });
+    const { violations } = await axe.run(panel()!, { rules: { 'color-contrast': { enabled: false } } });
+    expect(violations.map((one) => one.id)).toEqual([]);
+});
+
+it('starts a definition with its first lines, and shows all of it when asked', async () => {
+    await page();
+    await open();
+    await until(() => !!panel()!.querySelector('.explain-more'), 'the definition');
+    const more = () => panel()!.querySelector<HTMLButtonElement>('.explain-more')!;
+    const code = () => panel()!.querySelector('.explain-code')!.textContent!;
+    expect([more().textContent, more().ariaExpanded]).toEqual(['Show all', 'false']);
+    expect(code()).toContain('"kind": "flow"');
+    expect(code()).not.toContain('sub');
+    await act(async () => more().click());
+    expect([more().textContent, more().ariaExpanded]).toEqual(['Show less', 'true']);
+    expect(JSON.parse(code())).toEqual(definition);
+    expect(panel()!.querySelector('[data-token="key"]')!.textContent).toBe('"schema"');
+    await act(async () => more().click());
+    expect(code()).not.toContain('sub');
+});
+
+it('shows a ratio as what it divides, each part once, and an empty figure without arithmetic', async () => {
+    const [read] = figure().reads;
+    const one = (label: string, value: number, rows: number) => ({
+        ...{ ...read!, metric: label, label, value, arithmetic: label },
+        measures: [{ name: label, op: 'sum' as const, value, unit: usd, rows }],
+    });
+    const reads = [one('Refunds', 25_000, 1), one('Sales', 150_050, 2)];
+    server.run = run(1 / 6);
+    const missing = [{ metric: 'Sales', measure: 'Sales', rows: 1 }];
+    server.explain = () => ({
+        ...explained(figure({ value: 1 / 6, reads, missing, definition: { ...definition, kind: 'ratio' } as never })),
+        metric: { metric: 'net', ...info('Refund rate'), unit: { unit: 'percent' } },
+    });
+    await page();
+    await open();
+    await until(() => !!panel()!.querySelector('.explain-code'), 'the answer');
+    expect(lines()).toEqual([
+        ['Refunds (1 row)', '$250.00'],
+        ['Divided by Sales (2 rows)', '$1,500.50'],
+        ['Refund rate', '16.67%'],
+    ]);
+    const notes = [...panel()!.querySelectorAll('.explain-lacking p')].map((note) => note.textContent);
+    expect(notes).toEqual(['Sales: 1 row has no amount, so it isn’t counted there.']);
+    expect([...panel()!.querySelectorAll('h3')].map((head) => head.textContent)).toEqual([
+        ...['Refunds', 'Sales'],
+        ...['Refund rate', 'Refunds', 'Sales'].map((label) => `Definition of ${label}`),
+    ]);
+    await escape();
+    await until(() => !panel(), 'the panel closed');
+    const empty = { value: null, empty: 'no_rows' as const };
+    server.explain = () => explained(figure({ ...empty, reads: [{ ...read!, ...empty }] }));
+    await open();
+    await until(() => panel()!.textContent!.includes('Acme sales, table payments'), 'the data');
+    expect(lines()).toEqual([]);
+});
+
+it('puts what a ratio’s part lacks under that part’s own arithmetic, with who defined it when that is someone else', async () => {
+    const [net] = figure().reads;
+    const fees = {
+        ...{ ...net!, metric: 'fees', label: 'Fees', value: 500, arithmetic: 'fees', ownerUserId: 'u-ada' },
+        measures: [{ name: 'fees', op: 'sum' as const, value: 500, unit: usd, rows: 3 }],
+    };
+    const missing = [
+        { metric: 'net', measure: 'charges', rows: 1 },
+        { metric: 'fees', measure: 'fees', rows: 2 },
+    ];
+    server.explain = () =>
+        explained(figure({ reads: [net!, fees], missing, definition: { ...definition, kind: 'ratio' } as never }));
+    await page();
+    await open();
+    await until(() => panel()!.textContent!.includes('Defined byAda'), 'the part’s owner');
+    const notes = (within: Element) =>
+        [...within.querySelectorAll('.explain-lacking p')].map((note) => note.textContent);
+    const [netPart, feesPart] = panel()!.querySelectorAll('section');
+    expect(notes(netPart!)).toEqual(['Charges: 1 row has no amount, so it isn’t counted there.']);
+    expect(notes(feesPart!)).toEqual([]);
+    expect(notes(panel()!)).toEqual(['Fees: 2 rows have no amount, so they aren’t counted there.', ...notes(netPart!)]);
+    // The first part is by whoever defined the ratio, who is named once.
+    expect(netPart!.textContent).not.toContain('Defined by');
+    expect(panel()!.textContent!.split('Defined byBob')).toHaveLength(2);
+});
+
+it('keeps the note and the row count of a ratio’s part that is one sum and a formula with that formula', async () => {
+    const [net] = figure().reads;
+    const twice = (metric: string) => ({
+        ...{ ...net!, metric, label: `Twice ${metric}`, value: 1_000, arithmetic: { mul: ['charges', 2] } },
+        measures: [{ name: 'charges', op: 'sum' as const, value: 500, unit: usd, rows: 3 }],
+        // Said of the part and of the whole figure, as the server does.
+        missing: [{ metric, measure: 'charges', rows: 1 }],
+    });
+    const missing = ['a', 'b'].map((metric) => ({ metric, measure: 'charges', rows: 1 }));
+    const reads = [twice('a'), twice('b')] as ExplainedFigure['reads'];
+    server.explain = () =>
+        explained(figure({ value: 1, reads, missing, definition: { ...definition, kind: 'ratio' } as never }));
+    await page();
+    await open();
+    await until(() => lines().length > 0, 'the arithmetic');
+    expect(lines().slice(0, 2)).toEqual([
+        ['Twice a', '$10.00'],
+        ['Divided by Twice b', '$10.00'],
+    ]);
+    const parts = [...panel()!.querySelectorAll('section')].slice(0, 2);
+    for (const part of parts) {
+        expect(part.querySelector('.explain-lines tr')!.textContent).toBe('Charges (2 rows)$5.00');
+        expect(part.querySelector('.explain-lacking')!.textContent).toBe(
+            'Charges: 1 row has no amount, so it isn’t counted there.',
+        );
+    }
+    expect(panel()!.querySelectorAll('.explain-lacking')).toHaveLength(2);
+});
+
+it('shows the arithmetic of a figure that is 0 beside another metric, and no counts it can’t be sure of', async () => {
+    const [read] = figure().reads;
+    const measures = read!.measures.map((one) => ({ ...one, value: null, rows: 0 }));
+    const none = { ...read!, value: null, empty: 'no_rows' as const, measures };
+    server.explain = () => explained(figure({ value: 0, reads: [none] }));
+    await page();
+    await open();
+    await until(() => lines().length > 0, 'the arithmetic');
+    expect(lines()).toEqual([
+        ['Charges (0 rows)', '$0.00'],
+        ['Refunds (0 rows)', '$0.00'],
+        ['Net sales', '$0.00'],
+    ]);
+    await escape();
+    await until(() => !panel(), 'the panel closed');
+    server.explain = () => explained(figure({ amountsUnchecked: true }));
+    await open();
+    await until(() => lines().length > 0, 'the arithmetic');
+    expect(lines().map(([label]) => label)).toEqual(['Charges', 'Refunds', 'Net sales']);
+    expect(panel()!.querySelector('.explain-lacking')!.textContent).toBe(
+        'Some rows may have no amount. They weren’t counted.',
+    );
 });
