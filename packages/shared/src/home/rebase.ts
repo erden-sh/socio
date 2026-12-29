@@ -45,6 +45,8 @@ function merge<T extends Placed>(
     latest: readonly T[],
     touched: ReadonlySet<string>,
     meant: ReadonlySet<string> | undefined,
+    /** For placements: the widgets the replay keeps. */
+    kept?: ReadonlySet<string>,
 ): T[] {
     const before = byId(base);
     const after = byId(next);
@@ -65,7 +67,8 @@ function merge<T extends Placed>(
         .filter((item) => !(before.has(item.id) && !after.has(item.id)) && !moved.has(item.id))
         .map((item) => mine(item) ?? item);
     next.forEach((item, index) => {
-        const added = !before.has(item.id) && !stored.has(item.id);
+        // New with this change; or a widget that had no stored place yet, which the change gave one.
+        const added = !stored.has(item.id) && (!before.has(item.id) || (!!kept?.has(item.id) && !!mine(item)));
         if (!(added || moved.has(item.id)) || result.some((other) => other.id === item.id)) {
             return;
         }
@@ -133,12 +136,12 @@ export function rebaseHome(change: HomeChange, latest: HomeLayout | null): HomeL
     // With no canvas stored there is nothing to merge into: the change's own is whole.
     const canvas = !onto.canvas
         ? next.canvas && placed(next.canvas)
-        : placed(merge(from.canvas ?? [], next.canvas ?? from.canvas ?? [], onto.canvas, touched, meant));
+        : placed(merge(from.canvas ?? [], next.canvas ?? from.canvas ?? [], onto.canvas, touched, meant, ids));
     return {
         ...onto,
         mode: next.mode === from.mode ? onto.mode : next.mode,
         widgets,
-        boxed: placed(merge(from.boxed, next.boxed, onto.boxed, touched, meant)),
+        boxed: placed(merge(from.boxed, next.boxed, onto.boxed, touched, meant, ids)),
         canvas,
     };
 }
