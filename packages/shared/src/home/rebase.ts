@@ -19,6 +19,8 @@ export interface HomeChange {
     base: HomeLayout | null;
     next: HomeLayout | null;
     touched: readonly string[];
+    /** Those of them it meant to put elsewhere in the order; unset: all of them. */
+    moved?: readonly string[];
     seen?: HomeLayout | null;
 }
 
@@ -42,11 +44,13 @@ function merge<T extends Placed>(
     next: readonly T[],
     latest: readonly T[],
     touched: ReadonlySet<string>,
+    meant: ReadonlySet<string>,
 ): T[] {
     const before = byId(base);
     const after = byId(next);
     const stored = byId(latest);
-    // A touched block moved if it changed sides with another: one left alone, or another touched.
+    // A block meant to move did if it changed sides with another. One only resized or set up
+    // stays wherever it is now, though others moved past it.
     const inBoth = (id: string) => before.has(id) && after.has(id) && stored.has(id);
     const was = base.map((item) => item.id).filter(inBoth);
     const now = next.map((item) => item.id).filter(inBoth);
@@ -54,7 +58,7 @@ function merge<T extends Placed>(
     const moved = new Set(
         now.filter(
             (id, index) =>
-                touched.has(id) &&
+                meant.has(id) &&
                 now.some((other, at) => other !== id && at < index !== earlier.get(other)! < earlier.get(id)!),
         ),
     );
@@ -123,8 +127,9 @@ export function rebaseHome(change: HomeChange, latest: HomeLayout | null): HomeL
     const from = base ?? defaultHomeLayout();
     const onto = latest ?? defaultHomeLayout();
     const touched = new Set(change.touched);
+    const meant = new Set(change.moved ?? change.touched);
     const widgets = fitting(
-        merge(from.widgets, next.widgets, onto.widgets, touched),
+        merge(from.widgets, next.widgets, onto.widgets, touched, meant),
         new Set(onto.widgets.map((widget) => widget.id)),
     );
     const ids = new Set(widgets.map((widget) => widget.id));
@@ -132,12 +137,12 @@ export function rebaseHome(change: HomeChange, latest: HomeLayout | null): HomeL
     // With no canvas stored there is nothing to merge into: the change's own is whole.
     const canvas = !onto.canvas
         ? next.canvas && placed(next.canvas)
-        : placed(merge(from.canvas ?? [], next.canvas ?? from.canvas ?? [], onto.canvas, touched));
+        : placed(merge(from.canvas ?? [], next.canvas ?? from.canvas ?? [], onto.canvas, touched, meant));
     return {
         ...onto,
         mode: next.mode === from.mode ? onto.mode : next.mode,
         widgets,
-        boxed: placed(merge(from.boxed, next.boxed, onto.boxed, touched)),
+        boxed: placed(merge(from.boxed, next.boxed, onto.boxed, touched, meant)),
         canvas,
     };
 }

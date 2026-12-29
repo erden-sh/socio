@@ -101,11 +101,24 @@ describe('replaying a change on a Home that changed meanwhile', () => {
             { op: 'move', place: 'shortcuts', to: 'top' },
         ]);
         const result = rebaseHome(
-            { base: defaultHomeLayout(), next: batch.layout, touched: batch.touched, seen: null },
+            { base: defaultHomeLayout(), next: batch.layout, touched: batch.touched, moved: batch.moved, seen: null },
             resized(defaultHomeLayout(), 'waiting', 30),
         );
         expect(ids(result).slice(0, 2)).toEqual(['shortcuts', 'ask']);
         expect([heightOf(result, 'waiting'), result!.boxed.find((item) => item.id === 'ask')!.span]).toEqual([30, 6]);
+    });
+
+    test('a block a batch only resized stays where another tab put it', () => {
+        const batch = arrangeHome(defaultHomeLayout(), [
+            { op: 'width', place: 'ask', columns: 6 },
+            { op: 'move', place: 'shortcuts', to: 'top' },
+        ]);
+        const result = rebaseHome(
+            { base: defaultHomeLayout(), next: batch.layout, touched: batch.touched, moved: batch.moved, seen: null },
+            moved(defaultHomeLayout(), 'ask', 5),
+        );
+        expect([ids(result)[0], ids(result).at(-1)]).toEqual(['shortcuts', 'ask']);
+        expect(result!.boxed.find((item) => item.id === 'ask')!.span).toBe(6);
     });
 
     test('a resize doesn’t undo a move of the same block made elsewhere', () => {

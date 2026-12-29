@@ -32,8 +32,9 @@ export type HomeOpRefusal = 'not-on-home' | 'already-on-home' | 'several' | 'ful
 export interface HomeArrangement {
     layout: HomeLayout;
     applied: HomeOp[];
-    /** The ids the applied operations acted on. */
+    /** The ids the applied operations acted on, and those of them they moved. */
     touched: string[];
+    moved: string[];
     refused: { op: HomeOp; why: HomeOpRefusal; ids?: string[] }[];
 }
 
@@ -60,6 +61,7 @@ export function arrangeHome(layout: HomeLayout, ops: readonly HomeOp[]): HomeArr
     ];
     const applied: HomeOp[] = [];
     const touched = new Set<string>();
+    const moves = new Set<string>();
     const refused: HomeArrangement['refused'] = [];
     for (const op of ops) {
         if (op.op === 'add') {
@@ -137,12 +139,15 @@ export function arrangeHome(layout: HomeLayout, ops: readonly HomeOp[]): HomeArr
         }
         applied.push(op);
         touched.add(id);
+        if (op.op === 'move') {
+            moves.add(id);
+        }
     }
     // Nothing applied: the document as it was, not one with its places filled in.
     if (!applied.length) {
-        return { layout, applied, touched: [], refused };
+        return { layout, applied, touched: [], moved: [], refused };
     }
     // JSON round trip drops the columns set to undefined, which the schema would keep as keys.
     const next = homeLayoutSchema.parse(clean({ ...layout, widgets, boxed, canvas }));
-    return { layout: next, applied, touched: [...touched], refused };
+    return { layout: next, applied, touched: [...touched], moved: [...moves], refused };
 }
