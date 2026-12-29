@@ -73,3 +73,26 @@ it('offers only the named windows a parameter lists, with no custom ones', () =>
     });
     expect(host.querySelector('input[type="date"]')).toBeNull();
 });
+
+it('tells the chosen option from the others, to the eye and to a screen reader', () => {
+    const basis = {
+        name: 'basis',
+        label: 'Basis',
+        kind: 'choice',
+        default: 'cash',
+        choices: [
+            { value: 'cash', label: 'Cash' },
+            { value: 'accrual', label: 'Accrual' },
+        ],
+    } as DashboardParam;
+    render(basis, { basis: 'accrual' });
+    const options = [...host.querySelectorAll('button')];
+    expect(options.map((button) => [button.textContent, button.getAttribute('aria-pressed')])).toEqual([
+        ['Cash', 'false'],
+        ['Accrual', 'true'],
+    ]);
+    // Without a data-slot, style.css's base button gives every option the chosen one's background.
+    expect(options.every((button) => button.matches('[data-slot]'))).toBe(true);
+    const group = host.querySelector('[role="group"] [role="group"]')!;
+    expect(document.getElementById(group.getAttribute('aria-labelledby')!)!.textContent).toBe('Basis');
+});
