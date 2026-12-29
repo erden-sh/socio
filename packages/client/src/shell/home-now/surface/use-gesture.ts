@@ -99,7 +99,15 @@ export function useGesture({
     const [gesture, setGesture] = useState<Gesture>();
     const active = useRef(false);
     const run = useRef<() => void>(undefined);
-    useEffect(() => () => run.current?.(), []);
+    /** Stops swallowing the click that follows a release, if that is still on. */
+    const unswallow = useRef<() => void>(undefined);
+    useEffect(
+        () => () => {
+            run.current?.();
+            unswallow.current?.();
+        },
+        [],
+    );
 
     /**
      * One gesture, from the press to the release: a drag or a stretch, of a
@@ -139,6 +147,8 @@ export function useGesture({
         let frame = 0;
         /** Cleaned up: a frame or timer already running schedules nothing more. */
         let over = false;
+        /** The pointer has gone somewhere since the press: until then nothing changes places. */
+        let travelled = false;
 
         function begin() {
             const now = live.current;
@@ -182,7 +192,8 @@ export function useGesture({
                     h: PLACES[type]!.h,
                 }),
             };
-            if (now.phone && !edge && !incoming) {
+            // On a phone's page the stack folds, so that the whole order is in reach.
+            if (now.phone && !now.canvas && !edge && !incoming) {
                 const under = toWorld(origin.x, origin.y);
                 others = others.map((o) => ({ ...o, h: FOLDED }));
                 item.h = FOLDED;
@@ -206,6 +217,8 @@ export function useGesture({
                 grab: { x: world.x - start.x, y: world.y - start.y },
                 world,
                 others: others.filter((o) => o.id !== blockId),
+                /** Everything, as it stood when picked up. */
+                all: others,
                 index: undefined as number | undefined,
                 wanted: { key: '', since: 0 },
                 dwell: 0,
@@ -240,6 +253,9 @@ export function useGesture({
                         guides: at.guides,
                         fresh: !!incoming,
                     };
+                } else if (!travelled && !incoming) {
+                    // Folding moved the others under a still finger; that is no choice of place.
+                    s.gesture = { kind: 'drag', id: s.id, rect: free, items: s.all, guides: [] };
                 } else {
                     const spot = placeDragged(s.others, s.item, free, now.width, now.phone, s.index);
                     const key = spot.items.map((o) => `${o.id}:${o.x}`).join();
@@ -264,13 +280,19 @@ export function useGesture({
                 const east = edge === 'e' || edge === 'se';
                 const west = edge === 'w' || edge === 'sw';
                 const south = edge === 's' || edge === 'se' || edge === 'sw';
-                const widest = now.canvas ? 2000 : east ? now.width - s.start.x : s.start.x + s.start.w;
+                // Never narrower or lower than it is just because it is already past the limit.
+                const widest = now.canvas
+                    ? Math.max(2000, s.start.w)
+                    : east
+                      ? now.width - s.start.x
+                      : s.start.x + s.start.w;
                 const least = now.canvas ? 220 : 3 * column + 2 * GAP;
-                const w = Math.max(least, Math.min(widest, s.start.w + (east ? dx : west ? -dx : 0)));
+                // A stretch changes only the sides it has hold of.
+                const w = east || west ? Math.max(least, Math.min(widest, s.start.w + (east ? dx : -dx))) : s.start.w;
                 const most = now.canvas ? 10_000 : TALLEST;
                 const h =
                     south && !NATURAL.has(s.type)
-                        ? Math.max(minHeight(s.type), Math.min(most, s.start.h + dy))
+                        ? Math.max(minHeight(s.type), Math.min(Math.max(most, s.start.h), s.start.h + dy))
                         : s.start.h;
                 const rect = { x: west ? s.start.x + s.start.w - w : s.start.x, y: s.start.y, w, h };
                 const span = Math.max(3, Math.min(COLUMNS, Math.round((w + GAP) / (column + GAP))));
@@ -341,6 +363,7 @@ export function useGesture({
             }
             last = { x: e.clientX, y: e.clientY };
             const far = Math.hypot(last.x - origin.x, last.y - origin.y);
+            travelled ||= far > 4;
             if (session) {
                 update();
             } else if (hold) {
@@ -402,8 +425,14 @@ export function useGesture({
                 e.preventDefault();
                 e.stopPropagation();
             };
+            unswallow.current?.();
             window.addEventListener('click', swallow, { capture: true, once: true });
-            setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 50);
+            const stop = () => {
+                clearTimeout(expiry);
+                window.removeEventListener('click', swallow, { capture: true });
+            };
+            const expiry = window.setTimeout(stop, 50);
+            unswallow.current = stop;
             const g = s.gesture;
             setGesture(undefined);
             setPending(undefined);
@@ -411,15 +440,16 @@ export function useGesture({
             if (live.current.canvas !== s.canvas) {
                 return;
             }
+            // Held and let go without moving: nothing was asked for.
             const over = overGalleryAt(last.x, last.y);
-            if (incoming && over) {
+            if ((!travelled && !incoming) || (incoming && over)) {
                 return;
             }
             const label = handlers.label(incoming ? 'added' : edge ? 'resized' : 'moved', s.type);
             const now = live.current;
             if (now.canvas) {
                 const rect = { ...g.rect };
-                if (edge && LISTS.has(s.type)) {
+                if (edge?.startsWith('s') && LISTS.has(s.type)) {
                     rect.h = listHeight(Math.min(20, rowsFit(rect.h + ROW / 2)));
                 }
                 handlers.commit(
