@@ -981,7 +981,7 @@ export function Chat({
     // Older turns' long results load whole when their step opens.
     useFullResults(
         merged.light,
-        useMemo(() => store && ((id: string) => store.fullResult(id)), [store]),
+        useMemo(() => store && ((call: string, message: string) => store.fullResult(call, message)), [store]),
     );
     // Another tab sent here, or the Dot answered there (CB-74): pick up the
     // new messages without a reload. The catch-up posts no note of its own.

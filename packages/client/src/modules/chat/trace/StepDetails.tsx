@@ -346,7 +346,7 @@ export function ToolDetails({ step, outcome }: { step: ToolStep; outcome: { stat
     const raw = step.call.function.arguments;
     const args = parseJson(raw);
     // An older turn's long result is a preview until the whole one comes.
-    const full = useFullResult(step.id, step.result);
+    const full = useFullResult(step.resultId, step.result);
     const text = full.result;
     const result = parseJson(text);
     // A screenshot shows as one (CB-157); an older inline one once it is whole.

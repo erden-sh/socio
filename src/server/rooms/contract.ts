@@ -408,8 +408,10 @@ export interface ReaderEventSource {
      * none it knows: as `LocalAgentRunner.toolActors` names a result's.
      */
     runActor(runId: string): string;
-    /** `LocalAgentRunner.toolActors`: whose turn each stored result was. */
+    /** `LocalAgentRunner.toolActors`: whose turn each stored result was, by its own message. */
     toolActors(): ReadonlyMap<string, string>;
+    /** `LocalAgentRunner.messageMakers`: the runs that made each stored message, by its key. */
+    messageMakers(): ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 /** A room's events as one reader may see them (`readerFilter`, rooms/reader-events.ts). */

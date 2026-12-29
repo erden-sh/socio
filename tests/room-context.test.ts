@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import {
     conversationSpeakers,
+    resultActorKey,
     roomNote,
     withPrivateResultsWithheld,
     withToolActors,
@@ -276,8 +277,8 @@ const bobsTurn = (actor = 'bob'): Message[] =>
             { id: 'a2', role: 'assistant', content: 'You have one meeting.' },
         ],
         new Map([
-            ['c1', actor],
-            ['c2', actor],
+            [resultActorKey('t1'), actor],
+            [resultActorKey('t2'), actor],
         ]),
     );
 
@@ -306,8 +307,15 @@ it('withholds another personâ€™s tool results, failures too, and keeps the turnâ
     expect(JSON.stringify(withPrivateResultsWithheld(bobsTurn(''), 'bob'))).not.toContain('CANARY');
     // This turn's own result, not stored yet, has no owner stamp: it is
     // the acting person's. A forged stamp is taken off before it counts.
-    const forged = withToolActors([{ ...stored[2], metadata: { [TOOL_ACTOR_METADATA]: 'alice' } }], new Map());
+    const forged = withToolActors(
+        [{ ...stored[2], metadata: { [TOOL_ACTOR_METADATA]: 'alice' } }],
+        new Map(),
+        new Set([stored[2].id]),
+    );
     expect(forged[0]).not.toHaveProperty('metadata');
+    // One no stored run names, and not the turn's own, is no one's.
+    const unnamed = withToolActors([{ ...stored[2], metadata: { [TOOL_ACTOR_METADATA]: 'alice' } }], new Map());
+    expect((unnamed[0] as { metadata?: Record<string, unknown> }).metadata?.[TOOL_ACTOR_METADATA]).toBe('');
     expect(withheldResult('x', 'Error: boom')).toContain('"status":"failed"');
     // A refusal is a failure too: everyone sees that it failed, and only its person why.
     const denied = withheldResult('app_register', '{"status":"denied","message":"BOB-CANARY"}');
@@ -555,10 +563,9 @@ it('stamps each stored tool result with whose turn it was, and recall withholds 
         new ToolAgent({ id: 'c-nobody', name: 'job_logs', result: 'NOBODY' }),
         [...(await runner.messages('team')), said('u2', 'Logs?')],
     );
-    expect([...runner.toolActors('team')]).toEqual([
-        ['c-bob', 'bob'],
-        ['c-nobody', ''],
-    ]);
+    const made = runner.toolActors('team');
+    expect(made.get(resultActorKey('r-r1'))).toBe('bob');
+    expect(made.get(resultActorKey('r-r2'))).toBe('');
     // The next turn runs on the stored conversation, stamped by the
     // runner; a stamp a message brought is taken off.
     const next = new ToolAgent();

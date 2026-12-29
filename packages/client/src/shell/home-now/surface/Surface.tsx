@@ -8,7 +8,7 @@ import { HOME_STEP, HOME_WIDGET_LIMIT, type HomeLayout } from '@socio/shared/hom
 import { Block, SPRING } from './Block';
 import { BlockBody, Grow, listHeight, LISTS, NATURAL, PLACES } from './blocks';
 import { BlockToolbar, ResizeHandles, type Nudge } from './BlockTools';
-import { boxedDoc, canvasDoc } from './documents';
+import { boxedDoc, canvasDoc, round } from './documents';
 import { bounds, COLUMNS, GAP, pack, type Item, type Rect } from './geometry';
 import { freeId, placements, without } from './model';
 import { usePlaceText } from './place-text';
@@ -156,7 +156,8 @@ export function Surface({
         if (now.canvas) {
             const all = bounds(now.items.map((item) => now.canvasRect(item.id)));
             const w = PLACES[block.type]!.span * 80;
-            const rect = { x: all.x + all.w + GAP, y: all.y, w, h: PLACES[block.type]!.h };
+            // As it will be stored, so that what comes into view is where it ends up.
+            const rect = round(id, { x: all.x + all.w + GAP, y: all.y, w, h: PLACES[block.type]!.h });
             commit(canvasDoc(next, now.items, now.canvasRect, { id, rect }), label, from, [id]);
             // Beside everything else, which may be out of view.
             reveal(rect);

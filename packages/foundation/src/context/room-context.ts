@@ -40,33 +40,135 @@ const metadataOf = (message: object) => {
         : undefined;
 };
 
-/** An approval's note's key in `toolActors`, beside tool call ids. */
-export const noteActorKey = (messageId: string) => `message:${messageId}`;
+/**
+ * A stored message's key in `toolActors`: its id, whatever its role (a
+ * tool result, an approval's note, reasoning), so one id names one
+ * message's person.
+ */
+export const messageActorKey = (messageId: string) => `message:${messageId}`;
 
-/** A reasoning message's key in `toolActors` (its turn's person). */
-export const reasoningActorKey = (messageId: string) => `reasoning:${messageId}`;
+/** A stored tool result's key in `toolActors` (`messageActorKey`). */
+export const resultActorKey = messageActorKey;
 
-/** The key `message`'s turn is found by in `toolActors`, if it has one. */
-const actorKeyOf = (message: Message) =>
-    message.role === 'tool'
-        ? message.toolCallId
-        : message.role === 'user' && isApprovalNote(message)
-          ? noteActorKey(message.id)
-          : message.role === 'reasoning'
-            ? reasoningActorKey(message.id)
-            : undefined;
+/** An approval's note's key in `toolActors` (`messageActorKey`). */
+export const noteActorKey = messageActorKey;
+
+/** A reasoning message's key in `toolActors` (`messageActorKey`). */
+export const reasoningActorKey = messageActorKey;
 
 /**
- * `messages` with each stored tool result, approval's note and reasoning
- * message stamped with whose turn it was (`actors`, by tool call id,
- * `noteActorKey` or `reasoningActorKey`), and any other stamp taken off:
- * one not in `actors` is this turn's own, so it gets none.
+ * A run's word on a message (`provenanceOf`). `made`: an event it emitted
+ * that names the message (a tool result, reasoning, a part or an encrypted
+ * value of one, a tool call under one), or a message of its request the runner took
+ * as new and wrote down as the run's (its trace's `messages`: a person's
+ * message, an approval's note, a tool's answer to the run's open call).
+ * `replaced`: a message its snapshot carries, which takes the place of
+ * the one stored under that id when the conversation is replayed (AG-UI's
+ * snapshot replaces; a run's input only adds a message no one holds, so
+ * what an input carries is no claim at all).
  */
-export function withToolActors(messages: readonly Message[], actors: ReadonlyMap<string, string>): Message[] {
+export interface RunClaim {
+    run: string;
+    /** The run's person, or '' when no person is known to have started it. */
+    actor: string;
+    message: string;
+    form: 'made' | 'replaced';
+}
+
+/**
+ * Whose turn each stored message was, from runs' claims (`RunClaim`): a
+ * message is the person's of the run that made it, while it reads as runs
+ * with that trigger left it. It is no one's (''), for good, once another run
+ * made a message under its id, in any role, or a snapshot replaced it in
+ * a run other than the maker's whose trigger differs (or that no one is
+ * known to have started);
+ * one no run made is no one's too, and has no entry unless a snapshot holds
+ * it: readers take either as no one's.
+ */
+export function provenanceOf(claims: Iterable<RunClaim>): Map<string, string> {
+    const makers = new Map<string, { run: string; actor: string; again?: boolean }>();
+    const replacers = new Map<string, Set<string>>();
+    for (const { run, actor, message, form } of claims) {
+        const key = messageActorKey(message);
+        if (form === 'replaced') {
+            let by = replacers.get(key);
+            if (!by) {
+                replacers.set(key, (by = new Set()));
+            }
+            by.add(actor);
+            continue;
+        }
+        const maker = makers.get(key);
+        if (!maker) {
+            makers.set(key, { run, actor });
+        } else if (maker.run !== run) {
+            maker.again = true;
+        }
+    }
+    const actors = new Map<string, string>();
+    for (const [key, maker] of makers) {
+        const by = replacers.get(key);
+        const kept = !maker.again && maker.actor !== '' && [...(by ?? [])].every((actor) => actor === maker.actor);
+        actors.set(key, kept ? maker.actor : '');
+    }
+    for (const key of replacers.keys()) {
+        if (!actors.has(key)) {
+            actors.set(key, '');
+        }
+    }
+    return actors;
+}
+
+/**
+ * The runs that made each message, by its key (`messageActorKey`), from
+ * runs' `made` claims (`RunClaim`). A message no run made has no entry.
+ */
+export function makersOf(claims: Iterable<RunClaim>): Map<string, Set<string>> {
+    const makers = new Map<string, Set<string>>();
+    for (const { run, message, form } of claims) {
+        if (form !== 'made') {
+            continue;
+        }
+        const key = messageActorKey(message);
+        let runs = makers.get(key);
+        if (!runs) {
+            makers.set(key, (runs = new Set()));
+        }
+        runs.add(run);
+    }
+    return makers;
+}
+
+/**
+ * Whose turn a stored `message` was, as `actors` (`toolActors`) names it,
+ * by its own id; undefined when no run made it (`withToolActors` reads
+ * that as no one's).
+ */
+export function storedActor(message: Message, actors: ReadonlyMap<string, string>): string | undefined {
+    return typeof message.id === 'string' ? actors.get(messageActorKey(message.id)) : undefined;
+}
+
+/** Whether `message` is one `withToolActors` stamps: a tool result, an approval's note or reasoning. */
+const stamps = (message: Message) =>
+    message.role === 'tool' || message.role === 'reasoning' || (message.role === 'user' && isApprovalNote(message));
+
+const NONE: ReadonlySet<string> = new Set();
+
+/**
+ * `messages` with each tool result, approval's note and reasoning message
+ * stamped with whose turn it was (`storedActor`), and any other stamp taken
+ * off. Only the ids in `own` (this turn's own messages, not stored yet) go
+ * unstamped, as the turn's own; any other that no stored run names is
+ * stamped no one's (''), so it is withheld from everyone.
+ */
+export function withToolActors(
+    messages: readonly Message[],
+    actors: ReadonlyMap<string, string>,
+    own: ReadonlySet<string> = NONE,
+): Message[] {
     return messages.map((message) => {
         const metadata = metadataOf(message);
-        const key = actorKeyOf(message);
-        const actor = key === undefined ? undefined : actors.get(key);
+        const actor = !stamps(message) || own.has(message.id) ? undefined : (storedActor(message, actors) ?? '');
         if (actor === undefined && !(metadata && TOOL_ACTOR_METADATA in metadata)) {
             return message;
         }
@@ -208,16 +310,15 @@ export function withheldReasoning<T extends Message>(message: T): T {
  * but for `OWN_CHATS_TOOLS`', withheld from all.
  */
 export function withPrivateResultsWithheld(messages: readonly Message[], actingUserId: string): Message[] {
+    // Each result's tool is its call's, the nearest before it.
     const names = new Map<string, string>();
-    for (const message of messages) {
+    let changed = false;
+    const out = messages.map((message) => {
         if (message.role === 'assistant') {
             for (const call of message.toolCalls ?? []) {
                 names.set(call.id, call.function.name);
             }
         }
-    }
-    let changed = false;
-    const out = messages.map((message) => {
         if (message.role === 'reasoning') {
             const actor = toolResultActor(message);
             if (actor === undefined || artifactVisibleTo({ visibility: 'actor', actingUserId: actor }, actingUserId)) {
@@ -252,7 +353,8 @@ export function withPrivateResultsWithheld(messages: readonly Message[], actingU
 
 /**
  * A room's stored messages as `reader` sees them in its history (CB-210):
- * whose turn each result was stamped from `actors` (`toolActors`),
+ * whose turn each result was stamped from `actors` (`toolActors`, by
+ * `storedActor`),
  * `withPrivateResultsWithheld` for the reader, and the stamp left out.
  * The room's history and its reply reports (CB-382) both read this.
  */
