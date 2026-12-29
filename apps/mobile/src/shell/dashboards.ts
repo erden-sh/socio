@@ -94,6 +94,8 @@ export const ROUTE_COPY: Readonly<Record<DashboardRouteCode, Words>> = {
 export const RUN_COPY: Readonly<Record<DashboardRunCode, Words>> = {
     [DASHBOARD_RUN_CODES.sourceUnavailable]: dashboards('run.source-unavailable'),
     [DASHBOARD_RUN_CODES.queryFailed]: dashboards('run.query-failed'),
+    [DASHBOARD_RUN_CODES.figureGone]: dashboards('run.figure-gone'),
+    [DASHBOARD_RUN_CODES.figureChanged]: dashboards('run.figure-changed'),
     [DASHBOARD_RUN_CODES.specProblems]: dashboards('run.spec-problems'),
     [DASHBOARD_RUN_CODES.tableMissing]: dashboards('run.table-missing'),
     [DASHBOARD_RUN_CODES.queryTimeout]: dashboards('run.timeout'),

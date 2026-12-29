@@ -1,9 +1,9 @@
 import '@socio/foundation/no-vendor-telemetry';
 import { randomUUID } from 'node:crypto';
 
-import { defineTool } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
+import { defineTool } from '@socio/foundation/turns/define-tool';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import { MCP_LIMITS, type McpToolView } from '@socio/shared/mcp-connections';
 

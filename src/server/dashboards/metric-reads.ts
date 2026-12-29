@@ -9,6 +9,7 @@ import {
     type BlockAnswer,
     type DashboardMetricInfo,
     type DashboardMetricsInfo,
+    type DashboardRunCode,
 } from '@socio/shared/dashboards/api';
 import {
     expandMetricDashboard,
@@ -24,11 +25,15 @@ import type { UsedMetric } from '../metrics/contract.js';
 import type { StoredDashboard } from './domain/repositories.js';
 import { savedMetrics, type DashboardMetrics } from './metric-saves.js';
 
+/** Why a query over metrics doesn't run. */
+export type NotRun = Exclude<BlockAnswer, { status: 'ok' }>;
+export type MetricRuns = ReadonlyMap<string, MetricPlan | NotRun>;
+
 export interface MetricReading {
     expanded: ExpandedDashboard;
     info: DashboardMetricsInfo;
-    /** What each query over metrics answers for now, by its block, and `<block>.detail` for a table's detail. */
-    answers: ReadonlyMap<string, BlockAnswer>;
+    /** How each query over metrics runs, or why it doesn't: by its block, and `<block>.detail` for a table's detail. */
+    runs: MetricRuns;
 }
 
 function infoOf({ standing, metric, parts, archived, reads, unitChanged }: UsedMetric): DashboardMetricInfo {
@@ -67,6 +72,12 @@ function datasetsOf(specs: Pick<DataSpecsShape, 'readsDataset' | 'sources'>, rea
     return (id: string) => (reached ??= new Set(specs.sources(reader).map((source) => source.id))).has(id);
 }
 
+const failed = (code: DashboardRunCode, message?: string): NotRun => ({
+    status: 'error',
+    code,
+    ...(message ? { message } : {}),
+});
+
 /** `d`, which `reader` may open, with its metrics filled in; undefined for a form this server can't read. */
 export async function readMetrics(
     { used }: Pick<DashboardMetrics, 'used'>,
@@ -89,26 +100,41 @@ export async function readMetrics(
     });
     const expanded = expandMetricDashboard(def, new Map(found.map(([name, { metric }]) => [name, metric])));
     const reads = datasetsOf(specs, reader);
-    /** Without the data of one of its metrics a query answers as any over a table they can't read, naming that table. */
-    const answerOf = (names: readonly string[], plan: MetricPlan | MetricsMissing): BlockAnswer => {
-        if ('missing' in plan || names.every((name) => metrics.get(name)!.reads)) {
-            return { status: 'error', code: DASHBOARD_RUN_CODES.queryFailed };
+    /**
+     * What answers a query is settled for all its metrics at once: half of
+     * them beside an empty other half would read as none of it.
+     */
+    const runOf = (names: readonly string[], plan: MetricPlan | MetricsMissing, detail: boolean) => {
+        if ('missing' in plan) {
+            return failed(DASHBOARD_RUN_CODES.figureGone, 'What this block shows isn’t there any more.');
         }
-        const sources = plan.reads.map(({ query }) => query.source);
-        const theirs = sources.find((name) => {
-            const source = expanded.definition.sources[name];
-            return !!source && 'dataset' in source && !reads(source.dataset);
-        });
-        return { status: 'no_access', source: theirs ?? sources[0]! };
+        const uses = names.map((name) => metrics.get(name)!);
+        if (!uses.every((use) => use.reads)) {
+            // As any block over a table they can't read, naming that table.
+            const sources = plan.reads.map(({ query }) => query.source);
+            const theirs = sources.find((name) => {
+                const source = expanded.definition.sources[name];
+                return !!source && 'dataset' in source && !reads(source.dataset);
+            });
+            return { status: 'no_access' as const, source: theirs ?? sources[0]! };
+        }
+        if (uses.some((use) => use.unitChanged)) {
+            return failed(
+                DASHBOARD_RUN_CODES.figureChanged,
+                'What this block’s amounts are in has changed, so they aren’t shown until their owner confirms it.',
+            );
+        }
+        // Rows a detail opens to aren't read yet.
+        return detail ? failed(DASHBOARD_RUN_CODES.queryFailed) : plan;
     };
-    const answers = metricQueries(def.blocks).map(({ block, path, query }) => {
+    const runs = metricQueries(def.blocks).map(({ block, path, query }) => {
         const detail = path.includes('detail', 2);
         const plan = expanded.plans.get(block)![detail ? 'detail' : 'query']!;
-        return [detail ? `${block}.detail` : block, answerOf(queryMetrics(query), plan)] as const;
+        return [detail ? `${block}.detail` : block, runOf(queryMetrics(query), plan, detail)] as const;
     });
     return {
         expanded,
-        answers: new Map(answers),
+        runs: new Map(runs),
         info: {
             names: Object.fromEntries(
                 saved.map(({ metric, version }) => {

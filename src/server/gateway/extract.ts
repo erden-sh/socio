@@ -414,7 +414,7 @@ export class Extractions {
      * `repo_extract` (the tool): checks, the commit resolved, then either
      * the extraction at once under a standing grant, or a card.
      */
-    async request(turn: DotTurn, input: ExtractInput): Promise<Record<string, unknown>> {
+    async request(turn: DotTurn, input: ExtractInput) {
         const correlationId = `extract-${randomUUID()}`;
         const personId = turn.userId;
         const socioId = turn.dot.id;

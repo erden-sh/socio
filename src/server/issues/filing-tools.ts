@@ -1,10 +1,10 @@
 // Must stay first: see packages/foundation/src/no-vendor-telemetry.ts.
 import '@socio/foundation/no-vendor-telemetry';
-import { defineTool } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
 import { filingCause, type GoalOfTask } from '@socio/foundation/issues/filing-cause';
 import type { DotRequestLimits } from '@socio/foundation/issues/settings';
+import { defineTool } from '@socio/foundation/turns/define-tool';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import { boardHistoryInput, issueRef } from '@socio/shared/issues/board-inputs';
 import { ISSUE_ATTACHMENTS_PER_ISSUE } from '@socio/shared/issues/issue-types';

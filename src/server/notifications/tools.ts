@@ -1,9 +1,10 @@
 // Must stay first: see packages/foundation/src/no-vendor-telemetry.ts.
 import '@socio/foundation/no-vendor-telemetry';
-import { defineTool, type ToolDefinition } from '@copilotkit/runtime/v2';
+import type { ToolDefinition } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
 import { filingCause, type GoalOfTask } from '@socio/foundation/issues/filing-cause';
+import { defineTool } from '@socio/foundation/turns/define-tool';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import { NOTIFY_LIMITS, type NotificationDailyLimits } from '@socio/shared/notifications';
 

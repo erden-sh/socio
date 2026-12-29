@@ -6,6 +6,7 @@ import type { ToolDefinition } from '@copilotkit/runtime/v2';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import type { DotTurn } from '@socio/foundation/turns/turn';
+import { toolOutcome } from '@socio/shared/runs/turn-steps';
 import type { JobDetail, LongRunView, SchedulesState } from '@socio/shared/schedule-types';
 import type { User } from '@socio/shared/types';
 
@@ -499,6 +500,10 @@ it('pauses on a 429 without charging the item, waits, then resumes; a source tha
     };
     await f.platform.longRuns.startJob('alice', stubborn, { trigger: 'manual' });
     const failed = await f.until(stubborn, (run) => run?.status === 'failed');
+    // Looking at a job that failed did what it says: its step isn't a failure.
+    const seen = await f.tool('job_status')({ jobId: stubborn });
+    expect(seen).toMatchObject({ longRun: { status: 'failed' } });
+    expect(toolOutcome(JSON.stringify(seen), false)).toEqual({ state: 'done' });
     expect(failed.outcome).toMatch(
         /^“Stubborn” stopped before it was done: 2 batches in a row were refused\. The source refused \(HTTP 403\): Forbidden\. 0 of 1 item done, 1 left, after 3 batches over/,
     );
@@ -955,9 +960,7 @@ it('shows status counts to the Dot and the app, stops on the owner’s Stop, and
     };
     await f.platform.longRuns.startJob('alice', jobId, { trigger: 'manual' });
     await f.until(jobId, (run) => !!run?.checkpointAt);
-    const status = (await f.tool('job_status')({
-        jobId,
-    })) as unknown as LongRunView;
+    const { longRun: status } = (await f.tool('job_status')({ jobId })) as unknown as { longRun: LongRunView };
     expect(status).toMatchObject({
         status: 'running',
         items: { total: 5, done: 1, failed: 1, remaining: 3, inProgress: 0 },
