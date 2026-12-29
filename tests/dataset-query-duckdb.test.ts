@@ -1079,14 +1079,15 @@ it('folds the letters A to Z alone, as SQLite does, in every character there is'
     const instance = await DuckDBInstance.create(':memory:');
     const connection = await instance.connect();
     try {
-        // Each code point alone and between two letters (the surrogates are no characters).
-        for (const text of ['chr(i)', "'Ab' || chr(i) || 'Yz'"]) {
+        // Each code point, NUL too, alone, between two letters and after a NUL (the surrogates are no
+        // characters): ASCII and other texts in one column.
+        for (const text of ['chr(i)', "'Ab' || chr(i) || 'Yz'", "'A' || chr(0) || chr(i) || 'Z'"]) {
             const alone = "translate(x, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')";
             const all = await connection.runAndReadAll(
                 `SELECT count(*) AS n, count(*) FILTER (WHERE ${DUCKDB.lower('x', 'TEXT')} IS DISTINCT FROM ${alone}) AS differ
-                 FROM (SELECT ${text} AS x FROM (SELECT CAST(range AS INTEGER) AS i FROM range(1, 1114112)) WHERE i NOT BETWEEN 55296 AND 57343)`,
+                 FROM (SELECT ${text} AS x FROM (SELECT CAST(range AS INTEGER) AS i FROM range(0, 1114112)) WHERE i NOT BETWEEN 55296 AND 57343)`,
             );
-            expect(all.getRows()).toEqual([[1_112_063n, 0n]]);
+            expect(all.getRows()).toEqual([[1_112_064n, 0n]]);
         }
         const none = await connection.runAndReadAll(
             `SELECT ${DUCKDB.lower("''", 'TEXT')}, ${DUCKDB.lower('CAST(NULL AS VARCHAR)', 'TEXT')}, ${DUCKDB.lower('12', 'INTEGER')}`,
