@@ -33,5 +33,11 @@ export function metricTools(reads: MetricReads, turn: DotTurn): ToolDefinition[]
             parameters: z.object(METRIC_TOOLS.read_metric.input),
             execute: async (input) => run(() => reads.read(reader, input)),
         }),
+        defineTool({
+            name: 'query_metric',
+            description: METRIC_TOOLS.query_metric.description,
+            parameters: z.object(METRIC_TOOLS.query_metric.input),
+            execute: async (input) => run(() => reads.query(reader, input)),
+        }),
     ];
 }

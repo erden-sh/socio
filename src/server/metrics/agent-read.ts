@@ -5,8 +5,16 @@
  * cut, and nothing a person's screen needs is in them.
  */
 import { DataError } from '@socio/foundation/dataspace/data-error';
-import { METRIC_UNTRUSTED, type ListMetricsInput, type ReadMetricInput } from '@socio/shared/metrics/agent-tools';
-import type { MetricSummary } from '@socio/shared/metrics/api';
+import type { SpecProblem } from '@socio/shared/dataset-query/spec';
+import { formatCell } from '@socio/shared/dataset-views/format';
+import { APP_LOCALE } from '@socio/shared/locale';
+import {
+    METRIC_UNTRUSTED,
+    type ListMetricsInput,
+    type QueryMetricInput,
+    type ReadMetricInput,
+} from '@socio/shared/metrics/agent-tools';
+import { METRIC_ROUTE_CODES, type MetricSummary } from '@socio/shared/metrics/api';
 import type { MetricUnit } from '@socio/shared/metrics/units';
 
 import type { DataReader } from '../dataspace/contract.js';
@@ -20,6 +28,10 @@ export const LISTED_TEXT = 240;
 const LISTED_LABEL = 80;
 /** The exclusions a list names of one metric. */
 const LISTED_EXCLUSIONS = 5;
+/** The most steps one answer has: a year of days. */
+export const STEPS = 366;
+/** The most problems of a request an answer lists. */
+const PROBLEMS = 10;
 
 const cut = (text: string, most: number) => {
     const letters = [...text];
@@ -32,9 +44,45 @@ const unitWords = (unit: MetricUnit) =>
 /** Which kind of money: its definition's, or for a ratio that is an amount, its part's. */
 const basisOf = ({ unit }: MetricSummary) => (unit.unit === 'money' ? { basis: unit.basis } : {});
 
+/** A currency's code, and the digits its amounts have after the point. */
+const currencyDigits = (currency: string) =>
+    new Intl.NumberFormat(APP_LOCALE, { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2;
+
+/** A figure as an agent may repeat it: dollars, never the cents a column holds. */
+function amount(value: number | null, unit: MetricUnit): number | null {
+    if (value === null || unit.unit !== 'money') {
+        return value === null ? null : Number(value.toFixed(6));
+    }
+    return Number((unit.minorUnits ? value / 10 ** currencyDigits(unit.currency) : value).toFixed(4));
+}
+/** The same as a dashboard writes it. */
+const written = (value: number, unit: MetricUnit, timeZone: string) =>
+    formatCell(
+        value,
+        {
+            fallback: 'number',
+            ...(unit.unit === 'money'
+                ? { kind: 'currency', settings: { currency: unit.currency, minorUnits: unit.minorUnits } }
+                : {
+                      kind: unit.unit === 'percent' ? 'percent' : 'number',
+                      settings: unit.unit === 'percent' ? { decimals: 1 } : {},
+                  }),
+        },
+        { timeZone },
+    );
+
+/** The labels of what a metric leaves out, the first few of them. */
+function leavesOut({ leavesOut: labels }: MetricSummary) {
+    if (!labels) {
+        return {};
+    }
+    const more = labels.length - LISTED_EXCLUSIONS;
+    const first = labels.slice(0, LISTED_EXCLUSIONS).map((label) => cut(label, LISTED_LABEL));
+    return { leavesOut: more > 0 ? [...first, `and ${more} more`] : first };
+}
+
 /** What tells one metric from another: its words, what it counts by, and what it leaves out. */
 function listed(m: MetricSummary) {
-    const more = (m.leavesOut?.length ?? 0) - LISTED_EXCLUSIONS;
     return {
         metric: m.metric,
         version: m.version,
@@ -45,16 +93,21 @@ function listed(m: MetricSummary) {
         ...basisOf(m),
         unit: unitWords(m.unit),
         ...(m.datedBy ? { datedBy: m.datedBy } : {}),
-        ...(m.leavesOut
-            ? {
-                  leavesOut: [
-                      ...m.leavesOut.slice(0, LISTED_EXCLUSIONS).map((label) => cut(label, LISTED_LABEL)),
-                      ...(more > 0 ? [`and ${more} more`] : []),
-                  ],
-              }
-            : {}),
+        ...leavesOut(m),
         ...(m.ratioOf ? { ratioOf: m.ratioOf.map(({ metric, version }) => `${metric} v${version}`) } : {}),
     };
+}
+
+/** What is wrong with what was asked, by its place. */
+function problemsOf(error: MetricError | DataError) {
+    const { problems } = (error instanceof MetricError ? error.extra : {}) as { problems?: SpecProblem[] };
+    return problems
+        ? {
+              problems: problems
+                  .slice(0, PROBLEMS)
+                  .map(({ path, message }) => ({ path, message: cut(message, LISTED_TEXT) })),
+          }
+        : {};
 }
 
 const REFUSED = [400, 403, 404, 409, 413, 429];
@@ -71,12 +124,13 @@ async function answered(work: () => Promise<object>) {
             outcome: error.status === 404 ? 'not_found' : error.status === 409 ? 'conflict' : 'error',
             ...(error.code ? { code: error.code } : {}),
             message: error.message,
+            ...problemsOf(error),
             untrusted: METRIC_UNTRUSTED,
         };
     }
 }
 
-export function metricReads(service: Pick<Metrics, 'list' | 'read'>) {
+export function metricReads(service: Pick<Metrics, 'list' | 'read' | 'query'>) {
     return {
         list: (reader: DataReader, { words, ...filter }: ListMetricsInput) =>
             answered(async () => {
@@ -134,6 +188,45 @@ export function metricReads(service: Pick<Metrics, 'list' | 'read'>) {
                     // Every one the reader sees, newest first.
                     published: versions.filter((v) => v !== draft).map((v) => v.version),
                     ...(draft ? { draftVersion: draft.version } : {}),
+                };
+            }),
+        query: (reader: DataReader, { metric: name, version, range, by }: QueryMetricInput) =>
+            answered(async () => {
+                const body = {
+                    ...(version ? { version } : {}),
+                    ...(range ? { range } : {}),
+                    ...(by ? { bucket: by } : {}),
+                };
+                const { metric, value, series, range: days, timeZone, asOf } = await service.query(reader, name, body);
+                if (series && series.length > STEPS) {
+                    return {
+                        outcome: 'error',
+                        code: METRIC_ROUTE_CODES.tooManySteps,
+                        message: `This is ${series.length} steps, and an answer has at most ${STEPS}. Ask for longer steps or a shorter range.`,
+                    };
+                }
+                const { unit } = metric;
+                return {
+                    metric: metric.metric,
+                    version: metric.version,
+                    ...(metric.status === 'draft' ? { draft: true } : {}),
+                    ...(metric.archivedAt !== undefined ? { archived: true } : {}),
+                    label: cut(metric.label, LISTED_LABEL),
+                    meaning: cut(metric.meaning, LISTED_TEXT),
+                    ...basisOf(metric),
+                    ...leavesOut(metric),
+                    value: amount(value, unit),
+                    unit: unit.unit === 'money' ? unit.currency : unit.unit,
+                    ...(value === null
+                        ? { note: 'No value: there is nothing to count here, or to divide by. That is not zero.' }
+                        : { shown: written(value, unit, timeZone) }),
+                    ...(days && !range ? { defaultRange: true } : {}),
+                    ...days,
+                    ...(asOf ? { asOf } : {}),
+                    timeZone,
+                    ...(series
+                        ? { steps: series.map((step) => [step.from.slice(0, 10), amount(step.value, unit)]) }
+                        : {}),
                 };
             }),
     };

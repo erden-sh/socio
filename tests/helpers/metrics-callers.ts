@@ -8,16 +8,18 @@ import { Metrics } from '../../src/server/metrics/service.js';
 const INPUTS: Record<(typeof METRIC_TOOL_NAMES)[number], object> = {
     list_metrics: { words: 'sales' },
     read_metric: { metric: 'net_sales' },
+    query_metric: { metric: 'net_sales' },
 };
 
 /**
  * Calls every metric tool and holds each to its caller: the service gets the
  * agent or the socio itself, never the person's bare id, which it would take
- * for the person; and what only a person does is never reached.
+ * for the person; and what only a person does, or only a dashboard asks, is
+ * never reached.
  */
 export async function expectMetricCaller(call: (tool: string, input: object) => Promise<unknown>, caller: object) {
-    const taking = ['list', 'read', 'try', 'create', 'save', 'validate', 'discard'] as const;
-    const personal = ['publish', 'preparePublish', 'archive', 'takeOver'] as const;
+    const taking = ['list', 'read', 'query', 'try', 'create', 'save', 'validate', 'discard'] as const;
+    const personal = ['publish', 'preparePublish', 'archive', 'takeOver', 'versionId'] as const;
     // The type has them all, so a method added to the service is put on one side or the other.
     type Known = (typeof taking)[number] | (typeof personal)[number];
     const all: Record<Exclude<keyof Metrics, Known>, never> = {};
