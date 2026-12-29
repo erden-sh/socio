@@ -4,16 +4,6 @@
  * memory and output. Its files are in a temporary folder that is removed
  * whatever happens. One check runs at a time.
  *
- * It answers one of four:
- * - `passed` and `failed`: Erden read the project and said so.
- * - `busy`: too many wait. Try again.
- * - `unavailable`: Erden isn't here or doesn't work here, whoever asks.
- *
- * A project must not be able to pass for the last: a caller may let someone go
- * on without a check then. So when a run ends in any way but an answer (too
- * slow, too big, a crash), a project known to be good is checked. If that one
- * passes, Erden works, the files are at fault, and the answer is `failed`.
- *
  * For whoever adds layers from a registry: Erden runs as the server's own user,
  * so it can read what the server can. That is accepted only while Socio
  * writes the manifest and nothing here is fetched, linked or imported. Give it
@@ -34,7 +24,20 @@ export interface ErdenProblem {
     about?: string;
     message: string;
 }
-export type Unavailable = 'missing' | 'unconfined' | 'broken' | 'closed';
+export type Unavailable = 'missing' | 'unconfined' | 'broken';
+
+/**
+ * What a check says, and the one rule for whoever waits on it to publish:
+ * - `passed`: go on.
+ * - `failed`: refuse, with the problems. Also for a project Erden gave no answer
+ *   on (too slow, too big, a crash) while it passes one known to be good: Erden
+ *   works, so the files are at fault.
+ * - `busy`: too many wait, or the server is stopping. Refuse, and ask the person
+ *   to try again: anyone can fill a queue.
+ * - `unavailable`: Erden isn't here, can't be shut in, or fails the known good
+ *   project too. Go on without it: Socio's own checks stand, and a broken extra
+ *   program must not stop a workspace. Nothing in a project can lead here.
+ */
 export type ErdenAnswer =
     | { status: 'passed' }
     | { status: 'failed'; problems: ErdenProblem[] }
@@ -44,8 +47,10 @@ export type ErdenAnswer =
 export interface RunnerOptions {
     /** The `erden` program; by default the installed package's. */
     bin?: string;
-    /** For one check, with its lock. */
+    /** For the project, with its lock. */
     timeoutMs?: number;
+    /** For the known good project after it, whatever the first one used: the two together are the longest a turn takes. */
+    goodTimeoutMs?: number;
     /** What it may print. */
     maxOutput?: number;
     /** Checks that may wait, and for how long. */
@@ -76,8 +81,11 @@ export function erdenBin(): string | undefined {
     }
 }
 
-/** How one run ended: its exit status and what it printed, or why there is none. */
-type Ran = { code: number | null; stdout: string } | 'timeout' | 'output';
+/** How a run ended: its exit status, null when it was stopped, and what it printed. */
+interface Ran {
+    code: number | null;
+    stdout: string;
+}
 
 export class ErdenRunner {
     private running = false;
@@ -90,21 +98,29 @@ export class ErdenRunner {
     constructor(private options: RunnerOptions = {}) {}
 
     async check(files: ProjectFiles): Promise<ErdenAnswer> {
+        if (Object.keys(files).some((name) => !/^[a-z0-9][a-z0-9._-]{0,99}$/.test(name))) {
+            throw new Error('A project’s files are in one folder, under plain names.');
+        }
+        if (Object.values(files).reduce((sum, text) => sum + Buffer.byteLength(text), 0) > MAX_FILES_BYTES) {
+            return { status: 'failed', problems: [{ message: 'This project is too big to check.' }] };
+        }
         if (!(await this.slot())) {
-            return this.closed ? this.unavailable('closed') : { status: 'busy' };
+            return { status: 'busy' };
         }
         try {
-            const answer = await this.once(files);
-            if (answer !== 'none') {
-                return answer;
+            let answer = await this.once(files, this.options.timeoutMs ?? 10_000);
+            if (answer === 'none' && !this.closed) {
+                const known = metricsProject([], { prefix: 'known', metrics: 'https://example.invalid/known#' });
+                const good = await this.once(known, this.options.goodTimeoutMs ?? 10_000);
+                if (good === 'none' || good.status === 'failed') {
+                    answer = this.unavailable('broken');
+                } else if (good.status === 'passed') {
+                    answer = { status: 'failed', problems: [{ message: 'Erden couldn’t read this project.' }] };
+                } else {
+                    answer = good;
+                }
             }
-            const good = await this.once(
-                metricsProject([], { prefix: 'known', metrics: 'https://example.invalid/known#' }),
-            );
-            if (good !== 'none' && good.status === 'passed') {
-                return { status: 'failed', problems: [{ message: 'Erden couldn’t read this project.' }] };
-            }
-            return good !== 'none' && good.status === 'unavailable' ? good : this.unavailable('broken');
+            return this.closed || answer === 'none' ? { status: 'busy' } : answer;
         } finally {
             this.running = false;
             this.waiting.shift()?.(true);
@@ -122,7 +138,7 @@ export class ErdenRunner {
 
     private unavailable(reason: Unavailable): ErdenAnswer {
         const now = Date.now();
-        if (reason !== 'closed' && (this.logged?.reason !== reason || now - this.logged.at > STALE_MS)) {
+        if (this.logged?.reason !== reason || now - this.logged.at > STALE_MS) {
             this.logged = { reason, at: now };
             const why = {
                 missing: 'the erden program isn’t installed on this server',
@@ -158,51 +174,45 @@ export class ErdenRunner {
     }
 
     /** One check in a folder of its own; `none` when Erden gave no answer. */
-    private async once(files: ProjectFiles): Promise<ErdenAnswer | 'none'> {
+    private async once(files: ProjectFiles, timeoutMs: number): Promise<ErdenAnswer | 'none'> {
         const bin = this.options.bin ?? erdenBin();
         if (!bin) {
             return this.unavailable('missing');
         }
-        const entries = Object.entries(files);
-        if (entries.some(([name]) => !/^[a-z0-9][a-z0-9._-]{0,99}$/.test(name))) {
-            throw new Error('A project’s files are in one folder, under plain names.');
-        }
-        if (entries.reduce((sum, [, text]) => sum + Buffer.byteLength(text), 0) > MAX_FILES_BYTES) {
-            return { status: 'failed', problems: [{ message: 'This project is too big to check.' }] };
-        }
-        // Erden refuses a folder behind a link, and a manifest whose mode isn't exactly 0644, whatever the server's umask.
-        const tmp = await realpath(this.options.tmp ?? tmpdir());
-        await (this.swept ??= this.sweep(tmp));
-        const dir = await mkdtemp(join(tmp, FOLDER));
+        const deadline = performance.now() + timeoutMs;
+        let dir: string | undefined;
         try {
+            // Erden refuses a folder behind a link, and a manifest whose mode isn't exactly 0644, whatever the server's umask.
+            const tmp = await realpath(this.options.tmp ?? tmpdir());
+            await (this.swept ??= this.sweep(tmp));
+            dir = await mkdtemp(join(tmp, FOLDER));
             const [home, project] = [join(dir, 'home'), join(dir, 'project')];
             await mkdir(home);
             await mkdir(project);
-            for (const [name, text] of entries) {
+            for (const [name, text] of Object.entries(files)) {
                 await writeFile(join(project, name), text);
                 await chmod(join(project, name), 0o644);
             }
-            const deadline = performance.now() + (this.options.timeoutMs ?? 15_000);
-            // The lock a check needs. The project names no dependency, so nothing is looked for.
-            for (const command of ['install', 'check']) {
-                const ran = await this.run([bin, command, project, '--offline', '--json'], home, deadline);
-                if (this.closed) {
-                    return this.unavailable('closed');
-                }
-                if (typeof ran === 'object' && (ran.code === UNCONFINED || ran.code === NO_PROGRAM)) {
-                    return this.unavailable(ran.code === UNCONFINED ? 'unconfined' : 'missing');
-                }
-                const answer = command === 'check' && typeof ran === 'object' ? answerOf(ran) : undefined;
+            const run = (command: string) => this.run([bin, command, project, '--offline', '--json'], home, deadline);
+            // It writes the lock a check needs. The project names no dependency, so nothing is looked for.
+            let ran = await run('install');
+            if (ran.code === 0) {
+                ran = await run('check');
+                const answer = answerOf(ran);
                 if (answer) {
                     return answer;
                 }
-                if (typeof ran !== 'object' || ran.code !== 0) {
-                    return 'none';
-                }
             }
+            return ran.code === UNCONFINED || ran.code === NO_PROGRAM
+                ? this.unavailable(ran.code === UNCONFINED ? 'unconfined' : 'missing')
+                : 'none';
+        } catch {
+            // No room for the files, say: the known good project tells whose trouble it is.
             return 'none';
         } finally {
-            await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+            if (dir) {
+                await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+            }
         }
     }
 
@@ -210,6 +220,9 @@ export class ErdenRunner {
         const start = confined(command, LIMITS);
         if (!start) {
             return Promise.resolve({ code: UNCONFINED, stdout: '' });
+        }
+        if (this.closed) {
+            return Promise.resolve({ code: null, stdout: '' });
         }
         return new Promise((resolve) => {
             const child = spawn(...start, {
@@ -232,32 +245,32 @@ export class ErdenRunner {
             this.child = child;
             const chunks: Buffer[] = [];
             let size = 0;
-            let ended: Ran | undefined;
-            const end = (how: Ran) => {
-                ended ??= how;
+            let stopped = false;
+            const end = () => {
+                stopped = true;
                 this.stop();
             };
-            const timer = setTimeout(() => end('timeout'), Math.max(0, deadline - performance.now()));
+            const timer = setTimeout(end, Math.max(0, deadline - performance.now()));
             child.stdout.on('data', (chunk: Buffer) => {
                 size += chunk.length;
                 if (size > (this.options.maxOutput ?? 4 << 20)) {
-                    end('output');
+                    end();
                 } else {
                     chunks.push(chunk);
                 }
             });
             // Anything it left running goes with it, before `close` waits for its output to end.
             child.once('exit', () => this.stop());
-            child.once('error', () => {
+            child.once('error', (error: NodeJS.ErrnoException) => {
                 clearTimeout(timer);
                 this.child = undefined;
                 // No `prlimit` here: nothing to hold it with.
-                resolve({ code: UNCONFINED, stdout: '' });
+                resolve({ code: error.code === 'ENOENT' ? UNCONFINED : null, stdout: '' });
             });
             child.once('close', (code) => {
                 clearTimeout(timer);
                 this.child = undefined;
-                resolve(ended ?? { code, stdout: Buffer.concat(chunks).toString('utf8') });
+                resolve({ code: stopped ? null : code, stdout: Buffer.concat(chunks).toString('utf8') });
             });
         });
     }
@@ -296,7 +309,7 @@ interface Report {
 }
 
 /** What a finished check says; undefined when it isn't Erden's report. */
-function answerOf({ code, stdout }: { code: number | null; stdout: string }): ErdenAnswer | undefined {
+function answerOf({ code, stdout }: Ran): ErdenAnswer | undefined {
     let report: Report;
     try {
         report = JSON.parse(stdout) as Report;

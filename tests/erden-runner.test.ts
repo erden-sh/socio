@@ -116,7 +116,7 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
     const marked = (): ProjectFiles => ({ ...good(), 'mark.ttl': '' });
     const left = () => readdirSync(join(dir, 'tmp'));
 
-    it('passes and fails by the real erden, and leaves no file', async () => {
+    it(`passes and fails by the real erden on ${process.platform} ${process.arch}, and leaves no file`, async () => {
         const real = runner();
         expect(await real.check(good())).toEqual({ status: 'passed' });
         const files = good();
@@ -179,6 +179,26 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
         expect(left()).toEqual([]);
     });
 
+    it('ends a turn in time for both projects, and starts no other in it', async () => {
+        const at = join(dir, 'at');
+        const bin = program(`echo run >> ${at}; sleep 60`);
+        const one = runner({ bin, timeoutMs: 600, goodTimeoutMs: 900, log: () => undefined });
+        const start = performance.now();
+        const answers = await Promise.all([one.check(marked()), one.check(marked())]);
+        const broken = { status: 'unavailable', reason: 'broken' };
+        expect(answers).toEqual([broken, broken]);
+        expect(readFileSync(at, 'utf8')).toBe('run\n'.repeat(4));
+        const took = performance.now() - start;
+        expect(took).toBeGreaterThanOrEqual(2_900);
+        expect(took).toBeLessThan(6_000);
+    });
+
+    it('gives the known good project its whole time after one that used all of its own', async () => {
+        const bin = program(`[ -e "$2/mark.ttl" ] && sleep 60\nsleep 0.5\n${PASS}`);
+        const one = runner({ bin, timeoutMs: 400, goodTimeoutMs: 10_000 });
+        expect((await one.check(marked())).status).toBe('failed');
+    });
+
     it('gives erden nothing of the server’s environment', async () => {
         const seen = join(dir, 'env');
         process.env.ERDEN_TEST_SECRET = 'made-up';
@@ -218,7 +238,7 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
         const one = runner({ bin: program('sleep 60') });
         const answers = Promise.all([one.check(good()), one.check(good())]);
         setTimeout(() => one.close(), 300);
-        const closed = { status: 'unavailable', reason: 'closed' };
+        const closed = { status: 'busy' };
         expect(await answers).toEqual([closed, closed]);
         expect(await one.check(good())).toEqual(closed);
         expect(left()).toEqual([]);
