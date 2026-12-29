@@ -27,6 +27,9 @@
  *
  * In another unit, the same definition is a new version, never new wording.
  *
+ * A draft can be discarded: a version nobody else saw, or a whole metric never
+ * published, whose name is then free. Nothing published is ever deleted.
+ *
  * Archiving takes a metric out of use, not away: it can't be changed or named
  * by a new ratio, while what names a version of it still reads that version.
  * Its name stays its own, and its owner can restore it.
@@ -39,6 +42,8 @@ import {
     METRIC_ROUTE_CODES,
     type ArchiveMetricBody,
     type CreateMetricBody,
+    type DiscardMetricBody,
+    type MetricDiscarded,
     type MetricPin,
     type MetricProblem,
     type MetricResponse,
@@ -186,7 +191,12 @@ export class Metrics {
     }
 
     /** Whether the reader sees a version by its data: what a figure, a ratio over it and a new metric like it need. */
-    private async sees(access: Access, metric: StoredMetric, version: StoredMetricVersion): Promise<boolean> {
+    private async sees(
+        access: Access,
+        metric: StoredMetric,
+        version: StoredMetricVersion,
+        { goneParts = false }: { goneParts?: boolean } = {},
+    ): Promise<boolean> {
         if (!isPublished(version) && access.reader.userId !== metric.ownerUserId) {
             return false;
         }
@@ -197,6 +207,11 @@ export class Metrics {
         for (const pin of data.parts) {
             const part = await access.find(pin.metric);
             const pinned = part?.versions.find((v) => v.version === pin.version);
+            // Someone else's draft under the same name is no more there for this person than none.
+            const there = pinned && (isPublished(pinned) || part!.ownerUserId === access.reader.userId);
+            if (!there && goneParts) {
+                continue;
+            }
             const under = dataOf(pinned?.definition);
             // A ratio's parts read a dataset: one that doesn't isn't followed further.
             if (!under || 'parts' in under || !(await this.sees(access, part!, pinned!))) {
@@ -212,8 +227,9 @@ export class Metrics {
         const metric = await access.find(name);
         const versions: StoredMetricVersion[] = [];
         for (const version of metric?.versions ?? []) {
+            // A draft ratio whose part was discarded stays its owner's to correct or discard.
             if (
-                (await this.sees(access, metric!, version)) ||
+                (await this.sees(access, metric!, version, { goneParts: !isPublished(version) })) ||
                 (isPublished(version) &&
                     (await this.ports.onDashboard?.(reader, { metric: name, version: version.version })))
             ) {
@@ -412,6 +428,9 @@ export class Metrics {
                     ? this.nameTaken()
                     : coded('$.metric', 'metric_renamed', 'A metric keeps its name: what uses it names it.'),
             );
+        }
+        if (how.of === undefined) {
+            problems.push(...(await this.stillPinned(access, { metric: def.metric, version: 1 })));
         }
         const fits =
             def.kind === 'ratio'
@@ -642,6 +661,9 @@ export class Metrics {
         if (!wording) {
             problems.push(...(await this.sameMeaning(access, all, definition)));
         }
+        if (version !== base.version) {
+            problems.push(...(await this.stillPinned(access, { metric: metric.name, version })));
+        }
         return { version, problems, ...(unit && !problems.length ? { unit } : {}) };
     }
 
@@ -670,6 +692,40 @@ export class Metrics {
                       { version: current!.version },
                   ),
               ];
+    }
+
+    /** The person's draft ratios over a version, and which of them this reader sees. */
+    private async draftsOver(access: Access, pin: MetricPin) {
+        const all = await this.ports.repo.draftsUsing(access.reader.userId, pin.metric, pin.version);
+        const seen: string[] = [];
+        for (const name of all) {
+            // Its draft, not only a version of it: that is what names the part.
+            const versions = await this.visible(access, name).then(
+                (metric) => metric.versions,
+                () => [],
+            );
+            if (versions.some((version) => !isPublished(version))) {
+                seen.push(name);
+            }
+        }
+        return { any: all.length > 0, seen };
+    }
+
+    /** A new draft takes a discarded one's number only once no draft ratio of the person's means the old one by it. */
+    private async stillPinned(access: Access, pin: MetricPin): Promise<SpecProblem[]> {
+        const { any, seen } = await this.draftsOver(access, pin);
+        const { version } = pin;
+        const which = seen.length ? ` (${seen.map((name) => `"${name}"`).join(', ')})` : '';
+        return any
+            ? [
+                  coded(
+                      '$',
+                      'version_pinned',
+                      `Draft ratios${which} still use the version ${version} you discarded: change or discard them first.`,
+                      { version, metrics: seen.join(', ') },
+                  ),
+              ]
+            : [];
     }
 
     private isArchived() {
@@ -780,17 +836,20 @@ export class Metrics {
     /** Taken out of use by its owner, or brought back; one that already is, is answered as it is. */
     async archive(userId: string, name: string, body: ArchiveMetricBody, archived = true): Promise<MetricResponse> {
         const reader = readerOf(userId);
-        const metric = await this.editable(reader, name);
-        if ((metric.archivedAt !== null) === archived) {
-            return this.read(reader, name);
-        }
-        if (metric.revision !== body.baseRevision) {
-            throw await this.conflict(reader, name);
-        }
-        try {
-            if (!(await this.ports.repo.archive(name, archived, userId, this.now(), body.baseRevision))) {
+        const check = async () => {
+            const metric = await this.editable(reader, name);
+            const done = (metric.archivedAt !== null) === archived;
+            if (!done && metric.revision !== body.baseRevision) {
                 throw await this.conflict(reader, name);
             }
+            return done;
+        };
+        try {
+            await this.checkedTwice(check, async (done) => {
+                if (!done && !(await this.ports.repo.archive(name, archived, userId, this.now(), body.baseRevision))) {
+                    throw await this.conflict(reader, name);
+                }
+            });
         } catch (error) {
             throw await this.refusalOf(reader, error);
         }
@@ -815,5 +874,73 @@ export class Metrics {
             ? this.formulaTaken(other!)
             : coded('$', 'same_formula', 'Another published metric already counts the same.');
         return invalid([{ ...taken, metric }]);
+    }
+
+    /**
+     * A draft thrown away: that version of a published metric, or the whole of
+     * one never published, archived or not, whose name is then free. An agent or
+     * a socio discards only a draft that nobody else saved. The answer names the
+     * person's other drafts that use it: they can't be published until they name
+     * another version, and until then no new draft takes this one's number.
+     */
+    async discard(who: string | DataWriter, name: string, body: DiscardMetricBody): Promise<MetricDiscarded> {
+        const writer = writerOf(who);
+        const reader = writerReader(writer);
+        const gone = await this.checkedTwice(
+            () => this.toDiscard(writer, name, body),
+            async () => {
+                const what = await this.ports.repo.discard(name, body.version, body.baseRevision);
+                if (!what) {
+                    throw await this.conflict(reader, name);
+                }
+                return what;
+            },
+        );
+        const freed = gone === 'metric';
+        const pin = { metric: name, version: body.version };
+        return {
+            schema: METRICS_SCHEMA,
+            discarded: pin,
+            freed,
+            // Whoever has a freed name since, it isn't what is left of this one.
+            metric: freed ? null : await this.stillReads(reader, name),
+            usedBy: (await this.draftsOver(this.access(reader), pin)).seen,
+        };
+    }
+
+    /** The metric as the reader sees it now; null when they see nothing of it. */
+    private async stillReads(reader: DataReader, name: string) {
+        try {
+            return (await this.read(reader, name)).metric;
+        } catch (error) {
+            if (error instanceof MetricError) {
+                return null;
+            }
+            throw error;
+        }
+    }
+
+    /** Refuses a discard of what isn't the person's draft now, or isn't the agent's own. */
+    private async toDiscard(writer: DataWriter, name: string, body: DiscardMetricBody) {
+        const { versions } = await this.editable(writerReader(writer), name, body.baseRevision);
+        const draft = versions.find((v) => v.version === body.version);
+        if (!draft) {
+            throw notFound();
+        }
+        if (isPublished(draft)) {
+            throw new MetricError(
+                'This version is published, so it stays. Archive the metric to take it out of use.',
+                409,
+                METRIC_ROUTE_CODES.published,
+            );
+        }
+        const via = writerVia(writer);
+        if (via !== null && (await this.ports.repo.savers(name, draft.version)).some((saver) => saver !== via)) {
+            throw new MetricError(
+                'Agents discard only the drafts they made themselves: ask the person to discard this one.',
+                403,
+                METRIC_ROUTE_CODES.notItsDraft,
+            );
+        }
     }
 }

@@ -57,6 +57,9 @@ export const OWNERSHIP: Record<string, Ownership> = {
     'service_keys.userId': personal('a service account’s key'),
     'user_preferences.userId': personal('their preferences'),
     'data_views.ownerUserId': personal('their own views of a dataset (CB-451); shared views stay as they are'),
+    'metric_freed_names.ownerUserId': personal(
+        'names of metrics they discarded; only their own next one goes on from it',
+    ),
     'data_view_drafts.userId': personal('their drafts of dataset views (CB-451)'),
     'data_view_recent.userId': personal('the dataset view they last opened (CB-451)'),
     'data_plugin_grants.userId': personal(
