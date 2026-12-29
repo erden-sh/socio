@@ -125,7 +125,12 @@ const explained = (answer: DashboardExplainResponse['answer'], version = 3): Das
 let host: HTMLDivElement;
 let root: Root;
 let asked: Array<{ path: string; body: Record<string, unknown>; signal?: AbortSignal | null }>;
-let server: { dashboard: DashboardResponse; run: DashboardRunResponse; explain: () => unknown };
+let server: {
+    dashboard: DashboardResponse;
+    run: DashboardRunResponse;
+    explain: () => unknown;
+    refresh?: () => unknown;
+};
 
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -139,7 +144,7 @@ beforeEach(() => {
             ? await server.explain()
             : path.endsWith('/run')
               ? body.blocks
-                  ? run(130_000, body.blocks)
+                  ? (server.refresh?.() ?? run(130_000, body.blocks))
                   : server.run
               : path.endsWith('/people/lookup')
                 ? { schema: 1, users: { 'u-bob': { name: 'Bob', avatar: null, active: true } } }
@@ -261,8 +266,30 @@ it('says what a figure is now when it changed, and refreshes only its block', as
     await until(() => host.querySelector('.tile-value')!.textContent === '$1,300', 'the tile');
     // The table kept its own, and the note stays.
     expect(host.querySelector('[data-block="regions"]')!.textContent).toContain('$1,251');
-    expect(panel()!.textContent).toContain('This is now $1,300.');
+    expect(panel()!.textContent).toContain('This is now $1,300. The dashboard shows it too.');
     expect(explains()).toHaveLength(1);
+});
+
+it('doesn’t say the dashboard shows it when refreshing its block fails', async () => {
+    server.explain = () => explained(figure({ value: 130_000 }));
+    const refused = (code: string) => ({ ...run(0), blocks: { total: { status: 'error', code } } });
+    const refreshed = () => asked.filter(({ path, body }) => path.endsWith('/run') && body.blocks).length;
+    server.refresh = () => refused('dataspace.analytics_busy');
+    await page();
+    await open();
+    await until(() => refreshed() === 1, 'the refresh');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    // The block keeps the figure it had.
+    expect(host.querySelector('.tile-value')!.textContent).toBe('$1,251');
+    expect(panel()!.textContent).toContain('This is now $1,300.');
+    expect(panel()!.textContent).not.toContain('The dashboard shows it too');
+    await escape();
+    await until(() => !panel(), 'the panel closed');
+    // Not when its unit has changed: then it means something else.
+    server.refresh = () => refused('dashboards.figure_changed');
+    await open();
+    await until(() => !host.querySelector('[data-block="total"] .tile-value'), 'the block without its figure');
+    expect(panel()!.textContent).not.toContain('The dashboard shows it too');
 });
 
 it('loads the dashboard again when someone saved it since', async () => {

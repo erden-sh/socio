@@ -251,7 +251,8 @@
         },
         "as-of": "As of {{day}}",
         "so-far": "{{days}}, so far",
-        "now": "This is now {{value}}. The dashboard shows it too.",
+        "now": "This is now {{value}}.",
+        "now-shown": "This is now {{value}}. The dashboard shows it too.",
         "now-empty": "This has changed: there is no figure now.",
         "empty": {
             "no_rows": "No figure: no rows count in this period.",

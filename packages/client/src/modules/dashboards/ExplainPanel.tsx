@@ -39,8 +39,8 @@ export interface ExplainPanelProps {
 }
 
 /** Two figures of the same rows; sums of fractions may differ in their last digits by the order they were added in. */
-const same = (a: number | null, b: number | null) =>
-    a === b || (a !== null && b !== null && Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b)));
+const same = (a: number | null | undefined, b: number | null) =>
+    a === b || (typeof a === 'number' && b !== null && Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b)));
 const numberOf = (value: SpecCell) => (value === null ? null : Number(value));
 
 /**
@@ -199,7 +199,15 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                         {ownerName && <p>{t('dashboards:explain.ask-owner', { name: ownerName })}</p>}
                     </div>
                 ) : (
-                    result && words && <Figure figure={result} unit={words.unit} changed={answer.changed} />
+                    result &&
+                    words && (
+                        <Figure
+                            figure={result}
+                            unit={words.unit}
+                            changed={answer.changed}
+                            shownToo={same(props.shown(block, metric), figureOf(result.value))}
+                        />
+                    )
                 )}
             </div>
             {words?.meaning && <p>{words.meaning}</p>}
@@ -213,7 +221,19 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
 }
 
 /** The figure as its block shows it, the days it is of, and what it lacks. */
-function Figure({ figure, unit, changed }: { figure: ExplainedFigure; unit: MetricUnit; changed: boolean }) {
+function Figure({
+    figure,
+    unit,
+    changed,
+    shownToo,
+}: {
+    figure: ExplainedFigure;
+    unit: MetricUnit;
+    /** It isn't the one the person clicked. */
+    changed: boolean;
+    /** The page behind shows it by now; its refresh may take a while, or fail. */
+    shownToo: boolean;
+}) {
     const { t } = useTranslation(['dashboards']);
     const { range, asOf, missing, empty } = figure;
     const value = numberOf(figure.value);
@@ -235,7 +255,9 @@ function Figure({ figure, unit, changed }: { figure: ExplainedFigure; unit: Metr
             )}
             {changed && (
                 <p className="explain-note">
-                    {value === null ? t('dashboards:explain.now-empty') : t('dashboards:explain.now', { value: text })}
+                    {value === null
+                        ? t('dashboards:explain.now-empty')
+                        : t(shownToo ? 'dashboards:explain.now-shown' : 'dashboards:explain.now', { value: text })}
                 </p>
             )}
             {without > 0 && <p className="explain-note">{t('dashboards:explain.missing', { count: without })}</p>}

@@ -7,6 +7,7 @@ import { Trans, useTranslation } from '@socio/i18n/react';
 import { StatusPill, tableRowKey, type ExplainAsked } from '@socio/plugin-ui/blocks';
 import {
     DASHBOARD_ROUTE_CODES,
+    DASHBOARD_RUN_CODES,
     type DashboardDetailResponse,
     type DashboardResponse,
     type DashboardRunResponse,
@@ -335,13 +336,18 @@ export function DashboardPage({ id }: { id: string }) {
             (answer) => {
                 // A run of the whole page since then has these figures too.
                 if (n === latest.current && answer.version === shownVersion.current) {
+                    // One that couldn't be read just now keeps its figure; one that no longer holds doesn't.
+                    const lasting: string[] = [DASHBOARD_RUN_CODES.figureChanged, DASHBOARD_RUN_CODES.figureGone];
+                    const read = Object.entries(answer.blocks).filter(
+                        ([, block]) => block.status !== 'error' || lasting.includes(block.code),
+                    );
                     setRun(
                         (current) =>
                             current && {
                                 ...current,
                                 answer: {
                                     ...current.answer,
-                                    blocks: { ...current.answer.blocks, ...answer.blocks },
+                                    blocks: { ...current.answer.blocks, ...Object.fromEntries(read) },
                                 },
                             },
                     );
