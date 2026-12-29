@@ -154,8 +154,8 @@ A root native stack, with a native stack per tab, in `src/navigation/`:
   Material's popup menu on Android. Items come from `MenuAction` (`nativeMenuItems`,
   `src/shell/native-menu.ts`): an SF Symbol by name (`MENU_SYMBOLS`) on iOS only, destructive red,
   disabled dimmed, `checked` for the choice that holds. `useActionMenu().open` is only for an ask with
-  no button to hang from (a draft's Keep or Discard): the system's action sheet on iOS, an alert on
-  Android. A native bar's button takes a `menu` (`BarMenu`, `bar-items.ts`): a UIMenu bar item on iOS
+  no button to hang from (a draft's Keep or Discard) or to confirm an action, whose `message` says what it
+  changes: the system's action sheet on iOS, an alert on Android. A native bar's button takes a `menu` (`BarMenu`, `bar-items.ts`): a UIMenu bar item on iOS
   (`type: 'menu'`), `ActionMenu` around the Material icon button on Android (the chat's ⋯). MenuView is
   native: a change to it needs a prebuild. On Android upstream's MenuView takes every touch; the root's
   patch (`patches/@react-native-menu__menu@2.3.4.patch`) leaves a long-press menu's touches to the
@@ -1107,7 +1107,7 @@ fake server and a real `cache.db` (`node:sqlite`):
   (`newRowRefusalCopy`). `tests/sync/view-reader.test.ts`, and `tests/contract/dataset-views.test.ts`
   against servers.mjs `--datasets` (a list "All bookings", a board "By room" with West hidden, a gallery
   with pictures and a calendar too: Maestro's `dataset-views-board.yaml` and `dataset-views-layouts.yaml`).
-- **Dashboards** (CB-452 wave 1, viewing only; `dashboard-source.ts`, `dashboard-reader.ts`,
+- **Dashboards** (CB-452; viewed, never made or edited, on the phone; `dashboard-source.ts`, `dashboard-reader.ts`,
   `dashboard-copies.ts`). Behind the workspace's `dashboards` flag (`dashboardsOn`): off, More has no
   Dashboards row and every route answers 404 `flags.unavailable`. The list (`GET /api/dashboards`) groups
   the person's own first, drafts marked, then each Space's (`dashboardGroups`). A dashboard reads
@@ -1154,6 +1154,15 @@ fake server and a real `cache.db` (`node:sqlite`):
   `no_access` says the source can't be read, `error` and route refusals are worded by `RUN_COPY` and
   `ROUTE_COPY`, each a `Record` over shared's codes, never the server's `message`; an unknown block type
   shows its title and Open on the web. Words are `app.dashboards` (`tests/i18n/dashboards.test.ts`).
+  Publish, Return to draft and Unshare (`screens/dashboard-actions.tsx`, `shell/dashboard-actions.ts`)
+  show only by `canPublish`, `canReturnToDraft` and `canUnshare`, so an older server's dashboard has
+  none. Online only, never the outbox: the reader's `ask` reads the dashboard again and counts who sees it,
+  the system's dialog says who loses or gains access (`useActionMenu().open` with a `message`), and `act`
+  sends the version asked about. What it is answered goes to the screen, the copies and the list's row at
+  once (`replace`, which open lists and readers hear by `onReplace`), and no read begun before it lands over
+  it (`current`, `put`'s mark). A refused action never drops a dashboard: the dashboard is read again, and
+  only that read says whether it is still the person's. Failing blocking checks are listed with their
+  figures. `tests/sync/dashboard-actions.test.ts`, `tests/shell/dashboard-actions-render.test.ts`.
   `tests/sync/dashboard-reader.test.ts`, `tests/contract/dashboards.test.ts` against servers.mjs
   `--dashboards`, Maestro's `dashboards.yaml`.
 - **Spaces kept offline** (`kept-spaces.ts`, `keep-offline.ts`; the scope's `keptSpaces` and

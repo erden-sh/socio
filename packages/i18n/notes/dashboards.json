@@ -189,5 +189,8 @@
     "card.published": "On a dashboard's card in a chat: the dashboard is published (others with access see it).",
     "card.open": "Link on a dashboard's card in a chat: opens the dashboard.",
     "card.open-label": "Accessible name of the Open link; {{title}} is the dashboard's title.",
-    "card.not-saved": "In a chat, when a socio's attempt to save a dashboard was refused (it may try again)."
+    "card.not-saved": "In a chat, when a socio's attempt to save a dashboard was refused (it may try again).",
+    "publish.title": "Title of the confirmation before a draft dashboard is published. Only the phone app asks, for now.",
+    "publish.everyone": "In the confirmation to publish: who sees the dashboard afterward. {{space}} is the name of the Space (a shared area of the workspace) it is in.",
+    "publish.alone": "In the confirmation to publish a dashboard that is in no Space: publishing it doesn't show it to anyone else."
 }

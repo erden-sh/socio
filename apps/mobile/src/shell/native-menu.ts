@@ -54,6 +54,9 @@ export const MENU_SYMBOLS: Readonly<Record<string, string>> = {
     'new-folder': 'folder.badge.plus',
     'keep-draft': 'square.and.arrow.down',
     'discard-draft': 'trash',
+    // A dashboard's ⋯ (src/shell/dashboard-actions.ts).
+    'dashboard-draft': 'arrow.uturn.backward',
+    'dashboard-unshare': 'person.2.slash',
     'workspace-settings': 'gearshape',
     'remove-workspace': 'rectangle.portrait.and.arrow.right',
     'reorder-workspaces': 'arrow.up.arrow.down',

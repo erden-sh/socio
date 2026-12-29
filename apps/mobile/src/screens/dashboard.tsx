@@ -15,6 +15,7 @@ import { createDashboardReader, type DashboardReader, type DashboardReadState } 
 import { createLiveDashboardSource } from '../sync/dashboard-source';
 import { AppSymbol, Banner, Button, Screen, Text, usePullToRefresh } from '../ui';
 
+import { useDashboardActions } from './dashboard-actions';
 import { DashboardBlock } from './dashboard-blocks';
 import { CustomWindow } from './dashboard-window';
 import { DateField } from './dataset-date-field';
@@ -22,14 +23,15 @@ import { useOpenLink } from './open-link';
 import { useRouteSheet } from './route-sheet';
 import { StatusBanners } from './shell-parts';
 
-// One dashboard (CB-452, viewing only): the `Dashboard` route at the web's
+// One dashboard (CB-452): the `Dashboard` route at the web's
 // `/dashboards/:id`, pushed from the Dashboards list. Its blocks stacked in
 // the layout's row order (src/shell/dashboards.ts), read through a
 // `DashboardReader` (src/sync/dashboard-reader.ts): the stored copy at once,
 // then the definition (a 304 keeps it), then a run unless one with the same
 // choices ran under a minute ago; pull to refresh runs with `fresh: true`.
 // Settings (its parameters) open in a native sheet; a change runs again and
-// is remembered for the person.
+// is remembered for the person. Publish, Return to draft and Unshare are
+// `useDashboardActions`' (dashboard-actions.tsx).
 
 const MODULE = moduleEntry(MODULE_IDS.dashboards);
 
@@ -37,8 +39,9 @@ type Params = { id: string; spaceId?: string; personal?: boolean };
 
 export function DashboardScreen({ route }: StaticScreenProps<Params>) {
     const { id, spaceId, personal } = route.params;
+    // A link to another dashboard reuses this screen: keyed, so no sheet, question or answer of one is left over the next.
     return useHasWorkspaceScope() ? (
-        <Dashboard id={id} spaceId={personal === true ? null : (spaceId ?? undefined)} />
+        <Dashboard key={id} id={id} spaceId={personal === true ? null : (spaceId ?? undefined)} />
     ) : null;
 }
 
@@ -91,22 +94,25 @@ function Dashboard({ id, spaceId }: { id: string; spaceId: string | null | undef
     const title = state.dashboard?.dashboard.title ?? say(moduleTitleLine(MODULE));
     const webPath = `/dashboards/${encodeURIComponent(id)}`;
     const openWeb = () => openLink(webPath, { web: true });
+    const own = useDashboardActions(reader, state);
     useNativeBar({
         title,
         tone: MODULE.tone,
-        right:
-            parameters.length === 0
+        right: [
+            ...(own.menu === null ? [] : [own.menu]),
+            ...(parameters.length === 0
                 ? []
                 : [
                       {
                           id: 'dashboard-settings',
                           label: say(dashboards('page.settings')),
                           symbol: 'slider.horizontal.3',
-                          icon: 'sliders-horizontal',
+                          icon: 'sliders-horizontal' as const,
                           iconOnly: true,
                           onPress: () => setSettings(true),
                       },
-                  ],
+                  ]),
+        ],
     });
     const refreshControl = usePullToRefresh(() => reader?.refresh() ?? Promise.resolve());
     // The chips label the figures shown (the shown run's settings); the sheet shows a choice whose run is out.
@@ -183,6 +189,7 @@ function Dashboard({ id, spaceId }: { id: string; spaceId: string | null | undef
                         {say(dashboards('page.draft'))}
                     </Banner>
                 ) : null}
+                {own.publish}
                 {state.unreadable ? (
                     <View className="gap-3" testID="dashboard-unreadable">
                         <Text tone="muted">{say(dashboards('page.unreadable'))}</Text>
@@ -223,6 +230,7 @@ function Dashboard({ id, spaceId }: { id: string; spaceId: string | null | undef
                     ))}
                 </View>
             </Screen>
+            {own.toast}
         </View>
     );
 }
