@@ -76,7 +76,6 @@ it('stores one entry for all its reads before the first starts, on either engine
 
 it('lets nothing read when the entry can’t be stored', async () => {
     const f = await world();
-    const reader = await f.scheduled();
     vi.spyOn(f.space['repos'].audit, 'recordNow').mockRejectedValue(new Error('disk full'));
     await expect(f.scheduled()).rejects.toThrow('disk full');
 });
