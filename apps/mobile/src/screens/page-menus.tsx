@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Alert, Pressable, View } from 'react-native';
+import { Alert, View } from 'react-native';
 
 import { PAGE_TITLE_MAX } from '@socio/shared/pages/page-draft';
 import type { PageSummary } from '@socio/shared/pages/page-library';
