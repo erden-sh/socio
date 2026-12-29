@@ -33,6 +33,14 @@ it('gives a row one amount, with what is taken away as negative', () => {
     expect(rowAmounts(read(net, both), row({ fees: '0' }))[0]!.value).toBe('0');
 });
 
+it('brings what is added twice twice, and nothing where it is taken away again', () => {
+    const twice = read({ add: ['charges', 'charges'] }, both, 1_000);
+    expect(rowAmounts(twice, row({ charges: '500' }))).toEqual([{ value: '1000', unit: usd }]);
+    expect(addsUp(twice, list({ charges: '500' }))).toBe(true);
+    const none = read({ sub: ['charges', 'charges'] }, both, 0);
+    expect(rowAmounts(none, row({ charges: '500' }))[0]!.value).toBe('0');
+});
+
 it('gives no amount where rows are only counted, and each its own where they aren’t added up', () => {
     const number = { unit: 'number' };
     expect(rowAmounts(read('orders', [part('orders', 'count', number)]), row({ orders: '1' }))).toEqual([]);
