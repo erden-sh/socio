@@ -615,13 +615,18 @@ export class Pages implements PageStoreShape {
             .prepare(
                 `SELECT p.id, p.spaceId, p.title, MAX(t.at) AS at FROM (
                    SELECT pageId, replacedAt AS at FROM page_revisions WHERE authorId=?
+                   -- Saves close together share one revision: the latest editor's last save is the page's.
+                   UNION ALL SELECT id, updatedAt FROM pages WHERE id IN (
+                     SELECT pageId FROM page_revisions WHERE authorId=?) AND ?=(
+                     SELECT r.authorId FROM page_revisions AS r WHERE r.pageId=pages.id
+                     ORDER BY r.replacedAt DESC, r.id DESC LIMIT 1)
                    UNION ALL SELECT id, createdAt FROM pages WHERE createdBy=?
                    UNION ALL SELECT pageId, day*86400000 FROM page_use_days WHERE userId=?
                  ) AS t JOIN pages AS p ON p.id=t.pageId
                  WHERE p.deletedAt IS NULL AND p.folder=0 AND p.spaceId IN (SELECT value FROM json_each(?))
                  GROUP BY p.id ORDER BY at DESC, p.title LIMIT ?`,
             )
-            .all(userId, userId, userId, JSON.stringify(spaces), limit)
+            .all(userId, userId, userId, userId, userId, JSON.stringify(spaces), limit)
             .map((row) => ({
                 id: String(row.id),
                 spaceId: String(row.spaceId),

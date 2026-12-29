@@ -1513,6 +1513,17 @@ export class LocalAgentRunner extends AgentRunner implements RunnerShape {
         return actors;
     }
 
+    /** See `RunnerShape.latestRunStarts`: each chat's own latest, however many runs others have had since. */
+    latestRunStarts(threadIds: readonly string[]): Record<string, number> {
+        const rows = this.db
+            .prepare(
+                `SELECT threadId, MAX(CASE WHEN source='scheduled' THEN 0 ELSE startedAt END) AS at
+                 FROM agent_runs WHERE threadId IN (SELECT value FROM json_each(?)) GROUP BY threadId`,
+            )
+            .all(JSON.stringify(threadIds)) as unknown as { threadId: string; at: number }[];
+        return Object.fromEntries(rows.map(({ threadId, at }) => [threadId, Number(at)]));
+    }
+
     /**
      * Recent runs across all threads, newest first, with the error message of
      * failed and interrupted runs. Event payloads never leave this method.
