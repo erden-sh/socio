@@ -71,7 +71,15 @@ vi.mock('../../src/sync/dashboard-reader', async (original) => ({
     ...(await original<typeof import('../../src/sync/dashboard-reader')>()),
     createDashboardReader: ({ id }: { id: string }) => readers.get(id),
 }));
-vi.mock('../../src/screens/route-sheet', () => ({ useRouteSheet: () => {} }));
+const sheets = vi.hoisted(() => ({ share: null as { body: unknown } | null }));
+vi.mock('../../src/screens/route-sheet', () => ({
+    useRouteSheet: (content: { testID: string; body: unknown } | null) => {
+        if (content === null || content.testID === 'dashboard-share') {
+            sheets.share = content;
+        }
+    },
+}));
+vi.mock('../../src/ui/use-announcement', () => ({ useAnnouncement: () => {} }));
 vi.mock('../../src/screens/open-link', () => ({ useOpenLink: () => () => {} }));
 vi.mock('../../src/screens/dataset-date-field', () => ({ DateField: 'DateField' }));
 vi.mock('../../src/screens/dashboard-window', () => ({ CustomWindow: 'CustomWindow' }));
@@ -111,7 +119,13 @@ vi.mock('../../src/live', () => ({
     useCollections: () => ({}),
     useHasWorkspaceScope: () => true,
     useWorkspaceScope: () => live.scope,
-    useLiveQuery: () => ({ data: [{ id: 'everyday', name: 'Everyday', createdAt: 1 }] }),
+    useLiveQuery: () => ({
+        data: [
+            { id: 'everyday', name: 'Everyday', createdAt: 1, access: 'editor' },
+            { id: 'sales', name: 'Sales', createdAt: 2, access: 'editor' },
+            { id: 'read', name: 'Read only', createdAt: 3, access: 'reader' },
+        ],
+    }),
 }));
 
 const { useDashboardActions } = await import('../../src/screens/dashboard-actions');
@@ -154,14 +168,15 @@ function screen(dashboard: DashboardSummary, over: Partial<DashboardReader> = {}
     const state = { dashboard: { dashboard }, unreadable: false, refused: null } as unknown as DashboardReadState;
     const reader = {
         state: () => state,
-        ask: vi.fn(async () => ({ status: 'ready' as const, dashboard, others: 3 })),
+        ask: vi.fn(async () => ({ status: 'ready' as const, dashboard, others: 3, withoutData: 0 })),
+        gain: vi.fn(async () => ({ others: 3, withoutData: 1 })),
         act: vi.fn(async () => ({ status: 'done' as const })),
         ...over,
     } as unknown as DashboardReader;
     let own: ReturnType<typeof useDashboardActions> | undefined;
     const Part = () => {
         own = useDashboardActions(reader, state);
-        return h('Part', null, own.publish, own.toast);
+        return h('Part', null, own.publish, own.toast, sheets.share?.body as ReactNode);
     };
     act(() => {
         renderer = create(h(Part));
@@ -223,7 +238,7 @@ describe('the confirmation', () => {
         expect(own.reader.act).not.toHaveBeenCalled();
         act(() => sheet().pick(0));
         await settle();
-        expect(own.reader.act).toHaveBeenCalledWith('unshare', 3);
+        expect(own.reader.act).toHaveBeenCalledWith('unshare', 3, undefined);
         expect(native.haptic).toHaveBeenCalledWith('success');
         expect(texts(byId('undo-toast'))).toEqual(['Unshared. It’s in your own list now.']);
     });
@@ -244,11 +259,19 @@ describe('the confirmation', () => {
         expect(options).toEqual({ cancelable: true });
         act(() => (buttons as { onPress: () => void }[])[1]!.onPress());
         await settle();
-        expect(own.reader.act).toHaveBeenCalledWith('draft', 3);
+        expect(own.reader.act).toHaveBeenCalledWith('draft', 3, undefined);
     });
 
-    it('says who will see a draft once published, never a count of who sees it now', async () => {
-        await screen(draft).publish();
+    it('says who will see a draft once published, and how many can’t read all of it, when that is known', async () => {
+        await screen(draft, {
+            ask: async () => ({ status: 'ready', dashboard: draft, others: 3, withoutData: 1 }),
+        }).publish();
+        expect(sheet().options.message).toBe(
+            '3 other people in Everyday will see it. 1 of them can’t read all of its data.',
+        );
+        await screen(draft, {
+            ask: async () => ({ status: 'ready', dashboard: draft, others: null, withoutData: 0 }),
+        }).publish();
         expect(sheet().options).toMatchObject({
             title: 'Publish this dashboard?',
             message: 'Everyone in Everyday will see it.',
@@ -256,7 +279,7 @@ describe('the confirmation', () => {
         });
         const personal = { ...draft, spaceId: null };
         await screen(personal, {
-            ask: async () => ({ status: 'ready', dashboard: personal, others: 0 }),
+            ask: async () => ({ status: 'ready', dashboard: personal, others: 0, withoutData: 0 }),
         }).publish();
         expect(sheet().options.message).toBe('Only you will see it. It isn’t in a Space.');
     });
@@ -275,6 +298,52 @@ describe('the confirmation', () => {
         native.focused = false;
         await screen(published).choose('dashboard-draft');
         expect(native.sheet).not.toHaveBeenCalled();
+    });
+});
+
+describe('sharing to a Space', () => {
+    const own: DashboardSummary = { ...olderServer, spaceId: null, canShare: true };
+    const choose = async (id: string) => {
+        act(() => (byId(`dashboard-share-space-${id}`)!.props.onPress as () => void)());
+        await settle();
+    };
+
+    it('picks among the Spaces the person edits, says who gains access, and shares', async () => {
+        const part = screen(own);
+        expect(part.labels()).toEqual(['Share to a Space…']);
+        await part.choose('dashboard-share');
+        expect(byId('dashboard-share-space-read')).toBeUndefined();
+        expect(byId('dashboard-share-save')!.props.disabled).toBe(true);
+        await choose('sales');
+        expect(part.reader.gain).toHaveBeenCalledWith('sales');
+        expect(texts(renderer!.root)).toContain(
+            '3 people gain access: everyone else in Sales. 1 of them can’t read all of its data. They see no figures in the parts they can’t read.',
+        );
+        act(() => (byId('dashboard-share-save')!.props.onPress as () => void)());
+        await settle();
+        expect(part.reader.act).toHaveBeenCalledWith('share', 3, 'sales');
+        expect(byId('dashboard-share-save')).toBeUndefined();
+        expect(texts(byId('undo-toast'))).toEqual(['Shared to Sales.']);
+    });
+
+    it('counts nobody for a draft, and lists the checks that stop a published one', async () => {
+        const part = screen({ ...own, status: 'draft' });
+        await part.choose('dashboard-share');
+        await choose('sales');
+        expect(part.reader.gain).not.toHaveBeenCalled();
+        expect(texts(renderer!.root)).toContain(
+            'Nobody gains access yet. It’s a draft, so Sales sees it once you publish it.',
+        );
+        const checks = [{ name: 'match', label: 'Payouts match', status: 'unknown' as const, at: 1 }];
+        const code = DASHBOARD_ROUTE_CODES.checksFailing;
+        const error = new DashboardSourceError('refused', 'x', 409, code, checks);
+        const stopped = screen(own, { act: async () => ({ status: 'failed', error }) });
+        await stopped.choose('dashboard-share');
+        await choose('sales');
+        act(() => (byId('dashboard-share-save')!.props.onPress as () => void)());
+        await settle();
+        expect(byId('dashboard-not-published')!.props.children).toMatch(/^Not shared\./);
+        expect(texts(byId('dashboard-block-failing'))).toContain('Payouts match');
     });
 });
 
