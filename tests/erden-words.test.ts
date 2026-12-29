@@ -28,13 +28,13 @@ it('puts the example in words', () => {
         kind: 'class',
         name: 'ActiveCustomer',
         label: { text: 'active customer', lang: 'en' },
-        meaning: { text: 'A customer who bought something in the last 90 days.', lang: 'en' },
+        meaning: { text: 'A customer who still buys from us.', lang: 'en' },
         also: [],
         kindOf: [{ text: 'customer', lang: 'en', word: 0 }],
         rules: [{ rule: 0 }],
         moreRules: 0,
     });
-    expect(read.rules).toEqual([{ text: 'An active customer bought something in the last 90 days.' }]);
+    expect(read.rules).toEqual([{ text: 'An active customer has a last order, at most 90 days ago.' }]);
     // The made-up customer, and what a property is said of.
     expect(read).toMatchObject({ moreWords: 0, rest: true });
 });
