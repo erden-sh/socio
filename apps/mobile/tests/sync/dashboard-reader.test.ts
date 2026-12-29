@@ -53,6 +53,7 @@ function memoryCopies() {
     let droppedAllAt = 0;
     const dropListeners = new Set<(spaceId: string | null) => void>();
     const lostAt = new Map<string, number>();
+    const heardAt = new Map<string, number>();
     const loseListeners = new Set<(id: string, refused: DashboardSourceError) => void>();
     /** Holds the next put's write until it is let go. */
     let holdPut: Promise<void> | null = null;
@@ -89,6 +90,11 @@ function memoryCopies() {
         current: (read) => read,
         newest: () => 0,
         replacedSince: () => false,
+        hear: (id) => {
+            drops += 1;
+            heardAt.set(id, drops);
+        },
+        heardSince: (id, since) => (heardAt.get(id) ?? 0) > since,
         readList: async () => list,
         putList: async (stored) => {
             list = stored;
@@ -1170,7 +1176,10 @@ describe('review fixes (CB-452)', () => {
         reader.close();
     });
 
-    it('drops the dashboard when a superseded run comes back refused for it', async () => {
+    it.each([
+        ['drops the dashboard when a superseded run is refused and so is the read after it', true],
+        ['keeps the dashboard when a superseded run is refused and the read after it isn’t', false],
+    ])('%s', async (_name, gone) => {
         const fake = fakeSource();
         const { copies, rows, key } = memoryCopies();
         const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
@@ -1191,7 +1200,21 @@ describe('review fixes (CB-452)', () => {
         reader.choose('basis', 'cash');
         await vi.waitFor(() => expect(reader.state().running).toBe(false));
         expect(reader.state().dashboard).not.toBeNull();
+        // The newer run was answered after this one was asked, so the refusal may be old: a read says.
+        const read = vi.fn(fake.source.read);
+        fake.source.read = gone
+            ? read.mockRejectedValue(new DashboardSourceError('refused', 'no', 403, DASHBOARD_ROUTE_CODES.forbidden))
+            : read;
         refuse();
+        await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+        if (!gone) {
+            await new Promise((resolve) => setImmediate(resolve));
+            expect(reader.state()).toMatchObject({ refused: null, running: false });
+            expect(reader.state().dashboard).not.toBeNull();
+            expect(rows.has(key('everyday', 'db1'))).toBe(true);
+            reader.close();
+            return;
+        }
         await vi.waitFor(() => expect(reader.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.forbidden));
         expect(reader.state().dashboard).toBeNull();
         expect(rows.has(key('everyday', 'db1'))).toBe(false);

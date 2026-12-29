@@ -152,6 +152,10 @@ export interface DashboardCopies {
     newest(id: string): number;
     /** Whether an action replaced a dashboard after `since`. */
     replacedSince(id: string, since: number): boolean;
+    /** The server answered for a dashboard: it was the person's to read. Counted as drops are. */
+    hear(id: string): void;
+    /** Whether the server answered for a dashboard after `since`. */
+    heardSince(id: string, since: number): boolean;
     /**
      * Where a copy of the dashboard is kept, on disk or in memory, read from the keys alone: its Space,
      * null for a personal one; undefined with none. A link that names no Space finds its copy here.
@@ -160,7 +164,7 @@ export interface DashboardCopies {
     readList(): Promise<StoredDashboardList | null>;
     /** Keeps the list; with `since`, without the rows of Spaces dropped after it. */
     putList(stored: StoredDashboardList, since?: number): Promise<void>;
-    /** The drops and replacements so far, counted: taken as a read begins. */
+    /** The drops, replacements and answers so far, counted: taken as a read begins. */
     mark(): number;
     /**
      * Whether `spaceId`'s dashboards were dropped after `mark` (never for a personal one), every
@@ -263,6 +267,8 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
     const lostAt = new Map<string, number>();
     /** The rows of the dashboards actions changed, each as the last one left it, with the count then. */
     const replaced = new Map<string, { at: number; row: DashboardListItem }>();
+    /** The count at each dashboard's last answer (`hear`). */
+    const heardAt = new Map<string, number>();
     /** The newest version kept of each dashboard. */
     const versions = new Map<string, number>();
     const replaceListeners = new Set<(stored: StoredDashboard, by: object | undefined) => void>();
@@ -353,6 +359,11 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
                 .reduce((shown, change) => withRow(shown, change.row), list),
         newest: (id) => versions.get(id) ?? 0,
         replacedSince: (id, since) => (replaced.get(id)?.at ?? 0) > since,
+        hear(id) {
+            drops += 1;
+            heardAt.set(id, drops);
+        },
+        heardSince: (id, since) => (heardAt.get(id) ?? 0) > since,
         async locate(id) {
             const at = placed.get(id);
             if (at !== undefined) {

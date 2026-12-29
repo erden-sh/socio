@@ -211,6 +211,23 @@ const EMPTY: DashboardReadState = {
  */
 const listLosses = new WeakMap<object, number>();
 
+/**
+ * Each workspace's list reads, in order: a count that moves as one begins and as one's answer shows,
+ * and the newest read answered. An answer to a read begun before that one is old.
+ */
+interface ListReads {
+    count: number;
+    answered: {
+        readonly began: number;
+        readonly at: number;
+        /** The copies' count as it began. */
+        readonly since: number;
+        readonly list: DashboardListResponse;
+        readonly storedAt: number;
+    } | null;
+}
+const listReads = new WeakMap<object, ListReads>();
+
 /** The state save last queued for each dashboard, by its workspace's owner (its copies, else its source). */
 const saveQueues = new WeakMap<object, Map<string, Promise<void>>>();
 
@@ -310,6 +327,13 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     const mark = () => copies?.mark() ?? taken;
     /** Whether an action replaced the dashboard after `since`: with no copies, one of this reader's. */
     const replacedSince = (since: number) => (copies === null ? taken > since : copies.replacedSince(id, since));
+    /** The server answered for the dashboard, so it was the person's: a refusal to anything asked before is old. */
+    const heard = <T>(answer: T): T => {
+        copies?.hear(id);
+        return answer;
+    };
+    /** Whether a refusal to something asked at `since` is old news: the dashboard was read or changed after it. */
+    const isOld = (since: number) => replacedSince(since) || (copies !== null && copies.heardSince(id, since));
     /** Whether the dashboard's Space (`where`, else the one known) was dropped since `since`. */
     const droppedSince = (since: number, where?: string | null) =>
         copies !== null &&
@@ -358,24 +382,29 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     /**
      * A refusal meaning the dashboard isn't the person's now, to a request begun at `gen`: it goes, even
      * after this reader closed (its copy and every other reader of it; this screen only while open).
-     * False for any other failure, or one begun before an earlier loss. One to a request sent before
-     * `since`, when an action has gone through after it, is old news: the dashboard is read again instead.
+     * False for any other failure, or one begun before an earlier loss. One to a request sent at `since`,
+     * when the server has answered for the dashboard after it, is old news: the dashboard is read
+     * again, and that says whether it goes ('again').
      */
-    async function refused(failed: DashboardSourceError, gen: number, since: number) {
+    async function refused(
+        failed: DashboardSourceError,
+        gen: number,
+        since: number,
+    ): Promise<'gone' | 'again' | false> {
         if (!lost(failed) || gen !== generation) {
             return false;
         }
-        if (replacedSince(since)) {
+        if (isOld(since)) {
             // Not waited for: a save's refusal comes from the queue this read waits on.
             void readAgain();
-            return true;
+            return 'again';
         }
         if (closed) {
             await copies?.lose(spaceId, id, failed).catch(onError);
         } else {
             await lose(failed);
         }
-        return true;
+        return 'gone';
     }
 
     /** The server's answer with this visit's toggled tables' open rows, as the screen shows them. */
@@ -509,7 +538,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             const since = mark();
             const took = taken;
             try {
-                const read = await source.read(id, stored?.tag ?? null);
+                const read = heard(await source.read(id, stored?.tag ?? null));
                 if (gen !== generation) {
                     return state.refused ?? spaceLost();
                 }
@@ -526,7 +555,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 }
             } catch (error) {
                 const failed = asError(error);
-                if (lost(failed) && gen === generation && replacedSince(since)) {
+                if (lost(failed) && gen === generation && isOld(since)) {
                     continue;
                 }
                 if (!(await refused(failed, gen, since)) && gen === generation) {
@@ -695,8 +724,9 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         if (closed || gen !== generation) {
             return 'failed';
         }
+        const known = newest();
         try {
-            const read = await source.read(id, stored?.tag ?? null);
+            const read = heard(await source.read(id, stored?.tag ?? null));
             // Lost meanwhile (a refused run or detail), or an action's answer is as new: an answer to a read
             // begun before applies nothing.
             const newer = read.status === 'fresh' && read.response.dashboard.version > storedVersion();
@@ -710,6 +740,13 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             if (read.status === 'unchanged' && stored !== null) {
                 set({ from: 'server', error: null, refused: null });
                 return 'unchanged';
+            }
+            if (read.status === 'fresh' && newest() > known && read.response.dashboard.version < newest()) {
+                // A read that crossed this one brought a newer version: this older one shows nowhere.
+                if (storedVersion() < newest()) {
+                    await readAgain();
+                }
+                return 'failed';
             }
             if (read.status === 'fresh') {
                 const run = stored?.run ?? null;
@@ -765,7 +802,9 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         const gen = generation;
         set({ running: true, asked: sameValues(state.params, params) ? null : params });
         try {
-            const answer = await source.run(id, { params: sentParams(params), ...(fresh ? { fresh: true } : {}) });
+            const answer = heard(
+                await source.run(id, { params: sentParams(params), ...(fresh ? { fresh: true } : {}) }),
+            );
             if (closed || n !== runs) {
                 return;
             }
@@ -816,7 +855,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             const failed = asError(error);
             // Refused for the dashboard: nothing of it shows or stays on the phone, with no read first,
             // even from a run a newer one superseded or a closed reader's (the refusal is the dashboard's).
-            if (await refused(failed, gen, since)) {
+            const refusal = await refused(failed, gen, since);
+            if (refusal === 'gone') {
                 return;
             }
             // A closed reader's run takes no other failure: its rollback would save over a newer screen's.
@@ -824,7 +864,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 return;
             }
             putBack();
-            set({ running: false, asked: null, error: failed });
+            set({ running: false, asked: null, ...(refusal === 'again' ? {} : { error: failed }) });
             // The run shown stays: its open rows read their details, so each settles (a failure with Retry).
             loadOpenDetails();
         }
@@ -935,7 +975,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         } catch (error) {
             const failed = asError(error);
             // Refused for the dashboard: it goes even when the row was closed or read again meanwhile.
-            if (await refused(failed, gen, since)) {
+            if ((await refused(failed, gen, since)) === 'gone') {
                 return;
             }
             settle({ status: 'failed', error: failed });
@@ -1153,6 +1193,19 @@ export const NO_DASHBOARD_LIST: DashboardListState = {
     error: null,
 };
 
+/** A list's answer with the rows a read that crossed it (answered after `began`) has in a newer version. */
+function withNewer(list: DashboardListResponse, answered: ListReads['answered'], began: number): DashboardListResponse {
+    if (answered === null || answered.at < began) {
+        return list;
+    }
+    const known = new Map(answered.list.dashboards.map((row) => [row.id, row]));
+    const dashboards = list.dashboards.map((row) => {
+        const other = known.get(row.id);
+        return other !== undefined && other.version > row.version ? other : row;
+    });
+    return { ...list, dashboards };
+}
+
 /**
  * Reads the Dashboards list: the stored copy at once (`onState`), then the server's, which is kept.
  * A refusal (the flag off, say) drops what showed; no answer keeps the stored copy with its time.
@@ -1176,6 +1229,12 @@ export async function readDashboardList(
     let state: DashboardListState = options.shown ?? NO_DASHBOARD_LIST;
     const owner: object = copies ?? source;
     const losses = listLosses.get(owner) ?? 0;
+    const reads = listReads.get(owner) ?? { count: 0, answered: null };
+    listReads.set(owner, reads);
+    reads.count += 1;
+    const began = reads.count;
+    /** What a read begun after this one was answered: this one's answer, or its failure, is old. */
+    const newer = () => (reads.answered !== null && reads.answered.began > began ? reads.answered : null);
     // Taken before anything is read: a Space dropped while the stored list or the server's is read stays gone.
     const since = copies?.mark() ?? 0;
     const superseded = () => (listLosses.get(owner) ?? 0) !== losses;
@@ -1197,22 +1256,41 @@ export async function readDashboardList(
             onError(error);
             return null;
         });
-        if (stored !== null) {
+        if (stored !== null && newer() === null) {
             set({ list: kept(stored.list), storedAt: stored.storedAt, from: 'stored', loading: true, error: null });
         }
     }
+    /** Shows another read's list: the stored one, which actions and lost Spaces have changed since. */
+    const showOther = async (other: NonNullable<ListReads['answered']>, error: DashboardSourceError | null) => {
+        const stored = await copies?.readList().catch(() => null);
+        const list = stored?.list ?? {
+            ...other.list,
+            dashboards: other.list.dashboards.filter((row) => !copies?.droppedSince(row.spaceId, other.since)),
+        };
+        set({ list, storedAt: other.storedAt, from: 'server', loading: false, error });
+        return state;
+    };
     const asked = now();
     try {
-        const answer = await source.list();
+        const answered = await source.list();
+        const answer = withNewer(answered, reads.answered, began);
         const at = now();
         const list = kept(answer);
         if (superseded()) {
             return state;
         }
+        const later = newer();
+        if (later !== null) {
+            return await showOther(later, null);
+        }
+        reads.count += 1;
+        reads.answered = { began, at: reads.count, since, list, storedAt: at };
         set({ list, storedAt: at, from: 'server', loading: false, error: null });
         await copies?.putList({ v: 1, kind: 'list', list, storedAt: at }, since).catch(onError);
-        const listed = copies?.current(answer, since).dashboards ?? [];
-        await copies?.keepListed(new Map(listed.map((row) => [row.id, row.spaceId])), asked).catch(onError);
+        if (newer() === null) {
+            const listed = copies?.current(answer, since).dashboards ?? [];
+            await copies?.keepListed(new Map(listed.map((row) => [row.id, row.spaceId])), asked).catch(onError);
+        }
         if (copies !== null && superseded()) {
             // A refusal came while it was written: it goes again.
             await copies.dropList().catch(onError);
@@ -1232,6 +1310,11 @@ export async function readDashboardList(
             state = { ...NO_DASHBOARD_LIST, loading: false, error: failed };
             onState(state);
             return state;
+        }
+        const other = reads.answered;
+        if (failed.kind !== 'refused' && other !== null && other.at > began) {
+            // Another read was answered meanwhile: what showed before it never comes back.
+            return await showOther(other, newer() === null ? failed : null);
         }
         set(
             failed.kind === 'refused'
