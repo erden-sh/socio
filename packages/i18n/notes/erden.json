@@ -10,6 +10,7 @@
     "file.download": "Button that downloads the file.",
     "file.rules": "Heading over an open file with rules: what has to be true.",
     "file.words": "Heading over an open file that says what words mean.",
+    "list.again": "Button under an error when the projects, or one of them, couldn't be read.",
     "list.archive": "In a project's menu: puts it away. It can be restored.",
     "list.archived": "Heading over the projects that were put away.",
     "list.archived-on": "Under an archived project's name. <day/> is replaced by a date, such as Dec 29, 2026.",

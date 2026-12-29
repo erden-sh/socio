@@ -14,7 +14,8 @@
         "more": "Actions for {{name}}",
         "archive": "Archive",
         "restore": "Restore",
-        "failed": "The projects couldn’t be read. Try again in a moment."
+        "failed": "The projects couldn’t be read. Try again in a moment.",
+        "again": "Try again"
     },
     "new": {
         "title": "New project",
