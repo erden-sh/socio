@@ -8,7 +8,7 @@ import type { DataSpaceShape } from '../dataspace/contract.js';
 import type { PageMovesShape, PageStoreShape } from '../pages/contract.js';
 import type { SchedulesShape } from '../schedules/contract.js';
 import type { SpaceAccessShape } from '../spaces/contract.js';
-import type { ConversationsShape, SociosShape, SpacesShape } from '../workspace/contract.js';
+import type { ConversationsShape, PeopleShape, SociosShape, SpacesShape } from '../workspace/contract.js';
 
 /**
  * What the panel reads of the Board: an issue by its number (`BoardShape`'s
@@ -38,6 +38,8 @@ export interface AskNeeds {
     readonly spaceAccess: Pick<SpaceAccessShape, 'reads'>;
     readonly socios: Pick<SociosShape, 'canUseDot' | 'dotsFor'>;
     readonly conversations: Pick<ConversationsShape, 'thread' | 'bindThread' | 'addChatPages'>;
+    /** The person's Home as saved (socio-196). */
+    readonly people: Pick<PeopleShape, 'preferences'>;
 }
 
 /** A refusal of the panel's: its English, status and code (docs/I18N.md, "Error codes"). */
@@ -70,7 +72,7 @@ export interface ResolvedContext {
 
 /** The stored id of an item: an issue's number, else the id as given. */
 export function contextId(ref: AskContextRef): string {
-    if (ref.kind === 'general') {
+    if (ref.kind === 'general' || ref.kind === 'home') {
         return '';
     }
     if (ref.kind === 'issue') {
@@ -98,8 +100,9 @@ export async function resolveContext(needs: AskNeeds, userId: string, ref: AskCo
     const id = contextId(ref);
     switch (ref.kind) {
         case 'general':
+        case 'home':
             return {
-                context: { kind: 'general', id: '', title: null, path: null },
+                context: { kind: ref.kind, id: '', title: null, path: null },
                 snapshot: null,
             };
         case 'page': {

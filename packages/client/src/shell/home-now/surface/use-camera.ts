@@ -2,7 +2,7 @@ import { animate, useMotionValue, useMotionValueEvent, useReducedMotion } from '
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 import { clearance } from './clearance';
-import { bounds, fitCamera, revealCamera, ZOOM, type Item, type Rect } from './geometry';
+import { bounds, fitCamera, revealCamera, zoomBy, type Item, type Rect } from './geometry';
 import { scrollerOf } from './scroller';
 
 /** The camera over the blocks: still on the page, pannable and zoomable on the canvas. */
@@ -77,7 +77,7 @@ export function useCamera(
     );
     const zoomAt = useCallback(
         (factor: number, px: number, py: number) => {
-            const z = Math.max(ZOOM.least, Math.min(ZOOM.most, zoom.get() * factor));
+            const z = zoomBy(zoom.get(), factor);
             const ratio = z / zoom.get();
             camX.jump(px - (px - camX.get()) * ratio);
             camY.jump(py - (py - camY.get()) * ratio);

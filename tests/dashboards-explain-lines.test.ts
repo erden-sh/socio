@@ -64,6 +64,11 @@ it('writes amounts to the cent, and days once', () => {
     const { lines } = figureLines({ value: -1, measures, arithmetic: { sub: ['charges', 'refunds'] } });
     expect(lines[1]!.value).toBe(`-${huge}`);
     expect(formatExact(lines[1]!.value, unitColumn(usd))).toBe('-$90,071,992,547,409.93');
+    // The largest whole number that comes as a number.
+    expect(formatExact(Number.MAX_SAFE_INTEGER, unitColumn(usd))).toBe('$90,071,992,547,409.91');
+    expect(formatExact(-Number.MAX_SAFE_INTEGER, unitColumn(usd))).toBe('-$90,071,992,547,409.91');
+    expect(formatExact(-5, unitColumn(usd))).toBe('-$0.05');
+    expect(formatExact(12.5, unitColumn({ ...usd, minorUnits: false }))).toBe('$12.50');
     expect(formatExact('-5', unitColumn(usd))).toBe('-$0.05');
     expect(formatExact(1 / 6, unitColumn({ unit: 'percent' }))).toBe('16.67%');
     expect(formatExact(null, undefined)).toBe('');
