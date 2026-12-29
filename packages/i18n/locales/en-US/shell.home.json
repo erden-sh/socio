@@ -154,7 +154,9 @@
             "zoom-in": "Zoom in",
             "zoom-out": "Zoom out",
             "fit": "Fit",
-            "percent": "{{percent, number}}%"
+            "percent": "{{percent, number}}%",
+            "full": "Full screen",
+            "leave-full": "Leave full screen"
         },
         "mode": {
             "group": "Layout",
@@ -196,7 +198,10 @@
             "failed": "That didn’t work. Try again.",
             "keep": "Keep",
             "undo": "Undo",
-            "ok": "OK"
+            "ok": "OK",
+            "still": "{{socio}} is still answering. Send it again in a moment.",
+            "open": "Open this chat",
+            "fresh": "Start a new chat"
         },
         "proposal": {
             "title_one": "{{count, number}} proposed change to your Home",

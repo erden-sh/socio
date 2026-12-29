@@ -5,7 +5,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
+import { DASHBOARD_RUN_CODES, type DashboardResponse, type DashboardRunResponse } from '@socio/shared/dashboards/api';
 import { salesDashboard, salesDetail, salesRun } from '@socio/shared/dashboards/definition-fixtures';
 import type { WorkspaceState } from '@socio/shared/types';
 
@@ -198,7 +198,7 @@ it('cancels a run’s request when a setting changes meanwhile, and when the pag
     expect(canceled()).toEqual([true, true]);
 });
 
-it('keeps the figures through a refresh that finds the data busy, says so, and asks again', async () => {
+it('keeps the figures through a refresh that finds the data busy, and says so once, over the blocks', async () => {
     render('/dashboards/db1');
     const block = () => document.querySelector('[data-block="by_region"]')!;
     await until(() => !!block()?.querySelector('tbody tr'), 'the figures');
@@ -215,7 +215,40 @@ it('keeps the figures through a refresh that finds the data busy, says so, and a
     act(() => button(/Refresh/).click());
     await until(() => !!block().querySelector('[data-slot="block-kept"]'), 'the note');
     expect(block().querySelector('tbody')!.textContent).toBe(figures);
-    expect(block().textContent).toContain('Couldn’t refresh this just now');
+    const line = () => document.querySelector('[data-slot="dashboard-kept"]')!;
+    const said = () => line().textContent!.replace(/\u202f/g, ' ');
+    const time = String.raw`(\w+ \d+, )?\d+:\d\d [AP]M`;
+    // Under the block only since when; how many, why and the one way to ask again are in the header.
+    expect(block().querySelector('[data-slot="block-kept"]')!.textContent).toMatch(/^From /);
+    expect(block().querySelector('[data-slot="block-kept"][role], [data-slot="block-kept"] button')).toBeNull();
+    expect(said()).toMatch(new RegExp(`^Updated ${time}, 1 block from ${time}\\. Too much was asked for at once\\.$`));
+    expect(line().getAttribute('role')).toBe('status');
+    const again = () => [...document.querySelectorAll('button')].filter((b) => b.textContent === 'Try again');
+    expect(again()).toHaveLength(1);
+    // A block with nothing to show has its error, and no second button for the same thing.
+    server.run = () => ({
+        ...answered({ status: 'error', code: 'dataspace.analytics_busy' }),
+        blocks: {
+            ...answered({ status: 'error', code: 'dataspace.analytics_busy' }).blocks,
+            trend: { status: 'no_access', source: 'orders' },
+        },
+    });
+    act(() => again()[0]!.click());
+    await until(() => !!document.querySelector('[data-block="trend"] [data-state="no-access"]'), 'the refusal');
+    // Past the server's cache, which may still have the older figures.
+    expect(runs().at(-1)!.body).toMatchObject({ fresh: true });
+    server.run = () => ({
+        ...answered({ status: 'error', code: 'dataspace.analytics_busy' }),
+        blocks: {
+            ...salesRun.blocks,
+            by_region: { status: 'error', code: 'dataspace.analytics_busy' },
+            trend: { status: 'error', code: 'dataspace.analytics_busy' },
+        },
+    });
+    act(() => again()[0]!.click());
+    await until(() => !!document.querySelector('[data-block="trend"] [data-state="error"]'), 'the busy block');
+    expect(again()).toHaveLength(1);
+    expect(line().parentElement!.contains(again()[0]!)).toBe(true);
     const checked = () => document.querySelector('[data-block="checks"]')!.textContent;
     // The whole refresh refused for now: every block with figures says so.
     vi.stubGlobal(
@@ -234,6 +267,45 @@ it('keeps the figures through a refresh that finds the data busy, says so, and a
     // The text quotes the tiles and a check. The checks ran long ago, and no longer say "just now".
     expect(['summary', 'checks', 'health', 'notes'].map(noted)).toEqual([true, true, true, false]);
     expect(checked()).not.toMatch(/checked just now/i);
+    // Nothing on the page is of a newer time than the figures': no "Updated".
+    expect(said()).toMatch(new RegExp(`^Figures from ${time}( or later)?\\. Too much was asked for at once\\.$`));
+    expect(line().parentElement!.textContent).not.toContain('Updated');
+    // Refused again with the same words: they are put there anew, so a screen reader says them again.
+    const words = line().firstChild!;
+    const text = said();
+    const asked = () => button(/Refresh/).disabled;
+    act(() => button(/Refresh/).click());
+    await until(() => !asked() && line().firstChild !== words, 'the line said again');
+    expect(said()).toBe(text);
+    expect(line().childNodes).toHaveLength(1);
+    // Another change of the page doesn't.
+    const now = line().firstChild!;
+    act(() => block().querySelector<HTMLButtonElement>('tbody button')!.click());
+    expect(line().firstChild).toBe(now);
+});
+
+it('says which small line under new tiles is older, and leaves their figures alone', async () => {
+    const withLine = structuredClone(salesRun);
+    const months = withLine.blocks.by_month!;
+    if (months.status === 'ok') {
+        months.result.rows.forEach((row, i) => (row.values.net = i));
+    }
+    server.run = () => withLine;
+    render('/dashboards/db1');
+    const note = (name: string) =>
+        document.querySelector(`[data-block="${name}"] [data-slot="block-kept"]`)?.textContent ?? null;
+    await until(() => !!document.querySelector('[data-block="kpis"] .tile-spark'), 'the small line');
+    server.run = () => ({
+        ...withLine,
+        at: withLine.at + 60_000,
+        blocks: { ...withLine.blocks, by_month: { status: 'error', code: 'dataspace.analytics_busy' } },
+    });
+    act(() => [...document.querySelectorAll('button')].find((b) => /Refresh/.test(b.textContent ?? ''))!.click());
+    await until(() => note('by_month') !== null, 'the note');
+    expect(note('by_month')).toMatch(/^From /);
+    expect(note('kpis')).toMatch(/^Small line from /);
+    expect(note('summary')).toBeNull();
+    expect(document.querySelector('[data-slot="dashboard-kept"]')!.textContent).toContain(', 1 block from ');
 });
 
 const bob = {
@@ -838,4 +910,143 @@ it('publishes the version on screen, and shows the newest one instead when it ch
         { baseVersion: 3 },
         { baseVersion: 4 },
     ]);
+});
+
+describe('metrics whose nightly history stopped', () => {
+    const part = (metric: string) => ({ metric, version: 1, label: metric, meaning: '', ownerUserId: 'u-ada' });
+    const metric = {
+        version: 1,
+        label: '',
+        meaning: '',
+        unit: { unit: 'number' as const },
+        ownerUserId: 'u-ada',
+        reads: true,
+    };
+    const ORDERS = { metric: 'open_orders', label: 'Open orders', since: '2020-11-30', why: 'owner_left' as const };
+    const QUOTES = { ...ORDERS, metric: 'open_quotes', label: 'Open quotes' };
+    const STOCK = { metric: 'stock', label: 'Stock', since: '2020-12-02' };
+    const CREDIT = { metric: 'credit', label: 'Credit', since: '2020-12-05', why: 'failed' as const };
+    /** Opens a dashboard on which these stopped; `kpis` and `trend` show them, `trend` through a ratio. */
+    const opened = (
+        unrecorded: Array<typeof ORDERS | typeof STOCK | typeof CREDIT>,
+        kpis = ['open_orders'],
+        details?: Record<string, string[]>,
+    ) => {
+        const answer = stored(3);
+        const names = { open_orders: metric, turnover: { ...metric, parts: [part('sales'), part('stock')] } };
+        const metrics = { names, blocks: { kpis, trend: ['turnover'] }, unrecorded, ...(details ? { details } : {}) };
+        server.dashboard = () => ({ ...answer, dashboard: { ...answer.dashboard, metrics } });
+        render('/dashboards/db1');
+        return until(() => !!notice(), 'the notice');
+    };
+    const notice = () => document.querySelector('[data-slot="dashboard-unrecorded"]');
+    const list = () => notice()!.querySelector('ul')!;
+    beforeEach(() => {
+        // "How is this worked out" beside a metric asks for the page's width.
+        vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    });
+    const without = (block: string, answer: DashboardRunResponse['blocks'][string]) => () => ({
+        ...salesRun,
+        blocks: { ...salesRun.blocks, [block]: answer },
+    });
+
+    it('says first that a figure is up to date', async () => {
+        await opened([ORDERS]);
+        expect(notice()!.textContent).toBe(
+            'Open orders is up to date, but its nightly history stopped on November 30, 2020, because the owner left.',
+        );
+    });
+
+    it('doesn’t say it of one the person can’t read, or that failed, also through a ratio', async () => {
+        server.run = without('kpis', { status: 'no_access', source: 'orders' });
+        await opened([ORDERS]);
+        expect(notice()!.textContent).toBe(
+            'The nightly history of Open orders stopped on November 30, 2020, because the owner left.',
+        );
+        act(() => root.render(null));
+        server.run = without('trend', { status: 'error', code: DASHBOARD_RUN_CODES.queryFailed });
+        await opened([STOCK]);
+        expect(notice()!.textContent).toBe('The nightly history of Stock stopped on December 2, 2020.');
+        act(() => root.render(null));
+        await opened([ORDERS, STOCK]);
+        expect(notice()!.textContent).toContain('The nightly history of 2 metrics has stopped.');
+    });
+
+    it('doesn’t say it while the header says that something on the page is older', async () => {
+        const older = () => document.querySelector('[data-slot="dashboard-kept"]')!.textContent;
+        await opened([ORDERS]);
+        expect(notice()!.textContent).toContain('Open orders is up to date');
+        const press = async () => {
+            const before = runs().length;
+            const refresh = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Refresh')!;
+            act(() => refresh.click());
+            await until(() => runs().length > before && !refresh.disabled, 'the refresh');
+        };
+        expect(older()).toBe('');
+        // Its own figure, or another block's: the two lines never say different things.
+        for (const block of ['kpis', 'trend']) {
+            server.run = without(block, { status: 'error', code: DASHBOARD_RUN_CODES.analyticsBusy });
+            await press();
+            expect(notice()!.textContent).toMatch(/^The nightly history of Open orders stopped on/);
+            expect(older()).toContain('Too much was asked for at once.');
+        }
+        // Read again, it is.
+        server.run = () => salesRun;
+        await press();
+        expect(older()).toBe('');
+        expect(notice()!.textContent).toContain('Open orders is up to date');
+    });
+
+    it('doesn’t say it of one that is only in the rows a table opens to', async () => {
+        await opened([CREDIT], ['open_orders', 'credit'], { kpis: ['credit'] });
+        expect(notice()!.textContent).toMatch(/^The nightly history of Credit stopped on/);
+        act(() => root.render(null));
+        await opened([ORDERS], ['open_orders'], { trend: ['turnover'] });
+        expect(notice()!.textContent).toContain('Open orders is up to date');
+        // Through a ratio in those rows alone.
+        act(() => root.render(null));
+        await opened([STOCK], ['open_orders'], { trend: ['turnover'] });
+        expect(notice()!.textContent).toMatch(/^The nightly history of Stock stopped on/);
+    });
+
+    it('doesn’t say it of figures that were taken away for other settings', async () => {
+        await opened([ORDERS]);
+        const { promise, resolve } = Promise.withResolvers<DashboardRunResponse>();
+        server.run = () => promise;
+        await press('basis', 'Accrual');
+        await until(() => runs().length === 2, 'the run with the new setting');
+        expect(notice()!.textContent).toMatch(/^The nightly history of Open orders stopped on/);
+        await act(async () => resolve({ ...salesRun, params: { ...salesRun.params, basis: 'accrual' } }));
+        await until(() => notice()!.textContent!.includes('is up to date'), 'the new figures');
+    });
+
+    it('lists several, those that stopped together on one line', async () => {
+        await opened([ORDERS, STOCK, QUOTES], ['open_orders', 'open_quotes']);
+        expect(notice()!.querySelector('p')!.textContent!.trim()).toBe(
+            'The figures below are up to date, but the nightly history of 3 metrics has stopped.',
+        );
+        expect([...list().children].map((line) => line.textContent)).toEqual([
+            'Open orders and Open quotes: since November 30, 2020, the owner left',
+            'Stock: since December 2, 2020',
+        ]);
+        expect(list().hidden).toBe(false);
+        expect(notice()!.querySelector('button')).toBeNull();
+    });
+
+    it('folds more than two lines', async () => {
+        await opened([ORDERS, STOCK, CREDIT]);
+        const button = notice()!.querySelector('button')!;
+        expect([list().hidden, button.textContent, button.getAttribute('aria-expanded')]).toEqual([
+            true,
+            'Show details',
+            'false',
+        ]);
+        act(() => button.click());
+        expect([list().hidden, button.textContent, button.getAttribute('aria-expanded')]).toEqual([
+            false,
+            'Hide details',
+            'true',
+        ]);
+        expect(list().children).toHaveLength(3);
+    });
 });

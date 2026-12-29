@@ -3,9 +3,21 @@ import { expect, it } from 'vitest';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import type { BlockAnswer, DashboardRunResponse } from '@socio/shared/dashboards/api';
-import type { DashboardBlock, DashboardDefinition } from '@socio/shared/dashboards/definition';
-import { salesRun } from '@socio/shared/dashboards/definition-fixtures';
-import { keepAll, keepFigures, keptSince } from '@socio/shared/dashboards/kept';
+import {
+    readDashboardDefinition,
+    type DashboardBlock,
+    type DashboardDefinition,
+} from '@socio/shared/dashboards/definition';
+import { salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
+import {
+    keepAll,
+    keepFigures,
+    keepOthers,
+    keptFigures,
+    keptNote,
+    keptSince,
+    keptTime,
+} from '@socio/shared/dashboards/kept';
 
 import { DashboardRuns, refusalOf } from '../src/server/dashboards/runs.js';
 import { engineBusy } from '../src/server/dataspace/contract.js';
@@ -101,8 +113,8 @@ it('says a block is older than the run when what it quotes is', () => {
     expect(since(text('{{ tile.by_month.net }} of {{tile.by_region.net}}'))).toBe(3);
     expect(since(text('{{ tile.by_month.net }}, off by {{ check.match.difference }}'))).toBe(4);
     expect(since(text('{{ tile.other.net }} {{ check.other.left }}'))).toBeUndefined();
-    expect(since(tile('by_month'))).toBe(5);
-    expect(since(tile('other'))).toBeUndefined();
+    // A tile's small line leaves its figure as new as it is.
+    expect(since(tile('by_month'))).toBeUndefined();
     expect(since({ type: 'checks', checks: ['other'], gaps: ['match'] })).toBe(4);
     expect(since({ type: 'status', checks: ['match'] })).toBe(4);
     expect(since({ type: 'status', checks: ['other'] })).toBeUndefined();
@@ -111,6 +123,104 @@ it('says a block is older than the run when what it quotes is', () => {
     expect(since({ ...callout, visibleWhen: { any: [{ measure: 'by_region.net', lt: 1 }] } })).toBe(3);
     expect(since(callout)).toBeUndefined();
     expect(keptSince('by_month', text('') as DashboardBlock, {})).toBeUndefined();
+});
+
+it('counts the blocks people see with an older figure, those that quote one included, and when the oldest was read', () => {
+    const minute = (at: number) => at * 60_000;
+    const figures = (blocks: Record<string, number>, checks: Record<string, number> = {}, more = {}) =>
+        keptFigures(def, { ...salesRun, at: minute(9), kept: { blocks, checks }, ...more });
+    const def = readDashboardDefinition(salesDashboard)!;
+    expect(keptFigures(def, salesRun)).toBeUndefined();
+    expect(keptFigures(def, undefined)).toBeUndefined();
+    expect(figures({ by_region: minute(5) })).toEqual({ count: 1, since: minute(5), later: false, updated: true });
+    // The tiles, and the text that quotes them.
+    expect(figures({ kpis: minute(5) })).toMatchObject({ count: 2 });
+    expect(figures({ kpis: minute(5), by_region: minute(3) })).toEqual({
+        count: 3,
+        since: minute(3),
+        later: true,
+        updated: true,
+    });
+    // A refresh in the same minute says one time, not the same one twice.
+    expect(figures({ by_region: minute(9) - 1 })).toMatchObject({ updated: true });
+    expect(figures({ by_region: minute(9) }, {}, { at: minute(9) + 900 })).toEqual({
+        count: 1,
+        since: minute(9),
+        later: true,
+        updated: false,
+    });
+    // Within a minute they read the same.
+    expect(figures({ kpis: minute(5), by_region: minute(5) + 900 })).toMatchObject({ later: false });
+    // The status, the list and the text show the check. The callout about it counts only while it shows.
+    expect(figures({}, { payouts_match: minute(5) })).toMatchObject({ count: 3 });
+    const failing = salesRun.checks.map((check) =>
+        check.name === 'payouts_match'
+            ? { ...check, status: 'fail' as const, left: 10, right: 400, difference: 390 }
+            : check,
+    );
+    expect(figures({}, { payouts_match: minute(5) }, { checks: failing })).toMatchObject({ count: 4 });
+    // A block no row places, or that isn't in the definition any more, counts for nothing.
+    expect(figures({ gone: minute(5) })).toBeUndefined();
+    const unplaced = { ...def, layout: { rows: [{ blocks: ['by_region'] }] } };
+    expect(keptFigures(unplaced, { ...salesRun, kept: { blocks: { kpis: 1 }, checks: {} } })).toBeUndefined();
+});
+
+it('says how old a tile’s small line is only when it is drawn and the tile’s own figure is new', () => {
+    const def = readDashboardDefinition(salesDashboard)!;
+    const months = salesRun.blocks.by_month!;
+    // The fixture's months with the measure the tiles' small lines read.
+    const withLine = (points: number): BlockAnswer =>
+        months.status !== 'ok'
+            ? months
+            : {
+                  ...months,
+                  result: {
+                      ...months.result,
+                      rows: months.result.rows.map((row, i) => ({
+                          ...row,
+                          values: { ...row.values, net: i < points ? 100 + i : null },
+                      })),
+                  },
+              };
+    const shown = (by_month: BlockAnswer, kept: Record<string, number>, blocks = {}) => ({
+        ...salesRun,
+        at: 600_000,
+        blocks: { ...salesRun.blocks, by_month, ...blocks },
+        kept: { blocks: kept, checks: {} },
+    });
+    const note = (run: ReturnType<typeof shown>) => keptNote('kpis', def.blocks.kpis!, run);
+    // Drawn and older: the line alone. The chart it is from counts at the top, the tiles don't.
+    const drawn = shown(withLine(12), { by_month: 5 });
+    expect(note(drawn)).toEqual({ at: 5, of: 'line' });
+    expect(keptFigures(def, drawn)).toMatchObject({ count: 1 });
+    expect(keptNote('summary', def.blocks.summary!, drawn)).toBeUndefined();
+    // Not drawn: no measure for it, one point, or no figure over it.
+    expect(note(shown(months, { by_month: 5 }))).toBeUndefined();
+    expect(note(shown(withLine(1), { by_month: 5 }))).toBeUndefined();
+    expect(note(shown(withLine(12), { by_month: 5 }, { kpis: busy }))).toBeUndefined();
+    // The tiles' own figures older: that, by their own time.
+    expect(note(shown(withLine(12), { by_month: 5, kpis: 7 }))).toEqual({ at: 7, of: 'figures' });
+});
+
+it('says every figure is older only when none on the page is the run’s own', () => {
+    const def = readDashboardDefinition(salesDashboard)!;
+    const whole = keepAll(salesRun);
+    // The notes show no figure, and don't count.
+    expect(keptFigures(def, whole)).toMatchObject({ updated: false, count: 7 });
+    // Nor does a block that shows an error hold it back.
+    const failed = keepAll({ ...salesRun, blocks: { ...salesRun.blocks, trend: busy } });
+    expect(keptFigures(def, failed)).toMatchObject({ updated: false, count: 6 });
+    const { trend: _, ...others } = whole.kept!.blocks;
+    expect(
+        keptFigures(def, { ...whole, at: whole.at + 60_000, kept: { ...whole.kept!, blocks: others } }),
+    ).toMatchObject({ updated: true });
+});
+
+it('says a time by the clock, with its date on another day', () => {
+    const at = new Date(2026, 11, 26, 23, 58).getTime();
+    const said = (now: number) => keptTime(at, now).replace(/\s/g, ' ');
+    expect(said(at + 60_000)).toBe('11:58 PM');
+    expect(said(at + 180_000)).toBe('Dec 26, 11:58 PM');
 });
 
 it('answers "busy" for a check or a metric only when nothing else is wrong, whichever part comes first', async () => {
@@ -157,4 +267,56 @@ it('answers "busy" for a check or a metric only when nothing else is wrong, whic
         { status: 'error', code: 'dataspace.analytics_off' },
     ];
     expect(refusalOf(answers as Parameters<typeof refusalOf>[0])).toEqual(answers[1]);
+});
+
+it('takes the time off a block and a check read again on their own, and leaves the others', () => {
+    const check = (name: string, status: 'pass' | 'fail' | 'unknown', at: number) => ({
+        ...{ name, label: name, status, at },
+        ...(status === 'unknown' ? { reasonCode: 'busy' as const } : {}),
+    });
+    const first = run(1, { a: ok, b: ok }, { checks: [check('c', 'pass', 1), check('d', 'pass', 1)] });
+    const second = keepAll(first);
+    expect(second.kept).toEqual({ blocks: { a: 1, b: 1 }, checks: { c: 1, d: 1 } });
+    const now = { ...ok, result: { ...(ok as { result: object }).result } } as BlockAnswer;
+    const one = keepOthers(second, { blocks: { a: now }, checks: [check('c', 'fail', 2)], at: 2 });
+    expect(one.blocks.a).toBe(now);
+    expect(one.checks.map(({ name, status }) => [name, status])).toEqual([
+        ['c', 'fail'],
+        ['d', 'pass'],
+    ]);
+    expect(one.kept).toEqual({ blocks: { b: 1 }, checks: { d: 1 } });
+    // Busy again: it stays from when it was read.
+    const still = keepOthers(one, { blocks: { b: busy }, checks: [check('d', 'unknown', 3)], at: 3 });
+    expect([still.blocks.b, still.kept]).toEqual([ok, one.kept]);
+    // With the last one read, nothing is from before.
+    const both = keepOthers(still, { blocks: { b: now }, checks: [check('d', 'pass', 4)], at: 4 });
+    expect(both).not.toHaveProperty('kept');
+    // One no longer allowed isn't kept, nor its time.
+    const lost: BlockAnswer = { status: 'no_access', source: 'orders' };
+    expect(keepOthers(second, { blocks: { a: lost, b: now }, checks: [], at: 5 })).toMatchObject({
+        blocks: { a: lost },
+        kept: { blocks: {}, checks: { c: 1, d: 1 } },
+    });
+});
+
+it('says of a figure read again on its own when that was, however it is kept later', () => {
+    const minute = 60_000;
+    const first = run(0, { by_month: ok, by_region: ok });
+    const again = keepOthers(first, { blocks: { by_region: ok }, checks: [], at: 10 * minute });
+    expect(again).toMatchObject({ at: 0, again: { by_region: 10 * minute } });
+    expect(again).not.toHaveProperty('kept');
+    const from = { by_region: 10 * minute };
+    const later = { blocks: { by_region: busy }, checks: [], at: 20 * minute };
+    const own = keepOthers(again, later);
+    expect(own.kept!.blocks).toEqual(from);
+    expect(keepFigures(again, run(20 * minute, { by_month: ok, by_region: busy })).kept!.blocks).toEqual(from);
+    expect(keepAll(again).kept!.blocks).toEqual({ by_month: 0, ...from });
+    // The rest of the page is older than it: the line over the page doesn't say otherwise.
+    const def = readDashboardDefinition({
+        ...salesDashboard,
+        layout: { rows: [{ blocks: ['by_month', 'by_region'] }] },
+    })!;
+    expect(keptFigures(def, own)).toEqual({ count: 1, since: 0, later: true, updated: false });
+    // A run of the whole page starts over.
+    expect(keepFigures(again, run(30 * minute, { by_month: ok, by_region: ok }))).not.toHaveProperty('again');
 });

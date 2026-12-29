@@ -14,6 +14,7 @@ import type { NewBlock } from './use-gesture';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { cn } from '@/lib/utils';
 
 /** A block as it would look, small: the real component with the person's own data, seen but not used. */
 function Preview({
@@ -80,6 +81,7 @@ export function Gallery({
     placed,
     pages,
     phone,
+    underBar,
     onBring,
     onAdd,
     onClose,
@@ -92,6 +94,8 @@ export function Gallery({
     placed: ReadonlySet<string>;
     pages: readonly { id: string; spaceId: string; title: string }[];
     phone: boolean;
+    /** The canvas's controls float at the top of the view: start below them. */
+    underBar?: boolean;
     onBring: (event: React.PointerEvent, block: NewBlock) => void;
     onAdd: (block: NewBlock) => void;
     onClose: () => void;
@@ -143,6 +147,7 @@ export function Gallery({
         <motion.aside
             data-gallery
             data-nodrag
+            data-covers={phone ? undefined : 'right'}
             aria-label={t('shell.home:now.gallery.title')}
             initial={reduced ? false : phone ? { y: '100%' } : { x: '105%' }}
             animate={{ x: 0, y: 0 }}
@@ -151,7 +156,10 @@ export function Gallery({
             className={
                 phone
                     ? 'fixed inset-x-0 bottom-0 z-40 flex h-[55dvh] flex-col rounded-t-2xl border-t bg-background shadow-2xl'
-                    : 'fixed top-16 right-3 bottom-3 z-40 flex w-72 flex-col rounded-2xl border bg-background shadow-2xl'
+                    : cn(
+                          'fixed right-3 bottom-3 z-40 flex w-72 flex-col rounded-2xl border bg-background shadow-2xl',
+                          underBar ? 'top-36' : 'top-16',
+                      )
             }
         >
             <header className="flex items-center justify-between border-b px-3 py-2">

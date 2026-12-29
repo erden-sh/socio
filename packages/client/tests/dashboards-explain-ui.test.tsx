@@ -1,0 +1,547 @@
+// @vitest-environment jsdom
+import axe from 'axe-core';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import type { DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
+import type { DashboardExplainResponse, ExplainedFigure } from '@socio/shared/dashboards/explain';
+import type { WorkspaceState } from '@socio/shared/types';
+
+import { DashboardPage } from '../src/modules/dashboards/DashboardPage';
+import { ShellContext, type Shell } from '../src/shell/shell-context';
+
+// "How it's worked out": the button in a card's corner and its panel. Nothing
+// is asked before it opens, and nothing goes on once it closes.
+
+declare global {
+    var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+} as unknown as typeof ResizeObserver;
+
+const usd = { unit: 'money', currency: 'USD', minorUnits: true } as const;
+const info = (label: string) => ({
+    ...{ version: 1, label, meaning: `What ${label} means.`, ownerUserId: 'u-bob', reads: true },
+    unit: { ...usd, basis: 'collected' as const },
+});
+const tiles = (metric: string) => ({
+    ...{ type: 'tiles', title: `Tile ${metric}`, query: { source: 's', measures: [{ name: metric, op: 'count' }] } },
+    tiles: [{ measure: metric, label: metric === 'net' ? 'Net sales' : 'Rows' }],
+});
+const table = {
+    ...{ type: 'table', title: 'By region', label: { column: 'region', label: 'Region' } },
+    query: { source: 's', groupBy: ['region'], measures: ['net', 'fees'].map((name) => ({ name, op: 'count' })) },
+    columns: ['net', 'fees'].map((column) => ({ column, label: column })),
+};
+const dashboard = (metrics: boolean, version = 3): DashboardResponse => ({
+    schema: 1,
+    dashboard: {
+        ...{
+            id: 'db1',
+            title: 'Acme',
+            spaceId: null,
+            ownerUserId: 'u-ada',
+            status: 'published',
+            version,
+            updatedAt: 1,
+        },
+        ...{ canEdit: false, canPublish: false },
+        definition: {
+            ...{ schema: 1, title: 'Acme', sources: { s: { dataset: 'd1', table: 'payments' } } },
+            layout: { rows: [{ blocks: ['total', 'plain'] }, { blocks: ['regions'] }] },
+            blocks: { total: tiles('net'), plain: tiles('rows'), regions: table },
+        },
+        ...(metrics
+            ? {
+                  metrics: {
+                      names: { net: info('Net sales'), fees: info('Fees') },
+                      blocks: { total: ['net'], regions: ['net', 'fees'] },
+                  },
+              }
+            : {}),
+    },
+    state: null,
+});
+const money = (name: string) => ({
+    ...{ name, label: name, role: 'measure', kind: 'currency', currency: 'USD', minorUnits: true },
+});
+const result = (net: number) => ({
+    ...{ engine: 'sqlite', columns: [money('net'), money('fees')], rows: [{ values: { net, fees: 5 } }] },
+    ...{ totals: { net, fees: 5 }, truncated: false, timeZone: 'UTC', today: '2025-12-01' },
+    ...{ sourceRange: { from: null, to: null }, at: 1, cached: false },
+});
+const run = (net: number, blocks = ['total', 'plain', 'regions']) =>
+    ({
+        ...{ schema: 1, version: 3, params: { region: 'north' }, timeZone: 'UTC', checks: [], at: 1 },
+        blocks: Object.fromEntries(blocks.map((name) => [name, { status: 'ok', result: result(net) }])),
+    }) as unknown as DashboardRunResponse;
+
+const definition = {
+    schema: 1,
+    metric: 'net',
+    label: 'Net sales',
+    kind: 'flow',
+    value: { sub: ['charges', 'refunds'] },
+};
+const figure = (more: Partial<ExplainedFigure> = {}) =>
+    ({
+        ...{ status: 'ok', value: 125_050, timeZone: 'UTC', at: 1 },
+        range: { from: '2025-11-01', to: '2025-11-30' },
+        reads: [
+            {
+                ...{ metric: 'net', version: 1, label: 'Net sales', meaning: '', ownerUserId: 'u-bob', kind: 'flow' },
+                ...{
+                    unit: { ...usd, basis: 'collected' },
+                    value: 125_050,
+                    arithmetic: { sub: ['charges', 'refunds'] },
+                },
+                measures: [
+                    { name: 'charges', op: 'sum', value: 150_050, unit: usd, rows: 2 },
+                    { name: 'refunds', op: 'sum', value: 25_000, unit: usd, rows: 1 },
+                ],
+                data: { dataset: 'd1', name: 'Acme sales', table: 'payments' },
+                datedBy: ['paid_on'],
+                leftOut: [
+                    { label: 'Test orders', rows: 3, value: 300 },
+                    { label: 'Old ones', rows: null, value: null },
+                ],
+                definition,
+            },
+        ],
+        ...more,
+    }) as ExplainedFigure;
+const explained = (answer: DashboardExplainResponse['answer'], version = 3): DashboardExplainResponse => ({
+    schema: 1,
+    version,
+    metric: { metric: 'net', ...info('Net sales') },
+    answer,
+});
+
+let host: HTMLDivElement;
+let root: Root;
+let asked: Array<{ path: string; body: Record<string, unknown>; signal?: AbortSignal | null }>;
+let server: {
+    dashboard: DashboardResponse;
+    run: DashboardRunResponse;
+    explain: (metric: string) => unknown;
+    refresh?: () => unknown;
+};
+
+beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    asked = [];
+    server = { dashboard: dashboard(true), run: run(125_050), explain: () => explained(figure()) };
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+        const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+        asked.push({ path, body, signal: init?.signal });
+        const answer = path.endsWith('/explain')
+            ? await server.explain(body.metric)
+            : path.endsWith('/run')
+              ? body.blocks
+                  ? ((await server.refresh?.()) ?? run(130_000, body.blocks))
+                  : server.run
+              : path.endsWith('/people/lookup')
+                ? { schema: 1, users: { 'u-bob': { name: 'Bob', avatar: null, active: true } } }
+                : path === '/api/dashboards/db1'
+                  ? server.dashboard
+                  : {};
+        return answer instanceof Response ? answer : Response.json(answer);
+    });
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+});
+afterEach(() => {
+    act(() => root.unmount());
+    document.body.innerHTML = '';
+    vi.unstubAllGlobals();
+});
+
+async function until(check: () => boolean, what: string) {
+    for (let i = 0; i < 200; i++) {
+        if (check()) {
+            return;
+        }
+        await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
+    throw new Error(`Timed out waiting for ${what}: ${document.body.textContent}`);
+}
+async function page() {
+    const shell = {
+        workspace: {
+            user: { id: 'u-ada', name: 'Ada', role: 'member' },
+            flags: { on: ['dashboards', 'metrics'] },
+            spaces: [],
+            dots: [],
+        } as unknown as WorkspaceState,
+    } as unknown as Shell;
+    const router = createMemoryRouter([{ path: '/dashboards/:id', element: <DashboardPage id="db1" /> }], {
+        initialEntries: ['/dashboards/db1'],
+    });
+    act(() =>
+        root.render(
+            <ShellContext.Provider value={shell}>
+                <RouterProvider router={router} />
+            </ShellContext.Provider>,
+        ),
+    );
+    await until(() => !!host.querySelector('[data-block="regions"] tbody tr'), 'the figures');
+}
+const buttons = () => [...host.querySelectorAll<HTMLButtonElement>('.block-explain')];
+const panel = () => document.querySelector<HTMLElement>('[data-slot="explain-panel"]');
+const explains = () => asked.filter(({ path }) => path.endsWith('/explain'));
+const open = async (at = 0) => {
+    buttons()[at]!.focus();
+    await act(async () => buttons()[at]!.click());
+    await until(() => !!panel(), 'the panel');
+};
+const escape = () =>
+    act(async () => {
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+
+it('has a button on each card over a metric, and none without metrics', async () => {
+    await page();
+    // Not on the tile that counts rows itself.
+    expect(buttons().map((button) => button.getAttribute('aria-label'))).toEqual([
+        'How it’s worked out: Net sales',
+        'How it’s worked out: By region',
+    ]);
+    expect(explains()).toEqual([]);
+    act(() => root.unmount());
+    root = createRoot(host);
+    server.dashboard = dashboard(false);
+    await page();
+    expect(buttons()).toEqual([]);
+});
+
+it('opens to the figure and what it means, and gives the focus back', async () => {
+    await page();
+    await open();
+    await until(() => panel()!.textContent!.includes('Defined byBob'), 'the owner');
+    expect(explains()[0]!.body).toEqual({ block: 'total', metric: 'net', params: { region: 'north' } });
+    // Dates are written with thin spaces.
+    const text = panel()!.textContent!.replaceAll(/\s/g, ' ');
+    expect(panel()!.querySelector('.explain-figure')!.textContent).toBe('$1,251');
+    expect(text).toContain('Collected');
+    expect(text).toContain('Nov 1 – 30, 2025');
+    expect(text).toContain('What Net sales means.');
+    expect(text).not.toContain('This is now');
+    const { violations } = await axe.run(panel()!, { rules: { 'color-contrast': { enabled: false } } });
+    expect(violations.map((one) => one.id)).toEqual([]);
+    await escape();
+    await until(() => !panel(), 'the panel closed');
+    await until(() => document.activeElement === buttons()[0], 'the focus back on its button');
+    expect(explains()).toHaveLength(1);
+});
+
+it('ends the request when the panel closes, and when the page is left', async () => {
+    server.explain = () => new Promise(() => {});
+    await page();
+    await open();
+    expect(explains()[0]!.signal!.aborted).toBe(false);
+    await escape();
+    expect(explains()[0]!.signal!.aborted).toBe(true);
+    await until(() => !panel(), 'the panel closed');
+    await open();
+    expect(explains()).toHaveLength(2);
+    act(() => root.unmount());
+    expect(explains()[1]!.signal!.aborted).toBe(true);
+    root = createRoot(host);
+});
+
+it('says what a figure is now when it changed, and refreshes only its block', async () => {
+    server.explain = () => explained(figure({ value: 130_000 }));
+    await page();
+    await open();
+    await until(() => panel()!.textContent!.includes('This is now $1,300.'), 'the note');
+    const again = asked.filter(({ path, body }) => path.endsWith('/run') && body.blocks);
+    expect(again.map(({ body }) => body)).toEqual([{ params: { region: 'north' }, blocks: ['total'], fresh: true }]);
+    await until(() => host.querySelector('.tile-value')!.textContent === '$1,300', 'the tile');
+    // The table kept its own, and the note stays.
+    expect(host.querySelector('[data-block="regions"]')!.textContent).toContain('$1,251');
+    expect(panel()!.textContent).toContain('This is now $1,300. The dashboard shows it too.');
+    expect(explains()).toHaveLength(1);
+});
+
+it('doesn’t say the dashboard shows it when refreshing its block fails', async () => {
+    server.explain = () => explained(figure({ value: 130_000 }));
+    const refused = (code: string) => ({ ...run(0), blocks: { total: { status: 'error', code } } });
+    const refreshed = () => asked.filter(({ path, body }) => path.endsWith('/run') && body.blocks).length;
+    server.refresh = () => refused('dataspace.analytics_busy');
+    await page();
+    await open();
+    await until(() => refreshed() === 1, 'the refresh');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    // The block keeps the figure it had.
+    expect(host.querySelector('.tile-value')!.textContent).toBe('$1,251');
+    expect(panel()!.textContent).toContain('This is now $1,300.');
+    expect(panel()!.textContent).not.toContain('The dashboard shows it too');
+    await escape();
+    await until(() => !panel(), 'the panel closed');
+    // Not when its unit has changed: then it means something else.
+    server.refresh = () => refused('dashboards.figure_changed');
+    await open();
+    await until(() => !host.querySelector('[data-block="total"] .tile-value'), 'the block without its figure');
+    expect(panel()!.textContent).not.toContain('The dashboard shows it too');
+});
+
+it('loads the dashboard again when someone saved it since', async () => {
+    // Version 4 has another region as its default.
+    server.explain = () => {
+        const second = explains().length > 1;
+        server.dashboard = dashboard(true, 4);
+        server.run = { ...run(77_700), version: 4, params: { region: 'south' } };
+        return explained(figure({ value: second ? 77_700 : 1 }), 4);
+    };
+    await page();
+    await open();
+    await until(() => panel()!.querySelector('.explain-figure')?.textContent === '$777', 'the newer figure');
+    // Asked again with the settings the page has now, and only once.
+    expect(explains().map(({ body }) => body.params)).toEqual([{ region: 'north' }, { region: 'south' }]);
+    expect(asked.filter(({ path }) => path === '/api/dashboards/db1')).toHaveLength(2);
+    expect(panel()!.textContent).not.toContain('This is now');
+});
+
+it('asks for a newer version once, also when the page doesn’t get it', async () => {
+    server.explain = () => explained(figure({ value: 1 }), 4);
+    await page();
+    await open();
+    await until(() => asked.filter(({ path }) => path === '/api/dashboards/db1').length === 2, 'the load');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(asked.filter(({ path }) => path === '/api/dashboards/db1')).toHaveLength(2);
+});
+
+it('closes when the newer version no longer shows the figure', async () => {
+    server.explain = async () => {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        const newer = dashboard(true, 4);
+        newer.dashboard.metrics!.blocks = { regions: ['net'] };
+        server.dashboard = newer;
+        server.run = { ...run(1), version: 4 };
+        return explained(figure({ value: 1 }), 4);
+    };
+    await page();
+    await open();
+    await until(() => !panel(), 'the panel closed');
+});
+
+it('never puts an older refresh over a newer one, and takes the checks that ran with it', async () => {
+    const check = (status: string) => ({ name: 'c', label: 'C', severity: 'error', kind: 'compare', status });
+    server.run = { ...server.run, checks: [check('pass')] } as never;
+    const waiting: Array<(answer: unknown) => void> = [];
+    server.refresh = () => new Promise((resolve) => waiting.push(resolve));
+    const answer = (net: number, status: string) => ({ ...run(net, ['total']), checks: [check(status)] });
+    const tile = () => host.querySelector('.tile-value')!.textContent;
+    await page();
+    for (const value of [130_000, 140_000]) {
+        server.explain = () => explained(figure({ value }));
+        await open();
+        await until(() => panel()!.textContent!.includes('This is now'), 'the note');
+        await escape();
+        await until(() => !panel(), 'the panel closed');
+    }
+    expect(waiting).toHaveLength(2);
+    expect(host.textContent).toContain('All checks pass');
+    await act(async () => waiting[1]!(answer(140_000, 'fail')));
+    await until(() => tile() === '$1,400', 'the newer figure');
+    expect(host.textContent).toContain('1 check failing');
+    await act(async () => waiting[0]!(answer(130_000, 'pass')));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(tile()).toBe('$1,400');
+    expect(host.textContent).toContain('1 check failing');
+});
+
+it('takes a newer check that has no result over an older one that passed', async () => {
+    const check = (more: object) => ({ name: 'c', label: 'C', severity: 'error', kind: 'compare', ...more });
+    server.run = { ...server.run, checks: [check({ status: 'pass' })] } as never;
+    const waiting: Array<(answer: unknown) => void> = [];
+    server.refresh = () => new Promise((resolve) => waiting.push(resolve));
+    const answer = (more: object) => ({ ...run(140_000, ['total']), checks: [check(more)] });
+    await page();
+    for (const value of [130_000, 140_000]) {
+        server.explain = () => explained(figure({ value }));
+        await open();
+        await until(() => panel()!.textContent!.includes('This is now'), 'the note');
+        await escape();
+        await until(() => !panel(), 'the panel closed');
+    }
+    await act(async () => waiting[1]!(answer({ status: 'unknown', reasonCode: 'no_access' })));
+    await until(() => host.textContent!.includes('1 check can’t run'), 'the check without a result');
+    await act(async () => waiting[0]!(answer({ status: 'pass' })));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(host.textContent).toContain('1 check can’t run');
+    expect(host.textContent).not.toContain('All checks pass');
+});
+
+it('tells whole amounts apart however large, and not sums that differ in their last digit', async () => {
+    const large = 1_000_000_000_000;
+    // The second pair is half a cent off each, and shown a dollar apart.
+    for (const [before, now] of [
+        [large, large + 100],
+        [large + 49.5, large + 50.5],
+    ] as const) {
+        server.run = run(before);
+        server.explain = () => explained(figure({ value: now }));
+        // The refresh brings another figure than the panel's.
+        server.refresh = () => run(before, ['total']);
+        asked = [];
+        await page();
+        await open();
+        await until(() => panel()!.textContent!.includes('This is now $10,000,000,001.'), 'the note');
+        await until(() => asked.some(({ path, body }) => path.endsWith('/run') && body.blocks), 'the refresh');
+        await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+        expect(panel()!.textContent).not.toContain('The dashboard shows it too');
+        act(() => root.unmount());
+        root = createRoot(host);
+    }
+    server.run = run(0.3);
+    server.explain = () => explained(figure({ value: 0.1 + 0.2 }));
+    await page();
+    await open();
+    await until(() => !!panel()!.querySelector('.explain-figure'), 'the figure');
+    expect(panel()!.textContent).not.toContain('This is now');
+});
+
+it('offers each of a card’s metrics', async () => {
+    await page();
+    await open(1);
+    const choices = () => [...panel()!.querySelectorAll<HTMLButtonElement>('.explain-choice button')];
+    expect(choices().map((choice) => [choice.textContent, choice.ariaPressed])).toEqual([
+        ['Net sales', 'true'],
+        ['Fees', 'false'],
+    ]);
+    server.explain = (metric) => ({
+        ...explained(figure({ value: 500 })),
+        metric: { metric, ...info(metric === 'fees' ? 'Fees' : 'Net sales') },
+    });
+    await act(async () => choices()[1]!.click());
+    await until(() => panel()!.querySelector('.explain-figure')?.textContent === '$5', 'the other figure');
+    expect(panel()!.querySelector('h2')!.textContent).toContain('Fees');
+    expect(panel()!.textContent).toContain('What Fees means.');
+    expect(panel()!.textContent).not.toContain('What Net sales means.');
+    expect(explains().map(({ body }) => body.metric)).toEqual(['net', 'fees']);
+    expect(explains()[0]!.signal!.aborted).toBe(true);
+});
+
+it('tells who can’t read the data what it means and whom to ask', async () => {
+    server.explain = () => explained({ status: 'no_access', source: 'payments' });
+    await page();
+    await open();
+    await until(() => panel()!.textContent!.includes('Ask them about access'), 'whom to ask');
+    const text = panel()!.textContent!;
+    expect(text).toContain('You don’t have access to payments, so there is no figure to show.');
+    expect(text).toContain('Bob defined this figure.');
+    expect(text).toContain('What Net sales means.');
+    expect(panel()!.querySelector('.explain-figure')).toBeNull();
+});
+
+it('says why a figure is empty, and what the server refuses, with a way to try again', async () => {
+    server.run = run(null as never);
+    const [read] = figure().reads;
+    const empty = { value: null, empty: 'no_rows' as const };
+    server.explain = () => explained(figure({ ...empty, reads: [{ ...read!, ...empty }] }));
+    await page();
+    await open();
+    await until(() => panel()!.textContent!.includes('No figure: no rows count in this period.'), 'the reason');
+    expect(panel()!.querySelector('.explain-figure')).toBeNull();
+    expect(panel()!.textContent).not.toContain('This has changed');
+    await escape();
+    await until(() => !panel(), 'the panel closed');
+    server.explain = () =>
+        explained({ status: 'error', code: 'dashboards.figure_changed', message: 'Its amounts changed.' });
+    await open();
+    await until(() => !!panel()!.querySelector('[role="alert"]'), 'the refusal');
+    expect(panel()!.textContent).toContain('Its amounts changed.');
+    server.explain = () => explained(figure());
+    await act(async () => panel()!.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+    await until(() => !!panel()!.querySelector('.explain-figure'), 'the figure');
+});
+
+it('says which day a level is from, that a period isn’t over, and which rows lack an amount', async () => {
+    server.explain = () => explained(figure({ range: null, asOf: '2025-12-01' }));
+    await page();
+    await open();
+    await until(() => panel()!.textContent!.includes('As of Dec 1, 2025'), 'the day');
+    await escape();
+    await until(() => !panel(), 'the panel closed');
+    const missing = [
+        { metric: 'net', measure: 'charges', rows: 2 },
+        { metric: 'net', measure: 'refunds', rows: 1 },
+    ];
+    const range = { from: '2025-11-01', to: '2025-11-30', partial: true as const };
+    // A period and a day at once: sales in November over what is in stock now.
+    server.explain = () => explained(figure({ range, missing, asOf: '2025-12-01' }));
+    await open();
+    await until(() => panel()!.textContent!.includes(', so far'), 'the period');
+    expect(panel()!.textContent).toContain('As of Dec 1, 2025');
+    expect(panel()!.textContent).toContain('Charges: 2 rows have no amount, so they aren’t counted there.');
+    expect(panel()!.textContent).toContain('Refunds: 1 row has no amount, so it isn’t counted there.');
+});
+
+it('takes "from before" off a block it refreshed, and leaves it on one that is still busy', async () => {
+    const busy = { status: 'error', code: 'dataspace.analytics_busy' };
+    const card = () => host.querySelector('[data-block="total"]')!.textContent!;
+    const old = 'From ';
+    /** The line at the top, which counts the blocks with older figures. */
+    const line = () => host.querySelector('[data-slot="dashboard-kept"]')!.textContent;
+    await page();
+    expect(card()).not.toContain(old);
+    // Refresh finds the server busy: the tile keeps its figure and says since when.
+    server.run = {
+        ...{ ...server.run, at: 600_001 },
+        blocks: { ...server.run.blocks, total: busy, regions: busy },
+    } as never;
+    const refresh = [...host.querySelectorAll('button')].find((button) => button.textContent!.includes('Refresh'))!;
+    await act(async () => refresh.click());
+    await until(() => card().includes(old), 'the time of the kept figure');
+    expect(card()).toContain('$1,251');
+    expect(line()).toMatch(/^Updated .*, 2 blocks from /);
+    /** A refused refresh puts these words there anew, to be said again (`dashboards-page-ui.test.tsx`). */
+    const words = host.querySelector('[data-slot="dashboard-kept"]')!.firstChild;
+
+    server.explain = () => explained(figure({ value: 130_000 }));
+    server.refresh = () => ({ ...run(0), blocks: { total: busy } });
+    await open();
+    await until(() => panel()!.textContent!.includes('This is now $1,300.'), 'the note');
+    await until(() => asked.some(({ path, body }) => path.endsWith('/run') && body.blocks), 'the refresh');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(card()).toContain('$1,251');
+    expect(card()).toContain(old);
+    expect(line()).toMatch(/, 2 blocks from /);
+    // Nobody asked to refresh the page, so nothing is said of it: behind the open panel it isn't read out either.
+    const status = host.querySelector('[data-slot="dashboard-kept"]')!;
+    expect(status.firstChild).toBe(words);
+    expect(status.closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(panel()!.textContent).not.toContain('The dashboard shows it too');
+    await escape();
+    await until(() => !panel(), 'the panel closed');
+
+    server.refresh = undefined;
+    await open();
+    await until(() => panel()!.textContent!.includes('The dashboard shows it too.'), 'the page with it');
+    expect(card()).toContain('$1,300');
+    expect(card()).not.toContain(old);
+    expect(line()).toMatch(/^Updated .*, 1 block from /);
+    expect(status.firstChild).toBe(words);
+    expect(status.closest('[aria-hidden="true"]')).not.toBeNull();
+});
+
+it('stops the refresh of a block when the page is left', async () => {
+    server.explain = () => explained(figure({ value: 130_000 }));
+    server.refresh = () => new Promise(() => {});
+    await page();
+    await open();
+    const refresh = () => asked.find(({ path, body }) => path.endsWith('/run') && body.blocks);
+    await until(() => !!refresh(), 'the refresh');
+    expect(refresh()!.signal!.aborted).toBe(false);
+    act(() => root.unmount());
+    expect(refresh()!.signal!.aborted).toBe(true);
+    root = createRoot(host);
+});

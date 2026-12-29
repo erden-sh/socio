@@ -166,10 +166,11 @@ export function formatExact(value: SpecCell, column: FigureColumn | undefined): 
             ? { style: 'currency', currency: money }
             : { ...(column?.kind === 'percent' ? { style: 'percent' } : {}), maximumFractionDigits: 2 },
     );
-    if (typeof value === 'string' && /^-?\d+$/.test(value)) {
-        // As text, which is formatted digit by digit: a number would round it.
+    const digits = String(value);
+    if (/^-?\d+$/.test(digits)) {
+        // As text, which is formatted digit by digit: dividing a number by 100 may lose its last cent.
         const places = money && column?.minorUnits ? (format.resolvedOptions().maximumFractionDigits ?? 2) : 0;
-        return format.format(movePoint(value, places) as Intl.StringNumericLiteral);
+        return format.format(movePoint(digits, places) as Intl.StringNumericLiteral);
     }
     return format.format(amountOf(Number(value), column));
 }
@@ -425,6 +426,12 @@ export function chartNote(
                 : { key: 'earlier-more', values: { name, count: uneven.length } };
     return partial ? { key: 'note-both', values: { partial, earlier } } : earlier;
 }
+
+/**
+ * A chart's note as a screen reader says it: without the asterisk before it,
+ * which only points at the ones on the axis, and those aren't read.
+ */
+export const spokenNote = (words: string) => words.replace(/^\*\s*/, '');
 
 /** A check's state: unknown when its query failed or the viewer can't read a side. */
 export type CheckStatus = 'pass' | 'fail' | 'unknown';
