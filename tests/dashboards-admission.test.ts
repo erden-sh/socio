@@ -131,7 +131,7 @@ const wide = (dataset: string, blocks: number, choices: number) => ({
 
 it('caps the specs one check runs, and says so', async () => {
     const f = await fixture();
-    const answer = f.service.validate('alice', wide(f.dataset, 40, 8));
+    const answer = await f.service.validate('alice', wide(f.dataset, 40, 8));
     expect(answer.ok).toBe(false);
     expect(answer.problems.map((p) => p.message).join('\n')).toContain(
         `more than ${DASHBOARD_LIMITS.liveChecks} different queries`,
@@ -139,7 +139,7 @@ it('caps the specs one check runs, and says so', async () => {
     expect(f.counts.validate).toBeLessThanOrEqual(DASHBOARD_LIMITS.liveChecks);
     // A definition inside the cap is checked as it was.
     f.counts.validate = 0;
-    expect(f.service.validate('alice', wide(f.dataset, 10, 8))).toEqual({ ok: true, problems: [] });
+    expect(await f.service.validate('alice', wide(f.dataset, 10, 8))).toEqual({ ok: true, problems: [] });
     expect(f.counts.validate).toBe(80);
 });
 
@@ -147,11 +147,11 @@ it('rate-limits the checks a person asks', async () => {
     const f = await fixture();
     const small = wide(f.dataset, 1, 2);
     for (let i = 0; i < DASHBOARD_LIMITS.validationsPerMinute; i++) {
-        expect(f.service.validate('alice', small).ok).toBe(true);
+        expect((await f.service.validate('alice', small)).ok).toBe(true);
     }
-    expect(() => f.service.validate('alice', small)).toThrow(/Too many dashboard checks/);
+    await expect(f.service.validate('alice', small)).rejects.toThrow(/Too many dashboard checks/);
     // Another person has their own.
-    expect(f.service.validate('bob', small).problems.length).toBeGreaterThanOrEqual(0);
+    expect((await f.service.validate('bob', small)).problems.length).toBeGreaterThanOrEqual(0);
 });
 
 it('reruns only the blocks a parameter change touches: the others answer from the spec cache', async () => {
@@ -176,14 +176,14 @@ it('reruns only the blocks a parameter change touches: the others answer from th
 it('counts the specs of an unreadable source to the cap, and checks each once', async () => {
     const f = await fixture();
     // Bob can't read Alice's dataset: every check of it is refused, and none may escape the cap.
-    const answer = f.service.validate('bob', wide(f.dataset, 40, 8));
+    const answer = await f.service.validate('bob', wide(f.dataset, 40, 8));
     expect(f.counts.validate).toBeLessThanOrEqual(DASHBOARD_LIMITS.liveChecks);
     expect(answer.problems).toContainEqual(
         expect.objectContaining({ code: 'dashboards.check_limit', params: { max: DASHBOARD_LIMITS.liveChecks } }),
     );
     // A small definition on the same source is checked once per spec, and says the source is unreadable.
     f.counts.validate = 0;
-    const small = f.service.validate('bob', wide(f.dataset, 1, 2));
+    const small = await f.service.validate('bob', wide(f.dataset, 1, 2));
     expect(f.counts.validate).toBe(2);
     expect(small.problems.map((p) => p.message).join()).toContain('can’t read the source');
 });
@@ -223,7 +223,7 @@ const segmented = (dataset: string, tables: number, rules: number, choices: numb
 it('counts the probes of table details to the cap: segment rules and switches together', async () => {
     const f = await fixture();
     // Five tables of 50 rules: the rules alone are 250 distinct checks.
-    const answer = f.service.validate('alice', segmented(f.dataset, 5, 50, 2));
+    const answer = await f.service.validate('alice', segmented(f.dataset, 5, 50, 2));
     expect(answer.ok).toBe(false);
     expect(answer.problems).toContainEqual(
         expect.objectContaining({ code: 'dashboards.check_limit', params: { max: DASHBOARD_LIMITS.liveChecks } }),
@@ -232,7 +232,7 @@ it('counts the probes of table details to the cap: segment rules and switches to
     // Inside the cap, every probe is checked once, however many switch values repeat it.
     f.counts.validate = 0;
     f.validated.length = 0;
-    expect(f.service.validate('alice', segmented(f.dataset, 2, 10, 4))).toEqual({ ok: true, problems: [] });
+    expect(await f.service.validate('alice', segmented(f.dataset, 2, 10, 4))).toEqual({ ok: true, problems: [] });
     // Per table: its query at each of 4 switch values and one probe per rule (the same at every value); the one detail both tables share.
     expect(f.counts.validate).toBe(2 * (4 + 10) + 1);
     expect(new Set(f.validated).size).toBe(f.validated.length);

@@ -221,6 +221,7 @@ const GUARD_USES: Record<string, number> = {
     'src/server/dataspace/routes.ts': 4,
     'src/server/domains/routes.ts': 3,
     'src/server/dots/dot-admin.ts': 3,
+    'src/server/erden/routes.ts': 3,
     'src/server/flags/contract.ts': 1,
     'src/server/flags/module.ts': 1,
     'src/server/flags/routes.ts': 10,
