@@ -235,7 +235,7 @@ async function upload(
     // audits the socio's read), and checked by its bytes.
     const actor = { kind: 'dot' as const, userId: turn.userId, dotId: turn.dot.id, threadId: turn.threadId };
     const results = new Map<number, FileResult>();
-    const pending: Array<{ index: number; bytes: Uint8Array; file: PayloadFile; alt: string }> = [];
+    const pending: Array<{ index: number; path: string; bytes: Uint8Array; file: PayloadFile; alt: string }> = [];
     const seen = new Map<string, number>();
     for (const [index, asked] of input.files.entries()) {
         turn.check();
@@ -266,6 +266,8 @@ async function upload(
             }
             pending.push({
                 index,
+                // As the call names it, in every result: a retry names it so again.
+                path: asked.path,
                 bytes: data,
                 alt: asked.alt ?? name,
                 file: {
@@ -336,7 +338,7 @@ async function upload(
     });
     const waiting = (status: 'waiting_for_approval' | 'denied', message: string) => {
         for (const item of pending) {
-            results.set(item.index, failure(item.file.path, message, status));
+            results.set(item.index, failure(item.path, message, status));
         }
     };
     if (outcome.status === 'denied') {
@@ -402,13 +404,13 @@ async function upload(
                 bytes: item.bytes,
                 dotId: turn.dot.id,
             });
-            results.set(item.index, success(item.file.path, uploaded, item.alt));
+            results.set(item.index, success(item.path, uploaded, item.alt));
         } catch (error) {
             const message = refusal(error);
             if (message === undefined) {
                 throw error;
             }
-            results.set(item.index, failure(item.file.path, message));
+            results.set(item.index, failure(item.path, message));
         }
     }
     return answer();
