@@ -1779,11 +1779,11 @@ it('compresses every kept revision body, keeping every row and column (pages 7)'
             .prepare("SELECT version, name FROM schema_migrations WHERE module='pages' ORDER BY version DESC LIMIT 1")
             .get(),
         // Later additive steps preserve migration 7's compression guarantees.
-    ).toEqual({ version: 15, name: 'folder search rows without body' });
+    ).toEqual({ version: 16, name: 'page revision last save' });
     expect(revisionSchema(db)).toEqual([
         {
             name: 'page_revisions',
-            sql: 'CREATE TABLE page_revisions(id INTEGER PRIMARY KEY, pageId TEXT NOT NULL, spaceId TEXT NOT NULL, revision INTEGER NOT NULL, title TEXT NOT NULL, body BLOB NOT NULL, encoding TEXT NOT NULL, authorId TEXT, createdAt INTEGER NOT NULL, replacedAt INTEGER NOT NULL)',
+            sql: 'CREATE TABLE page_revisions(id INTEGER PRIMARY KEY, pageId TEXT NOT NULL, spaceId TEXT NOT NULL, revision INTEGER NOT NULL, title TEXT NOT NULL, body BLOB NOT NULL, encoding TEXT NOT NULL, authorId TEXT, createdAt INTEGER NOT NULL, replacedAt INTEGER NOT NULL, savedAt INTEGER)',
         },
         REVISION_INDEX,
     ]);
@@ -1804,9 +1804,9 @@ it('compresses every kept revision body, keeping every row and column (pages 7)'
         .prepare('SELECT *, typeof(body) AS type, length(body) AS size FROM page_revisions ORDER BY id')
         .all()
         .map((row) => ({ ...row }));
-    expect(stored.map(({ body: _body, encoding: _encoding, type: _t, size: _s, ...row }) => row)).toEqual(
-        v6.map(({ body: _body, ...row }) => row),
-    );
+    expect(
+        stored.map(({ body: _body, encoding: _encoding, type: _t, size: _s, savedAt: _saved, ...row }) => row),
+    ).toEqual(v6.map(({ body: _body, ...row }) => row));
     expect(stored.map(({ id, encoding, type }) => [id, encoding, type])).toEqual([
         [3, 'br', 'blob'],
         [7, 'utf8', 'blob'],
@@ -1921,6 +1921,12 @@ it('compresses the revisions of a release-1 database migrated to pages 6, matchi
             module: 'pages',
             version: 15,
             name: 'folder search rows without body',
+            action: 'apply',
+        },
+        {
+            module: 'pages',
+            version: 16,
+            name: 'page revision last save',
             action: 'apply',
         },
     ]);
