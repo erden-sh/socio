@@ -59,11 +59,15 @@ function server(start: DashboardSummary = PUBLISHED) {
     const fails = new Map<string, DashboardSourceError>();
     /** Applies the next action, then loses its answer. */
     let loseAnswer = false;
+    let description = 'By month.';
     const response = (): DashboardResponse => ({
         schema: 1,
-        dashboard: { ...now, definition: salesDashboard },
+        dashboard: { ...now, definition: { ...salesDashboard, description } },
         state: null,
     });
+    /** As the server's: the version, the status and what the person may do. */
+    const tagNow = () =>
+        `v${now.version} ${now.status} ${[now.canEdit, now.canReturnToDraft, now.canUnshare].map(Boolean).join()}`;
     async function answer<T>(name: string, value: () => T): Promise<T> {
         asked.push(name);
         const at = value();
@@ -78,13 +82,13 @@ function server(start: DashboardSummary = PUBLISHED) {
         list: () =>
             answer('list', (): DashboardListResponse => ({
                 schema: 1,
-                dashboards: [{ ...now, description: 'By month.' }],
+                dashboards: [{ ...now, description }],
             })),
         read: (_id, tag) =>
             answer('read', () =>
-                tag === `v${now.version}`
+                tag === tagNow()
                     ? { status: 'unchanged' as const }
-                    : { status: 'fresh' as const, response: response(), tag: `v${now.version}` },
+                    : { status: 'fresh' as const, response: response(), tag: tagNow() },
             ),
         run: (_id, body) =>
             answer('run', () => ({
@@ -96,7 +100,11 @@ function server(start: DashboardSummary = PUBLISHED) {
         saveState: () => answer('state', () => {}),
         audience: () => answer('audience', () => ({ schema: 1 as const, people: 4, withoutData: 1 })),
         async act(_id, action, baseVersion) {
-            await answer(`${action} ${baseVersion}`, () => {});
+            const name = `${action} ${baseVersion}`;
+            asked.push(name);
+            if (fails.has(name) || fails.has('all')) {
+                throw (fails.get(name) ?? fails.get('all'))!;
+            }
             now = {
                 ...now,
                 version: now.version + 1,
@@ -113,6 +121,7 @@ function server(start: DashboardSummary = PUBLISHED) {
                 delete now.canUnshare;
             }
             const after = response();
+            await holds.get(name);
             if (loseAnswer) {
                 throw OFFLINE;
             }
@@ -127,9 +136,12 @@ function server(start: DashboardSummary = PUBLISHED) {
         loseAnswers: () => {
             loseAnswer = true;
         },
-        change: (next: Partial<DashboardSummary>) => {
+        change: (next: Partial<DashboardSummary>, described = description) => {
             now = { ...now, ...next };
+            description = described;
         },
+        /** Lets the next requests of a kind go, those held already waiting on. */
+        letNext: (name: string) => holds.delete(name),
         /** Holds one kind of request until the returned function is called. */
         hold(name: string) {
             let release = () => {};
@@ -178,7 +190,24 @@ async function setup(start?: DashboardSummary) {
         await copies.flush();
         return makeCopies();
     };
-    return { ...fake, copies, reader, restart };
+    /** The copies, whose reads of a dashboard answer what they found once released. */
+    const slowReads = () => {
+        let release = () => {};
+        let start = () => {};
+        const started = new Promise<void>((resolve) => (start = resolve));
+        const held = new Promise<void>((resolve) => (release = resolve));
+        const slow: DashboardCopies = {
+            ...copies,
+            read: async (at, id) => {
+                const found = await copies.read(at, id);
+                start();
+                await held;
+                return found;
+            },
+        };
+        return { copies: slow, started, release };
+    };
+    return { ...fake, copies, reader, restart, slowReads };
 }
 
 const shown = (reader: DashboardReader) => reader.state().dashboard!.dashboard;
@@ -218,9 +247,38 @@ describe('asking', () => {
         expect(shown(reader).title).toBe('Acme net sales');
         await settled(reader);
         // The right may go with no new version.
-        s.change({ canUnshare: undefined, version: 5 });
-        await reader.refresh();
+        s.change({ canUnshare: undefined });
         expect(await reader.ask('unshare')).toEqual({ status: 'changed' });
+        expect(shown(reader).canUnshare).toBeUndefined();
+    });
+
+    it('asks nothing on an answer older than what another screen read meanwhile', async () => {
+        // A new version, and the unchanged one (a 304).
+        for (const version of [4, 3]) {
+            const s = await setup(DRAFT);
+            const [reader, other] = [await s.reader(), await s.reader()];
+            s.change({ version });
+            const release = s.hold('read');
+            const asking = reader.ask('publish');
+            await expect.poll(() => s.asked.filter((name) => name === 'read').length).toBe(3);
+            s.letNext('read');
+            s.change({ version: 5, title: 'Acme net sales' });
+            await other.refresh();
+            release();
+            expect(await asking).toEqual({ status: 'changed' });
+            expect(shown(reader)).toMatchObject({ version: 5, title: 'Acme net sales' });
+        }
+    });
+
+    it('asks nothing when it changed while the people were counted', async () => {
+        const s = await setup();
+        const [reader, other] = [await s.reader(), await s.reader()];
+        const release = s.hold('audience');
+        const asking = reader.ask('draft');
+        await expect.poll(() => s.asked.includes('audience')).toBe(true);
+        await other.act('unshare', 3);
+        release();
+        expect(await asking).toEqual({ status: 'changed' });
     });
 });
 
@@ -243,6 +301,9 @@ describe('an action that went through', () => {
         expect(row).toMatchObject({ spaceId: null, version: 4, description: 'By month.' });
         expect(row.canUnshare).toBeUndefined();
         expect(row).not.toHaveProperty('definition');
+        // A list whose row is newer still keeps it.
+        const newer = { schema: 1 as const, dashboards: [{ ...row, version: 9 }] };
+        expect(s.copies.current(newer, 0)).toEqual(newer);
     });
 
     it('is what an offline reopen shows, though the connection went right after it', async () => {
@@ -307,6 +368,88 @@ describe('an action that went through', () => {
         expect((await s.copies.readList())?.list.dashboards[0]?.spaceId).toBeNull();
     });
 
+    it('never replaces a version read since, on the screen or in the list', async () => {
+        const s = await setup();
+        const reader = await s.reader();
+        const release = s.hold('draft 3');
+        const acting = reader.act('draft', 3);
+        const since = s.copies.mark();
+        s.change({ version: 5, title: 'Acme net sales' }, 'By week.');
+        await reader.refresh();
+        await readDashboardList(s.source, s.copies, () => {});
+        s.fail('all', OFFLINE);
+        release();
+        expect(await acting).toEqual({ status: 'done' });
+        expect(shown(reader)).toMatchObject({ version: 5, title: 'Acme net sales' });
+        const older = (await s.copies.read(SPACE, 'db1'))!;
+        const four = {
+            ...older,
+            dashboard: { ...older.dashboard, dashboard: { ...older.dashboard.dashboard, version: 4 } },
+        };
+        await s.copies.replace(four);
+        expect((await s.copies.read(SPACE, 'db1'))?.dashboard.dashboard.version).toBe(5);
+        const list = (await s.copies.readList())!.list;
+        expect(s.copies.current(list, since).dashboards[0]).toMatchObject({ version: 5, description: 'By week.' });
+    });
+
+    it('isn’t undone by a copy read from disk, or by an older read when the dashboard was read again', async () => {
+        const s = await setup();
+        const reader = await s.reader();
+        // The older read is held; the one for the action finds the dashboard unshared elsewhere.
+        const release = s.hold('read');
+        s.change({ version: 4 });
+        const refreshing = reader.refresh();
+        await expect.poll(() => s.asked.filter((name) => name === 'read').length).toBe(2);
+        s.letNext('read');
+        s.change({ version: 5, spaceId: null, canUnshare: undefined });
+        expect(await reader.ask('unshare')).toEqual({ status: 'changed' });
+        release();
+        await refreshing;
+        expect(shown(reader)).toMatchObject({ version: 5, spaceId: null });
+        expect((await s.copies.read(null, 'db1'))?.dashboard.dashboard.version).toBe(5);
+        // A screen opening while another's action lands shows the action's, though its own read fails.
+        const slow = s.slowReads();
+        const opening = createDashboardReader({ source: s.source, copies: slow.copies, id: 'db1', spaceId: null });
+        cleanups.push(() => opening.close());
+        const opened = opening.open();
+        await slow.started;
+        await reader.act('draft', 5);
+        s.fail('all', OFFLINE);
+        slow.release();
+        await opened;
+        expect(shown(opening)).toMatchObject({ status: 'draft', version: 6 });
+    });
+
+    it('reaches the copies when its answer was lost and the screen closed', async () => {
+        const s = await setup();
+        await readDashboardList(s.source, s.copies, () => {});
+        const [reader, other] = [await s.reader(), await s.reader()];
+        s.loseAnswers();
+        const release = s.hold('unshare 3');
+        const acting = reader.act('unshare', 3);
+        reader.close();
+        release();
+        expect(await acting).toEqual({ status: 'done' });
+        expect(shown(other).spaceId).toBeNull();
+        expect((await s.copies.read(null, 'db1'))?.dashboard.dashboard.version).toBe(4);
+        expect((await s.copies.readList())?.list.dashboards[0]?.spaceId).toBeNull();
+    });
+
+    it('counts as done by the newest version, when its answer was lost and it changed again', async () => {
+        const s = await setup();
+        const [reader, other] = [await s.reader(), await s.reader()];
+        s.loseAnswers();
+        const release = s.hold('read');
+        const acting = reader.act('draft', 3);
+        await expect.poll(() => s.asked.filter((name) => name === 'read').length).toBe(3);
+        s.letNext('read');
+        s.change({ version: 5 });
+        await other.refresh();
+        release();
+        expect(await acting).toEqual({ status: 'done' });
+        expect(shown(reader)).toMatchObject({ status: 'draft', version: 5 });
+    });
+
     it('counts as done when only its answer was lost', async () => {
         const s = await setup(DRAFT);
         const reader = await s.reader();
@@ -317,16 +460,16 @@ describe('an action that went through', () => {
 });
 
 describe('an action that didn’t', () => {
-    it('gives the checks to fix, and changes nothing', async () => {
+    it('gives the checks to fix, with the dashboard they are about', async () => {
         const s = await setup(DRAFT);
         const reader = await s.reader();
         const checks = [{ name: 'match', label: 'Payouts match', status: 'fail' as const, at: 1 }];
         const failing = new DashboardSourceError('refused', 'x', 409, DASHBOARD_ROUTE_CODES.checksFailing, checks);
         s.fail('publish 3', failing);
-        s.asked.length = 0;
+        // Edited since the question: the checks are the newer definition's.
+        s.change({ version: 4 });
         expect(await reader.act('publish', 3)).toEqual({ status: 'failed', error: failing });
-        expect(shown(reader).status).toBe('draft');
-        expect(s.asked).toEqual(['publish 3']);
+        expect(shown(reader)).toMatchObject({ status: 'draft', version: 4 });
     });
 
     it('reads the dashboard again after a conflict', async () => {

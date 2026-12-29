@@ -35,7 +35,7 @@ Times are read in the workspace's time zone unless the dashboard sets its own.
 
 ## Drafts and publishing
 
-A new dashboard starts as a **draft**: "only you can see it until you publish it". Open it, check the figures, and choose **Publish**. A published dashboard in a Space is visible to everyone who can read that Space.
+A new dashboard starts as a **draft**: "only you can see it until you publish it". Open it, check the figures, and choose **Publish**. If the draft was changed since you opened it, by an agent for example, nothing is published: the page shows the new version for you to check first. A published dashboard in a Space is visible to everyone who can read that Space.
 
 A check compares two figures, counts rows, or works out what share of the data has a problem: "11.3% of 124 rows don't meet this. The limit is 2%." It can also say whether the data is up to date: "The newest row is from Dec 26, 2026. It must be from Dec 27, 2026 or later." A share with nothing to look at, or no date to go by, is shown as unable to run, not as passed.
 

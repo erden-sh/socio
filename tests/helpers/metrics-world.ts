@@ -145,6 +145,8 @@ export const ratioMetric = (numerator = 1, extra: Record<string, unknown> = {}) 
     ...extra,
 });
 
+export const make = async (f: MetricsWorld, definition: unknown, who: string | DataWriter = 'alice') =>
+    (await f.service.create(who, { definition })).metric;
 /** A draft placed through the store, with the unit its columns give: how a save checks it isn't needed to read it. */
 export const stored = async (f: MetricsWorld, definition: Record<string, unknown>, owner = 'alice') => {
     const def = definition as unknown as MetricDefinition;
@@ -161,5 +163,14 @@ export const publishAsIs = async (f: MetricsWorld, metric: string) => {
 export const published = async (f: MetricsWorld, definition: Record<string, unknown>) => {
     await stored(f, definition);
     await publishAsIs(f, String(definition.metric));
+};
+/** The places and codes a refusal lists. */
+export const problems = async (work: Promise<unknown>) => {
+    const error = (await work.then(
+        () => ({}),
+        (e: unknown) => e,
+    )) as { code?: string; extra?: { problems?: Array<{ path: string; code?: string; metric?: string }> } };
+    expect(error.code).toBe('metrics.invalid');
+    return error.extra!.problems!.map((p) => `${p.path} ${p.code}`);
 };
 export const NOT_FOUND = { status: 404, code: 'metrics.not_found', message: 'There is no such metric.', extra: {} };

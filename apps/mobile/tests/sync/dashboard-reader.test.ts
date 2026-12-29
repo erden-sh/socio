@@ -81,6 +81,7 @@ function memoryCopies() {
         replace: async () => {},
         onReplace: () => () => {},
         current: (read) => read,
+        newest: () => 0,
         readList: async () => list,
         putList: async (stored) => {
             list = stored;
