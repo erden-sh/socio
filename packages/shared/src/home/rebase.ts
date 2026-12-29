@@ -3,19 +3,22 @@
  * tabs (or a gesture and a socio's proposal) work from different copies, so
  * a save replays the change on whatever is stored now (socio-196).
  */
-import { defaultHomeLayout, type HomeLayout } from './layout.js';
+import { defaultHomeLayout, HOME_WIDGET_LIMIT, type HomeLayout } from './layout.js';
 
 type Placed = { id: string };
 
 /**
  * One change: `base` as the page had it before and `next` after it; null is
- * the default. `seen` is the stored document the page was drawn from, where
+ * the default. `touched` names the blocks the person (or their socio) acted
+ * on: whatever else differs between the two is the page rearranging around
+ * them, and is not replayed. `seen` is the stored document the page was drawn from, where
  * that differs from `base` (which spells out every place the page worked
  * out).
  */
 export interface HomeChange {
     base: HomeLayout | null;
     next: HomeLayout | null;
+    touched: readonly string[];
     seen?: HomeLayout | null;
 }
 
@@ -27,56 +30,46 @@ const sorted = (_: string, value: unknown) =>
 export const sameHome = (a: unknown, b: unknown) => JSON.stringify(a, sorted) === JSON.stringify(b, sorted);
 const byId = <T extends Placed>(list: readonly T[]) => new Map(list.map((item) => [item.id, item]));
 
-/** The ids of the longest run that keeps its order in both lists. */
-function kept(a: readonly string[], b: readonly string[]): Set<string> {
-    const length = Array.from({ length: a.length + 1 }, () => Array<number>(b.length + 1).fill(0));
-    for (let i = a.length - 1; i >= 0; i -= 1) {
-        for (let j = b.length - 1; j >= 0; j -= 1) {
-            length[i]![j] =
-                a[i] === b[j] ? length[i + 1]![j + 1]! + 1 : Math.max(length[i + 1]![j]!, length[i]![j + 1]!);
-        }
-    }
-    const found = new Set<string>();
-    for (let i = 0, j = 0; i < a.length && j < b.length;) {
-        if (a[i] === b[j]) {
-            found.add(a[i]!);
-            i += 1;
-            j += 1;
-        } else if (length[i + 1]![j]! >= length[i]![j + 1]!) {
-            i += 1;
-        } else {
-            j += 1;
-        }
-    }
-    return found;
+/** How many of the blocks left alone come before `id`. */
+function position(list: readonly Placed[], id: string, alone: ReadonlySet<string>): number {
+    const at = list.findIndex((item) => item.id === id);
+    return list.slice(0, at).filter((item) => alone.has(item.id)).length;
 }
 
 /**
- * One list of the document after the change, over `latest`. An item the
- * change removed goes; one it added, moved in the order or altered is as the
- * change left it (what the person just touched wins); the rest are as
- * `latest` has them. A widget removed elsewhere stays removed: moving or
- * stretching it doesn't bring it back.
+ * One list of the document after the change, over `latest`. A block the
+ * change removed goes; one it added is put in; one it touched is as the
+ * change left it, moved if the change moved it (what the person just touched
+ * wins). Every other block is as `latest` has it. A block removed elsewhere
+ * stays removed: moving or stretching it doesn't bring it back.
  */
-function merge<T extends Placed>(base: readonly T[], next: readonly T[], latest: readonly T[]): T[] {
+function merge<T extends Placed>(
+    base: readonly T[],
+    next: readonly T[],
+    latest: readonly T[],
+    touched: ReadonlySet<string>,
+): T[] {
     const before = byId(base);
     const after = byId(next);
     const stored = byId(latest);
-    const order = kept(
-        base.map((item) => item.id).filter((id) => after.has(id)),
-        next.map((item) => item.id).filter((id) => before.has(id)),
+    const alone = new Set(
+        base.map((item) => item.id).filter((id) => after.has(id) && stored.has(id) && !touched.has(id)),
     );
-    const moved = new Set(next.filter((item) => before.has(item.id) && !order.has(item.id)).map((item) => item.id));
-    const altered = (item: T) => !before.has(item.id) || !sameHome(before.get(item.id), item);
+    const moved = new Set(
+        next
+            .map((item) => item.id)
+            .filter((id) => touched.has(id) && before.has(id) && stored.has(id))
+            .filter((id) => position(base, id, alone) !== position(next, id, alone)),
+    );
+    /** What the change did to this block itself, where it differs from before. */
+    const mine = (item: T) =>
+        touched.has(item.id) && !sameHome(before.get(item.id), after.get(item.id)) ? after.get(item.id) : undefined;
     const result = latest
         .filter((item) => !(before.has(item.id) && !after.has(item.id)) && !moved.has(item.id))
-        .map((item) => {
-            const mine = after.get(item.id);
-            return mine && altered(mine) ? mine : item;
-        });
+        .map((item) => mine(item) ?? item);
     next.forEach((item, index) => {
-        const placed = moved.has(item.id) || (!stored.has(item.id) && altered(item));
-        if (!placed || result.some((other) => other.id === item.id)) {
+        const added = !before.has(item.id) && !stored.has(item.id);
+        if (!(added || moved.has(item.id)) || result.some((other) => other.id === item.id)) {
             return;
         }
         // After the nearest thing that came before it.
@@ -88,9 +81,39 @@ function merge<T extends Placed>(base: readonly T[], next: readonly T[], latest:
                 break;
             }
         }
-        result.splice(at, 0, item);
+        result.splice(at, 0, moved.has(item.id) ? (mine(stored.get(item.id)!) ?? stored.get(item.id)!) : item);
     });
     return result;
+}
+
+/**
+ * The widgets a Home may hold, of `widgets`: what is stored stays, and an
+ * addition that no longer fits (the Home filled up elsewhere, or got its ask
+ * box there) is left out.
+ */
+function fitting(widgets: HomeLayout['widgets'], stored: ReadonlySet<string>): HomeLayout['widgets'] {
+    let room = HOME_WIDGET_LIMIT - widgets.filter((widget) => stored.has(widget.id)).length;
+    let asked = widgets.some((widget) => widget.type === 'ask' && stored.has(widget.id));
+    return widgets.filter((widget) => {
+        if (stored.has(widget.id)) {
+            return true;
+        }
+        if (room <= 0 || (widget.type === 'ask' && asked)) {
+            return false;
+        }
+        room -= 1;
+        asked ||= widget.type === 'ask';
+        return true;
+    });
+}
+
+/** The blocks a change added that `result`, its replay, has no room for. */
+export function droppedBy({ base, next }: HomeChange, result: HomeLayout | null): string[] {
+    if (!next || !result) {
+        return [];
+    }
+    const known = new Set([...(base ?? defaultHomeLayout()).widgets, ...result.widgets].map((widget) => widget.id));
+    return next.widgets.map((widget) => widget.id).filter((id) => !known.has(id));
 }
 
 /** `change` replayed on `latest`. */
@@ -102,18 +125,22 @@ export function rebaseHome(change: HomeChange, latest: HomeLayout | null): HomeL
     }
     const from = base ?? defaultHomeLayout();
     const onto = latest ?? defaultHomeLayout();
-    const widgets = merge(from.widgets, next.widgets, onto.widgets);
+    const touched = new Set(change.touched);
+    const widgets = fitting(
+        merge(from.widgets, next.widgets, onto.widgets, touched),
+        new Set(onto.widgets.map((widget) => widget.id)),
+    );
     const ids = new Set(widgets.map((widget) => widget.id));
     const placed = <T extends Placed>(list: T[]) => list.filter((item) => ids.has(item.id));
     // With no canvas stored there is nothing to merge into: the change's own is whole.
     const canvas = !onto.canvas
         ? next.canvas && placed(next.canvas)
-        : placed(merge(from.canvas ?? [], next.canvas ?? from.canvas ?? [], onto.canvas));
+        : placed(merge(from.canvas ?? [], next.canvas ?? from.canvas ?? [], onto.canvas, touched));
     return {
         ...onto,
         mode: next.mode === from.mode ? onto.mode : next.mode,
         widgets,
-        boxed: placed(merge(from.boxed, next.boxed, onto.boxed)),
+        boxed: placed(merge(from.boxed, next.boxed, onto.boxed, touched)),
         canvas,
     };
 }

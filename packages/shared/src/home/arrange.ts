@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
-import { HOME_COLUMNS, homeLayoutSchema, type HomeLayout } from './layout.js';
+import { HOME_COLUMNS, HOME_WIDGET_LIMIT, homeLayoutSchema, type HomeLayout } from './layout.js';
+import { sameHome } from './rebase.js';
 
 /** The places a socio may add: those that need nothing picked. */
 export const HOME_ADDABLE = [
@@ -27,10 +28,12 @@ export const homeOpSchema = z.discriminatedUnion('op', [
 export type HomeOp = z.infer<typeof homeOpSchema>;
 
 /** Why an operation changed nothing. */
-export type HomeOpRefusal = 'not-on-home' | 'already-on-home' | 'several' | 'full';
+export type HomeOpRefusal = 'not-on-home' | 'already-on-home' | 'several' | 'full' | 'unchanged';
 export interface HomeArrangement {
     layout: HomeLayout;
     applied: HomeOp[];
+    /** The ids the applied operations acted on. */
+    touched: string[];
     refused: { op: HomeOp; why: HomeOpRefusal; ids?: string[] }[];
 }
 
@@ -38,6 +41,10 @@ export interface HomeArrangement {
 const CANVAS_COLUMN = 80;
 const CANVAS_GAP = 20;
 const CANVAS_HEIGHT = 240;
+/** A canvas coordinate or size, kept within what a document may hold. */
+const bounded = (value: number) => Math.max(-10_000, Math.min(10_000, value));
+
+const clean = <T>(value: T) => JSON.parse(JSON.stringify(value)) as T;
 
 /**
  * The layout after `ops`, checked as a save would be, and which of them did
@@ -52,11 +59,12 @@ export function arrangeHome(layout: HomeLayout, ops: readonly HomeOp[]): HomeArr
         ...widgets.filter((widget) => !placed.has(widget.id)).map((widget) => ({ id: widget.id, span: 6 })),
     ];
     const applied: HomeOp[] = [];
+    const touched = new Set<string>();
     const refused: HomeArrangement['refused'] = [];
     for (const op of ops) {
         if (op.op === 'add') {
             const taken = widgets.some((widget) => widget.type === op.place || widget.id === op.place);
-            if (taken || widgets.length >= 40) {
+            if (taken || widgets.length >= HOME_WIDGET_LIMIT) {
                 refused.push({ op, why: taken ? 'already-on-home' : 'full' });
                 continue;
             }
@@ -67,10 +75,17 @@ export function arrangeHome(layout: HomeLayout, ops: readonly HomeOp[]): HomeArr
                 const top = Math.min(...canvas.map((item) => item.y));
                 canvas = [
                     ...canvas,
-                    { id: op.place, x: right + CANVAS_GAP, y: top, w: 6 * CANVAS_COLUMN, h: CANVAS_HEIGHT },
+                    {
+                        id: op.place,
+                        x: bounded(right + CANVAS_GAP),
+                        y: top,
+                        w: 6 * CANVAS_COLUMN,
+                        h: CANVAS_HEIGHT,
+                    },
                 ];
             }
             applied.push(op);
+            touched.add(op.place);
             continue;
         }
         const byIdFirst = widgets.filter((widget) => widget.id === op.place);
@@ -87,6 +102,7 @@ export function arrangeHome(layout: HomeLayout, ops: readonly HomeOp[]): HomeArr
         const item = boxed.find((one) => one.id === id)!;
         const rest = boxed.filter((one) => one.id !== id);
         const others = canvas?.filter((one) => one.id !== id) ?? [];
+        const was = { boxed, canvas };
         if (op.op === 'remove') {
             widgets = widgets.filter((widget) => widget.id !== id);
             canvas = canvas && others;
@@ -104,18 +120,28 @@ export function arrangeHome(layout: HomeLayout, ops: readonly HomeOp[]): HomeArr
                         ? {
                               ...one,
                               x: Math.min(...others.map((o) => o.x)),
-                              y:
+                              y: bounded(
                                   op.to === 'top'
                                       ? Math.min(...others.map((o) => o.y)) - one.h - CANVAS_GAP
                                       : Math.max(...others.map((o) => o.y + o.h)) + CANVAS_GAP,
+                              ),
                           }
                         : one,
                 );
             }
         }
+        if (op.op !== 'remove' && sameHome(clean(was), clean({ boxed, canvas }))) {
+            refused.push({ op, why: 'unchanged' });
+            continue;
+        }
         applied.push(op);
+        touched.add(id);
+    }
+    // Nothing applied: the document as it was, not one with its places filled in.
+    if (!applied.length) {
+        return { layout, applied, touched: [], refused };
     }
     // JSON round trip drops the columns set to undefined, which the schema would keep as keys.
-    const next = homeLayoutSchema.parse(JSON.parse(JSON.stringify({ ...layout, widgets, boxed, canvas })));
-    return { layout: next, applied, refused };
+    const next = homeLayoutSchema.parse(clean({ ...layout, widgets, boxed, canvas }));
+    return { layout: next, applied, touched: [...touched], refused };
 }

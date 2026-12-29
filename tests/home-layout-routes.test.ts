@@ -85,6 +85,9 @@ it('checks a widget’s settings and one ask box, goes back to the default, and 
     for (const url of ['javascript:alert(1)', 'data:text/html,x', 'file:///etc/hosts', 'ftp://example.com']) {
         expect((await save(0, linked(url))).status).toBe(400);
     }
+    // A widget can't run past the last column.
+    const wide = { ...base, boxed: [{ id: 'ask', x: 11, span: 12 }] };
+    expect((await save(0, wide)).status).toBe(400);
     const twice = { ...base, widgets: [...base.widgets, { id: 'ask-2', type: 'ask' }] };
     expect((await save(0, twice)).status).toBe(400);
     expect((await save(0, withConfig('shortcuts', { count: 12 }))).status).toBe(200);

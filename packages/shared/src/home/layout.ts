@@ -111,6 +111,11 @@ export const homeLayoutSchema = z
                 problem([key], 'A placement repeats or names no widget.');
             }
         }
+        layout.boxed.forEach((placement, index) => {
+            if ((placement.x ?? 0) + placement.span > HOME_COLUMNS) {
+                problem(['boxed', index], 'A widget runs past the last column.');
+            }
+        });
         layout.widgets.forEach((widget, index) => {
             const config = widget.config ?? {};
             // A type this version doesn't have is kept (another version's widget), only bounded.
