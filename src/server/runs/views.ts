@@ -14,7 +14,7 @@ import type { RunsList, RunsViewsShape, RunTraceFound } from './contract.js';
  * from the services its hooks read.
  */
 export interface RunViewSources {
-    readonly runner: Pick<RunnerShape, 'recentRuns' | 'runTrace'>;
+    readonly runner: Pick<RunnerShape, 'latestRunStarts' | 'recentRuns' | 'runTrace'>;
     /**
      * A run's source as recorded by its server-side caller; browser and
      * Telegram runs take the conversation's channel (`RunSource`).
@@ -178,10 +178,25 @@ export function runTraceView(
     };
 }
 
+/**
+ * `GET /api/runs/latest`: the newest turn's start in each chat on the
+ * viewer's own lists (archived and deleted ones are not on them). Times
+ * only, nothing of a turn. A scheduled turn is nobody's visit: a chat with
+ * only those is 0. A chat with no turn is left out.
+ */
+export async function latestRunsView(
+    platform: Pick<RunViewSources, 'runner' | 'workspace'>,
+    viewerId: string,
+): Promise<Record<string, number>> {
+    const ids = (await platform.workspace.conversations(viewerId)).map((thread) => thread.id);
+    return platform.runner.latestRunStarts(ids);
+}
+
 /** The run views over their sources, as the `RunsViews` tag offers them. */
 export function runsViews(source: RunViewSources): RunsViewsShape {
     return {
         runsView: (viewerId, options) => runsView(source, viewerId, options),
         runTraceView: (viewer, runId) => runTraceView(source, viewer, runId),
+        latestRunsView: (viewerId) => latestRunsView(source, viewerId),
     };
 }

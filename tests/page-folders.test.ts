@@ -66,6 +66,7 @@ it('adds a folder mark to pages, off for every page there was (pages 14)', () =>
     expect(migrate(upgraded, [workspaceSchema, pagesSchema])).toEqual([
         { module: 'pages', version: 14, name: 'page folders', action: 'apply' },
         { module: 'pages', version: 15, name: 'folder search rows without body', action: 'apply' },
+        { module: 'pages', version: 16, name: 'page revision last save', action: 'apply' },
     ]);
     expect(upgraded.prepare('SELECT * FROM pages').all()).toEqual(before.map((row) => ({ ...row, folder: 0 })));
     const column = (db: DatabaseSync) =>

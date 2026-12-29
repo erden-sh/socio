@@ -418,6 +418,11 @@ export interface RunnerShape {
     runActor(runId: string): string;
     /** Whose turn produced each of the thread's stored tool results (CB-210), by tool call id. */
     toolActors(threadId: string): Map<string, string>;
+    /**
+     * For each of the threads with a run: when its latest turn that no
+     * schedule started began, or 0 where every one was scheduled.
+     */
+    latestRunStarts(threadIds: readonly string[]): Record<string, number>;
     /** Recent runs across all threads, newest first; never their events. */
     recentRuns(options?: RecentRunsOptions): StoredRun[];
     /** Where a turn records what grounded it (CB-194). */

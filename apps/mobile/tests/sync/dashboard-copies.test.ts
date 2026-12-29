@@ -4,6 +4,7 @@ import type { DashboardResponse, DashboardRunResponse } from '@socio/shared/dash
 import { salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
 
 import {
+    createDashboardCopies,
     DASHBOARD_COPIES_KIND,
     dashboardCopyKey,
     pairedRun,
@@ -321,5 +322,83 @@ describe('dashboard copies on disk', () => {
         const reopened = s.makeStore();
         await reopened.flush();
         await expect.poll(() => s.onDisk()).toEqual([]);
+    });
+});
+
+describe('a dashboard that moved, whose new copy can’t be kept', () => {
+    /** Copies over a disk that refuses every new row while it is full; deleting still works. */
+    async function onDisk() {
+        const s = await syncSetup();
+        open.push(s);
+        let full = false;
+        const db = new Proxy(s.db, {
+            get(target, name) {
+                if (name !== 'transaction') {
+                    const own = Reflect.get(target, name) as unknown;
+                    return typeof own === 'function' ? own.bind(target) : own;
+                }
+                return (work: (tx: { run: (...args: unknown[]) => unknown }) => Promise<unknown>) =>
+                    target.transaction((tx) =>
+                        work(
+                            new Proxy(tx, {
+                                get(on, key) {
+                                    const own = Reflect.get(on, key) as (...args: unknown[]) => unknown;
+                                    return (...args: unknown[]) => {
+                                        if (full && key === 'run' && /^\s*INSERT INTO rows/i.test(String(args[0]))) {
+                                            throw new Error('database or disk is full');
+                                        }
+                                        return own.apply(on, args);
+                                    };
+                                },
+                            }) as never,
+                        ),
+                    );
+            },
+        });
+        const copies = createDashboardCopies({ db, fetch: s.authed });
+        await copies.put('everyday', 'd1', stored('d1', 'everyday'));
+        await copies.flush();
+        const kept = async () => {
+            await copies.flush();
+            const rows = await s.db.all<{ key: string }>('SELECT key FROM rows WHERE collection = ?', [
+                DASHBOARD_COPIES_KIND,
+            ]);
+            return rows.map((row) => row.key);
+        };
+        expect(await kept()).toEqual(['s/everyday/d1/']);
+        return { s, db, copies, kept, fill: () => (full = true) };
+    }
+
+    it('leaves none where it was: the disk is full', async () => {
+        const { copies, kept, fill } = await onDisk();
+        fill();
+        await expect(copies.put(null, 'd1', stored('d1', null))).rejects.toThrow('full');
+        expect(await kept()).toEqual([]);
+        await copies.close();
+    });
+
+    it('leaves none where it was: the new one is over the size kept', async () => {
+        const { copies, kept } = await onDisk();
+        const large = stored('d1', null);
+        const definition = { ...salesDashboard, description: 'x'.repeat(4 * 1024 * 1024) };
+        await copies.put(null, 'd1', {
+            ...large,
+            dashboard: { ...large.dashboard, dashboard: { ...large.dashboard.dashboard, definition } },
+        });
+        expect(await kept()).toEqual([]);
+        await copies.close();
+    });
+
+    it('still loses it with its Space, and once the list says it moved, on a full disk after a restart', async () => {
+        for (const goes of ['space', 'list'] as const) {
+            const { s, db, copies, kept, fill } = await onDisk();
+            await copies.close();
+            fill();
+            const later = createDashboardCopies({ db, fetch: s.authed });
+            await (goes === 'space' ? later.dropSpace('everyday') : later.keepListed(new Map([['d1', null]]), 2_000));
+            await later.flush();
+            expect(await kept()).toEqual([]);
+            await later.close();
+        }
     });
 });

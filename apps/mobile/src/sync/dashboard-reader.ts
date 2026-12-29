@@ -306,8 +306,10 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     const valuesFor = (def: ReadDefinition | null, dashboard: DashboardResponse | null) =>
         def === null ? {} : resolveParams(def, dashboard?.state?.params, chosen);
 
-    /** The drops so far, taken as a read begins. */
-    const mark = () => copies?.mark() ?? 0;
+    /** The drops and replacements so far, taken as a read begins. */
+    const mark = () => copies?.mark() ?? taken;
+    /** Whether an action replaced the dashboard after `since`: with no copies, one of this reader's. */
+    const replacedSince = (since: number) => (copies === null ? taken > since : copies.replacedSince(id, since));
     /** Whether the dashboard's Space (`where`, else the one known) was dropped since `since`. */
     const droppedSince = (since: number, where?: string | null) =>
         copies !== null &&
@@ -363,7 +365,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         if (!lost(failed) || gen !== generation) {
             return false;
         }
-        if (copies?.replacedSince(id, since) === true) {
+        if (replacedSince(since)) {
             // Not waited for: a save's refusal comes from the queue this read waits on.
             void readAgain();
             return true;
@@ -524,7 +526,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 }
             } catch (error) {
                 const failed = asError(error);
-                if (lost(failed) && gen === generation && copies?.replacedSince(id, since) === true) {
+                if (lost(failed) && gen === generation && replacedSince(since)) {
                     continue;
                 }
                 if (!(await refused(failed, gen, since)) && gen === generation) {
@@ -646,11 +648,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }
         stored = next;
         try {
-            const before = spaceId;
+            // `put` drops a copy from where it was, unless a newer one is kept already.
             spaceId = where;
-            if (before !== undefined && before !== where) {
-                await copies.drop(before, id);
-            }
             return await copies.put(where, id, next, since);
         } catch (error) {
             onError(error);
