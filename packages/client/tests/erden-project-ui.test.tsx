@@ -136,7 +136,9 @@ it('says what a project that isn’t there is, with a way to the list', async ()
     expect(host.querySelector('a[href="/erden"]')).not.toBeNull();
 });
 
-it('splits tokens at every line', () => {
+it('splits tokens at every line, however it ends', () => {
+    const ends = tokenLines([{ kind: 'plain', text: 'a\r\nb\rc\nd' }]);
+    expect(ends.map((line) => line[0]!.text)).toEqual(['a', 'b', 'c', 'd']);
     expect(
         tokenLines([
             { kind: 'string', text: 'a\n\nb' },
