@@ -9,7 +9,7 @@ import type { SpecColumn } from '@socio/shared/dataset-query/result';
 import type { SpecProblem } from '@socio/shared/dataset-query/spec';
 import { formatCell } from '@socio/shared/dataset-views/format';
 import { METRIC_FORMAT, type DefineMetricInput, type TryMetricInput } from '@socio/shared/metrics/agent-tools';
-import { METRIC_ROUTE_CODES, type MetricTry } from '@socio/shared/metrics/api';
+import { METRIC_ROUTE_CODES, type MetricSummary, type MetricTry } from '@socio/shared/metrics/api';
 import { METRICS_SCHEMA, readMetricDefinition, type MetricDefinition } from '@socio/shared/metrics/definition';
 import type { MetricUnit } from '@socio/shared/metrics/units';
 
@@ -37,7 +37,7 @@ const CELL = 80;
 const PROBLEMS = 10;
 
 const DRAFT_NOTE =
-    'Saved as a draft only the person sees. It isn’t in use: only they can publish it, and Socio has no screen for that yet. Tell them what it counts, what it leaves out and this figure, and ask whether that is right. Until they publish it, don’t present it as the workspace’s figure.';
+    'Saved as a draft only the person sees. It isn’t in use: only they can publish it, and Socio has no screen for that yet. Tell them what it counts, what it leaves out (for a ratio, what each part does) and this figure, and ask whether that is right. Until they publish it, don’t present it as the workspace’s figure.';
 const TRIED_NOTE = 'Nothing is saved: this is a try, not a metric. Say so if you show the figure.';
 
 type Service = Pick<Metrics, 'read' | 'validate' | 'try' | 'create' | 'save'>;
@@ -48,6 +48,18 @@ const isJson = (value: unknown): value is Json => !!value && typeof value === 'o
 const UNIT_CODES = new Set(['unit_needed', 'currency_needed']);
 
 export function metricWrites(service: Service) {
+    /** A metric, or a version of it, as the reader sees it; nothing when there is none for them. */
+    const seen = (reader: DataReader, name: string, version?: number): Promise<MetricSummary | undefined> =>
+        service.read(reader, name, version).then(
+            ({ metric }) => metric,
+            (error: unknown) => {
+                if (error instanceof MetricError && error.status === 404) {
+                    return undefined;
+                }
+                throw error;
+            },
+        );
+
     /** The definition with what a tool fills in: its schema, and the version of a ratio's parts, the current one. */
     const filled = async (reader: DataReader, input: Json): Promise<Json> => {
         const part = async (side: 'numerator' | 'denominator') => {
@@ -56,11 +68,8 @@ export function metricWrites(service: Service) {
                 return {};
             }
             // One that isn't there is refused by the check, at its place.
-            const version = await service.read(reader, pin.metric).then(
-                ({ metric }) => metric.version,
-                () => 1,
-            );
-            return { [side]: { ...pin, version } };
+            const found = await seen(reader, pin.metric);
+            return { [side]: { ...pin, version: found?.version ?? 1 } };
         };
         return { schema: METRICS_SCHEMA, ...input, ...(await part('numerator')), ...(await part('denominator')) };
     };
@@ -75,15 +84,9 @@ export function metricWrites(service: Service) {
         }
         for (const { path, code } of problems) {
             const pin = code === 'no_metric' ? definition[path.slice(2)] : undefined;
-            const there =
-                isJson(pin) &&
-                (await service.read(reader, String(pin.metric), Number(pin.version)).then(
-                    () => true,
-                    () => false,
-                ));
-            if (there) {
+            if (isJson(pin) && (await seen(reader, String(pin.metric), Number(pin.version)))) {
                 found.push(
-                    `“${cut(String(pin.metric), LISTED_LABEL)}” isn’t the metric this ratio was saved with any more: that one was discarded. Ask the person to save the ratio themselves if this one is meant, or name another.`,
+                    `“${cut(String(pin.metric), LISTED_LABEL)}” isn’t the metric this ratio was saved with anymore: that one was discarded. Ask the person to save the ratio themselves if this one is meant, or name another.`,
                 );
             }
         }
@@ -115,18 +118,17 @@ export function metricWrites(service: Service) {
     const shown = async (reader: DataReader, tried: MetricTry, definition: Json, chosen: boolean) => {
         const def = readMetricDefinition(definition) as MetricDefinition;
         const { unit, timeZone } = tried;
-        const partUnit = async (name: string, version?: number): Promise<MetricUnit> => {
-            if (version !== undefined) {
-                return (await service.read(reader, name, version)).metric.unit;
-            }
+        const measureUnit = (name: string): MetricUnit => {
             const op = def.measures?.find((measure) => measure.name === name)?.op;
             return op === 'count' || op === 'count_distinct' ? { unit: 'count' } : unit;
         };
+        // A ratio leaves out what its parts do: each part says so beside its figure.
         const parts = await Promise.all(
-            tried.parts.map(async ({ name, version, value }) => [
-                version === undefined ? name : `${name} v${version}`,
-                value === null ? null : written(value, await partUnit(name, version), timeZone),
-            ]),
+            tried.parts.map(async ({ name, version, value }) => {
+                const metric = version === undefined ? undefined : await seen(reader, name, version);
+                const text = value === null ? null : written(value, metric?.unit ?? measureUnit(name), timeZone);
+                return metric ? [`${name} v${version}`, { shown: text, ...leavesOut(metric) }] : [name, text];
+            }),
         );
         return {
             ...figure(tried, unit, chosen),
@@ -163,10 +165,12 @@ export function metricWrites(service: Service) {
                 const saves = await service.validate(writer, definition).then(
                     ({ ok, problems }) => (ok ? {} : { wontSave: listed(problems).problems }),
                     (error: unknown) => {
-                        if (error instanceof MetricError) {
-                            return { wontSave: [{ path: '$', message: error.message }] };
+                        if (!(error instanceof MetricError)) {
+                            throw error;
                         }
-                        throw error;
+                        return error.status === 429
+                            ? { notChecked: `Whether it can be saved wasn’t checked. ${error.message}` }
+                            : { wontSave: [{ path: '$', message: error.message }] };
                     },
                 );
                 const answer = await shown(reader, tried, definition, !!asked.range);
@@ -192,11 +196,8 @@ export function metricWrites(service: Service) {
                 let saved;
                 try {
                     if (version === undefined || baseRevision === undefined) {
-                        const own = await service.read(reader, name).then(
-                            ({ metric }) => metric.revision !== undefined,
-                            () => false,
-                        );
-                        if (own) {
+                        // Only their owner is told a revision.
+                        if ((await seen(reader, name))?.revision !== undefined) {
                             return {
                                 outcome: 'conflict',
                                 code: METRIC_ROUTE_CODES.conflict,

@@ -11,6 +11,7 @@ import { checkMetricDefinition } from '@socio/shared/metrics/definition';
 import type { DataWriter } from '../src/server/dataspace/contract.js';
 import { metricReads } from '../src/server/metrics/agent-read.js';
 import { metricWrites } from '../src/server/metrics/agent-write.js';
+import { MetricError } from '../src/server/metrics/service.js';
 
 import { flowMetric, make, metricsWorld, published, ratioMetric, refundsMetric } from './helpers/metrics-world.js';
 
@@ -173,10 +174,15 @@ it('changes the person’s metric only from what the agent read, and only as a d
     const { revision } = await f.read('alice', 'net_sales');
     const words = await f.define(net(f.sales, { label: 'Sales' }), { version: 1, baseRevision: revision });
     expect(words).toMatchObject({ outcome: 'error', code: 'metrics.drafts_only' });
+    // A try of the change first: the metric's own name isn't in its way, published or as a draft.
+    const change = net(f.sales, { exclude: undefined });
+    expect(await f.tried(change)).toMatchObject({ value: 7 });
+    expect(await f.tried(change)).not.toHaveProperty('wontSave');
     const next = await f.define(net(f.sales, { exclude: undefined }), { version: 1, baseRevision: revision });
     expect(next).toMatchObject({ version: 2, status: 'draft' });
     expect(next).not.toHaveProperty('leavesOut');
     expect(next).not.toHaveProperty('ifNothingWereLeftOut');
+    expect(await f.tried(net(f.sales, { exclude: undefined, label: 'Sales' }))).not.toHaveProperty('wontSave');
     const stale = await f.define(net(f.sales), { version: 2, baseRevision: revision });
     expect(stale).toMatchObject({ outcome: 'conflict', code: 'metrics.conflict' });
     expect(stale).not.toHaveProperty('current');
@@ -191,11 +197,18 @@ it('takes the current version of a ratio’s parts, and sends a replaced part to
     const ratio = { ...rate, numerator: { metric: 'refunds' }, denominator: { metric: 'gross_sales' } };
     const saved = await f.define(ratio);
     expect(saved).toMatchObject({ version: 1, unit: 'percent', status: 'draft' });
-    expect(saved.parts).toEqual({ 'refunds v1': null, 'gross_sales v1': '$7.00' });
+    // What a ratio leaves out is what its parts do.
+    expect(saved.parts).toEqual({
+        'refunds v1': { shown: null, leavesOut: ['Test orders'] },
+        'gross_sales v1': { shown: '$7.00', leavesOut: ['Test orders'] },
+    });
     const tried = await f.tried(ratio, { range: NOVEMBER });
     expect(tried).toMatchObject({
         shown: '16.7%',
-        parts: { 'refunds v1': '$250.00', 'gross_sales v1': '$1,500.50' },
+        parts: {
+            'refunds v1': { shown: '$250.00', leavesOut: ['Test orders'] },
+            'gross_sales v1': { shown: '$1,500.50', leavesOut: ['Test orders'] },
+        },
     });
     expect(tried).not.toHaveProperty('rows');
 
@@ -213,6 +226,24 @@ it('takes the current version of a ratio’s parts, and sends a replaced part to
     const missing = await f.tried({ ...ratio, numerator: { metric: 'never_was' } });
     expect(missing.problems).toHaveLength(1);
     expect(missing).not.toHaveProperty('hint');
+});
+
+it('tells a check that wasn’t made, or a part that couldn’t be read, from a problem of the definition', async () => {
+    const f = await world();
+    const limit = new MetricError('Too many metric checks.', 429, 'metrics.check_limit');
+    const validate = vi.spyOn(f.service, 'validate').mockRejectedValue(limit);
+    const tried = await f.tried(net(f.sales));
+    expect(tried).toMatchObject({ value: 7, notChecked: expect.stringContaining('Too many metric checks') });
+    expect(tried).not.toHaveProperty('wontSave');
+    validate.mockRestore();
+    await published(f, flowMetric(f.sales));
+    await published(f, refundsMetric(f.sales));
+    vi.spyOn(f.service, 'read').mockRejectedValue(new Error('the database is busy'));
+    const { schema: _, ...rate } = ratioMetric();
+    const ratio = { ...rate, numerator: { metric: 'refunds' }, denominator: { metric: 'gross_sales' } };
+    await expect(f.define(ratio)).rejects.toThrow('the database is busy');
+    vi.restoreAllMocks();
+    expect(await f.read('alice', 'refund_rate')).toMatchObject({ outcome: 'not_found' });
 });
 
 it('keeps a draft whose figure can’t be worked out, and says so', async () => {

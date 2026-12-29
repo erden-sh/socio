@@ -55,6 +55,14 @@ it('tells how a tool step ended from its result', () => {
     expect(toolOutcome(undefined, true)).toEqual({ state: 'running' });
     expect(toolOutcome(undefined, false)).toEqual({ state: 'stopped' });
     expect(toolOutcome('{"rows":[]}', false)).toEqual({ state: 'done' });
+    // A draft that was refused isn't one that was made.
+    for (const outcome of ['error', 'conflict', 'not_found']) {
+        expect(toolOutcome(JSON.stringify({ outcome, message: 'Not saved.' }), false)).toEqual({
+            state: 'failed',
+            message: 'Not saved.',
+        });
+    }
+    expect(toolOutcome('{"outcome":"filed"}', false)).toEqual({ state: 'done' });
     // A nonzero exit is not a success.
     expect(toolOutcome(JSON.stringify({ exitCode: 1, stderr: 'File not found' }), false)).toEqual({
         state: 'failed',
