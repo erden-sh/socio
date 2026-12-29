@@ -283,6 +283,24 @@ describe('asking', () => {
         expect(shown(reader).canUnshare).toBeUndefined();
     });
 
+    it('asks nothing on an answer older than what another screen read meanwhile', async () => {
+        // A new version, and the unchanged one (a 304).
+        for (const version of [4, 3]) {
+            const s = await setup(DRAFT);
+            const [reader, other] = [await s.reader(), await s.reader()];
+            s.change({ version });
+            const release = s.hold('read');
+            const asking = reader.ask('publish');
+            await expect.poll(() => s.asked.filter((name) => name === 'read').length).toBe(3);
+            s.letNext('read');
+            s.change({ version: 5, title: 'Acme net sales' });
+            await other.refresh();
+            release();
+            expect(await asking).toEqual({ status: 'changed' });
+            expect(shown(reader)).toMatchObject({ version: 5, title: 'Acme net sales' });
+        }
+    });
+
     it('asks nothing when it changed while the people were counted', async () => {
         const s = await setup();
         const [reader, other] = [await s.reader(), await s.reader()];
@@ -462,6 +480,21 @@ describe('an action that went through', () => {
         expect(shown(other).spaceId).toBeNull();
         expect((await s.copies.read(null, 'db1'))?.dashboard.dashboard.version).toBe(4);
         expect((await s.copies.readList())?.list.dashboards[0]?.spaceId).toBeNull();
+    });
+
+    it('counts as done by the newest version, when its answer was lost and it changed again', async () => {
+        const s = await setup();
+        const [reader, other] = [await s.reader(), await s.reader()];
+        s.loseAnswers();
+        const release = s.hold('read');
+        const acting = reader.act('draft', 3);
+        await expect.poll(() => s.asked.filter((name) => name === 'read').length).toBe(3);
+        s.letNext('read');
+        s.change({ version: 5 });
+        await other.refresh();
+        release();
+        expect(await acting).toEqual({ status: 'done' });
+        expect(shown(reader)).toMatchObject({ status: 'draft', version: 5 });
     });
 
     it('counts as done when only its answer was lost', async () => {

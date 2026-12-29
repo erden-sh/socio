@@ -60,6 +60,9 @@ export const RUN_REUSE_MS = 60_000;
 /** How long the person's choices settle before they are saved. */
 export const STATE_DEBOUNCE_MS = 800;
 
+/** How often an action reads a dashboard that others keep changing before it gives up. */
+const READ_AGAIN_TRIES = 3;
+
 /** A table row's detail, as the screen shows it. */
 export type RowDetail =
     | { readonly status: 'loading' }
@@ -454,6 +457,9 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }
     }
 
+    /** The newest version known of the dashboard, this reader's or another's. */
+    const newest = () => Math.max(copies?.newest(id) ?? 0, stored?.dashboard.dashboard.version ?? 0);
+
     /**
      * The server's answer to an action, or to a read for one begun at `since`: shown here, kept (even once
      * this reader closed), and told to the list and the other readers. False, and nothing changes, when
@@ -461,8 +467,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
      */
     async function apply(response: DashboardResponse, tag: string | null, since: number): Promise<boolean> {
         const { version, spaceId: where } = response.dashboard;
-        const newest = Math.max(copies?.newest(id) ?? 0, stored?.dashboard.dashboard.version ?? 0);
-        if (droppedSince(since, where) || newest > version) {
+        if (droppedSince(since, where) || newest() > version) {
             return false;
         }
         const took = take({
@@ -488,23 +493,33 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             .get(saveOwner)
             ?.get(id)
             ?.catch(() => {});
-        const since = mark();
         const gen = generation;
         const took = taken;
         try {
-            const read = await source.read(id, stored?.tag ?? null);
-            if (gen !== generation) {
-                return state.refused ?? spaceLost();
-            }
-            // Another action's answer showed meanwhile: it is the newer.
-            if (took === taken) {
+            // An answer older than a version another screen read meanwhile says nothing about now: ask again.
+            for (let tries = 0; tries < READ_AGAIN_TRIES; tries += 1) {
+                const since = mark();
+                const read = await source.read(id, stored?.tag ?? null);
+                if (gen !== generation) {
+                    return state.refused ?? spaceLost();
+                }
+                // Another action's answer showed meanwhile: it is the newer.
+                if (took !== taken) {
+                    return null;
+                }
+                if (droppedSince(since, read.status === 'fresh' ? read.response.dashboard.spaceId : undefined)) {
+                    return spaceLost();
+                }
                 if (read.status === 'fresh') {
-                    await apply(read.response, read.tag, since);
-                } else {
+                    if (await apply(read.response, read.tag, since)) {
+                        return null;
+                    }
+                } else if (newest() <= (stored?.dashboard.dashboard.version ?? 0)) {
                     set({ from: 'server', error: null, refused: null });
+                    return null;
                 }
             }
-            return null;
+            return new DashboardSourceError('failed', 'The dashboard kept changing.');
         } catch (error) {
             const failed = asError(error);
             if (!(await refused(failed, gen)) && gen === generation && took === taken) {
