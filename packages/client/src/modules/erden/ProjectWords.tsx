@@ -125,7 +125,7 @@ function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFi
             data-slot="erden-word"
             className="grid scroll-mt-20 gap-1.5 px-4 py-4 wrap-anywhere outline-none focus:bg-accent/50"
         >
-            <h3 className={word.label ? 'text-base font-medium' : 'text-base text-muted-foreground'}>
+            <h3 className={word.label ? 'text-base font-medium' : 'text-base font-normal text-muted-foreground'}>
                 {word.label ? <Said of={word.label} /> : word.name}
             </h3>
             {word.kindOf.length > 0 && (
