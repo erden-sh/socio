@@ -46,12 +46,9 @@ export function fieldsOf(value: unknown): Args {
     return value && typeof value === 'object' && !Array.isArray(value) ? (value as Args) : {};
 }
 
-/** The outcomes of the data, dashboard and metric tools that did nothing. */
-const refused = (outcome: unknown) => outcome === 'error' || outcome === 'conflict' || outcome === 'not_found';
-
 /**
  * How a tool step ended, from its result: a result with an `error`, an
- * error status or outcome, `ok: false` or a nonzero exit code failed; one the runtime
+ * error status, `ok: false` or a nonzero exit code failed; one the runtime
  * closed for a stop says so. No result yet is running while the turn is,
  * and stopped after it (the turn ended without one).
  */
@@ -68,7 +65,7 @@ export function toolOutcome(result: string | undefined, live: boolean): { state:
     if (message(data.error)) {
         return { state: 'failed', message: data.error as string };
     }
-    if (data.status === 'error' || data.status === 'failed' || data.ok === false || refused(data.outcome)) {
+    if (data.status === 'error' || data.status === 'failed' || data.ok === false) {
         return {
             state: 'failed',
             message: message(data.message) ?? message(data.reason),
