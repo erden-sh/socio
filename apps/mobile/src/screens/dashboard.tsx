@@ -66,6 +66,7 @@ const NOTHING: DashboardReadState = {
     opening: true,
     running: false,
     reading: false,
+    pulls: 0,
     error: null,
     refused: null,
     open: {},
@@ -168,14 +169,19 @@ function Dashboard({ id }: { id: string }) {
                   details: state.details,
                   now: Date.now(),
               });
-    const line = runLine(state);
+    const shown = { ...state, now: Date.now() };
+    const line = runLine(shown);
     // Said once as the figures stop being current; the line itself is no live region, so a new time isn't said.
     const [held, setHeld] = useState<ReturnType<typeof staleNotice>>(null);
-    const notice = staleNotice(held, state);
+    const notice = staleNotice(held, shown);
     if (notice !== held) {
         setHeld(notice);
     }
-    useAnnouncement(notice === null ? undefined : say(notice.line), { onAppear: true, shown: false });
+    useAnnouncement(notice === null ? undefined : say(notice.line), {
+        onAppear: true,
+        shown: false,
+        again: notice?.pulls,
+    });
     const actions = {
         toggleRow: (block: string, row: string) => reader?.toggleRow(block, row),
         retryRow: (block: string, row: string) => reader?.retryRow(block, row),

@@ -135,9 +135,14 @@ export interface Clear {
 export const MARGIN = 48;
 const AROUND: Clear = { top: MARGIN, right: MARGIN, bottom: MARGIN, left: MARGIN };
 
+/** The zoom by hand, from `zoom`. A view fitted below the least never comes closer by zooming out. */
+export const zoomBy = (zoom: number, factor: number) =>
+    Math.max(Math.min(ZOOM.least, zoom), Math.min(ZOOM.most, zoom * factor));
+
 /**
  * The part of a view so big that nothing covers, however little that leaves:
- * what is fitted gets smaller rather than lying under a control.
+ * what is fitted gets smaller rather than lying under a control. There is
+ * always some: the canvas has a least height, and what grows over it a most.
  */
 export function openView(width: number, height: number, clear: Clear = AROUND) {
     const w = Math.max(1, width - clear.left - clear.right);

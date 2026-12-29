@@ -199,7 +199,11 @@ export function Say({
                         initial={{ opacity: 0, y: 12, scale: 0.96 }}
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         exit={{ opacity: 0, y: 12 }}
-                        className="pointer-events-auto flex w-full max-w-xl flex-col rounded-2xl border bg-popover py-2 pr-2 pl-3 text-sm shadow-lg"
+                        className={cn(
+                            'pointer-events-auto flex w-full max-w-xl flex-col rounded-2xl border bg-popover py-2 pr-2 pl-3 text-sm shadow-lg',
+                            // Over the canvas a long answer and its steps scroll, from their beginning.
+                            floating && 'max-h-[20dvh] overflow-y-auto [&>*]:shrink-0',
+                        )}
                     >
                         {/* What it thinks and does, as in a chat. */}
                         {traced && !!steps.length && (
