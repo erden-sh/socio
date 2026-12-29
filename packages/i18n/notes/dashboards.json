@@ -124,7 +124,7 @@
     "move.unshare-after": "Second line of the confirmation to take a dashboard out of its Space. \"The same menu\" is the ⋯ menu they opened (menu.share).",
     "move.drafted": "Short confirmation after a dashboard became a draft again.",
     "move.unshared": "Short confirmation after a dashboard left its Space.",
-    "move.conflict": "Returning a dashboard to draft, or unsharing it, didn't happen because someone else saved it meanwhile; the page now shows the newest version.",
+    "move.conflict": "Publishing a dashboard, returning it to draft, sharing it or unsharing it didn't happen because someone else saved it meanwhile; the page now shows the newest version.",
     "move.error": "Returning a dashboard to draft, or unsharing it, failed for an unknown reason.",
     "share.title": "Title of the dialog that moves the person's own dashboard into a Space (a shared area of the workspace).",
     "share.description": "Under the title of the share dialog: what sharing does. The Space is chosen below.",

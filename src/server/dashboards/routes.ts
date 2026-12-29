@@ -18,6 +18,7 @@ import {
     dashboardRunBody,
     dashboardStateBody,
     moveDashboardBody,
+    publishDashboardBody,
     shareDashboardBody,
     updateDashboardBody,
     validateDashboardBody,
@@ -74,15 +75,13 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
         }
         throw error;
     };
+    const badRequest = () =>
+        new DashboardError('This request isn’t in the shape this route takes.', 400, DASHBOARD_ROUTE_CODES.badRequest);
     /** The body as `schema` reads it, or a 400 `dashboards.bad_request`. */
     const body = async <T>(c: Context<AppEnv>, schema: z.ZodType<T>): Promise<T> => {
         const parsed = schema.safeParse(await c.req.json().catch(() => undefined));
         if (!parsed.success) {
-            throw new DashboardError(
-                'This request isn’t in the shape this route takes.',
-                400,
-                DASHBOARD_ROUTE_CODES.badRequest,
-            );
+            throw badRequest();
         }
         return parsed.data;
     };
@@ -164,7 +163,12 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
     );
     app.post(
         '/dashboards/:id/publish',
-        answer(async (c, userId) => sentIn(c, await service.publish(userId, c.req.param('id')!))),
+        limit,
+        answer(async (c, userId) => {
+            // Older clients and scripts send no body, or one without a version.
+            const sentBody = (await c.req.text()).trim() ? await body(c, publishDashboardBody) : {};
+            return sentIn(c, await service.publish(userId, c.req.param('id')!, sentBody));
+        }),
     );
     app.post(
         '/dashboards/:id/draft',
@@ -187,10 +191,17 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
             sentIn(c, await service.share(userId, c.req.param('id')!, await body(c, shareDashboardBody))),
         ),
     );
-    // `?space=<id>`: as if it were shared to that Space.
+    // `?space=<id>`: as if it were shared to that Space; `?as=published`: as if it were published where it is.
     app.get(
         '/dashboards/:id/audience',
-        answer((c, userId) => service.audience(userId, c.req.param('id')!, c.req.query('space') || undefined)),
+        answer((c, userId) => {
+            const to = c.req.query('space') || undefined;
+            const as = c.req.query('as');
+            if (as !== undefined && (as !== 'published' || to !== undefined)) {
+                throw badRequest();
+            }
+            return service.audience(userId, c.req.param('id')!, { to, published: as === 'published' });
+        }),
     );
     app.get(
         '/dashboards/:id/versions',
