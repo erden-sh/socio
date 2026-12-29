@@ -4,7 +4,7 @@
  * the web's blocks (`@socio/plugin-ui`) and Socio Mobile read figures,
  * changes, chart series and check states the same way.
  */
-import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
+import type { BucketCut, SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
 import { dateTimeFormat, numberFormat } from '../locale.js';
 
 /** A figure as a number: numbers only; anything else is no figure. */
@@ -289,7 +289,7 @@ export interface ChartModel {
     titles: string[];
     series: ChartSeries[];
     comparison?: ChartSeries;
-    /** Columns over a period that contains today (drawn hatched, labeled with *). */
+    /** Columns over a period that the range or today cuts short (drawn hatched, labeled with *). */
     partial: boolean[];
     /** Columns that hold unverified rows. */
     unverified: boolean[];
@@ -297,13 +297,27 @@ export interface ChartModel {
     column?: SpecColumn;
 }
 
+/** The days that count of a row's period: the display window's, or `window`'s. */
+const rowCut = (row: SpecRow, window: string | undefined) => row.cut?.find((cut) => cut.window === window);
+const isShort = (cut: BucketCut | undefined) => cut !== undefined && cut.days < cut.of;
+
 /** Whether a row's period contains today, for the window `window` (or any). */
-export function rowPartial(row: SpecRow, window: string | undefined) {
-    if (row.partial === true) {
-        return true;
-    }
-    return Array.isArray(row.partial) && (window === undefined ? row.partial.length > 0 : row.partial.includes(window));
-}
+const runsNow = ({ partial }: SpecRow, window: string | undefined) =>
+    partial === true ||
+    (Array.isArray(partial) && (window === undefined ? partial.length > 0 : partial.includes(window)));
+
+/**
+ * Whether any of a row's periods is cut short, the earlier one it is compared with too, unless that
+ * counts as many days as the row's own (February's 28 against 28 of a leap year's 29). An answer
+ * from before `cut` says it only of today.
+ */
+export const rowPartial = (row: SpecRow) => {
+    const own = rowCut(row, undefined);
+    return (
+        runsNow(row, undefined) ||
+        !!row.cut?.some((cut) => isShort(cut) && (own === undefined || cut === own || cut.days !== own.days))
+    );
+};
 
 /** The series, labels and markers a chart draws from `result`. */
 export function chartModel(result: Pick<SpecResult, 'columns' | 'rows'>, input: ChartInput): ChartModel {
@@ -317,10 +331,99 @@ export function chartModel(result: Pick<SpecResult, 'columns' | 'rows'>, input: 
         ...(input.comparison
             ? { comparison: { label: input.comparison.label, values: values(input.comparison.column) } }
             : {}),
-        partial: rows.map((row) => rowPartial(row, column?.window)),
+        // A bar is its own window's: one whose comparison alone is cut is whole.
+        partial: rows.map((row) => isShort(rowCut(row, column?.window)) || runsNow(row, column?.window)),
         unverified: rows.map((row) => row.unverified === true),
         column,
     };
+}
+
+/** A line of a chart's note: a word key of its client's (`chart.<key>`) and what fills it. */
+export interface NoteText {
+    key:
+        | 'partial'
+        | 'partial-days'
+        | 'partial-list'
+        | 'partial-part'
+        | 'whole-part'
+        | 'earlier-days'
+        | 'earlier-whole'
+        | 'earlier-both'
+        | 'earlier-list'
+        | 'earlier-more'
+        | 'note-both';
+    values: Record<string, string | number | NoteText | (string | NoteText)[]>;
+}
+
+/**
+ * The note of `model`, which `chartModel` made of `result`: its marked columns with the days that
+ * count of each, then the earlier periods beside them that count a different number of days. Null
+ * with nothing to say. It keeps to two lines on a phone, so it names at most three periods.
+ */
+export function chartNote(
+    result: Pick<SpecResult, 'columns' | 'rows'>,
+    input: ChartInput,
+    model: ChartModel,
+): NoteText | null {
+    const against = input.comparison && columnOf(result, input.comparison.column)?.window;
+    const columns = result.rows.map((row, i) => {
+        const [own, before] = [rowCut(row, model.column?.window), rowCut(row, against)];
+        const uneven =
+            (isShort(own) || isShort(before)) &&
+            own &&
+            before &&
+            own.days !== before.days &&
+            model.comparison?.values[i] !== null;
+        return {
+            i,
+            own,
+            before: against !== undefined && uneven ? before : undefined,
+            marked: model.partial[i] === true,
+        };
+    });
+    // Alone, a column has its whole name; several go by their axis labels, to stay short, unless two share one.
+    const named = columns.filter(({ marked, before }) => marked || before);
+    const distinct = (names: string[]) => new Set(named.map(({ i }) => names[i])).size;
+    const short = distinct(model.titles) > 1 && distinct(model.labels) === distinct(model.titles);
+    const nameOf = (i: number) => (short ? model.labels : model.titles)[i]!;
+    const once = <T extends { i: number }>(all: T[]) => [...new Map(all.map((one) => [nameOf(one.i), one])).values()];
+    const part = (i: number, cut: BucketCut | undefined): string | NoteText => {
+        const label = nameOf(i);
+        return !cut
+            ? label
+            : isShort(cut)
+              ? { key: 'partial-part', values: { label, done: cut.days, count: cut.of } }
+              : { key: 'whole-part', values: { label, count: cut.of } };
+    };
+
+    const marked = once(columns.filter((column) => column.marked));
+    const uneven = once(columns.flatMap(({ i, before, marked }) => (before ? [{ i, before, marked }] : [])));
+    const [one] = marked;
+    const partial: NoteText | null = !one
+        ? null
+        : marked.length > 1
+          ? { key: 'partial-list', values: { parts: marked.map(({ i, own }) => part(i, own)) } }
+          : one.own
+            ? { key: 'partial-days', values: { label: nameOf(one.i), done: one.own.days, count: one.own.of } }
+            : { key: 'partial', values: { label: nameOf(one.i) } };
+    const [first] = uneven;
+    if (!first) {
+        return partial;
+    }
+    const name = input.comparison!.label;
+    const same = uneven.length === marked.length && uneven.every((column) => column.marked);
+    const { days, of } = first.before;
+    const earlier: NoteText =
+        same && uneven.length === 1
+            ? isShort(first.before)
+                ? { key: 'earlier-days', values: { name, done: days, count: of } }
+                : { key: 'earlier-whole', values: { name, count: of } }
+            : same && uneven.length === 2
+              ? { key: 'earlier-both', values: { name, days: uneven.map(({ before }) => String(before.days)) } }
+              : uneven.length + marked.length <= 3
+                ? { key: 'earlier-list', values: { name, parts: uneven.map(({ i, before }) => part(i, before)) } }
+                : { key: 'earlier-more', values: { name, count: uneven.length } };
+    return partial ? { key: 'note-both', values: { partial, earlier } } : earlier;
 }
 
 /** A check's state: unknown when its query failed or the viewer can't read a side. */
@@ -363,6 +466,7 @@ export interface CheckResult {
         | 'no_access'
         | 'source_unavailable'
         | 'rate_limited'
+        | 'busy'
         | 'query_failed'
         | 'nothing_to_check'
         | 'mixed_signs'
@@ -381,31 +485,4 @@ export function worstStatus(checks: readonly Pick<CheckResult, 'status'>[]): Che
         return 'fail';
     }
     return checks.some((check) => check.status === 'unknown') ? 'unknown' : 'pass';
-}
-
-const DAY_MS = 86_400_000;
-const daysInMonth = (year: number, month: number) => new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-
-/**
- * How far a partial bucket has run: `today` is day `done` of its `total`
- * (December 2 is day 2 of 31). Null for a day bucket, or a date outside it.
- */
-export function partialDays(start: string, today: string, bucket: Bucket): { done: number; total: number } | null {
-    const from = day(start);
-    const at = day(today);
-    if (!Number.isFinite(from) || !Number.isFinite(at) || bucket === 'day' || at < from) {
-        return null;
-    }
-    const first = new Date(from);
-    const [year, month] = [first.getUTCFullYear(), first.getUTCMonth()];
-    const total =
-        bucket === 'week'
-            ? 7
-            : bucket === 'month'
-              ? daysInMonth(year, month)
-              : bucket === 'quarter'
-                ? daysInMonth(year, month) + daysInMonth(year, month + 1) + daysInMonth(year, month + 2)
-                : (Date.UTC(year + 1, 0, 1) - Date.UTC(year, 0, 1)) / DAY_MS;
-    const done = Math.round((at - from) / DAY_MS) + 1;
-    return done > total ? null : { done, total };
 }

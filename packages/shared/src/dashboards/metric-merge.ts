@@ -22,7 +22,7 @@
  * and on no row. Dates without rows stay empty beside a figure: there may have been
  * nothing, or the data may not go back that far.
  */
-import { bucketStart, type ClosedRange } from '../dataset-query/dates.js';
+import { bucketCuts, bucketStart, type ClosedRange } from '../dataset-query/dates.js';
 import type {
     EmptyFigures,
     MissingFigures,
@@ -279,6 +279,21 @@ export function mergeMetricResults(
                 ? []
                 : [{ at: [now, ...at.slice(1)], row: { ...row, ...(now === running ? { partial: true } : {}) } }];
         });
+    const { compare, bucket } = plan;
+    // The words a client has for a query's own comparison of the same kind.
+    const label = compare === 'previous' ? 'previous_period' : compare;
+    const window = results.find((result) => result.window)?.window;
+    /** A step's row with how much of it counts, and of the earlier step it is compared with. */
+    const withCuts = (row: SpecRow): SpecRow => {
+        const start = String(row.values[METRIC_TIME_COLUMN]);
+        const then = earlier?.steps.get(start);
+        const buckets = [
+            { start, range: window ?? null },
+            ...(then ? [{ window: label!, start: then, range: earlier!.range }] : []),
+        ];
+        const cut = bucket && bucketCuts(buckets, bucket, first.today);
+        return cut ? { ...row, cut } : row;
+    };
     const merged = (
         rowsOf: (result: SpecResult, names: readonly string[]) => readonly SpecRow[],
         by: readonly string[],
@@ -295,7 +310,7 @@ export function mergeMetricResults(
                 return earlierParts(rowsOf(result, names), names, stepped);
             }),
         ];
-        return mergeRows(
+        const rows = mergeRows(
             (at, values) => {
                 const has = !stepped || typeof earlier?.steps.get(String(at[0])) === 'string';
                 return cellsOf(plan, results, values, has ? earlier : undefined);
@@ -304,6 +319,7 @@ export function mergeMetricResults(
             by,
             sort,
         );
+        return stepped ? rows.map((row) => (row.values[METRIC_TIME_COLUMN] === null ? row : withCuts(row))) : rows;
     };
 
     const subtotals = first.subtotals
@@ -315,7 +331,6 @@ export function mergeMetricResults(
         const left = 'read' in of ? from?.[of.read]!.excluded : undefined;
         return left && 'read' in of ? excludedFigure(plan.reads[of.read]!.value, left.value) : null;
     };
-    const window = results.find((result) => result.window)?.window;
     const from = every.map((result) => result.sourceRange.from);
     const to = every.map((result) => result.sourceRange.to);
     const users = Object.assign({}, ...every.map((result) => result.users)) as NonNullable<SpecResult['users']>;
@@ -329,9 +344,6 @@ export function mergeMetricResults(
     const unchecked = plan.figures.filter((of) =>
         ('read' in of ? [of.read] : [of.numerator, of.denominator]).some((i) => amountsUnchecked(plan.reads[i]!)),
     );
-    const { compare } = plan;
-    // The words a client has for a query's own comparison of the same kind.
-    const label = compare === 'previous' ? 'previous_period' : compare;
     return {
         engine: first.engine,
         columns: [

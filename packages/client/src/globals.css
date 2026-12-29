@@ -181,6 +181,12 @@
 @layer base {
     * {
         @apply border-border outline-ring/50;
+        /*
+         * Every scrollbar is the main sidebar's: thin, in the theme's color,
+         * not the browser's wide one. A utility (scrollbar-width: none) wins.
+         */
+        scrollbar-width: thin;
+        scrollbar-color: var(--sidebar-border) transparent;
     }
     /*
    * Tailwind v4's preflight gives buttons the default cursor; clickable
