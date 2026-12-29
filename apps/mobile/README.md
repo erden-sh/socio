@@ -643,7 +643,8 @@ sparkline, the status pill, a stacked bar chart, a line chart, a table by region
 their categories, checks with a known gap, text, a callout and notes; the settings Basis, Period and
 Channel) and her draft "Ideas"; and "Team sales", Ben's in Ada's Space (Ada makes him its editor),
 published, whose "Payouts" block reads Ben's own scratch dataset (a table his own socio makes in a
-"smoke data" chat), so Ada's run answers it `no_access`. The script checks that before it reports
+"smoke data" chat), so Ada's run answers it `no_access`; and Ada's own two there, "Space orders",
+published, and "Order quality", a draft whose blocking check fails. The script checks that before it reports
 ready. The credentials file names the ids under `dashboards`, which `tests/contract/dashboards.test.ts`
 reads.
 

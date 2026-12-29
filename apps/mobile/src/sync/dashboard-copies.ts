@@ -1,5 +1,6 @@
 import {
     DASHBOARD_ROUTE_CODES,
+    type DashboardListItem,
     type DashboardListResponse,
     type DashboardResponse,
     type DashboardRunResponse,
@@ -32,6 +33,10 @@ import { DashboardSourceError } from './dashboard-source';
 //   before its Space was dropped is neither kept (`put`, `putList` with the
 //   read's mark) nor shown (the reader checks), and open readers hear each
 //   drop at once (`onDropSpace`).
+// - An action on a dashboard (published, returned to draft, unshared) is
+//   counted too (`replace`): its row in the stored list changes with its copy,
+//   open screens hear it (`onReplace`), and nothing read before it is kept over
+//   it (`put` and `putList` with the read's mark, `current`).
 // - A copy over 4 MB never reaches disk (the bounded kind's item limit).
 // No React Native: tests/sync runs it under Node.
 
@@ -129,9 +134,19 @@ export interface DashboardCopies {
     read(spaceId: string | null, id: string): Promise<StoredDashboard | null>;
     /**
      * Keeps a dashboard's copy; a copy kept under another Space (it moved) goes. With `since` (the
-     * read's `mark()`), a copy of a Space dropped after it is not kept: false.
+     * read's `mark()`), a copy of a Space dropped after it is not kept: false. One an action replaced
+     * after it stays as the action left it.
      */
     put(spaceId: string | null, id: string, stored: StoredDashboard, since?: number): Promise<boolean>;
+    /**
+     * Keeps a dashboard as an action left it, and its row in the stored list. Counted, so a copy or a
+     * list read before it never lands over it. `by` is told back to the listeners.
+     */
+    replace(stored: StoredDashboard, by?: object): Promise<void>;
+    /** Calls `listener` with each dashboard an action changed, and who changed it, as the change begins. */
+    onReplace(listener: (stored: StoredDashboard, by: object | undefined) => void): () => void;
+    /** A list read since `since` with every dashboard an action changed after it as that action left it. */
+    current(list: DashboardListResponse, since: number): DashboardListResponse;
     /**
      * Where a copy of the dashboard is kept, on disk or in memory, read from the keys alone: its Space,
      * null for a personal one; undefined with none. A link that names no Space finds its copy here.
@@ -140,7 +155,7 @@ export interface DashboardCopies {
     readList(): Promise<StoredDashboardList | null>;
     /** Keeps the list; with `since`, without the rows of Spaces dropped after it. */
     putList(stored: StoredDashboardList, since?: number): Promise<void>;
-    /** The drops so far, counted: taken as a read begins. */
+    /** The drops and replacements so far, counted: taken as a read begins. */
     mark(): number;
     /**
      * Whether `spaceId`'s dashboards were dropped after `mark` (never for a personal one), every
@@ -178,6 +193,21 @@ export interface DashboardCopies {
     heldSpaces(): Promise<Set<string>>;
     flush(): Promise<void>;
     close(): Promise<void>;
+}
+
+/**
+ * The list with a dashboard's row as an action left it. What only a list says of it (its
+ * description, outline and datasets) stays: an action never changes the definition.
+ */
+export function withReplaced(list: DashboardListResponse, changed: DashboardResponse['dashboard']) {
+    const { definition: _definition, ...summary } = changed;
+    const row = (item: DashboardListItem): DashboardListItem => ({
+        ...summary,
+        ...(item.description === undefined ? {} : { description: item.description }),
+        ...(item.outline === undefined ? {} : { outline: item.outline }),
+        ...(item.datasets === undefined ? {} : { datasets: item.datasets }),
+    });
+    return { ...list, dashboards: list.dashboards.map((item) => (item.id === changed.id ? row(item) : item)) };
 }
 
 export interface DashboardCopiesOptions {
@@ -223,6 +253,9 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
     let droppedAllAt = 0;
     /** The count at each dashboard's last loss. */
     const lostAt = new Map<string, number>();
+    /** The dashboards actions changed, each as the last one left it, with the count then. */
+    const replaced = new Map<string, { at: number; dashboard: DashboardResponse['dashboard'] }>();
+    const replaceListeners = new Set<(stored: StoredDashboard, by: object | undefined) => void>();
     const dropListeners = new Set<(spaceId: string | null) => void>();
     const loseListeners = new Set<(id: string, refused: DashboardSourceError) => void>();
     const droppedSince = (spaceId: string | null, mark: number, id?: string) =>
@@ -256,6 +289,9 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
             if (since !== undefined && droppedSince(spaceId, since, id)) {
                 return false;
             }
+            if (since !== undefined && (replaced.get(id)?.at ?? 0) > since) {
+                return true;
+            }
             const key = dashboardCopyKey(spaceId, id);
             const before = placed.get(id);
             placed.set(id, key);
@@ -270,6 +306,29 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
             }
             return true;
         },
+        async replace(stored, by) {
+            const { dashboard } = stored.dashboard;
+            drops += 1;
+            replaced.set(dashboard.id, { at: drops, dashboard });
+            for (const listener of [...replaceListeners]) {
+                listener(stored, by);
+            }
+            await copies.put(dashboard.spaceId, dashboard.id, stored, drops);
+            const list = checkList(store.peek(LIST_KEY)?.state.value ?? (await value(LIST_KEY)));
+            if (list !== null) {
+                await store.put(LIST_KEY, { ...list, list: withReplaced(list.list, dashboard) });
+            }
+        },
+        onReplace(listener) {
+            replaceListeners.add(listener);
+            return () => {
+                replaceListeners.delete(listener);
+            };
+        },
+        current: (list, since) =>
+            [...replaced.values()]
+                .filter((change) => change.at > since)
+                .reduce((shown, change) => withReplaced(shown, change.dashboard), list),
         async locate(id) {
             const at = placed.get(id);
             if (at !== undefined) {
@@ -292,7 +351,9 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
                           ...stored,
                           list: {
                               ...stored.list,
-                              dashboards: stored.list.dashboards.filter((row) => !droppedSince(row.spaceId, since)),
+                              dashboards: copies
+                                  .current(stored.list, since)
+                                  .dashboards.filter((row) => !droppedSince(row.spaceId, since)),
                           },
                       };
             return store.put(LIST_KEY, kept);

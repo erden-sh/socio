@@ -78,6 +78,9 @@ function memoryCopies() {
             rows.set(key(spaceId, id), stored);
             return true;
         },
+        replace: async () => {},
+        onReplace: () => () => {},
+        current: (read) => read,
         readList: async () => list,
         putList: async (stored) => {
             list = stored;
@@ -234,6 +237,8 @@ function fakeSource(options: { version?: number } = {}) {
                 await holdSave;
             }
         },
+        audience: () => Promise.reject(new Error('Not asked here.')),
+        act: () => Promise.reject(new Error('Not asked here.')),
     };
     return {
         source,

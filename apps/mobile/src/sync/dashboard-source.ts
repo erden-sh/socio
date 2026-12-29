@@ -1,5 +1,6 @@
 import {
     DASHBOARD_ROUTE_CODES,
+    type DashboardAudience,
     type DashboardDetailBody,
     type DashboardDetailResponse,
     type DashboardListResponse,
@@ -10,6 +11,7 @@ import {
     type DashboardStateBody,
 } from '@socio/shared/dashboards/api';
 import { DASHBOARDS_SCHEMA } from '@socio/shared/dashboards/definition';
+import type { DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
 
 import type { AuthedFetch } from '../net/authed-fetch';
 import { readJson } from '../net/read-body';
@@ -17,14 +19,18 @@ import { readJson } from '../net/read-body';
 import { HttpError, httpError } from './errors';
 
 // The dashboards routes (CB-452) as the phone reads them: the list, one
-// dashboard with its ETag, a run, a row's detail and the person's state.
-// Viewing only: the phone never creates, saves or publishes one. A refused
+// dashboard with its ETag, a run, a row's detail and the person's state, and
+// the actions on one: publish, return to draft, unshare, with who sees it now.
+// The phone never creates or edits one. A refused
 // request is a `DashboardSourceError` worded by its status and `code` alone,
 // never the server's text: the code is one of shared's `DASHBOARD_ROUTE_CODES`
 // or none; a 404 with no code of the dashboards' (an older server, the API's
 // own `api.not_found`) counts as `flags.unavailable`, a server that doesn't
 // serve dashboards. No answer at all is `offline`.
 // No React Native: tests/sync runs it under Node.
+
+/** What the phone does to a dashboard, named as its route is. */
+export type DashboardAction = 'publish' | 'draft' | 'unshare';
 
 /** The routes, under the workspace's origin. */
 export const DASHBOARD_PATHS = {
@@ -33,6 +39,8 @@ export const DASHBOARD_PATHS = {
     run: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/run`,
     detail: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/detail`,
     state: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/state`,
+    audience: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/audience`,
+    act: (id: string, action: DashboardAction) => `/api/dashboards/${encodeURIComponent(id)}/${action}`,
 } as const;
 
 /** Whether a code is one of shared's route codes. */
@@ -54,16 +62,30 @@ export class DashboardSourceError extends Error {
         readonly status: number | null = null,
         /** The route code, for `refused`. */
         readonly code: DashboardRouteCode | null = null,
+        /** With `dashboards.checks_failing`: the checks that must pass first. */
+        readonly checks: readonly DashboardCheckResult[] = [],
     ) {
         super(message);
     }
+}
+
+/** The checks a `dashboards.checks_failing` body lists; any that isn't one is left out. */
+function failingChecks(payload: unknown): DashboardCheckResult[] {
+    const checks = isObject(payload) && Array.isArray(payload.checks) ? (payload.checks as unknown[]) : [];
+    return checks.filter(
+        (check): check is DashboardCheckResult =>
+            isObject(check) &&
+            typeof check.name === 'string' &&
+            typeof check.label === 'string' &&
+            typeof check.status === 'string',
+    );
 }
 
 /** A refused answer as the phone words it: its route code; an uncoded 404 is a server without dashboards. */
 export function sourceErrorOf(error: HttpError): DashboardSourceError {
     const { status } = error;
     if (isRouteCode(error.code)) {
-        return new DashboardSourceError('refused', error.message, status, error.code);
+        return new DashboardSourceError('refused', error.message, status, error.code, failingChecks(error.payload));
     }
     if (status === 404) {
         return new DashboardSourceError('refused', error.message, status, DASHBOARD_ROUTE_CODES.flagsUnavailable);
@@ -141,6 +163,13 @@ export interface DashboardSource {
     detail(id: string, body: DashboardDetailBody): Promise<DashboardDetailResponse>;
     /** Saves the person's remembered parameters and open rows; resolves once the server took them. */
     saveState(id: string, body: DashboardStateBody): Promise<void>;
+    /** How many people see it now, for someone who may change it. */
+    audience(id: string): Promise<DashboardAudience>;
+    /**
+     * Publishes it, returns it to draft or unshares it; the dashboard as it is after. `baseVersion` is the
+     * version the person saw (an older server's publish ignores it).
+     */
+    act(id: string, action: DashboardAction, baseVersion: number): Promise<DashboardResponse>;
 }
 
 export interface LiveDashboardSourceOptions {
@@ -188,6 +217,18 @@ export function createLiveDashboardSource({ fetch, signal }: LiveDashboardSource
             ),
         async saveState(id, body) {
             await request(DASHBOARD_PATHS.state(id), { method: 'PUT', json: body });
+        },
+        async audience(id) {
+            const path = DASHBOARD_PATHS.audience(id);
+            const body = await request(path);
+            if (!isObject(body) || typeof body.people !== 'number') {
+                throw unreadable(path);
+            }
+            return body as unknown as DashboardAudience;
+        },
+        async act(id, action, baseVersion) {
+            const path = DASHBOARD_PATHS.act(id, action);
+            return checkOne(path, await request(path, { method: 'POST', json: { baseVersion } }));
         },
     };
 }
