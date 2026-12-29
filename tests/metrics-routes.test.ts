@@ -95,17 +95,27 @@ it('answers as absent on every route while the metrics flag is off', async () =>
     expect(await answers(w.alice, w.id)).toEqual(all('404 flags.unavailable'));
 });
 
-it('takes no one but a signed-in person: not a visitor, nor a socio’s data token', async () => {
-    const w = await withDraft();
-    const visitor: Call = async (path, method, body) =>
-        w.app.request(`/api${path}`, {
+const calls =
+    (w: Awaited<ReturnType<typeof world>>, headers: Record<string, string>, origin = ''): Call =>
+    async (path, method, body) =>
+        w.app.request(`${origin}/api${path}`, {
             method,
-            headers: { 'Content-Type': 'application/json' },
+            headers: { ...headers, 'Content-Type': 'application/json' },
             ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         });
-    expect(await answers(visitor, w.id)).toEqual(all('401 sign_in'));
-    const refused = await answers(w.computer as Call, w.id);
-    expect(new Set(Object.values(refused).map((answer) => answer.slice(0, 3)))).toEqual(new Set(['403']));
+
+it('takes no one but a signed-in person: not a visitor, nor a socio’s data token', async () => {
+    const w = await withDraft();
+    expect(await answers(calls(w, {}), w.id)).toEqual(all('401 sign_in'));
+    // Alice's own socio's token, good for the data API, is nobody here.
+    const { token } = await w.platform.data.tokens.forCommand('alice', w.dot.id, 60_000, 'person');
+    const bearer = calls(w, { Authorization: `Bearer ${token}` });
+    expect((await bearer('/data/datasets', 'GET')).status).toBe(200);
+    expect(await answers(bearer, w.id)).toEqual(all('401 sign_in'));
+    // From a socio's computer, nothing but the data API is even there.
+    const computer = calls(w, { Authorization: `Bearer ${token}` }, 'http://company-brain-app:4310');
+    expect((await computer('/data/datasets', 'GET')).status).toBe(200);
+    expect(await answers(computer, w.id)).toEqual(all('403 http.unknown_host'));
     // Nothing of it happened.
     expect((await json<MetricResponse>(w.alice('/metrics/gross_sales'))).metric).toMatchObject({
         revision: 3,
@@ -124,12 +134,7 @@ it('refuses a service account’s key with every scope there is, on every route'
         w.alice(`/service-accounts/${id}/keys`, 'POST', { name: 'All', scopes: [...SERVICE_SCOPES], days: 30 }),
         201,
     );
-    const service: Call = async (path, method, body) =>
-        w.app.request(`/api${path}`, {
-            method,
-            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        });
+    const service = calls(w, { Authorization: `Bearer ${token}` });
     expect((await service('/service/whoami', 'GET')).status).toBe(200);
     expect(await answers(service, w.id)).toEqual(all('403 scope'));
 });
