@@ -17,7 +17,7 @@
     },
     "app.dashboards": {
         "label": "Mobile app · Dashboards",
-        "where": "The phone app's Dashboards, from the More tab: the list of dashboards by Space, a dashboard's figures, charts, tables and checks, its settings sheet (period and filters), what its confirmations to unshare or return to draft say, and why a part couldn't show."
+        "where": "The phone app's Dashboards, from the More tab: the list of dashboards by Space, a dashboard's figures, charts, tables and checks, its settings sheet (period and filters), what its confirmations to share, unshare or return to draft say, and why a part couldn't show."
     },
     "app.datasets": {
         "label": "Mobile app · Datasets",
@@ -338,6 +338,10 @@
     "errors.domains": {
         "label": "Errors · Domains",
         "where": "Error messages on the Platform page’s Domains card, when an operator adds or removes a host name."
+    },
+    "errors.erden": {
+        "label": "Errors · Erden projects",
+        "where": "Error messages on Erden projects, the files a workspace keeps to say what its words mean: making, saving and archiving them."
     },
     "errors.dots": {
         "label": "Errors · Socios admin",

@@ -231,6 +231,10 @@
     "publish": {
         "title": "Publish this dashboard?",
         "everyone": "Everyone in {{space}} will see it.",
-        "alone": "Only you will see it. It isn’t in a Space."
+        "alone": "Only you will see it. It isn’t in a Space.",
+        "count_one": "{{count, number}} other person in {{space}} will see it.",
+        "count_other": "{{count, number}} other people in {{space}} will see it.",
+        "without-data_one": "{{count, number}} of them can’t read all of its data.",
+        "without-data_other": "{{count, number}} of them can’t read all of its data."
     }
 }

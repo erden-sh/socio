@@ -129,6 +129,8 @@ const titleOf = (args: Args, result: Args) => quote(result.title) ?? quote(args.
 const fields = (value: unknown): Args => (value && typeof value === 'object' ? (value as Args) : {});
 /** A dashboard definition's title, from a tool's `definition`. */
 const definitionTitle = (args: Args) => quote(fields(args.definition).title);
+/** A metric definition's label, from a tool's `definition`. */
+const metricLabel = (args: Args) => quote(fields(args.definition).label);
 /** A view definition's name, from a tool's `definition`. */
 const definitionName = (args: Args) => quote(fields(args.definition).name);
 /** The title of the dashboard a result names (`{ dashboard: { title } }`). */
@@ -280,6 +282,26 @@ const labels: Record<string, ToolLabel> = {
     update_dashboard: {
         icon: 'chart-column',
         detail: (args, result) => dashboardTitle(result) ?? definitionTitle(args),
+    },
+    list_metrics: {
+        icon: 'chart-column',
+        detail: (args, _result, own) => into(own, 'words', args.words),
+    },
+    read_metric: {
+        icon: 'chart-column',
+        detail: (args, _result, own) => text(args.metric) ?? own('none'),
+    },
+    query_metric: {
+        icon: 'chart-column',
+        detail: (args, _result, own) => text(args.metric) ?? own('none'),
+    },
+    try_metric: {
+        icon: 'chart-column',
+        detail: (args) => metricLabel(args),
+    },
+    define_metric: {
+        icon: 'chart-column',
+        detail: (args) => metricLabel(args),
     },
     list_views: {
         icon: 'table',

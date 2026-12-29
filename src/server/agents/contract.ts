@@ -49,6 +49,13 @@ import { withErrorParams } from '@socio/foundation/http/error-body';
 import type { AgentGrantAdminView, AgentGrantView } from '@socio/shared/agent-grants';
 import type { ErrorParams } from '@socio/shared/api-error';
 import type { DashboardRunBody } from '@socio/shared/dashboards/api';
+import type {
+    DefineMetricInput,
+    ListMetricsInput,
+    QueryMetricInput,
+    ReadMetricInput,
+    TryMetricInput,
+} from '@socio/shared/metrics/agent-tools';
 import type { User } from '@socio/shared/types';
 
 // ── Plain types ──────────────────────────────────────────────────────────
@@ -89,6 +96,13 @@ export interface AgentDataReads {
     ): Promise<object>;
 }
 
+/** The metric tools' reads (`data:read`), which the composition fills from metrics (`metrics/agent-read.ts`). */
+export interface AgentMetricReads {
+    list(reader: AgentReader, input: ListMetricsInput): Promise<object>;
+    read(reader: AgentReader, input: ReadMetricInput): Promise<object>;
+    query(reader: AgentReader, input: QueryMetricInput): Promise<object>;
+}
+
 /** A connected agent as a data writer (step 14): its person, and the grant its writes came through. */
 export interface AgentWriter {
     kind: 'user';
@@ -123,6 +137,16 @@ export interface AgentDataWrites {
         view: string,
         input: { definition: Record<string, unknown>; baseVersion: number; draftUpdatedAt?: number },
     ): Promise<object>;
+}
+
+/**
+ * The metric tools that take a definition (`metrics/agent-write.ts`): a try
+ * (`data:read`), which saves nothing, and a draft for the person
+ * (`dashboards:write`).
+ */
+export interface AgentMetricWrites {
+    try(writer: AgentWriter, input: TryMetricInput): Promise<object>;
+    define(writer: AgentWriter, input: DefineMetricInput): Promise<object>;
 }
 
 /** The same audience-filtered catalog used by the web documentation. */

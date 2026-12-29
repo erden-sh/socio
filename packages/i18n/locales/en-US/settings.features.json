@@ -93,6 +93,10 @@
         "server_remove": "This server’s configuration cleared {{flag}}"
     },
     "flags": {
+        "home-now": {
+            "title": "New Home page",
+            "description": "Home shows what waits on you, where you left off and what is coming up, with a box to ask your socio, instead of the launcher."
+        },
         "web-reads": {
             "title": "Socios read web pages",
             "description": "Socios may read a public URL or JSON API directly (http_get, http_json), under the research permission."
@@ -132,6 +136,10 @@
         "metrics": {
             "title": "Metrics",
             "description": "Numbers defined once for the workspace, such as net sales, with their versions, so every dashboard shows the same figure."
+        },
+        "erden-projects": {
+            "title": "Erden projects",
+            "description": "Files kept in the workspace that say what its words mean, in a form other tools can read too."
         },
         "dashboards": {
             "title": "Dashboards",

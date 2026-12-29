@@ -1,7 +1,7 @@
 import { EventType, type BaseEvent, type Message } from '@ag-ui/core';
 import { Hono } from 'hono';
 
-import { roomReaderView, withheldResult } from '@socio/foundation/context/room-context';
+import { roomReaderView, storedActor, withheldResult } from '@socio/foundation/context/room-context';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import {
     HISTORY_PAGE_CHARS,
@@ -159,7 +159,14 @@ function readerView(runner: RunnerShape, threadId: string, reader: string) {
     return (messages: Message[]) => roomReaderView(messages, actors, reader);
 }
 
-/** One tool call's whole result, as stored: what a cut preview stands for. */
+/**
+ * One tool call's whole result, as stored: what a cut preview stands for.
+ * `messageId` names the result's own message (a client that knows it sends
+ * it); without it, the first stored result for the call. In a room only a
+ * result its own turn's person is proven to be the reader's (`storedActor`,
+ * by its own message; one no stored run names is no one's), and any other
+ * is withheld.
+ */
 export async function fullToolResult(
     runner: RunnerShape,
     replay: EventReplayShape,
@@ -167,23 +174,28 @@ export async function fullToolResult(
     toolCallId: string,
     /** A room's reader: another person's private result is withheld. */
     roomReader?: string,
+    messageId?: string,
 ): Promise<string | undefined> {
-    if (roomReader !== undefined) {
-        const actor = runner.toolActors(threadId).get(toolCallId);
-        if (actor !== undefined && actor !== roomReader) {
-            const content = await fullToolResult(runner, replay, threadId, toolCallId);
-            return content === undefined ? undefined : withheldResult('tool', content);
-        }
-    }
+    const actors = roomReader === undefined ? undefined : runner.toolActors(threadId);
+    let withheld: string | undefined;
+    // By its call: a message stored without an id has one only once replayed.
     for (const row of runner.rowsMentioning(threadId, toolCallId)) {
-        const found = (await replay.messages(threadId, row.events)).find(
-            (message) => message.role === 'tool' && message.toolCallId === toolCallId,
-        );
-        if (found && typeof found.content === 'string') {
-            return found.content;
+        for (const found of await replay.messages(threadId, row.events)) {
+            if (
+                found.role !== 'tool' ||
+                found.toolCallId !== toolCallId ||
+                (messageId !== undefined && found.id !== messageId) ||
+                typeof found.content !== 'string'
+            ) {
+                continue;
+            }
+            if (!actors || (storedActor(found, actors) ?? '') === roomReader) {
+                return found.content;
+            }
+            withheld ??= withheldResult('tool', found.content);
         }
     }
-    return undefined;
+    return withheld;
 }
 
 /**
@@ -311,12 +323,14 @@ export function historyRoutes(platform: HistoryRoutesDeps) {
         if (!thread) {
             return c.json({ error: 'Conversation not found.', code: 'workspace.conversation_not_found' }, 404);
         }
+        const message = c.req.query('message');
         const content = await fullToolResult(
             platform.runner,
             platform.replay,
             thread.id,
             c.req.param('toolCallId'),
             roomReader(thread, c.get('user').id),
+            message ? message : undefined,
         );
         return content === undefined
             ? c.json({ error: 'That step’s result isn’t stored.', code: 'workspace.tool_result_missing' }, 404)

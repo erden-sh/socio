@@ -117,6 +117,8 @@ const TABLES: Record<string, string> = {
     inference_settings: 'settings',
     web_identity: 'settings',
     // CB-644: a computer's failed starts in a row, ended by a start that works; every start is in computer_audit.
+    dashboard_metrics:
+        'which metric versions a dashboard’s last save meant, replaced by the next; every definition stays in dashboard_versions',
     computer_start_failures: 'a run of failed starts, ended by a start that works; every start is in computer_audit',
     learning_container_pins: 'settings',
     domain_hosts: 'infrastructure state; domain_ops records the removal',
@@ -324,6 +326,7 @@ const REMOVALS: Record<string, string> = {
     'src/server/backup/restore-drill.ts': 'the restore drill’s scratch copies',
     'src/server/backup/rename-user.ts':
         'a user rename’s prior file copies after its commit, its own partial copies on failure, and the derived analytics file (CB-338)',
+    'src/server/erden/runner.ts': 'a check’s own temporary folder, and those of a server that died',
     'src/server/healthcheck.ts': 'stall captures past the newest five, and their placeholders (CB-318)',
     'src/server/runtime/hung-watchdog.ts': 'hung reports past the newest five (the hung watchdog)',
     'src/server/storage/local-store.ts': 'temp files, and stray copies of objects kept in the other store',

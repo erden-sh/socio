@@ -9,6 +9,7 @@ import { allowedHost } from '@socio/foundation/http/allowed-host';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
 import { isGrantableScope, scopeFlagOn } from '@socio/shared/agents/scopes';
+import { METRIC_TOOL_NAMES, metricToolsOn } from '@socio/shared/metrics/agent-tools';
 
 import type { FlagsShape } from '../flags/contract.js';
 import type { BoardShape } from '../issues/contract.js';
@@ -17,8 +18,15 @@ import { SERVICE_KEY_PREFIX, type ServiceAccountsShape } from '../service-accoun
 
 import { agentByline } from './actor.js';
 import type { AgentsWorkspace } from './board.js';
-import type { AgentDataReads, AgentDataWrites, AgentDocsCatalog, AgentTokenResolver } from './contract.js';
-import { AGENT_TOOL_SCOPES, agentMcpServer } from './mcp-tools.js';
+import type {
+    AgentDataReads,
+    AgentDataWrites,
+    AgentDocsCatalog,
+    AgentMetricReads,
+    AgentMetricWrites,
+    AgentTokenResolver,
+} from './contract.js';
+import { AGENT_TOOL_SCOPES, agentMcpServer, toolScopes, type AgentToolName } from './mcp-tools.js';
 
 // One definition of the endpoint and its resource URL, shared with the
 // authorization side that binds tokens to it (oauth.ts).
@@ -50,12 +58,14 @@ function resourceOrigin(url: string, origins?: string[]) {
  * The scopes the JSON-RPC message (or batch) lacks: tools/call names one.
  * A plugin tool is allowed by any one of its scopes (its plugin's own, or
  * the legacy `plugins:read|write` for the planner); when none is granted the plugin's own is the
- * one asked for.
+ * one asked for. `builtIn` are the tools there are for the person: any other
+ * name, one behind a flag that is off for them included, is an unknown tool's.
  */
 function scopesMissing(
     body: unknown,
     pluginTools: ReadonlyMap<string, readonly string[]>,
     granted: readonly string[],
+    builtIn: ReadonlySet<string>,
 ): string[] {
     const needed = new Set<string>();
     for (const message of Array.isArray(body) ? body : [body]) {
@@ -66,11 +76,10 @@ function scopesMissing(
         if (typeof name !== 'string') {
             continue;
         }
-        if (Object.hasOwn(AGENT_TOOL_SCOPES, name)) {
-            const scope = AGENT_TOOL_SCOPES[name as keyof typeof AGENT_TOOL_SCOPES];
-            if (!granted.includes(scope)) {
-                needed.add(scope);
-            }
+        if (builtIn.has(name)) {
+            toolScopes(name as AgentToolName)
+                .filter((scope) => !granted.includes(scope))
+                .forEach((scope) => needed.add(scope));
         } else {
             const plugin = pluginTools.get(name);
             if (plugin?.length && !plugin.some((scope) => granted.includes(scope))) {
@@ -101,6 +110,8 @@ export interface AgentMcpSources {
     readonly data?: AgentDataReads;
     /** The writing data tools' work (`dashboards:write`) and `list_views`; those tools are absent without it. */
     readonly writes?: AgentDataWrites;
+    /** The metric tools' work (`data:read`, and `dashboards:write` to define one), used only while their flags are on for the person. */
+    readonly metrics?: AgentMetricReads & AgentMetricWrites;
 }
 
 /**
@@ -215,7 +226,14 @@ export function mcpRoutes(platform: AgentMcpSources, origins?: string[]) {
                 (scope) =>
                     isGrantableScope(scope) && scopeFlagOn(scope, (flag) => !!platform.flags?.enabled(flag, person.id)),
             );
-            const missing = scopesMissing(body, platform.plugins.toolScopes(), scopes);
+            const metrics = metricToolsOn((flag) => !!platform.flags?.enabled(flag, person.id))
+                ? platform.metrics
+                : undefined;
+            const builtIn = new Set(Object.keys(AGENT_TOOL_SCOPES));
+            if (!metrics) {
+                METRIC_TOOL_NAMES.forEach((name) => builtIn.delete(name));
+            }
+            const missing = scopesMissing(body, platform.plugins.toolScopes(), scopes, builtIn);
             if (missing.length) {
                 challenge([
                     'error="insufficient_scope"',
@@ -239,6 +257,7 @@ export function mcpRoutes(platform: AgentMcpSources, origins?: string[]) {
                 docs: platform.docs,
                 ...(platform.data ? { data: platform.data } : {}),
                 ...(platform.writes ? { writes: platform.writes } : {}),
+                ...(metrics ? { metrics } : {}),
                 viewsOn: !!platform.flags?.enabled('dataset-views', person.id),
                 compactDocs: !!platform.flags?.enabled('agent-docs-compact', person.id),
                 contribute: (mcp) =>
@@ -250,7 +269,7 @@ export function mcpRoutes(platform: AgentMcpSources, origins?: string[]) {
                             scopes,
                             via: agentByline(actor, person.name),
                         },
-                        new Set(Object.keys(AGENT_TOOL_SCOPES)),
+                        builtIn,
                     ),
             });
             const transport = new WebStandardStreamableHTTPServerTransport({

@@ -36,6 +36,7 @@ import {
     TRACE_INPUT_TYPES,
 } from '@socio/shared/runs/run-trace';
 import { count, isObject, roundTokens } from '@socio/shared/runs/token-usage';
+import { refusedOutcome } from '@socio/shared/runs/turn-steps';
 import { toolImageOf } from '@socio/shared/tool-images';
 import type { AgentRunStatus as RunStatus } from '@socio/shared/types';
 
@@ -196,6 +197,9 @@ export function resultOutcome(result: unknown): {
     }
     if (data.status === 'error' || data.status === 'failed') {
         return { outcome: 'error', error: 'failed' };
+    }
+    if (refusedOutcome(data.outcome)) {
+        return { outcome: 'error', error: codeOf(data.code) ?? data.outcome };
     }
     return { outcome: 'ok' };
 }

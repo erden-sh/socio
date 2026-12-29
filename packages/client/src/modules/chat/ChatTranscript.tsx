@@ -4,11 +4,10 @@ import { Fragment, useEffect, type ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import { isApprovalNote } from '@socio/shared/approvals';
-import { contentText } from '@socio/shared/chat/content-text';
 import { attachmentRefs } from '@socio/shared/media/refs';
 import { messageAt, messageAuthor } from '@socio/shared/runs/socio-fields';
 import type { TraceTimes } from '@socio/shared/runs/trace-times';
-import { splitTurns, turnSteps } from '@socio/shared/runs/turn-steps';
+import { callResults, splitTurns, turnSteps } from '@socio/shared/runs/turn-steps';
 import type { CallReceipt, MessageAuthor } from '@socio/shared/types';
 import { voiceReceiptMessagePrefix } from '@socio/shared/voice/voice-receipt';
 
@@ -91,6 +90,9 @@ export function messageParts(content: unknown): {
         attachments: attachmentRefs(content),
     };
 }
+
+/** No results by call id alone: the transcript's are paired with their calls (`callResults`). */
+const NO_RESULTS: ReadonlyMap<string, string> = new Map();
 export { thoughtLabel } from '@socio/shared/runs/turn-steps';
 
 /**
@@ -245,12 +247,8 @@ export function ChatTranscript({
 }) {
     useEffect(() => recordRender('transcript'));
     const ids = new Set(messages.filter((message) => !isInternalNote(message)).map((message) => message.id));
-    const results = new Map<string, string>();
-    for (const message of messages) {
-        if (message.role === 'tool') {
-            results.set(message.toolCallId, contentText(message.content));
-        }
-    }
+    // Each call's result as its own message's call got it.
+    const answers = callResults(messages);
     const turns = splitTurns(messages);
     return (
         <ReportTranscript.Provider value={{ messages }}>
@@ -261,7 +259,7 @@ export function ChatTranscript({
                 ))}
             {turns.map((turn, index) => {
                 const live = running && index === turns.length - 1;
-                const steps = turnSteps(turn, { results, times, streamingId, isCard });
+                const steps = turnSteps(turn, { results: NO_RESULTS, answers, times, streamingId, isCard });
                 // The trace goes before the turn's first message from the Dot.
                 const traceAt = turn.findIndex((message) => message.role !== 'user');
                 const start = turn[0].role === 'user' ? times?.messages.get(turn[0].id) : undefined;

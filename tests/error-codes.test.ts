@@ -52,6 +52,7 @@ const MOVED: Readonly<Record<string, readonly string[]>> = {
         'src/server/composition/http/dataspace.ts',
     ],
     learning: ['src/server/learning'],
+    erden: ['src/server/erden', 'packages/shared/src/erden/api.ts'],
     media: ['src/server/media'],
     memory: ['src/server/memory'],
     metrics: ['src/server/metrics', 'packages/shared/src/metrics/api.ts'],

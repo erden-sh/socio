@@ -21,14 +21,21 @@ import type {
     DashboardValidation,
     DashboardVersionsResponse,
 } from '@socio/shared/dashboards/api';
-import { compareCheck, countCheck, DASHBOARD_LIMITS } from '@socio/shared/dashboards/definition';
+import {
+    compareCheck,
+    countCheck,
+    DASHBOARD_LIMITS,
+    DASHBOARD_SCHEMA_PATH as SCHEMA_PATH,
+} from '@socio/shared/dashboards/definition';
 import type { DatasetView } from '@socio/shared/data-types';
 
 import { DEFAULT_MOCK_USERS } from '../src/server/auth/config.js';
 import { MockAuthProvider } from '../src/server/auth/mock.js';
+import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboards.js';
 import { dashboardTables } from '../src/server/dashboards/infra/sqlite/schema.js';
 import { DashboardRuns } from '../src/server/dashboards/runs.js';
 
+import { V0_78_0 } from './helpers/dashboard-releases.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
 
 const cleanup: Array<() => unknown> = [];
@@ -1337,21 +1344,16 @@ it('says so when a table and its detail make too many switch combinations to che
     expect(refused.problems[0]!.message).toContain('more than 64 queries');
 });
 
-it('serves the definition’s JSON Schema from its own address and stamps $schema on a save', async () => {
+it('serves the definition’s JSON Schema from its own address', async () => {
     const f = await fixture();
     const served = await f.alice('/dashboards/schema/1.json');
     expect(served.status).toBe(200);
     expect(served.headers.get('content-type')).toContain('application/schema+json');
     expect(await served.json()).toMatchObject({ $id: '/api/dashboards/schema/1.json', type: 'object' });
     expect((await f.alice('/dashboards/schema/2.json')).status).toBe(404);
-    const made = await json<DashboardResponse>(
-        f.alice('/dashboards', 'POST', { definition: definitionOf(f.dataset.id) }),
-        201,
-    );
-    expect(made.dashboard.definition).toMatchObject({ $schema: '/api/dashboards/schema/1.json', schema: 1 });
 });
 
-it('keeps a definition at the size limit valid once a save adds $schema', async () => {
+it('takes a definition at the size limit, a $schema beside it not counted', async () => {
     const f = await fixture();
     /** `definitionOf`, filled with notes to exactly `bytes` of JSON. */
     const sized = (bytes: number) => {
@@ -1386,22 +1388,14 @@ it('keeps a definition at the size limit valid once a save adds $schema', async 
     expect(refused.problems.map((p) => p.code)).toEqual(['dashboard_too_large']);
 
     const { dashboard } = await json<DashboardResponse>(
-        f.alice('/dashboards', 'POST', { definition: sized(limit) }),
+        f.alice('/dashboards', 'POST', { definition: { $schema: SCHEMA_PATH, ...sized(limit) } }),
         201,
     );
-    // Stored with its `$schema`, it saves again as it was read, and publishes.
-    expect(Buffer.byteLength(JSON.stringify(dashboard.definition))).toBeGreaterThan(limit);
+    expect(Buffer.byteLength(JSON.stringify(dashboard.definition))).toBe(limit);
     const saved = await json<DashboardResponse>(
         f.alice(`/dashboards/${dashboard.id}`, 'PUT', { baseVersion: 1, definition: dashboard.definition }),
     );
-    // A definition from before `$schema` gets it on an update, at the same limit.
-    const updated = await json<DashboardResponse>(
-        f.alice(`/dashboards/${dashboard.id}`, 'PUT', {
-            baseVersion: saved.dashboard.version,
-            definition: sized(limit),
-        }),
-    );
-    expect(updated.dashboard.definition).toEqual(dashboard.definition);
+    expect(saved.dashboard).toEqual(dashboard);
     await json<DashboardResponse>(f.alice(`/dashboards/${dashboard.id}/publish`, 'POST', {}));
 });
 
@@ -2003,4 +1997,175 @@ it('counts only others who can’t read the data, never the person asking', asyn
     await json(f.bob(`/dashboards/${id}/draft`, 'POST', { baseVersion: 3 }));
     expect(await ask()).toEqual(alone);
     expect(await ask('?as=published')).toEqual(others);
+});
+
+/** Every definition stored of a dashboard: the current one, then its versions, newest first. */
+const storedOf = (f: Awaited<ReturnType<typeof fixture>>, id: string) =>
+    [
+        ...f.db.prepare('SELECT definition FROM dashboards WHERE id=?').all(id),
+        ...f.db.prepare('SELECT definition FROM dashboard_versions WHERE dashboardId=? ORDER BY version DESC').all(id),
+    ].map((row) => JSON.parse(String(row.definition)) as unknown);
+
+it('stores a definition exactly as sent, its $schema aside, so the release before can still save it', async () => {
+    const f = await fixture();
+    // Uses only what v0.78.0 has. Anything a save adds by itself fails here, whatever it is and however deep.
+    const sent = runnable(f.dataset.id);
+    const changed = { ...sent, title: 'Changed' };
+    const id = await makeDraft(f, { $schema: SCHEMA_PATH, ...sent });
+    await json(
+        f.alice(`/dashboards/${id}`, 'PUT', { baseVersion: 1, definition: { ...changed, $schema: SCHEMA_PATH } }),
+    );
+    await json(f.alice(`/dashboards/${id}/publish`, 'POST'));
+    const last = await json<DashboardResponse>(
+        f.alice(`/dashboards/${id}/share`, 'POST', { baseVersion: 3, spaceId: f.spaceId }),
+    );
+    expect(last.dashboard.definition).toEqual(changed);
+    const stored = storedOf(f, id);
+    expect(stored).toEqual([changed, changed, changed, changed, sent]);
+    stored.forEach((definition) => V0_78_0.parse(definition));
+    expect(V0_78_0.safeParse({ $schema: SCHEMA_PATH, ...sent }).success).toBe(false);
+});
+
+it('makes no version of a save that changes nothing but $schema', async () => {
+    const f = await fixture();
+    const definition = definitionOf(f.dataset.id);
+    const id = await makeDraft(f, definition);
+    const before = await json<DashboardResponse>(f.alice(`/dashboards/${id}`));
+    for (const same of [definition, { $schema: SCHEMA_PATH, ...definition }]) {
+        expect(await json(f.alice(`/dashboards/${id}`, 'PUT', { baseVersion: 1, definition: same }))).toEqual(before);
+    }
+    expect((await json<DashboardVersionsResponse>(f.alice(`/dashboards/${id}/versions`))).versions).toHaveLength(1);
+    // A real change still does, and an unchanged save of a version behind is still a conflict.
+    await json(f.alice(`/dashboards/${id}`, 'PUT', { baseVersion: 1, definition: { ...definition, title: 'New' } }));
+    expect(await codeOf(f.alice(`/dashboards/${id}`, 'PUT', { baseVersion: 1, definition }), 409)).toBe(
+        'dashboards.conflict',
+    );
+});
+
+it('leaves a stored $schema out of every answer, and drops it at the next save or publish', async () => {
+    const f = await fixture();
+    const definition = definitionOf(f.dataset.id);
+    const id = await makeDraft(f, definition);
+    const stamp = () =>
+        f.db
+            .prepare(`UPDATE dashboards SET definition=json_set(definition, '$."$schema"', ?) WHERE id=?`)
+            .run(SCHEMA_PATH, id);
+    const save = (baseVersion: number, title: string) =>
+        f.alice(`/dashboards/${id}`, 'PUT', { baseVersion, definition: { ...definition, title } });
+    stamp();
+    expect((await json<DashboardResponse>(f.alice(`/dashboards/${id}`))).dashboard.definition).toEqual(definition);
+    const behind = await json<{ current: DashboardResponse['dashboard'] }>(save(9, 'New'), 409);
+    expect(behind.current.definition).toEqual(definition);
+    // Unchanged: no version, but the line goes.
+    expect((await json<DashboardResponse>(save(1, definition.title))).dashboard.version).toBe(1);
+    expect(storedOf(f, id)).toEqual([definition, definition]);
+    stamp();
+    await json(save(1, 'New'));
+    stamp();
+    await json(f.alice(`/dashboards/${id}/publish`, 'POST'));
+    const changed = { ...definition, title: 'New' };
+    expect(storedOf(f, id)).toEqual([changed, changed, changed, definition]);
+});
+
+it('answers a save that changes nothing with a conflict when someone else saved meanwhile', async () => {
+    const f = await fixture();
+    const definition = definitionOf(f.dataset.id);
+    /** Another save of version 1 lands just before this one's write, or just after it. */
+    for (const when of ['before', 'after']) {
+        const id = await makeDraft(f, definition);
+        const save = (title: string) =>
+            f.alice(`/dashboards/${id}`, 'PUT', { baseVersion: 1, definition: { ...definition, title } });
+        const real = SqliteDashboards.prototype.save;
+        const during = vi.spyOn(SqliteDashboards.prototype, 'save').mockImplementationOnce(async function (
+            this: SqliteDashboards,
+            ...args
+        ) {
+            const mine = when === 'after' && (await real.apply(this, args));
+            await json(save('Theirs'));
+            return mine || real.apply(this, args);
+        });
+        const refused = await json<{ code: string; current: DashboardResponse['dashboard'] }>(
+            save(definition.title),
+            409,
+        );
+        during.mockRestore();
+        expect(refused, when).toMatchObject({
+            code: 'dashboards.conflict',
+            current: { version: 2, title: 'Theirs' },
+        });
+    }
+});
+
+it('says nothing of metrics without their flag, and gives who has it the fields a save then takes', async () => {
+    const path = '/dashboards/schema/1.json';
+    const off = await fixture();
+    const without = await off.alice(path);
+    expect(without.headers.get('cache-control')).toBe('private, max-age=3600');
+    expect(await without.text()).not.toMatch(/metric|comparedBecause/i);
+    const on = await fixture({ dashboards: true, metrics: true });
+    const withMetrics = await on.alice(path);
+    // Not kept past the flag, unlike the one everybody may have.
+    expect(withMetrics.headers.get('cache-control')).toBe('private, no-cache');
+    const schema = (await withMetrics.json()) as { properties: Record<string, unknown>; required: string[] };
+    expect(schema.properties.metrics).toMatchObject({ description: expect.stringContaining('version') });
+    expect(schema.required).not.toContain('metrics');
+    // `repick` is a field of a save only there.
+    for (const [f, code] of [
+        [off, 'dashboards.bad_request'],
+        [on, 'dashboards.invalid'],
+    ] as const) {
+        const definition = definitionOf(f.dataset.id);
+        const id = await makeDraft(f, definition);
+        const body = { baseVersion: 1, definition, repick: ['net_sales'] };
+        expect(await codeOf(f.alice(`/dashboards/${id}`, 'PUT', body), 400)).toBe(code);
+    }
+});
+
+it('answers a dashboard anew when a metric it names changes, though the dashboard didn’t', async () => {
+    const f = await fixture({ dashboards: true, metrics: true });
+    const orders = {
+        schema: 1,
+        metric: 'orders',
+        label: 'Orders',
+        meaning: 'Orders paid.',
+        kind: 'flow',
+        source: { dataset: f.dataset.id, table: 'payments' },
+        time: { field: 'paid_on' },
+        measures: [{ name: 'n', op: 'count' }],
+        value: 'n',
+    };
+    await json(f.alice('/metrics', 'POST', { definition: orders }), 201);
+    const id = await makeDraft(f, {
+        schema: 1,
+        title: 'Orders',
+        sources: {},
+        metrics: { orders: { version: 1 } },
+        layout: { rows: [{ blocks: ['orders'] }] },
+        blocks: {
+            orders: {
+                type: 'tiles',
+                title: 'Orders',
+                query: { metric: 'orders', window: 'this_month' },
+                tiles: [{ measure: 'orders' }],
+            },
+        },
+    });
+    const read = async (form = '', tag?: string) => {
+        const answer = await f.alice(`/dashboards/${id}${form}`, 'GET', undefined, tag ? { 'If-None-Match': tag } : {});
+        return { status: answer.status, tag: answer.headers.get('etag')!, text: await answer.text() };
+    };
+    const [plain, whole] = [await read(), await read('?form=edit')];
+    expect(plain.tag).not.toBe(whole.tag);
+    expect(plain.text).toContain('orders:figure');
+    expect(whole.text).toContain('"query":{"metric":"orders"');
+    expect((await read('', plain.tag)).status).toBe(304);
+    expect((await read('?form=edit', whole.tag)).status).toBe(304);
+    await json(f.alice('/metrics/orders/discard', 'POST', { version: 1, baseRevision: 1 }));
+    for (const [form, tag] of [
+        ['', plain.tag],
+        ['?form=edit', whole.tag],
+    ] as const) {
+        const after = await read(form, tag);
+        expect([after.status, after.text]).toEqual([200, expect.stringContaining('"gone":true')]);
+    }
 });

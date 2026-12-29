@@ -57,9 +57,10 @@ export const DASHBOARDS_SCHEMA = 1;
 /**
  * Where the workspace serves this schema version's JSON Schema (generated
  * from `dashboardDefinition`, `dashboardDefinitionJsonSchema`), as a path
- * on its own origin: a definition's `$schema` names it, so an editor or
- * another tool resolves it from the workspace, never an outside host. A
- * schema version bump is a new address; the old one stays served.
+ * on its own origin, so an editor or another tool gets it from the workspace,
+ * never an outside host. A definition sent may name it in `$schema`; none is
+ * stored or answered with one (`withoutSchemaRef`). A schema version bump is a
+ * new address; the old one stays served.
  */
 export const DASHBOARD_SCHEMA_PATH = `/api/dashboards/schema/${DASHBOARDS_SCHEMA}.json`;
 
@@ -531,7 +532,7 @@ export const dashboardLayout = z
 
 export const dashboardDefinition = z
     .object({
-        /** The JSON Schema editors resolve; optional, so earlier definitions stay valid (a save adds it). */
+        /** The JSON Schema a tool resolves: taken, never kept (`withoutSchemaRef`). */
         $schema: schemaRef.optional(),
         schema: z.literal(DASHBOARDS_SCHEMA),
         title,
@@ -551,7 +552,8 @@ export const dashboardDefinition = z
         checks: z.array(dashboardCheck).max(DASHBOARD_LIMITS.checks).optional(),
     })
     .strict();
-export type DashboardDefinition = z.infer<typeof dashboardDefinition>;
+/** A definition as it is stored and answered. */
+export type DashboardDefinition = Omit<z.infer<typeof dashboardDefinition>, '$schema'>;
 
 /**
  * What an editor says about a field: the definition's own fields, and
@@ -605,7 +607,7 @@ const CHECK_FIELD_HELP: Record<string, Record<string, string>> = {
     },
 };
 /** Adds each field's words to every `properties` in the schema. `inner`: the words of the fields further in. */
-function describeFields(node: unknown, help: Record<string, string>, inner = INNER_FIELD_HELP): void {
+function describeFields(node: unknown, help: Record<string, string>, inner: Record<string, string>): void {
     if (!node || typeof node !== 'object') {
         return;
     }
@@ -628,16 +630,20 @@ function describeFields(node: unknown, help: Record<string, string>, inner = INN
  * The JSON Schema (draft 2020-12) of what a save accepts, generated from
  * `dashboardDefinition` so it can't drift. It carries the shape, the
  * limits and the closed enums; the rules between parts and the live
- * fields are the server's (`checkDashboardDefinition`).
+ * fields are the server's (`checkDashboardDefinition`). Of another `definition`
+ * that extends it, with the words of the fields it adds.
  */
-export function dashboardDefinitionJsonSchema(): Record<string, unknown> {
-    const json = z.toJSONSchema(dashboardDefinition, { unrepresentable: 'any', io: 'input' }) as {
+export function dashboardDefinitionJsonSchema(
+    definition: z.ZodType = dashboardDefinition,
+    help: Record<string, string> = {},
+): Record<string, unknown> {
+    const json = z.toJSONSchema(definition, { unrepresentable: 'any', io: 'input' }) as {
         properties: Record<string, unknown>;
     };
-    describeFields(json, FIELD_HELP);
+    describeFields(json, { ...help, ...FIELD_HELP }, { ...help, ...INNER_FIELD_HELP });
     json.properties.$schema = {
         type: 'string',
-        description: 'Where this schema is served; keep it as it is.',
+        description: 'Where this schema is served. Optional: a saved dashboard leaves it out.',
         examples: [DASHBOARD_SCHEMA_PATH],
     };
     return {
@@ -647,9 +653,18 @@ export function dashboardDefinitionJsonSchema(): Record<string, unknown> {
     };
 }
 
-/** A definition with its `$schema` set (first), as a save stores it. */
-export function withSchemaRef<T extends { $schema?: string | undefined }>(definition: T): T {
-    return definition.$schema ? definition : { $schema: DASHBOARD_SCHEMA_PATH, ...definition };
+/**
+ * A definition without its `$schema`, as it is stored and answered. v0.78.0 refuses the key, so a
+ * dashboard stored with it couldn't be saved or published after a rollback, or by the older server
+ * during a deploy. It can be stored once every release we can go back to accepts it (from the one
+ * after v0.78.0).
+ */
+export function withoutSchemaRef<T>(definition: T): T {
+    if (!definition || typeof definition !== 'object' || !Object.hasOwn(definition, '$schema')) {
+        return definition;
+    }
+    const { $schema: _dropped, ...rest } = definition as T & { $schema: unknown };
+    return rest as T;
 }
 
 export type DefinitionCheck =
@@ -658,19 +673,14 @@ export type DefinitionCheck =
 
 /**
  * A definition's size as the limit counts it: without its `$schema`, which
- * a save adds (`withSchemaRef`) and which has a limit of its own. So a
- * definition that fits still fits once it is stored.
+ * isn't stored and has a limit of its own.
  */
 function definitionBytes(input: unknown): number {
-    const counted =
-        input && typeof input === 'object' && !Array.isArray(input) && Object.hasOwn(input, '$schema')
-            ? { ...input, $schema: undefined }
-            : (input ?? null);
-    return utf8Length(JSON.stringify(counted));
+    return utf8Length(JSON.stringify(withoutSchemaRef(input) ?? null));
 }
 
-/** The most bytes a stored definition takes: the limit, with room for the longest `$schema` and its key. */
-export const STORED_DEFINITION_BYTES = DASHBOARD_LIMITS.bytes + 4 * SCHEMA_REF_MAX + 64;
+/** The most bytes a definition sent takes: the limit, with room for the longest `$schema` and its key. */
+export const SENT_DEFINITION_BYTES = DASHBOARD_LIMITS.bytes + 4 * SCHEMA_REF_MAX + 64;
 
 /** Why `input` can't be read as a definition at all: JSON no definition has (`hostileJson`), or too much of it. */
 export function unreadableDefinition(input: unknown): SpecProblem | null {
@@ -697,7 +707,9 @@ export function checkDashboardDefinition(input: unknown): DefinitionCheck {
         };
     }
     const problems = definitionProblems(parsed.data);
-    return problems.length ? { ok: false, problems } : { ok: true, definition: parsed.data, problems: [] };
+    return problems.length
+        ? { ok: false, problems }
+        : { ok: true, definition: withoutSchemaRef(parsed.data), problems: [] };
 }
 
 /** How deep a definition's JSON may nest: a filter's groups, a measure's arithmetic, with room to spare. */

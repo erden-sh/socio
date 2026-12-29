@@ -184,6 +184,29 @@
         "running": "Changing a dashboard",
         "done": "Changed a dashboard"
     },
+    "list-metrics": {
+        "running": "Looking for metrics",
+        "done": "Looked for metrics",
+        "detail": "about “{{words}}”"
+    },
+    "read-metric": {
+        "running": "Reading",
+        "done": "Read",
+        "none": "a metric"
+    },
+    "query-metric": {
+        "running": "Working out",
+        "done": "Worked out",
+        "none": "a metric"
+    },
+    "try-metric": {
+        "running": "Trying a metric",
+        "done": "Tried a metric"
+    },
+    "define-metric": {
+        "running": "Drafting a metric",
+        "done": "Drafted a metric"
+    },
     "list-views": {
         "running": "Listing views",
         "done": "Listed views",

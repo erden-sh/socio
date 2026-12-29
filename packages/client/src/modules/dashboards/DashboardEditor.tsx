@@ -31,7 +31,6 @@ import { Textarea } from '@/components/ui/textarea';
 
 /** A new dashboard's starting text: the smallest definition that saves. */
 const STARTER = `{
-  "$schema": "/api/dashboards/schema/1.json",
   "schema": 1,
   "title": "New dashboard",
   "sources": {},
@@ -109,9 +108,16 @@ export function DashboardEditor({ id }: { id?: string }) {
         problems?: SpecProblem[] | undefined;
         checks?: DashboardCheckResult[] | undefined;
     }) => {
+        if (!answer.problems && !answer.checks) {
+            // Nothing was said of the text (a limit, a server that is down): what was found last still
+            // helps. "No problems" goes, as it may not hold for the text now.
+            setProblems((last) => (last?.length ? last : undefined));
+            setError(errorText(answer.error, t('dashboards:page.error')));
+            return;
+        }
         setProblems(answer.problems);
         setFailing(answer.checks);
-        setError(answer.problems || answer.checks ? undefined : errorText(answer.error, t('dashboards:page.error')));
+        setError(undefined);
     };
 
     const check = async () => {
@@ -120,11 +126,11 @@ export function DashboardEditor({ id }: { id?: string }) {
             return;
         }
         setBusy(true);
-        setFailing(undefined);
         const answer = await send<DashboardValidation>('/dashboards/validate', 'POST', body);
         setBusy(false);
         if (answer.ok) {
             setError(undefined);
+            setFailing(undefined);
             setProblems(answer.data.problems);
         } else {
             refused(answer);
@@ -136,7 +142,6 @@ export function DashboardEditor({ id }: { id?: string }) {
             return;
         }
         setBusy(true);
-        setFailing(undefined);
         const answer = id
             ? await send<DashboardResponse>(`/dashboards/${encodeURIComponent(id)}?${DASHBOARD_EDIT_FORM}`, 'PUT', {
                   baseVersion: baseVersion ?? loaded?.version ?? 1,
@@ -150,6 +155,7 @@ export function DashboardEditor({ id }: { id?: string }) {
         if (answer.ok) {
             setConflict(undefined);
             setProblems(undefined);
+            setFailing(undefined);
             setError(undefined);
             setLoaded(answer.data.dashboard);
             toast.success(t('dashboards:editor.saved'));
@@ -164,6 +170,7 @@ export function DashboardEditor({ id }: { id?: string }) {
             answer.current
         ) {
             setConflict(answer.current);
+            setFailing(undefined);
             setError(undefined);
             return;
         }

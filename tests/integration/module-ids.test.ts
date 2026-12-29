@@ -38,6 +38,7 @@ const SERVER_ONLY: string[] = [
     'souls', // A socio's own Soul edit tool (CB-330); the Soul page is the chat module's.
     'chat-names', // CB-292: name suggestions are server-side; the card is in the chat view.
     'metrics', // What a number means, once per workspace: no screen yet.
+    'erden', // Erden projects kept in the workspace: no screen yet.
     'help-docs', // CB-452: socios' list_docs, search_docs and read_docs; the docs site is the web's.
 ];
 

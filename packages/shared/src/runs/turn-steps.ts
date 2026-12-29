@@ -1,5 +1,7 @@
 import type { Message, ToolCall } from '@ag-ui/core';
 
+import { contentText } from '../chat/content-text.js';
+
 import type { Args } from './tool-labels.js';
 import type { Span, TraceTimes } from './trace-times.js';
 
@@ -25,6 +27,8 @@ export interface ToolStep {
     call: ToolCall;
     /** The tool's result as the model got it, once it came. */
     result?: string;
+    /** The id of the result's own message, when the turn holds it. */
+    resultId?: string;
     span: Span;
 }
 export type TraceStep = ReasoningStep | ToolStep;
@@ -47,8 +51,16 @@ export function fieldsOf(value: unknown): Args {
 }
 
 /**
+ * Whether a result's `outcome` says the tool did nothing: how the data,
+ * dashboard and view tools refuse (`Refusal`), with why in `message`. An
+ * issue or page that isn't there is `not_found` too.
+ */
+export const refusedOutcome = (outcome: unknown): outcome is 'error' | 'conflict' | 'not_found' =>
+    outcome === 'error' || outcome === 'conflict' || outcome === 'not_found';
+
+/**
  * How a tool step ended, from its result: a result with an `error`, an
- * error status, `ok: false` or a nonzero exit code failed; one the runtime
+ * error status, a refusal's `outcome`, `ok: false` or a nonzero exit code failed; one the runtime
  * closed for a stop says so. No result yet is running while the turn is,
  * and stopped after it (the turn ended without one).
  */
@@ -65,7 +77,7 @@ export function toolOutcome(result: string | undefined, live: boolean): { state:
     if (message(data.error)) {
         return { state: 'failed', message: data.error as string };
     }
-    if (data.status === 'error' || data.status === 'failed' || data.ok === false) {
+    if (data.status === 'error' || data.status === 'failed' || data.ok === false || refusedOutcome(data.outcome)) {
         return {
             state: 'failed',
             message: message(data.message) ?? message(data.reason),
@@ -103,6 +115,42 @@ export function formatDuration(ms: number) {
     return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
+/** A tool result as `callResults` pairs it with its call: its message's id and its text. */
+export interface CallResult {
+    id: string;
+    content: string;
+}
+
+/**
+ * Each assistant message's tool results, by its id, then by call id: a
+ * result answers the nearest call before it with its call id, so each
+ * assistant message's call reads its own result.
+ */
+export function callResults(messages: readonly Message[]): Map<string, Map<string, CallResult>> {
+    const byMessage = new Map<string, Map<string, CallResult>>();
+    const latest = new Map<string, string>();
+    for (const message of messages) {
+        if (message.role === 'assistant') {
+            for (const call of message.toolCalls ?? []) {
+                latest.set(call.id, message.id);
+            }
+        } else if (message.role === 'tool') {
+            const at = latest.get(message.toolCallId);
+            if (at === undefined) {
+                continue;
+            }
+            let answers = byMessage.get(at);
+            if (!answers) {
+                byMessage.set(at, (answers = new Map()));
+            }
+            if (!answers.has(message.toolCallId)) {
+                answers.set(message.toolCallId, { id: message.id, content: contentText(message.content) });
+            }
+        }
+    }
+    return byMessage;
+}
+
 /**
  * A conversation's messages split into turns: each starts with a user
  * message (the server's own notes too: a turn carrying on after an
@@ -132,12 +180,19 @@ export function turnSteps(
     turn: readonly Message[],
     {
         results,
+        answers,
         times,
         streamingId,
         isCard = () => false,
     }: {
-        /** Tool results by call id. */
+        /** Tool results by call id, for a call whose result the turn doesn't hold. */
         results: ReadonlyMap<string, string>;
+        /**
+         * The conversation's results paired with their calls (`callResults`):
+         * given, a call's result is only the one its own message's call got,
+         * and `results` isn't read.
+         */
+        answers?: ReadonlyMap<string, ReadonlyMap<string, CallResult>>;
         times?: TraceTimes;
         /** The message the model is still writing, if any. */
         streamingId?: string;
@@ -146,13 +201,23 @@ export function turnSteps(
     },
 ): TraceStep[] {
     const calls = new Map<string, ToolCall>();
+    const callAt = new Map<string, string>();
     for (const message of turn) {
         if (message.role === 'assistant') {
             for (const call of message.toolCalls ?? []) {
                 if (!isCard(call)) {
                     calls.set(call.id, call);
+                    callAt.set(call.id, message.id);
                 }
             }
+        }
+    }
+    // The turn's own results first: `results` (the chat's, by call id) only
+    // for a call whose result the turn doesn't hold.
+    const own = new Map<string, { id: string; content: unknown }>();
+    for (const message of turn) {
+        if (message.role === 'tool' && !own.has(message.toolCallId)) {
+            own.set(message.toolCallId, message);
         }
     }
     // One part each, in the messages' order: a call where its result is.
@@ -160,11 +225,14 @@ export function turnSteps(
     const placed = new Set<string>();
     const tool = (call: ToolCall) => {
         placed.add(call.id);
+        const paired = answers?.get(callAt.get(call.id) ?? '')?.get(call.id);
+        const answer = answers ? paired : own.get(call.id);
         parts.push({
             kind: 'tool',
             id: call.id,
             call,
-            result: results.get(call.id),
+            result: answer ? contentText(answer.content) : answers ? undefined : results.get(call.id),
+            ...(answer ? { resultId: answer.id } : {}),
             span: times?.tools.get(call.id) ?? {},
         });
     };

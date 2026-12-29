@@ -542,6 +542,8 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         ['cost_meter_readings', 0],
         ['cost_pools', 0],
         // CB-452: dashboards, their saved versions and each person's state (dashboards 1).
+        // The metric versions a dashboard was saved over (dashboards 4).
+        ['dashboard_metrics', 0],
         ['dashboard_state', 0],
         ['dashboard_versions', 0],
         ['dashboards', 0],
@@ -586,6 +588,10 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         ['dot_request_notices', 0],
         ['dot_request_requesters', 0],
         ['dot_requests', 0],
+        // Erden projects, their files and every save (erden 1).
+        ['erden_project_files', 0],
+        ['erden_project_saves', 0],
+        ['erden_projects', 0],
         // CB-169, CB-182: feature flag rules, people's choices and plans
         // (flags 1), set in Settings; flags 2 retired the choices (CB-503).
         ['flag_choices', 0],

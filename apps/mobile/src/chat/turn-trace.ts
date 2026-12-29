@@ -1,11 +1,11 @@
 import type { Message } from '@ag-ui/core';
 
 import type { HistoryRun } from '@socio/shared/chat/chat-history';
-import { contentText } from '@socio/shared/chat/content-text';
 import { LOOP_END_LABELS, cachedPercent, type RunTraceView } from '@socio/shared/runs/run-trace';
 import { toolLabel, type ToolIcon } from '@socio/shared/runs/tool-labels';
 import { TraceTimes } from '@socio/shared/runs/trace-times';
 import {
+    callResults,
     fieldsOf,
     formatDuration,
     parseJson,
@@ -56,7 +56,7 @@ export interface ChatTurn {
     readonly start?: number;
     /** The runs its messages came from, in order (an approval's continuation is another). */
     readonly runIds: readonly string[];
-    /** Tool results stored as a preview: the call id, and the whole result's length. */
+    /** Tool results stored as a preview: their own message's id, and the whole result's length. */
     readonly light: ReadonlyMap<string, number>;
 }
 
@@ -70,6 +70,9 @@ export interface TraceSummary {
 
 /** How many chats' turns {@link chatTurns} keeps: the chat shown, its trace sheet and a few switched between. */
 const TURNS_KEPT = 4;
+
+/** No results by call id alone: a chat's are paired with their calls (`callResults`). */
+const NO_RESULTS: ReadonlyMap<string, string> = new Map();
 
 const kept: { readonly runs: readonly HistoryRun[]; readonly turns: readonly ChatTurn[] }[] = [];
 
@@ -105,26 +108,24 @@ function turnsOf(runs: readonly HistoryRun[]): readonly ChatTurn[] {
     const light = new Map<string, number>();
     for (const run of runs) {
         times.absorb(run.times);
-        for (const [id, size] of Object.entries(run.light)) {
-            light.set(id, size);
-        }
         for (const message of run.messages) {
             if (!runOf.has(message.id)) {
                 runOf.set(message.id, run.runId);
                 messages.push(message);
+                // A run's previews are by call id: each goes to its own result.
+                const size = message.role === 'tool' ? run.light[message.toolCallId] : undefined;
+                if (size !== undefined) {
+                    light.set(message.id, size);
+                }
             }
         }
     }
-    const results = new Map<string, string>();
-    for (const message of messages) {
-        if (message.role === 'tool') {
-            results.set(message.toolCallId, contentText(message.content));
-        }
-    }
+    // Each call's result as its own message's call got it.
+    const answers = callResults(messages);
     const isCard = cardCalls(messages);
     const turns: ChatTurn[] = [];
     for (const turn of splitTurns(messages)) {
-        const steps = turnSteps(turn, { results, times, isCard });
+        const steps = turnSteps(turn, { results: NO_RESULTS, answers, times, isCard });
         const anchor = turn.find((message) => message.role !== 'user');
         if (!steps.length || anchor === undefined) {
             continue;
@@ -132,7 +133,7 @@ function turnsOf(runs: readonly HistoryRun[]): readonly ChatTurn[] {
         const first = turn[0]!;
         const start = first.role === 'user' ? times.messages.get(first.id) : undefined;
         const runIds = [...new Set(turn.map((message) => runOf.get(message.id)!))];
-        const ids = new Set(steps.flatMap((step) => (step.kind === 'tool' ? [step.id] : [])));
+        const ids = new Set(steps.flatMap((step) => (step.kind === 'tool' && step.resultId ? [step.resultId] : [])));
         turns.push({
             id: first.id,
             anchor: anchor.id,
@@ -323,6 +324,8 @@ export type RunDetail =
 export interface StepAdvanced {
     /** The tool call's id, to copy. */
     readonly callId: string;
+    /** Its result's own message id, which fetches the whole result. */
+    readonly resultId?: string;
     /** The tool's own name. */
     readonly tool: string;
     readonly duration?: string;
@@ -465,12 +468,13 @@ function stepView(step: TraceStep, turn: ChatTurn, advanced: boolean, details: r
     const args = parseJson(raw);
     const empty = raw.trim() === '' || (args !== null && typeof args === 'object' && !Object.keys(args).length);
     const duration = spanMs(step.span);
-    const lightSize = turn.light.get(step.id);
+    const lightSize = step.resultId === undefined ? undefined : turn.light.get(step.resultId);
     return {
         ...view,
         ...(step.result === undefined ? {} : { result: step.result }),
         advanced: {
             callId: step.id,
+            ...(step.resultId === undefined ? {} : { resultId: step.resultId }),
             tool: name,
             ...(duration === undefined ? {} : { duration: durationLine(duration) }),
             ...(empty

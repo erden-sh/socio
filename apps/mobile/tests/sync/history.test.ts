@@ -300,6 +300,18 @@ describe('the chat history store', () => {
         expect(chat.connectAfter()).toBe(0);
     });
 
+    it('fetches a result by its own message when it knows it', async () => {
+        const s = await setup();
+        s.server.add('c1', 1);
+        const chat = s.store.history('c1');
+        s.server.results.set('call-1', 'the whole result');
+        expect(await chat.fullResult('call-1', 'tool-2')).toBe('the whole result');
+        expect(await chat.fullResult('call-1', 'tool-2')).toBe('the whole result');
+        expect(s.server.requests.filter((path) => path.endsWith('/tool-results/call-1?message=tool-2'))).toHaveLength(
+            1,
+        );
+    });
+
     it('fetches a preview’s whole result once, and asks again after a failure', async () => {
         const s = await setup();
         s.server.add('c1', 1);

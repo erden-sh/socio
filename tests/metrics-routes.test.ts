@@ -3,10 +3,16 @@
  * the list with its filters and pages, what each person's answers leave out,
  * and the refusals' shapes.
  */
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
-import type { MetricListResponse, MetricResponse } from '@socio/shared/metrics/api';
+import { DataError } from '@socio/foundation/dataspace/data-error';
+import { readApiErrorBody } from '@socio/shared/api-error';
+import { DASHBOARD_LIMITS } from '@socio/shared/dashboards/definition';
+import { METRIC_API_LIMITS, type MetricListResponse, type MetricResponse } from '@socio/shared/metrics/api';
 import { SERVICE_SCOPES } from '@socio/shared/service-accounts';
+
+import { Dashboards } from '../src/server/dashboards/service.js';
+import { Metrics } from '../src/server/metrics/service.js';
 
 import { json, makeWorld } from './helpers/dv-e2e.js';
 import {
@@ -18,6 +24,7 @@ import {
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
+    vi.restoreAllMocks();
     for (const fn of cleanup.splice(0).reverse()) {
         await fn();
     }
@@ -59,6 +66,7 @@ const everyRoute = (id: string) => {
         ['/metrics', 'GET'],
         ['/metrics', 'POST', { definition }],
         ['/metrics/validate', 'POST', { definition }],
+        ['/metrics/try', 'POST', { definition }],
         [at, 'GET'],
         [at, 'PUT', { version: 1, baseRevision: 3, definition }],
         [`${at}/publish`, 'POST', { version: 2, baseRevision: 3 }],
@@ -147,6 +155,7 @@ it('says to someone without its data what it says of a metric that isn’t there
         'GET /metrics': '200 ok',
         'POST /metrics': '400 metrics.invalid',
         'POST /metrics/validate': '200 ok',
+        'POST /metrics/try': '200 ok',
         'GET /metrics/gross_sales': '200 ok',
         'PUT /metrics/gross_sales': '403 metrics.forbidden',
         // Not even that there is a draft to publish.
@@ -158,7 +167,7 @@ it('says to someone without its data what it says of a metric that isn’t there
     });
     await w.share(w.id, null);
     expect((await w.list('', w.bob)).names).toEqual([]);
-    for (const [path, method, body] of everyRoute(w.id).slice(3)) {
+    for (const [path, method, body] of everyRoute(w.id).filter(([path]) => path.startsWith('/metrics/gross_sales'))) {
         const hidden = await w.bob(path, method, body);
         const absent = await w.bob(path.replace('gross_sales', 'nothing_here'), method, body);
         expect(hidden.status, `${method} ${path}`).toBe(404);
@@ -277,4 +286,49 @@ it('refuses a request of the wrong shape or size', async () => {
         400,
     );
     expect(refused).toMatchObject({ code: 'metrics.invalid', problems: [{ path: '$.value', code: 'no_measure' }] });
+});
+
+it('answers too many checks as a limit, with its number where the app reads it', async () => {
+    const w = await world();
+    for (const [path, max, of] of [
+        ['/metrics/validate', METRIC_API_LIMITS.validationsPerMinute, 'metrics.check_limit'],
+        ['/dashboards/validate', DASHBOARD_LIMITS.validationsPerMinute, 'dataspace.query_rate_limited'],
+    ] as const) {
+        const statuses = new Set<number>();
+        for (let i = 0; i < max; i++) {
+            statuses.add((await w.bob(path, 'POST', { definition: {} })).status);
+        }
+        expect([...statuses], path).toEqual([200]);
+        const refused = await json(w.bob(path, 'POST', { definition: {} }), 429);
+        expect(readApiErrorBody(refused)).toEqual({
+            error: expect.stringContaining(`at most ${max} a minute`),
+            code: of,
+            params: { max },
+        });
+        // One person's limit is no one else's.
+        expect((await w.alice(path, 'POST', { definition: {} })).status, path).toBe(200);
+    }
+});
+
+it('answers any error of the data space with its own status, code and values', async () => {
+    const w = await world();
+    const errors = [
+        new DataError('The database is busy.', 503, 'dataspace.database_busy'),
+        new DataError('You can’t read this dataset.', 403, 'dataspace.no_access', { name: 'Sales' }),
+        new DataError('It took too long.', 504),
+    ];
+    for (const error of errors) {
+        vi.spyOn(Metrics.prototype, 'list').mockRejectedValueOnce(error);
+        vi.spyOn(Dashboards.prototype, 'list').mockRejectedValueOnce(error);
+        for (const path of ['/metrics', '/dashboards']) {
+            const response = await w.alice(path);
+            expect(response.status, path).toBe(error.status);
+            const params = error.code === 'dataspace.no_access' ? { params: { name: 'Sales' } } : {};
+            expect(await response.json(), path).toEqual({
+                error: error.message,
+                ...(error.code ? { code: error.code } : {}),
+                ...params,
+            });
+        }
+    }
 });

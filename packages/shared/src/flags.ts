@@ -63,6 +63,17 @@ export interface FlagDefinition {
  */
 export const FLAGS = [
     {
+        // socio-196: `/` assembled for the person ("what do I need now?").
+        key: 'home-now',
+        title: 'New Home page',
+        description:
+            'Home shows what waits on you, where you left off and what is coming up, with a box to ask your socio, instead of the launcher.',
+        stage: 'early-access',
+        default: false,
+        owner: 'web',
+        removeBy: '2027-06-30',
+    },
+    {
         key: 'web-reads',
         title: 'Socios read web pages',
         description:
@@ -194,13 +205,28 @@ export const FLAGS = [
         issue: 'CB-452',
     },
     {
-        // The metrics routes under `/api/metrics`. No screen yet, and no
-        // dashboard uses a metric yet. Off: the routes answer 404, as if
-        // they weren't there.
+        // The metrics routes under `/api/metrics`, and the tools of socios
+        // and connected agents (`metrics/agent-tools.ts`), which also need
+        // `dashboards`. No screen yet. A dashboard's draft can be saved with
+        // a metric; it doesn't show its figures or go live yet. Off: the
+        // routes answer 404 and no agent hears of the tools, as if they
+        // weren't there, and a dashboard that names a metric is refused as
+        // one with an unknown field.
         key: 'metrics',
         title: 'Metrics',
         description:
             'Numbers defined once for the workspace, such as net sales, with their versions, so every dashboard shows the same figure.',
+        stage: 'dev',
+        default: false,
+        owner: 'server',
+        removeBy: '2027-06-30',
+    },
+    {
+        // The routes under `/api/erden/projects`. No screen yet, and nothing
+        // else reads a project. Off: they answer 404, as if they weren't there.
+        key: 'erden-projects',
+        title: 'Erden projects',
+        description: 'Files kept in the workspace that say what its words mean, in a form other tools can read too.',
         stage: 'dev',
         default: false,
         owner: 'server',

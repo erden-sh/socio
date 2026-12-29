@@ -31,9 +31,10 @@ export const METRIC_COLUMNS: DataColumnInput[] = [
     { name: 'region', type: 'TEXT' },
     { name: 'is_test', type: 'BOOLEAN' },
     { name: 'paid_on', type: 'DATETIME' },
+    { name: 'made_on', type: 'DATETIME' },
 ];
 
-export async function metricsWorld(cleanup: Array<() => unknown>) {
+export async function metricsWorld(cleanup: Array<() => unknown>, rows: Array<Record<string, unknown>> = []) {
     const dir = mkdtempSync(join(tmpdir(), 'metrics-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
     const { workspace, platform, edge, dispose } = await makeTestRuntime({
@@ -62,6 +63,9 @@ export async function metricsWorld(cleanup: Array<() => unknown>) {
             op: 'create_table',
             input: { table: 'payments', columns: [...METRIC_COLUMNS] },
         });
+        if (rows.length) {
+            await data.write(asSocio, made.id, { op: 'insert', table: 'payments', rows });
+        }
         for (const [column, currency] of [
             ['amount_cents', 'USD'],
             ['tax_cents', 'EUR'],
@@ -93,6 +97,7 @@ export async function metricsWorld(cleanup: Array<() => unknown>) {
         specs,
         isAdmin: (userId) => admins.has(userId),
         audit: (entry) => audited.push(entry),
+        workspaceTimeZone: () => 'UTC',
         onDashboard: async (reader, pin) =>
             reader.userId === 'bob' &&
             onBobsDashboard.some((p) => p.metric === pin.metric && p.version === pin.version),
@@ -162,7 +167,14 @@ export const stored = async (f: MetricsWorld, definition: Record<string, unknown
     const def = definition as unknown as MetricDefinition;
     const unit: MetricUnit | undefined =
         def.kind === 'ratio' ? { unit: 'percent' } : liveProblems(f.specs, { kind: 'user', userId: owner }, def).unit;
-    const save = { definition, formula: formulaKey(def), unit: unit!, savedBy: owner, savedAt: 1, savedVia: null };
+    const save = {
+        definition,
+        formula: formulaKey(def),
+        unit: unit!,
+        savedBy: owner,
+        savedAt: 1,
+        savedVia: null,
+    };
     expect(await f.repo.insert({ name: def.metric, ownerUserId: owner, createdFor: null }, save)).toBe('made');
 };
 /** Its draft published as it was saved, through the store: what publishing checks is the service's. */

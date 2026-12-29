@@ -8,6 +8,7 @@
  * - `GET /metrics` (`listMetricsQuery`): the metrics the person sees, a page at a time.
  * - `GET /metrics/:name`, with `?version=`: one, with its versions.
  * - `POST /metrics/validate` (`createMetricBody`): a definition's problems, or its unit.
+ * - `POST /metrics/try` (`tryMetricBody`): a definition's figures and a few of its rows, unsaved.
  * - `POST /metrics` (`createMetricBody`), `PUT /metrics/:name` (`saveMetricBody`),
  *   `POST /metrics/:name/publish` (`publishMetricBody`), and
  *   `POST /metrics/:name/archive` and `/restore` (`archiveMetricBody`).
@@ -21,7 +22,8 @@
  */
 import { z } from 'zod';
 
-import type { SpecProblem } from '../dataset-query/spec.js';
+import type { SpecColumn, SpecRow } from '../dataset-query/result.js';
+import { DATE_BUCKETS, queryWindow, type SpecProblem } from '../dataset-query/spec.js';
 import type { WriteVia } from '../dataspace/write-via.js';
 
 import {
@@ -32,7 +34,7 @@ import {
     type MetricKind,
     type MoneyBasis,
 } from './definition.js';
-import type { MetricUnit, UnitCheck } from './units.js';
+import type { AmountUnit, MetricUnit, UnitCheck } from './units.js';
 
 export type MetricPin = z.infer<typeof metricPin>;
 
@@ -46,6 +48,8 @@ export const METRIC_API_LIMITS = {
     listed: 100,
     /** Characters of the words a list is searched for. */
     words: 200,
+    /** The rows a try shows, newest first. */
+    triedRows: 10,
     /** The wordings one version answers, newest first. */
     wordings: 50,
 } as const;
@@ -80,6 +84,14 @@ export const METRIC_ROUTE_CODES = {
     notItsDraft: 'metrics.not_its_draft',
     /** 429: agents already hold `max` never-published metrics for the person. */
     draftLimit: 'metrics.draft_limit',
+    /** 400: a definition tried over a range with more steps than one answer holds. */
+    tooManySteps: 'metrics.too_many_steps',
+    /** 403: the person sees what it means, on a dashboard, but can't read the data it counts. */
+    noData: 'metrics.no_data',
+    /** 409: a column's unit changed since the version was saved: its figures would be in something else. */
+    unitChanged: 'metrics.unit_changed',
+    /** 400: a balance asked for a range before today, or for steps: only its value now is known. */
+    noPast: 'metrics.no_past',
     /** 429: more than `max` definitions checked in a minute. */
     checkLimit: 'metrics.check_limit',
 } as const;
@@ -108,6 +120,12 @@ export interface MetricSummary {
     meaning: string;
     kind: MetricKind | 'unsupported';
     basis?: MoneyBasis;
+    /** The date it is counted on: a field, or those it falls back through. */
+    datedBy?: string | string[];
+    /** The labels of what it leaves out. */
+    leavesOut?: string[];
+    /** A ratio's two metrics, the one divided first. */
+    ratioOf?: [MetricPin, MetricPin];
     /** What its figures are in, as its owner confirmed it: recorded with the version, not read from the columns now. */
     unit: MetricUnit;
     /** The version described: the newest published one the person sees, else their draft. */
@@ -213,7 +231,7 @@ export interface MetricDiscarded {
     freed: boolean;
     /** What is left of it; null when nothing is, or when it is over data the caller can't read. */
     metric: MetricResponse['metric'] | null;
-    /** The person's other draft metrics that use the version discarded, by name: they need another. */
+    /** The person's other draft metrics that use the version discarded, by name: it is gone from them until they are saved again. */
     usedBy: string[];
 }
 
@@ -222,3 +240,62 @@ export type ArchiveMetricBody = z.infer<typeof archiveMetricBody>;
 
 /** The unit of a definition that saves, or its problems. A refused save answers `metrics.invalid` with the same `problems`. */
 export type MetricValidation = UnitCheck;
+
+export const tryMetricBody = z
+    .object({
+        definition: z.unknown(),
+        /** The days it counts, in the workspace's zone; the last 90 when absent. A balance is its value now, whatever this says. */
+        range: queryWindow.optional(),
+        /** Its figure for each step of the range too. */
+        bucket: z.enum(DATE_BUCKETS).optional(),
+    })
+    .strict();
+export type TryMetricBody = z.infer<typeof tryMetricBody>;
+
+/** The days a figure counts, both ends too. `partial`: today is one of them, and isn't over. */
+export interface MetricRange {
+    from: string;
+    to: string;
+    partial?: true;
+}
+
+/** What a saved metric is asked for, as `TryMetricBody` asks it of a definition. */
+export type QueryMetricBody = Pick<TryMetricBody, 'range' | 'bucket'> & { version?: number };
+
+/** A saved metric's figure, with what a person needs to know what it is. */
+export interface MetricFigure extends Pick<
+    MetricTry,
+    'value' | 'partsLeaveOut' | 'series' | 'range' | 'timeZone' | 'asOf' | 'at'
+> {
+    metric: MetricSummary;
+}
+
+/**
+ * A definition run as the person asking. Null figures: nothing to add up, or
+ * nothing to divide by. A whole number past 2^53 is the nearest one a number holds.
+ */
+export interface MetricTry {
+    schema: typeof METRICS_SCHEMA;
+    unit: MetricUnit;
+    value: number | null;
+    /** The value if nothing were left out, for a definition with exclusions: what they change. */
+    withExcluded?: number | null;
+    /** What the value is made of: its measures by name, or a ratio's two metrics. */
+    parts: Array<{ name: string; version?: number; value: number | null; unit: AmountUnit }>;
+    /** A ratio's parts that leave something out, by the versions counted: what the ratio itself leaves out. */
+    partsLeaveOut?: Array<MetricPin & { leavesOut: string[] }>;
+    /** With `bucket`: the figure of every step (`metrics.too_many_steps` when they are too many), by its first day. Not for a balance, or a ratio over one: they have no past. */
+    series?: Array<{ from: string; value: number | null }>;
+    /** The days counted; null for a balance. */
+    range: MetricRange | null;
+    timeZone: string;
+    /** Today, in `timeZone`: when the value of a balance in it is from. */
+    asOf?: string;
+    /**
+     * Some of the rows it reads, exclusions left out; null for a ratio, whose two
+     * metrics have their own. The newest first by its date; where that has others
+     * to fall back to, the rows without it come after, by the next date.
+     */
+    rows: { columns: SpecColumn[]; items: Array<SpecRow['values']> } | null;
+    at: number;
+}

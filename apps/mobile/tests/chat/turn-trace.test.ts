@@ -10,7 +10,7 @@ import type { RunTraceView } from '@socio/shared/runs/run-trace';
 import { loadRunTrace, runTracePath } from '../../src/chat/run-trace';
 import { resultEntries, valueEntries } from '../../src/chat/trace-values';
 import { transcriptRows } from '../../src/chat/transcript';
-import { chatTurns, liveSummary, STEP_FAILED, traceSheet, traceSummary } from '../../src/chat/turn-trace';
+import { chatTurns, liveSummary, STEP_FAILED, stepLines, traceSheet, traceSummary } from '../../src/chat/turn-trace';
 import { BUNDLED } from '../../src/i18n/bundled';
 import { createAppI18n } from '../../src/i18n/instance';
 import { say, type Line, type Translate } from '../../src/i18n/words';
@@ -103,6 +103,39 @@ describe('chatTurns over smoke trace', () => {
             times: { messages: [], tools: [], reasoning: [] },
         };
         expect(chatTurns([run, review]).map((turn) => turn.id)).toEqual(['r2-user-1']);
+    });
+});
+
+describe('a refused dashboard', () => {
+    const turnOf = (result: object) =>
+        chatTurns([
+            {
+                ...run,
+                messages: [
+                    { id: 'u1', role: 'user', content: 'Make a dashboard.' },
+                    {
+                        id: 'a1',
+                        role: 'assistant',
+                        content: '',
+                        toolCalls: [
+                            { id: 'c1', type: 'function', function: { name: 'create_dashboard', arguments: '{}' } },
+                        ],
+                    },
+                    { id: 't1', role: 'tool', toolCallId: 'c1', content: JSON.stringify(result) },
+                ] as Message[],
+            },
+        ])[0]!;
+
+    it('is a failed step, in the row, the lines and the sheet, with the reason only where the result has it', () => {
+        const message = 'This dashboard has problems.';
+        const own = turnOf({ outcome: 'error', code: 'dashboards.invalid', message });
+        expect(traceSummary(own).failed).toBe(1);
+        expect(stepLines(own.steps, false)).toMatchObject([{ state: 'failed' }]);
+        expect(enView(traceSheet(own, false).steps[0])).toMatchObject({ state: 'failed', message });
+        // Someone else in the room gets the server's withheld copy.
+        const theirs = turnOf({ withheld: true, tool: 'create_dashboard', status: 'failed', note: 'Private.' });
+        const [step] = traceSheet(theirs, false).steps;
+        expect(step).toMatchObject({ state: 'failed', message: STEP_FAILED });
     });
 });
 
@@ -384,5 +417,43 @@ describe('loadRunTrace', () => {
             status: 500,
         });
         await expect(loadRunTrace(async () => answer(200, { runId: 'other' }), 'x')).rejects.toThrow();
+    });
+});
+
+describe('a call id two turns use', () => {
+    const turnRun = (seq: number, result: string, light: Record<string, number> = {}): HistoryRun => ({
+        seq,
+        prev: seq === 1 ? null : seq - 1,
+        runId: `run-${seq}`,
+        status: 'finished',
+        startedAt: seq * 1000,
+        finishedAt: seq * 1000 + 500,
+        messages: [
+            { id: `u${seq}`, role: 'user', content: 'Look it up' },
+            {
+                id: `a${seq}`,
+                role: 'assistant',
+                content: '',
+                toolCalls: [{ id: 'c1', type: 'function', function: { name: 'calendar_read', arguments: '{}' } }],
+            },
+            { id: `t${seq}`, role: 'tool', toolCallId: 'c1', content: result },
+        ] as Message[],
+        times: { messages: [], tools: [], reasoning: [] },
+        light,
+        size: 100,
+    });
+
+    it('shows each turn its own result, and fetches the whole one by its own message', () => {
+        const turns = chatTurns([turnRun(1, 'FIRST'), turnRun(2, 'SECOND', { c1: 90_000 })]);
+        expect(turns.map((turn) => turn.steps.map((step) => step.kind === 'tool' && step.result))).toEqual([
+            ['FIRST'],
+            ['SECOND'],
+        ]);
+        expect([...turns[0]!.light]).toEqual([]);
+        expect([...turns[1]!.light]).toEqual([['t2', 90_000]]);
+        const advanced = turns.map((turn) => traceSheet(turn, true).steps[0]!.advanced);
+        expect(advanced[0]).toMatchObject({ callId: 'c1', resultId: 't1' });
+        expect(advanced[0]!.lightSize).toBeUndefined();
+        expect(advanced[1]).toMatchObject({ callId: 'c1', resultId: 't2', lightSize: 90_000 });
     });
 });

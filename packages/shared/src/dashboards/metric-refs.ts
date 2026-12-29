@@ -28,14 +28,17 @@ import {
     querySort,
     queryWindow,
     specPath,
+    type FilterCondition,
     type FilterNode,
     type SpecProblem,
     zodProblems,
 } from '../dataset-query/spec.js';
 import { listFormat } from '../locale.js';
 import { metricName, metricPin, type MetricDefinition } from '../metrics/definition.js';
+import { keptRows } from '../metrics/query.js';
 import type { ResolvedPart } from '../metrics/units.js';
 
+import { updateDashboardBody } from './api.js';
 import {
     barBlock,
     blockQuery,
@@ -43,6 +46,7 @@ import {
     checksBlock,
     DASHBOARD_LIMITS,
     dashboardDefinition,
+    dashboardDefinitionJsonSchema,
     dashboardName,
     lineBlock,
     notesBlock,
@@ -151,6 +155,21 @@ export const metricDashboard = dashboardDefinition.extend({
 });
 export type MetricDashboard = z.infer<typeof metricDashboard>;
 
+/** The JSON Schema of what a save accepts from someone who has metrics: with or without them. */
+export const metricDashboardJsonSchema = () =>
+    dashboardDefinitionJsonSchema(metricDashboard.partial({ metrics: true }), {
+        metrics: 'The metrics the blocks name, each with its version; in a query, the metrics it shows side by side.',
+        metric: 'The metric to show, by its name in the dashboard’s "metrics".',
+        compare: 'Also show each figure for the dates before, or a year earlier, as "<metric>:previous".',
+        comparedBecause: 'Why the chart shows two kinds of money together.',
+    });
+
+/** A save from someone who has metrics. `repick`: names whose metric is gone, to mean what has that name and version now. */
+export const updateMetricDashboardBody = updateDashboardBody.extend({
+    repick: z.array(metricName).max(METRIC_REF_LIMITS.metrics).optional(),
+});
+export type UpdateMetricDashboardBody = z.infer<typeof updateMetricDashboardBody>;
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
     !!value && typeof value === 'object' && !Array.isArray(value);
 /** Whether a query, as written, names metrics rather than a source or another block. */
@@ -161,7 +180,7 @@ export const queryMetrics = ({ metric, metrics }: MetricQueryForm): string[] =>
     metrics ?? (metric === undefined ? [] : [metric]);
 
 /** Every query of `blocks` that names metrics, with its place, whatever else is wrong with them. */
-function metricQueries(blocks: unknown): Array<{ block: string; path: Path; query: MetricQueryForm }> {
+export function metricQueries(blocks: unknown): Array<{ block: string; path: Path; query: MetricQueryForm }> {
     return Object.entries(isObject(blocks) ? blocks : {}).flatMap(([block, written]) => {
         const { query: own, detail: rows } = isObject(written) ? written : {};
         return [
@@ -298,7 +317,8 @@ function metricQueryOf(def: MetricDashboard, name: string): MetricQueryForm | un
     const found = other === undefined ? own : written(other);
     return isMetricQuery(found) ? found : undefined;
 }
-const metricsOf = (def: MetricDashboard, name: string) => {
+/** The metrics whose figures a block may show. */
+export const metricsOf = (def: MetricDashboard, name: string): string[] => {
     const found = metricQueryOf(def, name);
     return found ? queryMetrics(found) : [];
 };
@@ -334,6 +354,49 @@ export const readsOf = ({ definition, parts }: DashboardMetric): MetricDefinitio
 export function sharedDimensions(metrics: readonly DashboardMetric[]): string[] {
     const [first = [], ...rest] = metrics.flatMap(readsOf).map((def) => def.dimensions ?? []);
     return first.filter((field) => rest.every((fields) => fields.includes(field)));
+}
+
+/**
+ * A filter as lists of conditions, one of each of which must hold: "and" of
+ * "or", however it is written. Nothing when that takes more than a filter may have.
+ */
+function clauses(node: FilterNode): FilterCondition[][] | undefined {
+    if ('field' in node) {
+        return [[node]];
+    }
+    const members = ('all' in node ? node.all : node.any).map(clauses);
+    let lists: FilterCondition[][] = 'all' in node ? [] : [[]];
+    for (const member of members) {
+        if (!member) {
+            return undefined;
+        }
+        // Any of several "ands": for every way to pick a list from each, one of those picked holds.
+        lists =
+            'all' in node ? [...lists, ...member] : lists.flatMap((list) => member.map((other) => [...list, ...other]));
+        if (lists.reduce((n, list) => n + list.length, 0) > QUERY_SPEC_LIMITS.filterConditions) {
+            return undefined;
+        }
+    }
+    return lists;
+}
+
+/**
+ * A metric's exclusions and a block's filter as one, in the two levels a
+ * query's filter may nest; `tooLong` when that takes more conditions than it may have.
+ */
+export function metricFilter(
+    { exclude }: MetricDefinition,
+    block: FilterNode | undefined,
+): { filter?: FilterNode; tooLong?: true } {
+    const own = keptRows(exclude).filter;
+    if (!own || !block) {
+        const filter = own ?? block;
+        return filter ? { filter } : {};
+    }
+    const lists = clauses({ all: [own, block] });
+    return lists
+        ? { filter: { all: lists.map((list) => (list.length === 1 ? list[0]! : { any: list })) } }
+        : { filter: { all: [own, block] }, tooLong: true };
 }
 
 /** The windows that end today. A balance is known only as it is now, so nothing divides by it for any other. */
@@ -448,6 +511,12 @@ function fieldProblems(
     });
     if (filter) {
         conditions(filter, [...path, 'filter']).forEach((c) => fits(c.field, c.path, 'filter_unknown', 'filtered'));
+        const long = metrics.find((m) => readsOf(m).some((def) => metricFilter(def, filter).tooLong));
+        if (long) {
+            const params = { name: long.definition.metric, max: QUERY_SPEC_LIMITS.filterConditions };
+            const message = `With what "${params.name}" leaves out, this filter takes more than ${params.max} conditions: use fewer.`;
+            problem([...path, 'filter'], 'metric_filter_long', message, params);
+        }
     }
     // The answer's columns stand side by side: the steps, the splits and the metrics.
     const columns = [...(bucket ? [METRIC_TIME_COLUMN] : []), ...new Set(groupBy), ...names];
