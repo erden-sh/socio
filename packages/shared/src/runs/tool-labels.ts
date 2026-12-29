@@ -289,6 +289,10 @@ const labels: Record<string, ToolLabel> = {
         icon: 'chart-column',
         detail: (args, _result, own) => text(args.metric) ?? own('none'),
     },
+    query_metric: {
+        icon: 'chart-column',
+        detail: (args, _result, own) => text(args.metric) ?? own('none'),
+    },
     list_views: {
         icon: 'table',
         detail: (args, _result, own) => into(own, 'table', args.table),

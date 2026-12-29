@@ -8,6 +8,7 @@ import { Metrics } from '../../src/server/metrics/service.js';
 const INPUTS: Record<(typeof METRIC_TOOL_NAMES)[number], object> = {
     list_metrics: { words: 'sales' },
     read_metric: { metric: 'net_sales' },
+    query_metric: { metric: 'net_sales' },
 };
 
 /**
@@ -17,7 +18,7 @@ const INPUTS: Record<(typeof METRIC_TOOL_NAMES)[number], object> = {
  * never reached.
  */
 export async function expectMetricCaller(call: (tool: string, input: object) => Promise<unknown>, caller: object) {
-    const taking = ['list', 'read', 'try', 'create', 'save', 'validate', 'discard'] as const;
+    const taking = ['list', 'read', 'query', 'try', 'create', 'save', 'validate', 'discard'] as const;
     // `used` believes its caller that the reader may see a dashboard (`through: 'dashboard'`), and shows
     // what it says of a metric without the data: only the dashboard's own code, which checked, may ask it.
     const personal = ['publish', 'preparePublish', 'archive', 'takeOver', 'versionId', 'used'] as const;
