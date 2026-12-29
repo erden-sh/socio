@@ -2,11 +2,10 @@ import { primaryKey, sqliteTable } from 'drizzle-orm/sqlite-core';
 
 import { int, json, ms, str } from '@socio/data/columns.sqlite';
 import type { Figure } from '@socio/shared/metrics/figure';
-import type { MetricSampleState } from '@socio/shared/metrics/samples';
+import type { MetricSampleState, SampleGroup } from '@socio/shared/metrics/samples';
 import type { MetricUnit } from '@socio/shared/metrics/units';
 
 import type { MetricParts } from '../../domain/repositories.js';
-import type { SampleGroup } from '../../domain/samples.js';
 
 /**
  * Metrics' tables on the data layer (CB-110), as `../../migrations.ts` makes

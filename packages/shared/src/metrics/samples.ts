@@ -11,6 +11,8 @@ import type { FieldKind } from '../dataset-query/kinds.js';
 import type { SpecCell } from '../dataset-query/result.js';
 import type { MeasureExpr, QueryMeasure } from '../dataset-query/spec.js';
 
+import type { Figure } from './figure.js';
+
 /** The bounds of a day's samples. */
 export const METRIC_SAMPLE_LIMITS = {
     /** The most groups a split is kept with: one with more isn't kept that day. */
@@ -78,9 +80,23 @@ export interface NotSampled {
     last?: string;
     /** For a period before it: the first day that was ever sampled. */
     since?: string;
+    /** What was asked is never in a sample, on any day. */
+    never?: NeverSampled;
 }
+/** What no sample can say: a split that isn't sampled, more than one at once, or a figure over some of its rows (`filtered`). */
+export type NeverSampled = UnsampledSplit | 'several_splits' | 'filtered';
+/** A split's group and its figure. `other`: all the values that aren't among its field's choices, together; which and how many isn't kept. */
+export type SampleGroup = Figure & { group: SpecCell; other?: true };
 /** The day a level's past figure is from, or why there is none. */
 export type SampleNote = { sampledOn: string } | { notSampled: NotSampled };
+
+/** What is said of a figure made of two levels: the one that is missing, else the earlier day. */
+export const noteOfBoth = (a: SampleNote | undefined, b: SampleNote | undefined) => {
+    if (!a || !b || 'notSampled' in a) {
+        return a ?? b;
+    }
+    return 'notSampled' in b || b.sampledOn < a.sampledOn ? b : a;
+};
 
 /**
  * What stands for a level at the end of a period: its last sampled day, unless

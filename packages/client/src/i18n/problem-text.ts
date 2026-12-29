@@ -10,7 +10,7 @@ export interface ServerProblem {
 }
 
 /** The namespaces that hold `problems.<code>` words. */
-export type ProblemNamespace = 'dashboards' | 'dataspace.views' | 'dataspace.fields';
+export type ProblemNamespace = 'dashboards' | 'erden' | 'dataspace.views' | 'dataspace.fields';
 
 /**
  * A problem's words in the reader's language (`<ns>:problems.<code>` with
