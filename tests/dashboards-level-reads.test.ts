@@ -9,6 +9,7 @@ import { sqliteData } from '@socio/data/open';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 import type { SampleGroup } from '@socio/shared/metrics/samples';
 
+import { dataReads } from '../src/server/dashboards/agent-read.js';
 import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboards.js';
 import { Dashboards } from '../src/server/dashboards/service.js';
 
@@ -258,10 +259,20 @@ it.each([
     expect(got.totals).toEqual({ open_orders: 740 });
 });
 
-it('doesn’t explain the past from today’s rows', async () => {
+it('tells an agent the day in words, and doesn’t explain the past from today’s rows', async () => {
     const f = await world();
     await f.keep('2026-11-28', 450);
-    const id = await f.make({ ...open, window: OCTOBER_ON, bucket: 'month' });
+    const id = await f.make({ ...open, window: OCTOBER_ON, bucket: 'month', filter: undefined });
+    const reads = dataReads({ specs: f.specs, dashboards: f.dashboards } as never);
+    const preview = (await reads.previewDashboard({ kind: 'user', userId: 'alice' }, { id })) as unknown as {
+        blocks: Json[];
+    };
+    expect(preview.blocks[0]).toMatchObject({
+        recordedInRows: {
+            0: { open_orders: { recordedSince: '2026-11-28' } },
+            1: { open_orders: { recordedOn: '2026-11-28' } },
+        },
+    });
     const explained = await f.dashboards.explain('alice', id, { block: 'b', metric: 'open_orders' } as never);
     expect(explained.answer).toMatchObject({ status: 'error' });
 });

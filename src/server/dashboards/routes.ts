@@ -248,7 +248,13 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
         '/dashboards/:id/run',
         limit,
         answer(async (c, userId) =>
-            service.run(userId, c.req.param('id')!, await body(c, dashboardRunBody), c.req.raw.signal),
+            service.run(
+                userId,
+                c.req.param('id')!,
+                await body(c, dashboardRunBody),
+                c.req.raw.signal,
+                c.req.query('levels') === 'dated', // `DASHBOARD_DATED_LEVELS`
+            ),
         ),
     );
     // Not there without metrics, as its icon isn't.

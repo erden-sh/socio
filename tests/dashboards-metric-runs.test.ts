@@ -282,7 +282,21 @@ async function makeWorld() {
         const enabled = flags.enabled.bind(flags);
         vi.spyOn(flags, 'enabled').mockImplementation((flag, userId) => flag !== 'metrics' && enabled(flag, userId));
     };
-    return { alice, bob, socio, agent, make, goLive, metricsOff, definitions, data, refunds, close };
+    return {
+        alice,
+        bob,
+        socio,
+        agent,
+        make,
+        goLive,
+        metricsOff,
+        definitions,
+        data,
+        refunds,
+        db: workspace.db,
+        payments,
+        close,
+    };
 }
 let f: Awaited<ReturnType<typeof makeWorld>>;
 beforeAll(async () => {
@@ -1039,4 +1053,38 @@ it('explains a figure over HTTP to who has metrics, and isn’t there for anyone
     expect(await f.alice(path, { ...body, rows: 5 }, 400)).toMatchObject({ code: 'dashboards.bad_request' });
     f.metricsOff();
     expect(await f.alice(path, body, 404)).toMatchObject({ code: 'flags.unavailable' });
+});
+
+it('sends a level’s figure of an earlier day only to a client that asks for its day, and tells agents the day', async () => {
+    const { time: _, exclude: _e, ...level } = f.definitions.sales as Json;
+    await f.alice('/metrics', { definition: { ...level, metric: 'stock', kind: 'balance', basis: 'booked' } });
+    await f.alice('/metrics/stock/publish', { version: 1, baseRevision: 1 });
+    const id = await f.make({ stock: tiles({ metric: 'stock' }) });
+    // A save refuses dates for a level still.
+    f.db
+        .prepare(
+            "UPDATE dashboards SET definition = json_set(definition, '$.blocks.stock.query.window', json(?)) WHERE id = ?",
+        )
+        .run(JSON.stringify(NOVEMBER), id);
+    f.db
+        .prepare(
+            `INSERT INTO metric_samples (versionId, day, split, datasetId, takenAt, timeZone, state, figure)
+         SELECT id, '2025-11-28', '', ?, 1, 'UTC', 'taken', '{"value":4200}' FROM metric_versions WHERE metric = 'stock'`,
+        )
+        .run(f.payments);
+    const ask = async (query: string) =>
+        resultOf(await f.alice<DashboardRunResponse>(`/dashboards/${id}/run${query}`, {}), 'stock');
+    const older = await ask('');
+    expect([older.totals, older.totalsEmpty]).toEqual([{ stock: null }, { stock: 'not_sampled' }]);
+    expect(JSON.stringify(older)).not.toMatch(/4200|2025-11-28/);
+    expect(await ask('?levels=dated')).toMatchObject({
+        totals: { stock: 4200 },
+        totalsRecorded: { stock: { sampledOn: '2025-11-28' } },
+    });
+    for (const call of [f.socio, f.agent]) {
+        const { blocks } = await call('preview_dashboard', { id });
+        expect(blocks).toMatchObject([
+            { totals: { stock: 4200 }, totalsRecorded: { stock: { recordedOn: '2025-11-28' } } },
+        ]);
+    }
 });

@@ -22,7 +22,8 @@ import {
     type DashboardSummary,
 } from '@socio/shared/dashboards/api';
 import { rowPartial } from '@socio/shared/dashboards/blocks';
-import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
+import type { RecordedFigures, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
+import { recordedWords } from '@socio/shared/metrics/sample-words';
 
 import type { DataReader, DataSpecsShape } from '../dataspace/contract.js';
 
@@ -179,6 +180,27 @@ function bounded<T extends object>(answer: T): T | Refusal {
         : answer;
 }
 
+const recordedIn = (figures: RecordedFigures) =>
+    Object.fromEntries(Object.entries(figures).map(([name, note]) => [name, recordedWords(note)]));
+/**
+ * What is to be said of levels' past figures: the day each is from when it isn't
+ * the last of its dates, or why there is none, in the totals and by the shown
+ * row's position. `otherValuesRows`: the rows of the values that aren't on the
+ * field's list, whose empty cell would read as "no value".
+ */
+function recordedOf({ rows, totalsRecorded, ungrouped, recordedZone }: SpecResult, shown: number) {
+    const some = rows.slice(0, shown);
+    const inRows = some.flatMap(({ recorded }, i) => (recorded ? [[i, recordedIn(recorded)] as const] : []));
+    const others = some.flatMap(({ other }, i) => (other ? [i] : []));
+    return {
+        ...(totalsRecorded ? { totalsRecorded: recordedIn(totalsRecorded) } : {}),
+        ...(inRows.length ? { recordedInRows: Object.fromEntries(inRows) } : {}),
+        ...(ungrouped ? { groupsNotRecorded: recordedIn(ungrouped) } : {}),
+        ...(recordedZone ? { recordedByDaysIn: recordedZone } : {}),
+        ...(others.length ? { otherValuesRows: others } : {}),
+    };
+}
+
 /** A block's answer as a dashboard preview summarizes it: status, row count, figures, a few rows. */
 function blockSummary(answer: BlockAnswer) {
     if (answer.status !== 'ok') {
@@ -204,6 +226,7 @@ function blockSummary(answer: BlockAnswer) {
         /** Why each empty figure is, in the totals and by the sample row's position. */
         ...(result.totalsEmpty ? { totalsEmpty: result.totalsEmpty } : {}),
         ...(whyEmpty.length ? { emptyInRows: Object.fromEntries(whyEmpty) } : {}),
+        ...recordedOf(result, sample.length),
         /** Rows without an amount that a figure leaves out, likewise; `amountsUnchecked`: the figures they weren't counted for. */
         ...(result.totalsMissing ? { totalsMissing: result.totalsMissing } : {}),
         ...(lacking.length ? { missingInRows: Object.fromEntries(lacking) } : {}),
@@ -382,7 +405,7 @@ export function dataReads({ specs, dashboards }: { specs: DataSpecsShape; dashbo
             guarded(async () =>
                 runSummary(
                     'id' in target
-                        ? await dashboards.run(reader, target.id, params ? { params } : {})
+                        ? await dashboards.run(reader, target.id, params ? { params } : {}, undefined, true)
                         : await dashboards.preview(reader, target.definition, params),
                 ),
             ),
