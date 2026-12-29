@@ -99,7 +99,9 @@ export const metricQueryForm = z
     .strict();
 export type MetricQueryForm = z.infer<typeof metricQueryForm>;
 
-const query = z.union([...blockQuery.options, metricQueryForm]);
+/** As a choice beside the other queries it names at least one: a query that names nothing is no query. */
+const metricQuery = [metricQueryForm.required({ metric: true }), metricQueryForm.required({ metrics: true })] as const;
+const query = z.union([...blockQuery.options, ...metricQuery]);
 const detail = tableBlock.shape.detail.unwrap();
 const tile = tilesBlock.shape.tiles.element;
 const series = barBlock.shape.series.element;
@@ -137,7 +139,7 @@ export const metricDashboard = dashboardDefinition.extend({
                     .array(column.partial({ label: true }))
                     .min(1)
                     .max(tableColumns),
-                detail: detail.extend({ query: z.union([detail.shape.query, metricQueryForm]) }).optional(),
+                detail: detail.extend({ query: z.union([detail.shape.query, ...metricQuery]) }).optional(),
             }),
             checksBlock,
             statusBlock,
@@ -507,10 +509,12 @@ function figureProblems(
         const message = 'These are different kinds of money. Use two charts, or say why in "comparedBecause".';
         problem(['blocks', name, 'series'], 'chart_bases', message, { bases: bases.join(', ') });
     }
-    const loose = block.type === 'bar' && block.stacked && series.length > 1 && series.find((m) => !adds(m));
+    // Bars stack unless the block says not to.
+    const stacks = block.type === 'bar' && block.stacked !== false;
+    const loose = stacks && series.length > 1 && series.find((m) => !adds(m));
     if (loose) {
         const { metric: of } = loose.definition;
-        const message = `"${of}" doesn’t add up with others, so it can’t be stacked: take "stacked" out.`;
+        const message = `"${of}" doesn’t add up with others, so its bars can’t be stacked: set "stacked" to false.`;
         problem(['blocks', name, 'stacked'], 'stack_not_additive', message, { name: of });
     }
     return problems;

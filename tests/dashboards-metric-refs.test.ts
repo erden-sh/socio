@@ -170,6 +170,24 @@ describe('a dashboard that names metrics', () => {
         ]);
     });
 
+    it('refuses a query that names nothing, in a block and in a table’s detail', () => {
+        for (const query of [{}, month]) {
+            const named = [{ measure: 'net_sales', label: 'Net sales' }];
+            expect(checkMetricDashboard({ ...dashboard({ metrics: [] }, { query, tiles: named }) }).ok).toBe(false);
+            const def = full();
+            def.blocks.rows = {
+                type: 'table',
+                title: 'Rows',
+                query: { block: 'sales' },
+                label: { column: 'region', label: 'Region' },
+                columns: [{ column: 'net_sales' }],
+            };
+            expect(checkMetricDashboard(def).ok).toBe(true);
+            def.blocks.rows.detail = { query };
+            expect(formProblems(def)[0]![0]).toContain('$.blocks.rows.detail.query');
+        }
+    });
+
     it('needs a label only where no metric gives one', () => {
         const def = full();
         def.blocks.sales.tiles.push({ measure: 'orders' });
@@ -280,12 +298,16 @@ describe('what the metrics allow', () => {
     });
 
     it('stacks and shares out only what adds up', () => {
+        // Bars stack unless told not to; two shares, or two distinct counts, never may.
+        for (const metric of ['refund_rate', 'buyers']) {
+            const series = [{ column: metric }, { column: `${metric}:previous`, label: 'Before' }];
+            const bars = (stacked: Json) => problemsOf(chart({ metric, ...month }, 'bar', { series, ...stacked }));
+            for (const stacked of [{}, { stacked: true }]) {
+                expect(brief(bars(stacked))).toEqual([['$.blocks.sales.stacked', 'stack_not_additive']]);
+            }
+            expect(bars({ stacked: false })).toEqual([]);
+        }
         const both = { metrics: ['refund_rate', 'net_sales'], ...month };
-        const series = [{ column: 'refund_rate' }, { column: 'refund_rate:previous', label: 'Before' }];
-        const stacked = { stacked: true, series };
-        expect(brief(problemsOf(chart(both, 'bar', stacked)))).toEqual([
-            ['$.blocks.sales.stacked', 'stack_not_additive'],
-        ]);
         const table = dashboard({ ...both, groupBy: ['channel'] });
         table.blocks.sales = {
             type: 'table',
