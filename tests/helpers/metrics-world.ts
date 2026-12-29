@@ -106,8 +106,11 @@ export async function metricsWorld(
     const samples = new SqliteMetricSamples(sqliteData(workspace.db));
     /** Erden's check, off until a test sets one; `during` is what happens meanwhile, whoever checks. */
     const erden: { metrics?: ErdenChecksShape['metrics']; during?: () => Promise<unknown> } = {};
+    /** The versions published dashboards use. */
+    const pinned: string[] = [];
     const service = new Metrics({
         repo,
+        pinnedVersions: async () => pinned,
         samples,
         specs,
         isAdmin: (userId) => admins.has(userId),
@@ -138,6 +141,7 @@ export async function metricsWorld(
         share,
         declare,
         onBobsDashboard,
+        pinned,
         left,
         admins,
         audited,

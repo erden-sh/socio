@@ -36,7 +36,15 @@ export type MetricTools = MetricReads & MetricWrites & { proposeUnit: ColumnUnit
 const built = new WeakMap<DatabaseSync, Metrics>();
 
 /** The services it is built over. */
-export type MetricsNeeds = Audit | DataSpecs | ErdenChecks | Flags | OperationsConfig | People | WorkspaceSettings;
+export type MetricsNeeds =
+    | Audit
+    | DataSpecs
+    | ErdenChecks
+    | Flags
+    | MetricPins
+    | OperationsConfig
+    | People
+    | WorkspaceSettings;
 
 /** The one metrics service on a workspace connection: the routes', the agents' tools' and the dashboards'. */
 export function metricsService({
@@ -53,6 +61,7 @@ export function metricsService({
             repo: new SqliteMetrics(sqliteData(db)),
             samples: new SqliteMetricSamples(sqliteData(db)),
             specs: services.get(DataSpecs),
+            pinnedVersions: () => services.get(MetricPins).pinnedVersions(),
             isAdmin: (userId) =>
                 !people.isDeactivated(userId) &&
                 people.users().some((user) => user.id === userId && user.role === 'admin'),

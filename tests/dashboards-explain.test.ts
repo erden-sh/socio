@@ -11,6 +11,7 @@ import type { ExplainedFigure } from '@socio/shared/dashboards/explain';
 import type { MetricPlan } from '@socio/shared/dashboards/metric-expand';
 
 import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboards.js';
+import { RUN_MS } from '../src/server/dashboards/runs.js';
 import { Dashboards } from '../src/server/dashboards/service.js';
 
 import {
@@ -52,7 +53,7 @@ async function world() {
         repo: new SqliteDashboards(sqliteData(f.db)),
         spaces: { spaces: () => [{ id: 's1' }], readsSpace: () => true, editsSpace: () => true } as never,
         specs: f.specs,
-        metrics: { on: () => flag.on, used: (...asked) => f.service.used(...asked) },
+        metrics: { on: () => flag.on, used: (...asked) => f.service.used(...asked), unrecorded: async () => [] },
         workspaceTimeZone: () => 'UTC',
     });
     /** A dashboard of Alice's that everyone sees. */
@@ -328,4 +329,42 @@ it('still gives the figure of a metric with no room in its query for more counts
         ...{ value: 2, rows: none },
         leftOut: [{ label: 'Three', rows: null, value: null }],
     });
+});
+
+it('reads within the time of one run, then says it is busy, and stops when nobody waits for it', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    await published(f, refundsMetric(f.sales));
+    await make(f, ratioMetric());
+    await publishMetric(f, 'refund_rate', 1, 1);
+    const id = await f.make(['refund_rate'], { metric: 'refund_rate', window: NOVEMBER });
+    const body = { block: 'b', metric: 'refund_rate' } as never;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    cleanup.push(() => vi.useRealTimers());
+    // Each read takes 20 seconds, or until it is told to stop: one of them fits, a second doesn't.
+    const reads = f.specs.run.bind(f.specs);
+    const run = vi.spyOn(f.specs, 'run').mockImplementation(async (...asked) => {
+        const signal = asked[6]!;
+        await new Promise<void>((resolve, reject) => {
+            setTimeout(resolve, 20_000);
+            signal.addEventListener('abort', () => reject(signal.reason as Error));
+        });
+        return reads(...asked);
+    });
+    const late = f.dashboards.explain('alice', id, body);
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2), { interval: 5 });
+    await vi.advanceTimersByTimeAsync(20_000);
+    // Both parts were read; what the first leaves out is being counted.
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(3), { interval: 5 });
+    await vi.advanceTimersByTimeAsync(RUN_MS - 20_000);
+    expect((await late).answer).toMatchObject({ status: 'error', code: 'dataspace.analytics_busy' });
+    expect(run).toHaveBeenCalledTimes(3);
+
+    run.mockClear();
+    const closed = new AbortController();
+    const left = f.dashboards.explain('alice', id, body, closed.signal);
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2), { interval: 5 });
+    closed.abort();
+    expect((await left).answer.status).toBe('error');
+    expect(run).toHaveBeenCalledTimes(2);
 });
