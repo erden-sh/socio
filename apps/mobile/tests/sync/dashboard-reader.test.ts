@@ -112,7 +112,9 @@ function memoryCopies() {
         keepListed: async (listed, asked) => {
             for (const [k, kept] of rows) {
                 const id = k.slice(k.indexOf('/') + 1);
-                if (!listed.has(id) && kept.storedAt < asked) {
+                if (listed.has(id) && kept.storedAt < asked && k !== key(listed.get(id)!, id)) {
+                    rows.delete(k);
+                } else if (!listed.has(id) && kept.storedAt < asked) {
                     const refused = new DashboardSourceError('refused', 'x', 404, DASHBOARD_ROUTE_CODES.notFound);
                     await copies.lose(undefined, id, refused);
                 }

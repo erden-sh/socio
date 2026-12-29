@@ -94,8 +94,8 @@ export function DashboardPage({ id }: { id: string }) {
     const [running, setRunning] = useState(false);
     const [open, setOpen] = useState<Record<string, string[]>>({});
     const [publishing, setPublishing] = useState(false);
-    /** The checks that stopped the last publish. */
-    const [failing, setFailing] = useState<DashboardCheckResult[]>();
+    /** The checks that stopped the last publish or share. */
+    const [failing, setFailing] = useState<{ action: 'publish' | 'share'; checks: DashboardCheckResult[] }>();
     const latest = useRef(0);
     /** The version of the definition on the page: a run of another is never shown under it. */
     const shownVersion = useRef<number | undefined>(undefined);
@@ -322,7 +322,7 @@ export function DashboardPage({ id }: { id: string }) {
             toast.success(t('dashboards:page.published'));
             load();
         } else if (answer.checks) {
-            setFailing(answer.checks);
+            setFailing({ action: 'publish', checks: answer.checks });
         } else {
             toast.error(errorText(answer.error, t('dashboards:page.error')));
         }
@@ -417,6 +417,7 @@ export function DashboardPage({ id }: { id: string }) {
                             setFailing(undefined);
                             load();
                         }}
+                        onFailing={(checks) => setFailing({ action: 'share', checks })}
                     />
                 </>
             }
@@ -426,7 +427,7 @@ export function DashboardPage({ id }: { id: string }) {
                     {t('dashboards:page.draft')}
                 </p>
             )}
-            {failing && <FailingChecks action="publish" checks={failing} />}
+            {failing && <FailingChecks {...failing} />}
             <ParamBar
                 parameters={def.parameters ?? []}
                 values={run ? run.params : { ...lastRun?.answer.params, ...params }}
