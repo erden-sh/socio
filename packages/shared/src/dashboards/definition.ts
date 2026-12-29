@@ -486,6 +486,55 @@ export const dashboardDefinition = z
 export type DashboardDefinition = z.infer<typeof dashboardDefinition>;
 
 /**
+ * What an editor says about a field: the definition's own fields, and
+ * those further in, by name. They go into the JSON Schema only, not on the
+ * zod schemas, which every page's bundle holds.
+ */
+const FIELD_HELP: Record<string, string> = {
+    schema: 'The version of this format.',
+    title: 'The dashboard’s name, in the list and at the top of its page.',
+    description: 'A line under the title.',
+    timeZone: 'The time zone days and months are counted in: "workspace" (the default) or an IANA zone.',
+    sources: 'The dataset tables and plugin sources the blocks read, each by a name of your own.',
+    parameters: 'The settings above the blocks that a reader can change.',
+    layout: 'The rows of the page, and the blocks in each by name.',
+    blocks: 'What the dashboard shows, each block by a name the layout uses.',
+    checks: 'Comparisons that say whether the figures can be trusted.',
+};
+const INNER_FIELD_HELP: Record<string, string> = {
+    verified: 'Which rows count as verified.',
+    remember: 'Where the reader’s choice is kept: for the person on any device (the default), or in the link only.',
+    widths: 'Relative widths, one per block; equal without it.',
+    query: 'The figures to read: a query on one of the sources, or { "block": … } to share another block’s.',
+    unverifiedWhen: 'Checks that, when not passing, mark the block’s figures unverified.',
+    better: 'Which direction of change is good.',
+    x: 'The column along the x axis. Without it, the query’s time column.',
+    warnWhen: 'When the tile shows a warning.',
+    visibleWhen: 'When the callout shows; always, without it.',
+    showExcluded: 'Show the unverified figures left out of the total, as their own row.',
+    severity: '"info" lists the check under known gaps; it never fails the status.',
+    onFail: '"block" stops publishing, and saves of a published dashboard, until the check passes; "mark" (the default) stops nothing.',
+};
+/** Adds each field's words to every `properties` in the schema. */
+function describeFields(node: unknown, help: Record<string, string>): void {
+    if (!node || typeof node !== 'object') {
+        return;
+    }
+    for (const [key, value] of Object.entries(node)) {
+        if (key === 'properties') {
+            for (const [name, field] of Object.entries(value as Record<string, Record<string, unknown>>)) {
+                if (help[name]) {
+                    field.description = help[name];
+                }
+                describeFields(field, INNER_FIELD_HELP);
+            }
+        } else {
+            describeFields(value, INNER_FIELD_HELP);
+        }
+    }
+}
+
+/**
  * The JSON Schema (draft 2020-12) of what a save accepts, generated from
  * `dashboardDefinition` so it can't drift. It carries the shape, the
  * limits and the closed enums; the rules between parts and the live
@@ -495,6 +544,7 @@ export function dashboardDefinitionJsonSchema(): Record<string, unknown> {
     const json = z.toJSONSchema(dashboardDefinition, { unrepresentable: 'any', io: 'input' }) as {
         properties: Record<string, unknown>;
     };
+    describeFields(json, FIELD_HELP);
     json.properties.$schema = {
         type: 'string',
         description: 'Where this schema is served; keep it as it is.',
