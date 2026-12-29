@@ -31,7 +31,7 @@ import {
     type WorkLease,
 } from '@socio/data/runtime-ownership';
 import { applyConnectionPragmas } from '@socio/data/sqlite-pragmas';
-import { provenanceOf, withToolActors, type StoredClaim } from '@socio/foundation/context/room-context';
+import { claimText, provenanceOf, withToolActors, type StoredClaim } from '@socio/foundation/context/room-context';
 import { TURN_FAILURE_MESSAGES, failureDetail, turnError } from '@socio/foundation/observability/failures';
 import { replayableEvents } from '@socio/foundation/replay/replayable-events';
 import { runRefRecorder } from '@socio/foundation/runs/run-refs';
@@ -1463,8 +1463,11 @@ export class LocalAgentRunner extends AgentRunner implements RunnerShape {
      * acts for), or '' when no person did (a scheduled turn) or its run was
      * stored before traces said. Every form a replay rebuilds a message
      * from counts (a result or reasoning event, a run's input, a snapshot),
-     * as `provenanceOf` rules: each result keyed by its own message
-     * (`resultActorKey`) and its run, no one's when two runs claim it, and
+     * in the order the runs were stored, as `provenanceOf` rules: each
+     * result keyed by its own message (`resultActorKey`), the first run's
+     * that holds it, and no one's once a later run holds another message
+     * under that id (a later run's copy that reads the same changes
+     * nothing), and
      * its call id (`callActorKey`) naming the person only while every
      * stored result with it is that person's turn's. A result a request
      * brought (a page review's answer) is that run's too, as is an
@@ -1475,44 +1478,70 @@ export class LocalAgentRunner extends AgentRunner implements RunnerShape {
     toolActors(threadId: string): Map<string, string> {
         const rows = this.db
             .prepare(
-                `SELECT r.runId AS run,
+                `SELECT * FROM (
+         SELECT r.runId AS run, r.seq AS at, CAST(e.key AS INTEGER) AS event, 0 AS sub,
            json_extract(r.trace, '$.trigger.kind') AS kind,
            json_extract(r.trace, '$.trigger.id') AS id,
+           json_extract(e.value, '$.type') AS type,
            CASE WHEN json_extract(e.value, '$.type')='TOOL_CALL_RESULT' THEN 'tool' ELSE 'reasoning' END AS role,
            json_extract(e.value, '$.messageId') AS message,
            json_extract(e.value, '$.toolCallId') AS call,
-           NULL AS source
+           NULL AS source,
+           CASE WHEN json_extract(e.value, '$.type')='TOOL_CALL_RESULT'
+             THEN e.value -> '$.content' ELSE json_extract(e.value, '$.delta') END AS content
          FROM agent_runs AS r, json_each(r.events) AS e
          WHERE r.threadId=? AND r.status!='running'
-           AND json_extract(e.value, '$.type')
-             IN ('TOOL_CALL_RESULT', 'REASONING_MESSAGE_START', 'REASONING_MESSAGE_CHUNK')
+           AND json_extract(e.value, '$.type') IN ('TOOL_CALL_RESULT', 'REASONING_MESSAGE_START',
+             'REASONING_MESSAGE_CONTENT', 'REASONING_MESSAGE_CHUNK')
          UNION ALL
-         SELECT r.runId,
+         SELECT r.runId, r.seq, CAST(e.key AS INTEGER), CAST(m.key AS INTEGER) + 1,
            json_extract(r.trace, '$.trigger.kind'),
            json_extract(r.trace, '$.trigger.id'),
+           'copy',
            json_extract(m.value, '$.role'),
            json_extract(m.value, '$.id'),
            json_extract(m.value, '$.toolCallId'),
-           json_extract(m.value, '$.metadata.socioSource')
+           json_extract(m.value, '$.metadata.socioSource'),
+           m.value -> '$.content'
          FROM agent_runs AS r, json_each(r.events) AS e,
            json_each(CASE json_extract(e.value, '$.type')
              WHEN 'RUN_STARTED' THEN json_extract(e.value, '$.input.messages')
              ELSE json_extract(e.value, '$.messages') END) AS m
          WHERE r.threadId=? AND r.status!='running'
            AND json_extract(e.value, '$.type') IN ('RUN_STARTED', 'MESSAGES_SNAPSHOT')
-           AND json_extract(m.value, '$.role') IN ('tool', 'reasoning', 'user')`,
+           AND json_extract(m.value, '$.role') IN ('tool', 'reasoning', 'user')
+         ) ORDER BY at, event, sub`,
             )
             .all(threadId, threadId) as {
             run: unknown;
             kind: unknown;
             id: unknown;
+            type: unknown;
             role: unknown;
             message: unknown;
             call: unknown;
             source: unknown;
+            content: unknown;
         }[];
         const claims: StoredClaim[] = [];
-        for (const { run, kind, id, role, message, call, source } of rows) {
+        // A reasoning event's text, as its parts arrive: its run's claim reads it whole.
+        const thoughts = new Map<string, { claim: StoredClaim; parts: string[] }>();
+        const parsed = (json: unknown) => {
+            try {
+                return typeof json === 'string' ? (JSON.parse(json) as unknown) : undefined;
+            } catch {
+                return undefined;
+            }
+        };
+        for (const { run, kind, id, type, role, message, call, source, content } of rows) {
+            if (typeof run !== 'string') {
+                continue;
+            }
+            const thought = typeof message === 'string' ? thoughts.get(`${run}\n${message}`) : undefined;
+            if (type === 'REASONING_MESSAGE_CONTENT' || (type === 'REASONING_MESSAGE_CHUNK' && thought)) {
+                thought?.parts.push(typeof content === 'string' ? content : '');
+                continue;
+            }
             const what =
                 role === 'tool'
                     ? 'result'
@@ -1521,15 +1550,31 @@ export class LocalAgentRunner extends AgentRunner implements RunnerShape {
                       : isApprovalNote({ id: message, metadata: { socioSource: source } })
                         ? 'note'
                         : undefined;
-            if (what && typeof run === 'string') {
-                claims.push({
-                    run,
-                    actor: kind === 'person' && typeof id === 'string' ? id : '',
-                    kind: what,
-                    ...(typeof message === 'string' && message ? { message } : {}),
-                    ...(what === 'result' && typeof call === 'string' && call ? { call } : {}),
+            if (!what) {
+                continue;
+            }
+            const callId = what === 'result' && typeof call === 'string' && call ? call : undefined;
+            const claim: StoredClaim = {
+                run,
+                actor: kind === 'person' && typeof id === 'string' ? id : '',
+                kind: what,
+                ...(typeof message === 'string' && message ? { message } : {}),
+                ...(callId ? { call: callId } : {}),
+                form: type === 'copy' ? 'copy' : 'made',
+            };
+            if (type === 'copy' || type === 'TOOL_CALL_RESULT') {
+                claim.text = claimText(String(role), callId, parsed(content));
+            } else if (typeof message === 'string') {
+                // A reasoning message's start or first part: its text follows.
+                thoughts.set(`${run}\n${message}`, {
+                    claim,
+                    parts: type === 'REASONING_MESSAGE_CHUNK' && typeof content === 'string' ? [content] : [],
                 });
             }
+            claims.push(claim);
+        }
+        for (const { claim, parts } of thoughts.values()) {
+            claim.text = claimText('reasoning', undefined, parts.join(''));
         }
         return provenanceOf(claims);
     }

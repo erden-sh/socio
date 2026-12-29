@@ -289,7 +289,7 @@ it('names a result kept only in a run’s snapshot by that run, and its call id 
     }
 });
 
-it('makes a message two runs claim no one’s: a result, one a run’s input brings again, a note, reasoning', async () => {
+it('makes a message two runs claim no one’s: a result, one a run’s input brings back otherwise, a note, reasoning', async () => {
     const { runner, store, full, history } = storedRuns();
     store('run-ada', 'ada', [
         ...toolCall('run-ada', 'call-d', 'ADA-CONFLICT-RESULT', 'same'),
@@ -321,28 +321,40 @@ it('makes a message two runs claim no one’s: a result, one a run’s input bri
     expect(before.get(noteActorKey(note))).toBe('ada');
     expect(before.get(reasoningActorKey('think'))).toBe('ada');
     const rows = (runner as unknown as { db: DatabaseSync }).db;
-    rows.prepare(
-        "INSERT INTO agent_runs (threadId, runId, status, events, startedAt, finishedAt, trace) VALUES ('room', 'run-mo-2', 'finished', ?, 1, 2, ?)",
-    ).run(
-        JSON.stringify([
-            {
-                type: EventType.RUN_STARTED,
-                threadId: 'room',
-                runId: 'run-mo-2',
-                input: {
-                    threadId: 'room',
-                    runId: 'run-mo-2',
-                    messages: [
-                        tool('kept', 'call-e', 'ADA-KEPT-RESULT'),
-                        { id: note, role: 'user', content: 'Approved: ADA-NOTE-RESULT' },
-                        { id: 'think', role: 'reasoning', content: 'ADA-THOUGHT' },
-                    ],
-                },
-            },
-            { type: EventType.RUN_FINISHED, threadId: 'room', runId: 'run-mo-2' },
-        ]),
-        JSON.stringify({ trigger: { kind: 'person', id: 'mo' } }),
-    );
+    const carrying = (runId: string, messages: object[]) =>
+        rows
+            .prepare(
+                "INSERT INTO agent_runs (threadId, runId, status, events, startedAt, finishedAt, trace) VALUES ('room', ?, 'finished', ?, 1, 2, ?)",
+            )
+            .run(
+                runId,
+                JSON.stringify([
+                    {
+                        type: EventType.RUN_STARTED,
+                        threadId: 'room',
+                        runId,
+                        input: { threadId: 'room', runId, messages },
+                    },
+                    { type: EventType.RUN_FINISHED, threadId: 'room', runId },
+                ]),
+                JSON.stringify({ trigger: { kind: 'person', id: 'mo' } }),
+            );
+    // Mo's run carrying them again as they read changes nothing.
+    carrying('run-mo-same', [
+        tool('kept', 'call-e', 'ADA-KEPT-RESULT'),
+        { id: note, role: 'user', content: 'Approved: ADA-NOTE-RESULT' },
+        { id: 'think', role: 'reasoning', content: 'ADA-THOUGHT' },
+    ]);
+    const same = runner.toolActors('room');
+    for (const key of [resultActorKey('kept'), noteActorKey(note), reasoningActorKey('think')]) {
+        expect(same.get(key), key).toBe('ada');
+    }
+    // Otherwise, no one's.
+    carrying('run-mo-2', [
+        tool('kept', 'call-e', 'MO-KEPT'),
+        { id: note, role: 'user', content: 'Approved: MO-NOTE' },
+        { id: 'think', role: 'reasoning', content: 'MO-THOUGHT' },
+    ]);
     const after = runner.toolActors('room');
     for (const key of [resultActorKey('kept'), noteActorKey(note), reasoningActorKey('think')]) {
         expect(after.get(key), key).toBe('');
@@ -451,6 +463,114 @@ it('streams a room as runs finish while it is open, its snapshots read against t
     expect(seen).not.toContain('ADA-STREAM-RESULT');
 });
 
+it('keeps each person’s earlier results theirs while every run carries the whole conversation', async () => {
+    const f = await roomsFixture(cleanup);
+    const { roomId } = await matrixChats(f);
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const runner = f.platform.runner;
+    const turns = [
+        ['run-ada-1', 'ada', 'call-a1', 'ADA-FIRST'],
+        ['run-mo-1', 'mo', 'call-m1', 'MO-FIRST'],
+        ['run-ada-2', 'ada', 'call-a2', 'ADA-SECOND'],
+    ] as const;
+    for (const [runId, person, callId, result] of turns) {
+        await runAs(runner, f.company.id, roomId, runId, person, new WholeAgent({ id: callId, result }));
+    }
+    // The later runs hold the earlier results again, in their input and snapshot.
+    const db = (runner as unknown as { db: DatabaseSync }).db;
+    const last = db.prepare("SELECT events FROM agent_runs WHERE threadId=? AND runId='run-ada-2'").get(roomId) as {
+        events: string;
+    };
+    const events = JSON.parse(last.events) as { type: string; input?: { messages: Message[] }; messages?: Message[] }[];
+    const held = (type: string) =>
+        events
+            .filter((event) => event.type === type)
+            .flatMap((event) => event.input?.messages ?? event.messages ?? [])
+            .map((message) => message.id);
+    expect(held(EventType.RUN_STARTED)).toEqual(expect.arrayContaining(['r-run-ada-1', 'r-run-mo-1']));
+    expect(held(EventType.MESSAGES_SNAPSHOT)).toEqual(expect.arrayContaining(['r-run-ada-1', 'r-run-mo-1']));
+
+    const actors = runner.toolActors(roomId);
+    expect(actors.get(resultActorKey('r-run-ada-1'))).toBe('ada');
+    expect(actors.get(resultActorKey('r-run-mo-1'))).toBe('mo');
+    expect(actors.get(resultActorKey('r-run-ada-2'))).toBe('ada');
+    const own = { ada: ['ADA-FIRST', 'ADA-SECOND'], mo: ['MO-FIRST'] } as const;
+    const others = { ada: ['MO-FIRST'], mo: ['ADA-FIRST', 'ADA-SECOND'] } as const;
+    for (const reader of ['ada', 'mo'] as const) {
+        const as = f.as(reader);
+        const history = JSON.stringify(await (await as(`/conversations/${roomId}/history`)).json());
+        const transcript = JSON.stringify(await (await as(`/conversations/${roomId}/transcript`)).json());
+        for (const result of own[reader]) {
+            expect(history, `${reader} history`).toContain(result);
+        }
+        for (const result of others[reader]) {
+            expect(history, `${reader} history`).not.toContain(result);
+            expect(transcript, `${reader} transcript`).not.toContain(result);
+        }
+        for (const [, person, callId, result] of turns) {
+            const full = JSON.stringify(await (await as(`/conversations/${roomId}/tool-results/${callId}`)).json());
+            if (person === reader) {
+                expect(full, `${reader} ${callId}`).toContain(result);
+            } else {
+                expect(full, `${reader} ${callId}`).not.toContain(result);
+            }
+        }
+        // The stream, from the stored runs on.
+        const response = await as(`/conversations/${roomId}/stream?after=0`);
+        const body = response.body!.getReader();
+        let text = '';
+        while (!text.includes('t-run-ada-2')) {
+            const { value, done } = await body.read();
+            if (done) {
+                break;
+            }
+            text += new TextDecoder().decode(value);
+        }
+        await body.cancel();
+        for (const result of own[reader]) {
+            expect(text, `${reader} stream`).toContain(result);
+        }
+        for (const result of others[reader]) {
+            expect(text, `${reader} stream`).not.toContain(result);
+        }
+    }
+
+    // The socio's next turn for each: their own results, never the other's.
+    for (const person of ['mo', 'ada'] as const) {
+        const next = new SeeingAgent({ id: 'call-next', result: 'NEXT' });
+        await runAs(runner, f.company.id, roomId, `run-next-${person}`, person, next);
+        const context = JSON.stringify(withPrivateResultsWithheld(next.seen, person));
+        for (const result of own[person]) {
+            expect(context, `${person} context`).toContain(result);
+        }
+        for (const result of others[person]) {
+            expect(context, `${person} context`).not.toContain(result);
+        }
+    }
+});
+
+it('makes a message no one’s when a later run holds another under its id, never when it holds the same', () => {
+    const { runner, store } = storedRuns();
+    store('run-ada', 'ada', toolCall('run-ada', 'call-f', 'ADA-RESULT', 'f'));
+    // Mo's run carries Ada's result again, as it reads: still Ada's.
+    store('run-mo', 'mo', [
+        {
+            type: EventType.MESSAGES_SNAPSHOT,
+            messages: [assistant('m-run-ada', 'call-f'), tool('f', 'call-f', 'ADA-RESULT')],
+        },
+    ]);
+    expect(runner.toolActors('room').get(resultActorKey('f'))).toBe('ada');
+    expect(runner.toolActors('room').get(callActorKey('call-f'))).toBe('ada');
+    // A copy under that id that reads otherwise: no one's.
+    store('run-mo-2', 'mo', [
+        {
+            type: EventType.MESSAGES_SNAPSHOT,
+            messages: [assistant('m-run-ada', 'call-f'), tool('f', 'call-f', 'MO-RESULT')],
+        },
+    ]);
+    expect(runner.toolActors('room').get(resultActorKey('f'))).toBe('');
+});
+
 it('gives recall a ref per result, and reads a bare ref only when it names one result', async () => {
     const stored = [
         assistant('m-ada', 'recall-c'),
@@ -480,6 +600,35 @@ it('gives recall a ref per result, and reads a bare ref only when it names one r
         { ref: 'recall-c#r-mo', from: 'calendar_read result' },
     ]);
 });
+
+/**
+ * A tool turn that says the whole conversation it ran on, as AG-UI agents
+ * may: in its RUN_STARTED's input, then in a snapshot with its own messages.
+ */
+class WholeAgent extends ToolAgent {
+    constructor(private one: { id: string; result: string }) {
+        super(one);
+    }
+    override run(input: RunAgentInput): Observable<BaseEvent> {
+        const { runId } = input;
+        return super.run(input).pipe(
+            concatMap((event) =>
+                event.type === EventType.RUN_STARTED
+                    ? of({ ...event, input } as BaseEvent)
+                    : event.type === EventType.TOOL_CALL_RESULT
+                      ? of(event, {
+                            type: EventType.MESSAGES_SNAPSHOT,
+                            messages: [
+                                ...input.messages,
+                                assistant(`m-${runId}`, this.one.id),
+                                tool(`r-${runId}`, this.one.id, this.one.result),
+                            ],
+                        } as BaseEvent)
+                      : of(event),
+            ),
+        );
+    }
+}
 
 /** A tool turn that also sends a snapshot of `messages()` and its own messages, as some agents do. */
 class SnapshotAgent extends ToolAgent {

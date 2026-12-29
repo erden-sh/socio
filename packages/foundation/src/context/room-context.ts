@@ -68,19 +68,33 @@ export interface StoredClaim {
     kind: 'result' | 'note' | 'reasoning';
     message?: string;
     call?: string;
+    /**
+     * `copy`: the message as a run's input or a snapshot holds it; `made`:
+     * a result or reasoning event, the run producing it.
+     */
+    form: 'made' | 'copy';
+    /** The message as it reads (`claimText`), when known. */
+    text?: string;
 }
 
+/** A message's role, call id and content as one string, to tell a copy of it from another message. */
+export const claimText = (role: string, call: string | undefined, content: unknown) =>
+    JSON.stringify([role, call ?? null, content ?? null]);
+
 /**
- * Whose turn each stored message was, from every stored run's claims: a
- * message one run holds is that run's person's; one that two runs claim is
- * no one's (''), for good, whichever came first. A call id names a person
- * only when every result with it, its message id known or not, is that
- * person's turn's, and no one otherwise.
+ * Whose turn each stored message was, from every stored run's claims, in
+ * the order the runs and their events were stored: a message is the person's
+ * of the first run that holds it. A later run's copy of it (its input, a
+ * snapshot) that reads the same (`text`) changes nothing; anything else a
+ * later run holds under that id (a result or reasoning event, a copy that
+ * reads otherwise) makes it no one's (''), for good. A call id names a
+ * person only when every result with it, its message id known or not, is
+ * that person's turn's, and no one otherwise.
  */
 export function provenanceOf(claims: Iterable<StoredClaim>): Map<string, string> {
     const actors = new Map<string, string>();
-    const runs = new Map<string, string>();
-    for (const { run, actor, kind, message, call } of claims) {
+    const firsts = new Map<string, { run: string; text?: string }>();
+    for (const { run, actor, kind, message, call, form, text } of claims) {
         if (message) {
             const key =
                 kind === 'result'
@@ -88,11 +102,15 @@ export function provenanceOf(claims: Iterable<StoredClaim>): Map<string, string>
                     : kind === 'note'
                       ? noteActorKey(message)
                       : reasoningActorKey(message);
-            const by = runs.get(key);
-            if (by === undefined) {
-                runs.set(key, run);
+            const first = firsts.get(key);
+            if (first === undefined) {
+                firsts.set(key, { run, ...(text === undefined ? {} : { text }) });
                 actors.set(key, actor);
-            } else if (by !== run) {
+            } else if (first.run !== run) {
+                if (form === 'copy' && text !== undefined && text === first.text) {
+                    // The same message again, as a later run carries the conversation.
+                    continue;
+                }
                 actors.set(key, '');
             }
         }
