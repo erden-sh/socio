@@ -325,6 +325,9 @@ importers:
       lucide-react:
         specifier: ^1.80.0
         version: 1.80.0(@types/react@19.3.2)(react@19.3.0)
+      motion:
+        specifier: 14.14.0
+        version: 14.14.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       next-themes:
         specifier: ^0.4.6
         version: 0.4.6(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -867,6 +870,9 @@ importers:
       lucide-react:
         specifier: ^1.80.0
         version: 1.80.0(@types/react@19.3.2)(react@19.3.0)
+      motion:
+        specifier: 14.14.0
+        version: 14.14.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       next-themes:
         specifier: ^0.4.6
         version: 0.4.6(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
