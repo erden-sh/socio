@@ -47,9 +47,9 @@ Large dashboards on analytical tables no longer lose blocks: their queries wait 
 
 - **Large dashboards on analytical tables no longer lose blocks.** Their queries wait in a fair line instead of being refused: people take turns, and a view someone opens goes ahead of their own dashboards. In a test with 6 million made-up rows and ten people opening twelve blocks each at once, 70 of 120 blocks were missing before; now all are drawn, in about 9 s instead of 19. One person's dashboard with 24 blocks takes 2 s instead of 9. (analytics-3)
 
-- **A dashboard has 30 seconds for all its figures**, or as long as *Longest analytical query* allows if that is longer. What isn't read by then says so; asked again, it is often ready. (analytics-3)
+- **A dashboard has 30 seconds for all its figures**, or as long as _Longest analytical query_ allows if that is longer. What isn't read by then says so; asked again, it is often ready. (analytics-3)
 
-- **A figure that can't be refreshed just now stays.** The top of the page says how many blocks are older, from when and why, with *Try again*: "Updated 12:38 PM, 2 blocks from 12:37 PM." Each such block gives its own time. It works on the web and in Socio Mobile's next build. Such a figure goes as soon as a refresh finds that someone lost access to the data. (analytics-3, analytics-10)
+- **A figure that can't be refreshed just now stays.** The top of the page says how many blocks are older, from when and why, with _Try again_: "Updated 12:38 PM, 2 blocks from 12:37 PM." Each such block gives its own time. It works on the web and in Socio Mobile's next build. Such a figure goes as soon as a refresh finds that someone lost access to the data. (analytics-3, analytics-10)
 
 - Leaving a dashboard, or changing a setting, stops the queries nobody waits for any more. (analytics-3)
 
@@ -85,7 +85,7 @@ Large dashboards on analytical tables no longer lose blocks: their queries wait 
 
 - Approvals 8: a nullable column (`outcomeUnknown`). v0.79.1 runs on the same schema and shows such a request as approved, with its sentence. Approvals settled before the upgrade stay as they were. (analytics-2)
 
-- *Longest analytical query*: keep it at 50 seconds or less. Proxies, iPhones and Safari may give up on a page's request after 60. (analytics-3)
+- _Longest analytical query_: keep it at 50 seconds or less. Proxies, iPhones and Safari may give up on a page's request after 60. (analytics-3)
 
 - Metrics and Erden projects are still in development: leave `metrics` and `erden-projects` off. (analytics-1)
 
