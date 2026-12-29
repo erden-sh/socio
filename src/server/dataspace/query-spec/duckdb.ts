@@ -21,6 +21,7 @@
  *   both engines and the client agree on every instant.
  * - Nulls sort as SQLite sorts them: first ascending, last descending.
  */
+import { addDays } from '@socio/shared/dataset-query/dates';
 import type { DateBucket } from '@socio/shared/dataset-query/spec';
 
 import type { Dialect } from './dialect.js';
@@ -182,6 +183,20 @@ export const DUCKDB: Dialect = {
             return `CASE WHEN regexp_full_match(${t}, ${JSON_NUMBER}) THEN CAST(${t} AS DOUBLE) END`;
         }
         return 'CAST(NULL AS DOUBLE)';
+    },
+    nearDays(column, type, { from, to }) {
+        // Days compare as text, and an instant in the last hours of 9999 has a day in the year 10000 in some zones,
+        // which as text comes just after the year 1000: a window from 1001 on can't hold it, any other might. Past
+        // 8999 nothing is written either, so no day more leaves the calendar.
+        const plain = (day: string | null): day is string =>
+            day !== null && /^\d{4}-\d{2}-\d{2}$/.test(day) && day >= '1001' && day < '9000';
+        if ((type !== 'DATE' && type !== 'TIMESTAMP') || !plain(from)) {
+            return undefined;
+        }
+        // The column as stored, so whole files and row groups are skipped by their smallest and largest value. No
+        // zone is a day off UTC, so the days' instants lie within a day on each side.
+        const first = `${column} >= DATE '${addDays(from, -1)}'`;
+        return plain(to) ? `${first} AND ${column} < DATE '${addDays(to, 2)}'` : first;
     },
     dayOf(c, type) {
         if (type === 'DATE' || type === 'TIMESTAMP') {
