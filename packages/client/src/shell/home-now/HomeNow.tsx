@@ -56,6 +56,10 @@ function usePhone() {
     return phone;
 }
 
+/** A gesture, a menu or a dialog has Escape first. */
+const escapeTaken = () =>
+    document.body.hasAttribute('data-home-gesture') || !!document.querySelector('[role="dialog"], [role="menu"]');
+
 /**
  * The canvas over the whole window, the browser's chrome included where it
  * allows that. Esc leaves it, after a gesture, a menu or a dialog had it.
@@ -68,13 +72,22 @@ function useFullScreen(canvas: boolean) {
             return undefined;
         }
         void document.documentElement.requestFullscreen?.().catch(() => {});
-        const left = () => !document.fullscreenElement && setWanted(false);
+        // In the browser's own full screen it keeps Escape to itself: the page only hears
+        // that it left. What had Escape first gets it now, and the canvas stays over the window.
+        const left = () => {
+            if (document.fullscreenElement) {
+                return;
+            }
+            if (escapeTaken()) {
+                (document.activeElement ?? document.body).dispatchEvent(
+                    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+                );
+            } else {
+                setWanted(false);
+            }
+        };
         const escape = (event: KeyboardEvent) => {
-            const taken =
-                event.defaultPrevented ||
-                document.body.hasAttribute('data-home-gesture') ||
-                !!document.querySelector('[role="dialog"], [role="menu"]');
-            if (event.key === 'Escape' && !taken) {
+            if (event.key === 'Escape' && !event.defaultPrevented && !escapeTaken()) {
                 setWanted(false);
             }
         };
@@ -274,6 +287,7 @@ function PersonHome() {
                     <div
                         data-offer-clear
                         data-slot="home-bar"
+                        data-covers={canvas ? 'top' : undefined}
                         className={cn(
                             'z-20 flex flex-wrap items-center gap-2',
                             canvas
@@ -405,6 +419,7 @@ function PersonHome() {
                     )}
 
                     <div
+                        data-covers={canvas ? 'top' : undefined}
                         className={cn(
                             'contents',
                             canvas &&
