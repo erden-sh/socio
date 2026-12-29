@@ -42,7 +42,7 @@ export const firstClause = (text: string) =>
         .replace(/\.$/, '');
 
 /** A module's row in the Apps card: identity tile, name, its first clause. */
-function AppRow({ entry }: { entry: ModuleEntry }) {
+export function AppRow({ entry }: { entry: ModuleEntry }) {
     const { openTarget } = useShell();
     const body = (
         <>
