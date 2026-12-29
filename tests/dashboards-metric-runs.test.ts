@@ -791,7 +791,7 @@ it.each([
         query: { window: 'this_month', compare: 'previous' },
         dates: ['2025-10-01', '2025-10-04'],
         figures: [2400, 250, 250 / 2400],
-        then: [70, 0, 0],
+        earlier: [70, 0, 0],
     },
     {
         name: 'the same, a year earlier, where there are no rows',
@@ -799,7 +799,7 @@ it.each([
         query: { window: 'this_month', compare: 'previous_year' },
         dates: ['2024-11-01', '2024-11-04'],
         figures: [2400, 250, 250 / 2400],
-        then: ['no_rows', 'no_rows', 'no_rows'],
+        earlier: ['no_rows', 'no_rows', 'no_rows'],
     },
     {
         name: 'a month two days old, against two days with sales of a real 0',
@@ -807,7 +807,7 @@ it.each([
         query: { window: 'this_month', compare: 'previous' },
         dates: ['2025-06-01', '2025-06-02'],
         figures: [100, 0, 0],
-        then: [0, 50, 'no_divisor'],
+        earlier: [0, 50, 'no_divisor'],
     },
     {
         name: 'a whole month, against all of it a year earlier',
@@ -815,7 +815,7 @@ it.each([
         query: { window: 'previous_month', compare: 'previous_year' },
         dates: ['2024-04-01', '2024-04-30'],
         figures: [100, 0, 0],
-        then: [20, 0, 0],
+        earlier: [20, 0, 0],
     },
     {
         name: 'a whole month, against one whose sale has no amount',
@@ -823,7 +823,7 @@ it.each([
         query: { window: 'previous_month', compare: 'previous' },
         dates: ['2025-05-01', '2025-05-31'],
         figures: [0, 50, 'no_divisor'],
-        then: ['no_amounts', 50, 'no_amounts'],
+        earlier: ['no_amounts', 50, 'no_amounts'],
     },
     {
         name: 'a month whose refund has no amount, against one with a refund of a real 0',
@@ -831,9 +831,9 @@ it.each([
         query: { window: 'previous_month', compare: 'previous' },
         dates: ['2025-07-01', '2025-07-31'],
         figures: [100, 'no_amounts', 'no_amounts'],
-        then: [100, 0, 0],
+        earlier: [100, 0, 0],
     },
-])('compares $name', async ({ now, query, dates, figures, then }) => {
+])('compares $name', async ({ now, query, dates, figures, earlier }) => {
     const metrics = ALL.slice(0, 3);
     const id = await f.make({ all: tiles({ metrics, ...query }) });
     vi.useFakeTimers({ toFake: ['Date'], now: Date.parse(`${now}T15:00:00Z`) });
@@ -841,7 +841,7 @@ it.each([
         const { totals, totalsEmpty, windows } = resultOf(await run(f.alice, id), 'all');
         const found = (suffix: string) => metrics.map((name) => totals![name + suffix] ?? totalsEmpty![name + suffix]);
         expect(windows).toMatchObject([{ from: dates[0], to: dates[1] }]);
-        expect([found(''), found(`:${query.compare}`)]).toEqual([figures, then]);
+        expect([found(''), found(`:${query.compare}`)]).toEqual([figures, earlier]);
     } finally {
         vi.useRealTimers();
     }
