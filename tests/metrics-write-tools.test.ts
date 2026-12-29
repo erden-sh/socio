@@ -276,6 +276,27 @@ it('writes each part in its own unit, as its column is declared now', async () =
     });
 });
 
+it('says that there is nothing to count, never zero, when the service has no figure', async () => {
+    const f = await world();
+    const nothing = { value: null, noValue: expect.stringMatching(/nothing to count.*not zero/) };
+    // A year with no rows, then a ratio with nothing below it.
+    const none = await f.tried(net(f.sales), { range: '2020-01-01..2020-12-31' });
+    expect(none).toMatchObject({ ...nothing, parts: { charges: null, refunded: null }, ifNothingWereLeftOut: null });
+    await make(f, flowMetric(f.sales));
+    await make(f, refundsMetric(f.sales));
+    const { schema: _, ...rate } = ratioMetric();
+    const ratio = { ...rate, numerator: { metric: 'refunds' }, denominator: { metric: 'gross_sales' } };
+    const ratioNone = await f.tried(ratio, { range: '2020-01-01..2020-12-31' });
+    expect(ratioNone).toMatchObject(nothing);
+    const run = f.service.try.bind(f.service);
+    vi.spyOn(f.service, 'try').mockImplementation(async (...args) => ({ ...(await run(...args)), value: null }));
+    const saved = await f.define(net(f.sales));
+    expect(saved).toMatchObject({ status: 'draft', ...nothing });
+    for (const answer of [none, ratioNone, saved]) {
+        expect(answer).not.toHaveProperty('shown');
+    }
+});
+
 it('answers that a draft is saved when a lookup fails after it', async () => {
     const f = await world();
     await published(f, flowMetric(f.sales));
