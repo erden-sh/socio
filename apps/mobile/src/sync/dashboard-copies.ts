@@ -140,13 +140,16 @@ export interface DashboardCopies {
     put(spaceId: string | null, id: string, stored: StoredDashboard, since?: number): Promise<boolean>;
     /**
      * Keeps a dashboard as an action left it, and its row in the stored list. Counted, so a copy or a
-     * list read before it never lands over it. `by` is told back to the listeners.
+     * list read before it never lands over it. `by` is told back to the listeners. One older than the
+     * version kept changes nothing.
      */
     replace(stored: StoredDashboard, by?: object): Promise<void>;
     /** Calls `listener` with each dashboard an action changed, and who changed it, as the change begins. */
     onReplace(listener: (stored: StoredDashboard, by: object | undefined) => void): () => void;
     /** A list read since `since` with every dashboard an action changed after it as that action left it. */
     current(list: DashboardListResponse, since: number): DashboardListResponse;
+    /** The newest version of a dashboard kept since the app started; 0 for none. */
+    newest(id: string): number;
     /**
      * Where a copy of the dashboard is kept, on disk or in memory, read from the keys alone: its Space,
      * null for a personal one; undefined with none. A link that names no Space finds its copy here.
@@ -196,19 +199,22 @@ export interface DashboardCopies {
 }
 
 /**
- * The list with a dashboard's row as an action left it. What only a list says of it (its
- * description, outline and datasets) stays: an action never changes the definition.
+ * A dashboard's row in the list, from the dashboard itself. The outline and datasets, which only the
+ * server's list has and the app doesn't show, wait for the next one.
  */
-export function withReplaced(list: DashboardListResponse, changed: DashboardResponse['dashboard']) {
-    const { definition: _definition, ...summary } = changed;
-    const row = (item: DashboardListItem): DashboardListItem => ({
-        ...summary,
-        ...(item.description === undefined ? {} : { description: item.description }),
-        ...(item.outline === undefined ? {} : { outline: item.outline }),
-        ...(item.datasets === undefined ? {} : { datasets: item.datasets }),
-    });
-    return { ...list, dashboards: list.dashboards.map((item) => (item.id === changed.id ? row(item) : item)) };
+function rowOf({ definition, ...summary }: DashboardResponse['dashboard']): DashboardListItem {
+    const description = (definition as { description?: unknown } | null)?.description;
+    return typeof description === 'string' ? { ...summary, description } : summary;
 }
+
+/** The list with a dashboard's row as an action left it, unless the list has a newer version of it. */
+const withRow = (list: DashboardListResponse, changed: DashboardListItem): DashboardListResponse => ({
+    ...list,
+    dashboards: list.dashboards.map((row) => (row.id === changed.id && row.version <= changed.version ? changed : row)),
+});
+
+export const withReplaced = (list: DashboardListResponse, dashboard: DashboardResponse['dashboard']) =>
+    withRow(list, rowOf(dashboard));
 
 export interface DashboardCopiesOptions {
     readonly db: SqlConnection;
@@ -253,8 +259,10 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
     let droppedAllAt = 0;
     /** The count at each dashboard's last loss. */
     const lostAt = new Map<string, number>();
-    /** The dashboards actions changed, each as the last one left it, with the count then. */
-    const replaced = new Map<string, { at: number; dashboard: DashboardResponse['dashboard'] }>();
+    /** The rows of the dashboards actions changed, each as the last one left it, with the count then. */
+    const replaced = new Map<string, { at: number; row: DashboardListItem }>();
+    /** The newest version kept of each dashboard. */
+    const versions = new Map<string, number>();
     const replaceListeners = new Set<(stored: StoredDashboard, by: object | undefined) => void>();
     const dropListeners = new Set<(spaceId: string | null) => void>();
     const loseListeners = new Set<(id: string, refused: DashboardSourceError) => void>();
@@ -295,6 +303,7 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
             const key = dashboardCopyKey(spaceId, id);
             const before = placed.get(id);
             placed.set(id, key);
+            versions.set(id, Math.max(versions.get(id) ?? 0, stored.dashboard.dashboard.version));
             await store.put(key, stored);
             if (before !== key) {
                 // It moved, or this store hasn't kept it yet: a copy from where it was, before a restart too, goes.
@@ -308,8 +317,11 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
         },
         async replace(stored, by) {
             const { dashboard } = stored.dashboard;
+            if ((versions.get(dashboard.id) ?? 0) > dashboard.version) {
+                return;
+            }
             drops += 1;
-            replaced.set(dashboard.id, { at: drops, dashboard });
+            replaced.set(dashboard.id, { at: drops, row: rowOf(dashboard) });
             for (const listener of [...replaceListeners]) {
                 listener(stored, by);
             }
@@ -328,7 +340,8 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
         current: (list, since) =>
             [...replaced.values()]
                 .filter((change) => change.at > since)
-                .reduce((shown, change) => withReplaced(shown, change.dashboard), list),
+                .reduce((shown, change) => withRow(shown, change.row), list),
+        newest: (id) => versions.get(id) ?? 0,
         async locate(id) {
             const at = placed.get(id);
             if (at !== undefined) {
@@ -374,6 +387,8 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
                     listener(null);
                 }
                 placed.clear();
+                replaced.clear();
+                versions.clear();
                 await store.dropPrefix('');
                 return;
             }
@@ -398,6 +413,8 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
                 gone.add(dashboardCopyKey(spaceId, id));
             }
             placed.delete(id);
+            replaced.delete(id);
+            versions.delete(id);
             for (const key of gone) {
                 await store.dropPrefix(key);
             }
