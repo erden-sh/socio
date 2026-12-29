@@ -145,7 +145,12 @@ const TEXT = String.raw`
 /** A ratio's parts are metrics of the other kinds. */
 const PART = '\n    sh:not [ sh:class an:Ratio ] ;';
 
-/** A rule as a query for what breaks it. The `sx:selftestFixture` beside one is an example Erden can test it on. */
+/**
+ * A rule as a query for what breaks it. Each branch of a `UNION` starts from
+ * `$this`: Erden works a branch out by itself, and one that doesn't pairs every
+ * metric with every other, for each metric (500 of them took 15 seconds).
+ * The `sx:selftestFixture` beside one is an example Erden can test it on.
+ */
 const query = (message: string, where: string) => `sh:sparql [
     a sh:SPARQLConstraint ;
     sh:message "${message}" ;
@@ -154,6 +159,12 @@ const query = (message: string, where: string) => `sh:sparql [
     }"""
   ]`;
 
+/**
+ * Every rule looks at one metric and, for a ratio, its two parts: nothing else.
+ * A publish relies on it, and checks only the drafts going live with the exact
+ * versions they divide (`metric-check.ts`). For a rule that reads further, two
+ * metrics alike, say, that check has to read further too.
+ */
 export const ANALYTICS_SHAPES = `${PREFIXES}
 an:MetricShape a sh:NodeShape ;
   sh:targetClass an:Metric ;
@@ -215,8 +226,8 @@ an:SameCurrencyShape a sh:NodeShape ;
   sh:targetClass an:Ratio ;
   ${query(
       'Both parts of a ratio must be in the same currency and unit.',
-      `$this an:numerator ?a ; an:denominator ?b .
-      { ?a an:currency ?x . ?b an:currency ?value } UNION { ?a an:minorUnits ?x . ?b an:minorUnits ?value }
+      `{ $this an:numerator ?a ; an:denominator ?b . ?a an:currency ?x . ?b an:currency ?value }
+      UNION { $this an:numerator ?a ; an:denominator ?b . ?a an:minorUnits ?x . ?b an:minorUnits ?value }
       FILTER(?x != ?value)`,
   )} .
 

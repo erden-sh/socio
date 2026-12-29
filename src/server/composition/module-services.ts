@@ -30,6 +30,7 @@ import type {
 import type { DataSpaceInstance } from '../dataspace/tags.js';
 import type { Docs } from '../docs/contract.js';
 import type { Domains } from '../domains/contract.js';
+import type { ErdenChecks } from '../erden/contract.js';
 import type { FlagAdmin, Flags, FlagsWorkspace } from '../flags/contract.js';
 import type { HostedGateway } from '../gateway/adopted.js';
 import type { GitHubAdmin, GitHubConfig } from '../github/contract.js';
@@ -168,6 +169,7 @@ export type ModuleHookServices =
     | MemoryTelegram
     | MemorySpaces
     | MetricUses
+    | ErdenChecks
     | NotificationGoals
     | RoomsAccessAudit
     | RoomPinRoutes

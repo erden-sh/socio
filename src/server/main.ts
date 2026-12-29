@@ -27,6 +27,7 @@ import { issuesLayers } from './composition/issues.js';
 import type { ModuleHookServices } from './composition/module-services.js';
 import { rootLayer } from './composition/root.js';
 import type { AppWorkspace } from './composition/workspace-parts.js';
+import { ErdenChecksLive } from './erden/layer.js';
 import { BoardLive, IssueBoardLive, IssuesBackgroundLive } from './issues/layer.js';
 import { issuesLeadership, type IssuesRuntime } from './issues/leadership.js';
 import { MetricsLive } from './metrics/layer.js';
@@ -83,7 +84,11 @@ export function makeAppLayer(boot: AppBoot, runtime: () => IssuesRuntime, servic
             services,
         }),
     ).pipe(Layer.provideMerge(Core));
-    const Bridges = issuesLayers.bridges.pipe(Layer.provideMerge(MetricsLive(boot.db)), Layer.provideMerge(Graph));
+    const Bridges = issuesLayers.bridges.pipe(
+        Layer.provideMerge(MetricsLive(boot.db)),
+        Layer.provideMerge(ErdenChecksLive(log)),
+        Layer.provideMerge(Graph),
+    );
     // Auth's tags (`Auth`, `RequestUsers`, `AccessPolicyReader`, `AuthViews`,
     // `AuthConfig`) over the boot step's setup and connection. Building them
     // starts nothing and takes no listener, so they change no order.

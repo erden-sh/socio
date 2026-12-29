@@ -1,6 +1,7 @@
 {
     "archived": "Metrics: its owner tried to change or publish a metric they had archived (taken out of use). Restoring it makes it usable again.",
     "bad_request": "Metrics: an app or agent sent a request in the wrong shape. Seen by integrations and developers more than people.",
+    "check_again": "Metrics: a person published a metric, or a dashboard with metrics, while too many others were publishing, or while a metric it uses was being changed. Nothing went live; the same action usually works a moment later.",
     "check_limit": "Metrics: a person, or an agent acting for them, checked metric definitions too often. {{max}}: the most checks a minute.",
     "conflict": "Metrics: a person or an agent saved, published or archived a metric that changed after they opened it. Nothing was saved.",
     "draft_exists": "Metrics: its owner tried to give a published metric a new meaning, which makes a new draft version, while another draft version is waiting. {{version}}: the waiting draft's version number.",
