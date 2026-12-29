@@ -3,7 +3,7 @@
     "list.draft": "Small label under a dashboard's name on the phone app's Dashboards list when it is a draft, not yet published for others.",
     "list.empty": "Shown on the phone app's Dashboards list when the person has no dashboards. Dashboards can only be made on the website.",
     "list.loading": "Shown on the phone app's Dashboards list while it is first being read.",
-    "list.offline": "Banner on the phone app's Dashboards list when the phone has no connection; time is when the shown list was last read.",
+    "list.offline": "Banner on the phone app's Dashboards list when the phone has no connection; time is when the list was last read from the server. Changes made in the app since then show too, so don't say the list is as it was at that time.",
     "page.loading": "Shown on a dashboard's page in the phone app while it opens for the first time.",
     "page.updated": "Line under a dashboard's title in the phone app: when its figures were last calculated.",
     "page.offline": "Banner on a dashboard in the phone app with no connection: the figures shown are the last ones the phone kept, from that time.",
