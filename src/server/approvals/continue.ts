@@ -46,6 +46,9 @@ export function continuationNote(requests: readonly DecidedRequest[]) {
         if (request.status === 'failed') {
             return `- The user approved ${what}, but it failed: ${quote(request.outcome, 'The action failed.')}`;
         }
+        if (request.outcomeUnknown) {
+            return `- The user approved ${what}, and it was sent, but it isn’t known whether it worked: ${quote(request.outcome, 'Unknown.')} Say so to the user, neither that it worked nor that it failed. Never do it again by yourself, in any way: only when they ask, after they checked.`;
+        }
         return `- The user approved ${what}. Result: ${quote(request.outcome, 'Done.')}`;
     });
     return [

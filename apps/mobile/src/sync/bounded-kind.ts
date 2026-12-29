@@ -203,6 +203,11 @@ export interface BoundedStore<T> {
         prefix: string,
         within?: (statements: (tx: SqlStatements) => Promise<void>) => Promise<void>,
     ): Promise<void>;
+    /**
+     * Drops every item whose key `goes`, as `dropPrefix` does: the keys are read and their copies deleted in
+     * one transaction, so none is written in between.
+     */
+    dropKeys(goes: (key: string) => boolean): Promise<void>;
     /** Resolves once every disk step asked so far has been tried. */
     flush(): Promise<void>;
     /** Ends every item and takes no more. Waits for the disk steps asked. */
@@ -327,6 +332,20 @@ function boundedDisk<T>(db: SqlConnection, definition: BoundedKindDefinition<T>)
                 ]);
                 await tx.run('DELETE FROM scopes WHERE substr(scope, 1, ?) = ?', [start.length, start]);
             };
+        },
+        /** Deletes every copy, in this format, whose key `goes`. Returns whether any did. */
+        dropKeys(goes: (key: string) => boolean) {
+            return db.transaction(async (tx) => {
+                const kept = await tx.all<{ key: string; scope: string }>(
+                    'SELECT key, scope FROM rows WHERE collection = ? AND substr(scope, 1, ?) = ?',
+                    [name, prefix.length, prefix],
+                );
+                const gone = kept.filter(({ key }) => goes(key));
+                for (const { scope } of gone) {
+                    await dropScope(tx, scope);
+                }
+                return gone.length > 0;
+            });
         },
         async touch(key: string, now: number) {
             await db.run('UPDATE scopes SET lastUsed = ? WHERE scope = ?', [now, scopeOf(key)]);
@@ -769,6 +788,22 @@ export function createBoundedStore<T>(options: BoundedStoreOptions<T>): BoundedS
                     await within(statements);
                 }
                 await db.exec('PRAGMA incremental_vacuum');
+            });
+        },
+        dropKeys(goes) {
+            if (closed) {
+                return Promise.resolve();
+            }
+            for (const [key, entry] of [...open]) {
+                if (goes(key)) {
+                    open.delete(key);
+                    entry.dropped();
+                }
+            }
+            return onDisk(async () => {
+                if (await disk.dropKeys(goes)) {
+                    await db.exec('PRAGMA incremental_vacuum');
+                }
             });
         },
         flush: () => steps,

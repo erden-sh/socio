@@ -91,5 +91,16 @@ export const approvalsSchema: SchemaSet = {
                 'It adds a nullable column: an older build never reads it and shows the summary and details, which the newer one keeps writing in English.',
             up: 'ALTER TABLE approval_requests ADD COLUMN words TEXT;',
         },
+        {
+            // An approved action that was sent and whose result nobody knows
+            // (an external tool's call cut off): neither done nor failed.
+            // Requests from before keep what they said.
+            version: 8,
+            name: 'unknown outcomes',
+            phase: 'expand',
+            compatible:
+                'It adds a nullable column: an older build never reads it and shows the request as approved, with its outcome in words.',
+            up: 'ALTER TABLE approval_requests ADD COLUMN outcomeUnknown INTEGER;',
+        },
     ],
 };

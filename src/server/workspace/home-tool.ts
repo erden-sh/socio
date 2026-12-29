@@ -30,7 +30,8 @@ export function arrangeHomeTool(home: (userId: string) => StoredHomeLayout | und
             'assigned-issues, upcoming, issue-chart. Other blocks are named by the ids this tool returns.',
             'You cannot place things side by side or at an exact spot, change colors or text, choose which shortcuts',
             'show, or add pages, chats or links: say so plainly when asked, and never claim a change that the result',
-            'does not list as applied.',
+            'does not list as applied. `places` only names the blocks on Home, in no particular order, so do not',
+            'judge a position from it.',
         ].join(' '),
         parameters: z.object({ operations: z.array(homeOpSchema).min(1).max(12) }),
         execute: async ({ operations }) => {

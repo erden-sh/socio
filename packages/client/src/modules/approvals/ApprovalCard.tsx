@@ -23,6 +23,7 @@ import { useApprovalText } from './request-words';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 
 const date = (value: number) => dateTimeFormat().format(value);
 
@@ -130,12 +131,23 @@ export function useDecidedLine() {
     };
 }
 
+/** An outcome's color: a failure's, a caution when nobody knows whether it worked, else quiet. */
+const outcomeTone = (view: ApprovalView) =>
+    view.status === 'failed'
+        ? 'text-destructive'
+        : view.outcomeUnknown
+          ? 'text-amber-700 dark:text-amber-400'
+          : 'text-muted-foreground';
+
 /** The status badge's text: decided by bypass or auto review shows how. */
 export function useStatusLabel() {
     const { t } = useTranslation(['approvals.card']);
     return (view: ApprovalView) => {
         if (view.auto?.undoneAt) {
             return t('approvals.card:status.undone');
+        }
+        if (view.outcomeUnknown) {
+            return t('approvals.card:status.unknown');
         }
         if (view.decidedVia === 'bypass' && view.status === 'approved') {
             return t('approvals.card:status.bypass');
@@ -285,7 +297,11 @@ function WordedApprovalCard({
                 {view && (
                     <Badge
                         variant={
-                            view.status === 'pending' ? 'default' : view.status === 'approved' ? 'secondary' : 'outline'
+                            view.status === 'pending'
+                                ? 'default'
+                                : view.status === 'approved' && !view.outcomeUnknown
+                                  ? 'secondary'
+                                  : 'outline'
                         }
                     >
                         {statusLabel(view)}
@@ -296,11 +312,7 @@ function WordedApprovalCard({
                 // A structured card (CB-232): facts first, their words last.
                 <SocioAccessCardBody id={id} view={view} onOpened={reload} />
             )}
-            {view && view.card && view.outcome && (
-                <p className={view.status === 'failed' ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}>
-                    {view.outcome}
-                </p>
-            )}
+            {view && view.card && view.outcome && <p className={cn('text-sm', outcomeTone(view))}>{view.outcome}</p>}
             {view && !view.card && (
                 <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1 text-sm">
                     <p>{said?.summary}.</p>
@@ -309,11 +321,7 @@ function WordedApprovalCard({
                             {line}
                         </p>
                     ))}
-                    {view.outcome && (
-                        <p className={view.status === 'failed' ? 'text-destructive' : 'text-muted-foreground'}>
-                            {view.outcome}
-                        </p>
-                    )}
+                    {view.outcome && <p className={outcomeTone(view)}>{view.outcome}</p>}
                     <AutoReview view={view} />
                 </div>
             )}

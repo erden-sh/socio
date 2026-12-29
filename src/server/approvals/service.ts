@@ -39,6 +39,7 @@ import {
     type ApprovalRecord,
     type ApprovalsShape,
     type BoundApproval,
+    type ApprovalExecution,
     type DecidedRequest,
     type PendingListener,
     type ResolvedListener,
@@ -792,7 +793,7 @@ export class ApprovalService implements ApprovalsShape {
             await this.repos.requests.recordOutcome(row.id, outcome);
             return outcome;
         }
-        try {
+        return this.recordEnd(row, async () => {
             if (!handler?.execute) {
                 throw new Error('This capability is no longer available.');
             }
@@ -802,21 +803,29 @@ export class ApprovalService implements ApprovalsShape {
             if (gone) {
                 throw new ApprovalError(gone, 409, 'approvals.no_longer_standing');
             }
-            const result = await handler.execute(this.record(row));
+            return await handler.execute(this.record(row));
+        });
+    }
+    /** Records how an approved action ended, as `act` answers or throws, and its audit. */
+    private async recordEnd(row: ApprovalRequest, act: () => Promise<string | ApprovalExecution>): Promise<string> {
+        try {
+            const result = await act();
             const outcome = typeof result === 'string' ? result : result.outcome;
+            const unknown = typeof result !== 'string' && !!result.unknown;
             await this.uow.run(
                 async () => {
                     await this.repos.requests.recordExecution(
                         row.id,
                         outcome.slice(0, 300),
                         typeof result === 'string' ? undefined : result.undoData,
+                        unknown,
                     );
                     await this.audit(
                         row.userId,
                         row.dotId,
                         row.capability,
                         row.id,
-                        'executed',
+                        unknown ? 'unknown' : 'executed',
                         'platform',
                         outcome.slice(0, 300),
                     );
@@ -1146,6 +1155,7 @@ export class ApprovalService implements ApprovalsShape {
                     summary: row.summary,
                     status: row.status,
                     outcome: row.outcome,
+                    ...(row.outcomeUnknown ? { outcomeUnknown: true } : {}),
                     cycleId: row.cycleId,
                 });
             }
@@ -1169,10 +1179,25 @@ export class ApprovalService implements ApprovalsShape {
     }
     /**
      * Continuations a stopped process was running: they ended with it. A
-     * decision it was still carrying out is reported as it stands (with
-     * whatever outcome was recorded), so its batch is not held forever.
+     * decision it was still carrying out is reported as its module says it
+     * ended, else as unknown (never as done), so its batch is not held
+     * forever and the socio doesn't repeat it.
      */
-    endRunningContinuations(detail: string) {
+    async endRunningContinuations(detail: string) {
+        for (const row of await this.repos.requests.interrupted()) {
+            const handler = this.handlers.get(row.capability);
+            if (handler?.consumable) {
+                continue;
+            }
+            await this.recordEnd(
+                row,
+                async () =>
+                    (await handler?.interrupted?.(this.record(row))) ?? {
+                        outcome: 'It isn’t known whether this worked. Check before trying again.',
+                        unknown: true,
+                    },
+            ).catch(() => undefined);
+        }
         return this.repos.requests.endRunning(detail.slice(0, 300));
     }
     /** Stores the hidden note a continuation turn starts with. */
@@ -1244,6 +1269,7 @@ export class ApprovalService implements ApprovalsShape {
             expiresAt: row.expiresAt,
             decidedAt: row.decidedAt,
             outcome: row.outcome,
+            ...(row.outcomeUnknown ? { outcomeUnknown: true } : {}),
             auto: await this.autoView(row),
             continuation: row.continuation
                 ? {

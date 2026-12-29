@@ -59,6 +59,8 @@ import { cx } from '../ui/cx';
 //   long details (`POST …/open`, online only) and shows them whole, so
 //   Approve unlocks.
 
+/** The outcome's color, by how it ended. */
+const OUTCOME_TONE = { failed: 'destructive', unknown: 'default', quiet: 'muted' } as const;
 const MONO = Platform.select({ ios: 'Menlo', default: 'monospace' });
 
 /** What a chat knows of its approval requests, and what a tap does. */
@@ -367,7 +369,7 @@ function ActionableCard({
             </View>
             <Body body={card.body} testID={testID} />
             {card.outcome === null ? null : (
-                <Text variant="footnote" tone={card.outcome.failed ? 'destructive' : 'muted'}>
+                <Text variant="footnote" tone={OUTCOME_TONE[card.outcome.tone]}>
                     {card.outcome.text}
                 </Text>
             )}

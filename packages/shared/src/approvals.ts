@@ -128,6 +128,12 @@ export interface ApprovalView {
     decidedAt?: number | null;
     /** What the approved action produced, in a line, or why it failed. */
     outcome?: string | null;
+    /**
+     * The action was sent and nobody knows whether it worked: neither done
+     * nor failed. `status` stays `approved`, which is all an older app shows
+     * beside `outcome`'s words.
+     */
+    outcomeUnknown?: boolean;
     /** The auto review, when the policy was `auto`. */
     auto?: ApprovalAutoView | null;
     /**
@@ -210,6 +216,7 @@ export interface ApprovalAuditEntry {
         | 'expired'
         | 'bypassed'
         | 'executed'
+        | 'unknown'
         | 'failed'
         | 'policy_changed'
         | 'auto_approved'

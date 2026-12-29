@@ -40,6 +40,7 @@ const EVENTS = [
     'expired',
     'bypassed',
     'executed',
+    'unknown',
     'failed',
     'policy_changed',
     'auto_approved',

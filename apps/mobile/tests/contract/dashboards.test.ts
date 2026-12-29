@@ -103,7 +103,7 @@ describe.skipIf(seeded === undefined)('dashboards against a seeded server', () =
         expect(groups[1]!.rows.map((row) => row.id).sort()).toEqual(
             [seeded!.spaceDashboardId, seeded!.ownSpaceDashboardId, seeded!.failingDraftId].sort(),
         );
-        expect((await copies.readList())?.list.dashboards).toHaveLength(6);
+        expect(copies.known().list?.rows).toHaveLength(6);
     });
 
     it('reads a dashboard with its ETag (a 304 the second time), runs it, and keeps both', async () => {
@@ -114,7 +114,7 @@ describe.skipIf(seeded === undefined)('dashboards against a seeded server', () =
         expect(tag).toMatch(/^W\//);
         expect((await source.read(seeded!.personalId, tag)).status).toBe('unchanged');
 
-        const reader = createDashboardReader({ source, copies, id: seeded!.personalId, spaceId: null });
+        const reader = createDashboardReader({ source, copies, id: seeded!.personalId });
         await reader.open();
         const state = reader.state();
         expect(state.error).toBeNull();
@@ -144,14 +144,14 @@ describe.skipIf(seeded === undefined)('dashboards against a seeded server', () =
         const chart = views.find((view) => view.name === 'by_month');
         expect(chart?.kind === 'chart' && chart.chart?.model.labels.length).toBeGreaterThan(6);
         reader.close();
-        const kept = await copies.read(null, seeded!.personalId);
+        const kept = copies.held(seeded!.personalId);
         expect(kept?.run?.version).toBe(kept?.dashboard.dashboard.version);
         expect(kept?.tag).toBe(tag);
     });
 
     it('opens a table row to its detail, and saves the person’s choices', async () => {
         const { source, copies } = await setup();
-        const reader = createDashboardReader({ source, copies, id: seeded!.personalId, spaceId: null });
+        const reader = createDashboardReader({ source, copies, id: seeded!.personalId });
         await reader.open();
         const answer = reader.state().run!.blocks.by_region;
         expect(answer?.status).toBe('ok');
@@ -187,7 +187,6 @@ describe.skipIf(seeded === undefined)('dashboards against a seeded server', () =
             source,
             copies,
             id: seeded!.spaceDashboardId,
-            spaceId: seeded!.spaceId,
         });
         await reader.open();
         const state = reader.state();
@@ -210,7 +209,7 @@ describe.skipIf(seeded === undefined)('dashboards against a seeded server', () =
     it('publishes Ada’s draft and returns it to draft, on the screen, in its copy and in the list', async () => {
         const { source, copies } = await setup();
         await readDashboardList(source, copies, () => {});
-        const reader = createDashboardReader({ source, copies, id: seeded!.draftId, spaceId: null });
+        const reader = createDashboardReader({ source, copies, id: seeded!.draftId });
         await reader.open();
         for (const [action, status] of [
             ['publish', 'published'],
@@ -221,8 +220,8 @@ describe.skipIf(seeded === undefined)('dashboards against a seeded server', () =
             const version = asked.status === 'ready' ? asked.dashboard.version : 0;
             expect(await reader.act(action, version)).toEqual({ status: 'done' });
             expect(reader.state().dashboard?.dashboard.status).toBe(status);
-            expect((await copies.read(null, seeded!.draftId))?.dashboard.dashboard.status).toBe(status);
-            const row = (await copies.readList())?.list.dashboards.find((item) => item.id === seeded!.draftId);
+            expect(copies.held(seeded!.draftId)?.dashboard.dashboard.status).toBe(status);
+            const row = copies.known().list?.rows?.find((item) => item.id === seeded!.draftId);
             expect(row?.status).toBe(status);
         }
         // A version the person wasn't asked about is never published.
@@ -242,7 +241,7 @@ describe.skipIf(seeded === undefined)('dashboards against a seeded server', () =
     it('counts who loses the Space’s dashboard of Ada’s, returns it to draft and publishes it again', async () => {
         const { source, copies } = await setup();
         const { ownSpaceDashboardId: id, spaceId } = seeded!;
-        const reader = createDashboardReader({ source, copies, id, spaceId });
+        const reader = createDashboardReader({ source, copies, id });
         await reader.open();
         const asked = await reader.ask('draft');
         expect(asked.status === 'ready' && asked.others).toBeGreaterThan(0);
@@ -264,7 +263,7 @@ describe.skipIf(seeded === undefined)('dashboards against a seeded server', () =
 
     it('is refused to share a published one whose blocking check fails now, with the check’s figures', async () => {
         const { source, copies } = await setup();
-        const reader = createDashboardReader({ source, copies, id: seeded!.staleId, spaceId: null });
+        const reader = createDashboardReader({ source, copies, id: seeded!.staleId });
         await reader.open();
         const { version } = reader.state().dashboard!.dashboard;
         const outcome = await reader.act('share', version, seeded!.spaceId);
@@ -276,8 +275,8 @@ describe.skipIf(seeded === undefined)('dashboards against a seeded server', () =
 
     it('is refused a draft whose blocking check fails, with the check’s figures', async () => {
         const { source, copies } = await setup();
-        const { failingDraftId: id, spaceId } = seeded!;
-        const reader = createDashboardReader({ source, copies, id, spaceId });
+        const { failingDraftId: id } = seeded!;
+        const reader = createDashboardReader({ source, copies, id });
         await reader.open();
         const outcome = await reader.act('publish', reader.state().dashboard!.dashboard.version);
         const [check] = outcome.status === 'failed' ? outcome.error.checks : [];

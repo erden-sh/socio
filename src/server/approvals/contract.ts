@@ -63,6 +63,8 @@ export interface ApprovalDecisionEvent {
  */
 export interface ApprovalExecution {
     outcome: string;
+    /** It was sent, and nobody knows whether it worked: neither done nor failed. The socio doesn't repeat it. */
+    unknown?: boolean;
     undoData?: unknown;
 }
 
@@ -112,6 +114,12 @@ export interface ApprovalHandler<P = unknown> {
     description: string;
     /** Required, unless the capability is `consumable`, which has none. */
     execute?: (request: ApprovalRecord<P>) => string | ApprovalExecution | Promise<string | ApprovalExecution>;
+    /**
+     * How an approved action ended that a stopped process was running, from
+     * the module's own record: as `execute` answers, throwing for a failure.
+     * It never runs the action. Without it, nobody knows whether it worked.
+     */
+    interrupted?: (request: ApprovalRecord<P>) => ApprovalExecution | Promise<ApprovalExecution>;
     /** Approved requests are used once through `consume` (see above). */
     consumable?: boolean;
     /**
@@ -228,6 +236,8 @@ export interface DecidedRequest {
     summary: string;
     status: ApprovalStatus;
     outcome: string | null;
+    /** Whether its action worked isn't known (`ApprovalExecution`). */
+    outcomeUnknown?: boolean;
     /** The work cycle it was asked in (CB-209), when known. */
     cycleId?: string | null;
 }
