@@ -69,10 +69,15 @@ function server(start: DashboardSummary = PUBLISHED) {
     /** As the server's: the version, the status and what the person may do. */
     const tagNow = () =>
         `v${now.version} ${now.status} ${[now.canEdit, now.canReturnToDraft, now.canUnshare].map(Boolean).join()}`;
+    const heldFails = new Map<string, DashboardSourceError>();
     async function answer<T>(name: string, value: () => T): Promise<T> {
         asked.push(name);
         const at = value();
-        await holds.get(name);
+        const held = holds.get(name);
+        await held;
+        if (held !== undefined && heldFails.has(name)) {
+            throw heldFails.get(name)!;
+        }
         const failed = fails.get(name) ?? fails.get('all');
         if (failed !== undefined) {
             throw failed;
@@ -140,6 +145,8 @@ function server(start: DashboardSummary = PUBLISHED) {
         asked,
         fail: (name: string, error: DashboardSourceError | null) =>
             error === null ? fails.delete(name) : fails.set(name, error),
+        /** What the held requests of a kind fail with, once let go. */
+        failHeld: (name: string, error: DashboardSourceError) => heldFails.set(name, error),
         loseAnswers: () => {
             loseAnswer = true;
         },
@@ -495,6 +502,57 @@ describe('an action that went through', () => {
         release();
         expect(await acting).toEqual({ status: 'done' });
         expect(shown(reader)).toMatchObject({ status: 'draft', version: 5 });
+    });
+
+    it('goes by the newer version when an older action’s answer lands during its read', async () => {
+        const s = await setup();
+        const [reader, other] = [await s.reader(), await s.reader()];
+        const releaseOther = s.hold('draft 3');
+        const others = other.act('draft', 3);
+        s.change({ version: 5, status: 'published', canReturnToDraft: true, canPublish: false });
+        s.fail('draft 4', refusal(DASHBOARD_ROUTE_CODES.conflict));
+        const releaseRead = s.hold('read');
+        const acting = reader.act('draft', 4);
+        await expect.poll(() => s.asked.filter((name) => name === 'read').length).toBe(3);
+        s.fail('run', OFFLINE);
+        releaseOther();
+        await others;
+        releaseRead();
+        expect(await acting).toMatchObject({ status: 'failed' });
+        expect(shown(reader)).toMatchObject({ status: 'published', version: 5 });
+        expect((await s.copies.read(SPACE, 'db1'))?.dashboard.dashboard.version).toBe(5);
+    });
+
+    it('isn’t dropped by a refusal to something asked before it', async () => {
+        const gone = refusal(DASHBOARD_ROUTE_CODES.notFound, 404);
+        for (const request of ['read', 'run', 'state']) {
+            const s = await setup();
+            const [reader, other] = [await s.reader(), await s.reader()];
+            s.fail(request, gone);
+            const release = s.hold(request);
+            const before = s.asked.length;
+            let refreshing: Promise<void> | undefined;
+            if (request === 'state') {
+                // Flushed as the screen closes: its refusal comes to a closed reader.
+                other.choose('basis', 'accrual');
+                other.close();
+            } else {
+                refreshing = other.refresh();
+            }
+            await expect.poll(() => s.asked.slice(before)).toContain(request);
+            // Access is back: the next requests go through, and the action too.
+            s.fail(request, null);
+            s.failHeld(request, gone);
+            s.letNext(request);
+            await reader.act('unshare', 3);
+            release();
+            await refreshing;
+            await expect.poll(() => s.asked.at(-1)).toBeDefined();
+            await settled(reader);
+            expect(reader.state().refused).toBeNull();
+            expect(shown(reader)).toMatchObject({ spaceId: null, version: 4 });
+            expect((await s.copies.read(null, 'db1'))?.dashboard.dashboard.version).toBe(4);
+        }
     });
 
     it('counts as done when only its answer was lost', async () => {
