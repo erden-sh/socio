@@ -1,55 +1,26 @@
 import { randomUUID } from '@ag-ui/client';
 import { ArrowUp, Sparkles } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { HomeOp } from '@socio/shared/home/arrange';
+import type { TraceStep } from '@socio/shared/runs/turn-steps';
 import type { Conversation } from '@socio/shared/types';
 
+import { useOnDemand } from '../../../i18n/on-demand';
 import { api } from '../../../lib/api';
 import { Mascot } from '../../../locals/Mascot';
 import { useShell } from '../../shell-context';
-import { proposedOps } from '../proposal';
+
+import { runReader } from './run';
 
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
-/** Reads a run's events for what the socio said and the changes it proposed. */
-export function readRun(events: string) {
-    let answer = '';
-    let operations: HomeOp[] = [];
-    /** The calls to `arrange_home`: another tool's result is never a proposal. */
-    const calls = new Set<string>();
-    for (const line of events.split('\n')) {
-        if (!line.startsWith('data:')) {
-            continue;
-        }
-        const event = JSON.parse(line.slice(5)) as {
-            type: string;
-            delta?: string;
-            content?: string;
-            toolCallId?: string;
-            toolCallName?: string;
-        };
-        if (event.type === 'TOOL_CALL_START' && event.toolCallName === 'arrange_home' && event.toolCallId) {
-            calls.add(event.toolCallId);
-        }
-        if (event.type === 'RUN_ERROR') {
-            throw new Error('run failed');
-        }
-        if (event.type === 'TEXT_MESSAGE_CONTENT') {
-            answer += event.delta ?? '';
-        }
-        if (event.type === 'TOOL_CALL_RESULT' && calls.has(event.toolCallId ?? '')) {
-            // Each result holds the whole proposal so far.
-            operations = proposedOps(event.content) ?? operations;
-        }
-    }
-    return { answer: answer.trim(), operations };
-}
+const TurnTrace = lazy(async () => ({ default: (await import('../../../modules/chat/trace/TurnTrace')).TurnTrace }));
 
-async function ask(dotId: string, text: string, archived: () => void) {
+async function ask(dotId: string, text: string, progress: (steps: TraceStep[]) => void, archived: () => void) {
     const thread = await api<Conversation>('/conversations', 'POST', { dotId, title: text.slice(0, 80) });
     try {
         const response = await fetch(`/api/copilotkit/agent/${encodeURIComponent(dotId)}/run`, {
@@ -68,7 +39,15 @@ async function ask(dotId: string, text: string, archived: () => void) {
         if (!response.ok) {
             throw new Error('run failed');
         }
-        return readRun(await response.text());
+        const reader = runReader();
+        const stream = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+        for (let part = await stream.read(); !part.done; part = await stream.read()) {
+            reader.push(part.value);
+            progress(reader.steps());
+        }
+        const result = reader.result();
+        progress(reader.steps());
+        return result;
     } finally {
         // A passing request, kept to be found but out of the way of their chats.
         void api(`/conversations/${encodeURIComponent(thread.id)}`, 'PATCH', { archived: true }).then(
@@ -100,6 +79,8 @@ export function Say({
     const [text, setText] = useState('');
     const [busy, setBusy] = useState(false);
     const [reply, setReply] = useState<{ answer: string; proposed: boolean }>();
+    const [steps, setSteps] = useState<TraceStep[]>([]);
+    const traced = useOnDemand(['chat.trace', 'chat.tools']);
     /** Done takes the box away: an answer still on its way then changes nothing. */
     const here = useRef(true);
     useEffect(() => {
@@ -116,9 +97,10 @@ export function Say({
         }
         setBusy(true);
         setReply(undefined);
+        setSteps([]);
         onDrop();
         try {
-            const result = await ask(homeDot.id, said, () => void refresh());
+            const result = await ask(homeDot.id, said, setSteps, () => void refresh());
             if (!here.current) {
                 return;
             }
@@ -151,38 +133,47 @@ export function Say({
             <AnimatePresence>
                 {(busy || reply) && (
                     <motion.div
-                        role="status"
                         initial={{ opacity: 0, y: 12, scale: 0.96 }}
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         exit={{ opacity: 0, y: 12 }}
-                        className="pointer-events-auto flex max-w-xl items-center gap-3 rounded-2xl border bg-popover py-2 pr-2 pl-3 text-sm shadow-lg"
+                        className="pointer-events-auto flex w-full max-w-xl flex-col rounded-2xl border bg-popover py-2 pr-2 pl-3 text-sm shadow-lg"
                     >
-                        <Mascot
-                            identity={homeDot.id}
-                            character={homeDot.character}
-                            name={homeDot.name}
-                            decorative
-                            className="size-7!"
-                        />
-                        <span className="min-w-0 break-words">
-                            {busy ? t('shell.home:now.say.arranging', { socio: homeDot.name }) : reply!.answer}
-                        </span>
-                        {reply?.proposed ? (
-                            <span className="flex shrink-0 gap-1">
-                                <Button size="sm" data-action="keep" onClick={() => close(onKeep)}>
-                                    {t('shell.home:now.say.keep')}
-                                </Button>
-                                <Button size="sm" variant="ghost" data-action="undo" onClick={() => close(onDrop)}>
-                                    {t('shell.home:now.say.undo')}
-                                </Button>
-                            </span>
-                        ) : (
-                            !busy && (
-                                <Button size="sm" variant="ghost" onClick={() => setReply(undefined)}>
-                                    {t('shell.home:now.say.ok')}
-                                </Button>
-                            )
+                        {/* What it thinks and does, as in a chat. */}
+                        {traced && !!steps.length && (
+                            <div data-slot="home-say-trace" className="flex max-h-60 flex-col overflow-y-auto">
+                                <Suspense>
+                                    <TurnTrace steps={steps} live={busy} />
+                                </Suspense>
+                            </div>
                         )}
+                        <div className="flex items-center gap-3">
+                            <Mascot
+                                identity={homeDot.id}
+                                character={homeDot.character}
+                                name={homeDot.name}
+                                decorative
+                                className="size-7!"
+                            />
+                            <span role="status" className="min-w-0 flex-1 break-words">
+                                {busy ? t('shell.home:now.say.arranging', { socio: homeDot.name }) : reply!.answer}
+                            </span>
+                            {reply?.proposed ? (
+                                <span className="flex shrink-0 gap-1">
+                                    <Button size="sm" data-action="keep" onClick={() => close(onKeep)}>
+                                        {t('shell.home:now.say.keep')}
+                                    </Button>
+                                    <Button size="sm" variant="ghost" data-action="undo" onClick={() => close(onDrop)}>
+                                        {t('shell.home:now.say.undo')}
+                                    </Button>
+                                </span>
+                            ) : (
+                                !busy && (
+                                    <Button size="sm" variant="ghost" onClick={() => setReply(undefined)}>
+                                        {t('shell.home:now.say.ok')}
+                                    </Button>
+                                )
+                            )}
+                        </div>
                     </motion.div>
                 )}
             </AnimatePresence>
