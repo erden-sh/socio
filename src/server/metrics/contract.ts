@@ -1,5 +1,77 @@
-/** What other features may know of metrics: types only. */
+/** What other features may know of metrics. */
+import { Context } from 'effect';
+
 import type { OwnedItem, TransferParties, TransferTally } from '@socio/shared/auth';
+import type { DashboardMetric } from '@socio/shared/dashboards/metric-refs';
+import type { MetricPin } from '@socio/shared/metrics/api';
+
+import type { DataReader } from '../dataspace/contract.js';
+
+/** A version something names, with the id it had when that was saved. */
+export interface MetricUse extends MetricPin {
+    /**
+     * What `MetricStanding.versionId` said when it was saved: another version that
+     * has its name and number since isn't the one meant. Kept on the server,
+     * never taken from a request nor answered to a client. Left out while
+     * nothing is saved yet.
+     */
+    versionId?: string;
+}
+
+/** A version something is published with: a draft at the revision checked, or one already published. */
+export interface PublishPin extends MetricUse {
+    baseRevision?: number;
+    /** What is published now already uses it, so an archived metric stays allowed. */
+    inUse?: boolean;
+}
+
+/** Whose a version is, and whether others see it. */
+export interface MetricStanding extends Required<MetricUse> {
+    ownerUserId: string;
+    published: boolean;
+}
+
+/** A version as a dashboard shows and publishes it. */
+export interface UsedMetric {
+    standing: MetricStanding;
+    /** Its definition and the unit it was saved with; a ratio's with those of its two parts. */
+    metric: DashboardMetric;
+    /** A ratio's two parts: a draft one goes live with it. */
+    parts: MetricStanding[];
+    /** Out of use: what uses it already goes on, and nothing new may. */
+    archived: boolean;
+    /** Whether the reader reads its data. Without that they get no figures. */
+    reads: boolean;
+    /** Its columns no longer say the unit it was saved with, so its figures aren't to be shown. Told only to who reads its data. */
+    unitChanged?: true;
+}
+
+/** What dashboards ask of metrics. */
+export interface MetricUsesShape {
+    /**
+     * What each of `uses` means now, in their order; nothing for one that isn't
+     * there, or isn't the version meant any more, or that the reader may not see:
+     *
+     * - `through: 'data'`: only what they read the data of. For a new use of a
+     *   metric: naming one is no way to learn what it says.
+     * - `through: 'dashboard'`: also what they don't, for its definition. The
+     *   caller vouches that they can open a dashboard that uses it.
+     *
+     * Someone else's draft is nothing either way.
+     */
+    used(
+        who: string | DataReader,
+        uses: readonly MetricUse[],
+        through: 'data' | 'dashboard',
+    ): Promise<Array<UsedMetric | undefined>>;
+    /** Drafts checked to be published together, and what publishes them in the caller's unit of work (`Metrics.preparePublish`). */
+    preparePublish(
+        userId: string,
+        pins: readonly PublishPin[],
+    ): Promise<{ drafts: MetricPin[]; commit: () => Promise<void> }>;
+}
+
+export class MetricUses extends Context.Service<MetricUses, MetricUsesShape>()('socio/metrics/MetricUses') {}
 
 /**
  * A person's metrics in a transfer: the published ones move with the data
