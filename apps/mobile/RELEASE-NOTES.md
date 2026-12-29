@@ -5,7 +5,25 @@ build's "What to Test" in TestFlight (AGENTS.md, Versions). An entry is `## <ver
 <YYYY-MM-DD>)`, or `(build pending)` until it is uploaded, then a short **What to test** list in plain
 words, grouped by screen.
 
-## 0.2.22 (build pending)
+## 0.2.23 (build pending)
+
+Publish, return to draft and unshare a dashboard from the phone.
+
+**What to test**
+
+Dashboards
+
+- Open a draft dashboard you may publish: Publish shows on its screen. Tap it: Socio asks first and says who will see it ("Everyone in <Space> will see it.", or "Only you will see it." for one in no Space). Publish it: "Published." shows, and the list behind it changes at once.
+- Open a published dashboard you may change and tap ⋯ in the top bar: "Return to draft" and, for one in a Space, "Unshare from <Space>". Each asks first and says who loses access. Confirm: "Returned to draft." or "Unshared. It’s in your own list now."
+- Cancel each question instead: nothing changes. On Android, Back or a tap outside the question also cancels it.
+- A dashboard you may not change (someone else's) has no ⋯ and no Publish.
+- If one of a dashboard's checks must pass before it can be published and doesn't, Publish says "Not published" and lists the checks to fix with their figures.
+- If someone else changed the dashboard while you had it open, Socio says so and shows it as it is now.
+- Turn on airplane mode and try any of them: Socio says it couldn't reach the server, and nothing is sent later.
+- Dashboards with the newer checks (the share of rows that don't meet a rule, and whether the data is up to date) show a line for each that says what it found.
+- Sharing a dashboard to a Space from the phone isn't in this build yet.
+
+## 0.2.22 (build 5906, 2026-12-25)
 
 The buttons at the end of the top bar on iPhone in the same order as on Android, and going back from the email code screen stops that sign-in.
 
