@@ -299,6 +299,18 @@ describe('the card', () => {
         expect(enView(write.body.quote)).toEqual({ said: 'Sebas says:', text: 'Log the[U+200B] invoices' });
     });
 
+    it('says what a request would change on every kind of card', () => {
+        const affects = { link: '/data/datasets/d1', dashboards: ['Sales'], more: 0 };
+        for (const card of [undefined, access({ access: 'write' }), action()]) {
+            const body = approvalBody(view('a', { card, affects }));
+            expect(en(body.lines.at(-1)!.text)).toBe('Dashboards you see that use it: Sales.');
+            expect(body.link).toBe('/data/datasets/d1');
+            const unknown = approvalBody(view('a', { card, affects: null }));
+            expect(en(unknown.lines.at(-1)!.text)).toMatch(/^Couldn’t check/);
+            expect(unknown.link).toBeNull();
+        }
+    });
+
     it('shows an action’s parameters as text, always says it is cut, whole and indented once complete', () => {
         const cut = approvalBody(view('a', { card: action(), review: { mustOpen: true, opened: false } }));
         expect(en(cut.tag)).toBe('Consequential');
