@@ -21,6 +21,7 @@ import type { ToolDefinition } from '@copilotkit/runtime/v2';
 import { Context } from 'effect';
 
 import type { ObjectStore, StorageDriver } from '@socio/data/object-store';
+import { DataError } from '@socio/foundation/dataspace/data-error';
 import type { DataTokenScope } from '@socio/foundation/http/app-env';
 import type { SealState } from '@socio/foundation/keys/secret-box';
 import type { ComputerExecEnv, DotTurn } from '@socio/foundation/turns/turn';
@@ -995,6 +996,13 @@ export interface DataConfigShape {
 
 export class DataConfig extends Context.Service<DataConfig, DataConfigShape>()('socio/dataspace/DataConfig') {}
 
+/** How long after an analytical query's limit its process is killed, when interrupting it didn't stop it. */
+export const ANALYTICS_KILL_MS = 5_000;
+
+/** The analytics process has too much to do now: asked again in a few seconds, it may answer. */
+export const engineBusy = () =>
+    new DataError('Too many analytical jobs at once; try again in a few seconds.', 429, 'dataspace.analytics_busy');
+
 /**
  * Query specs checked as a reader (CB-452), for the features above the
  * data space that keep specs of their own (dashboards): the same check as
@@ -1017,9 +1025,9 @@ export interface DataSpecsShape {
     /** The ids of the workspace's active people, never a service account's. */
     activePeople(): string[];
     /**
-     * The longest a scheduled spec's query may go on before it is surely
-     * stopped, whichever kind of table it reads (ms). On an analytical one it
-     * never waits for other queries: while they are at their limit, it is a 429.
+     * The longest a spec's query may go on before it is surely stopped,
+     * whichever kind of table it reads, any wait aside (ms). A scheduled one
+     * never waits: while analytical queries are at their limit, it is a 429.
      */
     longestReadMs(): number;
     /** One dataset's tables and fields as the reader reads them, no rows; throws the data space's 404. */
@@ -1041,9 +1049,9 @@ export interface DataSpecsShape {
      * dashboard's queries all read the same "today". `exact`: only the
      * rows whose grouping value of each field is exactly `value` (a
      * table row's detail). `figure`: what the server says of a metric's
-     * measures. `signal`: aborted, it answers 409 at once and its query
-     * stops; one on an analytical table still ends by itself, within its
-     * time limit.
+     * measures. `signal`: aborted, it answers with the signal's reason and
+     * its query stops once nobody else waits for it, unless it has
+     * begun on an analytical table.
      */
     run(
         reader: string | DataReader,

@@ -6,6 +6,8 @@
  * its own PID alone: asked to exit, then killed if it hasn't. A job past
  * its time kills the process (DuckDB's interrupt is tried first, inside
  * it); the next job starts a new one, after a backoff when it keeps dying.
+ * A query that ran beside the one it was killed for runs once more. The time a
+ * job waits (`./line.ts`) is none of its own.
  * Separate from Operations analytics: a heavy dataset query never
  * starves the Operations ETL.
  */
@@ -16,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { DataError } from '@socio/foundation/dataspace/data-error';
 
 import type { WorkerJob, WorkerReply } from './ipc.js';
+import { Line, type Turn } from './line.js';
 
 /** The process's entry: built JS, or the source under tsx. */
 export function workerEntry() {
@@ -23,9 +26,15 @@ export function workerEntry() {
     return existsSync(built) ? built : fileURLToPath(new URL('./worker.ts', import.meta.url));
 }
 
-/** Jobs that wait for a slot, past which a new one is refused. */
-export const QUEUE_MAX = 16;
 const STOP_MS = 5_000;
+
+/** The process stopped under a job: `beside`, because of another one that ran past its time. */
+class Stopped extends DataError {
+    constructor(readonly beside: boolean) {
+        super('The analytics process stopped; try again.', 503, 'dataspace.analytics_stopped');
+    }
+}
+const shuttingDown = () => new DataError('The data space is shutting down.', 409, 'dataspace.shutting_down');
 
 export interface AnalyticsProcessStatus {
     mode: 'child' | 'off';
@@ -44,8 +53,7 @@ export class DatasetAnalytics {
         { child: ChildProcess; resolve: (value: unknown) => void; reject: (error: Error) => void }
     >();
     private nextId = 1;
-    private active = 0;
-    private waiting: Array<() => void> = [];
+    private line = new Line();
     private idleTimer?: ReturnType<typeof setTimeout>;
     private crashes = 0;
     private startAfter = 0;
@@ -53,6 +61,8 @@ export class DatasetAnalytics {
     private closed = false;
     /** Children asked to stop (idle, shutdown): their exit is no crash. */
     private stopping = new WeakSet<ChildProcess>();
+    /** Children killed for a job past its time. */
+    private overdue = new WeakSet<ChildProcess>();
     constructor(
         readonly mode: 'child' | 'off',
         private options: { entry?: string; idleMs?: number; log?: (line: string) => void } = {},
@@ -72,8 +82,8 @@ export class DatasetAnalytics {
                         ? 'restarting'
                         : 'idle',
             ...(this.child?.pid ? { pid: this.child.pid } : {}),
-            running: this.active,
-            queued: this.waiting.length,
+            running: this.line.running,
+            queued: this.line.queued,
         };
     }
     /** Whether analytical tables can be used at all (`DATA_ANALYTICS_MODE`). */
@@ -81,12 +91,11 @@ export class DatasetAnalytics {
         return this.mode !== 'off';
     }
     /**
-     * Runs one job: waits for one of `concurrency` slots (at most
-     * `QUEUE_MAX` wait; past that, 429), then sends it. Past `timeoutMs`
-     * the process is killed and the job fails with 504. With `wait: false` a
-     * job runs at once or fails with the 429, so `timeoutMs` bounds all of it.
+     * Runs one job when it is its `turn` for one of `concurrency` places (by
+     * default the one all writes share), then sends it. Past `timeoutMs` from there the
+     * process is killed and the job fails with 504.
      */
-    async run<T>(job: WorkerJob, options: { timeoutMs: number; concurrency: number; wait?: boolean }): Promise<T> {
+    async run<T>(job: WorkerJob, options: { timeoutMs: number; concurrency: number; turn?: Turn }): Promise<T> {
         if (this.mode === 'off') {
             throw new DataError(
                 'Analytical tables are off on this server (DATA_ANALYTICS_MODE=off).',
@@ -95,27 +104,32 @@ export class DatasetAnalytics {
             );
         }
         if (this.closed) {
-            throw new DataError('The data space is shutting down.', 409, 'dataspace.shutting_down');
+            throw shuttingDown();
         }
-        if (this.active >= options.concurrency) {
-            if (options.wait === false || this.waiting.length >= QUEUE_MAX) {
-                throw new DataError(
-                    'Too many analytical jobs at once; try again in a few seconds.',
-                    429,
-                    'dataspace.analytics_busy',
-                );
-            }
-            await new Promise<void>((resolve) => this.waiting.push(resolve));
-            if (this.closed) {
-                throw new DataError('The data space is shutting down.', 409, 'dataspace.shutting_down');
-            }
-        }
-        this.active++;
+        await this.line.enter(options.turn ?? { of: 'writes', asks: 'write' }, options.concurrency);
         try {
-            return (await this.send(job, options.timeoutMs)) as T;
+            // Closed, or left, between its turn and here: nothing is sent.
+            if (this.closed) {
+                throw shuttingDown();
+            }
+            options.turn?.signal?.throwIfAborted();
+            const sent = () => this.send(job, options.timeoutMs) as Promise<T>;
+            return await sent().catch((error: unknown) => {
+                if (
+                    error instanceof Stopped &&
+                    error.beside &&
+                    job.kind === 'query' &&
+                    // One on a schedule keeps to its own time (`longestReadMs`), and is tried again later.
+                    options.turn?.asks !== 'schedule' &&
+                    !this.closed &&
+                    !options.turn?.signal?.aborted
+                ) {
+                    return sent();
+                }
+                throw error;
+            });
         } finally {
-            this.active--;
-            this.waiting.shift()?.();
+            this.line.leave();
             this.idleLater();
         }
     }
@@ -170,9 +184,7 @@ export class DatasetAnalytics {
             for (const [id, waiting] of [...this.pending]) {
                 if (waiting.child === child) {
                     this.pending.delete(id);
-                    waiting.reject(
-                        new DataError('The analytics process stopped; try again.', 503, 'dataspace.analytics_stopped'),
-                    );
+                    waiting.reject(new Stopped(this.overdue.has(child)));
                 }
             }
             if (this.closed || child.killed || this.stopping.has(child)) {
@@ -212,7 +224,11 @@ export class DatasetAnalytics {
                         { seconds: Math.round(timeoutMs / 1000) },
                     ),
                 );
-                // Its PID alone; jobs it was running with fail and may be sent again.
+                // Its PID alone. It is sent nothing more: a job sent as it dies would die with it.
+                this.overdue.add(child);
+                if (this.child === child) {
+                    this.child = undefined;
+                }
                 child.kill('SIGKILL');
             }, timeoutMs);
             const done = () => {
@@ -235,16 +251,14 @@ export class DatasetAnalytics {
             child.send({ id, job }, (error) => {
                 if (error && this.pending.delete(id)) {
                     done();
-                    reject(
-                        new DataError('The analytics process stopped; try again.', 503, 'dataspace.analytics_stopped'),
-                    );
+                    reject(new Stopped(this.overdue.has(child)));
                 }
             });
         });
     }
     /** Stops the process after `idleMs` (5 minutes) without a job. */
     private idleLater() {
-        if (this.active || this.waiting.length || !this.child) {
+        if (this.line.running || !this.child) {
             return;
         }
         if (this.idleTimer) {
@@ -253,7 +267,7 @@ export class DatasetAnalytics {
         this.idleTimer = setTimeout(
             () => {
                 this.idleTimer = undefined;
-                if (!this.active && !this.pending.size) {
+                if (!this.line.running && !this.pending.size) {
                     void this.stopChild();
                 }
             },
@@ -284,9 +298,7 @@ export class DatasetAnalytics {
         if (this.idleTimer) {
             clearTimeout(this.idleTimer);
         }
-        for (const wake of this.waiting.splice(0)) {
-            wake();
-        }
+        this.line.close(shuttingDown);
         await this.stopChild();
     }
 }

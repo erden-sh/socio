@@ -2125,6 +2125,7 @@ it('ends what acts for a deactivated person: the keys they made, their mini app 
         jobRuns: 0,
         subscriptionConnections: 0,
         mcpConnections: 0,
+        metricsRecorded: 0,
         rooms: { handedOver: 0, archived: 0 },
         appsOwned: 0,
         owned: { schedules: 1 },
