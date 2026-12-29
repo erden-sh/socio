@@ -65,16 +65,16 @@ export interface DashboardRepository {
     /**
      * The definition saved as `baseVersion + 1`, with its version row; false
      * when it is no longer at `baseVersion`, or, with `draftOnly`, no longer
-     * a draft (published since it was read).
+     * a draft (published since it was read). `unchanged`: the same definition
+     * again, under the same conditions, which makes no version; written only
+     * so that a `$schema` an unreleased build stored goes.
      */
     save(
         id: string,
         change: Pick<StoredDashboard, 'title' | 'definition' | 'updatedBy' | 'updatedAt' | 'updatedVia'>,
         baseVersion: number,
-        options?: { draftOnly?: boolean },
+        options?: { draftOnly?: boolean; unchanged?: boolean },
     ): Promise<boolean>;
-    /** Takes a `$schema` an unreleased build stored out of the definition, at the same version. */
-    dropSchemaRef(id: string): Promise<void>;
     /**
      * A draft published by `by` at `at` as version `baseVersion + 1` (a history
      * entry with the same definition); false when it isn't a live draft at

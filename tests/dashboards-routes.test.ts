@@ -31,6 +31,7 @@ import type { DatasetView } from '@socio/shared/data-types';
 
 import { DEFAULT_MOCK_USERS } from '../src/server/auth/config.js';
 import { MockAuthProvider } from '../src/server/auth/mock.js';
+import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboards.js';
 import { dashboardTables } from '../src/server/dashboards/infra/sqlite/schema.js';
 import { DashboardRuns } from '../src/server/dashboards/runs.js';
 
@@ -2074,4 +2075,33 @@ it('leaves a stored $schema out of every answer, and drops it at the next save o
     await json(f.alice(`/dashboards/${id}/publish`, 'POST'));
     const changed = { ...definition, title: 'New' };
     expect(storedOf(f, id)).toEqual([changed, changed, changed, definition]);
+});
+
+it('answers a save that changes nothing with a conflict when someone else saved meanwhile', async () => {
+    const f = await fixture();
+    const definition = definitionOf(f.dataset.id);
+    /** Another save of version 1 lands just before this one's write, or just after it. */
+    for (const when of ['before', 'after']) {
+        const id = await makeDraft(f, definition);
+        const save = (title: string) =>
+            f.alice(`/dashboards/${id}`, 'PUT', { baseVersion: 1, definition: { ...definition, title } });
+        const real = SqliteDashboards.prototype.save;
+        const during = vi.spyOn(SqliteDashboards.prototype, 'save').mockImplementationOnce(async function (
+            this: SqliteDashboards,
+            ...args
+        ) {
+            const mine = when === 'after' && (await real.apply(this, args));
+            await json(save('Theirs'));
+            return mine || real.apply(this, args);
+        });
+        const refused = await json<{ code: string; current: DashboardResponse['dashboard'] }>(
+            save(definition.title),
+            409,
+        );
+        during.mockRestore();
+        expect(refused, when).toMatchObject({
+            code: 'dashboards.conflict',
+            current: { version: 2, title: 'Theirs' },
+        });
+    }
 });

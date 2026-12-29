@@ -31,9 +31,8 @@ const { definition: _definition, ...summaryColumns } = {
     updatedVia: d.updatedVia,
     publishedAt: d.publishedAt,
 };
-const SCHEMA_REF = '$."$schema"';
 /** The stored definition without a `$schema` (`withoutSchemaRef`). */
-const withoutRef = sql`json_remove(${d.definition}, ${SCHEMA_REF})`;
+const withoutRef = sql`json_remove(${d.definition}, ${'$."$schema"'})`;
 const columns = { ...summaryColumns, definition: d.definition };
 /**
  * What a list shows of each definition, taken out by SQLite's JSON
@@ -130,19 +129,22 @@ export class SqliteDashboards implements DashboardRepository {
         id: string,
         change: Pick<StoredDashboard, 'title' | 'definition' | 'updatedBy' | 'updatedAt' | 'updatedVia'>,
         baseVersion: number,
-        { draftOnly = false }: { draftOnly?: boolean } = {},
+        { draftOnly = false, unchanged = false }: { draftOnly?: boolean; unchanged?: boolean } = {},
     ) {
         return this.write('save dashboard', async () => {
             const version = baseVersion + 1;
             const { changes } = await this.db
                 .update(d)
-                .set({ ...change, version })
+                .set(unchanged ? { definition: change.definition } : { ...change, version })
                 .where(
                     and(live(id), eq(d.version, baseVersion), ...(draftOnly ? [eq(d.status, 'draft' as const)] : [])),
                 )
                 .run();
             if (Number(changes) === 0) {
                 return false;
+            }
+            if (unchanged) {
+                return true;
             }
             await this.db
                 .insert(dashboardVersions)
@@ -157,16 +159,6 @@ export class SqliteDashboards implements DashboardRepository {
                 })
                 .run();
             return true;
-        });
-    }
-
-    dropSchemaRef(id: string) {
-        return this.write('drop a dashboard’s $schema', async () => {
-            await this.db
-                .update(d)
-                .set({ definition: withoutRef })
-                .where(and(live(id), sql`json_type(${d.definition}, ${SCHEMA_REF}) IS NOT NULL`))
-                .run();
         });
     }
 

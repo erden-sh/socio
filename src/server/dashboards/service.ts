@@ -826,12 +826,9 @@ export class Dashboards {
             throw await conflict(d);
         }
         const definition = this.valid(reader, body.definition);
-        // Nothing changed, a `$schema` sent with it aside: no new version.
-        if (JSON.stringify(definition) === JSON.stringify(d.definition)) {
-            await this.ports.repo.dropSchemaRef(id);
-            return (await this.read(reader, id)).answer;
-        }
-        if (d.status === 'published') {
+        // Nothing changed, a `$schema` sent with it aside: no checks and no new version.
+        const unchanged = JSON.stringify(definition) === JSON.stringify(d.definition);
+        if (d.status === 'published' && !unchanged) {
             await this.mustPass(reader, id, definition);
         }
         const saved = await this.ports.repo.save(
@@ -844,7 +841,7 @@ export class Dashboards {
                 updatedVia: writerVia(writer),
             },
             body.baseVersion,
-            { draftOnly: agent },
+            { draftOnly: agent, unchanged },
         );
         if (!saved) {
             const now = await this.ports.repo.get(id);
@@ -853,7 +850,12 @@ export class Dashboards {
             }
             throw await conflict(now);
         }
-        return (await this.read(reader, id)).answer;
+        const { answer } = await this.read(reader, id);
+        if (unchanged && answer.dashboard.version !== body.baseVersion) {
+            // Saved by someone else since: theirs is never answered as this save's.
+            throw await conflict(await this.visible(reader, id));
+        }
+        return answer;
     }
 
     /**
