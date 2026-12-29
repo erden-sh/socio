@@ -325,6 +325,8 @@
         "stopped": "Stopped",
         "running": "Running",
         "failed-count": "{{count, number}} failed",
+        "files-missing_one": "{{count, number}} file missing",
+        "files-missing_other": "{{count, number}} files missing",
         "shows-steps": "Shows the steps",
         "hides-steps": "Hides the steps",
         "shows-detail": "Shows what it took and gave",
