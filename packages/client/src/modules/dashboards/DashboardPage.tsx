@@ -14,7 +14,7 @@ import {
 import { tileFigure } from '@socio/shared/dashboards/blocks';
 import { readDashboardDefinition, type DashboardDefinition } from '@socio/shared/dashboards/definition';
 import type { DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
-import { isNotNow, keepAll, keepFigures, keepOthers, type ShownRun } from '@socio/shared/dashboards/kept';
+import { isNotNow, keepAll, keepFigures, keepOthers, keptFigures, type ShownRun } from '@socio/shared/dashboards/kept';
 import { paramQueryKey, paramsFromQuery, paramsToQuery } from '@socio/shared/dashboards/params';
 import { blockSource, type ParamValue, type ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
@@ -34,6 +34,7 @@ import { DashboardMenu } from './DashboardMenu';
 import { ExplainPanel } from './ExplainPanel';
 import { FailingChecks } from './FailingChecks';
 import { ago } from './format';
+import { KeptLine } from './KeptLine';
 import { listPrefsSession, noteOpened } from './list-prefs';
 import { ParamBar } from './ParamBar';
 import { send } from './send';
@@ -103,7 +104,12 @@ function OpenDashboard({ id }: { id: string }) {
     const [loadError, setLoadError] = useState<unknown>();
     const [chosen, setChosen] = useState<ParamValues>({});
     /** The latest run's answer, with the settings it was asked for (`paramsKey`). */
-    const [lastRun, setRun] = useState<{ answer: ShownRun; asked: string }>();
+    const [lastRun, setRun] = useState<{
+        answer: ShownRun;
+        asked: string;
+        /** The refresh the person asked for last that ended: its outcome is said, though it reads the same. */
+        refresh?: number | undefined;
+    }>();
     const [runError, setRunError] = useState<unknown>();
     const [running, setRunning] = useState(false);
     const [open, setOpen] = useState<Record<string, string[]>>({});
@@ -258,9 +264,17 @@ function OpenDashboard({ id }: { id: string }) {
                         const key = JSON.stringify({ ...latestLinked.current, ...kept });
                         answeredKey.current = key;
                         setChosen(kept);
-                        setRun((last) => ({ answer: keepFigures(last?.answer, answer), asked: key }));
+                        setRun((last) => ({
+                            answer: keepFigures(last?.answer, answer),
+                            asked: key,
+                            refresh: fresh ? n : last?.refresh,
+                        }));
                     } else {
-                        setRun((last) => ({ answer: keepFigures(last?.answer, answer), asked: paramsKey }));
+                        setRun((last) => ({
+                            answer: keepFigures(last?.answer, answer),
+                            asked: paramsKey,
+                            refresh: fresh ? n : last?.refresh,
+                        }));
                     }
                     setRunError(undefined);
                     setRunning(false);
@@ -277,7 +291,7 @@ function OpenDashboard({ id }: { id: string }) {
                         shown.answer.version === shownVersion.current
                     ) {
                         // Asked too often, or too much at once: what shows stays, and says so.
-                        setRun({ ...shown, answer: keepAll(shown.answer) });
+                        setRun({ ...shown, answer: keepAll(shown.answer), ...(fresh ? { refresh: n } : {}) });
                         setRunError(undefined);
                     } else {
                         setRunError(error);
@@ -468,6 +482,8 @@ function OpenDashboard({ id }: { id: string }) {
         );
     }
     const { dashboard } = loaded;
+    /** What shows from before the last refresh: the header says so and offers to try again, for every block. */
+    const older = runError ? undefined : keptFigures(def, run);
     // The header's pill counts the checks people act on, not the informational ones.
     const checks = (run?.checks ?? []).filter((check) => check.severity !== 'info');
     const checksBlock = Object.entries(def.blocks).find(([, block]) => block.type === 'checks')?.[0];
@@ -479,15 +495,33 @@ function OpenDashboard({ id }: { id: string }) {
             description={
                 <>
                     {def.description}{' '}
-                    {run && (
-                        <span className="text-muted-foreground">
+                    <span className="text-muted-foreground">
+                        {run && !older && (
                             <Trans
                                 t={t}
                                 i18nKey="dashboards:page.updated"
                                 components={{ time: <LocalTime value={run.at} format={(at) => ago(at)} /> }}
                             />
+                        )}
+                        {/* Always there, so a screen reader hears it fill, once for the whole page and again after each refresh. */}
+                        <span role="status" data-slot="dashboard-kept">
+                            {run && older && <KeptLine key={lastRun?.refresh} at={run.at} older={older} />}
                         </span>
-                    )}
+                        {older && (
+                            <>
+                                {' '}
+                                <Button
+                                    variant="link"
+                                    className="h-auto min-h-0 p-0 align-baseline underline"
+                                    // Read again, as Refresh does: the server's cache may still have the older figures.
+                                    onClick={() => runNow(true)}
+                                    disabled={running}
+                                >
+                                    {t('dashboards:page.retry')}
+                                </Button>
+                            </>
+                        )}
+                    </span>
                 </>
             }
             actions={
@@ -555,7 +589,7 @@ function OpenDashboard({ id }: { id: string }) {
                           },
                       }
                     : {})}
-                onRetry={() => runNow(false)}
+                {...(older ? {} : { onRetry: () => runNow(false) })}
                 loadDetail={loadDetail}
                 open={open}
                 onOpen={openRows}

@@ -46,6 +46,7 @@ const ENGLISH = leaves(read('en-US', DASHBOARDS));
 /** Values for any key's variables. */
 const VALUES: Record<string, unknown> = {
     time: Date.UTC(2026, 11, 2, 15, 0),
+    since: '12:37 PM',
     source: 'orders',
     space: 'Everyday',
     window: 'previous year',
@@ -57,6 +58,12 @@ const VALUES: Record<string, unknown> = {
     series: ['Online', 'In store'],
     x: 'Month',
     count: 3,
+    done: 2,
+    parts: ['Sep 28 (5 of 7 days)', 'Dec 28 (1 of 7 days)'],
+    name: 'Last year',
+    days: ['7', '4'],
+    partial: '* Dec 2026 is partial',
+    earlier: 'Last year: all 31 days',
     unmatched: 2,
     left: '$10',
     right: '$12',

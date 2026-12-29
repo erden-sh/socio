@@ -535,7 +535,7 @@ describe('grouping, segments, measures and totals', () => {
         expect(r.subtotals).toEqual({
             paid_at: [
                 { values: { paid_at: '2025-01-01', gross: 140 } },
-                { values: { paid_at: '2026-01-01', gross: 22 }, partial: true },
+                { values: { paid_at: '2026-01-01', gross: 22 }, partial: true, cut: [{ days: 324, of: 365 }] },
             ],
             kind: [{ values: { kind: 'charge', gross: 157 } }, { values: { kind: 'refund', gross: 5 } }],
         });

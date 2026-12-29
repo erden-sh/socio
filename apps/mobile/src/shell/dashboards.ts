@@ -12,6 +12,7 @@ import {
     bucketLabel,
     change,
     chartModel,
+    chartNote,
     chartX,
     columnOf,
     figure,
@@ -29,6 +30,7 @@ import {
     type ChartModel,
     type CheckStatus,
     type FigureColumn,
+    type NoteText,
 } from '@socio/shared/dashboards/blocks';
 import type {
     DashboardBlock,
@@ -38,18 +40,19 @@ import type {
 } from '@socio/shared/dashboards/definition';
 import {
     bindingsFor,
+    blockShown,
     blockUnverified,
     conditionHolds,
     type DashboardCheckResult,
     type DashboardFigures,
 } from '@socio/shared/dashboards/evaluate';
-import { keptSince, type ShownRun } from '@socio/shared/dashboards/kept';
+import { keptFigures, keptNote, keptTime, type ShownRun } from '@socio/shared/dashboards/kept';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { NAMED_WINDOWS, type QueryWindow, RELATIVE_UNITS, type RelativeUnit } from '@socio/shared/dataset-query/spec';
 import { dateTimeFormat, numberFormat } from '@socio/shared/locale';
 
-import { dashboards, type Line, webDashboards, type Words } from '../i18n/words';
+import { dashboards, type Line, webDashboards, type Words, type WordValue } from '../i18n/words';
 import type { RowDetail } from '../sync/dashboard-reader';
 import { detailKey } from '../sync/dashboard-reader';
 import type { DashboardSourceError } from '../sync/dashboard-source';
@@ -173,48 +176,77 @@ export function dashboardGroups(
 
 // ----- A dashboard's lines -----
 
-/** The line under the title: when the run shown ran, and whether it is an offline copy. */
-export function runLine(state: {
-    readonly run: Pick<DashboardRunResponse, 'at'> | null;
+/** What the line under the title is decided from. */
+export interface RunLineState {
+    readonly run: ShownRun | null;
+    readonly definition: ReadDefinition | null;
     readonly error: Pick<DashboardSourceError, 'kind' | 'code' | 'status'> | null;
     readonly running: boolean;
-}): Words | null {
+    readonly now: number;
+}
+
+/** What the page shows from before a refresh. */
+const olderOf = ({ definition, run }: RunLineState) => (definition === null ? undefined : keptFigures(definition, run));
+
+/**
+ * The line under the title: when the run shown ran, whether it is an offline copy, and what of it is
+ * from before a refresh that found the data busy (as the web's page says it).
+ */
+export function runLine(state: RunLineState): Words | null {
     const { run, error } = state;
     if (run === null) {
         return null;
     }
+    const older = olderOf(state);
     if (error !== null && !state.running) {
-        return error.kind === 'offline'
-            ? dashboards('page.offline', { time: run.at })
-            : dashboards('page.stale', { time: run.at });
+        // With nothing of the run itself showing, its time would be that of a refresh that read nothing.
+        const time = older && !older.updated ? older.since : run.at;
+        return error.kind === 'offline' ? dashboards('page.offline', { time }) : dashboards('page.stale', { time });
     }
-    return dashboards('page.updated', { time: run.at });
+    if (older === undefined) {
+        return dashboards('page.updated', { time: run.at });
+    }
+    const since = keptTime(older.since, state.now);
+    return older.updated
+        ? dashboards(older.later ? 'page.updated-kept-later' : 'page.updated-kept', {
+              time: keptTime(run.at, state.now),
+              count: older.count,
+              since,
+          })
+        : dashboards(older.later ? 'page.kept-later' : 'page.kept', { since });
 }
 
-/** What a screen reader was told of figures that are no longer current: the run's time, and its line. */
+/** What a screen reader was told of figures that are no longer current: of which run and why, and its line. */
 export interface StaleNotice {
-    readonly at: number;
+    readonly of: string;
     readonly line: Words;
+    /** The pull to refresh it is from: after another, the same words are said again. */
+    readonly pulls: number;
 }
 
 /**
  * What a screen reader is told once the run shown stops being current: `runLine`'s offline or stale
- * line, said once per outage. `held` stays while a read or a run is out, and while the same run
- * fails again, and goes only once the dashboard is settled with no failure, or shows no run.
+ * line, said once per outage, or its line about figures from before a refresh, once for each pull to
+ * refresh, and when an automatic read changes it.
+ * `held` stays while a read or a run is out, and while the same run fails again, and goes only once
+ * the dashboard is settled with every figure the run's, or shows no run.
  */
 export function staleNotice(
     held: StaleNotice | null,
-    state: Parameters<typeof runLine>[0] & { readonly reading: boolean },
+    state: RunLineState & { readonly reading: boolean; readonly pulls: number },
 ): StaleNotice | null {
-    const { run, error, running, reading } = state;
+    const { run, error, running, reading, pulls } = state;
     if (run === null) {
         return null;
     }
-    if (running || error === null) {
+    const older = error === null ? olderOf(state) : undefined;
+    if (running || (error === null && (reading || older === undefined))) {
         return running || reading ? held : null;
     }
+    // By what is older, not by the words: "today" ending changes the line with nothing new to say.
+    const of = older === undefined ? `${run.at}` : `${run.at} ${older.updated} ${older.count} ${older.since} ${pulls}`;
     const line = runLine(state);
-    return line === null || held?.at === run.at ? held : { at: run.at, line };
+    return line === null || held?.of === of ? held : { of, line, pulls };
 }
 
 /** The line over the list, always there: when it was read, and whether the last read got no answer. */
@@ -390,7 +422,7 @@ export interface ChartView {
     readonly stacked: boolean;
     /** The series' and comparison's legend, in order. */
     readonly legend: readonly { readonly label: string; readonly slot: number | 'comparison' }[];
-    /** "* Dec is partial" when a column's period contains today. */
+    /** "* Dec 2026 is partial (2 of 31 days)", and the earlier period's days where they differ (`chartNote`); null with nothing to say. */
     readonly partialNote: Words | null;
     /** The buckets holding figures not checked yet (`model.unverified`), each marked under the chart; null with none. */
     readonly unverifiedNote: Words | null;
@@ -483,7 +515,7 @@ interface Base {
     readonly name: string;
     readonly title: string;
     readonly description: string | null;
-    /** Its figures are from before a refresh that couldn't read them. */
+    /** Its figures, or only its tiles' small lines, are from before a refresh that couldn't read them. */
     readonly kept: Words | null;
 }
 
@@ -653,22 +685,34 @@ function tilesView(
             unverified,
             highlight: tile.highlight === true,
             spark:
-                sparkResult && tile.spark
+                // Under a figure only, as on the web.
+                sparkResult && tile.spark && value !== null
                     ? sparkResult.rows.map((row) => figure(row.values[tile.spark!.measure]))
                     : null,
         };
     });
 }
 
+/** A chart's note in the app's words, its parts too. */
+function noteWords({ key, values }: NoteText): Words {
+    const word = (value: string | NoteText) => (typeof value === 'object' ? noteWords(value) : value);
+    const filled = Object.entries(values).map(([name, value]): [string, WordValue] => [
+        name,
+        Array.isArray(value) ? value.map(word) : typeof value === 'number' ? value : word(value),
+    ]);
+    return dashboards(`chart.${key}`, Object.fromEntries(filled));
+}
+
 function chartView(block: Extract<DashboardBlock, { type: 'bar' | 'line' }>, result: SpecResult): ChartView {
     const x = columnOrTime(result, block.x).name;
-    const model = chartModel(result, {
+    const input = {
         x,
         ...(block.bucket ? { bucket: block.bucket } : {}),
         series: block.series,
         ...(block.comparison ? { comparison: block.comparison } : {}),
-    });
-    const partialAt = model.partial.lastIndexOf(true);
+    };
+    const model = chartModel(result, input);
+    const note = chartNote(result, input, model);
     const unverified = model.titles.filter((_, i) => model.unverified[i] === true);
     return {
         model,
@@ -677,7 +721,7 @@ function chartView(block: Extract<DashboardBlock, { type: 'bar' | 'line' }>, res
             ...block.series.map((series, slot) => ({ label: series.label, slot })),
             ...(block.comparison ? [{ label: block.comparison.label, slot: 'comparison' as const }] : []),
         ],
-        partialNote: partialAt < 0 ? null : dashboards('chart.partial', { label: model.titles[partialAt] ?? '' }),
+        partialNote: note && noteWords(note),
         unverifiedNote: unverified.length === 0 ? null : dashboards('chart.unverified', { labels: unverified }),
         summary: dashboards('chart.summary', {
             title: block.title,
@@ -736,7 +780,7 @@ function rowsOf(
     return result.rows.map((row) => ({
         key: tableRowKey(result, row, block.label.column),
         label: labelText(row.values[label.column], labelColumn, label.bucket, timeZone),
-        partial: rowPartial(row, undefined),
+        partial: rowPartial(row),
         unverified: row.unverified === true,
         cells: cellsOf(result, row.values, block.columns, false),
     }));
@@ -817,9 +861,7 @@ function tableView(
 
 /** Whether a block takes its place: a callout only once the run says its condition holds. */
 function shown(block: DashboardBlock | UnsupportedBlock, run: DashboardRunResponse | null, figures: DashboardFigures) {
-    return (
-        block.type !== 'callout' || (run !== null && (!block.visibleWhen || conditionHolds(block.visibleWhen, figures)))
-    );
+    return block.type !== 'callout' || (run !== null && blockShown(block, figures));
 }
 
 export interface BlocksInput {
@@ -868,12 +910,14 @@ function blockView(
     ran: boolean,
 ): BlockView | null {
     const { run } = input;
-    const since = keptSince(name, block, run);
+    const note = keptNote(name, block, run);
     const base = {
         name,
         title: block.title,
         description: 'description' in block && typeof block.description === 'string' ? block.description : null,
-        kept: since === undefined ? null : dashboards('block.kept', { time: since }),
+        kept: note
+            ? dashboards(note.of === 'line' ? 'block.line-from' : 'block.from', { time: keptTime(note.at, input.now) })
+            : null,
     };
     const answer = run !== null && Object.hasOwn(run.blocks, name) ? run.blocks[name] : undefined;
     const failed: BlockState | null = input.failed !== null && !ran ? { kind: 'error', line: input.failed } : null;

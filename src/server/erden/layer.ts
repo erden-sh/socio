@@ -16,7 +16,7 @@ export const ErdenChecksLive = (log: (line: string) => void) =>
             );
             return {
                 metrics: (drafts, parts) => checkMetrics(runner, drafts, parts, log),
-                project: (files, namespace) => runner.check(writtenProject(files, namespace)),
+                project: (files, namespace) => runner.check(writtenProject(files, namespace), { notes: true }),
             };
         }),
     );

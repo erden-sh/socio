@@ -224,7 +224,7 @@ it.skipIf(process.platform !== 'linux')('checks a project with the server’s Er
     const files = { 'words.ttl': `${words} :pen a :Product ; :price 2 .`, 'words.shapes.ttl': rules };
     const { id } = await json<ErdenProject>(w.alice(AT, 'POST', { ...NEW, files }), 201);
     const check = () => json(w.alice(`${AT}/${id}/check`, 'POST', {}));
-    expect(await check()).toEqual({ revision: 1, status: 'passed', problems: [] });
+    expect(await check()).toEqual({ revision: 1, status: 'passed', problems: [], notes: [] });
     await json(
         w.alice(`${AT}/${id}`, 'PUT', { baseRevision: 1, files: { 'words.ttl': `${words} :pen a :Product .` } }),
     );
@@ -243,5 +243,6 @@ it.skipIf(process.platform !== 'linux')('checks a project with the server’s Er
                 },
             },
         ],
+        notes: [],
     });
 });
