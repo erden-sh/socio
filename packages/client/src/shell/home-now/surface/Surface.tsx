@@ -33,6 +33,7 @@ export function Surface({
     visible,
     totals,
     commit,
+    stored,
     phone,
     onChooseShortcuts,
     showing,
@@ -44,7 +45,16 @@ export function Surface({
     /** How many rows each list type has. */
     totals: Record<string, number>;
     /** Saves what changed from `from` to `next`. */
-    commit: (next: HomeLayout, label: string, from: HomeLayout, touched: string[], moved?: string[]) => void;
+    commit: (
+        next: HomeLayout,
+        label: string,
+        from: HomeLayout,
+        touched: string[],
+        moved?: string[],
+        seen?: HomeLayout | null,
+    ) => void;
+    /** The stored layout now; null: the default. */
+    stored: HomeLayout | null;
     phone: boolean;
     onChooseShortcuts: (id: string) => void;
     /** A socio's proposal on show: the canvas brings everything into view, so what moved is seen. */
@@ -119,7 +129,7 @@ export function Surface({
     };
     const materialized = () =>
         canvas ? canvasDoc(shownDoc, items, canvasRect) : boxedDoc(shownDoc, resting.order, phone);
-    live.current = { items, resting, canvas, width, phone, shownDoc, canvasRect, materialized };
+    live.current = { items, resting, canvas, width, phone, shownDoc, canvasRect, materialized, stored };
 
     const { camX, camY, zoom, percent, grid, toWorld, fit, reveal, zoomAt, pan } = useCamera(view, {
         canvas,

@@ -46,13 +46,14 @@ async function read(key: string, path: string) {
         const gone = error instanceof ApiError && (error.status === 403 || error.status === 404);
         entry = gone ? { status: 'gone' } : { status: 'failed', value: entries.get(key)?.value };
     }
-    // An answer that a later one, or a loss of access, has overtaken counts for nothing.
-    if (turn <= (settled.get(key) ?? 0)) {
+    if (entry.status === 'gone') {
+        // A refusal holds in whatever order it arrives: nothing asked for by now may show it
+        // again. Only a later read can bring it back.
+        forget(key);
         return;
     }
-    if (entry.status === 'gone') {
-        // A refusal holds at once, whatever else is still on its way.
-        forget(key);
+    // An answer that a later one, or a refusal, has overtaken counts for nothing.
+    if (turn <= (settled.get(key) ?? 0)) {
         return;
     }
     settled.set(key, turn);

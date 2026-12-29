@@ -1154,8 +1154,8 @@ fake server and a real `cache.db` (`node:sqlite`):
   `no_access` says the source can't be read, `error` and route refusals are worded by `RUN_COPY` and
   `ROUTE_COPY`, each a `Record` over shared's codes, never the server's `message`; an unknown block type
   shows its title and Open on the web. Words are `app.dashboards` (`tests/i18n/dashboards.test.ts`).
-  Publish, Return to draft and Unshare (`screens/dashboard-actions.tsx`, `shell/dashboard-actions.ts`)
-  show only by `canPublish`, `canReturnToDraft` and `canUnshare`, so an older server's dashboard has
+  Publish, Return to draft, Unshare and Share to a Space (`screens/dashboard-actions.tsx`, `shell/dashboard-actions.ts`)
+  show only by `canPublish`, `canReturnToDraft`, `canUnshare` and `canShare`, so an older server's dashboard has
   none. Online only, never the outbox: the reader's `ask` reads the dashboard again and counts who sees it,
   the system's dialog says who loses or gains access (`useActionMenu().open` with a `message`), and `act`
   sends the version asked about. What it is answered goes to the screen, the copies and the list's row at
