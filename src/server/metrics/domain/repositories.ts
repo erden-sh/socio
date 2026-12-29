@@ -14,6 +14,12 @@ export interface StoredMetric {
     archivedBy: string | null;
 }
 
+/** The ids of the versions a ratio was saved over; null for one that wasn't there. */
+export interface MetricParts {
+    numerator: string | null;
+    denominator: string | null;
+}
+
 /** One save. */
 export interface MetricSave {
     definition: unknown;
@@ -25,11 +31,15 @@ export interface MetricSave {
     savedAt: number;
     /** The agent or socio it came through (`agent:<grantId>`, `socio:<dotId>`); null for the person's own. */
     savedVia: string | null;
+    /** A ratio's, resolved by the server as it was saved: a pin is a name and a number, which can be used again. */
+    parts?: MetricParts | null;
 }
 
 /** A version as it reads now: its newest save, and when it was published. */
 export interface StoredMetricVersion extends MetricSave {
     version: number;
+    /** Its own, never used again; a draft given to another owner gets a new one. Never in an answer nor a definition. */
+    id: string | null;
     /** The metric's revision that save made. */
     revision: number;
     publishedAt: number | null;
@@ -120,12 +130,16 @@ export interface MetricRepository {
      * revision. Which of the two went; false when it isn't a draft at `baseRevision`.
      */
     discard(name: string, version: number, baseRevision: number): Promise<false | 'version' | 'metric'>;
-    /** A metric given from one owner to another; false when it is no longer `from`'s. */
+    /**
+     * A metric given from one owner to another; false when it is no longer
+     * `from`'s. Its draft gets a new id: it may come to mean something else, and
+     * what the owner before saved over it meant theirs.
+     */
     handOver(name: string, from: string, to: string, at: number): Promise<boolean>;
     /** What a version's saves came through, each once (`savedVia`). */
     savers(name: string, version: number): Promise<Array<string | null>>;
-    /** The person's draft ratios that divide this version, by name. */
-    draftsUsing(ownerUserId: string, metric: string, version: number): Promise<string[]>;
+    /** The person's draft ratios saved over the version of this id, by name. */
+    draftsUsing(ownerUserId: string, versionId: string): Promise<string[]>;
     /**
      * Archived, or (`archived: false`) brought back; false when it isn't at
      * `baseRevision` or already is so. `MetricMoved` when what it brings back

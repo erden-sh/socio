@@ -9,12 +9,15 @@ import { MODULE_IDS } from '@socio/shared/modules';
  *   changes. `revision` counts every change of it: a save names the one it
  *   started from.
  * - `metric_versions`: a version is one meaning; `publishedAt` is when it
- *   stopped changing, `publishedRevision` the save that went live then.
+ *   stopped changing, `publishedRevision` the save that went live then. `id` is
+ *   its own and never used again, while a discarded draft's name and number are.
  * - `metric_revisions`: every save, never updated. Only a draft its owner
  *   discards is deleted, and a metric nobody published when its owner is purged. A version reads
  *   as its newest one, so a wording edit to a published version is one more
  *   row here and the words it replaced stay. `unit` is what its figures were
- *   in when it was saved: a column's settings can change under it.
+ *   in when it was saved: a column's settings can change under it. `parts` has
+ *   the ids of the versions a ratio was saved over: another one that took the
+ *   name and number of its part since isn't its part.
  * - `metric_freed_names`: the last revision of a metric its owner discarded
  *   whole. Their next one of that name goes on from it, so a request meant for
  *   the old one can't change the new. Nobody else's does: that would tell them
@@ -68,6 +71,61 @@ export const metricsSchema: SchemaSet = {
         revision INTEGER NOT NULL CHECK(revision > 0),
         PRIMARY KEY(name, ownerUserId)
       );`,
+        },
+        {
+            version: 3,
+            name: 'an id for each version, and the ones a ratio was saved over',
+            up: `ALTER TABLE metric_versions ADD COLUMN id TEXT;
+      UPDATE metric_versions SET id = lower(hex(randomblob(16)));
+      -- A draft that changes owner may come to mean something else: what was saved over it meant the one before.
+      CREATE TRIGGER metric_versions_new_owner AFTER UPDATE OF ownerUserId ON metrics
+      WHEN NEW.ownerUserId <> OLD.ownerUserId
+      BEGIN
+        UPDATE metric_versions SET id = lower(hex(randomblob(16))) WHERE metric = NEW.name AND publishedAt IS NULL;
+      END;
+      -- The release before this one writes neither ids nor parts, while both run.
+      CREATE TRIGGER metric_versions_make_id AFTER INSERT ON metric_versions WHEN NEW.id IS NULL
+      BEGIN
+        UPDATE metric_versions SET id = lower(hex(randomblob(16))) WHERE rowid = NEW.rowid;
+      END;
+      ALTER TABLE metric_revisions ADD COLUMN parts TEXT;
+      UPDATE metric_revisions SET parts = json_object('numerator', (SELECT part.id FROM metric_versions AS part
+          WHERE part.metric = json_extract(definition, '$.numerator.metric') COLLATE BINARY
+            AND part.version = json_extract(definition, '$.numerator.version')
+            AND (SELECT min(first.savedAt) FROM metric_revisions AS first
+              WHERE first.metric = part.metric AND first.version = part.version) <= metric_revisions.savedAt),
+        'denominator', (SELECT part.id FROM metric_versions AS part
+          WHERE part.metric = json_extract(definition, '$.denominator.metric') COLLATE BINARY
+            AND part.version = json_extract(definition, '$.denominator.version')
+            AND (SELECT min(first.savedAt) FROM metric_revisions AS first
+              WHERE first.metric = part.metric AND first.version = part.version) <= metric_revisions.savedAt))
+      WHERE json_extract(definition, '$.kind') = 'ratio';
+      -- A part it leaves as it was stays the version it was, there or not.
+      CREATE TRIGGER metric_revisions_keep_parts AFTER INSERT ON metric_revisions
+      WHEN NEW.parts IS NULL AND json_extract(NEW.definition, '$.kind') = 'ratio'
+      BEGIN
+        UPDATE metric_revisions SET parts = json_object('numerator', (SELECT CASE
+            WHEN json_extract(before.definition, '$.numerator.metric') = json_extract(NEW.definition, '$.numerator.metric')
+              AND json_extract(before.definition, '$.numerator.version') = json_extract(NEW.definition, '$.numerator.version')
+            THEN json_extract(before.parts, '$.numerator')
+            ELSE (SELECT part.id FROM metric_versions AS part
+              WHERE part.metric = json_extract(NEW.definition, '$.numerator.metric') COLLATE BINARY
+                AND part.version = json_extract(NEW.definition, '$.numerator.version')) END
+          FROM (SELECT 1) LEFT JOIN metric_revisions AS before ON before.metric = NEW.metric AND before.version = NEW.version
+            AND before.revision = (SELECT max(older.revision) FROM metric_revisions AS older
+              WHERE older.metric = NEW.metric AND older.version = NEW.version AND older.revision < NEW.revision)),
+          'denominator', (SELECT CASE
+            WHEN json_extract(before.definition, '$.denominator.metric') = json_extract(NEW.definition, '$.denominator.metric')
+              AND json_extract(before.definition, '$.denominator.version') = json_extract(NEW.definition, '$.denominator.version')
+            THEN json_extract(before.parts, '$.denominator')
+            ELSE (SELECT part.id FROM metric_versions AS part
+              WHERE part.metric = json_extract(NEW.definition, '$.denominator.metric') COLLATE BINARY
+                AND part.version = json_extract(NEW.definition, '$.denominator.version')) END
+          FROM (SELECT 1) LEFT JOIN metric_revisions AS before ON before.metric = NEW.metric AND before.version = NEW.version
+            AND before.revision = (SELECT max(older.revision) FROM metric_revisions AS older
+              WHERE older.metric = NEW.metric AND older.version = NEW.version AND older.revision < NEW.revision)))
+        WHERE metric = NEW.metric AND revision = NEW.revision;
+      END;`,
         },
     ],
 };

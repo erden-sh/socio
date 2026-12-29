@@ -95,6 +95,7 @@ import {
 import { liveProblems } from './checks.js';
 import {
     MetricMoved,
+    type MetricParts,
     type MetricPublish,
     type MetricRepository,
     type StoredMetric,
@@ -160,19 +161,38 @@ interface Access {
 }
 
 const pinKey = ({ metric, version }: MetricPin) => `${metric}@${version}`;
-/** What a stored definition reads: a dataset, or a ratio's two parts. Nothing for one this server can't tell. */
-function dataOf(definition: unknown): { dataset: string } | { parts: [MetricPin, MetricPin] } | undefined {
-    const def = readMetricDefinition(definition);
+/** A pin a stored ratio was saved with, and the id of the version it was then; null for none. */
+interface SavedPin extends MetricPin {
+    id: string | null;
+}
+/** What a stored version reads: a dataset, or a ratio's two parts. Nothing for one this server can't tell. */
+function dataOf(
+    version: Pick<StoredMetricVersion, 'definition' | 'parts'> | undefined,
+): { dataset: string } | { parts: [SavedPin, SavedPin] } | undefined {
+    const def = readMetricDefinition(version?.definition);
     if (def?.kind === 'ratio') {
-        return def.numerator && def.denominator ? { parts: [def.numerator, def.denominator] } : undefined;
+        const saved = (side: 'numerator' | 'denominator') => ({ ...def[side]!, id: version?.parts?.[side] ?? null });
+        return def.numerator && def.denominator ? { parts: [saved('numerator'), saved('denominator')] } : undefined;
     }
-    const dataset = (definition as { source?: { dataset?: unknown } } | null)?.source?.dataset;
+    const dataset = (version?.definition as { source?: { dataset?: unknown } } | null)?.source?.dataset;
     return typeof dataset === 'string' ? { dataset } : undefined;
 }
 const definitionOf = (version: StoredMetricVersion | undefined): MetricDefinition | undefined => {
     const def = readMetricDefinition(version?.definition);
     return def && def.kind !== 'unsupported' ? def : undefined;
 };
+/** The versions a ratio was saved over, for the parts a change leaves as they are. */
+function keptParts(base: StoredMetricVersion, def: MetricDefinition): Partial<MetricParts> {
+    const before = definitionOf(base);
+    const kept: Partial<MetricParts> = {};
+    for (const side of ['numerator', 'denominator'] as const) {
+        const [was, is] = [before?.[side], def[side]];
+        if (was && is && pinKey(was) === pinKey(is)) {
+            kept[side] = base.parts?.[side] ?? null;
+        }
+    }
+    return kept;
+}
 const isPublished = (version: Pick<StoredMetricVersion, 'publishedAt'>) => version.publishedAt !== null;
 
 /** What a check is for, beyond the definition itself. */
@@ -185,10 +205,21 @@ interface CheckFor {
     trying?: boolean;
     /** The drafts published with it (`pinKey`): it is going live, so its parts have to be too. */
     publishing?: ReadonlySet<string>;
+    /** The versions a ratio's parts have to be, where it was saved over them already; any other is gone. */
+    parts?: Partial<MetricParts>;
+}
+
+/** A definition checked: its problems, or its unit and, for a ratio, the versions its parts are. */
+interface Checked {
+    problems: SpecProblem[];
+    unit?: MetricUnit;
+    parts?: MetricParts;
 }
 
 /** A version something is published with: a draft at the revision checked, or one already published. */
 export interface PublishPin extends MetricPin {
+    /** What `Metrics.versionId` said it was when it was pinned: another version since is answered as none. */
+    versionId?: string;
     baseRevision?: number;
     /** What is published now already uses it, so an archived metric stays allowed. */
     inUse?: boolean;
@@ -217,6 +248,19 @@ export class Metrics {
         return { reader, reads: this.reads(reader), find };
     }
 
+    /**
+     * The version a pin means. A name and a number can be used again once a draft
+     * is discarded, so where the `id` it was then is known, another one that has
+     * them now is no more there than none.
+     */
+    private async pinned(access: Access, pin: MetricPin, id?: string | null) {
+        const metric = await access.find(pin.metric);
+        const version = metric?.versions.find((v) => v.version === pin.version);
+        return metric && version && (id === undefined || (id !== null && id === version.id))
+            ? { metric, version }
+            : undefined;
+    }
+
     /** The datasets a reader reads now: a person's, or what both they and their socio or plugin reach. */
     private reads(reader: DataReader): Access['reads'] {
         if (reader.kind === 'user' && reader.plugin === undefined) {
@@ -241,21 +285,20 @@ export class Metrics {
         if (!isPublished(version) && access.reader.userId !== metric.ownerUserId) {
             return false;
         }
-        const data = dataOf(version.definition);
+        const data = dataOf(version);
         if (!data || 'dataset' in data) {
             return !!data && access.reads(data.dataset);
         }
         for (const pin of data.parts) {
-            const part = await access.find(pin.metric);
-            const pinned = part?.versions.find((v) => v.version === pin.version);
+            const part = await this.pinned(access, pin, pin.id);
             // Someone else's draft under the same name is no more there for this person than none.
-            const there = pinned && (isPublished(pinned) || part!.ownerUserId === access.reader.userId);
+            const there = part && (isPublished(part.version) || part.metric.ownerUserId === access.reader.userId);
             if (!there && goneParts) {
                 continue;
             }
-            const under = dataOf(pinned?.definition);
+            const under = dataOf(part?.version);
             // A ratio's parts read a dataset: one that doesn't isn't followed further.
-            if (!under || 'parts' in under || !(await this.sees(access, part!, pinned!))) {
+            if (!under || 'parts' in under || !(await this.sees(access, part!.metric, part!.version))) {
                 return false;
             }
         }
@@ -268,9 +311,9 @@ export class Metrics {
         const metric = await access.find(name);
         const versions: StoredMetricVersion[] = [];
         for (const version of metric?.versions ?? []) {
-            // A draft ratio whose part was discarded stays its owner's to correct or discard.
+            // A ratio that lost a part stays its owner's to correct, discard or archive.
             if (
-                (await this.sees(access, metric!, version, { goneParts: !isPublished(version) })) ||
+                (await this.sees(access, metric!, version, { goneParts: metric!.ownerUserId === reader.userId })) ||
                 (isPublished(version) &&
                     (await this.ports.onDashboard?.(reader, { metric: name, version: version.version })))
             ) {
@@ -329,7 +372,9 @@ export class Metrics {
             }
             const versions: StoredMetricVersion[] = [];
             for (const version of metric.versions) {
-                if (await this.sees(access, metric, version, { goneParts: !isPublished(version) })) {
+                if (
+                    await this.sees(access, metric, version, { goneParts: metric.ownerUserId === access.reader.userId })
+                ) {
                     versions.push(version);
                 }
             }
@@ -359,15 +404,16 @@ export class Metrics {
 
     /** The datasets a version the reader sees reads, a ratio's through its parts. */
     private async datasets(access: Access, version: StoredMetricVersion): Promise<string[]> {
-        const data = dataOf(version.definition);
+        const data = dataOf(version);
         if (!data || 'dataset' in data) {
             return data ? [data.dataset] : [];
         }
         const parts = await Promise.all(
             data.parts.map(async (pin) => {
-                const metric = await access.find(pin.metric);
-                const part = metric?.versions.find((v) => v.version === pin.version);
-                return part && (await this.sees(access, metric!, part)) ? this.datasets(access, part) : [];
+                const part = await this.pinned(access, pin, pin.id);
+                return part && (await this.sees(access, part.metric, part.version))
+                    ? this.datasets(access, part.version)
+                    : [];
             }),
         );
         return parts.flat();
@@ -388,9 +434,9 @@ export class Metrics {
         const parts: { numerator?: ResolvedPart; denominator?: ResolvedPart } = {};
         for (const side of ['numerator', 'denominator'] as const) {
             const pin = def[side]!;
-            const pinned = (await access.find(pin.metric))?.versions.find((v) => v.version === pin.version);
-            const definition = definitionOf(pinned);
-            const unit = definition && definition.kind !== 'ratio' && (await this.unitNow(access, pinned!));
+            const part = await this.pinned(access, pin, version.parts?.[side] ?? null);
+            const definition = definitionOf(part?.version);
+            const unit = definition && definition.kind !== 'ratio' && (await this.unitNow(access, part!.version));
             if (!unit) {
                 return null;
             }
@@ -409,11 +455,11 @@ export class Metrics {
         if (canonicalJson(now) !== canonicalJson(version.unit)) {
             return { now };
         }
-        const data = dataOf(version.definition);
+        const data = dataOf(version);
         for (const pin of data && 'parts' in data ? data.parts : []) {
-            const part = (await access.find(pin.metric))?.versions.find((v) => v.version === pin.version);
+            const part = await this.pinned(access, pin, pin.id);
             // A percentage of amounts that no longer mean what they did is still a percentage.
-            if (part && (await this.unitChange(access, part))) {
+            if (part && (await this.unitChange(access, part.version))) {
                 return { now };
             }
         }
@@ -543,11 +589,7 @@ export class Metrics {
     }
 
     /** What keeps a definition of the right shape from being saved, or published, by this reader now; else its unit. */
-    private async check(
-        reader: DataReader,
-        def: MetricDefinition,
-        how: CheckFor,
-    ): Promise<{ problems: SpecProblem[]; unit?: MetricUnit }> {
+    private async check(reader: DataReader, def: MetricDefinition, how: CheckFor): Promise<Checked> {
         const access = this.access(reader);
         const problems: SpecProblem[] = [];
         if (!how.trying && (how.of === undefined ? await this.ports.repo.taken(def.metric) : def.metric !== how.of)) {
@@ -556,9 +598,6 @@ export class Metrics {
                     ? this.nameTaken()
                     : coded('$.metric', 'metric_renamed', 'A metric keeps its name: what uses it names it.'),
             );
-        }
-        if (how.of === undefined && !how.trying) {
-            problems.push(...(await this.stillPinned(access, { metric: def.metric, version: 1 })));
         }
         const fits =
             def.kind === 'ratio'
@@ -593,24 +632,26 @@ export class Metrics {
         return undefined;
     }
 
-    private async checkRatio(access: Access, def: MetricDefinition, how: CheckFor) {
+    private async checkRatio(access: Access, def: MetricDefinition, how: CheckFor): Promise<Checked> {
         const problems: SpecProblem[] = [];
         const parts: { numerator?: ResolvedPart; denominator?: ResolvedPart } = {};
+        const ids: MetricParts = { numerator: null, denominator: null };
         for (const side of ['numerator', 'denominator'] as const) {
             const pin = def[side]!;
             const name = pin.metric;
-            const metric = await access.find(name);
-            const version = metric?.versions.find((v) => v.version === pin.version);
-            const definition = definitionOf(version);
-            if (!definition || !(await this.sees(access, metric!, version!))) {
-                // `checkRatioParts` says there is none, whether it's missing or hidden.
+            const part = await this.pinned(access, pin, how.parts?.[side]);
+            const definition = definitionOf(part?.version);
+            if (!part || !definition || !(await this.sees(access, part.metric, part.version))) {
+                // `checkRatioParts` says there is none, whether it's missing, replaced or hidden.
                 continue;
             }
+            const { metric, version } = part;
+            ids[side] = version.id;
             const at = `$.${side}`;
-            if (metric!.archivedAt !== null && !how.wording) {
+            if (metric.archivedAt !== null && !how.wording) {
                 problems.push(coded(at, 'part_archived', `"${name}" is archived: use another metric.`, { name }));
             }
-            if (how.publishing && !isPublished(version!) && !how.publishing.has(pinKey(pin))) {
+            if (how.publishing && !isPublished(version) && !how.publishing.has(pinKey(pin))) {
                 problems.push(
                     coded(at, 'part_draft', `Version ${pin.version} of "${name}" is a draft: publish it first.`, {
                         name,
@@ -623,7 +664,7 @@ export class Metrics {
                 definition.kind === 'ratio'
                     ? ({ unit: 'number' } as const)
                     : liveProblems(this.ports.specs, access.reader, definition).unit;
-            const changed = unit && !how.wording && isPublished(version!) && (await this.unitChange(access, version!));
+            const changed = unit && !how.wording && isPublished(version) && (await this.unitChange(access, version));
             if (!unit || changed) {
                 problems.push(
                     coded(at, 'part_unfit', `"${name}" no longer fits its table: correct it first.`, { name }),
@@ -633,7 +674,7 @@ export class Metrics {
         }
         const ratio = checkRatioParts(def, parts);
         problems.push(...ratio.problems);
-        return { problems, ...(ratio.ok && !problems.length ? { unit: ratio.unit } : {}) };
+        return { problems, parts: ids, ...(ratio.ok && !problems.length ? { unit: ratio.unit } : {}) };
     }
 
     // Figures ------------------------------------------------------------------
@@ -671,8 +712,7 @@ export class Metrics {
         const pins = [def.numerator!, def.denominator!];
         const access = this.access(reader);
         const side = async (pin: MetricPin) => {
-            const part = (await access.find(pin.metric))?.versions.find((v) => v.version === pin.version);
-            const definition = definitionOf(part);
+            const definition = definitionOf((await this.pinned(access, pin))?.version);
             if (!definition || definition.kind === 'ratio') {
                 throw notFound();
             }
@@ -800,10 +840,10 @@ export class Metrics {
         const max = METRIC_API_LIMITS.agentDrafts;
         const made = await this.checkedTwice(
             () => this.fitting(reader, checked.definition, {}),
-            (unit) =>
+            (fits) =>
                 this.ports.repo.insert(
                     { name, ownerUserId: writer.userId, createdFor: agent ? writer.userId : null },
-                    this.saved(writer, checked.definition, unit),
+                    this.saved(writer, checked.definition, fits),
                     agent ? { agentDraftLimit: max } : {},
                 ),
         );
@@ -821,13 +861,13 @@ export class Metrics {
         return this.read(reader, name);
     }
 
-    /** The unit of a definition that may be saved; its problems thrown. */
-    private async fitting(reader: DataReader, def: MetricDefinition, how: CheckFor): Promise<MetricUnit> {
-        const { problems, unit } = await this.check(reader, def, how);
+    /** The unit and the parts of a definition that may be saved; its problems thrown. */
+    private async fitting(reader: DataReader, def: MetricDefinition, how: CheckFor) {
+        const { problems, unit, parts } = await this.check(reader, def, how);
         if (problems.length || !unit) {
             throw invalid(problems);
         }
-        return unit;
+        return { unit, parts };
     }
 
     /**
@@ -841,7 +881,11 @@ export class Metrics {
         return this.ports.repo.together(async () => write(await check()));
     }
 
-    private saved(writer: DataWriter, definition: MetricDefinition, unit: MetricUnit) {
+    private saved(
+        writer: DataWriter,
+        definition: MetricDefinition,
+        { unit, parts }: { unit: MetricUnit; parts?: MetricParts },
+    ) {
         return {
             definition,
             formula: formulaKey(definition),
@@ -849,6 +893,7 @@ export class Metrics {
             savedBy: writer.userId,
             savedAt: this.now(),
             savedVia: writerVia(writer),
+            parts: parts ?? null,
         };
     }
 
@@ -863,8 +908,8 @@ export class Metrics {
         const reader = writerReader(writer);
         const version = await this.checkedTwice(
             () => this.toSave(writer, name, body),
-            async ({ version, definition, unit }) => {
-                const save = this.saved(writer, definition, unit);
+            async ({ version, definition, ...fits }) => {
+                const save = this.saved(writer, definition, fits);
                 if (!(await this.ports.repo.save(name, version, save, body.baseRevision))) {
                     throw await this.conflict(reader, name);
                 }
@@ -882,11 +927,11 @@ export class Metrics {
             throw invalid(checked.problems);
         }
         const { definition } = checked;
-        const { version, problems, unit } = await this.change(writer, metric, body.version, definition);
+        const { version, problems, unit, parts } = await this.change(writer, metric, body.version, definition);
         if (problems.length || !unit) {
             throw invalid(problems);
         }
-        return { version, definition, unit };
+        return { version, definition, unit, parts };
     }
 
     /** A change of a version of the person's own metric: which version it would be, with its problems or its unit. */
@@ -895,7 +940,7 @@ export class Metrics {
         metric: StoredMetricWithVersions,
         from: number,
         definition: MetricDefinition,
-    ): Promise<{ version: number; problems: SpecProblem[]; unit?: MetricUnit }> {
+    ): Promise<Checked & { version: number }> {
         const reader = writerReader(writer);
         if (metric.archivedAt !== null) {
             throw this.isArchived();
@@ -934,14 +979,15 @@ export class Metrics {
             }
             version = Math.max(...all.map((v) => v.version)) + 1;
         }
-        const { problems, unit } = await this.check(reader, definition, { of: metric.name, wording });
+        const { problems, unit, parts } = await this.check(reader, definition, {
+            of: metric.name,
+            wording,
+            ...(draftsOnly(writer) ? { parts: keptParts(base, definition) } : {}),
+        });
         if (!wording) {
             problems.push(...(await this.sameMeaning(access, all, definition)));
         }
-        if (version !== base.version) {
-            problems.push(...(await this.stillPinned(access, { metric: metric.name, version })));
-        }
-        return { version, problems, ...(unit && !problems.length ? { unit } : {}) };
+        return { version, problems, ...(parts ? { parts } : {}), ...(unit && !problems.length ? { unit } : {}) };
     }
 
     /** A metric's versions, newest first, those over data its owner no longer reads too: what a new one is compared with. */
@@ -971,11 +1017,10 @@ export class Metrics {
               ];
     }
 
-    /** The person's draft ratios over a version, and which of them this reader sees. */
-    private async draftsOver(access: Access, pin: MetricPin) {
-        const all = await this.ports.repo.draftsUsing(access.reader.userId, pin.metric, pin.version);
+    /** The person's draft ratios saved over a version, those whose draft this reader sees. */
+    private async draftsOver(access: Access, versionId: string) {
         const seen: string[] = [];
-        for (const name of all) {
+        for (const name of await this.ports.repo.draftsUsing(access.reader.userId, versionId)) {
             // Its draft, not only a version of it: that is what names the part.
             const versions = await this.visible(access, name).then(
                 (metric) => metric.versions,
@@ -985,28 +1030,26 @@ export class Metrics {
                 seen.push(name);
             }
         }
-        return { any: all.length > 0, seen };
-    }
-
-    /** A new draft takes a discarded one's number only once no draft ratio of the person's means the old one by it. */
-    private async stillPinned(access: Access, pin: MetricPin): Promise<SpecProblem[]> {
-        const { any, seen } = await this.draftsOver(access, pin);
-        const { version } = pin;
-        const which = seen.length ? ` (${seen.map((name) => `"${name}"`).join(', ')})` : '';
-        return any
-            ? [
-                  coded(
-                      '$',
-                      'version_pinned',
-                      `Draft ratios${which} still use the version ${version} you discarded: change or discard them first.`,
-                      { version, metrics: seen.join(', ') },
-                  ),
-              ]
-            : [];
+        return seen;
     }
 
     private isArchived() {
         return new MetricError('This metric is archived. Restore it first.', 409, METRIC_ROUTE_CODES.archived);
+    }
+
+    /**
+     * The id of a version the reader sees, for what pins a draft (a dashboard):
+     * kept with the pin on the server, and given back as `PublishPin.versionId`,
+     * it stops the pin from meaning another version that has its name and number
+     * since. A 404 for one they can't see. Never answered to a client.
+     */
+    async versionId(who: string | DataReader, pin: MetricPin): Promise<string> {
+        const { versions } = await this.visible(this.access(who), pin.metric);
+        const id = versions.find((version) => version.version === pin.version)?.id;
+        if (!id) {
+            throw notFound();
+        }
+        return id;
     }
 
     /** One draft published by its owner; one already published is answered as it is. */
@@ -1062,7 +1105,7 @@ export class Metrics {
             const access = this.access(reader);
             const seen = await this.visible(access, pin.metric);
             const version = seen.versions.find((v) => v.version === pin.version);
-            if (!version) {
+            if (!version || (pin.versionId !== undefined && pin.versionId !== version.id)) {
                 throw notFound();
             }
             if (isPublished(version)) {
@@ -1093,7 +1136,8 @@ export class Metrics {
             const wrong = [...checked.problems];
             if (checked.ok) {
                 const { definition } = checked;
-                const live = await this.check(reader, definition, { of: metric, publishing });
+                const parts = draft.parts ?? { numerator: null, denominator: null };
+                const live = await this.check(reader, definition, { of: metric, publishing, parts });
                 const all = await this.everyVersion(metric);
                 wrong.push(...live.problems, ...(await this.sameMeaning(this.access(reader), all, definition)));
                 if (live.unit) {
@@ -1224,20 +1268,20 @@ export class Metrics {
      * A draft thrown away: that version of a published metric, or the whole of
      * one never published, archived or not, whose name is then free. An agent or
      * a socio discards only a draft that nobody else saved. The answer names the
-     * person's other drafts that use it: they can't be published until they name
-     * another version, and until then no new draft takes this one's number.
+     * person's other drafts that use it: it is gone from them until the person
+     * saves them again, whatever has its name and number by then.
      */
     async discard(who: string | DataWriter, name: string, body: DiscardMetricBody): Promise<MetricDiscarded> {
         const writer = writerOf(who);
         const reader = writerReader(writer);
-        const gone = await this.checkedTwice(
+        const { gone, id } = await this.checkedTwice(
             () => this.toDiscard(writer, name, body),
-            async () => {
+            async (id) => {
                 const what = await this.ports.repo.discard(name, body.version, body.baseRevision);
                 if (!what) {
                     throw await this.conflict(reader, name);
                 }
-                return what;
+                return { gone: what, id };
             },
         );
         const freed = gone === 'metric';
@@ -1248,7 +1292,7 @@ export class Metrics {
             freed,
             // Whoever has a freed name since, it isn't what is left of this one.
             metric: freed ? null : await this.stillReads(reader, name),
-            usedBy: (await this.draftsOver(this.access(reader), pin)).seen,
+            usedBy: id ? await this.draftsOver(this.access(reader), id) : [],
         };
     }
 
@@ -1264,7 +1308,7 @@ export class Metrics {
         }
     }
 
-    /** Refuses a discard of what isn't the person's draft now, or isn't the agent's own. */
+    /** The id of the person's draft to discard; refused when it isn't theirs now, or isn't the agent's own. */
     private async toDiscard(writer: DataWriter, name: string, body: DiscardMetricBody) {
         const { versions } = await this.editable(writerReader(writer), name, body.baseRevision);
         const draft = versions.find((v) => v.version === body.version);
@@ -1286,5 +1330,6 @@ export class Metrics {
                 METRIC_ROUTE_CODES.notItsDraft,
             );
         }
+        return draft.id;
     }
 }

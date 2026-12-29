@@ -38,7 +38,7 @@ export async function approvalsView(
             .capabilities()
             .filter((item) => delegated || !(Object.values(SOCIO_ACCESS_CAPABILITIES) as string[]).includes(item.id)),
         // Asked for by status: a hundred newer decided ones never hide one still waiting.
-        pending: await approvals.list(userId, { status: 'pending', limit: 500 }),
+        pending: await approvals.list(userId, { status: 'pending' }),
         recent: recent.filter((item) => item.status !== 'pending').slice(0, 50),
         policies: await approvals.policies(userId),
         audit: await approvals.auditFor(userId, 100),

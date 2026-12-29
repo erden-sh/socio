@@ -18,7 +18,10 @@
 //   "Payouts" block answers her `no_access`;
 // - "Space orders", Ada's own in the Space, published, which she may return to
 //   draft or unshare; and "Order quality", her draft there, whose blocking
-//   check (every order has a region) fails, so it can't be published.
+//   check (every order has a region) fails, so it can't be published;
+// - "Returns", Ada's, published in no Space, over her own small dataset. A row
+//   added after it was published breaks its blocking check, so it can't be
+//   shared to a Space.
 
 import { randomUUID } from 'node:crypto';
 
@@ -31,6 +34,7 @@ export const DRAFT_DASHBOARD = 'Ideas';
 export const SPACE_DASHBOARD = 'Team sales';
 export const OWN_SPACE_DASHBOARD = 'Space orders';
 export const FAILING_DASHBOARD = 'Order quality';
+export const STALE_DASHBOARD = 'Returns';
 /** The Space dashboard's block over Ben's payouts, which Ada can't read. */
 export const NO_ACCESS_BLOCK = 'payouts';
 
@@ -141,23 +145,29 @@ function expecting(call) {
 }
 
 /**
+ * The data API as a person, through a token of theirs.
+ * @param {{ port: number }} server
+ * @param {(method: string, path: string, body?: unknown) => Promise<Response>} call
+ * @param {string} name the token's
+ */
+async function dataApi(server, call, name) {
+    const { token } = await expecting(call)(
+        'POST',
+        '/api/data/api-tokens',
+        { name, scopes: ['data:read', 'data:write', 'data:admin'], days: 30 },
+        201,
+    );
+    return bearer(server, token);
+}
+
+/**
  * A person's dataset with one table and its rows, through a data API token of theirs.
  * @param {{ port: number }} server
  * @param {(method: string, path: string, body?: unknown) => Promise<Response>} call
  * @param {{ name: string, description: string, spaceId?: string, table: string, columns: unknown[], rows: Record<string, unknown>[] }} plan
  */
 async function makeDataset(server, call, plan) {
-    const { token } = await expecting(call)(
-        'POST',
-        '/api/data/api-tokens',
-        {
-            name: `Seed ${plan.table}`,
-            scopes: ['data:read', 'data:write', 'data:admin'],
-            days: 30,
-        },
-        201,
-    );
-    const data = bearer(server, token);
+    const data = await dataApi(server, call, `Seed ${plan.table}`);
     const dataset = await data('POST', '/api/data/datasets', {
         name: plan.name,
         description: plan.description,
@@ -180,6 +190,11 @@ const ORDER_COLUMNS = [
     { name: 'region', type: 'TEXT' },
     { name: 'category', type: 'TEXT' },
     { name: 'status', type: 'TEXT' },
+];
+
+const RETURN_COLUMNS = [
+    { name: 'id', type: 'TEXT', primaryKey: true },
+    { name: 'region', type: 'TEXT' },
 ];
 
 const PAYOUT_COLUMNS = [
@@ -438,30 +453,36 @@ const draftDefinition = {
 };
 
 /**
- * One tile over the orders, with a check that some of them fail: every order has a region.
- * @param {string} orders the orders' dataset
+ * One tile that counts a table's rows, with a check that each has a region.
+ * @param {string} dataset
  * @param {string} title
  * @param {boolean} blocks whether the check blocks publishing
+ * @param {{ table: string, label: string, check: string }} [over] the table, and its words
  */
-const ordersDefinition = (orders, title, blocks) => ({
+const ordersDefinition = (
+    dataset,
+    title,
+    blocks,
+    over = { table: 'orders', label: 'Orders', check: 'Every order has a region' },
+) => ({
     schema: 1,
     title,
     timeZone: 'workspace',
-    sources: { orders: { dataset: orders, table: 'orders' } },
+    sources: { orders: { dataset, table: over.table } },
     layout: { rows: [{ blocks: ['kpis'] }, { blocks: ['checks'] }] },
     blocks: {
         kpis: {
             type: 'tiles',
-            title: 'All orders',
+            title: 'All of them',
             query: { source: 'orders', measures: [{ name: 'orders', op: 'count' }] },
-            tiles: [{ measure: 'orders', label: 'Orders' }],
+            tiles: [{ measure: 'orders', label: over.label }],
         },
         checks: { type: 'checks', title: 'Data confidence', checks: ['every_region'] },
     },
     checks: [
         {
             name: 'every_region',
-            label: 'Every order has a region',
+            label: over.check,
             ...(blocks ? { onFail: 'block' } : {}),
             count: { source: 'orders', where: { field: 'region', op: 'is_empty' }, expect: 'zero' },
         },
@@ -519,7 +540,8 @@ async function benScratchTable(server, ben, spaceId) {
 /**
  * Seeds workspace A's dashboards: Ada's orders shared in her Space and her own payouts, Ben's own
  * payouts, Ada's personal dashboard and draft, Ben's dashboard in Ada's Space, published, and
- * Ada's two there: one published, one a draft whose blocking check fails.
+ * Ada's two there: one published, one a draft whose blocking check fails; and Ada's published one in no
+ * Space, whose blocking check fails since.
  * Returns their ids.
  * @param {{ port: number, letter: string, space: string }} server
  * @param {(method: string, path: string, body?: unknown) => Promise<Response>} ada signedIn's caller
@@ -589,6 +611,31 @@ export async function seedDashboards(server, ada, ben, say) {
     const ownId = await inSpace(ordersDefinition(orders, OWN_SPACE_DASHBOARD, false));
     await asAda('POST', `/api/dashboards/${encodeURIComponent(ownId)}/publish`, {});
     const failingId = await inSpace(ordersDefinition(orders, FAILING_DASHBOARD, true));
+    const returns = await makeDataset(server, ada, {
+        name: 'Acme returns',
+        description: 'Made-up returns.',
+        table: 'returns',
+        columns: RETURN_COLUMNS,
+        rows: ['West', 'Midwest', 'West'].map((region, i) => ({ id: `ret-${i + 1}`, region })),
+    });
+    const stale = await asAda(
+        'POST',
+        '/api/dashboards',
+        {
+            definition: ordersDefinition(returns, STALE_DASHBOARD, true, {
+                table: 'returns',
+                label: 'Returns',
+                check: 'Every return has a region',
+            }),
+        },
+        201,
+    );
+    await asAda('POST', `/api/dashboards/${encodeURIComponent(stale.dashboard.id)}/publish`, {});
+    // Its check passed until now.
+    const data = await dataApi(server, ada, 'Seed a late return');
+    await data('POST', `/api/data/datasets/${encodeURIComponent(returns)}/tables/returns/rows`, {
+        rows: [{ id: 'ret-4', region: null }],
+    });
     // What the phone will see: Ada can't read Ben's payouts.
     const run = await asAda('POST', `/api/dashboards/${encodeURIComponent(team.dashboard.id)}/run`, {});
     if (run.blocks?.[NO_ACCESS_BLOCK]?.status !== 'no_access') {
@@ -602,7 +649,7 @@ export async function seedDashboards(server, ada, ben, say) {
         );
     }
     say(
-        `${server.letter}: dashboards "${PERSONAL_DASHBOARD}" (${personal.dashboard.id}), draft "${DRAFT_DASHBOARD}" (${draft.dashboard.id}), "${SPACE_DASHBOARD}" in "${server.space}" (${team.dashboard.id}, its "${NO_ACCESS_BLOCK}" block no_access for Ada), "${OWN_SPACE_DASHBOARD}" (${ownId}) and draft "${FAILING_DASHBOARD}" (${failingId}) there, Ada's`,
+        `${server.letter}: dashboards "${PERSONAL_DASHBOARD}" (${personal.dashboard.id}), draft "${DRAFT_DASHBOARD}" (${draft.dashboard.id}), "${SPACE_DASHBOARD}" in "${server.space}" (${team.dashboard.id}, its "${NO_ACCESS_BLOCK}" block no_access for Ada), "${OWN_SPACE_DASHBOARD}" (${ownId}) and draft "${FAILING_DASHBOARD}" (${failingId}) there, Ada's, and her "${STALE_DASHBOARD}" (${stale.dashboard.id})`,
     );
     return {
         personalId: personal.dashboard.id,
@@ -610,6 +657,7 @@ export async function seedDashboards(server, ada, ben, say) {
         spaceDashboardId: team.dashboard.id,
         ownSpaceDashboardId: ownId,
         failingDraftId: failingId,
+        staleId: stale.dashboard.id,
         spaceId: space.id,
         ordersDatasetId: orders,
     };

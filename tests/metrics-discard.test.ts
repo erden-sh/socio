@@ -60,7 +60,7 @@ it('discards a draft version, or a metric never published with its name', async 
     expect((await make(f, refunds(f.sales), 'bob')).ownerUserId).toBe('bob');
 });
 
-it('keeps a ratio over a discarded draft in its owner’s hands, and its number from the next draft', async () => {
+it('keeps a ratio over a discarded draft in its owner’s hands, whatever takes its place', async () => {
     const f = await fixture();
     await published(f, flow(f.sales));
     const next = flow(f.sales, 'gross_sales', { exclude: [] });
@@ -69,19 +69,21 @@ it('keeps a ratio over a discarded draft in its owner’s hands, and its number 
     const over = (version: number) => rate(1, { denominator: { metric: 'gross_sales', version } });
     await make(f, over(2));
     await f.service.discard('alice', 'gross_sales', { version: 2, baseRevision: 3 });
-    // A new version 2 would be another figure under the ratio.
-    const again = { version: 1, baseRevision: 4, definition: next };
-    await expect(f.service.save('alice', 'gross_sales', again)).rejects.toMatchObject({
-        extra: { problems: [{ code: 'version_pinned', params: { version: 2, metrics: 'refund_rate' } }] },
-    });
-    // Its owner still opens the ratio, corrects it, and then has the number back.
+    // A new version 2 is another figure: not the ratio's part, though it has its number.
+    const again = await f.service.save('alice', 'gross_sales', { version: 1, baseRevision: 4, definition: next });
+    expect(again.metric.version).toBe(2);
+    const pins = ['refund_rate', 'refunds', 'gross_sales'].map((metric) => ({
+        metric,
+        version: metric === 'gross_sales' ? 2 : 1,
+    }));
+    expect(await problems(f.service.preparePublish('alice', pins))).toEqual(['$.denominator no_metric']);
+    expect((await f.service.discard('alice', 'gross_sales', { version: 2, baseRevision: 5 })).usedBy).toEqual([]);
+    // Its owner still opens the ratio and corrects it.
     expect((await f.service.read('alice', 'refund_rate')).metric.definition).toEqual(over(2));
     await expect(f.service.read('bob', 'refund_rate')).rejects.toMatchObject(NOT_FOUND);
     await f.service.save('alice', 'refund_rate', { version: 1, baseRevision: 1, definition: over(1) });
-    expect((await f.service.save('alice', 'gross_sales', again)).metric.version).toBe(2);
-    // The same for a whole metric; someone else may take its name, and the ratio stays Alice's to discard.
+    // The same for a whole metric whose name someone else takes; the ratio stays Alice's to discard.
     await f.service.discard('alice', 'refunds', { version: 1, baseRevision: 1 });
-    expect(await problems(make(f, refunds(f.sales)))).toEqual(['$ version_pinned']);
     await make(f, refunds(f.sales), 'bob');
     expect((await f.service.read('alice', 'refund_rate')).metric.version).toBe(1);
     expect(await problems(publish(f, 'refund_rate', 1, 2))).toEqual(['$.numerator no_metric']);
@@ -91,14 +93,10 @@ it('keeps a ratio over a discarded draft in its owner’s hands, and its number 
 it('names to a socio no draft ratio over data it can’t reach', async () => {
     const f = await fixture();
     await published(f, flow(f.ledger));
-    const mine = refunds(f.sales);
-    await make(f, mine, f.socio);
+    await make(f, refunds(f.sales), f.socio);
     await make(f, rate());
     const gone = await f.service.discard(f.socio, 'refunds', { version: 1, baseRevision: 1 });
     expect(gone.usedBy).toEqual([]);
-    const refused = await f.service.create(f.socio, { definition: mine }).catch((e: unknown) => e);
-    expect(refused).toMatchObject({ extra: { problems: [{ code: 'version_pinned', params: { metrics: '' } }] } });
-    expect(JSON.stringify((refused as { extra: unknown }).extra)).not.toContain('refund_rate');
 });
 
 it('lets an agent discard only a draft it made alone', async () => {
