@@ -1929,7 +1929,7 @@ it('publishes only the version the person saw, before any check runs, and as sav
     });
     // In the form this client reads.
     expect(JSON.stringify(behind.current.definition)).not.toContain('onFail');
-    for (const wrong of [{ baseVersion: 0 }, { baseVersion: '2' }, { baseVersion: null }, '{"baseVersion": 2']) {
+    for (const wrong of [{ baseVersion: 0 }, { baseVersion: '2' }, { baseVersion: null }, '{"baseVersion": 2', ' \n']) {
         expect(await codeOf(publish(wrong), 400)).toBe('dashboards.bad_request');
     }
     expect(ran).not.toHaveBeenCalled();
@@ -1955,7 +1955,13 @@ it('counts who would see a draft once published where it is, for the person who 
     expect(await json(f.alice(ask('')))).toEqual({ schema: 1, people: 1, withoutData: 0 });
     expect(await json(f.alice(ask('?as=published')))).toEqual({ schema: 1, people: 2, withoutData: 1 });
     expect(await codeOf(f.bob(ask('?as=published')), 404)).toBe('dashboards.not_found');
-    for (const query of [`?as=published&space=${f.spaceId}`, '?as=draft', '?as=']) {
+    for (const query of [
+        `?as=published&space=${f.spaceId}`,
+        '?as=published&space=',
+        '?as=published&space',
+        '?as=draft',
+        '?as=',
+    ]) {
         expect(await codeOf(f.alice(ask(query)), 400), query).toBe('dashboards.bad_request');
     }
     // In no Space, publishing shows it to nobody else.

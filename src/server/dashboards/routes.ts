@@ -166,7 +166,7 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
         limit,
         answer(async (c, userId) => {
             // Older clients and scripts send no body, or one without a version.
-            const sentBody = (await c.req.text()).trim() ? await body(c, publishDashboardBody) : {};
+            const sentBody = (await c.req.text()) ? await body(c, publishDashboardBody) : {};
             return sentIn(c, await service.publish(userId, c.req.param('id')!, sentBody));
         }),
     );
@@ -195,12 +195,14 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
     app.get(
         '/dashboards/:id/audience',
         answer((c, userId) => {
-            const to = c.req.query('space') || undefined;
-            const as = c.req.query('as');
-            if (as !== undefined && (as !== 'published' || to !== undefined)) {
+            const { space, as } = c.req.query();
+            if (as !== undefined && (as !== 'published' || space !== undefined)) {
                 throw badRequest();
             }
-            return service.audience(userId, c.req.param('id')!, { to, published: as === 'published' });
+            return service.audience(userId, c.req.param('id')!, {
+                to: space || undefined,
+                published: as === 'published',
+            });
         }),
     );
     app.get(
