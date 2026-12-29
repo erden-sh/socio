@@ -29,6 +29,32 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Summary
+
+Steps a socio couldn't complete now show in the chat as failed with the reason, and checking a dashboard too often says so instead of failing. Asking your socio to move a block on the early-access Home canvas now puts it where you asked.
+
+- Chat steps that didn't do anything show as failed, with the reason (analytics-1)
+- Checking a dashboard too often says so instead of "Request failed (500)" (analytics-1)
+- Home (early access): moving a block by asking your socio puts it where you asked (socio-196)
+
+### Changed
+
+- **Steps in a chat that didn't do anything show as failed**, with the reason: an item the board refused, or didn't file because a similar one exists, an approval the automatic review denied, a notification that reached nobody, and a handoff refused in a room. The phone app needs a build with this change. (analytics-1)
+
+- **For agents:** when a job that runs until done has run, `job_status` answers `{ longRun: { … } }`, as `job_run` does, not those fields at the top level. Looking up a job that failed no longer shows the lookup as failed. (analytics-1)
+
+### Fixed
+
+- Checking a dashboard too often says so (`429`, "Too many dashboard checks: at most 30 a minute"), not "Request failed (500)". The text and the last problems found stay on the screen. (analytics-1)
+
+- Home (early access): asking your socio to move a block on the canvas now puts it where you asked. (socio-196)
+
+- Inference: saved provider reasoning is carried only within the person's own turns.
+
+### Upgrading
+
+- Metrics and Erden projects are still in development: leave `metrics` and `erden-projects` off. This release adds to metrics only behind that flag. No migrations and no settings to add or change. (analytics-1)
+
 ## v0.79.0 (2026-12-29)
 
 Dashboards can stop a publish when a check fails, go back to draft or out of their Space, and be edited with JSON and SQL highlighted. A new Home page is ready as early access, off until an admin turns it on, and chat messages now send from a plain-HTTP address.
