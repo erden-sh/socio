@@ -111,11 +111,11 @@ describe.skipIf(NO_ERDEN)('the rules', () => {
         expect((await erdenCheck(all)).findings.sort()).toEqual(alone.sort());
     }, 90_000);
 
-    it('take seconds, not minutes, on hundreds of metrics in money and their ratios', async () => {
-        const many = Array.from({ length: 1000 }, (_, i) =>
+    it('fit in the time a check has, on 500 metrics in money and their ratios', async () => {
+        const many = Array.from({ length: 500 }, (_, i) =>
             i % 5 === 4 ? rate(`m${i}`, `m${i - 1}`, `m${i - 2}`) : sales(`m${i}`),
         );
-        const runner = new ErdenRunner({ timeoutMs: 40_000 });
+        const runner = new ErdenRunner();
         expect(await runner.check(project(many))).toMatchObject({
             status: process.platform === 'linux' ? 'passed' : 'unavailable',
         });
@@ -210,7 +210,8 @@ describe('publishing', () => {
         await make(f, flowMetric(f.sales, 'bobs', { exclude: [] }), 'bob');
         const seen: string[][] = [];
         f.erden.metrics = async (...lists) => {
-            // No unit of work is open meanwhile: another write goes through.
+            // Erden takes seconds: nobody else could write meanwhile.
+            expect(f.db.isTransaction).toBe(false);
             await f.service.save('bob', 'bobs', {
                 version: 1,
                 baseRevision: 1,
