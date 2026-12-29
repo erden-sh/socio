@@ -57,6 +57,7 @@ export const MENU_SYMBOLS: Readonly<Record<string, string>> = {
     // A dashboard's ⋯ (src/shell/dashboard-actions.ts).
     'dashboard-draft': 'arrow.uturn.backward',
     'dashboard-unshare': 'person.2.slash',
+    'dashboard-share': 'person.2',
     'workspace-settings': 'gearshape',
     'remove-workspace': 'rectangle.portrait.and.arrow.right',
     'reorder-workspaces': 'arrow.up.arrow.down',

@@ -219,10 +219,16 @@ it('runs a spoken turn through the socio and speaks the reply from the speech se
     await until(() => of(call.events, 'ready').length === 1);
     expect(of(call.events, 'ready')[0].speech).toBe(true);
     expect(f.workspace.call(id).status).toBe('active');
-    // The key goes to the transcription server's socket, and nothing else of Bob's.
+    // The key goes to the transcription server's socket, with what opens any socket: no cookie, and nothing of Bob's.
     expect(f.fake.handshakes[0].path).toBe('/v1/realtime');
-    expect(f.fake.handshakes[0].headers.authorization).toBe(`Bearer ${KEY}`);
-    expect(JSON.stringify(f.fake.handshakes[0].headers)).not.toContain('bob');
+    expect(f.fake.handshakes[0].headers).toEqual({
+        authorization: `Bearer ${KEY}`,
+        connection: 'Upgrade',
+        host: expect.stringMatching(/^127\.0\.0\.1:\d+$/),
+        'sec-websocket-key': expect.any(String),
+        'sec-websocket-version': '13',
+        upgrade: 'websocket',
+    });
     expect(f.fake.received[0]).toMatchObject({
         type: 'transcription_session.update',
         session: {

@@ -47,6 +47,8 @@ export interface SurfaceNow {
     canvasRect: (id: string) => Rect;
     /** The document with every place spelled out as it is drawn: what a change starts from. */
     materialized: () => HomeLayout;
+    /** The stored layout now; null: the default. */
+    stored: HomeLayout | null;
 }
 
 const HOLD_MS = 380;
@@ -82,7 +84,15 @@ export function useGesture({
     setSelected: (id: string | undefined) => void;
     handlers: {
         add: (block: NewBlock) => void;
-        commit: (next: HomeLayout, label: string, from: HomeLayout, touched: string[], moved?: string[]) => void;
+        commit: (
+            next: HomeLayout,
+            label: string,
+            from: HomeLayout,
+            touched: string[],
+            moved?: string[],
+            /** The stored layout `next` was built on, when that may no longer be the current one. */
+            seen?: HomeLayout | null,
+        ) => void;
         label: (what: 'added' | 'resized' | 'moved', type: string) => string;
     };
 }) {
@@ -134,6 +144,8 @@ export function useGesture({
             const now = live.current;
             let base = now.shownDoc;
             const from = now.materialized();
+            // Kept until the release: what changes meanwhile is merged, not overwritten.
+            const seen = now.stored;
             let blockId = id!;
             let start: Rect;
             let others = now.resting.order;
@@ -183,6 +195,7 @@ export function useGesture({
             return {
                 base,
                 from,
+                seen,
                 id: blockId,
                 type,
                 item,
@@ -402,9 +415,14 @@ export function useGesture({
                 if (edge && LISTS.has(s.type)) {
                     rect.h = listHeight(Math.min(20, rowsFit(rect.h + ROW / 2)));
                 }
-                handlers.commit(canvasDoc(s.base, now.items, now.canvasRect, { id: s.id, rect }), label, s.from, [
-                    s.id,
-                ]);
+                handlers.commit(
+                    canvasDoc(s.base, now.items, now.canvasRect, { id: s.id, rect }),
+                    label,
+                    s.from,
+                    [s.id],
+                    edge ? [] : [s.id],
+                    s.seen,
+                );
             } else {
                 const order = pack(g.items!, now.width, now.phone).order;
                 const tall = edge && !NATURAL.has(s.type) && edge !== 'e' && edge !== 'w';
@@ -420,6 +438,7 @@ export function useGesture({
                     [s.id],
                     // A stretch is no move: it never undoes one made elsewhere.
                     edge ? [] : [s.id],
+                    s.seen,
                 );
                 if (now.phone) {
                     // The page unfolds again: stay with what was just put down.

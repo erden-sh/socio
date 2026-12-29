@@ -992,7 +992,12 @@ export class ApprovalService implements ApprovalsShape {
         await this.expire();
         const rows = await this.repos.requests.list(userId, {
             ...filter,
-            limit: Math.min(filter.limit ?? 100, 500),
+            // What waits for a decision is listed whole unless a number is asked for: there is no
+            // further page to find the rest on.
+            limit:
+                filter.status === 'pending' && filter.limit === undefined
+                    ? Number.MAX_SAFE_INTEGER
+                    : Math.min(filter.limit ?? 100, 500),
         });
         return Promise.all(rows.map((row) => this.view(row)));
     }

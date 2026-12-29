@@ -167,7 +167,14 @@ export const stored = async (f: MetricsWorld, definition: Record<string, unknown
     const def = definition as unknown as MetricDefinition;
     const unit: MetricUnit | undefined =
         def.kind === 'ratio' ? { unit: 'percent' } : liveProblems(f.specs, { kind: 'user', userId: owner }, def).unit;
-    const save = { definition, formula: formulaKey(def), unit: unit!, savedBy: owner, savedAt: 1, savedVia: null };
+    const save = {
+        definition,
+        formula: formulaKey(def),
+        unit: unit!,
+        savedBy: owner,
+        savedAt: 1,
+        savedVia: null,
+    };
     expect(await f.repo.insert({ name: def.metric, ownerUserId: owner, createdFor: null }, save)).toBe('made');
 };
 /** Its draft published as it was saved, through the store: what publishing checks is the service's. */

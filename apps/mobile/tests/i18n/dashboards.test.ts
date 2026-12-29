@@ -119,7 +119,7 @@ describe('dashboards in another language', () => {
     it('asks before an action in plain words, with none of the web’s tags, and says what came of it', () => {
         const at = { status: 'published', spaceId: 'everyday' } as const;
         const lines = ([1, 3, 0, null] as const).map((others) =>
-            say(en, dashboardQuestion('unshare', at, 'Everyday', others).message[0]!),
+            say(en, dashboardQuestion('unshare', at, 'Everyday', { others, withoutData: 0 }).message[0]!),
         );
         expect(lines).toEqual([
             '1 person loses access: everyone in Everyday except you.',

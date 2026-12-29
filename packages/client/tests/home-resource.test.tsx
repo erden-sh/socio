@@ -51,6 +51,17 @@ it('drops what was read as soon as any read is refused, whatever is still on its
         act(() => void window.dispatchEvent(new Event('focus')));
         await asked.at(-1)!(200);
         expect(seen.status).toBe('ready');
+
+        // The same when the newer read answered before the refusal arrived.
+        act(() => void window.dispatchEvent(new Event('focus')));
+        const older = asked.at(-1)!;
+        act(() => void window.dispatchEvent(new Event('focus')));
+        await asked.at(-1)!(late);
+        await older(404);
+        expect([seen.status, seen.value]).toEqual(['gone', undefined]);
+        act(() => void window.dispatchEvent(new Event('focus')));
+        await asked.at(-1)!(200);
+        expect(seen.status).toBe('ready');
     }
     act(() => root.unmount());
     vi.unstubAllGlobals();
