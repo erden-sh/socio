@@ -12,6 +12,7 @@ import {
     metricsWorld,
     NOT_FOUND,
     problems,
+    publishAll,
     published,
     publishMetric as publish,
     ratioMetric as rate,
@@ -76,7 +77,7 @@ it('keeps a ratio over a discarded draft in its owner’s hands, whatever takes 
         metric,
         version: metric === 'gross_sales' ? 2 : 1,
     }));
-    expect(await problems(f.service.preparePublish('alice', pins))).toEqual(['$.denominator no_metric']);
+    expect(await problems(publishAll(f, pins))).toEqual(['$.denominator no_metric']);
     expect((await f.service.discard('alice', 'gross_sales', { version: 2, baseRevision: 5 })).usedBy).toEqual([]);
     // Its owner still opens the ratio and corrects it.
     expect((await f.service.read('alice', 'refund_rate')).metric.definition).toEqual(over(2));

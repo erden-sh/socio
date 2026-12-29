@@ -34,6 +34,7 @@ import {
     type MetricKind,
     type MoneyBasis,
 } from './definition.js';
+import type { MetricSampleState, SampleNote } from './samples.js';
 import type { AmountUnit, MetricUnit, UnitCheck } from './units.js';
 
 export type MetricPin = z.infer<typeof metricPin>;
@@ -90,10 +91,12 @@ export const METRIC_ROUTE_CODES = {
     noData: 'metrics.no_data',
     /** 409: a column's unit changed since the version was saved: its figures would be in something else. */
     unitChanged: 'metrics.unit_changed',
-    /** 400: a balance asked for a range before today, or for steps: only its value now is known. */
+    /** 400: a draft's balance asked for a range before today, or for steps: only published ones are recorded. */
     noPast: 'metrics.no_past',
     /** 429: more than `max` definitions checked in a minute. */
     checkLimit: 'metrics.check_limit',
+    /** 409: too many publish at once, or what these metrics use kept changing: the same request may pass in a moment. */
+    checkAgain: 'metrics.check_again',
 } as const;
 export type MetricRouteCode = (typeof METRIC_ROUTE_CODES)[keyof typeof METRIC_ROUTE_CODES];
 
@@ -141,6 +144,16 @@ export interface MetricSummary {
     canEdit: boolean;
     /** Its owner has left or can't read its data now, and the person asking is an admin who can: they may take it over. */
     canTakeOver?: true;
+    /** Of a level's newest published version, for its owner and admins: whether its nightly value is still recorded. */
+    recording?: MetricRecording;
+}
+
+/** Since when a level is recorded; nothing when it never was. It says nothing of the data itself. */
+export interface MetricRecording {
+    /** The first day with a value. */
+    since?: string;
+    /** The first day without one since the last that has one, and why; without a reason, nothing was tried. */
+    stopped?: { since: string; why?: Exclude<MetricSampleState, 'taken'> };
 }
 
 /** One save of a version, by the words it gave it. */
@@ -277,6 +290,8 @@ export interface MetricFigure extends Pick<
     | 'at'
 > {
     metric: MetricSummary;
+    /** Of a level, or a ratio over one, in the past: the day its value is from, or why there is none. */
+    sample?: SampleNote;
 }
 
 /**
@@ -299,12 +314,12 @@ export interface MetricTry {
     parts: Array<{ name: string; version?: number; value: number | null; unit: AmountUnit }>;
     /** A ratio's parts that leave something out, by the versions counted: what the ratio itself leaves out. */
     partsLeaveOut?: Array<MetricPin & { leavesOut: string[] }>;
-    /** With `bucket`: the figure of every step (`metrics.too_many_steps` when they are too many), by its first day. Not for a balance, or a ratio over one: they have no past. */
-    series?: Array<{ from: string; value: number | null } & Pick<MetricTry, 'empty' | 'missing'>>;
-    /** The days counted; null for a balance. */
+    /** With `bucket`: the figure of every step (`metrics.too_many_steps` when they are too many), by its first day. A definition tried has none for a balance; a saved one's (`MetricFigure`) are its values at the end of each step (`sample`), and today's step its value now. */
+    series?: Array<{ from: string; value: number | null; sample?: SampleNote } & Pick<MetricTry, 'empty' | 'missing'>>;
+    /** The days counted. Null for a balance tried, or a saved one asked only for its value now: those count no days. */
     range: MetricRange | null;
     timeZone: string;
-    /** Today, in `timeZone`: when the value of a balance in it is from. */
+    /** Today, in `timeZone`, when `value` has a balance's value now in it. */
     asOf?: string;
     /**
      * Some of the rows it reads, exclusions left out; null for a ratio, whose two

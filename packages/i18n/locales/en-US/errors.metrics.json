@@ -1,6 +1,7 @@
 {
     "archived": "This metric is archived. Restore it first.",
     "bad_request": "This request isn’t in the shape this route takes.",
+    "check_again": "This couldn’t be checked just now, so nothing was published. Try again in a moment.",
     "check_limit": "Too many metric checks: at most {{max, number}} a minute. Wait a minute, then try again.",
     "conflict": "Someone changed this metric since you opened it. Read it again, then make your change.",
     "draft_exists": "This metric already has a draft, version {{version, number}}: change that one.",

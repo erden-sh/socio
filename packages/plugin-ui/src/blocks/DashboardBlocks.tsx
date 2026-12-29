@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import type { BlockAnswer } from '@socio/shared/dashboards/api';
+import type { BlockAnswer, DashboardMetricsInfo } from '@socio/shared/dashboards/api';
 import { chartX, formatMoment, formatShare } from '@socio/shared/dashboards/blocks';
 import type { DashboardBlock, ReadDefinition, UnsupportedBlock } from '@socio/shared/dashboards/definition';
 import {
@@ -19,6 +19,7 @@ import { BlockCard, BlockState, type BlockStatus } from './Block';
 import { BarChart, LineChart } from './ChartBlock';
 import { ChecksCard, StatusPill } from './Checks';
 import { DataTable } from './DataTable';
+import { ExplainButton } from './ExplainButton';
 import { Callout, Notes, TextBlock } from './Text';
 import { Tiles, type TileProps } from './Tiles';
 import './dashboard.css';
@@ -47,6 +48,16 @@ export interface DashboardBlocksProps {
     onOpen: (block: string, keys: string[]) => void;
     /** A block's refusal in words; by default its English. */
     blockErrorText?: BlockErrorText;
+    /** How a figure is worked out: with it, each block over metrics has a small button that asks for it. */
+    explain?: { metrics: DashboardMetricsInfo; open: (asked: ExplainAsked) => void };
+}
+
+/** A block's figures someone asks about, and the button they used. */
+export interface ExplainAsked {
+    block: string;
+    /** The metrics to choose from, the first one shown. */
+    metrics: string[];
+    from: HTMLElement;
 }
 
 const englishOf: BlockErrorText = (_code, message) => message || undefined;
@@ -218,6 +229,22 @@ function OneBlock({
               : undefined;
     const keptAt = props.failed ? undefined : keptSince(name, block, props.run);
     const kept = keptAt !== undefined && <KeptNote at={keptAt} {...(props.onRetry ? { retry: props.onRetry } : {})} />;
+    /** The button for the metrics among `columns`, a comparison's under its own metric; none without any. */
+    const corner = (label: string, columns: readonly string[]) => {
+        const { explain } = props;
+        const known = explain?.metrics.blocks[name] ?? [];
+        const metrics = [...new Set(columns.map((column) => column.split(':')[0]!))].filter((metric) => {
+            const is = explain?.metrics.names[metric];
+            return known.includes(metric) && !!is && !('gone' in is);
+        });
+        return explain && metrics.length
+            ? {
+                  corner: (
+                      <ExplainButton label={label} onOpen={(from) => explain.open({ block: name, metrics, from })} />
+                  ),
+              }
+            : {};
+    };
     const bindings = (markdown: string) => bindingsFor(markdown, figures);
     const versus = (column?: string) =>
         windowOf(column) && t('dashboards:page.vs', { window: versusOf(windowOf(column)) });
@@ -245,6 +272,7 @@ function OneBlock({
                         : {}),
                     ...(unverified ? { unverified: true } : {}),
                     ...(state ? { state } : {}),
+                    ...corner(tile.label, [tile.measure]),
                 };
             });
             return (
@@ -271,6 +299,10 @@ function OneBlock({
                         {...(block.bucket ? { bucket: block.bucket } : {})}
                         series={block.series}
                         {...(block.comparison ? { comparison: block.comparison } : {})}
+                        {...corner(
+                            block.title,
+                            block.series.map(({ column }) => column),
+                        )}
                         {...(block.type === 'bar' && block.stacked !== undefined ? { stacked: block.stacked } : {})}
                         {...(state ? { state } : {})}
                     />
@@ -298,6 +330,10 @@ function OneBlock({
                         }
                         label={block.label}
                         columns={block.columns}
+                        {...corner(
+                            block.title,
+                            block.columns.map(({ column }) => column),
+                        )}
                         {...(detail
                             ? {
                                   loadDetail: async (row: SpecRow) =>

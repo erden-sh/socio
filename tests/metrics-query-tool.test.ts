@@ -163,9 +163,9 @@ it('never rounds a figure, small or large, whole or by steps', async () => {
     expect(await asked(9_007_199_254_740_991, { unit: 'count' })).toMatchObject({ value: 9_007_199_254_740_991 });
 });
 
-it('gives a level only as it is now, never as it was', async () => {
+it('gives a draft’s level only as it is now, never as it was', async () => {
     const f = await world();
-    await published(f, openMetric(f.sales));
+    await stored(f, openMetric(f.sales));
     await published(f, flowMetric(f.sales));
     await stored(f, {
         ...ratioMetric(),
@@ -243,6 +243,7 @@ it('counts days in the workspace’s zone: on the first in UTC it is still the m
         metricReads(
             new Metrics({
                 repo: f.repo,
+                samples: f.samples,
                 specs: f.specs,
                 isAdmin: () => false,
                 audit: () => {},

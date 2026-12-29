@@ -31,6 +31,7 @@ import type {
 import type { DataSpaceInstance } from '../dataspace/tags.js';
 import type { Docs } from '../docs/contract.js';
 import type { Domains } from '../domains/contract.js';
+import type { ErdenChecks } from '../erden/contract.js';
 import type { FlagAdmin, Flags, FlagsWorkspace } from '../flags/contract.js';
 import type { HostedGateway } from '../gateway/adopted.js';
 import type { GitHubAdmin, GitHubConfig } from '../github/contract.js';
@@ -61,7 +62,7 @@ import type {
     MemoryTelegram,
 } from '../memory/contract.js';
 import type { ColumnUses, MetricPins, MetricUses } from '../metrics/contract.js';
-import type { NotificationChannels, NotificationGoals } from '../notifications/contract.js';
+import type { NotificationChannels, NotificationGoals, Notifier } from '../notifications/contract.js';
 import type { NotificationsService } from '../notifications/tags.js';
 import type { AccessAudit, OperationsBackups, OperationsConfig, RunSource } from '../operations/contract.js';
 import type { CoverageModules } from '../operations/queries/coverage.js';
@@ -171,7 +172,9 @@ export type ModuleHookServices =
     | ColumnUses
     | MetricPins
     | MetricUses
+    | ErdenChecks
     | NotificationGoals
+    | Notifier
     | RoomsAccessAudit
     | RoomPinRoutes
     | Approvals

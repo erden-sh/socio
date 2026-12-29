@@ -10,6 +10,10 @@
         "truncated_one": "Showing the first {{count, number}} row. Totals count every row.",
         "truncated_other": "Showing the first {{count, number}} rows. Totals count every row."
     },
+    "explain": {
+        "title": "How it’s worked out",
+        "name": "How it’s worked out: {{label}}"
+    },
     "mark": {
         "partial": "Partial",
         "unverified": "Unverified",

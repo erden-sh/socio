@@ -15,9 +15,12 @@ import type { MetricUnit } from '@socio/shared/metrics/units';
 
 import { DEFAULT_MOCK_USERS } from '../../src/server/auth/config.js';
 import { DataSpecs, type DataColumnInput, type DataWriter } from '../../src/server/dataspace/contract.js';
+import type { ErdenChecksShape } from '../../src/server/erden/contract.js';
 import { liveProblems } from '../../src/server/metrics/checks.js';
+import { MetricUses, type PublishPin } from '../../src/server/metrics/contract.js';
 import { formulaKey } from '../../src/server/metrics/formula.js';
 import { SqliteMetrics } from '../../src/server/metrics/infra/sqlite/metrics.js';
+import { SqliteMetricSamples } from '../../src/server/metrics/infra/sqlite/samples.js';
 import { Metrics } from '../../src/server/metrics/service.js';
 
 import { makeTestRuntime } from './test-runtime.js';
@@ -34,11 +37,19 @@ export const METRIC_COLUMNS: DataColumnInput[] = [
     { name: 'made_on', type: 'DATETIME' },
 ];
 
-export async function metricsWorld(cleanup: Array<() => unknown>, rows: Array<Record<string, unknown>> = []) {
+export async function metricsWorld(
+    cleanup: Array<() => unknown>,
+    rows: Array<Record<string, unknown>> = [],
+    featureFlags?: Record<string, boolean>,
+) {
     const dir = mkdtempSync(join(tmpdir(), 'metrics-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
     const { workspace, platform, edge, dispose } = await makeTestRuntime({
-        config: { sessionSecret: 'secret-0123456789abcdef-metrics', data: { userDataDir: dir } },
+        config: {
+            sessionSecret: 'secret-0123456789abcdef-metrics',
+            data: { userDataDir: dir },
+            ...(featureFlags ? { deploymentKind: 'internal' as const, featureFlags } : {}),
+        },
     });
     cleanup.push(dispose);
     for (const user of DEFAULT_MOCK_USERS) {
@@ -92,12 +103,23 @@ export async function metricsWorld(cleanup: Array<() => unknown>, rows: Array<Re
     const admins = new Set<string>();
     const audited: unknown[] = [];
     const specs = { ...live, activePeople: () => live.activePeople().filter((id) => !left.has(id)) };
+    const samples = new SqliteMetricSamples(sqliteData(workspace.db));
+    /** Erden's check, off until a test sets one; `during` is what happens meanwhile, whoever checks. */
+    const erden: { metrics?: ErdenChecksShape['metrics']; during?: () => Promise<unknown> } = {};
     const service = new Metrics({
         repo,
+        samples,
         specs,
         isAdmin: (userId) => admins.has(userId),
         audit: (entry) => audited.push(entry),
         workspaceTimeZone: () => 'UTC',
+        erden: {
+            on: () => !!erden.metrics || !!erden.during,
+            metrics: async (drafts, parts) => {
+                await erden.during?.();
+                return erden.metrics ? erden.metrics(drafts, parts) : { status: 'unavailable' };
+            },
+        },
         onDashboard: async (reader, pin) =>
             reader.userId === 'bob' &&
             onBobsDashboard.some((p) => p.metric === pin.metric && p.version === pin.version),
@@ -106,8 +128,11 @@ export async function metricsWorld(cleanup: Array<() => unknown>, rows: Array<Re
     const agent: DataWriter = { kind: 'user', userId: 'alice', agent: { grantId: 'grant-1' } };
     return {
         service,
+        /** The app's own, which dashboards use, over the same tables. */
+        uses: Context.get(edge.services, MetricUses),
         specs,
         repo,
+        samples,
         sales,
         ledger,
         share,
@@ -116,6 +141,7 @@ export async function metricsWorld(cleanup: Array<() => unknown>, rows: Array<Re
         left,
         admins,
         audited,
+        erden,
         socio,
         agent,
         dotId: dot.id,
@@ -198,6 +224,18 @@ export const problems = async (work: Promise<unknown>) => {
     return error.extra!.problems!.map((p) => `${p.path} ${p.code}`);
 };
 export const NOT_FOUND = { status: 404, code: 'metrics.not_found', message: 'There is no such metric.', extra: {} };
+/** Metrics published together, with nothing else written; answers the drafts among them. */
+export const publishAll = (f: MetricsWorld, pins: PublishPin[], who = 'alice') =>
+    f.service.publishWith(who, pins, async (drafts) => drafts);
+/** The same, while something else happens between its checks and its write. */
+export const publishDuring = async (f: MetricsWorld, pins: PublishPin[], during: () => Promise<unknown>) => {
+    f.erden.during = during;
+    try {
+        return await publishAll(f, pins);
+    } finally {
+        delete f.erden.during;
+    }
+};
 /** The owner's publish of a draft, as the service checks it. */
 export const publishMetric = (f: MetricsWorld, name: string, version: number, baseRevision: number) =>
     f.service.publish('alice', name, { version, baseRevision });

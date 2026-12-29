@@ -79,6 +79,8 @@ export const DASHBOARD_ROUTE_CODES = {
     unknownBlock: 'dashboards.unknown_block',
     /** 400: a detail for a block that isn't a table with `detail`. */
     noDetail: 'dashboards.no_detail',
+    /** 400: an explanation of a figure the block doesn't show. */
+    noMetric: 'dashboards.no_metric',
     /** 404: a detail for a row the block's result doesn't have (any more). */
     rowNotFound: 'dashboards.row_not_found',
 } as const;

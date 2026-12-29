@@ -19,7 +19,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { confined, UNCONFINED } from '../src/server/erden/confine.js';
-import { metricsProject, type ProjectFiles } from '../src/server/erden/project.js';
+import { metricsProject, writtenProject, type ProjectFiles } from '../src/server/erden/project.js';
 import { erdenPackage, ErdenRunner, type RunnerOptions } from '../src/server/erden/runner.js';
 
 const LIMITS = { memory: 1 << 30, cpuSeconds: 30, fileBytes: 1 << 20 };
@@ -157,6 +157,11 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
         chmodSync(bin, 0o755);
         return bin;
     };
+    const UNFINISHED = {
+        status: 'failed',
+        unfinished: true,
+        problems: [{ message: 'Erden couldn’t finish checking this project.' }],
+    };
     const PASS = `echo '{"outcome":"passed"}'`;
     const runner = (options: RunnerOptions = {}) => new ErdenRunner({ tmp: join(dir, 'tmp'), ...options });
     const marked = (): ProjectFiles => ({ ...good(), 'mark.ttl': '' });
@@ -171,7 +176,10 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
             status: 'failed',
             problems: [
                 {
+                    kind: 'rule_broken',
                     about: 'https://example.invalid/acme/metrics#x',
+                    path: 'https://socio.sh/ontology/analytics#unit',
+                    rule: 'https://socio.sh/ontology/analytics#MetricShape',
                     message: 'Declare the metric’s unit: money, count, percent or number.',
                 },
             ],
@@ -180,9 +188,96 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
         files['metrics.ttl'] += 'acme:y a';
         expect(await real.check(files)).toEqual({
             status: 'failed',
-            problems: [{ message: 'Erden couldn’t read this project.' }],
+            problems: [expect.objectContaining({ kind: 'not_turtle', file: 'metrics.ttl', line: expect.any(Number) })],
         });
         expect(left()).toEqual([]);
+    });
+
+    describe('of a project people wrote', () => {
+        const NS = 'https://example.com/words#';
+        const words = `@prefix : <${NS}> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+:Product a owl:Class .
+:Service a owl:Class ; owl:disjointWith :Product .
+:price a owl:DatatypeProperty ; rdfs:domain :Product ; rdfs:range <http://www.w3.org/2001/XMLSchema#decimal> .
+:pen a :Product ; rdfs:label "Pen" .
+`;
+        const rule = (more: string) => `${words}:Rule a sh:NodeShape ; sh:targetClass :Product ; ${more} .\n`;
+        const check = (files: Record<string, string>, namespace = NS) =>
+            runner().check(writtenProject(files, namespace));
+
+        it.each([
+            ['nothing', {}],
+            ['words alone', { 'words.ttl': words }],
+            [
+                'words and a rule',
+                { 'w.ttl': words, 'w.shapes.ttl': rule('sh:property [ sh:path rdfs:label ; sh:minCount 1 ]') },
+            ],
+        ])('passes %s', async (_, files) => {
+            expect(await check(files)).toEqual({ status: 'passed' });
+        });
+
+        it.each(['https://example.com/', 'https://example.com//', 'https://example.com:8080/~a/b#'])(
+            'takes %s for its words',
+            async (namespace) => {
+                expect(await check({ 'w.ttl': words.replaceAll(NS, namespace) }, namespace)).toEqual({
+                    status: 'passed',
+                });
+            },
+        );
+
+        it.each<[string, string, string, object]>([
+            [
+                'a rule broken without words of its own',
+                '',
+                'sh:property [ sh:path :price ; sh:minCount 1 ]',
+                {
+                    kind: 'rule_broken',
+                    about: `${NS}pen`,
+                    rule: `${NS}Rule`,
+                    message: expect.not.stringContaining('without a message'),
+                },
+            ],
+            ['a rule nothing shows to work', '', 'sh:node :Rule', { kind: 'rule_untested', rule: `${NS}Rule` }],
+            [
+                'a rule that isn’t one',
+                '',
+                'sh:property [ sh:path rdfs:label ; sh:minCount "x" ]',
+                { kind: 'rule_invalid', message: expect.stringContaining('minCount') },
+            ],
+            [
+                'a property without its kind',
+                ':color a owl:DatatypeProperty .',
+                '',
+                { kind: 'property_incomplete', about: `${NS}color` },
+            ],
+            [
+                'somebody else’s word',
+                ':pen a <https://other.example/x#T> .',
+                '',
+                { kind: 'term_unknown', about: 'https://other.example/x#T' },
+            ],
+            ['a contradiction', ':pen a :Service .', '', { kind: 'contradiction' }],
+            [
+                'a value of another kind',
+                ':pen :price "x"^^<http://www.w3.org/2001/XMLSchema#decimal> .',
+                '',
+                { kind: 'unresolved' },
+            ],
+            ['Turtle Erden can’t read', `<${NS}a b> a :Product .`, '', { kind: 'not_turtle', file: 'w.ttl', line: 9 }],
+        ])('says %s', async (_, more, shape, problem) => {
+            const files = { 'w.ttl': words + more, ...(shape ? { 'w.shapes.ttl': rule(shape) } : {}) };
+            expect(await check(files)).toEqual({ status: 'failed', problems: [expect.objectContaining(problem)] });
+        });
+
+        it('doesn’t call one wrong that is only too much to check', async () => {
+            const chain = Array.from({ length: 1000 }, (_, i) => `:C${i + 1} a owl:Class ; rdfs:subClassOf :C${i} .\n`);
+            expect(await check({ 'w.ttl': `${words}:C0 a owl:Class .\n${chain.join('')}:deep a :C1000 .` })).toEqual(
+                UNFINISHED,
+            );
+        }, 40_000);
     });
 
     it('passes under any umask, and through a linked temporary folder', async () => {
@@ -203,10 +298,8 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
     ])('fails a project that %s, when another one passes', async (_, trouble) => {
         const bin = program(`[ -e "$2/mark.ttl" ] && { ${trouble}; exit 3; }\n${PASS}`);
         const one = runner({ bin, timeoutMs: 1_500, maxOutput: 1 << 20 });
-        expect(await one.check(marked())).toEqual({
-            status: 'failed',
-            problems: [{ message: 'Erden couldn’t read this project.' }],
-        });
+        // Not as a fault in it: nobody knows of one.
+        expect(await one.check(marked())).toEqual(UNFINISHED);
         expect(left()).toEqual([]);
     });
 
@@ -293,7 +386,7 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
         const one = runner({ bin: program(PASS) });
         await expect(one.check({ '../up.ttl': '' })).rejects.toThrow('plain names');
         const big = await one.check({ 'a.ttl': 'x'.repeat(5 << 20) });
-        expect(big).toEqual({ status: 'failed', problems: [{ message: 'This project is too big to check.' }] });
+        expect(big).toEqual(UNFINISHED);
     });
 
     it('removes what a server that died left, not what another one uses', async () => {

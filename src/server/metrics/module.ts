@@ -8,8 +8,10 @@ import { METRIC_GUIDE, METRIC_TOOL_NAMES, metricToolsOn } from '@socio/shared/me
 
 import { Approvals } from '../approvals/contract.js';
 import { DataFields, DataSpecs } from '../dataspace/contract.js';
+import { ErdenChecks } from '../erden/contract.js';
 import { Flags } from '../flags/contract.js';
 import type { ModuleContext, ServerModule } from '../modules/contract.js';
+import { Notifier } from '../notifications/contract.js';
 import { OperationsConfig } from '../operations/contract.js';
 import { WorkspaceSettings } from '../settings/contract.js';
 import { Audit, People } from '../workspace/contract.js';
@@ -17,8 +19,10 @@ import { Audit, People } from '../workspace/contract.js';
 import { metricReads, type MetricReads } from './agent-read.js';
 import { metricWrites, type MetricWrites } from './agent-write.js';
 import { ColumnUses, MetricPins } from './contract.js';
+import { SqliteLostAccess } from './infra/sqlite/lost-access.js';
 import { SqliteMetrics } from './infra/sqlite/metrics.js';
 import { SqliteMetricSamples } from './infra/sqlite/samples.js';
+import { LostAccess } from './lost-access.js';
 import { metricsSchema } from './migrations.js';
 import { metricRoutes } from './routes.js';
 import { MetricSampler } from './sampler.js';
@@ -32,7 +36,7 @@ export type MetricTools = MetricReads & MetricWrites & { proposeUnit: ColumnUnit
 const built = new WeakMap<DatabaseSync, Metrics>();
 
 /** The services it is built over. */
-export type MetricsNeeds = Audit | DataSpecs | OperationsConfig | People | WorkspaceSettings;
+export type MetricsNeeds = Audit | DataSpecs | ErdenChecks | Flags | OperationsConfig | People | WorkspaceSettings;
 
 /** The one metrics service on a workspace connection: the routes', the agents' tools' and the dashboards'. */
 export function metricsService({
@@ -47,11 +51,16 @@ export function metricsService({
         const audit = services.get(Audit);
         service = new Metrics({
             repo: new SqliteMetrics(sqliteData(db)),
+            samples: new SqliteMetricSamples(sqliteData(db)),
             specs: services.get(DataSpecs),
             isAdmin: (userId) =>
                 !people.isDeactivated(userId) &&
                 people.users().some((user) => user.id === userId && user.role === 'admin'),
             audit: (entry) => audit.audit(entry),
+            erden: {
+                on: (userId) => services.get(Flags).enabled('erden-projects', userId),
+                metrics: (...asked) => services.get(ErdenChecks).metrics(...asked),
+            },
             workspaceTimeZone: () =>
                 operationsSettingsView(
                     services.get(WorkspaceSettings).settings(),
@@ -61,6 +70,33 @@ export function metricsService({
         built.set(db, service);
     }
     return service;
+}
+
+const notices = new WeakMap<DatabaseSync, LostAccess>();
+
+/** The one that tells owners of access they lost, on a workspace connection. */
+function lostAccess({ db, services, log }: Pick<ModuleContext, 'db' | 'services' | 'log'>): LostAccess {
+    let found = notices.get(db);
+    if (!found) {
+        const data = sqliteData(db);
+        const flags = services.get(Flags);
+        const notifier = services.get(Notifier);
+        const settings = services.get(WorkspaceSettings);
+        const { operations } = services.get(OperationsConfig);
+        found = new LostAccess({
+            metrics: metricsService({ db, services }),
+            repo: new SqliteMetrics(data),
+            samples: new SqliteMetricSamples(data),
+            told: new SqliteLostAccess(data),
+            specs: services.get(DataSpecs),
+            enabled: (userId) => flags.enabled('metrics', userId),
+            notify: (notice) => notifier.notifyFromApp(notice),
+            workspaceTimeZone: () => operationsSettingsView(settings.settings(), operations).timeZone,
+            log,
+        });
+        notices.set(db, found);
+    }
+    return found;
 }
 
 const samplers = new WeakMap<DatabaseSync, MetricSampler>();
@@ -88,6 +124,10 @@ function metricSampler({ db, services, log }: Pick<ModuleContext, 'db' | 'servic
     }
     return sampler;
 }
+
+/** How many of a person's metrics stop being recorded if they leave: a number alone, for admins who may not read them. */
+export const metricsRecorded = (context: Pick<ModuleContext, 'db' | 'services' | 'log'>) => (userId: string) =>
+    metricSampler(context).recorded(userId);
 
 /** The metric tools' work, for connected agents' and socios' tools alike. */
 export function metricAgentTools(context: Pick<ModuleContext, 'db' | 'services'>): MetricTools {
@@ -141,7 +181,12 @@ export const metricsModule: ServerModule = {
     release: (context) => metricSampler(context).stop(),
     tick: {
         everyMs: 60_000,
-        run: (context) => (context.services.get(Flags).anyone('metrics') ? metricSampler(context).tick() : undefined),
+        run: (context) =>
+            context.services.get(Flags).anyone('metrics')
+                ? metricSampler(context)
+                      .tick()
+                      .then(() => lostAccess(context).tick())
+                : undefined,
     },
     dotTools: (context, turn) => (offered(context, turn.userId) ? metricTools(metricAgentTools(context), turn) : []),
     capabilities: (context) => [

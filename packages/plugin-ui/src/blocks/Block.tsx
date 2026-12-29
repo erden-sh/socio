@@ -63,6 +63,7 @@ export function BlockCard({
     title,
     description,
     actions,
+    corner,
     state,
     footer,
     id,
@@ -71,6 +72,8 @@ export function BlockCard({
     title: string;
     description?: string;
     actions?: ReactNode;
+    /** A small button in the corner that stays when there are no figures (`ExplainButton`). */
+    corner?: ReactNode;
     state?: BlockStatus;
     footer?: ReactNode;
     id?: string;
@@ -91,7 +94,13 @@ export function BlockCard({
                     <h3 id={headingId}>{title}</h3>
                     {description && <p className="block-description">{description}</p>}
                 </div>
-                {actions && !state && <div className="block-actions">{actions}</div>}
+                {(corner || (actions && !state)) && (
+                    <div className="block-actions">
+                        {/* First, so that while it is hidden the actions stay at the card's edge. */}
+                        {state?.status !== 'loading' && corner}
+                        {!state && actions}
+                    </div>
+                )}
             </header>
             <div className="block-body">{state ? <BlockState state={state} /> : children}</div>
             {footer && !state && <footer>{footer}</footer>}
