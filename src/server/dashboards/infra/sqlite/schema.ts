@@ -53,4 +53,10 @@ export const dashboardState = sqliteTable(
     (table) => [primaryKey({ columns: [table.dashboardId, table.userId] })],
 );
 
-export const dashboardTables = [dashboards, dashboardVersions, dashboardState] as const;
+export const dashboardMetrics = sqliteTable(
+    'dashboard_metrics',
+    { dashboardId: id().notNull(), metric: str().notNull(), version: int().notNull(), versionId: str().notNull() },
+    (table) => [primaryKey({ columns: [table.dashboardId, table.metric] })],
+);
+
+export const dashboardTables = [dashboards, dashboardVersions, dashboardState, dashboardMetrics] as const;
