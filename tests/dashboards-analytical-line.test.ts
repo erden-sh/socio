@@ -9,8 +9,8 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { DashboardDefinition } from '@socio/shared/dashboards/definition';
 
 import { DashboardRuns, RUN_MS } from '../src/server/dashboards/runs.js';
-import { Line } from '../src/server/dataspace/analytics/line.js';
-import type { DataReader } from '../src/server/dataspace/contract.js';
+import { Line, type Turn } from '../src/server/dataspace/analytics/line.js';
+import { engineBusy, type DataReader } from '../src/server/dataspace/contract.js';
 import { QueryBudget, SpecRunner } from '../src/server/dataspace/query-spec/run.js';
 
 import { specFixture } from './helpers/spec-fixture.js';
@@ -190,6 +190,25 @@ it('serves two people in turn, and a person’s dashboard before the same read o
     expect([await ada, await bob, await agent]).toEqual([ok(6), ok(2), ok(1)]);
 });
 
+it('stops a real DuckDB query at once, beside another that goes on, in the same process', async () => {
+    const signal = (stop: AbortController): Turn => ({ of: 'ada', asks: 'person', signal: stop.signal });
+    const long = (rows: number) => `SELECT sum(a.range * b.range % 7) AS n FROM range(${rows}) a, range(1000000) b`;
+    const ask = (sql: string, stop = new AbortController()) =>
+        real()('u_ana', f.dataset.id, sql, [], undefined, undefined, signal(stop));
+    await ask('SELECT 1 AS n');
+    const { pid } = f.space['analytics'].status();
+    const stop = new AbortController();
+    const stopped = ask(long(1_000_000), stop);
+    const beside = ask(long(300));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const from = Date.now();
+    stop.abort();
+    await expect(stopped).rejects.toMatchObject({ status: 409, code: 'dataspace.query_canceled' });
+    expect(Date.now() - from).toBeLessThan(2_000);
+    expect((await beside).rows).toHaveLength(1);
+    expect(f.space['analytics'].status()).toMatchObject({ pid, running: 0, queued: 0 });
+});
+
 it('refuses Socio’s own reads on a schedule while people use the engine, at no cost to its allowance', async () => {
     quick = false;
     const specs = runner({ budget: new QueryBudget(120, 30, 600, 1) });
@@ -232,6 +251,79 @@ it('answers by one deadline for the whole run, and has the figure ready for the 
         // Three are kept, and the three the engine never saw cost nothing: six a minute is enough.
         expect(await open(specs, dashboard(6))).toEqual(ok(6));
         expect(begun).toHaveLength(6);
+    } finally {
+        vi.useRealTimers();
+    }
+});
+
+it('takes a reload’s reads out of the line, and lets the new page join the ones under way', async () => {
+    quick = false;
+    const specs = runner();
+    const leaves = new AbortController();
+    const left = open(specs, dashboard(8), { fresh: true, signal: leaves.signal });
+    await until(() => line.queued === 6);
+    leaves.abort();
+    await left;
+    expect([line.queued, line.running]).toEqual([0, 2]);
+    const again = open(specs, dashboard(8), { fresh: true });
+    await until(() => line.queued === 6);
+    // A second Refresh meanwhile asks for nothing more.
+    const twice = open(specs, dashboard(8), { fresh: true });
+    await new Promise((resolve) => setTimeout(resolve, 2_300));
+    expect([line.queued, line.running, begun.length]).toEqual([6, 2, 2]);
+    quick = true;
+    begun.forEach((one) => one.end());
+    expect([await again, await twice]).toEqual([ok(8), ok(8)]);
+    expect(begun).toHaveLength(8);
+    expect(begun.some(({ stopped }) => stopped)).toBe(false);
+});
+
+it('stops the reads under way of someone who left for good', async () => {
+    quick = false;
+    const leaves = new AbortController();
+    const left = open(runner(), dashboard(4), { signal: leaves.signal });
+    await until(() => begun.length === 2);
+    leaves.abort();
+    await left;
+    await until(() => line.running === 0);
+    expect(begun.map(({ stopped }) => stopped)).toEqual([true, true]);
+});
+
+it('counts the two seconds from the last one to leave, and not at all for one whose time ran out', async () => {
+    quick = false;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    // Not `waitFor`, which moves the clock.
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    try {
+        for (const [reason, stops] of [
+            [undefined, true],
+            [engineBusy(), false],
+        ] as const) {
+            begun = [];
+            const specs = runner();
+            const spec = { source: { dataset: f.dataset.id, table: 'payments' }, ...query(0) };
+            const ask = () => {
+                const leaves = new AbortController();
+                const answer = specs.run('u_ana', { spec }, 'dashboard', 'person', undefined, undefined, leaves.signal);
+                return { leaves, gone: expect(answer).rejects.toThrow() };
+            };
+            const first = ask();
+            await settle();
+            first.leaves.abort();
+            await first.gone;
+            vi.advanceTimersByTime(1_500);
+            const second = ask();
+            await settle();
+            second.leaves.abort(reason);
+            await second.gone;
+            expect(begun).toHaveLength(1);
+            vi.advanceTimersByTime(1_999);
+            expect(begun[0]!.stopped).toBe(false);
+            vi.advanceTimersByTime(1);
+            expect(begun[0]!.stopped).toBe(stops);
+            begun[0]!.end();
+            await settle();
+        }
     } finally {
         vi.useRealTimers();
     }

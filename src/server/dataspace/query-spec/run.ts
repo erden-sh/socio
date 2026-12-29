@@ -293,11 +293,16 @@ export function sharedQueryBudget(space: object): QueryBudget {
     return budget;
 }
 
+/** How long a query nobody waits for goes on in the analytics process. */
+const ABANDONED_MS = 2_000;
+
 /** A query being run, shared by whoever asks for it meanwhile. */
 interface Shared {
     run: Promise<Entry>;
     abort: AbortController;
     waiters: number;
+    /** Stops it, since everyone left; whoever joins calls that off. */
+    stopping?: NodeJS.Timeout;
     /** The analytics process has it. */
     begun: boolean;
     /** It waits in the engine's line, or did. */
@@ -651,18 +656,26 @@ export class SpecRunner {
 
     /**
      * Nobody waits for a run any more: it stops. One the analytics process has
-     * can't be stopped: asked again meanwhile, it is joined.
+     * goes on for `ABANDONED_MS`, for whoever reloads the page or refreshes it
+     * again to join. When it was the asker's time that ran out it is left to
+     * finish, since they are still there: asked again, it is ready.
      */
     private abandon(shared: Shared, reason: DataError) {
-        if (!shared.begun) {
+        const stop = () => {
             shared.abort.abort(reason);
             shared.forget();
+        };
+        if (!shared.begun) {
+            stop();
+        } else if (reason.code !== 'dataspace.analytics_busy') {
+            shared.stopping = setTimeout(stop, ABANDONED_MS).unref();
         }
     }
 
     /** Waits for a shared run; a caller that is abandoned leaves it, and the last one to leave stops it. */
     private join(shared: Shared, signal?: AbortSignal) {
         shared.waiters++;
+        clearTimeout(shared.stopping);
         if (!signal) {
             return shared.run;
         }

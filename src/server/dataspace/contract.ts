@@ -1063,8 +1063,7 @@ export interface DataSpecsShape {
      * rows whose grouping value of each field is exactly `value` (a
      * table row's detail). `figure`: what the server says of a metric's
      * measures. `signal`: aborted, it answers with the signal's reason and
-     * its query stops once nobody else waits for it, unless it has
-     * begun on an analytical table.
+     * its query stops once nobody else waits for it.
      * `patient`: one of many a person asked for by opening a dashboard.
      */
     run(
