@@ -514,11 +514,9 @@ it('gives no figure in a unit its metric wasn’t saved with, wherever it is ask
         await asked();
         await undo();
         const tried = () => f.alice('/metrics/try', { definition: f.definitions[metric], range: window }, 409);
-        if (metric === 'refunds') {
-            await (
-                await meanwhile(tried)
-            )();
-        }
+        await (
+            await meanwhile(tried)
+        )();
     }
     expect(resultOf(await run(f.alice, id), 'refunds').totals).toEqual({ refunds: 260 });
 });
