@@ -38,7 +38,6 @@ import { runRefRecorder } from '@socio/foundation/runs/run-refs';
 import { runToolCallExtras } from '@socio/foundation/runs/tool-call-extras';
 import type { ToolCallExtrasStore } from '@socio/foundation/turns/tool-call-extras';
 import { openReviewCalls, skippedReview } from '@socio/foundation/workspace/client-messages';
-import { isApprovalNote } from '@socio/shared/approvals';
 import { HISTORY_AFTER_HEADER } from '@socio/shared/chat/chat-history';
 import { LOOP_END_EVENT } from '@socio/shared/loop-end';
 import type { RunRefRecorder } from '@socio/shared/runs/run-refs';
@@ -1517,7 +1516,8 @@ export class LocalAgentRunner extends AgentRunner implements RunnerShape {
      * claim (a replay adds an input's message only when no one holds it), so
      * one carried again stays its maker's and one only an input holds is no
      * one's. A snapshot's message takes the place of the stored one when
-     * replayed: a snapshot of another person's run makes it no one's, and a
+     * replayed: a snapshot in a run whose trigger differs from the maker's
+     * makes it no one's, and a
      * message only snapshots hold is no one's. An id two runs made is no
      * one's.
      */

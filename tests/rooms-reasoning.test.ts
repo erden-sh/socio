@@ -2,7 +2,7 @@ import { AbstractAgent, EventType, type BaseEvent, type Message, type RunAgentIn
 import { lastValueFrom, Observable } from 'rxjs';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { withPrivateResultsWithheld, withToolActors } from '@socio/foundation/context/room-context';
+import { reasoningActorKey, withPrivateResultsWithheld, withToolActors } from '@socio/foundation/context/room-context';
 import { ROOM_STREAM_CURSOR } from '@socio/shared/rooms/rooms';
 import { SENDER_METADATA, TOOL_ACTOR_METADATA } from '@socio/shared/types';
 
@@ -287,7 +287,7 @@ it('gives later turns and the shared notes another person’s reasoning emptied,
     // What a turn, recall and compaction read: the stored conversation,
     // stamped by the runner (`toolActors`) and filtered for the acting person.
     const stamped = withToolActors(await runner.messages(roomId), runner.toolActors(roomId));
-    expect(runner.toolActors(roomId).get('reasoning:think-run-ada')).toBe('ada');
+    expect(runner.toolActors(roomId).get(reasoningActorKey('think-run-ada'))).toBe('ada');
     const forMo = JSON.stringify(withPrivateResultsWithheld(stamped, 'mo'));
     expect(forMo).not.toContain('ADA-THOUGHT-CANARY');
     expect(forMo).toContain('MO-THOUGHT-CANARY');

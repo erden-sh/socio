@@ -58,9 +58,9 @@ const bare = (event: BaseEvent): BaseEvent => {
  * run in hand has made so far: a result or reasoning event goes out whole
  * only when its message is the reader's by that rule, and so does each
  * message of a run's input or a snapshot: an input never makes a message
- * anyone's, and a snapshot of someone else's run makes what it carries
- * no one's. A run nobody is known to have started counts as no one's, so
- * the filter fails closed.
+ * anyone's, and a snapshot in a run whose trigger differs from the maker's
+ * makes what it carries no one's. A run nobody is known to have started
+ * counts as no one's, so the filter fails closed.
  */
 export function readerFilter(reader: string, source: ReaderEventSource) {
     let run = '';

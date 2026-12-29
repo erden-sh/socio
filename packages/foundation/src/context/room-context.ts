@@ -76,10 +76,11 @@ export interface RunClaim {
 
 /**
  * Whose turn each stored message was, from runs' claims (`RunClaim`): a
- * message is the person's of the run that made it, while it reads as that
- * person's runs left it. It is no one's (''), for good, once another run
- * made a message under its id, in any role, or a snapshot of another
- * person's run (or of a run no one is known to have started) replaced it;
+ * message is the person's of the run that made it, while it reads as runs
+ * with that trigger left it. It is no one's (''), for good, once another run
+ * made a message under its id, in any role, or a snapshot replaced it in
+ * a run other than the maker's whose trigger differs (or that no one is
+ * known to have started);
  * one no run made is no one's too, and has no entry unless a snapshot holds
  * it: readers take either as no one's.
  */
