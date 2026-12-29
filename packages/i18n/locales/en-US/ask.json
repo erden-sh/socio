@@ -42,5 +42,6 @@
     "placeholder-about_schedule": "Ask about this schedule…",
     "paused": "Socios are paused",
     "send": "Send to socio",
-    "send-named": "Send to {{name}}"
+    "send-named": "Send to {{name}}",
+    "about-home": "For changing your Home. Your socio sees which blocks are on it."
 }
