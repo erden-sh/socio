@@ -115,6 +115,7 @@
     "table": {
         "total": "Total",
         "excluded": "Unverified, not in total",
+        "partial-row": "{{label}}, partial",
         "truncated_one": "Showing the first {{count, number}} row. Totals count every row.",
         "truncated_other": "Showing the first {{count, number}} rows. Totals count every row.",
         "open": "Shows this row’s detail",

@@ -94,7 +94,8 @@ import {
     type Figure,
 } from '@socio/shared/metrics/figure';
 import { metricQuery } from '@socio/shared/metrics/query';
-import type { MetricSampleState, SampleNote } from '@socio/shared/metrics/samples';
+import { behindFigure } from '@socio/shared/metrics/rows-behind';
+import { noteOfBoth, type MetricSampleState, type SampleNote } from '@socio/shared/metrics/samples';
 import type { VersionedMetric } from '@socio/shared/metrics/turtle';
 import {
     checkMetricUnits,
@@ -296,13 +297,6 @@ interface Counted extends Pick<MetricTry, 'parts' | 'range'> {
     unchecked: Pick<MetricTry, 'amountsUnchecked'>;
     steps?: Array<NotedFigure & { from: string }>;
 }
-/** What is said of a ratio's two levels: the one that is missing, else the earlier day. */
-const noteOf = (a: SampleNote | undefined, b: SampleNote | undefined) => {
-    if (!a || !b || 'notSampled' in a) {
-        return a ?? b;
-    }
-    return 'notSampled' in b || b.sampledOn < a.sampledOn ? b : a;
-};
 
 /** What a ratio's parts leave out, by the definitions counted. */
 const leftOutOfParts = (reads: readonly Reading[]): Pick<MetricTry, 'partsLeaveOut'> => {
@@ -1031,7 +1025,7 @@ export class Metrics implements MetricUsesShape {
             dividedFigure(a, b, first.definition.kind as Exclude<MetricKind, 'ratio'>);
         const below = new Map(bottom.steps?.map((step) => [step.from, step]));
         const none: NotedFigure = { figure: { value: null, why: 'no_rows' } };
-        const note = noteOf(top.note, bottom.note);
+        const note = noteOfBoth(top.note, bottom.note);
         return {
             ...answeredFigure(over(top.whole, bottom.whole)),
             ...(note ? { sample: note } : {}),
@@ -1056,7 +1050,7 @@ export class Metrics implements MetricUsesShape {
                       series: seriesOf(
                           top.steps.map(({ from, figure, note: mine }) => {
                               const under = below.get(from) ?? none;
-                              const note = noteOf(mine, under.note);
+                              const note = noteOfBoth(mine, under.note);
                               return { from, figure: over(figure, under.figure), ...(note ? { note } : {}) };
                           }),
                       ),
@@ -1143,28 +1137,16 @@ export class Metrics implements MetricUsesShape {
         };
     }
 
-    /** Some of the rows a metric reads, the newest first by its date, then by each date it falls back to. */
+    /** Some of the rows a metric counts, the newest first, then those without an amount. */
     private async rows(reader: DataReader, def: MetricDefinition, { window, at }: { window: QueryWindow; at: number }) {
-        const { source, filter, time } = metricQuery(def);
+        const { measures, ...query } = metricQuery(def);
         const { columns, rows } = await this.run(
             reader,
-            {
-                source,
-                ...(filter ? { filter } : {}),
-                ...(time ? { time, window } : {}),
-                ...(time
-                    ? {
-                          sort: (typeof time.field === 'string' ? [time.field] : time.field.coalesce).map((field) => ({
-                              field,
-                              dir: 'desc' as const,
-                              empty: 'last' as const,
-                          })),
-                      }
-                    : {}),
-            },
+            { ...query, measures: measures!, ...(query.time ? { window } : {}) },
             at,
+            behindFigure(def.value!, METRIC_API_LIMITS.triedRows),
         );
-        return { columns, items: rows.slice(0, METRIC_API_LIMITS.triedRows).map(({ values }) => values) };
+        return { columns, items: rows.map(({ values }) => values) };
     }
 
     private async run(reader: DataReader, spec: QuerySpec, at: number, figure?: FigureMeasures): Promise<SpecResult> {
