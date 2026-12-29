@@ -1,4 +1,5 @@
 import { DASHBOARD_ROUTE_CODES, type DashboardSummary } from '@socio/shared/dashboards/api';
+import type { Space } from '@socio/shared/types';
 
 import type { LineAction } from '../chat/long-press';
 import { dashboards, webDashboards, type Words } from '../i18n/words';
@@ -8,7 +9,7 @@ import type { DashboardAction, DashboardSourceError } from '../sync/dashboard-so
 import { ROUTE_COPY } from './dashboards';
 
 // What a person may do to a dashboard on the phone, in words: its ⋯ menu
-// (Return to draft, Unshare), the question each action asks and what came of
+// (Return to draft, Unshare, Share to a Space), the question each action asks and what came of
 // it, in the web's sentences (DashboardMenu.tsx) where a system dialog can
 // say them. Under Node, as the other view models.
 
@@ -27,16 +28,26 @@ export const COUNTING = webDashboards('move.counting');
 const MENU: Readonly<Record<string, DashboardAction>> = {
     'dashboard-draft': 'draft',
     'dashboard-unshare': 'unshare',
+    'dashboard-share': 'share',
 };
 /** The action a menu item names. */
 export const menuAction = (name: string): DashboardAction | null => MENU[name] ?? null;
 
-/** The ⋯ menu's items: only what the person may do, so none from a server that doesn't say. */
-export function dashboardMenu(dashboard: DashboardSummary, space: string): LineAction[] {
+/** The Spaces a dashboard can be shared to: the ones the person edits. */
+export const editedSpaces = (spaces: readonly Space[]) => spaces.filter((space) => space.access === 'editor');
+
+/**
+ * The ⋯ menu's items: only what the person may do, so none from a server that doesn't say. `shares`:
+ * whether they edit a Space to share it to.
+ */
+export function dashboardMenu(dashboard: DashboardSummary, space: string, shares: boolean): LineAction[] {
     return [
         ...(mayAct(dashboard, 'draft') ? [{ name: 'dashboard-draft', label: webDashboards('menu.draft') }] : []),
         ...(mayAct(dashboard, 'unshare')
             ? [{ name: 'dashboard-unshare', label: webDashboards('menu.unshare', { space }) }]
+            : []),
+        ...(shares && mayAct(dashboard, 'share')
+            ? [{ name: 'dashboard-share', label: webDashboards('menu.share') }]
             : []),
     ];
 }
@@ -48,12 +59,19 @@ export interface DashboardQuestion {
     readonly confirm: Words;
 }
 
-/** The question for an action on `dashboard`, which `others` people see now (null: not counted). */
+/** Who sees a dashboard an action changed, but the person: null when that wasn't counted. */
+export interface DashboardOthers {
+    readonly others: number | null;
+    /** How many of them can't read all its data. */
+    readonly withoutData: number;
+}
+
+/** The question for an action on `dashboard`, with who loses it, or will see it once published. */
 export function dashboardQuestion(
-    action: DashboardAction,
+    action: Exclude<DashboardAction, 'share'>,
     dashboard: Pick<DashboardSummary, 'status' | 'spaceId'>,
     space: string,
-    others: number | null,
+    { others, withoutData }: DashboardOthers,
 ): DashboardQuestion {
     if (action === 'publish') {
         return {
@@ -61,7 +79,10 @@ export function dashboardQuestion(
             message: [
                 dashboard.spaceId === null
                     ? webDashboards('publish.alone')
-                    : webDashboards('publish.everyone', { space }),
+                    : others === null
+                      ? webDashboards('publish.everyone', { space })
+                      : webDashboards('publish.count', { count: others, space }),
+                ...(withoutData > 0 ? [webDashboards('publish.without-data', { count: withoutData })] : []),
             ],
             confirm: PUBLISH,
         };
@@ -93,8 +114,28 @@ export function dashboardQuestion(
     };
 }
 
-/** What a toast says once an action went through. */
-export const DASHBOARD_DONE: Readonly<Record<DashboardAction, Words>> = {
+/** Who gains access as a dashboard is shared to `space`, under the picker; `gain` undefined while counting. */
+export function shareLines(draft: boolean, space: string, gain: DashboardOthers | null | undefined): Words[] {
+    if (draft) {
+        return [webDashboards('share.gain-draft', { space })];
+    }
+    if (gain === undefined) {
+        return [COUNTING];
+    }
+    if (gain === null || gain.others === null) {
+        return [webDashboards('share.gain-unknown', { space })];
+    }
+    if (gain.others === 0) {
+        return [webDashboards('share.gain-nobody', { space })];
+    }
+    return [
+        dashboards('share.gain', { count: gain.others, space }),
+        ...(gain.withoutData > 0 ? [webDashboards('share.without-data', { count: gain.withoutData })] : []),
+    ];
+}
+
+/** What a toast says once an action went through; a share names its Space (`share.shared`). */
+export const DASHBOARD_DONE: Readonly<Record<Exclude<DashboardAction, 'share'>, Words>> = {
     publish: webDashboards('page.published'),
     draft: webDashboards('move.drafted'),
     unshare: webDashboards('move.unshared'),

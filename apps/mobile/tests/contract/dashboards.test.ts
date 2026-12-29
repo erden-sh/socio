@@ -240,9 +240,19 @@ describe.skipIf(seeded === undefined)('dashboards against a seeded server', () =
         await reader.open();
         const asked = await reader.ask('draft');
         expect(asked.status === 'ready' && asked.others).toBeGreaterThan(0);
+        const others = asked.status === 'ready' ? asked.others : null;
         expect(await reader.act('draft', reader.state().dashboard!.dashboard.version)).toEqual({ status: 'done' });
+        // Published, the same people would see it.
+        expect(await reader.ask('publish')).toMatchObject({ status: 'ready', others });
         expect(await reader.act('publish', reader.state().dashboard!.dashboard.version)).toEqual({ status: 'done' });
         expect(reader.state().dashboard?.dashboard).toMatchObject({ status: 'published', canUnshare: true });
+        // Out of its Space, and shared back.
+        expect(await reader.act('unshare', reader.state().dashboard!.dashboard.version)).toEqual({ status: 'done' });
+        expect(await reader.ask('share')).toMatchObject({ status: 'ready' });
+        expect(await reader.gain(spaceId)).toMatchObject({ others });
+        const { version } = reader.state().dashboard!.dashboard;
+        expect(await reader.act('share', version, spaceId)).toEqual({ status: 'done' });
+        expect(reader.state().dashboard?.dashboard).toMatchObject({ status: 'published', spaceId });
         reader.close();
     });
 

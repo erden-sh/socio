@@ -20,7 +20,7 @@ import { HttpError, httpError } from './errors';
 
 // The dashboards routes (CB-452) as the phone reads them: the list, one
 // dashboard with its ETag, a run, a row's detail and the person's state, and
-// the actions on one: publish, return to draft, unshare, with who sees it now.
+// the actions on one: publish, return to draft, unshare, share, with who sees it.
 // The phone never creates or edits one. A refused
 // request is a `DashboardSourceError` worded by its status and `code` alone,
 // never the server's text: the code is one of shared's `DASHBOARD_ROUTE_CODES`
@@ -30,7 +30,10 @@ import { HttpError, httpError } from './errors';
 // No React Native: tests/sync runs it under Node.
 
 /** What the phone does to a dashboard, named as its route is. */
-export type DashboardAction = 'publish' | 'draft' | 'unshare';
+export type DashboardAction = 'publish' | 'draft' | 'unshare' | 'share';
+
+/** Who would see it: in a Space it could be shared to, or once a draft is published. */
+export type DashboardAudienceAs = { readonly space: string } | 'published';
 
 /** The routes, under the workspace's origin. */
 export const DASHBOARD_PATHS = {
@@ -39,7 +42,10 @@ export const DASHBOARD_PATHS = {
     run: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/run`,
     detail: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/detail`,
     state: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/state`,
-    audience: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/audience`,
+    audience: (id: string, as?: DashboardAudienceAs) =>
+        `/api/dashboards/${encodeURIComponent(id)}/audience${
+            as === undefined ? '' : as === 'published' ? '?as=published' : `?space=${encodeURIComponent(as.space)}`
+        }`,
     act: (id: string, action: DashboardAction) => `/api/dashboards/${encodeURIComponent(id)}/${action}`,
 } as const;
 
@@ -163,13 +169,16 @@ export interface DashboardSource {
     detail(id: string, body: DashboardDetailBody): Promise<DashboardDetailResponse>;
     /** Saves the person's remembered parameters and open rows; resolves once the server took them. */
     saveState(id: string, body: DashboardStateBody): Promise<void>;
-    /** How many people see it now, for someone who may change it. */
-    audience(id: string): Promise<DashboardAudience>;
     /**
-     * Publishes it, returns it to draft or unshares it; the dashboard as it is after. `baseVersion` is the
-     * version the person saw (an older server's publish ignores it).
+     * How many people see it now, for someone who may change it, or would see it (`as`). A server from
+     * before `published` answers for now: its owner alone.
      */
-    act(id: string, action: DashboardAction, baseVersion: number): Promise<DashboardResponse>;
+    audience(id: string, as?: DashboardAudienceAs): Promise<DashboardAudience>;
+    /**
+     * Publishes it, returns it to draft, unshares it or shares it to the Space `to`; the dashboard as it is
+     * after. `baseVersion` is the version the person saw (an older server's publish ignores it).
+     */
+    act(id: string, action: DashboardAction, baseVersion: number, to?: string): Promise<DashboardResponse>;
 }
 
 export interface LiveDashboardSourceOptions {
@@ -218,17 +227,23 @@ export function createLiveDashboardSource({ fetch, signal }: LiveDashboardSource
         async saveState(id, body) {
             await request(DASHBOARD_PATHS.state(id), { method: 'PUT', json: body });
         },
-        async audience(id) {
-            const path = DASHBOARD_PATHS.audience(id);
+        async audience(id, as) {
+            const path = DASHBOARD_PATHS.audience(id, as);
             const body = await request(path);
             if (!isObject(body) || typeof body.people !== 'number') {
                 throw unreadable(path);
             }
             return body as unknown as DashboardAudience;
         },
-        async act(id, action, baseVersion) {
+        async act(id, action, baseVersion, to) {
             const path = DASHBOARD_PATHS.act(id, action);
-            return checkOne(path, await request(path, { method: 'POST', json: { baseVersion } }));
+            return checkOne(
+                path,
+                await request(path, {
+                    method: 'POST',
+                    json: to === undefined ? { baseVersion } : { baseVersion, spaceId: to },
+                }),
+            );
         },
     };
 }

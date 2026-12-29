@@ -60,6 +60,7 @@ function server(start: DashboardSummary = PUBLISHED) {
     /** Applies the next action, then loses its answer. */
     let loseAnswer = false;
     let description = 'By month.';
+    let people = 4;
     const response = (): DashboardResponse => ({
         schema: 1,
         dashboard: { ...now, definition: { ...salesDashboard, description } },
@@ -98,8 +99,13 @@ function server(start: DashboardSummary = PUBLISHED) {
             })),
         detail: () => answer('detail', () => ({ ...salesDetail, version: now.version })),
         saveState: () => answer('state', () => {}),
-        audience: () => answer('audience', () => ({ schema: 1 as const, people: 4, withoutData: 1 })),
-        async act(_id, action, baseVersion) {
+        audience: (_id, as) =>
+            answer(as === undefined ? 'audience' : `audience ${as === 'published' ? as : as.space}`, () => ({
+                schema: 1 as const,
+                people,
+                withoutData: 1,
+            })),
+        async act(_id, action, baseVersion, to) {
             const name = `${action} ${baseVersion}`;
             asked.push(name);
             if (fails.has(name) || fails.has('all')) {
@@ -113,6 +119,7 @@ function server(start: DashboardSummary = PUBLISHED) {
                     : {}),
                 ...(action === 'draft' ? { status: 'draft' as const, canPublish: true } : {}),
                 ...(action === 'unshare' ? { spaceId: null } : {}),
+                ...(action === 'share' ? { spaceId: to ?? null, canShare: undefined, canUnshare: true as const } : {}),
             };
             if (action === 'draft') {
                 delete now.canReturnToDraft;
@@ -139,6 +146,9 @@ function server(start: DashboardSummary = PUBLISHED) {
         change: (next: Partial<DashboardSummary>, described = description) => {
             now = { ...now, ...next };
             description = described;
+        },
+        count: (next: number) => {
+            people = next;
         },
         /** Lets the next requests of a kind go, those held already waiting on. */
         letNext: (name: string) => holds.delete(name),
@@ -223,8 +233,29 @@ describe('asking', () => {
         s.asked.length = 0;
         const draft = await setup(DRAFT);
         expect(await (await draft.reader()).ask('unshare')).toMatchObject({ status: 'ready', others: 0 });
-        expect(await (await draft.reader()).ask('publish')).toMatchObject({ status: 'ready' });
         expect(draft.asked).not.toContain('audience');
+    });
+
+    it('counts who will see a draft once published, and never the owner alone an older server counts', async () => {
+        const s = await setup(DRAFT);
+        const reader = await s.reader();
+        expect(await reader.ask('publish')).toMatchObject({ status: 'ready', others: 3, withoutData: 1 });
+        expect(s.asked).toContain('audience published');
+        // It ignores `as=published`, so it answers who sees the draft now.
+        s.count(1);
+        expect(await reader.ask('publish')).toMatchObject({ status: 'ready', others: null, withoutData: 0 });
+        const own = await setup({ ...DRAFT, spaceId: null });
+        expect(await (await own.reader()).ask('publish')).toMatchObject({ status: 'ready', others: 0 });
+        expect(own.asked).not.toContain('audience published');
+    });
+
+    it('counts who gains access in a Space', async () => {
+        const s = await setup({ ...PUBLISHED, spaceId: null, canUnshare: undefined, canShare: true });
+        const reader = await s.reader();
+        expect(await reader.ask('share')).toMatchObject({ status: 'ready' });
+        expect(await reader.gain('sales')).toEqual({ others: 3, withoutData: 1 });
+        s.fail('audience sales', OFFLINE);
+        expect(await reader.gain('sales')).toBeNull();
     });
 
     it('says it is offline, and sends nothing', async () => {
@@ -286,6 +317,22 @@ describe('an action that went through', () => {
         // A list whose row is newer still keeps it.
         const newer = { schema: 1 as const, dashboards: [{ ...row, version: 9 }] };
         expect(s.copies.current(newer, 0)).toEqual(newer);
+    });
+
+    it('moves a shared one into its Space everywhere, its lost answer included', async () => {
+        for (const lost of [false, true]) {
+            const s = await setup({ ...PUBLISHED, spaceId: null, canUnshare: undefined, canShare: true });
+            await readDashboardList(s.source, s.copies, () => {});
+            const reader = await s.reader();
+            if (lost) {
+                s.loseAnswers();
+            }
+            expect(await reader.act('share', 3, 'sales')).toEqual({ status: 'done' });
+            expect(shown(reader)).toMatchObject({ spaceId: 'sales', canUnshare: true });
+            expect(await s.copies.read(null, 'db1')).toBeNull();
+            expect((await s.copies.read('sales', 'db1'))?.dashboard.dashboard.version).toBe(4);
+            expect((await s.copies.readList())?.list.dashboards[0]?.spaceId).toBe('sales');
+        }
     });
 
     it('is what an offline reopen shows, though the connection went right after it', async () => {
@@ -494,6 +541,20 @@ describe('the requests', () => {
                 init: { method: 'POST', json: { baseVersion: 3 } },
             })),
         );
+    });
+
+    it('name the Space a dashboard goes to, and whom to count', async () => {
+        const body = { schema: 1, people: 2, withoutData: 0, dashboard: { ...PUBLISHED, definition: {} }, state: null };
+        const { sent, source } = answering(200, body);
+        await source.act('db1', 'share', 3, 'sales');
+        await source.audience('db1', { space: 'a b' });
+        await source.audience('db1', 'published');
+        expect(sent.map((request) => request.path)).toEqual([
+            '/api/dashboards/db1/share',
+            '/api/dashboards/db1/audience?space=a%20b',
+            '/api/dashboards/db1/audience?as=published',
+        ]);
+        expect(sent[0]!.init).toEqual({ method: 'POST', json: { baseVersion: 3, spaceId: 'sales' } });
     });
 
     it('carry a refusal’s checks, and only what is one', async () => {

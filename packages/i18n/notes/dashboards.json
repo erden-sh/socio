@@ -192,5 +192,7 @@
     "card.not-saved": "In a chat, when a socio's attempt to save a dashboard was refused (it may try again).",
     "publish.title": "Title of the confirmation before a draft dashboard is published. Only the phone app asks, for now.",
     "publish.everyone": "In the confirmation to publish: who sees the dashboard afterward. {{space}} is the name of the Space (a shared area of the workspace) it is in.",
-    "publish.alone": "In the confirmation to publish a dashboard that is in no Space: publishing it doesn't show it to anyone else."
+    "publish.alone": "In the confirmation to publish a dashboard that is in no Space: publishing it doesn't show it to anyone else.",
+    "publish.count": "Like publish.everyone, when the people were counted. The count leaves out the person publishing.",
+    "publish.without-data": "After publish.count: some of those people can't read a dataset the dashboard uses, so parts of it are empty for them. Keep it short: it is in the system's dialog."
 }
