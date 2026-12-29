@@ -53,7 +53,12 @@ async function world() {
         repo: new SqliteDashboards(sqliteData(f.db)),
         spaces: { spaces: () => [{ id: 's1' }], readsSpace: () => true, editsSpace: () => true } as never,
         specs: f.specs,
-        metrics: { on: () => flag.on, used: (...asked) => f.service.used(...asked), unrecorded: async () => [] },
+        metrics: {
+            on: () => flag.on,
+            used: (...asked) => f.service.used(...asked),
+            unrecorded: async () => [],
+            kept: (...asked) => f.service.kept(...asked),
+        },
         workspaceTimeZone: () => 'UTC',
     });
     /** A dashboard of Alice's that everyone sees. */

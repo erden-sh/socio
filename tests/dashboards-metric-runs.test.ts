@@ -285,7 +285,21 @@ async function makeWorld() {
         const enabled = flags.enabled.bind(flags);
         vi.spyOn(flags, 'enabled').mockImplementation((flag, userId) => flag !== 'metrics' && enabled(flag, userId));
     };
-    return { alice, bob, socio, agent, make, goLive, metricsOff, definitions, data, refunds, close };
+    return {
+        alice,
+        bob,
+        socio,
+        agent,
+        make,
+        goLive,
+        metricsOff,
+        definitions,
+        data,
+        refunds,
+        db: workspace.db,
+        payments,
+        close,
+    };
 }
 let f: Awaited<ReturnType<typeof makeWorld>>;
 beforeAll(async () => {
@@ -515,9 +529,10 @@ it('gives who can’t read one of the metrics the blocks without it, and says wh
     f.goLive(id);
     const { blocks } = await run(f.bob, id);
     const refused = { status: 'no_access', source: 'refunds' };
-    // Nothing beside the refusal, and of the third block its own figure alone. Not looked for as digits: the time holds any.
-    expect([blocks.regions, blocks.rate]).toEqual([refused, refused]);
-    expect((blocks.sales as { result: SpecResult }).result.totals).toEqual({ sales: 2400 });
+    expect(blocks).toMatchObject({ regions: refused, rate: refused, sales: { result: { totals: { sales: 2400 } } } });
+    // Without the time it ran at, whose digits may be the same.
+    const said = JSON.stringify(blocks, (key, value: unknown) => (key === 'at' ? undefined : value));
+    expect(said).not.toMatch(/260|0\.125/);
 });
 
 /** Refunds over sales for a month whose rows are all on its second day, and why it is empty. */
@@ -1214,4 +1229,62 @@ it('explains a figure over HTTP to who has metrics, and isn’t there for anyone
     expect(await f.alice(path, { ...body, rows: 5 }, 400)).toMatchObject({ code: 'dashboards.bad_request' });
     f.metricsOff();
     expect(await f.alice(path, body, 404)).toMatchObject({ code: 'flags.unavailable' });
+});
+
+it('sends a level’s figure of an earlier day only to a client that asks for its day, and tells agents the day', async () => {
+    const { time: _, exclude: _e, ...level } = f.definitions.sales as Json;
+    await f.alice('/metrics', { definition: { ...level, metric: 'stock', kind: 'balance', basis: 'booked' } });
+    await f.alice('/metrics/stock/publish', { version: 1, baseRevision: 1 });
+    const id = await f.make({ stock: tiles({ metric: 'stock' }) });
+    // A save refuses dates for a level still.
+    f.db
+        .prepare(
+            "UPDATE dashboards SET definition = json_set(definition, '$.blocks.stock.query.window', json(?)) WHERE id = ?",
+        )
+        .run(JSON.stringify(NOVEMBER), id);
+    f.db
+        .prepare(
+            `INSERT INTO metric_samples (versionId, day, split, datasetId, takenAt, timeZone, state, figure)
+         SELECT id, '2025-11-28', '', ?, 1, 'UTC', 'taken', '{"value":4200}' FROM metric_versions WHERE metric = 'stock'`,
+        )
+        .run(f.payments);
+    const ask = async (query: string) =>
+        resultOf(await f.alice<DashboardRunResponse>(`/dashboards/${id}/run${query}`, {}), 'stock');
+    const older = await ask('');
+    const empty = { stock: 'not_sampled' };
+    expect([older.rows, older.totals, older.totalsEmpty]).toEqual([
+        [{ values: { stock: null }, empty }],
+        { stock: null },
+        empty,
+    ]);
+    expect(older).not.toHaveProperty('totalsRecorded');
+    expect(await ask('?levels=dated')).toMatchObject({
+        totals: { stock: 4200 },
+        totalsRecorded: { stock: { sampledOn: '2025-11-28' } },
+    });
+    // The same of the rows a table opens to.
+    const opens = await f.make({
+        stock: {
+            ...byRegion,
+            query: { ...byRegion.query, metrics: ['sales'] },
+            columns: [{ column: 'sales' }],
+            detail: { query: { metric: 'stock' } },
+        },
+    });
+    f.db
+        .prepare(
+            "UPDATE dashboards SET definition = json_set(definition, '$.blocks.stock.detail.query.window', json(?)) WHERE id = ?",
+        )
+        .run(JSON.stringify(NOVEMBER), opens);
+    const row = { block: 'stock', row: '["West"]' };
+    const detail = async (query: string) =>
+        (await f.alice<{ answer: { result: SpecResult } }>(`/dashboards/${opens}/detail${query}`, row)).answer.result;
+    expect(await detail('')).not.toHaveProperty('totalsRecorded');
+    expect((await detail('?levels=dated')).totalsRecorded).toEqual({ stock: { notSampled: { never: 'filtered' } } });
+    for (const call of [f.socio, f.agent]) {
+        const { blocks } = await call('preview_dashboard', { id });
+        expect(blocks).toMatchObject([
+            { totals: { stock: 4200 }, totalsRecorded: { stock: { recordedOn: '2025-11-28' } } },
+        ]);
+    }
 });
