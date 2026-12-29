@@ -12,7 +12,7 @@ import {
 } from '@socio/shared/home/layout';
 import type { State, WorkspaceState } from '@socio/shared/types';
 
-import { OPEN_ASK } from '../src/modules/ask/ask-context';
+import { isAskShortcut, OPEN_ASK } from '../src/modules/ask/ask-context';
 
 import { createTestRouter } from './helpers/app-router';
 
@@ -559,11 +559,18 @@ it('leaves the browser’s full screen without dropping the canvas from under a 
     });
     await leaveNative();
     expect(find('[data-full]')).toBeNull();
+    // The panel's own listener, mounted before the canvas's and taking the key.
+    const panel = (event: KeyboardEvent) => isAskShortcut(event) && event.preventDefault();
+    window.addEventListener('keydown', panel);
     // The Ask panel is beside the view: asking for it, from the box over the canvas or by
     // its shortcut, leaves full screen rather than opening underneath.
     for (const ask of [
         () => window.dispatchEvent(new CustomEvent(OPEN_ASK, { detail: {} })),
-        () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', ctrlKey: true, bubbles: true })),
+        () => {
+            // As the browser sends it, to a panel that takes it: already listening.
+            const key = new KeyboardEvent('keydown', { key: 'j', ctrlKey: true, bubbles: true, cancelable: true });
+            document.body.dispatchEvent(key);
+        },
     ]) {
         await press('[data-action="full-screen"]');
         expect(find('[data-full]')).not.toBeNull();
@@ -572,6 +579,7 @@ it('leaves the browser’s full screen without dropping the canvas from under a 
         });
         expect(find('[data-full]')).toBeNull();
     }
+    window.removeEventListener('keydown', panel);
 });
 
 /** Types into the box that changes Home and sends it. */

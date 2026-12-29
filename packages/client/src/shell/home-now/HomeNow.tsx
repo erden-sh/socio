@@ -98,12 +98,13 @@ function useFullScreen(canvas: boolean) {
         const shortcut = (event: KeyboardEvent) => isAskShortcut(event) && aside();
         document.addEventListener('fullscreenchange', left);
         window.addEventListener('keydown', escape);
-        window.addEventListener('keydown', shortcut);
+        // Before the panel's own listener, which takes the key (`preventDefault`).
+        window.addEventListener('keydown', shortcut, true);
         window.addEventListener(OPEN_ASK, aside);
         return () => {
             document.removeEventListener('fullscreenchange', left);
             window.removeEventListener('keydown', escape);
-            window.removeEventListener('keydown', shortcut);
+            window.removeEventListener('keydown', shortcut, true);
             window.removeEventListener(OPEN_ASK, aside);
             if (document.fullscreenElement) {
                 void document.exitFullscreen?.().catch(() => {});
