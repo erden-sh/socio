@@ -44,7 +44,8 @@ interface Payload extends ColumnUnit {
 /** The dashboards a card names; it says how many more there are. */
 const NAMED = 5;
 const CAPABILITY = APPROVAL_CAPABILITIES.columnUnit;
-export const datasetLink = (dataset: string) => `/data/datasets/${encodeURIComponent(dataset)}`;
+const tableLink = ({ dataset, table }: Payload) =>
+    `/data/datasets/${encodeURIComponent(dataset)}?table=${encodeURIComponent(table)}`;
 
 /** Said already: a kind someone chose, and for money its currency. */
 const said = ({ version, kind, settings }: FieldSettingEntry) =>
@@ -140,8 +141,8 @@ export class ColumnUnits {
                 return {
                     status: 'not_requested' as const,
                     message:
-                        'Nothing was asked or changed: a connected agent can’t set this or ask for it. The person sets it on the dataset’s page, under Fields. Tell them which column and what you think it holds, and give them the link.',
-                    link: datasetLink(payload.dataset),
+                        'Nothing was asked or changed: a connected agent can’t set this or ask for it. The person sets it on the dataset’s page, in the Fields section below the rows. Tell them which column and what you think it holds, and give them the link.',
+                    link: tableLink(payload),
                 };
             }
             const same = (other: Payload) => JSON.stringify(other) === JSON.stringify(payload);
@@ -202,14 +203,15 @@ export class ColumnUnits {
                     : saved.refusal.error,
             );
         }
-        return `“${column}” is set. Take it back any time on the dataset’s page, under Fields.`;
+        return `“${column}” is set.`;
     }
 
     /** What its card adds as it is read, from what the person sees then; nothing of it is stored. */
-    private async affects(userId: string, { dataset, table, column }: Payload): Promise<ApprovalAffects> {
+    private async affects(userId: string, payload: Payload): Promise<ApprovalAffects> {
+        const { dataset, table, column } = payload;
         const titles = await this.ports.dashboardsUsing(userId, { dataset, table, column });
         return {
-            link: datasetLink(dataset),
+            link: tableLink(payload),
             dashboards: titles.slice(0, NAMED),
             more: Math.max(0, titles.length - NAMED),
         };

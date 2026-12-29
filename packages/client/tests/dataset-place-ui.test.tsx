@@ -55,6 +55,9 @@ beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     calls = [];
     vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+        if (/\/rows/.test(input)) {
+            return Response.json({ columns: [], rows: [], rowids: [], total: 0, offset: 0, limit: 50 });
+        }
         const url = new URL(input, 'http://app.test');
         const method = init?.method ?? 'GET';
         calls.push({ method, path: url.pathname, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
@@ -100,11 +103,11 @@ const shell = (on: boolean) =>
         } as unknown as WorkspaceState,
     }) as unknown as Shell;
 
-const render = (on: boolean, initial: DatasetDetail) => {
+const render = (on: boolean, initial: DatasetDetail, search = '') => {
     current = initial;
     const router = createMemoryRouter(
         [{ path: '/data/datasets/:datasetId', element: <DatasetPage initial={initial} /> }],
-        { initialEntries: ['/data/datasets/d1'] },
+        { initialEntries: [`/data/datasets/d1${search}`] },
     );
     act(() =>
         root.render(
@@ -131,6 +134,21 @@ it('keeps listing a Space it is in that the person only reads', async () => {
     render(false, { ...detail(null), dataset: { ...detail(null).dataset, sharedSpaceId: 's-read' } });
     await until(() => !!host.querySelector('[data-slot="dataset-share"]'), 'the settings');
     expect(options('dataset-share')).toEqual(['Nobody (private)', 'Edited', 'Read only']);
+});
+
+it('opens the table a link asks for, else the first', async () => {
+    const base = detail(null);
+    const table = (name: string) =>
+        ({ name, rowCount: 0, columns: [], indexes: [] }) as unknown as DatasetDetail['tables'][number];
+    const two = { ...base, tables: [table('orders'), table('payments')] };
+    const chosen = () => host.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
+    render(false, two, '?table=payments');
+    await until(() => !!chosen(), 'the tables');
+    expect(chosen()).toContain('payments');
+    act(() => root.render(null));
+    render(false, two, '?table=gone');
+    await until(() => !!chosen(), 'the tables');
+    expect(chosen()).toContain('orders');
 });
 
 it('moves it under a page of its Space with the flag on', async () => {

@@ -134,7 +134,7 @@ it('asks the person on a card, with a made-up number, and saves it as them once 
         details: [
             'A made-up example: a stored 1250 would read as $12.50.',
             'Figures from this column read differently at once, for everyone who sees them.',
-            'You can take it back any time: open the dataset, then Fields.',
+            'You can change it back any time: on the dataset’s page, in the Fields section below the rows.',
         ],
     });
     // Its words say the same in English, for every kind.
@@ -143,7 +143,7 @@ it('asks the person on a card, with a made-up number, and saves it as them once 
     expect(await f.propose()).toMatchObject({ status: 'waiting_for_approval', id: asked.id });
 
     const done = await f.approvals.decide(asked.id, 'alice', true);
-    expect(done).toMatchObject({ status: 'approved', outcome: expect.stringContaining('under Fields') });
+    expect(done).toMatchObject({ status: 'approved', outcome: '“amount” is set.' });
     expect(f.field()).toMatchObject({ kind: 'currency', settings: { currency: 'USD', minorUnits: true }, version: 1 });
     // Said now, so it isn't asked again; the person can still take it back.
     expect(await f.propose()).toMatchObject({ outcome: 'conflict', message: expect.stringContaining('money in USD') });
@@ -179,7 +179,7 @@ it('names on the card only dashboards its person sees now, stores none, and neve
     await f.dashboard('alice', 'Rates', 'rate');
     await f.dashboard('bob', 'Private to Bob', 'amount');
     const asked = await f.propose();
-    const link = `/data/datasets/${f.dataset}`;
+    const link = `/data/datasets/${f.dataset}?table=payments`;
     const seen = (await f.approvals.get(asked.id, 'alice')).affects;
     expect(seen).toEqual({ link, dashboards: ['Sales by month'], more: 0 });
     for (const title of ['B', 'C', 'D', 'E', 'F', 'G']) {
@@ -245,7 +245,7 @@ it('files nothing for a connected agent, and says where the person sets it', asy
     expect(answer).toMatchObject({
         status: 'not_requested',
         message: expect.stringMatching(/^Nothing was asked or changed/),
-        link: `/data/datasets/${f.dataset}`,
+        link: `/data/datasets/${f.dataset}?table=payments`,
     });
     expect(f.workspace.db.prepare('SELECT count(*) AS n FROM approval_requests').get()).toEqual({ n: 0 });
 });

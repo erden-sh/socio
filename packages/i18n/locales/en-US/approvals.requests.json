@@ -16,6 +16,6 @@
         "number": "Say that “{{column}}” in “{{dataset}}”, table “{{table}}”, holds a plain number",
         "example": "A made-up example: a stored {{stored}} would read as {{shown}}.",
         "effect": "Figures from this column read differently at once, for everyone who sees them.",
-        "undo": "You can take it back any time: open the dataset, then Fields."
+        "undo": "You can change it back any time: on the dataset’s page, in the Fields section below the rows."
     }
 }

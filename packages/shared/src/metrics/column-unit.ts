@@ -34,7 +34,7 @@ export function columnUnitText(values: ColumnUnit & { dataset: string; table: st
         details: [
             `A made-up example: a stored ${stored} would read as ${shown}.`,
             'Figures from this column read differently at once, for everyone who sees them.',
-            'You can take it back any time: open the dataset, then Fields.',
+            'You can change it back any time: on the dataset’s page, in the Fields section below the rows.',
         ],
     };
 }
