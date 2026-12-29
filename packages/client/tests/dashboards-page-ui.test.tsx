@@ -235,6 +235,8 @@ it('keeps the figures through a refresh that finds the data busy, and says so on
     });
     act(() => again()[0]!.click());
     await until(() => !!document.querySelector('[data-block="trend"] [data-state="no-access"]'), 'the refusal');
+    // Past the server's cache, which may still have the older figures.
+    expect(runs().at(-1)!.body).toMatchObject({ fresh: true });
     server.run = () => ({
         ...answered({ status: 'error', code: 'dataspace.analytics_busy' }),
         blocks: {

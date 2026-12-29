@@ -441,7 +441,8 @@ function OpenDashboard({ id }: { id: string }) {
                                 <Button
                                     variant="link"
                                     className="h-auto min-h-0 p-0 align-baseline underline"
-                                    onClick={() => runNow(false)}
+                                    // Read again, as Refresh does: the server's cache may still have the older figures.
+                                    onClick={() => runNow(true)}
                                     disabled={running}
                                 >
                                     {t('dashboards:page.retry')}

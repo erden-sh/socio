@@ -200,20 +200,20 @@ export function runLine(state: RunLineState): Words | null {
     const older = olderOf(state);
     if (error !== null && !state.running) {
         // With nothing of the run itself showing, its time would be that of a refresh that read nothing.
-        const time = older?.all ? older.since : run.at;
+        const time = older && !older.updated ? older.since : run.at;
         return error.kind === 'offline' ? dashboards('page.offline', { time }) : dashboards('page.stale', { time });
     }
     if (older === undefined) {
         return dashboards('page.updated', { time: run.at });
     }
     const since = keptTime(older.since, state.now);
-    return older.all
-        ? dashboards(older.later ? 'page.kept-later' : 'page.kept', { since })
-        : dashboards(older.later ? 'page.updated-kept-later' : 'page.updated-kept', {
+    return older.updated
+        ? dashboards(older.later ? 'page.updated-kept-later' : 'page.updated-kept', {
               time: keptTime(run.at, state.now),
               count: older.count,
               since,
-          });
+          })
+        : dashboards(older.later ? 'page.kept-later' : 'page.kept', { since });
 }
 
 /** What a screen reader was told of figures that are no longer current: of which run and why, and its line. */
@@ -241,7 +241,7 @@ export function staleNotice(
         return running || reading ? held : null;
     }
     // By what is older, not by the words: "today" ending changes the line with nothing new to say.
-    const of = older === undefined ? `${run.at}` : `${run.at} ${older.all} ${older.count} ${older.since}`;
+    const of = older === undefined ? `${run.at}` : `${run.at} ${older.updated} ${older.count} ${older.since}`;
     const line = runLine(state);
     return line === null || held?.of === of ? held : { of, line };
 }

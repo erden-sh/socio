@@ -143,16 +143,19 @@ export interface KeptFigures {
     count: number;
     /** When the oldest was read. */
     since: number;
-    /** Others were read later, by the minutes people see. */
+    /** Others on the page were read later, by the minutes people see, or may have been. */
     later: boolean;
-    /** Nothing on the page is from the run itself. */
-    all: boolean;
+    /**
+     * Something on the page is from the run itself, at a later minute: only then is it "updated".
+     * Not after a refresh that read nothing, nor one in the same minute as the figures before it.
+     */
+    updated: boolean;
 }
 
 /** What `run` shows from before a refresh; undefined when every figure on the page is its own. */
 export function keptFigures(
     def: Pick<ReadDefinition, 'blocks' | 'layout'>,
-    run: Pick<ShownRun, 'blocks' | 'checks' | 'kept'> | null | undefined,
+    run: Pick<ShownRun, 'at' | 'blocks' | 'checks' | 'kept'> | null | undefined,
 ): KeptFigures | undefined {
     if (!run?.kept) {
         return undefined;
@@ -184,7 +187,8 @@ export function keptFigures(
     }
     const minute = (at: number) => Math.floor(at / 60_000);
     const since = Math.min(...times);
-    return { count, since, later: minute(Math.max(...times)) > minute(since), all };
+    const updated = !all && minute(run.at) > minute(since);
+    return { count, since, later: minute(Math.max(...times)) > minute(since) || (!all && !updated), updated };
 }
 
 const clock = { hour: 'numeric', minute: '2-digit' } as const;

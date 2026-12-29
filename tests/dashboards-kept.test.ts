@@ -120,18 +120,26 @@ it('says a block is older than the run when what it quotes is', () => {
 it('counts the blocks people see with an older figure, those that quote one included, and when the oldest was read', () => {
     const minute = (at: number) => at * 60_000;
     const figures = (blocks: Record<string, number>, checks: Record<string, number> = {}, more = {}) =>
-        keptFigures(def, { ...salesRun, kept: { blocks, checks }, ...more });
+        keptFigures(def, { ...salesRun, at: minute(9), kept: { blocks, checks }, ...more });
     const def = readDashboardDefinition(salesDashboard)!;
     expect(keptFigures(def, salesRun)).toBeUndefined();
     expect(keptFigures(def, undefined)).toBeUndefined();
-    expect(figures({ by_region: minute(5) })).toEqual({ count: 1, since: minute(5), later: false, all: false });
+    expect(figures({ by_region: minute(5) })).toEqual({ count: 1, since: minute(5), later: false, updated: true });
     // The tiles, and the text that quotes them.
     expect(figures({ kpis: minute(5) })).toMatchObject({ count: 2 });
     expect(figures({ kpis: minute(5), by_region: minute(3) })).toEqual({
         count: 3,
         since: minute(3),
         later: true,
-        all: false,
+        updated: true,
+    });
+    // A refresh in the same minute says one time, not the same one twice.
+    expect(figures({ by_region: minute(9) - 1 })).toMatchObject({ updated: true });
+    expect(figures({ by_region: minute(9) }, {}, { at: minute(9) + 900 })).toEqual({
+        count: 1,
+        since: minute(9),
+        later: true,
+        updated: false,
     });
     // Within a minute they read the same.
     expect(figures({ kpis: minute(5), by_region: minute(5) + 900 })).toMatchObject({ later: false });
@@ -153,12 +161,14 @@ it('says every figure is older only when none on the page is the run’s own', (
     const def = readDashboardDefinition(salesDashboard)!;
     const whole = keepAll(salesRun);
     // The notes show no figure, and don't count.
-    expect(keptFigures(def, whole)).toMatchObject({ all: true, count: 7 });
+    expect(keptFigures(def, whole)).toMatchObject({ updated: false, count: 7 });
     // Nor does a block that shows an error hold it back.
     const failed = keepAll({ ...salesRun, blocks: { ...salesRun.blocks, trend: busy } });
-    expect(keptFigures(def, failed)).toMatchObject({ all: true, count: 6 });
+    expect(keptFigures(def, failed)).toMatchObject({ updated: false, count: 6 });
     const { trend: _, ...others } = whole.kept!.blocks;
-    expect(keptFigures(def, { ...whole, kept: { ...whole.kept!, blocks: others } })).toMatchObject({ all: false });
+    expect(
+        keptFigures(def, { ...whole, at: whole.at + 60_000, kept: { ...whole.kept!, blocks: others } }),
+    ).toMatchObject({ updated: true });
 });
 
 it('says a time by the clock, with its date on another day', () => {
