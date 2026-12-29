@@ -172,6 +172,8 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
             problems: [
                 {
                     about: 'https://example.invalid/acme/metrics#x',
+                    path: 'https://socio.sh/ontology/analytics#unit',
+                    rule: 'https://socio.sh/ontology/analytics#MetricShape',
                     message: 'Declare the metric’s unit: money, count, percent or number.',
                 },
             ],

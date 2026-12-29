@@ -95,6 +95,8 @@ export const METRIC_ROUTE_CODES = {
     noPast: 'metrics.no_past',
     /** 429: more than `max` definitions checked in a minute. */
     checkLimit: 'metrics.check_limit',
+    /** 409: too many publish at once, or what these metrics use kept changing: the same request may pass in a moment. */
+    checkAgain: 'metrics.check_again',
 } as const;
 export type MetricRouteCode = (typeof METRIC_ROUTE_CODES)[keyof typeof METRIC_ROUTE_CODES];
 

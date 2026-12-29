@@ -4,14 +4,14 @@
  */
 import { afterEach, expect, it } from 'vitest';
 
-import { sqliteData } from '@socio/data/open';
-
 import {
     flowMetric as flow,
     make,
     metricsWorld,
     NOT_FOUND,
     problems,
+    publishAll,
+    publishDuring,
     published,
     publishMetric as publish,
     ratioMetric as rate,
@@ -48,39 +48,35 @@ it('checks a ratio’s parts as its author sees them, and publishes it only with
     ).toEqual(['$.numerator ratio_of_ratio']);
     // Together they go live at once, in any order.
     const pins = ['refund_rate', 'refunds', 'gross_sales'].map((metric) => ({ metric, version: 1 }));
-    const { drafts, commit } = await f.service.preparePublish('alice', pins);
-    expect(drafts).toEqual(pins);
     await expect(f.service.read('bob', 'refunds')).rejects.toMatchObject(NOT_FOUND);
-    await commit();
+    expect(await publishAll(f, pins)).toEqual(pins);
     expect((await f.service.read('bob', 'refund_rate')).metric).toMatchObject({ kind: 'ratio', status: 'published' });
     // Published again, nothing is left to do.
-    expect((await f.service.preparePublish('alice', pins)).drafts).toEqual([]);
+    expect(await publishAll(f, pins)).toEqual([]);
     // Without a part's data, there is no ratio either.
     await f.share(f.sales, false);
     await expect(f.service.read('bob', 'refund_rate')).rejects.toMatchObject(NOT_FOUND);
 });
 
-it('publishes in a caller’s transaction, and nothing when one of them moved', async () => {
+it('publishes with what its caller writes, and nothing when one of them moved', async () => {
     const f = await fixture();
     await make(f, flow(f.sales));
     await make(f, refunds(f.sales));
     const pins = ['gross_sales', 'refunds'].map((metric) => ({ metric, version: 1 }));
-    const uow = sqliteData(f.db).uow;
-    const first = await f.service.preparePublish('alice', pins);
     await expect(
-        uow.run(async () => {
-            await first.commit();
+        f.service.publishWith('alice', pins, async () => {
+            expect((await f.service.read('alice', 'gross_sales')).metric.status).toBe('published');
             throw new Error('the dashboard did not publish');
         }),
     ).rejects.toThrow('did not publish');
     expect((await f.service.read('alice', 'gross_sales')).metric.status).toBe('draft');
-    const second = await f.service.preparePublish('alice', pins);
-    await f.service.save('alice', 'refunds', {
-        version: 1,
-        baseRevision: 1,
-        definition: { ...refunds(f.sales), label: 'Money returned' },
-    });
-    await expect(uow.run(() => second.commit())).rejects.toMatchObject({ code: 'metrics.conflict' });
+    const reword = () =>
+        f.service.save('alice', 'refunds', {
+            version: 1,
+            baseRevision: 1,
+            definition: { ...refunds(f.sales), label: 'Money returned' },
+        });
+    await expect(publishDuring(f, pins, reword)).rejects.toMatchObject({ code: 'metrics.conflict' });
     expect((await f.service.read('alice', 'gross_sales')).metric).toMatchObject({ status: 'draft', revision: 1 });
 });
 
@@ -99,10 +95,14 @@ it('gives the formula to one of two drafts published at the same moment', async 
     const f = await fixture();
     await make(f, flow(f.sales));
     await make(f, flow(f.sales, 'money_in'), 'bob');
-    const mine = await f.service.preparePublish('alice', [{ metric: 'gross_sales', version: 1 }]);
-    const theirs = await f.service.preparePublish('bob', [{ metric: 'money_in', version: 1 }]);
-    await mine.commit();
-    expect(await problems(theirs.commit())).toEqual(['$ same_formula']);
+    // Bob's goes live while Alice's is being checked.
+    const theirs = async () => {
+        delete f.erden.during;
+        await f.service.publish('bob', 'money_in', { version: 1, baseRevision: 1 });
+    };
+    expect(await problems(publishDuring(f, [{ metric: 'gross_sales', version: 1 }], theirs))).toEqual([
+        '$ same_formula',
+    ]);
 });
 
 it('archives a metric out of use: what names it still reads it, nothing new may', async () => {
@@ -164,19 +164,22 @@ it('publishes no ratio over a part that changed after it was checked', async () 
     await published(f, flow(f.sales));
     await published(f, refunds(f.sales));
     await make(f, rate());
-    const { commit } = await f.service.preparePublish('alice', [{ metric: 'refund_rate', version: 1 }]);
-    await f.service.archive('alice', 'refunds', { baseRevision: 2 });
-    expect(await problems(commit())).toEqual(['$.numerator part_archived']);
+    const archive = () => f.service.archive('alice', 'refunds', { baseRevision: 2 });
+    expect(await problems(publishDuring(f, [{ metric: 'refund_rate', version: 1 }], archive))).toEqual([
+        '$.numerator part_archived',
+    ]);
     expect((await f.service.read('alice', 'refund_rate')).metric.status).toBe('draft');
 });
 
 it('publishes no figure in another unit than the one it was checked in', async () => {
     const f = await fixture();
     await make(f, flow(f.sales));
-    const { commit } = await f.service.preparePublish('alice', [{ metric: 'gross_sales', version: 1 }]);
     const euros = { kind: 'currency', settings: { currency: 'EUR', minorUnits: true } };
-    await f.declare(f.sales, 'amount_cents', euros, 1);
-    await expect(commit()).rejects.toMatchObject({ status: 409, code: 'metrics.conflict' });
+    const change = () => f.declare(f.sales, 'amount_cents', euros, 1);
+    await expect(publishDuring(f, [{ metric: 'gross_sales', version: 1 }], change)).rejects.toMatchObject({
+        status: 409,
+        code: 'metrics.conflict',
+    });
     // Checked again, it is what the person now sees.
     await publish(f, 'gross_sales', 1, 1);
     expect((await f.service.read('bob', 'gross_sales')).metric).toMatchObject({ unit: { currency: 'EUR' } });
@@ -219,19 +222,17 @@ it('puts no archived metric to a new use, nor one whose data the person doesn’
     const f = await fixture();
     await published(f, flow(f.sales));
     const pin = { metric: 'gross_sales', version: 1 };
-    const { commit } = await f.service.preparePublish('alice', [pin]);
+    expect(await publishAll(f, [pin])).toEqual([]);
     await f.service.archive('alice', 'gross_sales', { baseRevision: 2 });
-    expect(await problems(commit())).toEqual(['$ metric_archived']);
-    expect(await problems(f.service.preparePublish('alice', [pin]))).toEqual(['$ metric_archived']);
+    expect(await problems(publishAll(f, [pin]))).toEqual(['$ metric_archived']);
     // What is published already uses it, and may be published again.
-    const again = await f.service.preparePublish('alice', [{ ...pin, inUse: true }]);
-    await again.commit();
+    expect(await publishAll(f, [{ ...pin, inUse: true }])).toEqual([]);
     // Bob sees one on a dashboard: enough to keep it there, not to use it elsewhere.
     await published(f, flow(f.ledger, 'ledger_sales'));
     const other = { metric: 'ledger_sales', version: 1 };
     f.onBobsDashboard.push(other);
-    await expect(f.service.preparePublish('bob', [other])).rejects.toMatchObject(NOT_FOUND);
-    expect((await f.service.preparePublish('bob', [{ ...other, inUse: true }])).drafts).toEqual([]);
+    await expect(publishAll(f, [other], 'bob')).rejects.toMatchObject(NOT_FOUND);
+    expect(await publishAll(f, [{ ...other, inUse: true }], 'bob')).toEqual([]);
 });
 
 it('names no metric the person can’t see when it refuses to restore theirs', async () => {
