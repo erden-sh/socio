@@ -148,6 +148,16 @@ it('claims no sum when the rows don’t give the figure, or aren’t all of them
     expect(says()).toBe('The first 2 rows.');
 });
 
+it('names a row by its person or its file, as the table does', async () => {
+    const rows = [row({ customer: 'f1' }, { charges: '1' })];
+    answer = () => listed(rows, { title: field('customer', 'file'), files: { f1: { name: 'invoice.pdf' } } });
+    await show();
+    expect(cells()[0]![0]).toBe('invoice.pdf');
+    answer = () => listed(rows, { title: field('customer', 'person'), users: { f1: { name: 'Ada' } } });
+    await show();
+    expect(cells()[0]![0]).toBe('Ada');
+});
+
 it('only names the rows of a count', async () => {
     const orders = { name: 'orders', op: 'count', unit: { unit: 'number' } };
     const rows = [row({ customer: 'Ada' }, { orders: '1' }), row({}, { orders: '1' })];

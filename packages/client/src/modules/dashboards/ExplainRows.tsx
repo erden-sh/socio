@@ -15,7 +15,7 @@ import type {
 import { unitColumn } from '@socio/shared/dashboards/explain-lines';
 import { addsUp, rowAmounts } from '@socio/shared/dashboards/explain-rows';
 import type { ParamValues } from '@socio/shared/dashboards/resolve';
-import type { FieldDisplay, ViewUser } from '@socio/shared/dataset-views/contract';
+import type { FieldDisplay, ViewFile, ViewUser } from '@socio/shared/dataset-views/contract';
 import { formatCell } from '@socio/shared/dataset-views/format';
 import { activeLocale } from '@socio/shared/locale';
 
@@ -194,7 +194,10 @@ function List({ read, answer, first }: { read: ExplainedRead; answer: ExplainedR
 /** What the table calls a row, or its key; and the day it counts on, in the dashboard's time zone. */
 function Name({ row, answer }: { row: ExplainedRow; answer: ExplainedRows }) {
     const { t } = useTranslation(['dashboards']);
-    const text = useCellText((answer.users ?? {}) as Record<string, ViewUser>, {});
+    const text = useCellText(
+        (answer.users ?? {}) as Record<string, ViewUser>,
+        (answer.files ?? {}) as Record<string, ViewFile>,
+    );
     const has = ({ field }: ExplainedField) => Object.hasOwn(row.values, field);
     const { title } = answer;
     const titled = title && has(title) ? text(row.values[title.field], title as FieldDisplay) : '';
