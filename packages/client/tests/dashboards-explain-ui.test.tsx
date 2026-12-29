@@ -147,7 +147,15 @@ beforeEach(() => {
                   ? ((await server.refresh?.()) ?? run(130_000, body.blocks))
                   : server.run
               : path.endsWith('/people/lookup')
-                ? { schema: 1, users: { 'u-bob': { name: 'Bob', avatar: null, active: true } } }
+                ? {
+                      schema: 1,
+                      users: Object.fromEntries(
+                          Object.entries({ 'u-bob': 'Bob', 'u-ada': 'Ada' }).map(([id, name]) => [
+                              id,
+                              { name, avatar: null, active: true },
+                          ]),
+                      ),
+                  }
                 : path === '/api/dashboards/db1'
                   ? server.dashboard
                   : {};
@@ -657,4 +665,54 @@ it('shows a ratio as what it divides, each part once, and an empty figure withou
     await open();
     await until(() => panel()!.textContent!.includes('Acme sales, table payments'), 'the data');
     expect(lines()).toEqual([]);
+});
+
+it('puts what a ratio’s part lacks under that part’s own arithmetic, with who defined it when that is someone else', async () => {
+    const [net] = figure().reads;
+    const fees = {
+        ...{ ...net!, metric: 'fees', label: 'Fees', value: 500, arithmetic: 'fees', ownerUserId: 'u-ada' },
+        measures: [{ name: 'fees', op: 'sum' as const, value: 500, unit: usd, rows: 3 }],
+    };
+    const missing = [
+        { metric: 'net', measure: 'charges', rows: 1 },
+        { metric: 'fees', measure: 'fees', rows: 2 },
+    ];
+    server.explain = () =>
+        explained(figure({ reads: [net!, fees], missing, definition: { ...definition, kind: 'ratio' } as never }));
+    await page();
+    await open();
+    await until(() => panel()!.textContent!.includes('Defined byAda'), 'the part’s owner');
+    const notes = (within: Element) =>
+        [...within.querySelectorAll('.explain-lacking p')].map((note) => note.textContent);
+    const [netPart, feesPart] = panel()!.querySelectorAll('section');
+    expect(notes(netPart!)).toEqual(['Charges: 1 row has no amount, so it isn’t counted there.']);
+    expect(notes(feesPart!)).toEqual([]);
+    expect(notes(panel()!)).toEqual(['Fees: 2 rows have no amount, so they aren’t counted there.', ...notes(netPart!)]);
+    // The first part is by whoever defined the ratio, who is named once.
+    expect(netPart!.textContent).not.toContain('Defined by');
+    expect(panel()!.textContent!.split('Defined byBob')).toHaveLength(2);
+});
+
+it('shows the arithmetic of a figure that is 0 beside another metric, and no counts it can’t be sure of', async () => {
+    const [read] = figure().reads;
+    const measures = read!.measures.map((one) => ({ ...one, value: null, rows: 0 }));
+    const none = { ...read!, value: null, empty: 'no_rows' as const, measures };
+    server.explain = () => explained(figure({ value: 0, reads: [none] }));
+    await page();
+    await open();
+    await until(() => lines().length > 0, 'the arithmetic');
+    expect(lines()).toEqual([
+        ['Charges (0 rows)', '$0.00'],
+        ['Refunds (0 rows)', '$0.00'],
+        ['Net sales', '$0.00'],
+    ]);
+    await escape();
+    await until(() => !panel(), 'the panel closed');
+    server.explain = () => explained(figure({ amountsUnchecked: true }));
+    await open();
+    await until(() => lines().length > 0, 'the arithmetic');
+    expect(lines().map(([label]) => label)).toEqual(['Charges', 'Refunds', 'Net sales']);
+    expect(panel()!.querySelector('.explain-lacking')!.textContent).toBe(
+        'Some rows may have no amount. They weren’t counted.',
+    );
 });
