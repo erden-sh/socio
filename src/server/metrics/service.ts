@@ -47,6 +47,7 @@ import {
     type QuerySpec,
     type QueryWindow,
     type SpecProblem,
+    type FigureMeasures,
 } from '@socio/shared/dataset-query/spec';
 import { viaOf } from '@socio/shared/dataspace/write-via';
 import {
@@ -82,8 +83,15 @@ import {
     type MetricDefinition,
     type MetricKind,
 } from '@socio/shared/metrics/definition';
-import { amountsUnchecked, dividedFigure, readFigure, rowCounts, type Figure } from '@socio/shared/metrics/figure';
-import { metricQuery, zeroFilledMeasures } from '@socio/shared/metrics/query';
+import {
+    amountsUnchecked,
+    dividedFigure,
+    figureMeasures,
+    readFigure,
+    rowCounts,
+    type Figure,
+} from '@socio/shared/metrics/figure';
+import { metricQuery } from '@socio/shared/metrics/query';
 import {
     checkMetricUnits,
     checkRatioParts,
@@ -962,7 +970,7 @@ export class Metrics implements MetricUsesShape {
                 ...(stepped ? { totals: true } : {}),
             },
             at,
-            zeroFilledMeasures(def),
+            figureMeasures(def, counted),
         );
         if (stepped && result.truncated) {
             throw tooManySteps();
@@ -1018,15 +1026,10 @@ export class Metrics implements MetricUsesShape {
         return { columns, items: rows.slice(0, METRIC_API_LIMITS.triedRows).map(({ values }) => values) };
     }
 
-    private async run(
-        reader: DataReader,
-        spec: QuerySpec,
-        at: number,
-        zeroFilled?: readonly string[],
-    ): Promise<SpecResult> {
+    private async run(reader: DataReader, spec: QuerySpec, at: number, figure?: FigureMeasures): Promise<SpecResult> {
         const body = { spec: { ...spec, timeZone: this.ports.workspaceTimeZone() } };
         const answer = await this.ports.specs
-            .run(reader, body, 'dashboard', at, undefined, zeroFilled)
+            .run(reader, body, 'dashboard', at, undefined, figure)
             .catch((error: unknown) => {
                 throw error instanceof DataError && error.code === TOO_MANY_BUCKETS ? tooManySteps() : error;
             });

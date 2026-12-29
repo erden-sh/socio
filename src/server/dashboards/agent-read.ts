@@ -312,6 +312,7 @@ function runSummary(run: Omit<DashboardRunResponse, 'version'> & { version?: num
             delete block.unverifiedRows;
             delete block.partialRows;
             delete block.emptyInRows;
+            delete block.missingInRows;
             cut = true;
         }
     }

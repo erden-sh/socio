@@ -357,6 +357,19 @@ export type ExactGroup =
     | { time: string[]; bucket: DateBucket; value: string }
     | { segment: QuerySegment; places: number[] };
 
+/**
+ * What the server says of a metric's measures beside the spec, which can't say it (`../metrics/figure.ts`).
+ * - `zeroFilled`: the derived measures that are a metric's figure (`zeroFilledMeasures`): in
+ *   their arithmetic a `sum` or `count` over no rows is 0 when another measure they name has a
+ *   value, so a day of sales without refunds has net sales, and the days add up to the total.
+ *   With no value at all the figure stays empty. Any other derived measure is empty when a part is.
+ * - `amounts`: the counts of a field that count only what a sum of it would read, not text that is no number.
+ */
+export interface FigureMeasures {
+    zeroFilled?: readonly string[];
+    amounts?: readonly string[];
+}
+
 /** A spec's segments as a list, whichever form it used. */
 export const specSegments = (spec: Pick<QuerySpec, 'segments'>): QuerySegment[] =>
     spec.segments === undefined ? [] : Array.isArray(spec.segments) ? spec.segments : [spec.segments];

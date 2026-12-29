@@ -43,7 +43,13 @@ import type {
 } from '@socio/shared/data-types';
 import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecResult, SpecRunBody } from '@socio/shared/dataset-query/result';
-import type { ExactGroup, SpecProblem, SpecValidateBody, SpecValidation } from '@socio/shared/dataset-query/spec';
+import type {
+    ExactGroup,
+    SpecProblem,
+    SpecValidateBody,
+    SpecValidation,
+    FigureMeasures,
+} from '@socio/shared/dataset-query/spec';
 import type {
     ViewDefinitionResponse,
     ViewDraftSaved,
@@ -999,8 +1005,8 @@ export interface DataSpecsShape {
      * 504 …). `at`: the time relative dates resolve at, so one
      * dashboard's queries all read the same "today". `exact`: only the
      * rows whose grouping value of each field is exactly `value` (a
-     * table row's detail). `zeroFilled`: the measures that are a metric's
-     * figure (`zeroFilledMeasures`).
+     * table row's detail). `figure`: what the server says of a metric's
+     * measures.
      */
     run(
         reader: string | DataReader,
@@ -1008,7 +1014,7 @@ export interface DataSpecsShape {
         surface: DataQueryRun['surface'],
         at?: number,
         exact?: ReadonlyArray<ExactGroup>,
-        zeroFilled?: readonly string[],
+        figure?: FigureMeasures,
     ): Promise<SpecResult | { ok: false; problems: SpecProblem[] }>;
 }
 

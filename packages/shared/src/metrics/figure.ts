@@ -15,10 +15,16 @@
  * and says how many it lacks (`missing`).
  */
 import type { EmptyReason, MissingAmounts, SpecCell } from '../dataset-query/result.js';
-import { QUERY_SPEC_LIMITS, type BaseMeasure, type MeasureExpr, type QueryMeasure } from '../dataset-query/spec.js';
+import {
+    QUERY_SPEC_LIMITS,
+    type BaseMeasure,
+    type FigureMeasures,
+    type MeasureExpr,
+    type QueryMeasure,
+} from '../dataset-query/spec.js';
 
-import { canonicalJson, exprMeasures, type MetricKind } from './definition.js';
-import { ratioFigure } from './query.js';
+import { canonicalJson, exprMeasures, type MetricDefinition, type MetricKind } from './definition.js';
+import { ratioFigure, zeroFilledMeasures } from './query.js';
 
 /** A figure, or why it is empty; neither when that can't be told. */
 export interface Figure {
@@ -38,6 +44,12 @@ export interface CountedRows {
     /** For each of the same measures, the one that counts its rows with an amount; absent when the query has no room for them. */
     amounts?: Readonly<Record<string, string>>;
 }
+
+/** What the runner is told of the measures of a metric's query. */
+export const figureMeasures = (def: MetricDefinition, { amounts }: CountedRows): FigureMeasures => ({
+    zeroFilled: zeroFilledMeasures(def),
+    ...(amounts ? { amounts: Object.values(amounts) } : {}),
+});
 
 /** Whether a figure may lack amounts that nobody counted. */
 export const amountsUnchecked = ({ rows, amounts }: CountedRows) => !amounts && Object.keys(rows).length > 0;
@@ -110,7 +122,7 @@ function filterCost(parts: unknown): { conditions: number; values: number } {
  * one over rows without amounts is. Where counting each sum's own rows would
  * take the query past its limits, one count of all it reads: with some, an
  * empty sum is then taken for unknown, never for 0. `rows`: the count of each.
- * `amounts`: a second count each, of the rows that hold an amount, if there is room for those too.
+ * `amounts`: a second count each, of the rows a sum reads an amount in (`FigureMeasures.amounts`), if there is room for those too.
  */
 export function rowCounts(
     measures: readonly QueryMeasure[],

@@ -5,7 +5,7 @@
  * cut, and nothing a person's screen needs is in them.
  */
 import { DataError } from '@socio/foundation/dataspace/data-error';
-import type { EmptyReason } from '@socio/shared/dataset-query/result';
+import type { EmptyReason, MissingAmounts } from '@socio/shared/dataset-query/result';
 import type { QueryWindow } from '@socio/shared/dataset-query/spec';
 import { formatCell } from '@socio/shared/dataset-views/format';
 import { APP_LOCALE } from '@socio/shared/locale';
@@ -200,13 +200,13 @@ export function figure(
 function stepsOf(series: NonNullable<MetricFigure['series']>, unit: MetricUnit) {
     const day = (from: string) => from.slice(0, 10);
     const why = series.flatMap(({ from, empty }) => (empty && empty !== 'no_rows' ? [[day(from), empty]] : []));
-    const without = series.flatMap(({ from, missing }) =>
-        missing ? [[day(from), missing.reduce((sum, { rows }) => sum + rows, 0)]] : [],
-    );
+    const without = series.flatMap(({ from, missing }) => (missing ? [[day(from), missing]] : []));
     return {
         steps: series.map((step) => [day(step.from), amount(step.value, unit)]),
         ...(why.length ? { noValueInSteps: Object.fromEntries(why) as Record<string, EmptyReason> } : {}),
-        ...(without.length ? { rowsWithoutAmountInSteps: Object.fromEntries(without) as Record<string, number> } : {}),
+        ...(without.length
+            ? { rowsWithoutAmountInSteps: Object.fromEntries(without) as Record<string, MissingAmounts[]> }
+            : {}),
     };
 }
 

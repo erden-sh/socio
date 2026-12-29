@@ -181,7 +181,7 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
             });
             expect(resolved.ok).toBe(true);
             const { spec } = resolved as Extract<typeof resolved, { ok: true }>;
-            answers.push(await f.run(spec, { zeroFilled: one.zeroFilled }));
+            answers.push(await f.run(spec, { figure: one.figure }));
         }
         return { plan, answers };
     }
