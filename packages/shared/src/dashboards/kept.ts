@@ -51,6 +51,29 @@ export function keepFigures(last: ShownRun | null | undefined, next: DashboardRu
     return { ...next, blocks, checks, ...(any ? { kept } : {}) };
 }
 
+/**
+ * The same run after only some of its blocks, and the checks that ran with
+ * them, were read again: each by `keepFigures`' rule, so one read now is no
+ * longer from before, and one that couldn't be stays so. The others are as they were.
+ */
+export function keepOthers(last: ShownRun, read: Pick<DashboardRunResponse, 'blocks' | 'checks'>): ShownRun {
+    const next = keepFigures(last, { ...last, ...read, kept: undefined } as DashboardRunResponse);
+    const checks = new Map(next.checks.map((check) => [check.name, check]));
+    const without = (times: Readonly<Record<string, number>> | undefined, names: readonly string[]) =>
+        Object.fromEntries(Object.entries(times ?? {}).filter(([name]) => !names.includes(name)));
+    const kept = {
+        blocks: { ...without(last.kept?.blocks, Object.keys(read.blocks)), ...next.kept?.blocks },
+        checks: { ...without(last.kept?.checks, [...checks.keys()]), ...next.kept?.checks },
+    };
+    const { kept: _, ...shown } = last;
+    return {
+        ...shown,
+        blocks: { ...last.blocks, ...next.blocks },
+        checks: last.checks.map((check) => checks.get(check.name) ?? check),
+        ...(Object.keys({ ...kept.blocks, ...kept.checks }).length ? { kept } : {}),
+    };
+}
+
 /** The same run after a refresh that was refused whole, for now: every figure is kept. */
 export const keepAll = (last: ShownRun): ShownRun => ({
     ...last,

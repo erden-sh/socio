@@ -462,3 +462,48 @@ it('says which day a level is from, that a period isn’t over, and which rows l
     expect(panel()!.textContent).toContain('Charges: 2 rows have no amount, so they aren’t counted there.');
     expect(panel()!.textContent).toContain('Refunds: 1 row has no amount, so it isn’t counted there.');
 });
+
+it('takes "from before" off a block it refreshed, and leaves it on one that is still busy', async () => {
+    const busy = { status: 'error', code: 'dataspace.analytics_busy' };
+    const card = () => host.querySelector('[data-block="total"]')!.textContent!;
+    const old = 'These figures are from';
+    await page();
+    expect(card()).not.toContain(old);
+    // Refresh finds the server busy: the tile keeps its figure and says since when.
+    server.run = { ...server.run, blocks: { ...server.run.blocks, total: busy } } as never;
+    const refresh = [...host.querySelectorAll('button')].find((button) => button.textContent!.includes('Refresh'))!;
+    await act(async () => refresh.click());
+    await until(() => card().includes(old), 'the time of the kept figure');
+    expect(card()).toContain('$1,251');
+
+    server.explain = () => explained(figure({ value: 130_000 }));
+    server.refresh = () => ({ ...run(0), blocks: { total: busy } });
+    await open();
+    await until(() => panel()!.textContent!.includes('This is now $1,300.'), 'the note');
+    await until(() => asked.some(({ path, body }) => path.endsWith('/run') && body.blocks), 'the refresh');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(card()).toContain('$1,251');
+    expect(card()).toContain(old);
+    expect(panel()!.textContent).not.toContain('The dashboard shows it too');
+    await escape();
+    await until(() => !panel(), 'the panel closed');
+
+    server.refresh = undefined;
+    await open();
+    await until(() => panel()!.textContent!.includes('The dashboard shows it too.'), 'the page with it');
+    expect(card()).toContain('$1,300');
+    expect(card()).not.toContain(old);
+});
+
+it('stops the refresh of a block when the page is left', async () => {
+    server.explain = () => explained(figure({ value: 130_000 }));
+    server.refresh = () => new Promise(() => {});
+    await page();
+    await open();
+    const refresh = () => asked.find(({ path, body }) => path.endsWith('/run') && body.blocks);
+    await until(() => !!refresh(), 'the refresh');
+    expect(refresh()!.signal!.aborted).toBe(false);
+    act(() => root.unmount());
+    expect(refresh()!.signal!.aborted).toBe(true);
+    root = createRoot(host);
+});

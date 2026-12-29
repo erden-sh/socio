@@ -1411,7 +1411,12 @@ export class Dashboards {
      * `POST /dashboards/:id/explain`: how one figure of a block is worked
      * out, over all the block shows, for whoever may open the dashboard.
      */
-    async explain(who: string | DataReader, id: string, body: DashboardExplainBody): Promise<DashboardExplainResponse> {
+    async explain(
+        who: string | DataReader,
+        id: string,
+        body: DashboardExplainBody,
+        signal?: AbortSignal,
+    ): Promise<DashboardExplainResponse> {
         const { d, def, metrics, used, values, ctx } = await this.runnable(who, id, body.params);
         const source = blockSource(def as DashboardDefinition, body.block);
         const written = metricQueries((d.definition as DashboardDefinition).blocks).find(
@@ -1436,12 +1441,15 @@ export class Dashboards {
         if ('status' in run || !metric) {
             return answered('status' in run ? run : { status: 'error', code: DASHBOARD_RUN_CODES.figureGone });
         }
-        const answer = await explainFigure(
-            this.runs,
-            this.ports.specs,
-            readerOf(who),
-            { def, values, ctx, plan: run, query: written.query, metric: body.metric, used: metric },
-            { fresh: body.fresh ?? false, at: this.now() },
+        // All its reads in the time of one run, and no longer than the panel is open.
+        const answer = await this.runs.within({ fresh: body.fresh ?? false, at: this.now(), signal }, (how) =>
+            explainFigure(
+                this.runs,
+                this.ports.specs,
+                readerOf(who),
+                { def, values, ctx, plan: run, query: written.query, metric: body.metric, used: metric },
+                how,
+            ),
         );
         // As `run` checks after its reads: a unit, or an access, that changed meanwhile gives no figure.
         const after = (await this.readable(who, d)).metrics?.get(source.block);

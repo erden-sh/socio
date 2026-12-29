@@ -256,7 +256,9 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
         '/dashboards/:id/explain',
         requireFlag(flags, 'metrics'),
         limit,
-        answer(async (c, userId) => service.explain(userId, c.req.param('id')!, await body(c, dashboardExplainBody))),
+        answer(async (c, userId) =>
+            service.explain(userId, c.req.param('id')!, await body(c, dashboardExplainBody), c.req.raw.signal),
+        ),
     );
     app.post(
         '/dashboards/:id/detail',
