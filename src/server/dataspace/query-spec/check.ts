@@ -104,10 +104,17 @@ export interface SpecContext {
     settings?: FieldSetting[];
     /** The dashboard parameters the spec may use; a view has none. */
     params?: string[];
+    /**
+     * Text columns whose values look like ISO dates. A refusal that needs a
+     * date field names the setting that fixes it for these (socio-208).
+     */
+    isoDateColumns?: ReadonlySet<string>;
 }
 
 export interface SpecCheck {
     ok: boolean;
+    /** Text columns a date-only operation was refused on: the ones to look at for ISO dates. */
+    dateCandidates?: string[];
     problems: SpecProblem[];
     /** The parsed spec, defaults applied, when its shape is right. */
     spec?: QuerySpec;
@@ -172,8 +179,9 @@ export function checkSpec(input: unknown, context: SpecContext): SpecCheck {
     const checker = new Checker(spec, context);
     checker.run();
     const out = checker.problems;
+    const dateCandidates = [...checker.dateCandidates];
     return out.length
-        ? { ok: false, problems: out, spec }
+        ? { ok: false, problems: out, spec, ...(dateCandidates.length ? { dateCandidates } : {}) }
         : { ok: true, problems: [], spec, engine: context.table.kind === 'analytical' ? 'duckdb' : 'sqlite' };
 }
 
@@ -181,9 +189,17 @@ const describe = (value: unknown) => JSON.stringify(value)?.slice(0, 80) ?? Stri
 const kindLabel = (kind: FieldKind) => kind.replace('_', ' ');
 const list = (items: readonly string[]) => items.join(', ');
 
+/** Operators that need a date field. */
+const DATE_OPS: readonly string[] = ['within', 'before', 'after', 'on_or_before', 'on_or_after'];
+
+/** Whether a field is text (or a text key): what a column of ISO dates reads as without a setting. */
+const isTextLike = (field: SpecField) => field.baseKind === 'text' && (field.kind === 'id' || field.kind === 'text');
+
 /** The semantic checks, collecting problems. */
 class Checker {
     readonly problems: SpecProblem[] = [];
+    /** Text columns refused for a date-only operation. */
+    readonly dateCandidates = new Set<string>();
     private fields: Map<string, SpecField>;
     private conditions = 0;
     private values = 0;
@@ -293,7 +309,7 @@ class Checker {
             this.problem(
                 [...path, 'op'],
                 ops.length
-                    ? `"${c.op}" doesn’t fit ${kindLabel(field.kind)} field "${field.name}"; use one of ${list(ops)}.`
+                    ? `"${c.op}" doesn’t fit ${kindLabel(field.kind)} field "${field.name}"; use one of ${list(ops)}.${DATE_OPS.includes(c.op) ? this.dateFix(field) : ''}`
                     : `${kindLabel(field.kind)} field "${field.name}" can’t be filtered on.`,
             );
             return;
@@ -428,6 +444,20 @@ class Checker {
         return true;
     }
 
+    /**
+     * What to add to a refusal that needs a date field: for a text column
+     * whose values look like ISO dates, the setting that makes it one.
+     */
+    private dateFix(field: SpecField): string {
+        if (!isTextLike(field)) {
+            return '';
+        }
+        this.dateCandidates.add(field.name);
+        return this.context.isoDateColumns?.has(field.name)
+            ? ` Its values look like ISO dates, but it reads as ${field.kind === 'id' ? 'an id' : 'text'}: set its field kind to “date” (an admin: the Fields panel on the dataset’s page; a plugin: the field’s kind in its manifest), then use it here.`
+            : '';
+    }
+
     /** One value of a condition, against its field's kind. True when it is fine. */
     private value(field: SpecField, kind: FieldKind, op: FilterOp, value: unknown, path: Path): boolean {
         if (this.param(value as FilterValue, path)) {
@@ -524,7 +554,7 @@ class Checker {
             if (!DATE_KINDS.includes(field.kind)) {
                 this.problem(
                     at,
-                    `The time field must be a date or date and time; "${name}" is a ${kindLabel(field.kind)} field.`,
+                    `The time field must be a date or date and time; "${name}" is a ${kindLabel(field.kind)} field.${this.dateFix(field)}`,
                 );
                 return;
             }
@@ -950,7 +980,7 @@ class Checker {
             if (typeof g.bucket === 'string' && !DATE_KINDS.includes(kind)) {
                 this.problem(
                     [...path, 'bucket'],
-                    `A ${g.bucket} bucket fits date fields; "${field.name}" is a ${kindLabel(field.kind)} field.`,
+                    `A ${g.bucket} bucket fits date fields; "${field.name}" is a ${kindLabel(field.kind)} field.${this.dateFix(field)}`,
                 );
             }
             if (typeof g.bucket === 'object' && !NUMBER_KINDS.includes(kind)) {

@@ -1064,3 +1064,36 @@ describe('review round 2', () => {
         ok({ ...spec, time: { field: 'due' } });
     });
 });
+
+describe('refusals that name the date field setting (socio-208)', () => {
+    // "title" is a TEXT column with no setting: it reads as text; "id" is a text key, read as an id.
+    const refusal = (spec: Record<string, unknown>, isoDateColumns?: string[]) =>
+        checkSpec(
+            { source, ...spec },
+            { table, settings, ...(isoDateColumns ? { isoDateColumns: new Set(isoDateColumns) } : {}) },
+        );
+    const cases: Array<[string, Record<string, unknown>, string]> = [
+        ['within', { filter: { field: 'id', op: 'within', value: { period: 'this_month' } } }, 'id'],
+        ['a time field', { time: { field: 'id', bucket: 'month' } }, 'id'],
+        ['a month bucket', { groupBy: [{ field: 'id', bucket: 'month' }] }, 'id'],
+        ['a text column', { filter: { field: 'title', op: 'within', value: { period: 'this_month' } } }, 'title'],
+    ];
+    it.each(cases)('names the fix for %s when the values look like ISO dates', (_, spec, column) => {
+        const result = refusal(spec, [column]);
+        expect(result.ok).toBe(false);
+        expect(result.problems.map((p) => p.message).join(' ')).toMatch(
+            /values look like ISO dates.*set its field kind to “date”.*Fields panel.*manifest/s,
+        );
+    });
+    it.each(cases)('flags %s as a candidate, and stays as it was without the look', (_, spec, column) => {
+        const result = refusal(spec);
+        expect(result.ok).toBe(false);
+        expect(result.dateCandidates).toEqual([column]);
+        expect(result.problems.map((p) => p.message).join(' ')).not.toMatch(/ISO dates/);
+    });
+    it('does not offer it for a kind a date setting does not fit', () => {
+        const result = refusal({ filter: { field: 'paid', op: 'within', value: { period: 'this_month' } } }, ['paid']);
+        expect(result.dateCandidates).toBeUndefined();
+        expect(result.problems.map((p) => p.message).join(' ')).not.toMatch(/ISO dates/);
+    });
+});

@@ -65,7 +65,11 @@ beforeEach(() => {
                   ? TREE
                   : url.pathname === '/api/data/audit'
                     ? []
-                    : {};
+                    : url.pathname.endsWith('/rows')
+                      ? { columns: [], rows: [], total: 0 }
+                      : url.pathname.endsWith('/fields')
+                        ? { schema: 1, canEdit: true, fields: [] }
+                        : {};
         return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
     });
     host = document.createElement('div');
@@ -150,4 +154,25 @@ it('moves it under a page of its Space with the flag on', async () => {
         path: '/api/data/datasets/d1',
         body: { spaceParentId: 'p1' },
     });
+});
+
+it('shows the Fields panel to the owner with the flag off, and not to a reader', async () => {
+    const withTable = (access: string): DatasetDetail => {
+        const base = detail(null);
+        return {
+            ...base,
+            dataset: { ...base.dataset, access },
+            tables: [{ name: 'deals', columns: [], indexes: [], foreignKeys: [], rowCount: 0, kind: 'table' }],
+        } as unknown as DatasetDetail;
+    };
+    render(false, withTable('owner'));
+    await until(() => !!host.querySelector('[data-slot="dataset-fields"]'), 'the Fields panel');
+    act(() => root.unmount());
+    root = createRoot(host);
+    render(false, withTable('read'));
+    await until(
+        () => !!host.querySelector('[data-slot="dataset-share"]') || host.textContent!.includes('Tasks'),
+        'the page',
+    );
+    expect(host.querySelector('[data-slot="dataset-fields"]')).toBeNull();
 });
