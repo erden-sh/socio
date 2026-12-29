@@ -81,6 +81,22 @@ it('shows every definition of a word, and a translation as none', () => {
     ]);
 });
 
+it('shows another meaning in a language the reader didn’t ask for, but no translation', () => {
+    const files = {
+        'a.ttl': ':A a owl:Class ; rdfs:comment "Bought something."@en, "Compró algo."@es .',
+        'b.ttl': ':A rdfs:comment "Has an account."@en .',
+        'c.ttl': ':A rdfs:comment "Bought something."@en .',
+        'd.ttl': ':A rdfs:comment "A acheté."@fr .',
+    };
+    const { meaning, also } = words(files, 'es-US').words[0]!;
+    expect(meaning!.text).toBe('Compró algo.');
+    expect(also.map(({ file, meanings }) => [file, ...meanings.map(({ text }) => text)])).toEqual([
+        ['b.ttl', 'Has an account.'],
+        ['c.ttl'],
+        ['d.ttl'],
+    ]);
+});
+
 it('gives a word its own rules, then those of what it is a kind of, once each, round in circles too', () => {
     const read = words({
         'a.ttl': ':A rdfs:subClassOf :B . :B rdfs:subClassOf :A, :Outside ; rdfs:label "bee" .',

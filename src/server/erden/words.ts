@@ -76,6 +76,23 @@ function chosen<T extends ErdenText>(texts: readonly T[], locale: string): T | u
     return undefined;
 }
 
+/**
+ * What a file says otherwise than the text shown, `first`: in the same language
+ * or, when the file has none in it, in the one the reader would get, if that can
+ * be compared. In a language only this file has, it may be a translation.
+ */
+function others(texts: readonly Said[], first: Said | undefined, file: string, locale: string): ErdenText[] {
+    const here = texts.filter((said) => said.file === file);
+    const lang = here.some((said) => said.lang === first?.lang) ? first?.lang : chosen(here, locale)?.lang;
+    const shown =
+        lang === first?.lang ? [first] : texts.filter((said) => said.file === first?.file && said.lang === lang);
+    return shown.length
+        ? here
+              .filter((said) => said.lang === lang && !shown.some((one) => one?.text === said.text))
+              .map((said) => textOf(said))
+        : [];
+}
+
 /** `began` is told of each file as it is begun. */
 export function wordsOf(
     files: Readonly<Record<string, string>>,
@@ -164,10 +181,6 @@ export function wordsOf(
                     above.add(next);
                 }
             }
-            const others = (texts: Said[], first: Said | undefined, of: string) =>
-                texts
-                    .filter((said) => said.file === of && said.lang === first?.lang && said.text !== first?.text)
-                    .map((said) => textOf(said));
             return {
                 kind: thing.kind!,
                 name: shortName(iri),
@@ -176,8 +189,8 @@ export function wordsOf(
                 also: [...thing.files]
                     .map((of) => ({
                         file: of,
-                        labels: others(thing.labels, label, of),
-                        meanings: others(thing.meanings, meaning, of),
+                        labels: others(thing.labels, label, of, locale),
+                        meanings: others(thing.meanings, meaning, of, locale),
                     }))
                     .filter(({ file: of, labels, meanings }) => of !== file || labels.length || meanings.length),
                 kindOf: [...thing.broader].slice(0, ERDEN_WORD_LIMITS.rules).map(refTo),
