@@ -15,9 +15,9 @@
  *
  * Each empty figure comes with its reason (`EmptyReason`).
  */
-import type { EmptyFigures, EmptyReason, SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
+import type { EmptyFigures, SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
 import type { MeasureExpr, QuerySort } from '../dataset-query/spec.js';
-import { ratioFigure } from '../metrics/query.js';
+import { dividedFigure, readFigure, type Figure } from '../metrics/figure.js';
 import type { MetricUnit } from '../metrics/units.js';
 
 import type { MetricFigure, MetricPlan } from './metric-expand.js';
@@ -38,9 +38,6 @@ function figureColumn(metric: string, unit: MetricUnit): SpecColumn {
         : { ...column, kind: unit.unit === 'percent' ? 'percent' : 'number' };
 }
 
-/** A figure, or why it is empty; neither when that can't be told. */
-type Figure = { value: SpecCell; why?: EmptyReason };
-
 /** The figures of one row from each read's values there (`undefined` where a read has no row), and why the empty ones are. */
 function figuresOf(
     { reads, figures }: MetricPlan,
@@ -48,32 +45,14 @@ function figuresOf(
     values: ReadonlyArray<Values | undefined>,
 ): { values: Record<string, SpecCell>; empty?: EmptyFigures } {
     /** Each read's own figure, before any is taken for 0. */
-    const found = reads.map(({ metric, kind, rows, coarse }, i): Figure => {
-        const row = values[i];
-        const value = row?.[metric] ?? null;
-        if (value !== null) {
-            return { value };
-        }
-        if (row ? rows.some((count) => Number(row[count] ?? 0) > 0) : results[i]!.truncated) {
-            return { value, ...(!row ? { why: 'cut_short' } : coarse ? {} : { why: 'no_amounts' }) };
-        }
-        return { value, why: kind === 'balance' ? 'no_level' : 'no_rows' };
-    });
+    const found = reads.map((read, i) => readFigure(read.metric, read.kind, read, values[i], results[i]!.truncated));
     const some = found.some(({ value }) => value !== null);
     const figure = (of: MetricFigure): Figure => {
         if ('read' in of) {
             const own = found[of.read]!;
             return some && own.why === 'no_rows' ? { value: 0 } : own;
         }
-        const [top, bottom] = [found[of.numerator]!, found[of.denominator]!];
-        const unknown = [top, bottom].find(({ value, why }) => value === null && why !== 'no_rows');
-        if (unknown) {
-            return unknown;
-        }
-        // A whole number past 2^53 comes as its digits; a ratio needs no more than a double of it.
-        const [over, under] = [top, bottom].map(({ value }) => (value === null ? null : Number(value)));
-        const value = ratioFigure(over!, under!, reads[of.numerator]!.kind);
-        return value === null ? { value, why: over === null && under === null ? 'no_rows' : 'no_divisor' } : { value };
+        return dividedFigure(found[of.numerator]!, found[of.denominator]!, reads[of.numerator]!.kind);
     };
     const all = figures.map((of) => [of.metric, figure(of)] as const);
     const empty = all.flatMap(([metric, { why }]) => (why ? [[metric, why] as const] : []));
