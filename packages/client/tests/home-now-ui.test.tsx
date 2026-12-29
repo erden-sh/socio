@@ -519,6 +519,12 @@ it('leaves the browser’s full screen without dropping the canvas from under a 
     await openHome();
     await press('[role="group"] button[aria-pressed="false"]');
     await until(() => !!find('[data-action="full-screen"]'), 'the canvas');
+    // What floats is placed against the same box as the canvas, the one with the least height.
+    const frame = find('[data-slot="home-frame"]')!;
+    expect(frame.className).toContain('min-h-[26rem]');
+    for (const part of ['[data-slot="home-bar"]', '[data-slot="home-surface"]']) {
+        expect(find(part)!.parentElement).toBe(frame);
+    }
     await press('[data-action="full-screen"]');
     const menu = document.createElement('div');
     menu.setAttribute('role', 'menu');
