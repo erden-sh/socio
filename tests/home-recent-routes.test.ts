@@ -55,6 +55,30 @@ it('lists only the pages the person worked on, in Spaces they can still read', a
         ['Alice wrote this', start + 1000],
     ]);
 
+    // Someone else edits it, moves nothing of Bob's back: his time stays his last save.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(start + 3000);
+    const shown = await json<Page>(alice(`/spaces/${everyday.id}/pages/${mine.id}`));
+    await alice(`/spaces/${everyday.id}/pages/${mine.id}`, 'PATCH', {
+        content: 'Alice was here',
+        expectedRevision: shown.revision,
+    });
+    // A change that is no edit of the text is nobody's visit.
+    vi.setSystemTime(start + 4000);
+    const current = await json<Page>(alice(`/spaces/${everyday.id}/pages/${mine.id}`));
+    await alice(`/spaces/${everyday.id}/pages/${mine.id}`, 'PATCH', {
+        folder: true,
+        expectedRevision: current.revision,
+    });
+    vi.useRealTimers();
+    const after = await json<RecentPage[]>(bob('/pages/recent'));
+    expect(after.map((page) => [page.title, page.at])).toEqual([['Alice wrote this', start + 1000]]);
+    await alice(`/spaces/${everyday.id}/pages/${mine.id}`, 'PATCH', {
+        folder: false,
+        expectedRevision: current.revision + 1,
+    });
+    expect((await json<RecentPage[]>(bob('/pages/recent')))[0]).toMatchObject({ id: mine.id, at: start + 2000 });
+
     // A page of a Space they can't read now is left out, though they worked on it when they could.
     const hidden = (await json<Page[]>(alice(`/spaces/${secret.id}/pages`)))[0]!;
     db.prepare('INSERT INTO page_use_days(pageId, userId, day) VALUES (?, ?, ?)').run(hidden.id, 'bob', 50_000);

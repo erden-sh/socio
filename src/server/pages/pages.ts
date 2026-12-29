@@ -337,6 +337,15 @@ export const pagesSchema: SchemaSet = {
             phase: 'expand',
             up: "UPDATE page_search SET body = '' WHERE body <> '' AND pageId IN (SELECT id FROM pages WHERE folder = 1)",
         },
+        {
+            // socio-196: when the revision's author last saved in that editing
+            // session (saves close together share one revision), for Home's
+            // recent pages. NULL: written by an older release; `replacedAt`.
+            version: 16,
+            name: 'page revision last save',
+            phase: 'expand',
+            up: 'ALTER TABLE page_revisions ADD COLUMN savedAt INTEGER',
+        },
     ],
 };
 /**
@@ -614,19 +623,14 @@ export class Pages implements PageStoreShape {
         return this.db
             .prepare(
                 `SELECT p.id, p.spaceId, p.title, MAX(t.at) AS at FROM (
-                   SELECT pageId, replacedAt AS at FROM page_revisions WHERE authorId=?
-                   -- Saves close together share one revision: the latest editor's last save is the page's.
-                   UNION ALL SELECT id, updatedAt FROM pages WHERE id IN (
-                     SELECT pageId FROM page_revisions WHERE authorId=?) AND ?=(
-                     SELECT r.authorId FROM page_revisions AS r WHERE r.pageId=pages.id
-                     ORDER BY r.replacedAt DESC, r.id DESC LIMIT 1)
+                   SELECT pageId, COALESCE(savedAt, replacedAt) AS at FROM page_revisions WHERE authorId=?
                    UNION ALL SELECT id, createdAt FROM pages WHERE createdBy=?
                    UNION ALL SELECT pageId, day*86400000 FROM page_use_days WHERE userId=?
                  ) AS t JOIN pages AS p ON p.id=t.pageId
                  WHERE p.deletedAt IS NULL AND p.folder=0 AND p.spaceId IN (SELECT value FROM json_each(?))
                  GROUP BY p.id ORDER BY at DESC, p.title LIMIT ?`,
             )
-            .all(userId, userId, userId, userId, userId, JSON.stringify(spaces), limit)
+            .all(userId, userId, userId, JSON.stringify(spaces), limit)
             .map((row) => ({
                 id: String(row.id),
                 spaceId: String(row.spaceId),
@@ -1076,6 +1080,7 @@ export class Pages implements PageStoreShape {
     private async keepRevision(page: Page, by: string | null, now: number) {
         const latest = await this.repos.revisions.latest(page.id);
         if (by !== null && latest?.authorId === by && now - latest.replacedAt < REVISION_FOLD_MS) {
+            await this.repos.revisions.saved(latest.id, now);
             return;
         }
         await this.repos.revisions.insert({
@@ -1087,6 +1092,7 @@ export class Pages implements PageStoreShape {
             authorId: by,
             createdAt: page.updatedAt,
             replacedAt: now,
+            savedAt: now,
         });
     }
     /**
