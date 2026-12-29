@@ -716,7 +716,9 @@ export function AskPanel({
                     />
                 </span>
             ) : (
-                <span className="min-w-0 truncate">{t('ask:nothing-shared')}</span>
+                <span className="min-w-0 truncate">
+                    {t(ref.kind === 'home' ? 'ask:about-home' : 'ask:nothing-shared')}
+                </span>
             )}
         </div>
     );
