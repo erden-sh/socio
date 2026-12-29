@@ -75,10 +75,6 @@
         "label": "Approvals · Approvals page",
         "where": "The Approvals page, where you see requests waiting for you, choose per socio how each kind of action is approved (manual, auto or bypass), write guidance for auto review, and browse recent decisions and the audit log. The phone app's Approvals list says its description and section titles too."
     },
-    "approvals.capabilities": {
-        "label": "Approvals · What a socio asks to do",
-        "where": "The words for each kind of action a socio asks permission for: in a request's heading and the bar above the message box (\"Ada asks to create datasets\"), on the Approvals page's policies, and on the phone app's cards, bar and lists."
-    },
     "approvals.card": {
         "label": "Approvals · Request card",
         "where": "The card for one request a socio asks permission for, with Approve and Deny buttons. It shows in the chat, in the bar above the message box, on a request's own page, and in the Waiting for you panel on a socio's page. The phone app's cards and bar use some too."
@@ -86,6 +82,10 @@
     "approvals.requests": {
         "label": "Approvals · What a socio's request says",
         "where": "The text of some requests a socio asks permission for (creating a schedule, taking on a goal) and their detail lines: on approval cards, the bar above the message box, the Approvals lists, push notifications and Telegram notices."
+    },
+    "approvals.capabilities": {
+        "label": "Approvals · What a socio asks to do",
+        "where": "The words for each kind of action a socio asks permission for: in a request's heading and the bar above the message box (\"Ada asks to create datasets\"), on the Approvals page's policies, and on the phone app's cards, bar and lists."
     },
     "apps": {
         "label": "Apps · Apps page",
@@ -159,13 +159,13 @@
         "label": "Chat · Soul page",
         "where": "A socio's Soul page, opened from its home page: its character and instructions, the editor to change them, and the history of earlier versions that can be restored."
     },
-    "chat.tools": {
-        "label": "Chat · What each step did",
-        "where": "The lines in the list of steps under a socio's reply, one per tool it used: what it did (Searched the web, Created) and, muted after it, what it acted on. On the web and in the phone app."
-    },
     "chat.trace": {
         "label": "Chat · Steps of a reply",
         "where": "The expandable list of steps under a socio's reply (tools it used, thinking time) and each step's details, such as what the tool was given and what it returned."
+    },
+    "chat.tools": {
+        "label": "Chat · What each step did",
+        "where": "The lines in the list of steps under a socio's reply, one per tool it used: what it did (Searched the web, Created) and, muted after it, what it acted on. On the web and in the phone app."
     },
     "coding": {
         "label": "Coding · Session states",
@@ -343,13 +343,13 @@
         "label": "Errors · Domains",
         "where": "Error messages on the Platform page’s Domains card, when an operator adds or removes a host name."
     },
-    "errors.dots": {
-        "label": "Errors · Socios admin",
-        "where": "Error messages on the admins’ Socios pages: one socio’s settings, use and audit."
-    },
     "errors.erden": {
         "label": "Errors · Erden projects",
         "where": "Error messages on Erden projects, the files a workspace keeps to say what its words mean: making, saving and archiving them."
+    },
+    "errors.dots": {
+        "label": "Errors · Socios admin",
+        "where": "Error messages on the admins’ Socios pages: one socio’s settings, use and audit."
     },
     "errors.flags": {
         "label": "Errors · Features",
@@ -751,13 +751,13 @@
         "label": "Extensions · Extension admin page",
         "where": "An installed extension's admin page under Settings: its overview and on/off switch, who can use it, the hosts it may reach, its datasets and data budget, its backups, and the danger zone with Uninstall."
     },
-    "plugins.settings": {
-        "label": "Extensions · Extension settings form",
-        "where": "The Settings section of an extension's admin page: the settings its maker declares, which save as you change them, with Undo and Redo, each field's default and required hints, and whether the running extension has them yet."
-    },
     "plugins.versions": {
         "label": "Extensions · Versions and rollback",
         "where": "The Versions section of an extension's admin page: the Roll back button, why it can't roll back, and the list of its recent versions."
+    },
+    "plugins.settings": {
+        "label": "Extensions · Extension settings form",
+        "where": "The Settings section of an extension's admin page: the settings its maker declares, which save as you change them, with Undo and Redo, each field's default and required hints, and whether the running extension has them yet."
     },
     "roles": {
         "label": "People · Roles",
