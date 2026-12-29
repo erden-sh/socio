@@ -310,12 +310,16 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
             const before = placed.get(id);
             placed.set(id, key);
             versions.set(id, Math.max(versions.get(id) ?? 0, stored.dashboard.dashboard.version));
-            await store.put(key, stored);
-            if (before !== key) {
-                // It moved, or this store hasn't kept it yet: a copy from where it was, before a restart too, goes.
-                for (const other of await copiesOf(id)) {
-                    if (placed.has(id) && other !== placed.get(id)) {
-                        await store.dropPrefix(other);
+            try {
+                await store.put(key, stored);
+            } finally {
+                if (before !== key) {
+                    // It moved, or this store hasn't kept it yet: a copy from where it was, before a restart
+                    // too, goes, even when this one couldn't be written (a full disk).
+                    for (const other of await copiesOf(id)) {
+                        if (placed.has(id) && other !== placed.get(id)) {
+                            await store.dropPrefix(other);
+                        }
                     }
                 }
             }

@@ -622,7 +622,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }
         stored = next;
         try {
-            // A copy from where it was goes only with this one kept in its place (`put`).
+            // `put` drops a copy from where it was, unless a newer one is kept already.
             spaceId = where;
             return await copies.put(where, id, next, since);
         } catch (error) {
