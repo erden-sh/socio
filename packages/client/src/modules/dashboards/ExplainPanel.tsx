@@ -1,17 +1,27 @@
 import { LockKeyhole } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import { BlockState, type ExplainAsked } from '@socio/plugin-ui/blocks';
 import type { DashboardMetricInfo, DashboardMetricsInfo } from '@socio/shared/dashboards/api';
-import { figure as figureOf, formatDays, formatFigure, formatMoment } from '@socio/shared/dashboards/blocks';
-import type { DashboardExplainResponse, ExplainedFigure } from '@socio/shared/dashboards/explain';
-import { measureLabel, unitColumn } from '@socio/shared/dashboards/explain-lines';
+import {
+    figure as figureOf,
+    formatDays,
+    formatExact,
+    formatFigure,
+    formatMoment,
+} from '@socio/shared/dashboards/blocks';
+import type { DashboardExplainResponse, ExplainedFigure, ExplainedRead } from '@socio/shared/dashboards/explain';
+import { figureLines, measureLabel, unitColumn, type FigureLine } from '@socio/shared/dashboards/explain-lines';
 import type { ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecCell } from '@socio/shared/dataset-query/result';
+import type { FilterNode } from '@socio/shared/dataset-query/spec';
+import { listFormat } from '@socio/shared/locale';
 import type { MetricUnit } from '@socio/shared/metrics/units';
+import { jsonTokens } from '@socio/shared/text/json-tokens';
 
 import { useErrorText } from '../../i18n/error-text';
+import { useInlinedOrOnDemand } from '../../i18n/on-demand';
 import { api, ApiError } from '../../lib/api';
 import { usePeopleNames } from '../dataspace/views/people';
 
@@ -246,10 +256,22 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 )}
             </div>
             {words?.meaning && <p>{words.meaning}</p>}
-            {answer && result?.status !== 'no_access' && ownerName && (
-                <dl>
-                    <Row label={t('dashboards:explain.owner')}>{ownerName}</Row>
-                </dl>
+            {result?.status === 'ok' && words ? (
+                <Details
+                    figure={result}
+                    label={words.label}
+                    unit={words.unit}
+                    owner={ownerName}
+                    ownerUserId={words.ownerUserId}
+                />
+            ) : (
+                answer &&
+                result?.status !== 'no_access' &&
+                ownerName && (
+                    <dl>
+                        <Row label={t('dashboards:explain.owner')}>{ownerName}</Row>
+                    </dl>
+                )
             )}
         </div>
     );
@@ -270,18 +292,10 @@ function Figure({
     shownToo: boolean;
 }) {
     const { t } = useTranslation(['dashboards']);
-    const { range, asOf, missing, empty, reads } = figure;
+    const { range, asOf, empty } = figure;
     const value = numberOf(figure.value);
     const text = formatFigure(value, unitColumn(unit));
     const days = range && formatDays(range.from, range.to);
-    // By measure, since one row may lack the amounts of several.
-    const lacks = new Map(
-        (missing ?? []).map(({ metric, measure, rows }) => {
-            const read = reads.length > 1 ? reads.find((one) => one.metric === metric) : undefined;
-            const label = read ? `${read.label}, ${measureLabel(measure)}` : measureLabel(measure);
-            return [`${metric} ${measure}`, { label, rows }];
-        }),
-    );
     return (
         <>
             {value === null ? (
@@ -299,12 +313,210 @@ function Figure({
                         : t(shownToo ? 'dashboards:explain.now-shown' : 'dashboards:explain.now', { value: text })}
                 </p>
             )}
+            {value === null && <Lacking figure={figure} />}
+        </>
+    );
+}
+
+/**
+ * The rows whose amounts are empty: under the arithmetic whose counts leave them
+ * out, or under the reason there is no figure. `of`: those of these parts alone.
+ */
+function Lacking({
+    figure: { missing, reads, amountsUnchecked },
+    of = reads,
+    inside = false,
+}: {
+    figure: ExplainedFigure;
+    of?: ExplainedRead[];
+    /** Under the part's own heading, which names it. */
+    inside?: boolean;
+}) {
+    const { t } = useTranslation(['dashboards']);
+    // By measure, since one row may lack the amounts of several.
+    const lacks = new Map(
+        (missing ?? []).flatMap(({ metric, measure, rows }) => {
+            const read = of.find((one) => one.metric === metric);
+            if (!read) {
+                return [];
+            }
+            const own = measureLabel(measure);
+            // As the ratio's arithmetic names it: a part of one line by the part's own name.
+            const label = reads.length < 2 || inside ? own : isPlain(read) ? read.label : `${read.label}, ${own}`;
+            return [[`${metric} ${measure}`, { label, rows }] as const];
+        }),
+    );
+    const unchecked = amountsUnchecked && !inside;
+    if (!lacks.size && !unchecked) {
+        return null;
+    }
+    return (
+        <div className="explain-lacking">
             {[...lacks].map(([key, { label, rows }]) => (
-                <p key={key} className="explain-note">
-                    {t('dashboards:explain.missing', { label, count: rows })}
-                </p>
+                <p key={key}>{t('dashboards:explain.missing', { label, count: rows })}</p>
             ))}
-            {figure.amountsUnchecked && <p className="explain-note">{t('dashboards:explain.unchecked')}</p>}
+            {unchecked && <p>{t('dashboards:explain.unchecked')}</p>}
+        </div>
+    );
+}
+
+/** Whether a part is one sum or count, which a ratio's own arithmetic says all of. */
+const isPlain = (read: ExplainedRead) => {
+    const { lines, adds, formula } = figureLines(read);
+    return lines.length === 1 && !adds && !formula;
+};
+
+function Details({
+    figure,
+    label,
+    unit,
+    owner,
+    ownerUserId,
+}: {
+    figure: ExplainedFigure;
+    label: string;
+    unit: MetricUnit;
+    owner: string | undefined;
+    ownerUserId: string;
+}) {
+    const { t } = useTranslation(['dashboards']);
+    const { definition, value, amountsUnchecked: unchecked } = figure;
+    const ratio = figure.reads.length > 1;
+    // Beside another metric that has rows, one without any is 0: the figure's own value says so.
+    const reads = ratio ? figure.reads : figure.reads.map((read) => ({ ...read, value }));
+    const definitions = [
+        ...(definition ? [{ label, definition }] : []),
+        ...reads.map((read) => ({ label: read.label, definition: read.definition })),
+    ];
+    const people = usePeopleNames(ratio ? [...new Set(reads.map((read) => read.ownerUserId))] : [], {});
+    const rest = (
+        <>
+            {figure.filter && <Narrowed filter={figure.filter} />}
+            {owner && <Row label={t('dashboards:explain.owner')}>{owner}</Row>}
+        </>
+    );
+    return (
+        <>
+            {ratio && value !== null && (
+                <div>
+                    <Lines
+                        lines={reads.map((read, i) => {
+                            const { lines } = figureLines(read, unchecked);
+                            return {
+                                label: i ? t('dashboards:explain.divided-by', { label: read.label }) : read.label,
+                                // Without rows a part counts as 0, as the figure counts it.
+                                value: read.value ?? (read.empty === 'no_rows' ? 0 : null),
+                                unit: read.unit,
+                                ...(isPlain(read) && lines[0]!.rows !== undefined ? { rows: lines[0]!.rows } : {}),
+                            };
+                        })}
+                        total={{ label, value, unit }}
+                    />
+                    <Lacking figure={figure} of={reads.filter(isPlain)} />
+                </div>
+            )}
+            {reads.map((read, i) => (
+                // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
+                <section key={i} aria-label={read.label}>
+                    {ratio && <h3>{read.label}</h3>}
+                    <Read
+                        read={read}
+                        part={ratio}
+                        unchecked={unchecked}
+                        notes={
+                            value !== null &&
+                            (!ratio || !isPlain(read)) && <Lacking figure={figure} of={[read]} inside={ratio} />
+                        }
+                    >
+                        {!ratio && rest}
+                        {/* Its own only when someone else defined it. */}
+                        {ratio && read.ownerUserId !== ownerUserId && people[read.ownerUserId]?.name && (
+                            <Row label={t('dashboards:explain.owner')}>{people[read.ownerUserId]!.name}</Row>
+                        )}
+                    </Read>
+                </section>
+            ))}
+            {ratio && (figure.filter || owner) && <dl>{rest}</dl>}
+            {definitions.map((one, i) => (
+                // A ratio's parts come in their order, and may be the same metric.
+                // oxlint-disable-next-line react/no-array-index-key -- a definition is its place
+                <section key={i}>
+                    <h3>
+                        {definitions.length > 1
+                            ? t('dashboards:explain.definition-of', { label: one.label })
+                            : t('dashboards:explain.definition')}
+                    </h3>
+                    <JsonCode value={one.definition} label={one.label} />
+                </section>
+            ))}
+        </>
+    );
+}
+
+/**
+ * What one figure over a table is made of, where it reads and what it leaves
+ * out. A ratio's `part` with one line says it in the ratio's own arithmetic.
+ */
+function Read({
+    read,
+    part,
+    unchecked,
+    notes,
+    children,
+}: {
+    read: ExplainedRead;
+    part: boolean;
+    unchecked: boolean | undefined;
+    /** Right under its arithmetic. */
+    notes: ReactNode;
+    children: ReactNode;
+}) {
+    const { t } = useTranslation(['dashboards']);
+    const { lines, adds, formula } = figureLines(read, unchecked);
+    const { dataset: _, name, table } = read.data;
+    return (
+        <>
+            {read.value !== null && (!part || adds || formula) && (
+                <Lines
+                    lines={lines}
+                    {...(formula ? { formula } : {})}
+                    {...(adds || formula ? { total: { label: read.label, value: read.value, unit: read.unit } } : {})}
+                />
+            )}
+            {notes}
+            <dl>
+                <Row label={t('dashboards:explain.data')}>
+                    {t('dashboards:explain.table', { dataset: name, table })}
+                </Row>
+                {read.datedBy.length > 0 && (
+                    <Row label={t('dashboards:explain.dated-by')}>
+                        {read.datedBy.map((column) => (
+                            <code key={column}>{column}</code>
+                        ))}
+                        {read.datedBy.length > 1 && <span>{t('dashboards:explain.dated-first')}</span>}
+                    </Row>
+                )}
+                {read.leftOut.length > 0 && (
+                    <Row label={t('dashboards:explain.left-out')}>
+                        <ul>
+                            {read.leftOut.map(({ label, rows, value }) => (
+                                <li key={label}>
+                                    {rows === null
+                                        ? t('dashboards:explain.left-out-unknown', { label })
+                                        : value === null || rows === 0
+                                          ? t('dashboards:explain.left-out-item', { label, count: rows })
+                                          : t('dashboards:explain.left-out-value', {
+                                                label,
+                                                count: rows,
+                                                value: formatExact(value, unitColumn(read.unit)),
+                                            })}
+                                </li>
+                            ))}
+                        </ul>
+                    </Row>
+                )}
+                {children}
+            </dl>
         </>
     );
 }
@@ -315,5 +527,105 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
             <dt>{label}</dt>
             <dd>{children}</dd>
         </div>
+    );
+}
+
+function Lines({ lines, total, formula }: { lines: FigureLine[]; total?: FigureLine; formula?: string }) {
+    const { t } = useTranslation(['dashboards']);
+    return (
+        <div className="explain-lines">
+            <table>
+                <tbody>
+                    {lines.map(({ label, value, unit, rows }, i) => (
+                        // The same part may be added twice.
+                        // oxlint-disable-next-line react/no-array-index-key -- a line is its place
+                        <tr key={i}>
+                            <th scope="row">
+                                {rows === undefined ? label : t('dashboards:explain.line', { label, count: rows })}
+                            </th>
+                            <td>{value === null ? '–' : formatExact(value, unitColumn(unit))}</td>
+                        </tr>
+                    ))}
+                </tbody>
+                {total && (
+                    <tfoot>
+                        <tr>
+                            <th scope="row">
+                                {total.label}
+                                {formula && <span>{formula}</span>}
+                            </th>
+                            <td>{formatExact(total.value, unitColumn(total.unit))}</td>
+                        </tr>
+                    </tfoot>
+                )}
+            </table>
+        </div>
+    );
+}
+
+/** The conditions a block adds, in the words the dataset views use for theirs. */
+function Narrowed({ filter }: { filter: FilterNode }) {
+    const { t } = useTranslation(['dashboards', 'dataspace.views']);
+    if (!useInlinedOrOnDemand(['dataspace.views'])) {
+        return null;
+    }
+    const valueText = (value: unknown): string =>
+        Array.isArray(value)
+            ? listFormat({ type: 'unit' }).format(value.map(valueText))
+            : typeof value === 'object' && value !== null
+              ? JSON.stringify(value)
+              : String(value);
+    const text = (node: FilterNode, inside = false): string => {
+        if ('field' in node) {
+            const op = t(`dataspace.views:ops.${node.op}`);
+            return node.value === undefined ? `${node.field} ${op}` : `${node.field} ${op} ${valueText(node.value)}`;
+        }
+        const members = ('all' in node ? node.all : node.any).map((member) => text(member, true));
+        const joined = listFormat({ type: 'all' in node ? 'conjunction' : 'disjunction' }).format(members);
+        return inside && members.length > 1 ? `(${joined})` : joined;
+    };
+    return <Row label={t('dashboards:explain.narrowed')}>{text(filter)}</Row>;
+}
+
+/** The lines of a definition that show before someone asks for the rest: most come for the arithmetic. */
+const FIRST_LINES = 6;
+
+/** JSON with its keys, texts and numbers told apart by color, its first lines until opened. */
+function JsonCode({ value, label }: { value: unknown; label: string }) {
+    const { t } = useTranslation(['dashboards']);
+    const [all, setAll] = useState(false);
+    const id = useId();
+    const lines = JSON.stringify(value, null, 2).split('\n');
+    // One more line than the first few isn't worth a button.
+    const long = lines.length > FIRST_LINES + 1;
+    const text = (all || !long ? lines : [...lines.slice(0, FIRST_LINES), '  …']).join('\n');
+    return (
+        <>
+            <pre id={id} className="explain-code" role="group" aria-label={label}>
+                <code>
+                    {jsonTokens(text).map(({ kind, text }, i) =>
+                        kind === 'space' ? (
+                            text
+                        ) : (
+                            // oxlint-disable-next-line react/no-array-index-key -- a piece of text is its place
+                            <span key={i} data-token={kind}>
+                                {text}
+                            </span>
+                        ),
+                    )}
+                </code>
+            </pre>
+            {long && (
+                <button
+                    type="button"
+                    className="explain-more"
+                    aria-expanded={all}
+                    aria-controls={id}
+                    onClick={() => setAll(!all)}
+                >
+                    {t(all ? 'dashboards:explain.show-less' : 'dashboards:explain.show-all')}
+                </button>
+            )}
+        </>
     );
 }
