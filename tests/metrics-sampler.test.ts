@@ -1,7 +1,7 @@
 /**
  * The nightly samples, on a made-up clock: which day a value counts for across
  * clock and zone changes, what a stop or a second server leaves behind, which
- * versions are sampled, and why one isn't.
+ * versions and splits are sampled, and why one isn't.
  */
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -54,9 +54,12 @@ async function world(rows: Array<Record<string, unknown>> = ROWS) {
         const { time: _, exclude: _e, ...rest } = flowMetric(f.sales, 'open_orders', { kind: 'balance' });
         return { ...rest, measures: [{ name: 'open', op: 'sum', field: 'amount_cents' }], value: 'open', ...extra };
     };
-    /** What is kept of a day: each sample's value, or its state. */
+    /** What is kept of a day: each split's state, or its value. */
     const day = async (of = '2026-11-30') =>
-        (await samples.ofDay(of)).map(({ split, state, figure }) => [split, figure ? figure.value : state]);
+        (await samples.ofDay(of)).map(({ split, state, figure, groups }) => [
+            split,
+            figure ? figure.value : (groups?.map(({ group, value }) => [group, value]) ?? state),
+        ]);
     const id = (metric: string) => f.service.versionId('alice', { metric, version: 1 });
     return { ...f, samples, clock, pins, off, log, run, sampler, level, day, id };
 }
@@ -198,24 +201,129 @@ it('starts no read when storing its audit entry took the time it had, and says w
     expect(await f.day('2026-12-01')).toEqual([]);
 });
 
+it('keeps no split whose field stopped being a choice, before its read or during it', async () => {
+    const choice = { kind: 'select', settings: { options: [{ id: 'north', label: 'North', color: 'green' }] } };
+    for (const during of [false, true]) {
+        const f = await world();
+        await published(f, f.level());
+        await f.declare(f.sales, 'region', choice);
+        const sampler = f.sampler();
+        const isText = () => f.declare(f.sales, 'region', { kind: 'text', settings: {} }, 1);
+        const reads: unknown[] = [];
+        const grouped = (asked: Parameters<typeof f.run>) => !!(asked[1].spec as { groupBy?: unknown }).groupBy;
+        f.run.mockImplementation(async (...asked) => {
+            reads.push(grouped(asked) ? 'split' : 'whole');
+            const answer = await f.specs.run(...asked);
+            if (during && grouped(asked)) {
+                await isText();
+            }
+            return answer;
+        });
+        if (!during) {
+            // After the splits were chosen, as the split's history is read.
+            const before = f.samples.statesBefore.bind(f.samples);
+            vi.spyOn(f.samples, 'statesBefore').mockImplementationOnce(async (of) => {
+                await isText();
+                return before(of);
+            });
+        }
+        await sampler.tick();
+        await sampler.tick();
+        expect(reads).toEqual(during ? ['whole', 'split'] : ['whole']);
+        expect(await f.day()).toEqual([['', 700]]);
+    }
+});
+
+it('keeps no split with a value that isn’t one of its choices, whatever the column holds', async () => {
+    const f = await world([...ROWS, { id: 'c', amount_cents: 1, region: 'ada@example.com' }]);
+    await published(f, f.level());
+    const north = { id: 'north', label: 'North', color: 'green' };
+    const choices = (...more: Array<typeof north>) => ({ kind: 'select', settings: { options: [north, ...more] } });
+    await f.declare(f.sales, 'region', choices());
+    const sampler = f.sampler();
+    await sampler.tick();
+    await sampler.tick();
+    expect(await f.day()).toEqual([
+        ['', 701],
+        ['region', 'other_values'],
+    ]);
+    expect(f.run).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(f.db.prepare('SELECT * FROM metric_samples').all())).not.toContain('ada@');
+    // The next night it is one of them; the night after, it stops being one while it is read.
+    const ada = { ...north, id: 'ada@example.com', label: 'Other' };
+    await f.declare(f.sales, 'region', choices(ada), 1);
+    f.clock.now = at('2026-12-01T23:01:00Z');
+    await sampler.tick();
+    expect((await f.day('2026-12-01'))[1]![1]).toHaveLength(3);
+    f.run.mockImplementation(async (...asked) => {
+        const answer = await f.specs.run(...asked);
+        if ((asked[1].spec as { groupBy?: unknown }).groupBy) {
+            // Its rows keep the value, as an option nobody knows any more.
+            await f.declare(f.sales, 'region', { ...choices(), confirmRemovedOptions: true }, 2);
+        }
+        return answer;
+    });
+    f.clock.now = at('2026-12-02T23:01:00Z');
+    await sampler.tick();
+    expect((await f.day('2026-12-02'))[1]).toEqual(['region', 'other_values']);
+});
+
 it('keeps one value when two servers sample at once, and only what is missing after a cut', async () => {
     const f = await world();
-    await published(f, f.level({ dimensions: [] }));
-    await published(f, f.level({ metric: 'stock', dimensions: [], value: { mul: ['open', 2] } }));
-    const values = async () => (await f.day()).map(([, value]) => value).sort();
+    await published(f, f.level());
+    await f.declare(f.sales, 'region', {
+        kind: 'select',
+        settings: { options: [{ id: 'north', label: 'North', color: 'green' }] },
+    });
     await Promise.all([f.sampler().tick(), f.sampler().tick()]);
-    expect(await values()).toEqual([1400, 700]);
-    f.db.prepare('DELETE FROM metric_samples WHERE versionId = ?').run(await f.id('stock'));
+    const both = await f.samples.ofDay('2026-11-30');
+    expect(both.map(({ split }) => split)).toEqual(['', 'region']);
+    f.db.exec("DELETE FROM metric_samples WHERE split = 'region'");
     f.run.mockClear();
     await f.sampler().tick();
     expect(f.run).toHaveBeenCalledTimes(1);
-    expect(await values()).toEqual([1400, 700]);
+    expect(await f.day()).toEqual([
+        ['', 700],
+        [
+            'region',
+            expect.arrayContaining([
+                [null, 200],
+                ['north', 500],
+            ]),
+        ],
+    ]);
 });
 
-it('tries what ran out of time once a night, and again the next', async () => {
+it('samples by choice fields alone, and says when one has too many groups', async () => {
+    const rows = Array.from({ length: 51 }, (_, i) => ({
+        id: `r${i}`,
+        amount_cents: 1,
+        region: `g${i}`,
+        is_test: false,
+    }));
+    const f = await world(rows);
+    await published(f, f.level({ dimensions: ['kind', 'is_test', 'region'] }));
+    const options = rows.slice(0, 3).map(({ region }) => ({ id: region, label: region, color: 'green' }));
+    await f.declare(f.sales, 'region', { kind: 'select', settings: { options } });
+    await f.sampler().tick();
+    expect(await f.day()).toEqual([
+        ['', 51],
+        ['is_test', [[false, 51]]],
+        ['region', 'too_many_groups'],
+    ]);
+});
+
+it('tries what ran out of time once a night, and gives a split up after three nights until its version changes', async () => {
     const f = await world();
-    await published(f, f.level({ dimensions: [] }));
+    await published(f, f.level({ dimensions: ['is_test'] }));
     const sampler = f.sampler();
+    const slow = { whole: false, split: true };
+    f.run.mockImplementation(async (...asked) => {
+        if ((asked[1].spec as { groupBy?: unknown }).groupBy ? slow.split : slow.whole) {
+            throw new DataError('Too long.', 504, 'dataspace.analytics_job_timeout');
+        }
+        return f.specs.run(...asked);
+    });
     /** A night's hour, a tick a minute; what is kept, and how many reads it took. */
     const night = async (day: string) => {
         f.run.mockClear();
@@ -225,11 +333,22 @@ it('tries what ran out of time once a night, and again the next', async () => {
         }
         return [...(await f.day(day)), f.run.mock.calls.length];
     };
-    f.run.mockRejectedValue(new DataError('Too long.', 504, 'dataspace.analytics_job_timeout'));
-    expect(await night('2026-11-30')).toEqual([['', 'timed_out'], 1]);
+    expect(await night('2026-11-30')).toEqual([['', 700], ['is_test', 'timed_out'], 2]);
+    // Where the whole figure does, its splits aren't tried: that night isn't one of theirs.
+    slow.whole = true;
     expect(await night('2026-12-01')).toEqual([['', 'timed_out'], 1]);
-    f.run.mockImplementation(f.specs.run);
-    expect(await night('2026-12-02')).toEqual([['', 700], 1]);
+    slow.whole = false;
+    expect(await night('2026-12-02')).toEqual([['', 700], ['is_test', 'timed_out'], 2]);
+    expect(await night('2026-12-04')).toEqual([['', 700], ['is_test', 'timed_out'], 2]);
+    // Given up, fast or not, while the whole figure goes on.
+    slow.split = false;
+    for (const day of ['2026-12-05', '2026-12-06']) {
+        expect(await night(day)).toEqual([['', 700], ['is_test', 'too_slow'], 1]);
+    }
+    const next = f.level({ dimensions: ['is_test'], value: { mul: ['open', 2] } });
+    await f.service.save('alice', 'open_orders', { version: 1, baseRevision: 2, definition: next });
+    await f.service.publish('alice', 'open_orders', { version: 2, baseRevision: 3 });
+    expect(await night('2026-12-07')).toEqual([['', 1400], ['is_test', [[false, 1400]]], 2]);
 });
 
 it('samples what is published and in use: the newest version, what dashboards pin, and a ratio’s levels', async () => {
@@ -299,8 +418,7 @@ it('says why a level has no value, reads it as nobody but its owner, and tries a
 
 it('stores one audit entry a night for an owner’s dataset before it reads, and a new leader its own for the rest', async () => {
     const f = await world();
-    await published(f, f.level({ dimensions: [] }));
-    await published(f, f.level({ metric: 'late', dimensions: [], value: { mul: ['open', 3] } }));
+    await published(f, f.level({ dimensions: ['is_test'] }));
     await published(f, f.level({ metric: 'stock', dimensions: [], value: { mul: ['open', 2] } }));
     const entries = () =>
         f.data
@@ -324,8 +442,8 @@ it('stores one audit entry a night for an owner’s dataset before it reads, and
     expect(entries()).toEqual([all]);
     await sampler.tick();
     expect(entries()).toEqual([all]);
-    // Another leader finds one missing.
-    f.db.prepare('DELETE FROM metric_samples WHERE versionId = ?').run(await f.id('late'));
+    // Another leader finds one split missing.
+    f.db.exec("DELETE FROM metric_samples WHERE split = 'is_test'");
     await f.sampler().tick();
     expect(entries()).toEqual([all, 'Nightly samples of November 30: up to 1 figure, with Alice’s access']);
 });
@@ -371,6 +489,51 @@ it('leaves one audit entry however often it finds the engine busy or fails the s
     await ticks(10);
     expect((await f.day()).map(([, value]) => typeof value)).toEqual(['number', 'number']);
     expect(lines()).toHaveLength(2);
+});
+
+it('looks at each level once to know what is left, however many owners and datasets, and asks a spent allowance once a table', async () => {
+    const f = await world();
+    await f.share(f.ledger);
+    const levels = 12;
+    for (let i = 0; i < levels; i++) {
+        const source = { dataset: [f.sales, f.ledger][i % 2], table: 'payments' };
+        const own = { metric: `level_${i}`, source, dimensions: [], value: { mul: ['open', i + 1] } };
+        await stored(f, f.level(own), i % 4 < 2 ? 'alice' : 'bob');
+        await publishAsIs(f, `level_${i}`);
+    }
+    const looks = vi.spyOn(f.service, 'used');
+    const sampler = f.sampler();
+    f.run.mockRejectedValue(new DataError('Wait.', 429, 'dataspace.query_rate_limited'));
+    await sampler.tick();
+    // One table of each dataset is asked, and looked at before that; the rest wait.
+    expect(f.run).toHaveBeenCalledTimes(2);
+    expect(looks).toHaveBeenCalledTimes(levels + 2);
+    f.run.mockImplementation(f.specs.run);
+    await sampler.tick();
+    expect(await f.day()).toHaveLength(levels);
+    const entries = ['alice', 'bob'].flatMap((id) =>
+        f.data
+            .auditFor(id)
+            .filter(({ action }) => action === 'scheduled_reads')
+            .map(({ detail }) => detail),
+    );
+    expect(entries).toHaveLength(4);
+    expect(entries.every((detail) => detail!.includes('up to 3 figures'))).toBe(true);
+});
+
+it('covers all that is left with one audit entry, also when the first try to store it failed', async () => {
+    const f = await world();
+    for (const [i, metric] of ['a', 'b', 'c'].entries()) {
+        await published(f, f.level({ metric: `level_${metric}`, dimensions: [], value: { mul: ['open', i + 1] } }));
+    }
+    vi.spyOn(f.data['repos'].audit, 'recordNow').mockRejectedValueOnce(new Error('disk full'));
+    const sampler = f.sampler();
+    await sampler.tick();
+    f.clock.now += 10 * MINUTE;
+    await sampler.tick();
+    expect((await f.day()).map(([, value]) => value).sort()).toEqual([1400, 2100, 700]);
+    const entries = f.data.auditFor('alice').filter(({ action }) => action === 'scheduled_reads');
+    expect(entries.map(({ detail }) => detail)).toEqual([expect.stringContaining('up to 3 figures')]);
 });
 
 it('reads nothing when the audit entry can’t be stored, and tries again later', async () => {

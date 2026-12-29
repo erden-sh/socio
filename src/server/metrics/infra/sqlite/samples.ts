@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, lte, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, lt, lte, ne, sql } from 'drizzle-orm';
 
 import type { SqliteData } from '@socio/data/open';
 
@@ -44,6 +44,16 @@ export class SqliteMetricSamples implements SampleRepository {
     async ofDay(day: string) {
         const rows = await this.db.select().from(s).where(eq(s.day, day)).orderBy(asc(s.versionId), asc(s.split)).all();
         return rows as StoredSample[];
+    }
+
+    async statesBefore({ versionId, split, day }: SampleKey) {
+        const rows = await this.db
+            .select({ state: s.state })
+            .from(s)
+            .where(and(eq(s.versionId, versionId), eq(s.split, split), lt(s.day, day)))
+            .orderBy(desc(s.day))
+            .all();
+        return rows.map(({ state }) => state);
     }
 
     async between({ versionId, split }: Pick<SampleKey, 'versionId' | 'split'>, from: string, to: string) {
