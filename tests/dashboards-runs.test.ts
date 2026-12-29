@@ -157,12 +157,18 @@ it('answers each failure with its code, and a source the viewer can’t read as 
         const answer = await runs.run('ada', definition(), {}, ctx, { ...how, only: ['kpis'] });
         expect(answer.blocks.kpis, String(error)).toEqual(expected);
     }
-    // A check says when waiting is all it takes.
+    // A check says when waiting is all it takes, and only then: not with a side that is never there.
     const limited = runner(() => Promise.reject(new DataError('Too many.', 429, 'dataspace.query_rate_limited')));
-    expect((await limited.runs.run('ada', definition(), {}, ctx, how)).checks[0]).toMatchObject({
-        status: 'unknown',
-        reasonCode: 'rate_limited',
-    });
+    const readable = definition();
+    const check = readable.checks![0] as { compare: { left: { source: string }; right: { source: string } } };
+    check.compare.right = check.compare.left;
+    for (const [def, reasonCode] of [
+        [definition(), 'source_unavailable'],
+        [readable, 'rate_limited'],
+    ] as const) {
+        const { checks } = await limited.runs.run('ada', def, {}, ctx, how);
+        expect(checks[0]).toMatchObject({ status: 'unknown', reasonCode });
+    }
     const { runs } = runner(async () => ({ ok: false, problems: [] }));
     expect((await runs.run('ada', definition(), {}, ctx, { ...how, only: ['kpis'] })).blocks.kpis).toEqual({
         status: 'error',
@@ -282,6 +288,51 @@ it('merges a window’s answer and its comparisons’ by group, totals and subto
     expect(merged.windows).toEqual(comparisons.windows);
     expect(merged.sourceRange).toEqual({ from: '2025-01-01', to: '2026-12-05' });
     expect(merged.cached).toBe(false);
+});
+
+it('tells how many days count of each window’s bucket once their answers are one', () => {
+    const at = (columns: Parameters<typeof result>[0], rows: Parameters<typeof result>[1]) => ({
+        ...result(columns, rows),
+        today: '2026-12-29',
+    });
+    const main = {
+        ...at(
+            [
+                ['month', 'time'],
+                ['net', 'measure'],
+            ],
+            [
+                { month: '2026-11-01', net: 3 },
+                { month: '2026-12-01', net: 1 },
+            ],
+        ),
+        window: { label: 'between', from: '2026-11-01', to: '2026-12-29', partial: true },
+    };
+    const earlier = at(
+        [
+            ['period', 'period'],
+            ['month:previous_year', 'time'],
+            ['net:previous_year', 'measure'],
+        ],
+        [
+            { period: 1, 'month:previous_year': '2025-11-01', 'net:previous_year': 4 },
+            { period: 2, 'month:previous_year': '2025-12-01', 'net:previous_year': 5 },
+        ],
+    );
+    const comparisons = {
+        ...earlier,
+        columns: earlier.columns.map((column) =>
+            column.role === 'period' ? column : { ...column, window: 'previous_year' },
+        ),
+        windows: [{ label: 'previous_year', from: '2025-11-01', to: '2025-12-31', partial: false }],
+    };
+    expect(mergeResults(main, comparisons, 'month').rows.map(({ cut }) => cut)).toEqual([
+        undefined,
+        [
+            { days: 29, of: 31 },
+            { window: 'previous_year', days: 31, of: 31 },
+        ],
+    ]);
 });
 
 const sizeSegment = {

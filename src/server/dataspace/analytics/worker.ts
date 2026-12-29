@@ -886,7 +886,7 @@ function answerCell(value: unknown, type: string): string | number | boolean | n
     return JSON.stringify(value, (_key, item: unknown) => (typeof item === 'bigint' ? item.toString() : item));
 }
 
-async function query(job: Extract<WorkerJob, { kind: 'query' }>) {
+async function query(job: Extract<WorkerJob, { kind: 'query' }>, canceled: AbortSignal) {
     const started = performance.now();
     const named = await namedTables(job.sql);
     // The snapshot: the catalog's live parts and every
@@ -1010,13 +1010,15 @@ async function query(job: Extract<WorkerJob, { kind: 'query' }>) {
             );
             await appendRows(duck.connection, table.name, types, table.rows);
         }
-        const timer = setTimeout(() => {
+        const interrupt = () => {
             try {
                 duck.connection.interrupt();
             } catch {
                 // Finished meanwhile.
             }
-        }, job.timeoutMs);
+        };
+        const timer = setTimeout(interrupt, job.timeoutMs);
+        canceled.addEventListener('abort', interrupt, { once: true });
         try {
             const prepared = await duck.connection.prepare(job.sql);
             if (job.numbersAsDouble) {
@@ -1038,6 +1040,8 @@ async function query(job: Extract<WorkerJob, { kind: 'query' }>) {
             } else if (job.params.length) {
                 prepared.bind(job.params as Parameters<typeof prepared.bind>[0]);
             }
+            // An interrupt between two statements stops neither.
+            canceled.throwIfAborted();
             // Streamed and converted a row at a time, each checked against
             // the caps before the next: a wide result is never held whole.
             const result = await prepared.stream();
@@ -1056,6 +1060,7 @@ async function query(job: Extract<WorkerJob, { kind: 'query' }>) {
             let size = 2;
             let truncated = false;
             read: for (;;) {
+                canceled.throwIfAborted();
                 const chunk = await result.fetchChunk();
                 if (!chunk || chunk.rowCount === 0) {
                     break;
@@ -1084,6 +1089,13 @@ async function query(job: Extract<WorkerJob, { kind: 'query' }>) {
             }
             return { columns, rows, truncated, ms: Math.round(performance.now() - started) };
         } catch (error) {
+            if (canceled.aborted) {
+                throw new JobError(
+                    'The request was canceled, so its query was stopped.',
+                    409,
+                    'dataspace.query_canceled',
+                );
+            }
             const text = message(error);
             if (/interrupt/i.test(text)) {
                 throw new JobError(
@@ -1107,6 +1119,7 @@ async function query(job: Extract<WorkerJob, { kind: 'query' }>) {
             );
         } finally {
             clearTimeout(timer);
+            canceled.removeEventListener('abort', interrupt);
         }
     } finally {
         duck.close();
@@ -1146,12 +1159,15 @@ async function appendRows(connection: DuckDBConnection, table: string, types: st
 
 // ── The channel ────────────────────────────────────────────────────────
 
-async function run(job: WorkerJob) {
+/** The jobs under way, to cancel. */
+const cancels = new Map<number, AbortController>();
+
+async function run(job: WorkerJob, canceled: AbortSignal) {
     switch (job.kind) {
         case 'stage':
             return stage(job);
         case 'query':
-            return query(job);
+            return query(job, canceled);
         case 'ping':
             return { pid: process.pid };
     }
@@ -1160,15 +1176,22 @@ async function run(job: WorkerJob) {
 if (!process.send) {
     throw new Error('The datasets’ analytics process runs as a child of the app.');
 }
-process.on('message', (raw: { id?: number; job?: WorkerJob; shutdown?: boolean }) => {
+process.on('message', (raw: { id?: number; job?: WorkerJob; cancel?: number; shutdown?: boolean }) => {
     if (raw.shutdown) {
         process.exit(0);
+    }
+    if (typeof raw.cancel === 'number') {
+        cancels.get(raw.cancel)?.abort();
+        return;
     }
     const { id, job } = raw;
     if (typeof id !== 'number' || !job) {
         return;
     }
-    run(job).then(
+    const cancel = new AbortController();
+    cancels.set(id, cancel);
+    const running = run(job, cancel.signal).finally(() => cancels.delete(id));
+    running.then(
         (value) => process.send?.({ id, ok: true, value } satisfies WorkerReply),
         (error: unknown) =>
             process.send?.({
