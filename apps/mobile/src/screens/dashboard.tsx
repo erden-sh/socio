@@ -39,8 +39,9 @@ type Params = { id: string; spaceId?: string; personal?: boolean };
 
 export function DashboardScreen({ route }: StaticScreenProps<Params>) {
     const { id, spaceId, personal } = route.params;
+    // A link to another dashboard reuses this screen: keyed, so no sheet, question or answer of one is left over the next.
     return useHasWorkspaceScope() ? (
-        <Dashboard id={id} spaceId={personal === true ? null : (spaceId ?? undefined)} />
+        <Dashboard key={id} id={id} spaceId={personal === true ? null : (spaceId ?? undefined)} />
     ) : null;
 }
 
