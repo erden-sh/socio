@@ -175,11 +175,6 @@ export function ProjectList() {
                         <ul className="divide-y rounded-xl border">{lists.archived.map(row)}</ul>
                     </section>
                 )}
-                {lists && workspace.flags?.on.includes('metrics') && (
-                    <p className="text-sm text-muted-foreground" data-slot="erden-metrics">
-                        {t('erden:list.metrics')}
-                    </p>
-                )}
             </div>
             {starting && (
                 <NewProjectDialog

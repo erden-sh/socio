@@ -15,7 +15,6 @@
     "list.archived-on": "Under an archived project's name. <day/> is replaced by a date, such as Dec 29, 2026.",
     "list.changed": "Under a project's name. <day/> is replaced by a date, such as Dec 29, 2026.",
     "list.failed": "Shown when the list, or a change to it, failed for a reason there are no other words for.",
-    "list.metrics": "A quiet line under the list, for people whose workspace has metrics: numbers defined once, such as net sales.",
     "list.more": "Read aloud for the button that opens a project's menu. {{name}}: the project's name.",
     "list.new": "Button for admins. It opens the window that makes a project.",
     "list.restore": "In an archived project's menu: brings it back.",
