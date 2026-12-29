@@ -138,8 +138,9 @@ const one = (path: string, message: string, more = '') => `sh:property [
     sh:message "${message}"
   ]`;
 
-/** Text with something in it. */
-const TEXT = '\n    sh:pattern "\\\\S" ;';
+/** Text with something in it besides what JavaScript's `trim` takes off, as Socio's own checker reads it. */
+const TEXT = String.raw`
+    sh:pattern "[^\u0009-\u000D\u0020\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]" ;`;
 
 /** A ratio's parts are metrics of the other kinds. */
 const PART = '\n    sh:not [ sh:class an:Ratio ] ;';
@@ -229,6 +230,6 @@ an:SameMoneyShape a sh:NodeShape ;
       ?a an:basis ?x .
       ?b an:basis ?value .
       FILTER(?x != ?value)
-      FILTER NOT EXISTS { $this an:comparedBecause ?why . FILTER(REGEX(?why, "[^ ]")) }`,
+      FILTER NOT EXISTS { $this an:comparedBecause ?why }`,
   )} .
 `;
