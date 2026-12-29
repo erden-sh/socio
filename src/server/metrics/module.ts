@@ -7,7 +7,6 @@ import { operationsSettingsView } from '@socio/foundation/operations/settings-vi
 import { METRIC_GUIDE, METRIC_TOOL_NAMES, metricToolsOn } from '@socio/shared/metrics/agent-tools';
 
 import { Approvals } from '../approvals/contract.js';
-import { dashboardsService } from '../dashboards/module.js';
 import { DataFields, DataSpecs } from '../dataspace/contract.js';
 import { Flags } from '../flags/contract.js';
 import type { ModuleContext, ServerModule } from '../modules/contract.js';
@@ -17,6 +16,7 @@ import { Audit, People } from '../workspace/contract.js';
 
 import { metricReads, type MetricReads } from './agent-read.js';
 import { metricWrites, type MetricWrites } from './agent-write.js';
+import { ColumnUses } from './contract.js';
 import { SqliteMetrics } from './infra/sqlite/metrics.js';
 import { metricsSchema } from './migrations.js';
 import { metricRoutes } from './routes.js';
@@ -85,7 +85,7 @@ export function columnUnits(context: Pick<ModuleContext, 'db' | 'services'>): Co
             fields: services.get(DataFields),
             on: (userId) => offered(context, userId),
             settable: (userId) => services.get(Flags).enabled('datasets-in-spaces', userId),
-            dashboardsUsing: (userId, column) => dashboardsService(context).using(userId, column),
+            dashboardsUsing: (userId, column) => services.get(ColumnUses).using(userId, column),
         });
         units.set(db, found);
     }

@@ -95,3 +95,11 @@ export interface MetricPinsShape {
 }
 
 export class MetricPins extends Context.Service<MetricPins, MetricPinsShape>()('socio/metrics/MetricPins') {}
+
+/** Which dashboards use a dataset's column: a port as `MetricPins` is, for the same reason. */
+export interface ColumnUsesShape {
+    /** The titles of those the person sees now, by title. */
+    using(userId: string, column: { dataset: string; table: string; column: string }): Promise<string[]>;
+}
+
+export class ColumnUses extends Context.Service<ColumnUses, ColumnUsesShape>()('socio/metrics/ColumnUses') {}
