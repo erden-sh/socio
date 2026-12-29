@@ -5,6 +5,7 @@ import { DASHBOARD_EVENTS, type DashboardEvent, type DashboardState } from '@soc
 
 import {
     viaOf,
+    type DashboardMove,
     type DashboardRepository,
     type StoredDashboard,
     type StoredDashboardListing,
@@ -158,16 +159,17 @@ export class SqliteDashboards implements DashboardRepository {
         return this.happened('published', id, by, at, baseVersion);
     }
 
-    move(id: string, event: 'returned_to_draft' | 'unshared', by: string, at: number, baseVersion: number) {
-        return this.happened(event, id, by, at, baseVersion);
+    move(id: string, move: DashboardMove, by: string, at: number, baseVersion: number, spaceId?: string) {
+        return this.happened(move, id, by, at, baseVersion, spaceId);
     }
 
     /** A change of status or place, not of the definition: a version of its own, named by its event. */
-    private happened(event: DashboardEvent, id: string, by: string, at: number, baseVersion: number) {
+    private happened(event: DashboardEvent, id: string, by: string, at: number, baseVersion: number, spaceId?: string) {
         const [change, from] = {
             published: [{ status: 'published', publishedAt: at }, eq(d.status, 'draft')],
             returned_to_draft: [{ status: 'draft' }, eq(d.status, 'published')],
             unshared: [{ spaceId: null }, isNotNull(d.spaceId)],
+            shared: [{ spaceId: spaceId! }, isNull(d.spaceId)],
         }[event] as [Partial<typeof d.$inferInsert>, SQL];
         return this.write(`dashboard ${event}`, async () => {
             const version = baseVersion + 1;

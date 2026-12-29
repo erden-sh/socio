@@ -6,6 +6,7 @@
     "draft_limit": "Dashboards: a connected agent or a socio tried to make a new draft dashboard for a person who already has the most agent-made drafts allowed. It must delete or publish some drafts first. Usually read by the agent. {{max}}: the most agent-made drafts a person may have.",
     "drafts_only": "Dashboards: a connected agent or a socio tried to change a published dashboard. Agents only change drafts, which the person then publishes; the agent can make a draft copy instead. Usually read by the agent, rarely by people.",
     "forbidden": "Dashboards: a person tried to change, publish or delete a dashboard they can only view, or to add one to a Space they can't edit.",
+    "in_another_space": "Dashboards: a person tried to share a dashboard to a Space (a shared area of the workspace) while it is in another one, usually from a page opened before it moved.",
     "invalid": "Dashboards: a saved dashboard definition has problems; each problem is listed beside it (in English, with where it is).",
     "no_detail": "Dashboards: an app asked for the detail of a row in a block that isn't a table with a detail, or whose rows are placed by a date bucket, a segment or a range of values rather than one value of a field, or whose detail reads days in another time zone.",
     "not_found": "Dashboards: a person opened a dashboard that was deleted, or one they can't see (another person's own dashboard, or a draft that isn't theirs).",

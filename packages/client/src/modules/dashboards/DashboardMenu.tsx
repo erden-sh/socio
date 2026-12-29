@@ -9,6 +9,7 @@ import {
     type DashboardResponse,
     type DashboardSummary,
 } from '@socio/shared/dashboards/api';
+import type { DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
 
 import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
@@ -16,6 +17,7 @@ import { postWrite } from '../../lib/change-channel';
 import { useShell } from '../../shell/shell-context';
 
 import { send } from './send';
+import { ShareDashboard } from './ShareDashboard';
 
 import { ConfirmDelete } from '@/components/confirm-delete';
 import { Button } from '@/components/ui/button';
@@ -27,14 +29,23 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { DialogReturnFocus } from '@/components/ui/return-focus';
 
-type Action = 'draft' | 'unshare';
+type Action = 'draft' | 'unshare' | 'share';
 
 /**
- * The dashboard's ⋯ menu: return it to draft, or take it out of its Space, each
- * after a confirmation that says who loses access. Nothing shows for someone who
- * may do neither. `onChanged` runs once the dashboard isn't what the page shows.
+ * The dashboard's ⋯ menu: return it to draft, take it out of its Space, or share
+ * it to one, each after a confirmation that says who loses or gains access. Nothing
+ * shows for someone who may do none. `onChanged` runs once the dashboard isn't what
+ * the page shows; `onFailing` has the checks that stopped a share.
  */
-export function DashboardMenu({ dashboard, onChanged }: { dashboard: DashboardSummary; onChanged: () => void }) {
+export function DashboardMenu({
+    dashboard,
+    onChanged,
+    onFailing,
+}: {
+    dashboard: DashboardSummary;
+    onChanged: () => void;
+    onFailing: (checks: DashboardCheckResult[]) => void;
+}) {
     const { t } = useTranslation(['dashboards']);
     const { workspace } = useShell();
     const [asking, setAsking] = useState<Action>();
@@ -42,7 +53,9 @@ export function DashboardMenu({ dashboard, onChanged }: { dashboard: DashboardSu
     const trigger = useRef<HTMLButtonElement>(null);
     const { spaceId } = dashboard;
     const space = workspace.spaces.find((s) => s.id === spaceId)?.name ?? spaceId ?? '';
-    if (!dashboard.canReturnToDraft && !dashboard.canUnshare) {
+    const edited = workspace.spaces.filter((s) => s.access === 'editor');
+    const canShare = dashboard.canShare && edited.length > 0;
+    if (!dashboard.canReturnToDraft && !dashboard.canUnshare && !canShare) {
         return null;
     }
     return (
@@ -77,17 +90,32 @@ export function DashboardMenu({ dashboard, onChanged }: { dashboard: DashboardSu
                             <span className="max-w-64 truncate">{t('dashboards:menu.unshare', { space })}</span>
                         </DropdownMenuItem>
                     )}
+                    {canShare && (
+                        <DropdownMenuItem className="max-[700px]:min-h-11" onSelect={() => (chosen.current = 'share')}>
+                            {t('dashboards:menu.share')}
+                        </DropdownMenuItem>
+                    )}
                 </DropdownMenuContent>
             </DropdownMenu>
             {asking && (
                 <DialogReturnFocus value={trigger.current}>
-                    <ConfirmMove
-                        action={asking}
-                        dashboard={dashboard}
-                        space={space}
-                        onClose={() => setAsking(undefined)}
-                        onChanged={onChanged}
-                    />
+                    {asking === 'share' ? (
+                        <ShareDashboard
+                            dashboard={dashboard}
+                            spaces={edited}
+                            onClose={() => setAsking(undefined)}
+                            onChanged={onChanged}
+                            onFailing={onFailing}
+                        />
+                    ) : (
+                        <ConfirmMove
+                            action={asking}
+                            dashboard={dashboard}
+                            space={space}
+                            onClose={() => setAsking(undefined)}
+                            onChanged={onChanged}
+                        />
+                    )}
                 </DialogReturnFocus>
             )}
         </>
@@ -101,7 +129,7 @@ function ConfirmMove({
     onClose,
     onChanged,
 }: {
-    action: Action;
+    action: Exclude<Action, 'share'>;
     dashboard: DashboardSummary;
     space: string;
     onClose: () => void;

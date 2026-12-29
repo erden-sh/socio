@@ -928,7 +928,7 @@ export async function readDashboardList(
         }
         set({ list, storedAt: at, from: 'server', loading: false, error: null });
         await copies?.putList({ v: 1, kind: 'list', list, storedAt: at }, since).catch(onError);
-        await copies?.keepListed(new Set(answer.dashboards.map((row) => row.id)), asked).catch(onError);
+        await copies?.keepListed(new Map(answer.dashboards.map((row) => [row.id, row.spaceId])), asked).catch(onError);
         if (copies !== null && superseded()) {
             // A refusal came while it was written: it goes again.
             await copies.dropList().catch(onError);
