@@ -204,6 +204,92 @@ it('answers no id, and takes none', async () => {
     expect((await f.service.validate('alice', forged)).ok).toBe(false);
 });
 
+/** A save as the release before this one writes it, which knows of no parts. */
+const olderSave = (f: MetricsWorld, metric: string, version: number, definition: object) => {
+    f.db.prepare('UPDATE metrics SET revision = revision + 1 WHERE name = ?').run(metric);
+    f.db
+        .prepare(
+            `INSERT INTO metric_revisions(metric, revision, version, definition, formula, unit, savedBy, savedAt)
+             SELECT name, revision, ?, ?, 'f', '{"unit":"percent"}', 'alice', 9 FROM metrics WHERE name = ?`,
+        )
+        .run(version, JSON.stringify(definition), metric);
+};
+const partsOf = async (f: MetricsWorld, metric: string) => (await f.repo.get(metric))!.versions[0]!.parts;
+
+it('keeps a ratio’s parts when the release before this one saves it, and takes no other for them', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    await published(f, refunds(f.sales));
+    const id = (metric: string, version = 1) => f.service.versionId('alice', { metric, version });
+    // Made there: its parts are what they are then.
+    f.db
+        .prepare(
+            "INSERT INTO metrics(name, ownerUserId, revision, createdAt, updatedAt) VALUES ('refund_rate', 'alice', 1, 1, 1)",
+        )
+        .run();
+    f.db.prepare("INSERT INTO metric_versions(metric, version) VALUES ('refund_rate', 1)").run();
+    olderSave(f, 'refund_rate', 1, rate());
+    const parts = { numerator: await id('refunds'), denominator: await id('gross_sales') };
+    expect(await partsOf(f, 'refund_rate')).toEqual(parts);
+    // Published, then reworded or saved with another unit there: still over them, for everyone.
+    await publish(f, 'refund_rate', 1, 2);
+    olderSave(f, 'refund_rate', 1, rate(1, { label: 'Refunds, as a share' }));
+    expect(await partsOf(f, 'refund_rate')).toEqual(parts);
+    expect((await f.service.read('bob', 'refund_rate')).metric.label).toBe('Refunds, as a share');
+    // A draft over a part discarded and made again: what it leaves as it was stays gone, what it changes is there.
+    await f.service.save('alice', 'refunds', { version: 1, baseRevision: 2, definition: other(refunds(f.sales)) });
+    await make(f, rate(2, { metric: 'other_rate', comparedBecause: 'x' }));
+    await f.service.discard('alice', 'refunds', { version: 2, baseRevision: 3 });
+    await f.service.save('alice', 'refunds', { version: 1, baseRevision: 4, definition: other(refunds(f.sales)) });
+    const over = (label: string, numerator: number) => rate(numerator, { metric: 'other_rate', label });
+    olderSave(f, 'other_rate', 1, over('Again', 2));
+    expect((await partsOf(f, 'other_rate'))!.numerator).not.toBe(await id('refunds', 2));
+    expect(await problems(publish(f, 'other_rate', 1, 2))).toContain('$.numerator no_metric');
+    olderSave(f, 'other_rate', 1, over('Over the published one', 1));
+    expect(await partsOf(f, 'other_rate')).toEqual(parts);
+});
+
+it('gives a draft a new id when the release before this one hands it over', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    await f.service.save('alice', 'gross_sales', { version: 1, baseRevision: 2, definition: other(flow(f.sales)) });
+    const ids = () =>
+        f.db
+            .prepare('SELECT version, id FROM metric_versions ORDER BY version')
+            .all()
+            .map((row) => row.id);
+    const before = ids();
+    f.db.prepare("UPDATE metrics SET revision = revision + 1 WHERE name = 'gross_sales'").run();
+    expect(ids()).toEqual(before);
+    f.db.prepare("UPDATE metrics SET ownerUserId = 'bob', revision = revision + 1 WHERE ownerUserId = 'alice'").run();
+    const after = ids();
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).not.toBe(before[1]);
+});
+
+it('leaves a published ratio that lost a part to its owner, never over another one', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    await published(f, refunds(f.sales));
+    await published(f, rate());
+    // As the release before this one could publish it, over a part that was replaced.
+    f.db
+        .prepare(
+            "UPDATE metric_revisions SET parts = json_set(parts, '$.numerator', 'gone') WHERE metric = 'refund_rate'",
+        )
+        .run();
+    await expect(f.service.read('bob', 'refund_rate')).rejects.toMatchObject(NOT_FOUND);
+    expect((await f.service.read('alice', 'refund_rate')).metric).toMatchObject({ status: 'published', canEdit: true });
+    expect((await f.service.list('alice')).metrics.map((m) => m.metric)).toContain('refund_rate');
+    // Saved again, it is a new version over what is there now; the published one is not changed.
+    const again = { version: 1, baseRevision: 2, definition: rate() };
+    expect((await f.service.save('alice', 'refund_rate', again)).metric).toMatchObject({ version: 2, status: 'draft' });
+    await expect(f.service.read('bob', 'refund_rate')).rejects.toMatchObject(NOT_FOUND);
+    await publish(f, 'refund_rate', 2, 3);
+    expect((await f.service.read('bob', 'refund_rate')).metric.version).toBe(2);
+    await f.service.archive('alice', 'refund_rate', { baseRevision: 4 });
+});
+
 it('gives the versions of a database at migrations 1 and 2 their ids, and a ratio its parts', () => {
     const dir = mkdtempSync(join(tmpdir(), 'metric-ids-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));

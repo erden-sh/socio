@@ -181,7 +181,7 @@ const definitionOf = (version: StoredMetricVersion | undefined): MetricDefinitio
     const def = readMetricDefinition(version?.definition);
     return def && def.kind !== 'unsupported' ? def : undefined;
 };
-/** The versions a draft was saved over, for the parts a change leaves as they are: only the person takes another. */
+/** The versions a ratio was saved over, for the parts a change leaves as they are. */
 function keptParts(base: StoredMetricVersion, def: MetricDefinition): Partial<MetricParts> {
     const before = definitionOf(base);
     const kept: Partial<MetricParts> = {};
@@ -311,9 +311,9 @@ export class Metrics {
         const metric = await access.find(name);
         const versions: StoredMetricVersion[] = [];
         for (const version of metric?.versions ?? []) {
-            // A draft ratio whose part was discarded stays its owner's to correct or discard.
+            // A ratio that lost a part stays its owner's to correct, discard or archive.
             if (
-                (await this.sees(access, metric!, version, { goneParts: !isPublished(version) })) ||
+                (await this.sees(access, metric!, version, { goneParts: metric!.ownerUserId === reader.userId })) ||
                 (isPublished(version) &&
                     (await this.ports.onDashboard?.(reader, { metric: name, version: version.version })))
             ) {
@@ -372,7 +372,9 @@ export class Metrics {
             }
             const versions: StoredMetricVersion[] = [];
             for (const version of metric.versions) {
-                if (await this.sees(access, metric, version, { goneParts: !isPublished(version) })) {
+                if (
+                    await this.sees(access, metric, version, { goneParts: metric.ownerUserId === access.reader.userId })
+                ) {
                     versions.push(version);
                 }
             }

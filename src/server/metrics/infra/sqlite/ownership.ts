@@ -12,7 +12,8 @@ const PUBLISHED = 'name IN (SELECT metric FROM metric_versions WHERE publishedAt
  * left behind, that draft would stand in the new owner's way unseen. A metric
  * never published stays the person's. The revision moves on, past where
  * a metric of this name that the new owner discarded ended too, so a change made
- * from before the transfer, or for that one, conflicts.
+ * from before the transfer, or for that one, conflicts. The database gives its
+ * draft a new id (`../../migrations.ts`).
  */
 export function metricOwnership(db: DatabaseSync): MetricOwnershipShape {
     return {
@@ -29,11 +30,6 @@ export function metricOwnership(db: DatabaseSync): MetricOwnershipShape {
         },
         transfer({ from, to }) {
             return transactionSync(db, 'transfer metrics', () => {
-                // A draft may come to mean something else: what its owner before saved over it meant theirs.
-                db.prepare(
-                    `UPDATE metric_versions SET id=lower(hex(randomblob(16))) WHERE publishedAt IS NULL
-                        AND metric IN (SELECT name FROM metrics WHERE ownerUserId=? AND ${PUBLISHED})`,
-                ).run(from);
                 const { changes } = db
                     .prepare(
                         `UPDATE metrics SET ownerUserId=?, updatedAt=?, revision=1+max(revision, coalesce((SELECT freed.revision

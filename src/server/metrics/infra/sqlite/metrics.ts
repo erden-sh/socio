@@ -325,13 +325,6 @@ export class SqliteMetrics implements MetricRepository {
                 .set({ ownerUserId: to, revision: sql`1 + max(${m.revision}, ${before})`, updatedAt: at })
                 .where(and(named(name), eq(m.ownerUserId, from)))
                 .run();
-            if (Number(changes) > 0) {
-                await this.db
-                    .update(v)
-                    .set({ id: randomUUID() })
-                    .where(and(eq(v.metric, name), isNull(v.publishedAt)))
-                    .run();
-            }
             return Number(changes) > 0;
         });
     }

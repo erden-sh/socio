@@ -167,12 +167,6 @@ export const stored = async (f: MetricsWorld, definition: Record<string, unknown
     const def = definition as unknown as MetricDefinition;
     const unit: MetricUnit | undefined =
         def.kind === 'ratio' ? { unit: 'percent' } : liveProblems(f.specs, { kind: 'user', userId: owner }, def).unit;
-    const idOf = async (pin: { metric: string; version: number } | undefined) =>
-        (pin && (await f.repo.get(pin.metric))?.versions.find((v) => v.version === pin.version)?.id) ?? null;
-    const parts =
-        def.kind === 'ratio'
-            ? { numerator: await idOf(def.numerator), denominator: await idOf(def.denominator) }
-            : null;
     const save = {
         definition,
         formula: formulaKey(def),
@@ -180,7 +174,6 @@ export const stored = async (f: MetricsWorld, definition: Record<string, unknown
         savedBy: owner,
         savedAt: 1,
         savedVia: null,
-        parts,
     };
     expect(await f.repo.insert({ name: def.metric, ownerUserId: owner, createdFor: null }, save)).toBe('made');
 };
