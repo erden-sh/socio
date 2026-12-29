@@ -178,6 +178,28 @@ process.on('disconnect', () => process.exit(0));`,
         expect(after).toBe(again);
     });
 
+    it('starts nothing once it closes, not even a job whose turn had just come', async () => {
+        const shutDown = { status: 409, code: 'dataspace.shutting_down' };
+        const process = analytics();
+        const admitted = process.run(query('0'), { timeoutMs: 5_000, concurrency: 1 });
+        const closing = process.close();
+        await expect(admitted).rejects.toMatchObject(shutDown);
+        await closing;
+        expect(process.status()).toMatchObject({ state: 'idle', running: 0 });
+
+        // One that waited, given the place as the job before it ends.
+        const other = analytics();
+        const first = other.run(query('50'), { timeoutMs: 5_000, concurrency: 1 });
+        const next = other.run(query('0'), { timeoutMs: 5_000, concurrency: 1 });
+        const closed = first.then(
+            () => other.close(),
+            () => other.close(),
+        );
+        await expect(next).rejects.toMatchObject(shutDown);
+        await closed;
+        expect(other.status()).toMatchObject({ state: 'idle', running: 0, queued: 0 });
+    });
+
     it('lets writes, one after another, take a single turn between them', async () => {
         const process = analytics();
         const order: string[] = [];

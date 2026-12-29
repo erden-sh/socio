@@ -108,7 +108,10 @@ export class DatasetAnalytics {
         }
         await this.line.enter(options.turn ?? { of: 'writes', asks: 'person' }, options.concurrency);
         try {
-            // Whoever left between their turn and here is sent nothing.
+            // Closed, or left, between its turn and here: nothing is sent.
+            if (this.closed) {
+                throw shuttingDown();
+            }
             options.turn?.signal?.throwIfAborted();
             const sent = () => this.send(job, options.timeoutMs) as Promise<T>;
             return await sent().catch((error: unknown) => {
