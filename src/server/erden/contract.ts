@@ -22,7 +22,10 @@ export type ProblemKind =
     | 'contradiction'
     | 'unresolved'
     /** A note: a property nothing declares, misspelled maybe. Erden passes over what is said with it. */
-    | 'property_undeclared';
+    | 'property_undeclared'
+    /** Notes: a rule is about a class nothing declares, or rules are about what isn't there yet. */
+    | 'class_undeclared'
+    | 'rule_idle';
 
 export interface ErdenProblem {
     /** What kind of problem it is, where that is known. */

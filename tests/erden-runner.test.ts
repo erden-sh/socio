@@ -195,18 +195,19 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
 
     describe('of a project people wrote', () => {
         const NS = 'https://example.com/words#';
-        const words = `@prefix : <${NS}> .
+        const PREFIXES = `@prefix : <${NS}> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix sh: <http://www.w3.org/ns/shacl#> .
-:Product a owl:Class .
+`;
+        const words = `${PREFIXES}:Product a owl:Class .
 :Service a owl:Class ; owl:disjointWith :Product .
 :price a owl:DatatypeProperty ; rdfs:domain :Product ; rdfs:range <http://www.w3.org/2001/XMLSchema#decimal> .
 :pen a :Product ; rdfs:label "Pen" .
 `;
         const rule = (more: string) => `${words}:Rule a sh:NodeShape ; sh:targetClass :Product ; ${more} .\n`;
         const check = (files: Record<string, string>, namespace = NS) =>
-            runner().check(writtenProject(files, namespace));
+            runner().check(writtenProject(files, namespace), { notes: true });
 
         it.each([
             ['nothing', {}],
@@ -284,6 +285,43 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
                 notes: [expect.objectContaining(note)],
             });
         });
+
+        it('notes a rule about a class nothing declares, and all the others with nothing to check in one line', async () => {
+            const about = (...targets: string[]) =>
+                targets
+                    .map(
+                        (target, i) =>
+                            `:R${i} a sh:NodeShape ; ${target} ; sh:property [ sh:path rdfs:label ; sh:minCount 1 ] .\n`,
+                    )
+                    .join('');
+            const notes = async (words: string, ...targets: string[]) => {
+                const answer = await check({ 'w.ttl': words, 'w.shapes.ttl': `${PREFIXES}${about(...targets)}` });
+                expect(answer.status).toBe('passed');
+                return ((answer as { notes?: object[] }).notes ?? []) as Array<{ kind: string; about?: string }>;
+            };
+            expect(await notes(words, 'sh:targetClass :Produkt', 'sh:targetClass :Product')).toEqual([
+                {
+                    kind: 'class_undeclared',
+                    about: `${NS}Produkt`,
+                    rule: `${NS}R0`,
+                    message: 'This rule is about “Produkt”, which nothing here declares.',
+                },
+            ]);
+            // Declared one way or another, or not a class: nothing says that it is a mistake.
+            const more = ':Old a rdfs:Class .\n:Pen rdfs:subClassOf :Product .\n';
+            const idle = ['Service', 'Old', 'Pen'].map((name) => `sh:targetClass :${name}`);
+            idle.push('sh:targetSubjectsOf :colr', 'sh:targetClass owl:Restriction');
+            expect(await notes(words + more, ...idle)).toEqual([
+                { kind: 'rule_idle', message: expect.stringContaining('none of yet') },
+            ]);
+            // Declared among the rules.
+            const among = { 'w.shapes.ttl': `${PREFIXES}${about('sh:targetClass :Here')}:Here a owl:Class .\n` };
+            expect(await check({ 'w.ttl': words, ...among })).toEqual({
+                status: 'passed',
+                notes: [expect.objectContaining({ kind: 'rule_idle' })],
+            });
+            expect(await notes(words, 'sh:targetNode :nobody ; sh:deactivated true')).toEqual([]);
+        }, 30_000);
 
         it('doesn’t call one wrong that is only too much to check', async () => {
             const chain = Array.from({ length: 1000 }, (_, i) => `:C${i + 1} a owl:Class ; rdfs:subClassOf :C${i} .\n`);

@@ -22,6 +22,8 @@ import { findPackageJSON } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
+import { ERDEN_SHAPES_SUFFIX } from '@socio/shared/erden/api';
+
 import { confined, NO_PROGRAM, UNCONFINED } from './confine.js';
 import type { ErdenAnswer, ErdenProblem, Unavailable } from './contract.js';
 import { metricsProject, type ProjectFiles } from './project.js';
@@ -111,9 +113,9 @@ export class ErdenRunner {
     /**
      * `urgent` is for a publish: short, with a person waiting for it. It goes
      * before every check that isn't, but for the one that runs. Such a check may
-     * lose its place, and is then `busy`.
+     * lose its place, and is then `busy`. With `notes`, also what Erden passed over.
      */
-    async check(files: ProjectFiles, { urgent = false } = {}): Promise<ErdenAnswer> {
+    async check(files: ProjectFiles, { urgent = false, notes = false } = {}): Promise<ErdenAnswer> {
         if (Object.keys(files).some((name) => !/^[a-z0-9][a-z0-9._-]{0,99}$/.test(name))) {
             throw new Error('A project’s files are in one folder, under plain names.');
         }
@@ -136,7 +138,13 @@ export class ErdenRunner {
                     answer = good;
                 }
             }
-            return this.closed || answer.status === 'none' ? { status: 'busy' } : answer;
+            if (this.closed || answer.status === 'none') {
+                return { status: 'busy' };
+            }
+            if (!notes && (answer.status === 'passed' || answer.status === 'failed')) {
+                delete answer.notes;
+            }
+            return answer;
         } finally {
             this.running = false;
             this.waiting.shift()?.go(true);
@@ -226,7 +234,7 @@ export class ErdenRunner {
             let ran = await run('install');
             if (ran.code === 0) {
                 ran = await run('check');
-                const answer = answerOf(ran);
+                const answer = answerOf(ran, files);
                 if (answer) {
                     return answer;
                 }
@@ -334,6 +342,8 @@ export class ErdenRunner {
 }
 
 type Finding = Partial<Record<'focus' | 'path' | 'shape' | 'message', unknown>>;
+/** One rule, what it is about, and how much of that there is. */
+type Target = Partial<Record<'shape' | 'targetKind' | 'targetTerm' | 'targetCount', unknown>>;
 interface Stage {
     status?: unknown;
     failureCodes?: unknown[];
@@ -343,10 +353,14 @@ interface Report {
     undeclaredAnnotationProperties?: Array<{ property?: unknown; firstUse?: { file?: unknown; line?: unknown } }>;
     stages?: Record<string, Stage> & {
         shacl?: Stage & {
-            details?: { findings?: Finding[]; selfTest?: Array<{ fired?: unknown; shape?: unknown }> } | null;
+            details?: {
+                findings?: Finding[];
+                selfTest?: Array<{ fired?: unknown; shape?: unknown }>;
+                shapes?: Target[];
+            } | null;
         };
         core?: Stage & {
-            borrowedTerms?: { missing?: unknown[] };
+            borrowedTerms?: { missing?: unknown[]; declared?: unknown[] };
             propertyDomainRange?: { findings?: Array<{ property?: unknown }> };
         };
     };
@@ -409,11 +423,61 @@ function problemsOf(stages: NonNullable<Report['stages']>): ErdenProblem[] {
         .slice(0, MAX_PROBLEMS);
 }
 
+/**
+ * Whether the files may say what a class is. Erden's own list has only what is an
+ * `owl:Class`, so its name anywhere in the words counts too, and at the start of a
+ * statement among the rules. In doubt, it is known: a note mustn't send someone after a mistake that isn't there.
+ */
+function mayBeKnown(iri: string, files: ProjectFiles): boolean {
+    const name = /[\p{L}\p{N}_-]+$/u.exec(iri)?.[0];
+    if (!name || iri.startsWith('http://www.w3.org/')) {
+        return true;
+    }
+    const whole = `(?<![\\p{L}\\p{N}_-])${name}(?![\\p{L}\\p{N}_-])`;
+    const [used, begins] = [new RegExp(whole, 'u'), new RegExp(`${whole}>?\\s+(?![;.,\\])])`, 'u')];
+    return Object.entries(files).some(([file, turtle]) =>
+        (file.endsWith(ERDEN_SHAPES_SUFFIX) ? begins : used).test(turtle),
+    );
+}
+
+/** Rules that are about nothing: Erden passes them, and they checked nothing. */
+function idleRules({ shacl, core }: NonNullable<Report['stages']>, files: ProjectFiles): ErdenProblem[] {
+    const declared = new Set(core?.borrowedTerms?.declared);
+    // It tells of one target for each rule, whatever others the rule has, and of a node or none as `none`.
+    const idle = (shacl?.details?.shapes ?? []).filter((one) => one.targetCount === 0 && one.targetKind !== 'none');
+    const typos = idle.filter(
+        ({ targetKind, targetTerm }) =>
+            targetKind === 'targetClass' &&
+            typeof targetTerm === 'string' &&
+            !declared.has(targetTerm) &&
+            !mayBeKnown(targetTerm, files),
+    );
+    return [
+        ...typos.map(({ shape, targetTerm }): ErdenProblem => ({
+            kind: 'class_undeclared',
+            ...text('about', targetTerm),
+            ...text('rule', shape),
+            message: `This rule is about “${String(targetTerm)
+                .replace(/^.*[#/]/, '')
+                .slice(0, 100)}”, which nothing here declares.`,
+        })),
+        // One line for them all: normal for a project that only says what words mean.
+        ...(idle.length > typos.length
+            ? [
+                  {
+                      kind: 'rule_idle' as const,
+                      message:
+                          'Some rules are about things this project has none of yet, so there was nothing to check them on.',
+                  },
+              ]
+            : []),
+    ];
+}
+
 /** What Erden passed over, but for what is a problem already. */
-function notesOf({ undeclaredAnnotationProperties = [] }: Report, problems: readonly ErdenProblem[] = []) {
-    const notes = undeclaredAnnotationProperties
+function notesOf(report: Report, files: ProjectFiles, problems: readonly ErdenProblem[] = []) {
+    const undeclared = (report.undeclaredAnnotationProperties ?? [])
         .filter(({ property }) => !problems.some(({ about }) => about === property))
-        .slice(0, MAX_PROBLEMS)
         .map(({ property, firstUse: { file, line } = {} }): ErdenProblem => ({
             kind: 'property_undeclared',
             ...text('about', property),
@@ -421,11 +485,12 @@ function notesOf({ undeclaredAnnotationProperties = [] }: Report, problems: read
             message:
                 'Nothing here says what this property is, so what is said with it isn’t checked. Is it misspelled?',
         }));
+    const notes = [...idleRules(report.stages ?? {}, files), ...undeclared].slice(0, MAX_PROBLEMS);
     return notes.length ? { notes } : {};
 }
 
 /** What a finished check says; undefined when it isn't Erden's report. */
-function answerOf({ code, stdout }: Ran): ErdenAnswer | undefined {
+function answerOf({ code, stdout }: Ran, files: ProjectFiles): ErdenAnswer | undefined {
     let report: Report;
     try {
         report = JSON.parse(stdout) as Report;
@@ -433,13 +498,13 @@ function answerOf({ code, stdout }: Ran): ErdenAnswer | undefined {
         return undefined;
     }
     if (code === 0 && report?.outcome === 'passed') {
-        return { status: 'passed', ...notesOf(report) };
+        return { status: 'passed', ...notesOf(report, files) };
     }
     if (code !== 1 || report?.outcome !== 'failed') {
         return undefined;
     }
     const problems = problemsOf(report.stages ?? {});
-    return { status: 'failed', problems, ...notesOf(report, problems) };
+    return { status: 'failed', problems, ...notesOf(report, files, problems) };
 }
 
 /** What Erden couldn't read, when it stopped for that and says so; anything else it stops for tells nothing of the files. */
