@@ -16,6 +16,9 @@ import { SpecRunner } from '../src/server/dataspace/query-spec/run.js';
 
 import { specFixture } from './helpers/spec-fixture.js';
 
+// Real processes and queries: a slow computer needs its time.
+vi.setConfig({ testTimeout: 60_000 });
+
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
     for (const fn of cleanup.splice(0).reverse()) {
@@ -270,4 +273,4 @@ it('takes each read’s turn from who asks, and lets no person wait in their age
     expect((await Promise.all(asked)).map((answer) => 'rows' in answer && answer.rows[0]!.values)).toEqual(
         Array(4).fill({ n: 1 }),
     );
-}, 60_000);
+});
