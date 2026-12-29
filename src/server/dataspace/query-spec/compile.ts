@@ -1068,6 +1068,9 @@ class Compiler {
             ...this.timeFields().flatMap((name) => this.fieldSort(name, 'desc')),
             ...key,
         ];
+        // How many there are: DuckDB counts them by themselves, since beside the rows it would hold every
+        // column of each of them; SQLite beside the rows, since it would read the table twice.
+        const apart = d.engine === 'duckdb';
         const select = [
             ...key,
             ...this.shownColumns(shown),
@@ -1075,12 +1078,15 @@ class Compiler {
                 `CASE WHEN ${taken[i]} THEN 1 ELSE 0 END AS c_y${i}`,
                 `CASE WHEN ${taken[i]} AND c_val${i} IS NOT NULL THEN ${exact[i]} END AS c_a${i}`,
             ]),
-            'c_n',
-            'c_c',
+            ...(apart
+                ? ['c_n', 'c_c']
+                : ['count(*) OVER () AS c_n', 'count(CASE WHEN c_has THEN 1 END) OVER () AS c_c']),
         ];
         const head = this.head(where, !!key.length);
-        // Counted by themselves: beside the rows, the engine would hold every column of each of them.
-        const sql = `WITH ${head.join(',\n')},\nq4 AS NOT MATERIALIZED (SELECT *, ${brings} AS c_has FROM q3 WHERE ${and([this.inRange(range), or(taken)])})\nSELECT ${select.join(', ')} FROM q4, (SELECT count(*) AS c_n, count(CASE WHEN c_has THEN 1 END) AS c_c FROM q4) AS n ORDER BY ${order.map(d.orderTerm).join(', ')} LIMIT ${this.b.bind(limit)}`;
+        const from = apart
+            ? 'q4, (SELECT count(*) AS c_n, count(CASE WHEN c_has THEN 1 END) AS c_c FROM q4) AS n'
+            : 'q4';
+        const sql = `WITH ${head.join(',\n')},\nq4 AS ${apart ? 'NOT MATERIALIZED ' : ''}(SELECT *, ${brings} AS c_has FROM q3 WHERE ${and([this.inRange(range), or(taken)])})\nSELECT ${select.join(', ')} FROM ${from} ORDER BY ${order.map(d.orderTerm).join(', ')} LIMIT ${this.b.bind(limit)}`;
         return {
             sql,
             params: this.b.params,

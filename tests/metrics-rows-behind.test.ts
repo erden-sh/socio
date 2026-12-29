@@ -23,7 +23,7 @@ const row = (id: number, more: Record<string, unknown> = {}) => ({
     ...more,
 });
 const ROWS = [
-    row(1, { paid_on: '2026-11-03' }),
+    row(1, { paid_on: '2026-11-03', precise: '1234567890123456.78', note: 'x'.repeat(2_000) }),
     row(2, { paid_on: '2026-11-30', price: 0.2 }),
     row(3, { kind: 'refund', cents: 300, paid_on: '2026-11-12' }),
     row(4, { cents: null, price: null, paid_on: '2026-11-29' }),
@@ -54,6 +54,8 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
                         { name: 'kind', type: 'TEXT' },
                         { name: 'cents', type: 'INTEGER' },
                         { name: 'price', type: 'NUMERIC' },
+                        { name: 'precise', type: 'TEXT', analyticalType: 'DECIMAL(18,2)' },
+                        { name: 'note', type: 'TEXT' },
                         { name: 'is_test', type: 'BOOLEAN' },
                     ],
                     rows: ROWS,
@@ -167,9 +169,41 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
         const priced = await behind({ measures: [{ name: 'p', op: 'sum', field: 'price' }] }, ['p']);
         expect(priced.rows.map(({ brings }) => brings.p)).toEqual(['0.2', '0.1', '0.1', '0.1', '0.1', null]);
         expect(addAmounts(priced.rows.flatMap(({ brings }) => brings.p ?? []))).toBe('0.6');
+        if (engine === 'duckdb') {
+            // More digits than a floating-point number holds.
+            const [first] = (await behind({ measures: [{ name: 'p', op: 'sum', field: 'precise' }] }, ['p'])).rows;
+            expect(first!.brings.p).toBe('1234567890123456.78');
+        }
         const counted = await behind({ measures: [{ name: 'n', op: 'count', field: 'cents' }] }, ['n']);
         expect(counted.rows.map(({ brings }) => brings.n)).toEqual(['1', '1', '1', '1', '1', null]);
     });
+});
+
+it('says it holds more, never that there are none, when the rows are past what one answer may hold', async () => {
+    const table = {
+        name: 'notes',
+        columns: [
+            { name: 'id', type: 'INTEGER' as const, primaryKey: true },
+            { name: 'note', type: 'TEXT' as const },
+        ],
+        rows: [1, 2, 3].map((id) => ({ id, note: 'x'.repeat(id === 3 ? 3_000 : 600) })),
+    };
+    const f = await specFixture([table], {}, { queryMaxBytes: 1_500 });
+    try {
+        const ask = (dir: 'min' | 'max') =>
+            f.run(
+                {
+                    source: { dataset: f.dataset.id, table: 'notes' },
+                    measures: [{ name: 'm', op: dir, field: 'id' }],
+                } as never,
+                { figure: { behind: { measures: ['m'], limit: 500 } } },
+            );
+        const cut = rowsBehind((await ask('min')) as SpecResult);
+        expect([cut.rows.length, cut.total, cut.truncated]).toEqual([2, { rows: 3, counted: 3 }, true]);
+        await expect(ask('max')).rejects.toMatchObject({ status: 413 });
+    } finally {
+        f.close();
+    }
 });
 
 it('writes and adds amounts without rounding', () => {
@@ -187,6 +221,7 @@ it('writes and adds amounts without rounding', () => {
     expect(cases.map(([value]) => exactAmount(value))).toEqual(cases.map(([, text]) => text));
     expect([exactAmount(null), exactAmount(true)]).toEqual([null, 'true']);
     expect(addAmounts([])).toBe('0');
+    expect(addAmounts(['1', '2026-11-01'])).toBe('NaN');
     expect(addAmounts(['0.1', '0.2', '-0.05'])).toBe('0.25');
     expect(addAmounts(['9007199254740993', '0.01', '-0.01', '1'])).toBe('9007199254740994');
 });

@@ -903,9 +903,13 @@ export function shapeResult(
                   : undefined;
             return { ...(key === undefined ? {} : { key }), values, brings: Object.fromEntries(brings) };
         });
+        if (!rows.length && raw.truncated) {
+            // The first row alone is past the size cap: how many there are isn't known, and they aren't none.
+            throw new DataError('These rows are too large to show.', 413);
+        }
         const counted = (name: string) => (raw.rows.length ? Number(raw.rows[0]![index.get(name)!]) : 0);
         const totals = { rows: counted('c_n'), counted: counted('c_c') };
-        return { ...base, truncated: totals.rows > rows.length, columns, rows, totals, ...users() };
+        return { ...base, truncated: raw.truncated || totals.rows > rows.length, columns, rows, totals, ...users() };
     }
     if (plan.mode === 'rows') {
         const keyCount = Math.max(plan.keys.length, 1);

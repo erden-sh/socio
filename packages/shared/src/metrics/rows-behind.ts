@@ -37,7 +37,7 @@ export interface RowsBehind {
     rows: RowBehind[];
     /** All there are, however many are given: `rows`, and how many of them count. */
     total: { rows: number; counted: number };
-    /** `rows` isn't all of them. */
+    /** `rows` isn't all of them: there are more than the limit, or they hold more than one answer may. */
     truncated: boolean;
     /** The people that `person` and `people` values name, by id. */
     users?: SpecResult['users'];
@@ -93,10 +93,13 @@ function written(units: bigint, places: number): string {
     return `${units < 0n ? '-' : ''}${digits.slice(0, at)}${fraction ? `.${fraction}` : ''}`;
 }
 
-/** What exact amounts add up to, digit for digit. */
+/** What the amounts of a sum, or the ones of a count, add up to, digit for digit; NaN when one is no plain decimal. */
 export function addAmounts(amounts: Iterable<string>): string {
     let [units, places] = [0n, 0];
     for (const amount of amounts) {
+        if (!/^-?\d+(\.\d+)?$/.test(amount)) {
+            return 'NaN';
+        }
         const [whole = '0', fraction = ''] = amount.split('.');
         const more = fraction.length - places;
         if (more > 0) {
