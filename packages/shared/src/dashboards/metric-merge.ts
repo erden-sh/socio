@@ -32,8 +32,7 @@ import type {
     SpecRow,
 } from '../dataset-query/result.js';
 import type { MeasureExpr, QuerySort } from '../dataset-query/spec.js';
-import { exprMeasures } from '../metrics/definition.js';
-import { amountsUnchecked, dividedFigure, exprValue, readFigure, type Figure } from '../metrics/figure.js';
+import { amountsUnchecked, dividedFigure, readFigure, type Figure } from '../metrics/figure.js';
 import type { MetricUnit } from '../metrics/units.js';
 
 import type { MetricFigure, MetricPlan } from './metric-expand.js';
@@ -108,8 +107,19 @@ function cellsOf(
 
 /** What a read left out of its figure (`SpecResult.excluded`): its value over what it left out of each measure. */
 function excludedFigure(value: MeasureExpr, left: Readonly<Record<string, number | null>>): number | null {
-    const some = exprMeasures(value).some(({ name }) => (left[name] ?? null) !== null);
-    const figure = exprValue(value, (name) => left[name] ?? 0);
+    let some = false;
+    const over = (expr: MeasureExpr): number => {
+        if (typeof expr !== 'object') {
+            const amount = typeof expr === 'string' ? (left[expr] ?? null) : expr;
+            some ||= typeof expr === 'string' && amount !== null;
+            return amount ?? 0;
+        }
+        const [op, args] = Object.entries(expr)[0] as [string, MeasureExpr[]];
+        return args
+            .map(over)
+            .reduce((a, b) => (op === 'add' ? a + b : op === 'sub' ? a - b : op === 'mul' ? a * b : a / b));
+    };
+    const figure = over(value);
     return some && Number.isFinite(figure) ? figure : null;
 }
 

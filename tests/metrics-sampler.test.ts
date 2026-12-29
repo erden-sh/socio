@@ -569,6 +569,32 @@ it('adds the other values up as the query would, or not at all', async () => {
         ['', 2],
         ['region', 'other_values'],
     ]);
+    // Nor is one whose parts are exact, but not what they come to on the way to it.
+    const [a, b, c] = ['a', 'b', 'c'].map((name) => ({ name, op: 'sum' as const, field: name }));
+    const steps = { name: 'm', expr: { sub: [{ add: ['a', 'b'] }, 'c'] } };
+    expect(addedUp([{ a: huge, b: 2, c: huge, m: 2 }], [a!, b!, c!, steps])).toBeUndefined();
+    expect(
+        addedUp(
+            [
+                { a: 7, b: 2 },
+                { c: 9, m: -9 },
+            ],
+            [a!, b!, c!, steps],
+        ),
+    ).toMatchObject({ m: 0 });
+    // Decimals: what rounding takes from one step is added back, and nothing is kept that it may have changed.
+    expect(await amounts([1e10, 1e-7, -1e10], 'open')).toEqual([
+        ['', 1e-7],
+        ['region', 'other_values'],
+    ]);
+    expect(await amounts([1e8, 0.25, -1e8, 0.1], 'open')).toEqual([
+        ['', 0.35],
+        ['region', [[null, 0.35]]],
+    ]);
+    expect(await amounts([0.1, 0.2, -0.3, 5], 'open')).toEqual([
+        ['', 5],
+        ['region', [[null, 5]]],
+    ]);
     const sum = { name: 'n', op: 'sum' as const, field: 'n' };
     expect(addedUp([{ n: '90071992547409930' }, { n: 1 }], [sum])).toBeUndefined();
     expect(addedUp([{ n: null }, {}], [sum])).toEqual({ n: null });
