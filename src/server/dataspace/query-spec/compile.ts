@@ -1058,12 +1058,14 @@ class Compiler {
         const brings = or(measures.map((_, i) => and([taken[i]!, `c_val${i} IS NOT NULL`])));
         const [only] = measures;
         const extreme = measures.length === 1 && (only!.op === 'min' || only!.op === 'max') ? only!.op : undefined;
+        // By the amount as it is stored where `c_val0` rounds it: `q4`'s own column, not the rounded one shown under its name.
+        const amount = extreme && exact[0] !== 'c_val0' ? `q4.${this.refs.raw(only!.field!)}` : 'c_val0';
         const keys = this.keyColumns();
         // An analytical table's rows have no key, and numbering them all would only cost time.
         const key = keys.length ? keys.map((_, i) => `k${i}`) : d.engine === 'sqlite' ? ['k0'] : [];
         const order = [
             '(CASE WHEN c_has THEN 0 ELSE 1 END)',
-            ...(extreme ? [`c_val0${extreme === 'max' ? ' DESC' : ''}`] : []),
+            ...(extreme ? [`${amount}${extreme === 'max' ? ' DESC' : ''}`] : []),
             ...(this.timeFields().length ? ['c_t DESC'] : []),
             ...this.timeFields().flatMap((name) => this.fieldSort(name, 'desc')),
             ...key,

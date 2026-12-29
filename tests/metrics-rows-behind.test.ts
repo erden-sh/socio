@@ -25,14 +25,14 @@ const row = (id: number, more: Record<string, unknown> = {}) => ({
 const ROWS = [
     row(1, { paid_on: '2026-11-03', precise: '1234567890123456.78', note: 'x'.repeat(2_000) }),
     row(2, { paid_on: '2026-11-30', price: 0.2 }),
-    row(3, { kind: 'refund', cents: 300, paid_on: '2026-11-12' }),
+    row(3, { kind: 'refund', cents: 300, paid_on: '2026-11-12', precise: '1234567890123456.79' }),
     row(4, { cents: null, price: null, paid_on: '2026-11-29' }),
     row(5, { is_test: true }),
     row(6, { paid_on: '2026-10-31' }),
     row(7, { paid_on: '2026-12-01' }),
     // Neither a charge nor a refund: no sum takes it.
     row(8, { kind: 'note' }),
-    row(9, { region: 'East', paid_on: '2026-11-04' }),
+    row(9, { region: 'East', paid_on: '2026-11-04', precise: '1234567890123456.77' }),
     // No main date: it counts on the day it was entered.
     row(10, { paid_on: null }),
 ];
@@ -171,8 +171,13 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
         expect(addAmounts(priced.rows.flatMap(({ brings }) => brings.p ?? []))).toBe('0.6');
         if (engine === 'duckdb') {
             // More digits than a floating-point number holds.
-            const [first] = (await behind({ measures: [{ name: 'p', op: 'sum', field: 'precise' }] }, ['p'])).rows;
-            expect(first!.brings.p).toBe('1234567890123456.78');
+            const precise = async (op: string) =>
+                (await behind({ measures: [{ name: 'p', op, field: 'precise' }] }, ['p'])).rows.map((r) => r.brings.p);
+            const [low, mid, high] = ['77', '78', '79'].map((cents) => `1234567890123456.${cents}`);
+            // By day, whichever amount; by amount, though all three are the same rounded.
+            expect((await precise('sum')).slice(0, 4)).toEqual([high, low, mid, null]);
+            expect((await precise('max')).slice(0, 4)).toEqual([high, mid, low, null]);
+            expect((await precise('min')).slice(0, 4)).toEqual([low, mid, high, null]);
         }
         const counted = await behind({ measures: [{ name: 'n', op: 'count', field: 'cents' }] }, ['n']);
         expect(counted.rows.map(({ brings }) => brings.n)).toEqual(['1', '1', '1', '1', '1', null]);
