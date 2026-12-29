@@ -361,6 +361,18 @@ const MORE_PAGES: Partial<Record<MoreItem, 'Settings' | 'Approvals' | ShellPage>
 export const dashboardAction = (id: string) =>
     ({ type: 'PUSH', payload: { name: 'Dashboard', params: { id } } }) as const;
 
+/**
+ * Home opening a kept dashboard (`keptDashboard`), by restoreAction's rule: only while Home is
+ * focused. It opens in the More tab over the Dashboards list, so Back leads to the list.
+ */
+export function restoreDashboardAction(id: string | null, homeFocused: boolean) {
+    if (!homeFocused || id === null) {
+        return null;
+    }
+    const routes = [{ name: tabRootName('More') }, { name: 'Dashboards' }, { name: 'Dashboard', params: { id } }];
+    return { type: 'NAVIGATE', payload: { name: 'More', params: { state: { routes } } } } as const;
+}
+
 /** A Media folder (CB-558), pushed over the one it is in, so Back is the way up. */
 export const mediaFolderAction = (folder: string) =>
     ({ type: 'PUSH', payload: { name: 'Media', params: { folder } } }) as const;

@@ -47,3 +47,16 @@ name: dashboards-offline
 - assertVisible:
     id: dashboard-tile-kpis-0-value
 - takeScreenshot: dashboards-offline
+# The next cold start opens on that dashboard, still offline, with the list under it.
+- runFlow: common/open.yaml
+- extendedWaitUntil:
+    visible:
+      id: dashboard-offline
+    timeout: 180000
+- runFlow: common/back.yaml
+- extendedWaitUntil:
+    visible:
+      id: dashboards-offline
+    timeout: 30000
+- assertVisible:
+    text: '.*Acme sales.*'

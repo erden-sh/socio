@@ -4,6 +4,7 @@ import { DASHBOARD_ROUTE_CODES, type DashboardResponse, type DashboardRunRespons
 import { salesDashboard, salesDetail, salesRun } from '@socio/shared/dashboards/definition-fixtures';
 
 import type { SqlStatements } from '../../src/data';
+import { dashboardScreen, LAST_SCREEN_KEY, preloadKeptDashboard } from '../../src/shell/last-screen';
 import {
     createDashboardCopies,
     DASHBOARD_COPIES_KIND,
@@ -308,6 +309,64 @@ async function slowDisk(s: Setup) {
         },
     };
 }
+
+describe('a start onto the dashboard last shown', () => {
+    const start = async (pages: PagesStore, id: string) => {
+        const values = new Map<string, string>([[LAST_SCREEN_KEY, dashboardScreen(id)]]);
+        const viewState = {
+            get: (key: string) => values.get(key) ?? null,
+            set: (key: string, value: string) => void values.set(key, value),
+        };
+        await preloadKeptDashboard({ viewState, pages });
+        return values.get(LAST_SCREEN_KEY);
+    };
+
+    it('opens it from its copy, read before the first frame', async () => {
+        const s = await setup();
+        const pages = s.makeStore();
+        hear(pages.dashboards, 'db1', 'everyday');
+        await pages.dashboards.flush();
+        const cold = s.makeStore();
+        expect(await start(cold, 'db1')).toBe('Dashboard/db1');
+        expect(cold.dashboards.held('db1')?.run).not.toBeNull();
+    });
+
+    it('opens the list when it was lost, or the phone never had it', async () => {
+        const s = await setup();
+        const pages = s.makeStore();
+        hear(pages.dashboards, 'db1', 'everyday');
+        await pages.dashboards.flush();
+        refuse(pages.dashboards, 'db1');
+        await pages.dashboards.flush();
+        const cold = s.makeStore();
+        expect(await start(cold, 'db1')).toBe('Dashboards');
+        expect(await start(cold, 'other')).toBe('Dashboards');
+    });
+
+    it('opens the list when its Space was left before', async () => {
+        const s = await setup();
+        const pages = s.makeStore();
+        hear(pages.dashboards, 'db1', 'everyday');
+        await pages.dashboards.flush();
+        await pages.dashboards.dropSpace('everyday');
+        await pages.dashboards.flush();
+        expect(await start(s.makeStore(), 'db1')).toBe('Dashboards');
+    });
+
+    it('opens the list when its Space went while the app was killed, though its copy is still on disk', async () => {
+        const s = await setup();
+        const pages = s.makeStore();
+        hear(pages.dashboards, 'db1', 'everyday');
+        await pages.dashboards.flush();
+        await pages.close();
+        s.server.change('workspace', (data) => {
+            data.spaces = [];
+        });
+        await s.workspace.pull('', s.workspace.cursor());
+        expect(await s.onDisk()).toEqual(['s/everyday/db1/']);
+        expect(await start(s.makeStore(), 'db1')).toBe('Dashboards');
+    });
+});
 
 describe('the one queue to the disk', () => {
     it('removes first, and never writes a dashboard lost before its turn', async () => {
