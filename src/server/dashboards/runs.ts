@@ -469,8 +469,10 @@ const undatedTable = ({ time }: SourceQuery) => (time as { field?: unknown } | u
 
 /** A result without the steps that have no day in `dates`: a query fills all of its own dates, a row's are fewer. */
 function stepsWithin(result: SpecResult, bucket: DateBucket, dates: ClosedRange): SpecResult {
+    const step = result.columns.find(({ role }) => role === 'time');
     const inside = (rows: SpecRow[]) =>
-        rows.filter(({ values: { [METRIC_TIME_COLUMN]: start } }) => {
+        rows.filter(({ values }) => {
+            const start = step && values[step.name];
             return typeof start !== 'string' || !!overlap({ from: start, to: bucketEnd(start, bucket) }, dates);
         });
     const { subtotals } = result;
@@ -485,6 +487,21 @@ function stepsWithin(result: SpecResult, bucket: DateBucket, dates: ClosedRange)
 
 /** What narrows a query to a row: a group's value, a time bucket, or a segment's rules (`ExactGroup`). */
 export type RowGroup = ExactGroup;
+
+/** The days a row stands for, by the date `time`; undefined when nothing places it by that date. */
+function daysOf(place: readonly RowGroup[], time: readonly string[] = []): ClosedRange | undefined {
+    for (const group of place) {
+        if ('segment' in group || typeof group.value !== 'string') {
+            continue;
+        }
+        const by = 'time' in group ? group.time : [group.field];
+        const { bucket = 'day' } = group;
+        if (typeof bucket === 'string' && isDeepStrictEqual(by, time)) {
+            return { from: group.value, to: bucketEnd(group.value, bucket) };
+        }
+    }
+    return undefined;
+}
 
 /** The part of a query that places its rows: what `rowConditions` reads besides the result. */
 export type RowSpec = Pick<QuerySpec, 'groupBy' | 'time' | 'segments'>;
@@ -1088,7 +1105,16 @@ export class DashboardRuns {
             const { query } = block.detail;
             // A table of levels alone has no date of its own: its steps are of the one the detail counts on.
             const place = placeIn(query, undatedTable(shown) ? tableFor(shown, query) : shown);
-            return place ? this.query(who, def, block.detail.query, values, ctx, how, { exact: place }) : 'no_detail';
+            if (!place) {
+                return 'no_detail';
+            }
+            const answer = await this.query(who, def, query, values, ctx, how, { exact: place });
+            const resolved = resolveBlockQuery(def as DashboardDefinition, query, values, ctx);
+            const spec: RowSpec = resolved.ok ? resolved.spec : {};
+            const days = daysOf(place, timeFieldsOf(spec));
+            return answer.status === 'ok' && spec.time?.bucket && days
+                ? { status: 'ok', result: stepsWithin(answer.result, spec.time.bucket, days) }
+                : answer;
         }
         const onDates = !!opened.dated && parent.result.columns.some(({ role }) => role === 'time');
         const placed = opened.reads.map(({ query, kind }) =>
@@ -1118,11 +1144,14 @@ export class DashboardRuns {
         const start = step && found.values[step.name];
         const grouped = resolveBlockQuery(def as DashboardDefinition, shown, values, ctx);
         const bucket = grouped.ok ? grouped.spec.time?.bucket : undefined;
-        return answer.status === 'ok' && opened.bucket && typeof start === 'string' && bucket
-            ? {
-                  status: 'ok',
-                  result: stepsWithin(answer.result, opened.bucket, { from: start, to: bucketEnd(start, bucket) }),
-              }
+        const days =
+            typeof start === 'string' && bucket
+                ? { from: start, to: bucketEnd(start, bucket) }
+                : places
+                      .map((place, i) => daysOf(place, timeFieldsOf(opened.reads[i]!.query as RowSpec)))
+                      .find((one) => one !== undefined);
+        return answer.status === 'ok' && opened.bucket && days
+            ? { status: 'ok', result: stepsWithin(answer.result, opened.bucket, days) }
             : answer;
     }
 }
