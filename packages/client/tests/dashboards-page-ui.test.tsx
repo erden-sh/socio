@@ -174,22 +174,26 @@ it('never shows a run of another version, and stops after loading the definition
     expect(document.querySelector('[data-block="by_region"]')!.textContent).toContain('Couldn’t run this dashboard.');
 });
 
-it('cancels a run’s request when Refresh asks again, and when the page is left', async () => {
-    render('/dashboards/db1');
-    await until(() => !!document.querySelector('[data-block="by_region"] tbody tr'), 'the figures');
+it('cancels a run’s request when a setting changes meanwhile, and when the page is left', async () => {
     // As the browser does: a canceled request fails, and that is no failure to show.
     server.run = () =>
         new Promise((_, reject) => {
             const { signal } = runs().at(-1)!;
             signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
         });
-    const refresh = [...document.querySelectorAll('button')].find((b) =>
-        /Refresh/.test(b.getAttribute('aria-label') ?? b.textContent ?? ''),
-    )!;
+    render('/dashboards/db1');
+    await until(() => runs().length === 1, 'the first run');
     const canceled = () => runs().map((run) => run.signal?.aborted);
-    act(() => refresh.click());
-    await until(() => runs().length === 2, 'the refresh');
+    const refresh = () => [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Refresh'))!;
+    // A second Refresh would read again what the first has read already.
+    expect(refresh().disabled).toBe(true);
+    await act(async () => press('basis', 'Accrual'));
+    await until(() => runs().length === 2, 'the run with the new setting');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(canceled()).toEqual([true, false]);
+    // Still running: the canceled one neither ended it nor shows as a failure.
+    expect(refresh().disabled).toBe(true);
+    expect(document.body.textContent).not.toContain('Couldn’t run this dashboard.');
     act(() => root.render(null));
     expect(canceled()).toEqual([true, true]);
 });

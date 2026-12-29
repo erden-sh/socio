@@ -10,7 +10,7 @@ import type { DashboardDefinition } from '@socio/shared/dashboards/definition';
 
 import { DashboardRuns, RUN_MS } from '../src/server/dashboards/runs.js';
 import { Line, type Turn } from '../src/server/dataspace/analytics/line.js';
-import type { DataReader } from '../src/server/dataspace/contract.js';
+import { engineBusy, type DataReader } from '../src/server/dataspace/contract.js';
 import { QueryBudget, SpecRunner } from '../src/server/dataspace/query-spec/run.js';
 
 import { specFixture } from './helpers/spec-fixture.js';
@@ -287,6 +287,46 @@ it('stops the reads under way of someone who left for good', async () => {
     await left;
     await until(() => line.running === 0);
     expect(begun.map(({ stopped }) => stopped)).toEqual([true, true]);
+});
+
+it('counts the two seconds from the last one to leave, and not at all for one whose time ran out', async () => {
+    quick = false;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    // Not `waitFor`, which moves the clock.
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    try {
+        for (const [reason, stops] of [
+            [undefined, true],
+            [engineBusy(), false],
+        ] as const) {
+            begun = [];
+            const specs = runner();
+            const spec = { source: { dataset: f.dataset.id, table: 'payments' }, ...query(0) };
+            const ask = () => {
+                const leaves = new AbortController();
+                const answer = specs.run('u_ana', { spec }, 'dashboard', 'person', undefined, undefined, leaves.signal);
+                return { leaves, gone: expect(answer).rejects.toThrow() };
+            };
+            const first = ask();
+            await settle();
+            first.leaves.abort();
+            await first.gone;
+            vi.advanceTimersByTime(1_500);
+            const second = ask();
+            await settle();
+            second.leaves.abort(reason);
+            await second.gone;
+            expect(begun).toHaveLength(1);
+            vi.advanceTimersByTime(1_999);
+            expect(begun[0]!.stopped).toBe(false);
+            vi.advanceTimersByTime(1);
+            expect(begun[0]!.stopped).toBe(stops);
+            begun[0]!.end();
+            await settle();
+        }
+    } finally {
+        vi.useRealTimers();
+    }
 });
 
 it('draws the blocks over other tables while those on the engine wait, the ones that share a read too', async () => {

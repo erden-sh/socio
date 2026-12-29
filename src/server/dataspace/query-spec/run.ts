@@ -301,6 +301,8 @@ interface Shared {
     run: Promise<Entry>;
     abort: AbortController;
     waiters: number;
+    /** Stops it, since everyone left; whoever joins calls that off. */
+    stopping?: NodeJS.Timeout;
     /** The analytics process has it. */
     begun: boolean;
     /** It waits in the engine's line, or did. */
@@ -660,21 +662,20 @@ export class SpecRunner {
      */
     private abandon(shared: Shared, reason: DataError) {
         const stop = () => {
-            if (shared.waiters <= 0) {
-                shared.abort.abort(reason);
-                shared.forget();
-            }
+            shared.abort.abort(reason);
+            shared.forget();
         };
         if (!shared.begun) {
             stop();
         } else if (reason.code !== 'dataspace.analytics_busy') {
-            setTimeout(stop, ABANDONED_MS).unref();
+            shared.stopping = setTimeout(stop, ABANDONED_MS).unref();
         }
     }
 
     /** Waits for a shared run; a caller that is abandoned leaves it, and the last one to leave stops it. */
     private join(shared: Shared, signal?: AbortSignal) {
         shared.waiters++;
+        clearTimeout(shared.stopping);
         if (!signal) {
             return shared.run;
         }
