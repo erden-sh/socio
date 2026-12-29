@@ -4,8 +4,10 @@ import { z } from 'zod';
  * A person's Home layout (socio-196): which widgets, and where. One
  * document per person, kept under `home` in their preferences and saved
  * only once they change it, so the default can keep improving until then.
- * It holds ids and settings, never names or addresses: what a widget shows
- * is read, with the person's access, each time the page is drawn.
+ * A widget that shows something of the workspace holds its ids, not its name:
+ * what it shows is read, with the person's access, each time the page is
+ * drawn. A link widget is the exception: it stores the title and address the
+ * person typed.
  *
  * `boxed` (the column layout) and `canvas` (free placement) are separate
  * placements of the same widgets, so switching modes loses nothing. A boxed
