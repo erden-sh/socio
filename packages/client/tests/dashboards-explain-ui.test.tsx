@@ -340,6 +340,35 @@ it('clears the page and the panel when a figure is refused with the dashboard, k
     expect(document.body.textContent).not.toMatch(/1,251|Figures from/);
 });
 
+it('stays when a block asked for before access came back is refused', async () => {
+    let release!: (response: Response) => void;
+    const answer = new Promise<Response>((resolve) => (release = resolve));
+    server.explain = () => explained(figure({ value: 130_000 }));
+    server.refresh = () => answer;
+    await page();
+    act(() => buttons()[0]!.click());
+    const runs = () => asked.filter(({ path }) => path.endsWith('/run')).length;
+    await until(() => runs() === 2, 'the block’s run');
+    const whole = server.run;
+    server.run = refusal(403) as never;
+    const clickOn = (text: string) =>
+        act(() => [...document.querySelectorAll('button')].find((one) => one.textContent!.includes(text))!.click());
+    clickOn('Refresh');
+    await until(cleared, 'the page cleared');
+    server.run = whole;
+    clickOn('Try again');
+    await until(() => !!host.querySelector('.tile-value'), 'the page back');
+    const late = refusal(403);
+    const json = late.json.bind(late);
+    await act(async () => {
+        await new Promise<void>((read) => {
+            late.json = () => json().finally(read);
+            release(late);
+        });
+    });
+    expect(host.querySelector('.tile-value')!.textContent).toBe('$1,251');
+});
+
 it('keeps the page when only the figure is refused', async () => {
     server.explain = () => refusal(404);
     await page();

@@ -140,9 +140,18 @@ function OpenDashboard({ id }: { id: string }) {
     const closeExplain = useCallback(() => setAsked(undefined), []);
     /** The checks that stopped the last publish or share. */
     const [failing, setFailing] = useState<{ action: 'publish' | 'share'; checks: DashboardCheckResult[] }>();
+    /**
+     * Every request that can change or clear the page takes the next number of one counter: a load, a run, a
+     * block's run, a question about access. `from` is the number the page was last loaded or cleared at: an
+     * answer to anything asked before it changes nothing, whatever it says and however late it comes.
+     */
+    const asks = useRef({ last: 0, from: 0 });
+    const nextAsk = useCallback(() => ++asks.current.last, []);
+    const stands = useCallback((n: number) => n > asks.current.from, []);
+    /** The latest run of the whole page: an older one is dropped, on the same page too. */
     const latest = useRef(0);
-    /** The reruns of single blocks, and the one each block's and check's answer is from: an older one never replaces it. */
-    const reruns = useRef({ last: 0, of: new Map<string, number>() });
+    /** The run each block's and check's answer is from: an older one never replaces it. */
+    const answeredBy = useRef(new Map<string, number>());
     /** The version of the definition on the page: a run of another is never shown under it. */
     const shownVersion = useRef<number | undefined>(undefined);
     /** The run version the definition was last loaded again for: once, never in a loop. */
@@ -164,13 +173,10 @@ function OpenDashboard({ id }: { id: string }) {
     /** Another date range was chosen, and its figures aren't here yet. */
     const awaitingRange = useRef(false);
 
-    /** The latest read of the dashboard itself; an older one, or one from before the page was cleared, changes nothing. */
-    const loads = useRef(0);
     /** Figures never outlive the person's access: the page is as if opened without it. */
     const lose = useCallback((error: unknown) => {
-        // A run still out is for a page that is gone.
-        latest.current += 1;
-        loads.current += 1;
+        // Whatever is still out is for a page that is gone.
+        asks.current.from = asks.current.last;
         asking.current?.abort();
         awaitingRange.current = false;
         reloadedFor.current = undefined;
@@ -187,12 +193,13 @@ function OpenDashboard({ id }: { id: string }) {
         // The person and sign-in the dashboard was opened in: its "Recently viewed" entry is theirs.
         const askedBy = personRef.current;
         const askedIn = listPrefsSession();
-        const n = ++loads.current;
+        const n = nextAsk();
         api<DashboardResponse>(`/dashboards/${encodeURIComponent(id)}`).then(
             (answer) => {
-                if (n !== loads.current) {
+                if (!stands(n)) {
                     return;
                 }
+                asks.current.from = n;
                 // First in the list's "Recently viewed", only while the page is open for the person
                 // who opened it, in the same sign-in: never after a sign-out or under the next person.
                 if (mounted.current && personRef.current === askedBy && listPrefsSession() === askedIn) {
@@ -204,7 +211,7 @@ function OpenDashboard({ id }: { id: string }) {
                 setOpen(answer.state?.open ?? {});
             },
             (error: unknown) => {
-                if (n !== loads.current) {
+                if (!stands(n)) {
                     return;
                 }
                 if (lostAccess(error)) {
@@ -219,18 +226,18 @@ function OpenDashboard({ id }: { id: string }) {
                 setRunning(false);
             },
         );
-    }, [id, lose]);
+    }, [id, lose, nextAsk, stands]);
     useEffect(load, [load]);
     /** A row or a metric was refused: that one may be gone, or the whole dashboard, which only reading it tells. */
     const checkAccess = (error: unknown) => {
         if (lostAccess(error)) {
-            const n = loads.current;
+            const n = nextAsk();
             api<DashboardResponse>(
                 `/dashboards/${encodeURIComponent(id)}`,
                 'GET',
                 undefined,
                 here.current?.signal,
-            ).catch((refused: unknown) => n === loads.current && lostAccess(refused) && lose(refused));
+            ).catch((refused: unknown) => stands(n) && lostAccess(refused) && lose(refused));
         }
     };
 
@@ -327,7 +334,7 @@ function OpenDashboard({ id }: { id: string }) {
 
     const runNow = useCallback(
         (fresh: boolean) => {
-            const n = ++latest.current;
+            const n = (latest.current = nextAsk());
             asking.current?.abort();
             const { signal } = (asking.current = new AbortController());
             setRunning(true);
@@ -338,7 +345,7 @@ function OpenDashboard({ id }: { id: string }) {
                 signal,
             ).then(
                 (answer) => {
-                    if (n !== latest.current) {
+                    if (n !== latest.current || !stands(n)) {
                         return;
                     }
                     awaitingRange.current = false;
@@ -385,7 +392,7 @@ function OpenDashboard({ id }: { id: string }) {
                     setRunning(false);
                 },
                 (error: unknown) => {
-                    if (n !== latest.current || signal.aborted) {
+                    if (n !== latest.current || !stands(n) || signal.aborted) {
                         return;
                     }
                     awaitingRange.current = false;
@@ -418,7 +425,7 @@ function OpenDashboard({ id }: { id: string }) {
                 },
             );
         },
-        [id, paramsKey, load, lose, t],
+        [id, paramsKey, load, lose, nextAsk, stands, t],
     );
     useEffect(() => {
         if (!def) {
@@ -439,7 +446,7 @@ function OpenDashboard({ id }: { id: string }) {
             return;
         }
         // The run before is no longer wanted, whatever it answers.
-        latest.current += 1;
+        latest.current = nextAsk();
         asking.current?.abort();
         awaitingRange.current = !back;
         setRunning(!back);
@@ -450,7 +457,7 @@ function OpenDashboard({ id }: { id: string }) {
         }
         const wait = setTimeout(() => runNow(false), RANGE_WAIT_MS);
         return () => clearTimeout(wait);
-    }, [def, runNow, paramsKey]);
+    }, [def, runNow, paramsKey, nextAsk]);
 
     const saveState = (body: object) => {
         // One save at a time, in order, so the last choice is the one remembered.
@@ -514,10 +521,10 @@ function OpenDashboard({ id }: { id: string }) {
         const sourceOf = (name: string) => blockSource(def as DashboardDefinition, name)?.block;
         const n = latest.current;
         const ranFor = lastRun?.asked;
-        const rerun = ++reruns.current.last;
+        const rerun = nextAsk();
         /** Whether this is the newest answer of `key` so far. One that says "not now" leaves room for an older one. */
         const newest = (key: string, answered: boolean) => {
-            const { of } = reruns.current;
+            const of = answeredBy.current;
             const is = rerun >= (of.get(key) ?? 0);
             if (is && answered) {
                 of.set(key, rerun);
@@ -536,7 +543,7 @@ function OpenDashboard({ id }: { id: string }) {
         ).then(
             (answer) => {
                 // A run of the whole page since then has these figures too.
-                if (n !== latest.current || answer.version !== shownVersion.current) {
+                if (n !== latest.current || !stands(rerun) || answer.version !== shownVersion.current) {
                     return;
                 }
                 const read = Object.entries(answer.blocks).filter(
@@ -561,7 +568,7 @@ function OpenDashboard({ id }: { id: string }) {
             },
             // The page keeps what it shows, while the person may read it; its Refresh asks again.
             (error: unknown) => {
-                if (n === latest.current && lostAccess(error)) {
+                if (n === latest.current && stands(rerun) && lostAccess(error)) {
                     lose(error);
                 }
             },
