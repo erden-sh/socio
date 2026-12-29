@@ -5,6 +5,8 @@
     "state.no-access": "Shown in place of a block's figures when the viewer can't read where they come from. {{source}} is the dataset's or source's name (data, not translated).",
     "state.empty": "Shown in place of a block's chart or table when its query returned nothing for the chosen period.",
     "state.truncated": "Note under a chart or table whose answer was cut short. {{count}} is how many rows are shown; the totals still include every row.",
+    "explain.title": "Tooltip of the small button in a dashboard card's corner; it opens a panel that says how the card's figure is worked out.",
+    "explain.name": "Accessible name of that button, so that screen readers tell the cards' buttons apart. {{label}} is the card's title (\"Net sales\"), written by the dashboard's author.",
     "mark.partial": "Small pill beside a figure, a chart column or a table row whose period isn't whole: it includes today, or the chosen dates start or end inside it.",
     "mark.unverified": "Small pill beside a figure that includes rows not yet verified (for example, not yet matched to a payout). Such figures are left out of totals.",
     "mark.checked": "Small pill beside a number tile whose figure passed its data checks.",

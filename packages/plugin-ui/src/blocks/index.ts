@@ -22,6 +22,7 @@ export {
     type BlockErrorText,
     type DashboardAnswer,
     type DashboardBlocksProps,
+    type ExplainAsked,
 } from './DashboardBlocks';
 export { tableRowKey } from '@socio/shared/dashboards/blocks';
 export { DatasetViewChart, chartNumber } from './DatasetViewChart';

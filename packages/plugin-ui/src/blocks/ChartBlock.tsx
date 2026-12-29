@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import {
@@ -28,6 +28,7 @@ export interface ChartBlockProps extends ChartInput {
     state?: BlockStatus;
     /** Start on the table. */
     view?: 'chart' | 'table';
+    corner?: ReactNode;
     id?: string;
 }
 
@@ -130,6 +131,7 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
             title={props.title}
             description={props.description}
             actions={switcher}
+            corner={props.corner}
             state={state}
             footer={result?.truncated ? <TruncatedNote shown={result.rows.length} /> : undefined}
         >
