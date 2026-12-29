@@ -33,8 +33,8 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 Dashboards can stop a publish when a check fails, go back to draft or out of their Space, and be edited with JSON and SQL highlighted. A new Home page is ready as early access, off until an admin turns it on, and chat messages now send from a plain-HTTP address.
 
-- Dashboard checks that can block publishing, including whether the data is up to date (socio-118)
-- Return a dashboard to draft, take it out of its Space, or share an existing one to a Space (socio-118)
+- Dashboard checks that can block publishing, and checks of whether the data is up to date (socio-118, analytics-1)
+- Return a dashboard to draft, take it out of its Space, or share an existing one to a Space (socio-118, analytics-1)
 - Dashboard definitions edited with JSON and SQL highlighted (socio-210)
 - A new Home page as early access, off by default (socio-196)
 - Chat messages send from a plain-HTTP address (socio-196)
@@ -43,25 +43,29 @@ Dashboards can stop a publish when a check fails, go back to draft or out of the
 
 - **Home (early access):** Home shows what waits on you, where you left off and what is coming up, with a box to ask your socio. Drag and stretch blocks, add more from a live gallery, switch to a free canvas, or tell your socio how you want it; it proposes and you keep. It is off by default: an admin turns it on in Settings, Early access (for everyone, roles or people). A person's layout is saved in their preferences only once they change it. Web app only. (socio-196)
 
-- **Checks that block publishing:** a dashboard check can be set to block publishing when it fails (`onFail`). Two new kinds of check: whether the data is up to date (`fresh`) and the share of the data that has a problem (`share`). (socio-118)
+- **Checks that block publishing:** a dashboard check can be set to block publishing when it fails (`onFail`). (socio-118)
 
-- **Return to draft, Unshare and share to a Space:** a published dashboard can go back to draft or be taken out of its Space, and an existing dashboard can be shared to a Space. (socio-118)
+- **New checks:** whether the data is up to date (`fresh`), and the share of the data that has a problem (`share`). (analytics-1)
 
-- **Editing definitions:** the dashboard editor highlights JSON and SQL. About 1.4 MB (gzipped) of files load the first time someone opens the editor, not before. Dashboard definitions have a JSON Schema the server serves, and a definition's `$schema` line is accepted but never stored. (socio-210)
+- **Return to draft and Unshare:** a published dashboard can go back to draft or be taken out of its Space. (socio-118)
+
+- **Share to a Space:** an existing dashboard can be shared to a Space. (analytics-1)
+
+- **Editing definitions:** the dashboard editor highlights JSON and SQL. About 1.4 MB (gzipped) of files load the first time someone opens the editor, not before. Dashboard definitions have a JSON Schema the server serves. (socio-210)
 
 ### Changed
 
-- **Publishing:** publishing publishes the version the person saw, and says how many others a draft will reach, counting only people who can't already read its data. A publish with an invalid JSON body or a wrong `baseVersion` answers 400. (socio-118)
+- **Publishing:** publishing publishes the version the person saw, and first says how many other people in the Space will see it and how many of them can't read all of its data. A publish with an invalid JSON body or a wrong `baseVersion` answers 400. (analytics-1)
 
-- **Saving:** saving a dashboard without changing anything no longer makes a new version. (socio-118)
+- **Saving:** saving a dashboard without changing anything no longer makes a new version. A definition's `$schema` line is accepted but never stored. (analytics-1)
 
-- **For scripts:** saving (`PUT`) a dashboard whose checks have `onFail`, `share` or `fresh` needs `?form=edit`. (socio-118)
+- **For scripts:** saving (`PUT`) a dashboard whose checks have `onFail`, `share` or `fresh` needs `?form=edit`. (analytics-1)
 
 - **Approvals** lists every pending request. (socio-196)
 
 - **Plugin services update start-first:** the new copy starts before the old one stops, and the update is logged once it is healthy. (socio-194)
 
-- The help page describes dashboard actions on the phone that arrive with Socio app 0.2.23. (socio-118)
+- The help page describes dashboard actions on the phone that arrive with Socio app 0.2.23. (analytics-1)
 
 ### Fixed
 
@@ -69,7 +73,7 @@ Dashboards can stop a publish when a check fails, go back to draft or out of the
 
 - Rooms: tool results are matched to the turn that produced them.
 
-- A dashboard or view step a socio was refused shows in the chat as failed. (socio-118)
+- A dashboard or view step a socio was refused shows in the chat as failed. (analytics-1)
 
 - A failed request names its error, and a read while the database is locked answers 503. (socio-194)
 
@@ -77,11 +81,11 @@ Dashboards can stop a publish when a check fails, go back to draft or out of the
 
 ### Upgrading
 
-- Six migrations, all additive, run once at the first start: pages 16 (a nullable `page_revisions.savedAt`), metrics 1 to 3, dashboards 4 (`dashboard_metrics`) and erden 1 (three tables). The release before runs on the same schema. No settings to add or change. (socio-118)
+- Six migrations, all additive, run once at the first start: pages 16 (a nullable `page_revisions.savedAt`, socio-196); metrics 1 to 3 (tables, columns and triggers), dashboards 4 (one table, `dashboard_metrics`) and erden 1 (three tables). No settings to add or change. (analytics-1)
 
 - Feature flags: `home-now` is off by default; turn it on per site in Settings, Early access, or with `FEATURE_FLAGS=home-now=on` as the server default. `metrics` and `erden-projects` are in development: leave them off. With them off, their routes answer 404. (socio-196)
 
-- To roll back, roll back the apps runtime and its socket proxy together. (socio-194)
+- To roll back to 0.78.0, no backup has to be restored: it runs on the same schema and nothing is lost. While on it, Home is the old page and saved layouts are kept; dashboards whose checks have `onFail`, `share` or `fresh` open but can't be saved or published, and can say "All checks pass" while one of those checks fails. Removing such a check to save there is permanent. Roll back the apps runtime and its socket proxy together. (analytics-1, socio-194)
 
 ## v0.78.0 (2026-12-25)
 
