@@ -5782,6 +5782,10 @@ export class DataSpace implements DataSpaceShape {
         const { queryTimeoutMs, analyticsQueryTimeoutMs } = this.limits;
         return Math.max(queryTimeoutMs, analyticsQueryTimeoutMs + ANALYTICS_KILL_MS);
     }
+    /** The time limit of one spec's query, on whichever engine it is longer (ms). */
+    readLimitMs() {
+        return Math.max(this.limits.queryTimeoutMs, this.limits.analyticsQueryTimeoutMs);
+    }
     /** One read-only DuckDB statement in the analytics process, under the analytical limits. */
     private runAnalyticsQuery(
         row: DatasetRow,
