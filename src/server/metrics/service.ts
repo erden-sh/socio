@@ -932,11 +932,10 @@ export class Metrics implements MetricUsesShape {
         const query = metricQuery(def);
         const stepped = !!query.time && !!bucket;
         const measures = query.measures ?? [];
-        const { counts, coarse } = rowCounts(measures, def.value!, new Set(measures.map(({ name }) => name)), [
+        const { counts, ...counted } = rowCounts(measures, def.value!, new Set(measures.map(({ name }) => name)), [
             query.filter,
             query.source.verified,
         ]);
-        const counted = { rows: counts.map(({ name }) => name), ...(coarse ? { coarse } : {}) };
         const figure = (row: SpecRow['values'] | undefined) =>
             readFigure(def.metric, def.kind as Exclude<MetricKind, 'ratio'>, counted, row);
         const result = await this.run(

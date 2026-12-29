@@ -53,6 +53,21 @@ const PAYMENTS = [
     ['a4', '2025-07-02', 'West', 100, 'c1'],
     ['a5', '2025-08-02', 'West', 100, 'c1'],
     ['a6', '2025-12-02', 'West', null, 'c1'],
+    ...[
+        ['charge', 2, 100],
+        ['refund', 2, 20],
+        ['charge', 3, 100],
+        ['refund', 4, 20],
+        ['charge', 5, 100],
+        ['refund', 5, null],
+        ['charge', 6, null],
+        ['refund', 6, 20],
+        ['charge', 7, 100],
+        ['refund', 7, 0],
+        ['charge', 9, 100],
+        ['refund', 9, 20],
+        ['refund', 9, null],
+    ].map(([kind, month, amount], i) => [`n${i}`, `2024-0${month}-02`, 'West', amount, kind]),
 ].map(row);
 const REFUNDS = [
     ['r1', '2025-11-03', 'West', 200],
@@ -154,6 +169,16 @@ async function makeWorld() {
             basis: undefined,
             measures: [{ name: 'people', op: 'count_distinct', field: 'customer' }],
             value: 'people',
+        }),
+        // Its two parts are told apart by a column of the same table.
+        net: flow('net', paid, {
+            measures: ['charge', 'refund'].map((kind) => ({
+                name: `${kind}s`,
+                op: 'sum',
+                field: 'amount',
+                where: { field: 'customer', op: 'is', value: kind },
+            })),
+            value: { sub: ['charges', 'refunds'] },
         }),
         refund_rate: {
             schema: 1,
@@ -519,4 +544,67 @@ it('gives no figure in a unit its metric wasn’t saved with, wherever it is ask
         )();
     }
     expect(resultOf(await run(f.alice, id), 'refunds').totals).toEqual({ refunds: 260 });
+});
+
+it('doesn’t count a part whose rows have no amounts as 0, wherever it is asked', async () => {
+    /** Each month's rows on its second day, the charges less the refunds by hand, and why it is empty. */
+    const months = [
+        ['both parts', 2, 80, undefined],
+        ['no refunds', 3, 100, undefined],
+        ['no charges', 4, -20, undefined],
+        ['a refund without an amount', 5, null, 'no_amounts'],
+        ['a charge without an amount', 6, null, 'no_amounts'],
+        ['a refund of a real 0', 7, 100, undefined],
+        ['neither part', 8, null, 'no_rows'],
+        // Only some of its rows lack an amount: the sum leaves those out, as it does everywhere today.
+        ['one refund with an amount and one without', 9, 80, undefined],
+    ] as const;
+    const got: unknown[] = [];
+    // The same sums written out on a plain dashboard: empty wherever one of them is, as ever.
+    const { source, measures, value, time } = f.definitions.net as Record<string, Json>;
+    const written = Object.fromEntries(
+        months.map(([, month]) => {
+            const window = { between: [`2024-0${month}-01`, `2024-0${month}-28`] };
+            const query = {
+                source: 'paid',
+                measures: [...(measures as unknown as Json[]), { name: 'net', expr: value }],
+                time,
+                window,
+            };
+            return [`m${month}`, { type: 'tiles', title: 'Net', query, tiles: [{ measure: 'net', label: 'Net' }] }];
+        }),
+    );
+    const layout = { rows: Object.keys(written).map((name) => ({ blocks: [name] })) };
+    const definition = { schema: 1, title: 'Plain', sources: { paid: source }, layout, blocks: written };
+    const { dashboard } = await f.alice<DashboardResponse>('/dashboards', { definition });
+    const plain = await run(f.alice, dashboard.id);
+    const asEver = months.map(([, month]) => resultOf(plain, `m${month}`).rows[0]!);
+    expect(asEver.map(({ values }) => values.net)).toEqual([80, null, null, null, null, 100, null, 80]);
+    expect(asEver.filter(({ empty }) => empty)).toEqual([]);
+    for (const [name, month] of months) {
+        const first = `2024-${String(month).padStart(2, '0')}-01`;
+        const last = new Date(Date.UTC(2024, month, 0)).toISOString().slice(0, 10);
+        const window = { between: [first, last] };
+        const id = await f.make({ net: tiles({ metric: 'net', window }) });
+        const { totals, totalsEmpty } = resultOf(await run(f.alice, id), 'net');
+        const tried = await f.alice<MetricTry>('/metrics/try', {
+            definition: f.definitions.net,
+            range: window,
+            bucket: 'day',
+        });
+        const asked = await f.agent('query_metric', { metric: 'net', range: `${first}..${last}`, by: 'day' });
+        got.push([
+            name,
+            totals!.net,
+            totalsEmpty?.net,
+            tried.value,
+            tried.series![1]!.value,
+            asked.value,
+            asked.steps[1][1],
+        ]);
+    }
+    const cents = (value: number | null) => (value === null ? null : value / 100);
+    expect(got).toEqual(
+        months.map(([name, , value, why]) => [name, value, why, value, value, cents(value), cents(value)]),
+    );
 });
