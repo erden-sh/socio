@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { WORKSPACE_OWNER_ID, type ColumnType } from '@socio/shared/data-types';
 import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
+import type { FigureMeasures } from '@socio/shared/dataset-query/spec';
 
 import { sqliteApprovals } from '../../src/server/approvals/services.js';
 import type { StageAnswer } from '../../src/server/dataspace/analytics/ipc.js';
@@ -182,8 +183,9 @@ function finish(
             params?: Record<string, never>;
             /** A dashboard row's detail narrowing (`CompileInput.exact`). */
             exact?: ExactGroup[];
-            /** The measures that are a metric's figure (`CompileInput.zeroFilled`). */
+            /** The measures that are a metric's figure (`FigureMeasures`). */
             zeroFilled?: readonly string[];
+            figure?: FigureMeasures;
         } = {},
     ) => {
         const answer = await runner.run(
@@ -199,7 +201,7 @@ function finish(
             undefined,
             extra.exact,
             undefined,
-            extra.zeroFilled,
+            extra.figure ?? { zeroFilled: extra.zeroFilled ?? [] },
         );
         if ('ok' in answer) {
             throw new Error(`Spec refused: ${JSON.stringify((answer as SpecRunRefusal).problems)}`);

@@ -10,9 +10,10 @@ import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Context } from 'effect';
-import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
+import { RateLimits } from '@socio/foundation/http/rate-limits';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import type { DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
@@ -68,6 +69,10 @@ const PAYMENTS = [
         ['refund', 9, 20],
         ['refund', 9, null],
     ].map(([kind, month, amount], i) => [`n${i}`, `2024-0${month}-02`, 'West', amount, kind]),
+    // Text in a column of amounts, which a sum doesn't read.
+    // Five places with long names, and no amount in any.
+    ...['a', 'b', 'c', 'd', 'e'].map((name, i) => [`l${i}`, '2023-03-02', name.repeat(480), null]),
+    ...[100, ' ', 'unknown'].map((amount, i) => [`t${i}`, '2024-12-02', 'West', amount]),
 ].map(row);
 const REFUNDS = [
     ['r1', '2025-11-03', 'West', 200],
@@ -276,6 +281,8 @@ beforeAll(async () => {
     f = await makeWorld();
 });
 afterAll(() => f?.close());
+// More is asked here in a minute than one person may: the limits have tests of their own.
+beforeEach(() => void vi.spyOn(RateLimits.prototype, 'take').mockReturnValue(true));
 afterEach(() => vi.restoreAllMocks());
 
 const tiles = (query: Json) => ({
@@ -844,5 +851,126 @@ it.each([
         expect([found(''), found(`:${query.compare}`)]).toEqual([figures, earlier]);
     } finally {
         vi.useRealTimers();
+    }
+});
+
+/** One row of `measure` without an amount. */
+const lacks = (metric: string, measure = 'total') => ({ metric, measure, rows: 1 });
+
+it.each([
+    [
+        'one of two refunds without an amount',
+        'net',
+        '2024-09-01',
+        '2024-09-30',
+        80,
+        undefined,
+        [lacks('net', 'refunds')],
+    ],
+    ['the only refund without one', 'net', '2024-05-01', '2024-05-31', null, 'no_amounts', [lacks('net', 'refunds')]],
+    ['every amount there', 'net', '2024-02-01', '2024-02-29', 80, undefined, undefined],
+    ['no rows', 'net', '2024-08-01', '2024-08-31', null, 'no_rows', undefined],
+    // 100 of refunds over 200 of sales, each part with one more nobody entered the amount of.
+    [
+        'a ratio over both',
+        'refund_rate',
+        '2025-05-01',
+        '2025-08-31',
+        0.5,
+        undefined,
+        [lacks('refunds'), lacks('sales')],
+    ],
+    ['text that is no amount', 'sales', '2024-12-01', '2024-12-31', 100, undefined, [{ ...lacks('sales'), rows: 2 }]],
+    ['a count of people', 'buyers', '2025-05-01', '2025-05-31', 1, undefined, undefined],
+])('says how many rows a figure leaves out for want of an amount, wherever it is asked: %s', async (...row) => {
+    const [, metric, from, to, value, why, missing] = row;
+    const window = { between: [from, to] };
+    const id = await f.make({ whole: tiles({ metric, window }) });
+    const by = <T>(of: T | undefined) => of && { [metric]: of };
+    const result = resultOf(await run(f.alice, id), 'whole');
+    expect(result.totals).toEqual({ [metric]: value });
+    expect([result.totalsEmpty, result.totalsMissing]).toEqual([by(why), by(missing)]);
+    expect(result).not.toHaveProperty('amountsUnchecked');
+    for (const call of [f.socio, f.agent]) {
+        const [block] = (await call('preview_dashboard', { id })).blocks;
+        expect([block.totalsEmpty, block.totalsMissing]).toEqual([by(why), by(missing)]);
+    }
+
+    const definition = f.definitions[metric];
+    const tried = await f.alice<MetricTry>('/metrics/try', { definition, range: window, bucket: 'month' });
+    expect([tried.value, tried.empty, tried.missing, tried.amountsUnchecked]).toEqual([value, why, missing, undefined]);
+    // Each step says it of its own rows, part by part.
+    const steps = tried.series!.flatMap((step) => (step.missing ? [[step.from.slice(0, 10), step.missing]] : []));
+    const inSteps =
+        metric === 'refund_rate'
+            ? [
+                  ['2025-05-01', [lacks('sales')]],
+                  ['2025-08-01', [lacks('refunds')]],
+              ]
+            : missing && [[from, missing]];
+    expect(steps).toEqual(inSteps ?? []);
+
+    const asked = await f.agent('query_metric', { metric, range: `${from}..${to}`, by: 'month' });
+    expect(asked.rowsWithoutAmount).toEqual(missing);
+    expect(asked.rowsNote).toEqual(missing && expect.stringContaining('Say so'));
+    expect(asked.noValue).toEqual(
+        why && expect.stringMatching(why === 'no_rows' ? /nothing to count.*not zero/ : /isn’t known.*not zero/),
+    );
+    expect(asked.rowsWithoutAmountInSteps).toEqual(inSteps && Object.fromEntries(inSteps));
+});
+
+it('says of each row, and of the dates before, which amounts are missing', async () => {
+    const query = { metric: 'refunds', window: { between: ['2025-08-01', '2025-08-31'] }, groupBy: ['region'] };
+    const later = { ...query, window: { between: ['2025-09-01', '2025-10-01'] }, compare: 'previous' };
+    const id = await f.make({
+        now: { ...byRegion, query, columns: [{ column: 'refunds' }] },
+        before: { ...byRegion, query: later, columns: [{ column: 'refunds:previous', label: 'Before' }] },
+    });
+    const answer = await run(f.alice, id);
+    expect(resultOf(answer, 'now').rows).toMatchObject([
+        { values: { region: 'West' }, missing: { refunds: [lacks('refunds')] } },
+    ]);
+    const before = resultOf(answer, 'before');
+    const missing = { 'refunds:previous': [lacks('refunds')] };
+    expect(before).toMatchObject({ totalsMissing: missing, rows: [{ values: { region: 'West' }, missing }] });
+    const { blocks } = await f.agent('preview_dashboard', { id });
+    expect(blocks[1]).toMatchObject({ missingInRows: { 0: missing } });
+});
+
+it('says when the rows without an amount couldn’t be counted', async () => {
+    // Seven sums over rows of their own: a query has room for one count each, not for two.
+    const measures = Array.from({ length: 7 }, (_, i) => ({
+        name: `m${i}`,
+        op: 'sum',
+        field: 'amount',
+        where: { field: 'customer', op: 'is', value: i ? `x${i}` : 'refund' },
+    }));
+    const metric = 'many_parts';
+    const value = { add: measures.map(({ name }) => name) };
+    const definition = { ...f.definitions.sales, metric, measures, value };
+    const range = { between: ['2024-09-01', '2024-09-30'] };
+    const tried = await f.alice<MetricTry>('/metrics/try', { definition, range });
+    expect(tried).toMatchObject({ value: 20, amountsUnchecked: true });
+    expect(tried).not.toHaveProperty('missing');
+    await f.alice('/metrics', { definition });
+    await f.alice(`/metrics/${metric}/publish`, { version: 1, baseRevision: 1 });
+    const asked = await f.agent('query_metric', { metric, range: '2024-09-01..2024-09-30' });
+    expect(asked).toMatchObject({ value: 0.2, amountsNotChecked: expect.stringContaining('may be some') });
+    expect(asked).not.toHaveProperty('rowsWithoutAmount');
+    const id = await f.make({ whole: tiles({ metrics: [metric, 'sales'], window: range }) });
+    const result = resultOf(await run(f.alice, id), 'whole');
+    expect(result).toMatchObject({ amountsUnchecked: [metric], totalsMissing: { sales: [lacks('sales')] } });
+    expect((await f.socio('preview_dashboard', { id })).blocks).toMatchObject([{ amountsUnchecked: [metric] }]);
+});
+
+it('drops the counts of missing amounts with the rows they are of, from a preview too long to show those', async () => {
+    const block = compared(['sales'], { window: { between: ['2023-03-01', '2023-03-31'] }, groupBy: ['region'] });
+    const id = await f.make(Object.fromEntries(Array.from({ length: 14 }, (_, i) => [`b${i}`, block])));
+    const { blocks } = await f.agent('preview_dashboard', { id });
+    const cut = (blocks as Json[]).filter(({ sample }) => !(sample as unknown[]).length);
+    expect(cut).not.toEqual([]);
+    for (const one of blocks as Json[]) {
+        expect('missingInRows' in one).toBe(!cut.includes(one));
+        expect(one).toMatchObject({ rows: 5, totalsMissing: { sales: [{ ...lacks('sales'), rows: 5 }] } });
     }
 });

@@ -17,12 +17,13 @@ import {
     SPEC_NAME,
     type BaseMeasure,
     type DateBucket,
+    type FigureMeasures,
     type MeasureExpr,
     type QuerySort,
 } from '../dataset-query/spec.js';
 import { canonicalJson, type MetricKind } from '../metrics/definition.js';
-import { rowCounts, type CountedRows } from '../metrics/figure.js';
-import { metricQuery, zeroFilledMeasures } from '../metrics/query.js';
+import { figureMeasures, rowCounts, type CountedRows } from '../metrics/figure.js';
+import { metricQuery } from '../metrics/query.js';
 import type { MetricUnit, ResolvedPart } from '../metrics/units.js';
 
 import type { DashboardDefinition, DashboardSource } from './definition.js';
@@ -48,8 +49,8 @@ export interface MetricRead extends CountedRows {
     kind: Exclude<MetricKind, 'ratio'>;
     /** Over a source of the expanded definition; its window and filter may hold parameters. */
     query: SourceQuery;
-    /** What the runner is given beside the query (`zeroFilledMeasures`). */
-    zeroFilled: string[];
+    /** What the runner is given beside the query. */
+    figure: FigureMeasures;
     /** The figure as its measures make it. */
     value: MeasureExpr;
 }
@@ -140,7 +141,7 @@ function readOf(
             // The database's own, never the rows added up: a ratio and a distinct count don't add up.
             totals: true,
         },
-        zeroFilled: zeroFilledMeasures(definition),
+        figure: figureMeasures(definition, counted),
         value,
         ...counted,
     };

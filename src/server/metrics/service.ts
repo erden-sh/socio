@@ -47,6 +47,7 @@ import {
     type QuerySpec,
     type QueryWindow,
     type SpecProblem,
+    type FigureMeasures,
 } from '@socio/shared/dataset-query/spec';
 import { viaOf } from '@socio/shared/dataspace/write-via';
 import {
@@ -82,8 +83,15 @@ import {
     type MetricDefinition,
     type MetricKind,
 } from '@socio/shared/metrics/definition';
-import { dividedFigure, readFigure, rowCounts, type Figure } from '@socio/shared/metrics/figure';
-import { metricQuery, zeroFilledMeasures } from '@socio/shared/metrics/query';
+import {
+    amountsUnchecked,
+    dividedFigure,
+    figureMeasures,
+    readFigure,
+    rowCounts,
+    type Figure,
+} from '@socio/shared/metrics/figure';
+import { metricQuery } from '@socio/shared/metrics/query';
 import {
     checkMetricUnits,
     checkRatioParts,
@@ -230,8 +238,14 @@ const asNumber = (value: unknown) => {
     const digits = typeof value === 'string' && /^-?\d+$/.test(value);
     return typeof value === 'number' ? value : digits ? Number(value) : null;
 };
+/** A figure as it is answered: a number, why there is none, and the amounts it lacks. */
+const answeredFigure = ({ value, why, missing }: Figure) => ({
+    value: asNumber(value),
+    ...(why ? { empty: why } : {}),
+    ...(missing ? { missing } : {}),
+});
 const seriesOf = (steps: ReadonlyArray<{ from: string; figure: Figure }>) =>
-    steps.map(({ from, figure }) => ({ from, value: asNumber(figure.value) }));
+    steps.map(({ from, figure }) => ({ from, ...answeredFigure(figure) }));
 
 /** A figure asked for: over which days, by which steps, and when. */
 interface Asked {
@@ -887,11 +901,17 @@ export class Metrics implements MetricUsesShape {
         reader: DataReader,
         [first, second]: [Reading] | [Reading, Reading],
         how: Asked,
-    ): Promise<Pick<MetricTry, 'value' | 'parts' | 'series' | 'range'>> {
+    ): Promise<Pick<MetricTry, 'value' | 'empty' | 'missing' | 'amountsUnchecked' | 'parts' | 'series' | 'range'>> {
         const top = await this.figure(reader, first.definition, how);
         if (!second) {
-            const { whole, parts, steps, range } = top;
-            return { value: asNumber(whole.value), parts, ...(steps ? { series: seriesOf(steps) } : {}), range };
+            const { whole, unchecked, parts, steps, range } = top;
+            return {
+                ...answeredFigure(whole),
+                ...unchecked,
+                parts,
+                ...(steps ? { series: seriesOf(steps) } : {}),
+                range,
+            };
         }
         const bottom = await this.figure(reader, second.definition, how);
         const over = (a: Figure, b: Figure) =>
@@ -899,7 +919,9 @@ export class Metrics implements MetricUsesShape {
         const below = new Map(bottom.steps?.map((step) => [step.from, step.figure]));
         const none: Figure = { value: null, why: 'no_rows' };
         return {
-            value: asNumber(over(top.whole, bottom.whole).value),
+            ...answeredFigure(over(top.whole, bottom.whole)),
+            ...top.unchecked,
+            ...bottom.unchecked,
             parts: [
                 {
                     name: first.pin!.metric,
@@ -949,7 +971,7 @@ export class Metrics implements MetricUsesShape {
                 ...(stepped ? { totals: true } : {}),
             },
             at,
-            zeroFilledMeasures(def),
+            figureMeasures(def, counted),
         );
         if (stepped && result.truncated) {
             throw tooManySteps();
@@ -958,6 +980,7 @@ export class Metrics implements MetricUsesShape {
         const time = result.columns.find((column) => column.role === 'time')?.name;
         return {
             whole: figure(whole),
+            unchecked: amountsUnchecked(counted) ? { amountsUnchecked: true as const } : {},
             parts: (def.measures ?? []).map(({ name }) => ({
                 name,
                 value: asNumber(whole?.[name]),
@@ -1004,15 +1027,10 @@ export class Metrics implements MetricUsesShape {
         return { columns, items: rows.slice(0, METRIC_API_LIMITS.triedRows).map(({ values }) => values) };
     }
 
-    private async run(
-        reader: DataReader,
-        spec: QuerySpec,
-        at: number,
-        zeroFilled?: readonly string[],
-    ): Promise<SpecResult> {
+    private async run(reader: DataReader, spec: QuerySpec, at: number, figure?: FigureMeasures): Promise<SpecResult> {
         const body = { spec: { ...spec, timeZone: this.ports.workspaceTimeZone() } };
         const answer = await this.ports.specs
-            .run(reader, body, 'dashboard', at, undefined, zeroFilled)
+            .run(reader, body, 'dashboard', at, undefined, figure)
             .catch((error: unknown) => {
                 throw error instanceof DataError && error.code === TOO_MANY_BUCKETS ? tooManySteps() : error;
             });
