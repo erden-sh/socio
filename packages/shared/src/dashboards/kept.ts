@@ -16,17 +16,26 @@ import {
     type ReadDefinition,
     type UnsupportedBlock,
 } from './definition.js';
-import { blockShown } from './evaluate.js';
+import { blockShown, type DashboardCheckResult } from './evaluate.js';
 
 /** A run as it is shown. */
 export interface ShownRun extends DashboardRunResponse {
     /** The blocks and the checks that show an earlier run's figures, and when those were read. */
     kept?: { readonly blocks: Readonly<Record<string, number>>; readonly checks: Readonly<Record<string, number>> };
+    /** The blocks read again on their own since the run, and when (`keepOthers`): what they show is newer than `at`. */
+    again?: Readonly<Record<string, number>>;
 }
+
+/** When the figures a block shows were read. */
+const readAt = (run: ShownRun, name: string) => run.kept?.blocks[name] ?? run.again?.[name] ?? run.at;
 
 /** Whether a failure says only "not now": asked again in a while, it may answer. */
 export const isNotNow = (code: string | undefined) =>
     code === DASHBOARD_RUN_CODES.analyticsBusy || code === DASHBOARD_RUN_CODES.rateLimited;
+
+/** Whether a check says only "not now", as `isNotNow` of a block. Any other reason it has no result is its result. */
+export const isCheckNotNow = ({ status, reasonCode }: Pick<DashboardCheckResult, 'status' | 'reasonCode'>) =>
+    status === 'unknown' && ['busy', 'rate_limited'].includes(reasonCode ?? '');
 
 /** The next run as it shows after `last`; nothing is kept of a run of another definition, settings or time zone. */
 export function keepFigures(last: ShownRun | null | undefined, next: DashboardRunResponse): ShownRun {
@@ -45,13 +54,13 @@ export function keepFigures(last: ShownRun | null | undefined, next: DashboardRu
             if (answer.status !== 'error' || !isNotNow(answer.code) || before?.status !== 'ok') {
                 return [name, answer];
             }
-            kept.blocks[name] = last.kept?.blocks[name] ?? last.at;
+            kept.blocks[name] = readAt(last, name);
             return [name, before];
         }),
     );
     const checks = next.checks.map((check) => {
         const before = last.checks.find((one) => one.name === check.name && one.status !== 'unknown');
-        if (!before || check.status !== 'unknown' || !['busy', 'rate_limited'].includes(check.reasonCode ?? '')) {
+        if (!before || !isCheckNotNow(check)) {
             return check;
         }
         kept.checks[check.name] = before.at;
@@ -61,13 +70,45 @@ export function keepFigures(last: ShownRun | null | undefined, next: DashboardRu
     return { ...next, blocks, checks, ...(any ? { kept } : {}) };
 }
 
+/**
+ * The same run after only some of its blocks, and the checks that ran with
+ * them, were read again: each by `keepFigures`' rule, so one read now is no
+ * longer from before, and one that couldn't be stays so. The others are as they were.
+ */
+export function keepOthers(last: ShownRun, read: Pick<DashboardRunResponse, 'blocks' | 'checks' | 'at'>): ShownRun {
+    const next = keepFigures(last, { ...last, ...read, kept: undefined } as DashboardRunResponse);
+    const checks = new Map(next.checks.map((check) => [check.name, check]));
+    const without = (times: Readonly<Record<string, number>> | undefined, names: readonly string[]) =>
+        Object.fromEntries(Object.entries(times ?? {}).filter(([name]) => !names.includes(name)));
+    const kept = {
+        blocks: { ...without(last.kept?.blocks, Object.keys(read.blocks)), ...next.kept?.blocks },
+        checks: { ...without(last.kept?.checks, [...checks.keys()]), ...next.kept?.checks },
+    };
+    const again = {
+        ...last.again,
+        ...Object.fromEntries(
+            Object.keys(read.blocks).flatMap((name) =>
+                next.kept && Object.hasOwn(next.kept.blocks, name) ? [] : [[name, read.at]],
+            ),
+        ),
+    };
+    const { kept: _, ...shown } = last;
+    return {
+        ...shown,
+        blocks: { ...last.blocks, ...next.blocks },
+        checks: last.checks.map((check) => checks.get(check.name) ?? check),
+        ...(Object.keys(again).length ? { again } : {}),
+        ...(Object.keys({ ...kept.blocks, ...kept.checks }).length ? { kept } : {}),
+    };
+}
+
 /** The same run after a refresh that was refused whole, for now: every figure is kept. */
 export const keepAll = (last: ShownRun): ShownRun => ({
     ...last,
     kept: {
         blocks: Object.fromEntries(
             Object.entries(last.blocks).flatMap(([name, { status }]) =>
-                status === 'ok' ? [[name, last.kept?.blocks[name] ?? last.at]] : [],
+                status === 'ok' ? [[name, readAt(last, name)]] : [],
             ),
         ),
         checks: Object.fromEntries(
@@ -227,7 +268,8 @@ export function keptFigures(
         return undefined;
     }
     const minute = (at: number) => Math.floor(at / 60_000);
-    const since = Math.min(...times);
+    // One read again on its own may be newer than the rest of the page.
+    const since = Math.min(...times, ...(all ? [] : [run.at]));
     const updated = !all && minute(run.at) > minute(since);
     return { count, since, later: minute(Math.max(...times)) > minute(since) || (!all && !updated), updated };
 }

@@ -3,7 +3,7 @@ import { Context } from 'effect';
 
 import type { OwnedItem, TransferParties, TransferTally } from '@socio/shared/auth';
 import type { DashboardMetric } from '@socio/shared/dashboards/metric-refs';
-import type { MetricPin } from '@socio/shared/metrics/api';
+import type { MetricPin, UnrecordedMetric } from '@socio/shared/metrics/api';
 
 import type { DataReader } from '../dataspace/contract.js';
 
@@ -64,6 +64,12 @@ export interface MetricUsesShape {
         uses: readonly MetricUse[],
         through: 'data' | 'dashboard',
     ): Promise<Array<UsedMetric | undefined>>;
+    /**
+     * Which levels among `versions` aren't recorded each night any more, of those
+     * the person owns, or of all of them for an admin. One that nothing keeps
+     * recorded, such as a version that was replaced, isn't told.
+     */
+    unrecorded(userId: string, versions: readonly MetricStanding[]): Promise<UnrecordedMetric[]>;
     /**
      * The one way metrics go live: the drafts among `pins`, checked, then
      * published in one unit of work with whatever `write` does in it. Everything

@@ -299,7 +299,12 @@ describe('charts', () => {
         // The partial month (the last) is hatched over every segment, and labeled.
         expect(svg.querySelectorAll('g[data-column="5"] path.partial')).toHaveLength(4);
         expect([...svg.querySelectorAll('.x-labels text')].map((t) => t.textContent).at(-1)).toBe('Dec*');
-        expect(view.querySelector('.chart-partial-note')!.textContent).toBe('* Dec 2026 is partial (2 of 31 days)');
+        const note = view.querySelector('.chart-partial-note')!;
+        expect(note.textContent).toBe('* Dec 2026 is partial (2 of 31 days)');
+        // Seen, not said: a screen reader starts with the month.
+        const star = note.querySelector('[aria-hidden="true"]')!;
+        expect(star.textContent).toBe('* ');
+        expect(note.lastChild!.textContent).toBe('Dec 2026 is partial (2 of 31 days)');
         // The legend shows the same patterns.
         expect(view.querySelectorAll('.chart-legend .series-swatch pattern').length).toBeGreaterThan(0);
         expect([...view.querySelectorAll('.chart-legend li')].map((li) => li.textContent)).toEqual([

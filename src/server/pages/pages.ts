@@ -346,6 +346,16 @@ export const pagesSchema: SchemaSet = {
             phase: 'expand',
             up: 'ALTER TABLE page_revisions ADD COLUMN savedAt INTEGER',
         },
+        {
+            // socio-196: when a person last worked on a page themselves (in
+            // the app), for Home's recent pages. A page's `createdBy` and a
+            // revision's author also name the person for what a socio, a
+            // schedule or a connected agent wrote as them, so neither says it.
+            version: 17,
+            name: 'page work by a person',
+            phase: 'expand',
+            up: 'CREATE TABLE page_touches(pageId TEXT NOT NULL, userId TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(userId, pageId))',
+        },
     ],
 };
 /**
@@ -613,30 +623,39 @@ export class Pages implements PageStoreShape {
         this.gone(spaceId, pageIds, parentId);
     }
     /**
-     * The person's own trail through pages, from what is already kept: pages
-     * they created, their edits (`page_revisions`) and the days a page was
-     * useful to them (`page_use_days`: opened from a search, or read by a
-     * socio for them; day precision). Ordinary page views aren't recorded.
-     * Folders are left out.
+     * Of the live pages in `spaces`, those `userId` worked on themselves
+     * (`noteWork`), the latest first. Folders are left out.
      */
     touchedBy(userId: string, spaces: readonly string[], limit: number): RecentPage[] {
         return this.db
             .prepare(
-                `SELECT p.id, p.spaceId, p.title, MAX(t.at) AS at FROM (
-                   SELECT pageId, COALESCE(savedAt, replacedAt) AS at FROM page_revisions WHERE authorId=?
-                   UNION ALL SELECT id, createdAt FROM pages WHERE createdBy=?
-                   UNION ALL SELECT pageId, day*86400000 FROM page_use_days WHERE userId=?
-                 ) AS t JOIN pages AS p ON p.id=t.pageId
-                 WHERE p.deletedAt IS NULL AND p.folder=0 AND p.spaceId IN (SELECT value FROM json_each(?))
-                 GROUP BY p.id ORDER BY at DESC, p.title LIMIT ?`,
+                `SELECT p.id, p.spaceId, p.title, t.at FROM page_touches AS t JOIN pages AS p ON p.id=t.pageId
+                 WHERE t.userId=? AND p.deletedAt IS NULL AND p.folder=0 AND p.spaceId IN (SELECT value FROM json_each(?))
+                 ORDER BY t.at DESC, p.title LIMIT ?`,
             )
-            .all(userId, userId, userId, JSON.stringify(spaces), limit)
+            .all(userId, JSON.stringify(spaces), limit)
             .map((row) => ({
                 id: String(row.id),
                 spaceId: String(row.spaceId),
                 title: String(row.title),
                 at: Number(row.at),
             }));
+    }
+    /**
+     * The person themselves made, saved or opened a page in the app. Never
+     * called for what a socio, a schedule or a connected agent does as them.
+     * A failure loses the note, not the request.
+     */
+    async noteWork(spaceId: string, pageId: string, userId: string, now = Date.now()) {
+        const live = this.db.prepare(`SELECT 1 FROM pages WHERE id=? AND spaceId=? AND ${LIVE}`).get(pageId, spaceId);
+        if (!live || !this.isPerson(userId)) {
+            return;
+        }
+        try {
+            await this.unit('note page work', () => this.repos.touches.put(pageId, userId, now));
+        } catch {
+            // A busy database must not fail a save that already happened.
+        }
     }
     /**
      * The Space's most recently edited live pages, newest first, and how
@@ -1080,7 +1099,6 @@ export class Pages implements PageStoreShape {
     private async keepRevision(page: Page, by: string | null, now: number) {
         const latest = await this.repos.revisions.latest(page.id);
         if (by !== null && latest?.authorId === by && now - latest.replacedAt < REVISION_FOLD_MS) {
-            await this.repos.revisions.saved(latest.id, now);
             return;
         }
         await this.repos.revisions.insert({
@@ -1092,7 +1110,6 @@ export class Pages implements PageStoreShape {
             authorId: by,
             createdAt: page.updatedAt,
             replacedAt: now,
-            savedAt: now,
         });
     }
     /**

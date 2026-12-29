@@ -154,7 +154,9 @@
             "zoom-in": "Zoom in",
             "zoom-out": "Zoom out",
             "fit": "Fit",
-            "percent": "{{percent, number}}%"
+            "percent": "{{percent, number}}%",
+            "full": "Full screen",
+            "leave-full": "Leave full screen"
         },
         "mode": {
             "group": "Layout",
