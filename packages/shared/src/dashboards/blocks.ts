@@ -49,7 +49,8 @@ export function tableRowKey(result: Pick<SpecResult, 'columns'>, row: SpecRow, l
     // Every column that isn't a figure: groups, time buckets, segments, periods and fields.
     const groups = result.columns.filter((column) => column.role !== 'measure');
     const names = groups.length ? groups.map((column) => column.name) : [label];
-    return JSON.stringify(names.map((name) => row.values[name] ?? null));
+    // The values that aren't choices, together, aren't the row without one, whose cell is as empty.
+    return JSON.stringify([...names.map((name) => row.values[name] ?? null), ...(row.other ? [{ other: true }] : [])]);
 }
 
 /** Which way a change is good: up (sales), down (refunds), or neither. */
