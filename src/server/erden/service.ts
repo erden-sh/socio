@@ -65,10 +65,10 @@ const summary = (project: StoredErdenProject): ErdenProjectSummary => {
 };
 
 /** Erden's problem in the shape every other one has: at its file, where Erden says which. */
-const problemOf = ({ kind, message, about, path, rule, file, line }: ErdenProblem): SpecProblem => {
+const problemOf = ({ kind, message, about, path, rule, file, line, ...said }: ErdenProblem): SpecProblem => {
     const name = (about ?? rule) && lastName((about ?? rule)!);
-    // Words somebody wrote, or Erden's own: no dictionary has them.
-    const why = kind === 'rule_broken' || kind === 'rule_invalid' ? message : undefined;
+    // A broken rule's message is the rule's own.
+    const why = said.why ?? (kind === 'rule_broken' ? message : undefined);
     const named = Object.entries({ about, name, property: path, rule, why, file, line }).flatMap(([key, value]) =>
         value === undefined ? [] : [[key, value] as const],
     );
