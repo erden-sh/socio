@@ -10,7 +10,16 @@ import type { RunTraceView } from '@socio/shared/runs/run-trace';
 import { loadRunTrace, runTracePath } from '../../src/chat/run-trace';
 import { resultEntries, valueEntries } from '../../src/chat/trace-values';
 import { transcriptRows } from '../../src/chat/transcript';
-import { chatTurns, liveSummary, STEP_FAILED, stepLines, traceSheet, traceSummary } from '../../src/chat/turn-trace';
+import {
+    chatTurns,
+    liveSummary,
+    liveTraceSummary,
+    STEP_FAILED,
+    stepLines,
+    traceSheet,
+    traceSummary,
+    troubleLines,
+} from '../../src/chat/turn-trace';
 import { BUNDLED } from '../../src/i18n/bundled';
 import { createAppI18n } from '../../src/i18n/instance';
 import { say, type Line, type Translate } from '../../src/i18n/words';
@@ -64,6 +73,31 @@ describe('chatTurns over smoke trace', () => {
     it('sums up the finished turn in one row with its failure', () => {
         const summary = traceSummary(chatTurns(runs)[0]!);
         expect(enView(summary)).toEqual({ label: 'Worked for 8.3s · 5 steps', icon: 'list-checks', failed: 1 });
+    });
+
+    it('says a failure first, then the files an upload left out', () => {
+        const parts = troubleLines({ failed: 1, filesMissing: 2 });
+        expect(parts.map((part) => [enView(part.words), part.tone])).toEqual([
+            ['1 failed', 'destructive'],
+            ['2 files missing', 'default'],
+        ]);
+        expect(troubleLines({ failed: 0 })).toEqual([]);
+        const upload = {
+            kind: 'tool',
+            id: 'c1',
+            call: {
+                id: 'c1',
+                type: 'function',
+                function: {
+                    name: 'space_media_upload',
+                    arguments: JSON.stringify({ spaceId: 's1', files: [{ path: 'a.png' }, { path: 'b.txt' }] }),
+                },
+            },
+            result: JSON.stringify({ uploaded: 1, reused: 0, failed: 1, missing: [{ path: 'b.txt' }] }),
+            span: {},
+        } as const;
+        expect(traceSummary({ steps: [upload] })).toMatchObject({ failed: 0, filesMissing: 1 });
+        expect(liveTraceSummary('working', [upload])).not.toHaveProperty('filesMissing');
     });
 
     it('says "Thought for 2s" for a turn that only reasoned, and "Thought" with no times', () => {

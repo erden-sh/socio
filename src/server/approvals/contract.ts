@@ -120,6 +120,11 @@ export interface ApprovalHandler<P = unknown> {
      * It never runs the action. Without it, nobody knows whether it worked.
      */
     interrupted?: (request: ApprovalRecord<P>) => ApprovalExecution | Promise<ApprovalExecution>;
+    /**
+     * What the socio is told of a request once decided, beside its outcome,
+     * and the person is not: an id to read more by. Socio's own words, no data.
+     */
+    forSocio?: (request: ApprovalRecord<P>) => string | undefined;
     /** Approved requests are used once through `consume` (see above). */
     consumable?: boolean;
     /**
@@ -238,6 +243,8 @@ export interface DecidedRequest {
     outcome: string | null;
     /** Whether its action worked isn't known (`ApprovalExecution`). */
     outcomeUnknown?: boolean;
+    /** Its handler's own words for the socio (`forSocio`). */
+    forSocio?: string;
     /** The work cycle it was asked in (CB-209), when known. */
     cycleId?: string | null;
 }

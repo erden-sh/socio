@@ -8,6 +8,7 @@ import {
     parseJson,
     spanMs,
     toolOutcome,
+    turnTrouble,
     workedMs,
     type ReasoningStep,
     type ToolStep,
@@ -82,9 +83,7 @@ export function TurnTrace({
     const only = steps.length === 1 && steps[0].kind === 'reasoning' ? steps[0] : undefined;
     // Reasoning alone stays folded while it streams (CB-66).
     const open = choice ?? (live && !only);
-    const failed = steps.filter(
-        (step) => step.kind === 'tool' && toolOutcome(step.result, live).state === 'failed',
-    ).length;
+    const { failed, filesMissing } = turnTrouble(steps, live);
     const worked = workedMs(steps, start);
     const count = steps.length;
     const label = only
@@ -122,6 +121,11 @@ export function TurnTrace({
                     <span className={(only ? only.streaming : live) ? shimmer : undefined}>{label}</span>
                     {failed > 0 && (
                         <span className="text-destructive">· {t('chat.trace:failed-count', { count: failed })}</span>
+                    )}
+                    {filesMissing > 0 && (
+                        <span className="text-amber-700 dark:text-amber-400">
+                            · {t('chat.trace:files-missing', { count: filesMissing })}
+                        </span>
                     )}
                     <ChevronRight size={13} aria-hidden="true" className={chevron} />
                 </summary>

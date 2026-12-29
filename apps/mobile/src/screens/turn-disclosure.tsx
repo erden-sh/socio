@@ -3,7 +3,7 @@ import { ActivityIndicator, Animated, Platform, Pressable, View } from 'react-na
 import { useReducedMotion } from 'react-native-reanimated';
 
 import { runNoteText, type RunNoteRow, type TraceRow } from '../chat/transcript';
-import { type StepLine, traceLineMinHeight } from '../chat/turn-trace';
+import { type StepLine, traceLineMinHeight, troubleLines } from '../chat/turn-trace';
 import { useSay } from '../i18n/use-t';
 import { chat as words } from '../i18n/words';
 import { useColors } from '../theme/scheme';
@@ -64,9 +64,6 @@ const HIDES_STEPS = words('trace.hides-steps');
 const SHOWS_DETAIL = words('trace.shows-detail');
 const OPEN = words('trace.open');
 
-/** How many of the row's steps failed. */
-const failedCount = (row: TraceRow) => words('trace.failed-count', { count: row.failed });
-
 export function TraceDisclosure({
     row,
     open,
@@ -81,6 +78,7 @@ export function TraceDisclosure({
 }) {
     const colors = useColors();
     const say = useSay();
+    const trouble = troubleLines(row);
     const opens = row.lines.length > 0 || row.reasoning !== undefined;
     const testID = `chat-${row.id.replace(':', '-')}`;
     const spin = row.turn === null && row.icon === 'loader-circle';
@@ -89,7 +87,7 @@ export function TraceDisclosure({
             <Pressable
                 testID={`${testID}-toggle`}
                 accessibilityRole={opens ? 'button' : undefined}
-                accessibilityLabel={row.failed > 0 ? `${say(row.label)}, ${say(failedCount(row))}` : say(row.label)}
+                accessibilityLabel={[row.label, ...trouble.map((part) => part.words)].map(say).join(', ')}
                 accessibilityState={opens ? { expanded: open } : undefined}
                 accessibilityHint={opens ? say(open ? HIDES_STEPS : SHOWS_STEPS) : undefined}
                 disabled={!opens}
@@ -97,8 +95,8 @@ export function TraceDisclosure({
                 android_ripple={ios ? undefined : { color: colors.muted }}
                 className={
                     ios
-                        ? 'min-h-11 flex-row items-center gap-1.5 self-start rounded-md px-2 py-2 active:opacity-50'
-                        : 'min-h-12 flex-row items-center gap-1.5 self-start rounded-md px-2 py-2'
+                        ? 'min-h-11 max-w-full flex-row flex-wrap items-center gap-1.5 self-start rounded-md px-2 py-2 active:opacity-50'
+                        : 'min-h-12 max-w-full flex-row flex-wrap items-center gap-1.5 self-start rounded-md px-2 py-2'
                 }
             >
                 {spin ? (
@@ -113,11 +111,11 @@ export function TraceDisclosure({
                 <Text variant="footnote" tone="muted">
                     {say(row.label)}
                 </Text>
-                {row.failed > 0 ? (
-                    <Text variant="footnote" tone="destructive">
-                        · {say(failedCount(row))}
+                {trouble.map(({ words: part, tone }) => (
+                    <Text key={part.key} variant="footnote" tone={tone}>
+                        · {say(part)}
                     </Text>
-                ) : null}
+                ))}
                 {opens ? <DisclosureChevron open={open} /> : null}
             </Pressable>
             {open && row.reasoning !== undefined ? (

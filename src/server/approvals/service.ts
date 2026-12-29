@@ -1148,6 +1148,7 @@ export class ApprovalService implements ApprovalsShape {
         const ready: DecidedRequest[] = [];
         for (const row of await this.repos.requests.waitingIn(threadId)) {
             if (!(await this.waitingFor(row, now))) {
+                const forSocio = this.handlers.get(row.capability)?.forSocio?.(this.record(row));
                 ready.push({
                     id: row.id,
                     userId: row.userId,
@@ -1156,6 +1157,7 @@ export class ApprovalService implements ApprovalsShape {
                     status: row.status,
                     outcome: row.outcome,
                     ...(row.outcomeUnknown ? { outcomeUnknown: true } : {}),
+                    ...(forSocio ? { forSocio } : {}),
                     cycleId: row.cycleId,
                 });
             }

@@ -22,11 +22,9 @@ const CAPABILITY = 'external.mcp';
 
 type Ending = 'succeeded' | 'failed' | 'unknown' | 'not_sent';
 
-/** What the person and the socio read on the approval. Never a provider's own words, codes or credentials. */
-const DONE = (callId: string) =>
-    `External call ${callId} completed. Read its durable result with read_mcp_call_result; do not repeat the call.`;
-const TOOL_ERROR = (callId: string) =>
-    `The external tool answered with an error. Its saved result (call ${callId}) says more. Do not repeat the call.`;
+/** What the person reads on the approval, and the socio with `forSocio`. Never a provider's own words, codes or credentials. */
+const DONE = 'The external tool completed the call.';
+const TOOL_ERROR = 'The external tool answered with an error.';
 const NOT_SENT = 'It was not sent: the connection or tool needs review before a new approval.';
 const UNKNOWN = 'It isn’t known whether this worked. Check there before trying again.';
 const input = z
@@ -65,11 +63,16 @@ export class McpRuntime implements McpToolsShape {
             manualOnly: true,
             auto: { allowed: false },
             execute: (record) => this.execute(record),
+            forSocio: ({ userId, payload }) => {
+                const state = this.connections.repository.call(userId, payload.callId)?.state;
+                return state === 'succeeded' || state === 'failed'
+                    ? `Its saved result says more: read call ${payload.callId} with read_mcp_call_result. Do not repeat the call.`
+                    : undefined;
+            },
             // Its call's own record outlives the process that sent it.
             interrupted: ({ userId, payload }) => {
                 const state = this.connections.repository.call(userId, payload.callId)?.state;
                 return this.ending(
-                    payload.callId,
                     state === 'succeeded' || state === 'failed'
                         ? state
                         : state === 'planned' || state === 'cancelled'
@@ -217,17 +220,17 @@ export class McpRuntime implements McpToolsShape {
      * request; one cut off after it was sent is neither done nor failed.
      */
     private async execute(record: ApprovalRecord<Payload>): Promise<ApprovalExecution> {
-        return this.ending(record.payload.callId, await this.send(record));
+        return this.ending(await this.send(record));
     }
     /** What the approval says of a call that ended so. */
-    private ending(callId: string, ended: Ending): ApprovalExecution {
+    private ending(ended: Ending): ApprovalExecution {
         if (ended === 'unknown') {
             return { outcome: UNKNOWN, unknown: true };
         }
         if (ended !== 'succeeded') {
-            throw new Error(ended === 'failed' ? TOOL_ERROR(callId) : NOT_SENT);
+            throw new Error(ended === 'failed' ? TOOL_ERROR : NOT_SENT);
         }
-        return { outcome: DONE(callId) };
+        return { outcome: DONE };
     }
     private async send(record: ApprovalRecord<Payload>): Promise<Ending> {
         const { payload, userId, dotId, threadId } = record;
