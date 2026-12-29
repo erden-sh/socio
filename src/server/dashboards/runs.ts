@@ -355,7 +355,7 @@ function mergedAnswer(
 }
 
 /** Asks one of them; `free`: told when it waits in the engine's line. */
-type Read = (free?: () => void) => Promise<Answer>;
+export type Read = (free?: () => void) => Promise<Answer>;
 
 /** One query of a block, and what the runner is given beside it. */
 interface ReadOf {
@@ -459,6 +459,13 @@ export const tableFor = (table: SourceQuery, detail: SourceQuery): SourceQuery =
     table.time && detail.time
         ? { ...table, time: { ...table.time, field: (detail.time as { field: unknown }).field } }
         : table;
+
+/** The table a plan's rows are grouped as: by the date of its first read that has one, since a level has none. */
+function tableOf({ reads, bucket }: MetricPlan): SourceQuery {
+    const { query } = reads.find((read) => 'time' in read.query) ?? reads[0]!;
+    return bucket && !query.time ? { ...query, time: { field: METRIC_TIME_COLUMN, bucket } } : query;
+}
+const undatedTable = ({ time }: SourceQuery) => (time as { field?: unknown } | undefined)?.field === METRIC_TIME_COLUMN;
 
 /** What narrows a query to a row: a group's value, a time bucket, or a segment's rules (`ExactGroup`). */
 export type RowGroup = ExactGroup;
@@ -777,10 +784,34 @@ export class DashboardRuns {
         return { reads, earlier, choices: () => block?.choices };
     }
 
-    /** Whether a block shows a level's past, which no query of its table can work out again. */
-    showsPast(def: ReadDefinition, plan: MetricPlan, values: ParamValues, ctx: ResolveContext, at: number): boolean {
+    /**
+     * Of a plan's reads, by their place, the levels whose figure over all their block
+     * shows is a past one: no query of their table can work that out again.
+     */
+    pastLevels(
+        who: string | DataReader,
+        def: ReadDefinition,
+        plan: MetricRun,
+        values: ParamValues,
+        ctx: ResolveContext,
+        at: number,
+    ): ReadonlyMap<number, Read> {
+        const { bucket: _, compare: _c, ...rest } = plan;
+        const whole = { ...rest, splits: [] };
+        const { levels } = this.ports;
         const dates = plan.dated && datesOf(def, plan, values, ctx);
-        return !!dates && !!levelBlock(plan, dates, ctx.workspaceTimeZone, at);
+        const block = dates && levels ? levelBlock(whole, dates, ctx.workspaceTimeZone, at) : undefined;
+        return new Map(
+            plan.reads.flatMap((read, i): Array<[number, Read]> => {
+                const of = { read, use: plan.uses[i]! };
+                // Its dates don't have today in them: its table isn't asked.
+                const never = () =>
+                    Promise.resolve({ status: 'error' as const, code: DASHBOARD_RUN_CODES.queryFailed });
+                return block && read.kind === 'balance'
+                    ? [[i, () => readLevel(levels!, who, whole, of, block, undefined, never)]]
+                    : [];
+            }),
+        );
     }
 
     /** Does `work` in `RUN_MS`: past it, its queries answer that the engine is busy. */
@@ -1012,9 +1043,12 @@ export class DashboardRuns {
             // Several values together: no one value narrows to them.
             return 'no_detail';
         }
-        const shown = plan?.reads[0]!.query ?? block.table.query;
+        const shown = plan ? tableOf(plan) : block.table.query;
         /** What narrows one of the detail's queries to the row; null when nothing can. */
-        const placeIn = (query: SourceQuery, table = shown): RowGroup[] | null => {
+        const placeIn = (query: SourceQuery, table: SourceQuery): RowGroup[] | null => {
+            if (undatedTable(table)) {
+                return null;
+            }
             const resolved = resolveBlockQuery(def as DashboardDefinition, table, values, ctx);
             const groups = resolved.ok ? rowConditions(parent.result, found, resolved.spec) : null;
             // A day group is a day in the table's zone: a detail reading days in another can't be narrowed to it.
@@ -1028,10 +1062,16 @@ export class DashboardRuns {
         };
         const opened = block.detail.plan;
         if (!opened) {
-            const place = placeIn(block.detail.query);
+            const { query } = block.detail;
+            // A table of levels alone has no date of its own: its steps are of the one the detail counts on.
+            const place = placeIn(query, undatedTable(shown) ? tableFor(shown, query) : shown);
             return place ? this.query(who, def, block.detail.query, values, ctx, how, { exact: place }) : 'no_detail';
         }
-        const places = opened.reads.map(({ query }) => placeIn(query, tableFor(shown, query)));
+        const places = opened.reads.map(({ query, kind }) => {
+            const place = placeIn(query, tableFor(shown, query));
+            // What a level is now isn't what it was on the row's dates.
+            return opened.dated && kind === 'balance' && place?.some((group) => 'time' in group) ? null : place;
+        });
         if (!places.every((place) => place !== null)) {
             return 'no_detail';
         }
