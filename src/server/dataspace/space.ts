@@ -1186,10 +1186,13 @@ export class DataSpace implements DataSpaceShape {
      * at worst the entry names some that didn't. Reads that succeed add no
      * entry of their own; refused and failed ones do, and don't count.
      *
-     * Call it outside a transaction: the entry would be undone with it.
+     * It fails inside a transaction, which could still undo the entry.
      */
     async scheduledReads(asked: ScheduledReadsAsked): Promise<ScheduledReads> {
         const { userId, datasetId, upTo, what } = asked;
+        if (!Number.isSafeInteger(upTo) || upTo < 1) {
+            throw new Error('Scheduled reads are for a whole number of figures, one or more.');
+        }
         const row = this.readable(userId, datasetId);
         const entry = this.auditRecord({ kind: 'system', userId }, SCHEDULED_READS, 'ok', {
             datasetId,
@@ -3620,14 +3623,18 @@ export class DataSpace implements DataSpaceShape {
      */
     /**
      * `readable`, and for a plugin's page also the plugin's reach (`pluginReach`, step 15).
-     * A scheduled read also spends one of those its audit entry covers.
+     * A scheduled read also spends one of those its audit entry covers, and
+     * only where that is accounted for (`covered`).
      */
-    private readableBy(actor: Extract<DataActor, { kind: 'user' }>, id: string) {
+    private readableBy(actor: Extract<DataActor, { kind: 'user' }>, id: string, covered = false) {
         if (actor.plugin !== undefined) {
             this.pluginReach(actor.plugin, actor.userId, id);
         }
         const row = this.readable(actor.userId, id);
         if (actor.scheduled) {
+            if (!covered) {
+                throw new Error('Nothing is read this way on a schedule.');
+            }
             this.spendScheduled(actor.scheduled, actor.userId, row.id);
         }
         return row;
@@ -4905,7 +4912,7 @@ export class DataSpace implements DataSpaceShape {
             if (!ref) {
                 throw new DataError('Choose a dataset.', 400, 'dataspace.dataset_required');
             }
-            row = this.readableBy(actor, ref);
+            row = this.readableBy(actor, ref, true);
         } else {
             this.limitRate(actor);
             row = this.resolve(actor, ref, 'read').row;
@@ -5690,7 +5697,7 @@ export class DataSpace implements DataSpaceShape {
                 ...(plugin !== undefined ? { plugin } : {}),
                 ...(scheduled ? { scheduled } : {}),
             };
-            row = this.readableBy(actor, id);
+            row = this.readableBy(actor, id, true);
         } else {
             actor = who;
             this.limitRate(who);

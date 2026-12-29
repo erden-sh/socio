@@ -147,7 +147,7 @@ export interface DataAuditRecord {
 /** The data audit: written soon, in order, never making the action wait. */
 export interface DataAuditLog {
     record(entry: DataAuditRecord): void;
-    /** Resolves once the entry is stored, and rejects when it can't be. */
+    /** Resolves once the entry is stored for good; rejects when it can't be, or in a transaction, which could still undo it. */
     recordNow(entry: DataAuditRecord): Promise<void>;
 }
 

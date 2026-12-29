@@ -282,6 +282,8 @@ export function sharedQueryBudget(space: object): QueryBudget {
 
 export class SpecRunner {
     private cache = new Map<string, Entry>();
+    /** Counts the scheduled runs, so no two are taken for the same. */
+    private scheduledRuns = 0;
     private running = new Map<string, { run: Promise<Entry>; abort: AbortController; waiters: number }>();
     private budget: QueryBudget;
     private bytes = 0;
@@ -433,7 +435,8 @@ export class SpecRunner {
         const key = JSON.stringify([
             source.dataset,
             version,
-            scheduled ? { scheduled: scheduled.id } : userId,
+            // A scheduled run is shared with nobody: each read is checked against its own audit entry.
+            scheduled ? { scheduled: this.scheduledRuns++ } : userId,
             compiled.sql,
             compiled.params,
             compiled.plan,

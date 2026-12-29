@@ -5,6 +5,8 @@
  */
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { sqliteData } from '@socio/data/open';
+
 import type { DataSpecsShape } from '../src/server/dataspace/contract.js';
 import { QueryBudget, SpecRunner } from '../src/server/dataspace/query-spec/run.js';
 
@@ -103,6 +105,55 @@ it('refuses a scheduled read that no entry covers, on either engine', async () =
         await expect(f.runner.run(reader, f.spec('b'))).rejects.toThrow(uncovered);
     }
 }, 60_000);
+
+it('checks each read by itself, also while the same one runs', async () => {
+    for (const engine of ['sqlite', 'duckdb'] as const) {
+        const f = await world(engine);
+        const reader = await f.scheduled(1);
+        const running = f.runner.run(reader, f.spec());
+        // The same leave, spent, and a copy of it.
+        const others = [reader, { ...person, scheduled: { ...reader.scheduled } }];
+        const asked = others.map((other) => f.runner.run(other, f.spec()));
+        await Promise.all(asked.map((other) => expect(other).rejects.toThrow(uncovered)));
+        expect(await running).toMatchObject({ rows: [{ values: { total: 12 } }] });
+    }
+    // Bob reads the dataset too, but not with Alice's leave.
+    const f = await metricsWorld(cleanup, [{ id: 'a', amount_cents: 500 }]);
+    const { scheduledReads, run } = f.specs as DataSpecsShape;
+    const scheduled = await scheduledReads({ userId: 'alice', datasetId: f.sales, upTo: 5, what: night });
+    const spec = { source: { dataset: f.sales, table: 'payments' }, measures: [{ name: 'n', op: 'count' }] };
+    const [alices, bobs] = ['alice', 'bob'].map((userId) =>
+        run({ kind: 'user', userId, scheduled }, { spec }, 'dashboard'),
+    );
+    await expect(bobs).rejects.toThrow(uncovered);
+    expect(await alices).toMatchObject({ rows: [{ values: { n: 1 } }] });
+}, 60_000);
+
+it('gives no leave in a transaction, which could still undo the entry, nor for a number that never runs out', async () => {
+    const f = await world();
+    const { uow } = sqliteData(f.space['db']);
+    let got: unknown;
+    await uow
+        .run(async () => {
+            got = await f.scheduled().catch((error: Error) => error.message);
+            throw new Error('rolled back');
+        })
+        .catch(() => undefined);
+    expect(got).toMatch(/inside a transaction/);
+    for (const upTo of [Number.NaN, Number.POSITIVE_INFINITY, 2 ** 60, 1.5, 0, -1]) {
+        await expect(f.scheduled(upTo)).rejects.toThrow('whole number');
+    }
+    expect(f.audited()).toEqual([]);
+});
+
+it('reads on a schedule by a spec alone, and spends nothing when asked another way', async () => {
+    const f = await world();
+    const reader = await f.scheduled(1);
+    await expect(f.space.readBatch(reader, f.dataset.id, [{ sql: 'SELECT 1' }])).rejects.toThrow('this way');
+    await expect(f.space.analyticsQuery(reader, f.dataset.id, 'SELECT 1')).rejects.toThrow('this way');
+    expect(await f.runner.run(reader, f.spec())).toMatchObject({ rows: [{ values: { total: 12 } }] });
+    expect(f.audited()).toHaveLength(1);
+});
 
 it('keeps an entry for each read that fails, as Socio’s, which counts for none', async () => {
     for (const engine of ['sqlite', 'duckdb'] as const) {
