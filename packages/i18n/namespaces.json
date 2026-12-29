@@ -339,6 +339,10 @@
         "label": "Errors · Domains",
         "where": "Error messages on the Platform page’s Domains card, when an operator adds or removes a host name."
     },
+    "errors.erden": {
+        "label": "Errors · Erden projects",
+        "where": "Error messages on Erden projects, the files a workspace keeps to say what its words mean: making, saving and archiving them."
+    },
     "errors.dots": {
         "label": "Errors · Socios admin",
         "where": "Error messages on the admins’ Socios pages: one socio’s settings, use and audit."
