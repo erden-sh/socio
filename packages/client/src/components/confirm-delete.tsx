@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/button';
 export function ConfirmDelete({
     title,
     children,
+    field,
     onClose,
     onConfirm,
     slot = 'confirm-delete',
@@ -34,6 +35,8 @@ export function ConfirmDelete({
 }: {
     title: string;
     children: ReactNode;
+    /** What the person fills in first (a picker), under the text. */
+    field?: ReactNode;
     onClose: () => void;
     onConfirm: () => Promise<void>;
     /** The dialog's `data-slot`, for tests and smoke scenarios. */
@@ -58,6 +61,7 @@ export function ConfirmDelete({
                     <AlertDialogTitle>{title}</AlertDialogTitle>
                     <AlertDialogDescription>{children}</AlertDialogDescription>
                 </AlertDialogHeader>
+                {field}
                 <AlertDialogFooter>
                     <AlertDialogCancel disabled={busy}>{t('confirm:cancel')}</AlertDialogCancel>
                     <Button

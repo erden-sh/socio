@@ -111,6 +111,31 @@ describe('dashboard copies’ keys', () => {
 });
 
 describe('dashboard copies on disk', () => {
+    it('leaves no copy where a dashboard was once it moved, though the app restarted meanwhile', async () => {
+        const s = await setup();
+        await s.makeStore().dashboards.put(null, 'db1', stored('db1', null));
+        await s.makeStore().dashboards.put(null, 'db2', stored('db2', null));
+        const pages = s.makeStore().dashboards;
+        // Read again from the Space it was shared to.
+        await pages.put('everyday', 'db1', stored('db1', 'everyday'));
+        await pages.flush();
+        expect(await s.onDisk()).toEqual(['p/db2/', 's/everyday/db1/']);
+        // Only listed there, never opened: its reader isn't told of a loss, for it is still theirs.
+        const lost: string[] = [];
+        pages.onLose((id) => lost.push(id));
+        const dashboards = [response('db1', 'everyday').dashboard, response('db2', 'everyday').dashboard];
+        await readDashboardList({ list: async () => ({ schema: 1 as const, dashboards }) }, pages, () => {}, {
+            now: () => 5_000,
+        });
+        expect(lost).toEqual([]);
+        await pages.flush();
+        expect(await s.onDisk()).toEqual(['list', 's/everyday/db1/']);
+        // So losing the Space leaves nothing of either.
+        await pages.dropSpace('everyday');
+        await pages.flush();
+        expect(await s.onDisk()).toEqual(['list']);
+    });
+
     it('drops what the server’s list no longer names, tells its reader, and keeps a copy newer than the list', async () => {
         const s = await setup();
         await s.makeStore().dashboards.put('everyday', 'unshared', stored('unshared', 'everyday'));

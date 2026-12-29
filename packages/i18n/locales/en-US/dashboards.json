@@ -129,12 +129,14 @@
     "failing": {
         "title": "Checks to fix",
         "publish": "Not published. These checks must pass first, with the dashboard’s default settings.",
-        "save": "Not saved. This dashboard is published, so these checks must pass first, with its default settings. The published version hasn’t changed."
+        "save": "Not saved. This dashboard is published, so these checks must pass first, with its default settings. The published version hasn’t changed.",
+        "share": "Not shared. This dashboard is published, so these checks must pass first, with its default settings."
     },
     "menu": {
         "label": "More actions",
         "draft": "Return to draft",
-        "unshare": "Unshare from {{space}}"
+        "unshare": "Unshare from {{space}}",
+        "share": "Share to a Space…"
     },
     "move": {
         "draft-title": "Return to draft?",
@@ -148,11 +150,26 @@
         "lose-nobody": "Nobody loses access. Only you can see it now.",
         "draft-after": "It stays in {{space}}, and you can publish it again.",
         "draft-after-personal": "You can publish it again.",
-        "unshare-after": "It moves to your own list with its versions. You can’t move it back: to share it again, create a new dashboard in the Space from its definition.",
+        "unshare-after": "It moves to your own list with its versions. You can share it to a Space again from the same menu.",
         "drafted": "Returned to draft.",
         "unshared": "Unshared. It’s in your own list now.",
         "conflict": "Someone changed this dashboard since you opened it. Look at it again, then try again.",
         "error": "That didn’t work. Try again."
+    },
+    "share": {
+        "title": "Share to a Space?",
+        "description": "It moves from your own list into the Space, with its versions.",
+        "space": "Space",
+        "choose": "Choose a Space",
+        "action": "Share",
+        "gain_one": "<b>{{count, number}} person gains access:</b> everyone else in {{space}}.",
+        "gain_other": "<b>{{count, number}} people gain access:</b> everyone else in {{space}}.",
+        "gain-unknown": "Everyone in {{space}} gains access.",
+        "gain-nobody": "Nobody else is in {{space}} yet. Anyone who joins it will see this dashboard.",
+        "gain-draft": "Nobody gains access yet. It’s a draft, so {{space}} sees it once you publish it.",
+        "without-data_one": "{{count, number}} of them can’t read all of its data. They see no figures in the parts they can’t read.",
+        "without-data_other": "{{count, number}} of them can’t read all of its data. They see no figures in the parts they can’t read.",
+        "shared": "Shared to {{space}}."
     },
     "problems": {
         "dashboard_too_large": "Keep a dashboard under {{kb, number}} KB.",

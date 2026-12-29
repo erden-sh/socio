@@ -18,6 +18,7 @@ import {
     dashboardRunBody,
     dashboardStateBody,
     moveDashboardBody,
+    shareDashboardBody,
     updateDashboardBody,
     validateDashboardBody,
     type DashboardResponse,
@@ -179,9 +180,17 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
             sentIn(c, await service.unshare(userId, c.req.param('id')!, await body(c, moveDashboardBody))),
         ),
     );
+    app.post(
+        '/dashboards/:id/share',
+        limit,
+        answer(async (c, userId) =>
+            sentIn(c, await service.share(userId, c.req.param('id')!, await body(c, shareDashboardBody))),
+        ),
+    );
+    // `?space=<id>`: as if it were shared to that Space.
     app.get(
         '/dashboards/:id/audience',
-        answer((c, userId) => service.audience(userId, c.req.param('id')!)),
+        answer((c, userId) => service.audience(userId, c.req.param('id')!, c.req.query('space') || undefined)),
     );
     app.get(
         '/dashboards/:id/versions',

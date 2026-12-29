@@ -1,4 +1,4 @@
-import type { DashboardState, DashboardStatus, DashboardVersion } from '@socio/shared/dashboards/api';
+import type { DashboardEvent, DashboardState, DashboardStatus, DashboardVersion } from '@socio/shared/dashboards/api';
 
 /** A stored `via` as the API names it (shared with the views' `createdVia`). */
 export { viaOf } from '@socio/shared/dataspace/write-via';
@@ -44,6 +44,9 @@ export interface StoredDashboardOutline {
 /** A listed dashboard: its summary and what its definition says about it. */
 export type StoredDashboardListing = StoredDashboardSummary & { outline: StoredDashboardOutline };
 
+/** A change of status or place that isn't publishing. */
+export type DashboardMove = Exclude<DashboardEvent, 'published'>;
+
 /** Dashboards' storage (CB-452). Writes are units of work; every update names the version it starts from. */
 export interface DashboardRepository {
     /** A live (not deleted) dashboard. */
@@ -77,16 +80,17 @@ export interface DashboardRepository {
      */
     publish(id: string, by: string, at: number, baseVersion: number): Promise<boolean>;
     /**
-     * A published dashboard returned to draft, or one in a Space moved to its
-     * owner's own, as version `baseVersion + 1` (a history entry with the same
+     * A published dashboard returned to draft, one in a Space moved to its
+     * owner's own, or one in no Space moved to `spaceId`, as version `baseVersion + 1` (a history entry with the same
      * definition); false when it is no longer that at `baseVersion`.
      */
     move(
         id: string,
-        event: 'returned_to_draft' | 'unshared',
+        move: DashboardMove,
         by: string,
         at: number,
         baseVersion: number,
+        spaceId?: string,
     ): Promise<boolean>;
     /** Soft-deleted; false when it was already gone. */
     remove(id: string, by: string, at: number): Promise<boolean>;
