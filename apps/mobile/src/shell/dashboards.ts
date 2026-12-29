@@ -12,6 +12,7 @@ import {
     bucketLabel,
     change,
     chartModel,
+    chartNote,
     chartX,
     columnOf,
     figure,
@@ -29,6 +30,7 @@ import {
     type ChartModel,
     type CheckStatus,
     type FigureColumn,
+    type NoteText,
 } from '@socio/shared/dashboards/blocks';
 import type {
     DashboardBlock,
@@ -49,7 +51,7 @@ import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/da
 import { NAMED_WINDOWS, type QueryWindow, RELATIVE_UNITS, type RelativeUnit } from '@socio/shared/dataset-query/spec';
 import { dateTimeFormat, numberFormat } from '@socio/shared/locale';
 
-import { dashboards, type Line, webDashboards, type Words } from '../i18n/words';
+import { dashboards, type Line, webDashboards, type Words, type WordValue } from '../i18n/words';
 import type { RowDetail } from '../sync/dashboard-reader';
 import { detailKey } from '../sync/dashboard-reader';
 import type { DashboardSourceError } from '../sync/dashboard-source';
@@ -390,7 +392,7 @@ export interface ChartView {
     readonly stacked: boolean;
     /** The series' and comparison's legend, in order. */
     readonly legend: readonly { readonly label: string; readonly slot: number | 'comparison' }[];
-    /** "* Dec is partial" when a column's period contains today. */
+    /** "* Dec 2026 is partial (2 of 31 days)", and the earlier period's days where they differ (`chartNote`); null with nothing to say. */
     readonly partialNote: Words | null;
     /** The buckets holding figures not checked yet (`model.unverified`), each marked under the chart; null with none. */
     readonly unverifiedNote: Words | null;
@@ -660,15 +662,26 @@ function tilesView(
     });
 }
 
+/** A chart's note in the app's words, its parts too. */
+function noteWords({ key, values }: NoteText): Words {
+    const word = (value: string | NoteText) => (typeof value === 'object' ? noteWords(value) : value);
+    const filled = Object.entries(values).map(([name, value]): [string, WordValue] => [
+        name,
+        Array.isArray(value) ? value.map(word) : typeof value === 'number' ? value : word(value),
+    ]);
+    return dashboards(`chart.${key}`, Object.fromEntries(filled));
+}
+
 function chartView(block: Extract<DashboardBlock, { type: 'bar' | 'line' }>, result: SpecResult): ChartView {
     const x = columnOrTime(result, block.x).name;
-    const model = chartModel(result, {
+    const input = {
         x,
         ...(block.bucket ? { bucket: block.bucket } : {}),
         series: block.series,
         ...(block.comparison ? { comparison: block.comparison } : {}),
-    });
-    const partialAt = model.partial.lastIndexOf(true);
+    };
+    const model = chartModel(result, input);
+    const note = chartNote(result, input, model);
     const unverified = model.titles.filter((_, i) => model.unverified[i] === true);
     return {
         model,
@@ -677,7 +690,7 @@ function chartView(block: Extract<DashboardBlock, { type: 'bar' | 'line' }>, res
             ...block.series.map((series, slot) => ({ label: series.label, slot })),
             ...(block.comparison ? [{ label: block.comparison.label, slot: 'comparison' as const }] : []),
         ],
-        partialNote: partialAt < 0 ? null : dashboards('chart.partial', { label: model.titles[partialAt] ?? '' }),
+        partialNote: note && noteWords(note),
         unverifiedNote: unverified.length === 0 ? null : dashboards('chart.unverified', { labels: unverified }),
         summary: dashboards('chart.summary', {
             title: block.title,
@@ -736,7 +749,7 @@ function rowsOf(
     return result.rows.map((row) => ({
         key: tableRowKey(result, row, block.label.column),
         label: labelText(row.values[label.column], labelColumn, label.bucket, timeZone),
-        partial: rowPartial(row, undefined),
+        partial: rowPartial(row),
         unverified: row.unverified === true,
         cells: cellsOf(result, row.values, block.columns, false),
     }));
