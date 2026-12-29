@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { pushAside } from './collide.js';
 import { HOME_COLUMNS, HOME_WIDGET_LIMIT, homeLayoutSchema, type HomeLayout } from './layout.js';
 import { sameHome } from './rebase.js';
 
@@ -133,6 +134,7 @@ export function arrangeHome(layout: HomeLayout, ops: readonly HomeOp[]): HomeArr
         const rest = boxed.filter((one) => one.id !== id);
         const others = canvas?.filter((one) => one.id !== id) ?? [];
         const was = { boxed, canvas };
+        const pushed: string[] = [];
         if (op.op === 'remove') {
             widgets = widgets.filter((widget) => widget.id !== id);
             canvas = canvas && others;
@@ -140,6 +142,14 @@ export function arrangeHome(layout: HomeLayout, ops: readonly HomeOp[]): HomeArr
         } else if (op.op === 'width') {
             boxed = boxed.map((one) => (one.id === id ? { ...one, span: op.columns, x: undefined } : one));
             canvas = canvas && canvas.map((one) => (one.id === id ? { ...one, w: op.columns * CANVAS_COLUMN } : one));
+            const wide = canvas?.find((one) => one.id === id);
+            if (wide) {
+                const beside = canvas!.filter((one) => one.id !== id).map((one) => [one.id, one] as const);
+                const aside = pushAside(beside, 'right', wide);
+                canvas = canvas!.map((one) => aside.get(one.id) ?? one);
+                // Replayed with the change, so that a later tab doesn't put them back underneath.
+                pushed.push(...aside.keys());
+            }
         } else {
             // To an end it takes the whole row, so it is plainly first (or last).
             const moved = { ...item, x: 0, span: HOME_COLUMNS };
@@ -169,7 +179,7 @@ export function arrangeHome(layout: HomeLayout, ops: readonly HomeOp[]): HomeArr
         applied.push(op);
         touched.add(id);
         // The places given out go with the change, so that a replay keeps them.
-        for (const one of filled) {
+        for (const one of [...filled, ...pushed]) {
             touched.add(one);
         }
         if (op.op === 'move') {

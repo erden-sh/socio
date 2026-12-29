@@ -36,21 +36,28 @@ export function boxedDoc(
     return { ...base, boxed: [...next, ...[...before.values()].filter((item) => !drawn.has(item.id))] };
 }
 
-/** The canvas document: every drawn block pinned where it is, and `moved` where it now goes. */
+/**
+ * The canvas document: every drawn block pinned where it is (which puts right
+ * any that were stored on top of another), and `moved` where they now go.
+ */
 export function canvasDoc(
     base: HomeLayout,
     drawn: readonly Item[],
     at: (id: string) => Rect,
-    moved?: { id: string; rect: Rect },
+    moved: readonly { id: string; rect: Rect }[] = [],
 ): HomeLayout {
     const rects = new Map(base.canvas?.map((item) => [item.id, item]));
     for (const item of drawn) {
-        if (!rects.has(item.id)) {
+        const stored = rects.get(item.id);
+        const { x, y } = round(item.id, at(item.id));
+        if (!stored) {
             rects.set(item.id, round(item.id, at(item.id)));
+        } else if (stored.x !== x || stored.y !== y) {
+            rects.set(item.id, { ...stored, x, y });
         }
     }
-    if (moved) {
-        rects.set(moved.id, round(moved.id, moved.rect));
+    for (const { id, rect } of moved) {
+        rects.set(id, round(id, rect));
     }
     return { ...base, canvas: [...rects.values()] };
 }

@@ -34,6 +34,8 @@ export interface Gesture {
     guides: Guide[];
     /** It came from the gallery and isn't on Home yet. */
     fresh?: boolean;
+    /** Canvas: where the blocks under it have moved aside to. */
+    pushed?: Map<string, Rect>;
 }
 
 /** Everything a running gesture reads, fresh at each pointer move. */
@@ -45,6 +47,10 @@ export interface SurfaceNow {
     phone: boolean;
     shownDoc: HomeLayout;
     canvasRect: (id: string) => Rect;
+    /** The blocks drawn elsewhere than stored, because they lay on another. */
+    apart: readonly string[];
+    /** The blocks that move aside for one going from `from` to `to`. */
+    aside: (id: string, from: Rect, to: Rect) => Map<string, Rect>;
     /** The document with every place spelled out as it is drawn: what a change starts from. */
     materialized: () => HomeLayout;
     /** The stored layout now; null: the default. */
@@ -267,6 +273,7 @@ export function useGesture({
                         rect: { ...free, x: at.x, y: at.y },
                         guides: at.guides,
                         fresh: !!incoming,
+                        pushed: now.aside(s.id, s.start, { ...free, x: at.x, y: at.y }),
                     };
                 } else if (!travelled && !incoming) {
                     // Folding moved the others under a still finger; that is no choice of place.
@@ -338,7 +345,14 @@ export function useGesture({
                 // What was above stays above; the rest makes room below.
                 const above = s.others.filter((o) => now.resting.rects.get(o.id)!.y < s.start.y);
                 const below = s.others.filter((o) => now.resting.rects.get(o.id)!.y >= s.start.y);
-                s.gesture = { kind: 'resize', id: s.id, rect, items: [...above, item, ...below], guides: [] };
+                s.gesture = {
+                    kind: 'resize',
+                    id: s.id,
+                    rect,
+                    items: [...above, item, ...below],
+                    guides: [],
+                    pushed: now.canvas ? now.aside(s.id, s.start, rect) : undefined,
+                };
             }
             setGesture(s.gesture);
         };
@@ -483,11 +497,15 @@ export function useGesture({
                 if (edge?.startsWith('s') && LISTS.has(s.type)) {
                     rect.h = listHeight(Math.min(20, rowsFit(rect.h + ROW / 2)));
                 }
+                const pushed = now.aside(s.id, s.start, rect);
                 handlers.commit(
-                    canvasDoc(s.base, now.items, now.canvasRect, { id: s.id, rect }),
+                    canvasDoc(s.base, now.items, now.canvasRect, [
+                        ...[...pushed].map(([id, at]) => ({ id, rect: at })),
+                        { id: s.id, rect },
+                    ]),
                     label,
                     s.from,
-                    [s.id],
+                    [...new Set([s.id, ...pushed.keys(), ...now.apart])],
                     // A place on the canvas says nothing about the order on the page.
                     [],
                     s.seen,

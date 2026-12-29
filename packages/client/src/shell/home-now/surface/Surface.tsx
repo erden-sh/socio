@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
+import { pushAside, pushDirection } from '@socio/shared/home/collide';
 import { HOME_STEP, HOME_WIDGET_LIMIT, type HomeLayout } from '@socio/shared/home/layout';
 
 import { Block, SPRING } from './Block';
@@ -117,14 +118,42 @@ export function Surface({
 
     const places = new Map(shownDoc.canvas?.map((item) => [item.id, item]));
     const resting = pack(items, width, phone);
-    const canvasRect = (id: string): Rect => {
+    const storedRect = (id: string): Rect => {
         const at = places.get(id);
         const home = resting.rects.get(id)!;
         return at ? { x: at.x, y: at.y, w: at.w, h: NATURAL.has(byId.get(id)!.type) ? home.h : at.h } : home;
     };
+    const boxes = (but?: string) =>
+        items
+            // What is being brought in pushes; it is never pushed before it is there.
+            .filter((item) => item.id !== but && doc.widgets.some((widget) => widget.id === item.id))
+            .map((item) => [item.id, canvasRect(item.id)] as const);
+    // Stored on top of each other (before, or by another tab): drawn apart, and saved with the next change.
+    const apart = canvas
+        ? pushAside(
+              items
+                  .filter((item) => doc.widgets.some((widget) => widget.id === item.id))
+                  .map((item) => [item.id, storedRect(item.id)] as const),
+              'down',
+          )
+        : new Map<string, Rect>();
+    const canvasRect = (id: string): Rect => apart.get(id) ?? storedRect(id);
+    const aside = (id: string, from: Rect, to: Rect) => pushAside(boxes(id), pushDirection(from, to), to);
     const materialized = () =>
         canvas ? canvasDoc(shownDoc, items, canvasRect) : boxedDoc(shownDoc, resting.order, phone);
-    live.current = { items, resting, canvas, width, phone, shownDoc, canvasRect, materialized, stored };
+    live.current = {
+        items,
+        resting,
+        canvas,
+        width,
+        phone,
+        shownDoc,
+        canvasRect,
+        apart: [...apart.keys()],
+        aside,
+        materialized,
+        stored,
+    };
 
     const { camX, camY, zoom, percent, grid, toWorld, fit, reveal, zoomAt, pan } = useCamera(view, {
         canvas,
@@ -157,7 +186,7 @@ export function Surface({
             const w = PLACES[block.type]!.span * 80;
             // As it will be stored, so that what comes into view is where it ends up.
             const rect = round(id, { x: all.x + all.w + GAP, y: all.y, w, h: PLACES[block.type]!.h });
-            commit(canvasDoc(next, now.items, now.canvasRect, { id, rect }), label, from, [id]);
+            commit(canvasDoc(next, now.items, now.canvasRect, [{ id, rect }]), label, from, [id, ...now.apart]);
             // Beside everything else, which may be out of view.
             reveal(rect);
             return;
@@ -211,7 +240,12 @@ export function Surface({
         document.body.toggleAttribute('data-home-gesture', !!gesture);
         return () => document.body.removeAttribute('data-home-gesture');
     }, [gesture]);
-    const rectOf = (id: string) => (gesture?.id === id ? gesture.rect : canvas ? canvasRect(id) : boxed.rects.get(id)!);
+    const rectOf = (id: string) =>
+        gesture?.id === id
+            ? gesture.rect
+            : canvas
+              ? (gesture?.pushed?.get(id) ?? canvasRect(id))
+              : boxed.rects.get(id)!;
 
     /** The block menu's way of doing everything by keyboard. */
     const nudge = (id: string, change: Nudge) => {
@@ -231,7 +265,11 @@ export function Surface({
                       ? heightStep(type, at.h, change.taller, true)
                       : at.h,
             };
-            commit(canvasDoc(now.shownDoc, now.items, now.canvasRect, { id, rect }), label, from, [id]);
+            const pushed = now.aside(id, at, rect);
+            const moved = [...[...pushed].map(([other, to]) => ({ id: other, rect: to })), { id, rect }];
+            commit(canvasDoc(now.shownDoc, now.items, now.canvasRect, moved), label, from, [
+                ...new Set([id, ...pushed.keys(), ...now.apart]),
+            ]);
         } else {
             let order = [...now.resting.order];
             const index = order.findIndex((item) => item.id === id);

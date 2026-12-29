@@ -49,6 +49,8 @@ function surface(stored: StoredHomeLayout, phone = false) {
             phone,
             shownDoc: shown,
             canvasRect: (id) => rectOf(shown, id),
+            apart: [],
+            aside: () => new Map(),
             materialized: () =>
                 canvas ? canvasDoc(shown, items, (id) => rectOf(shown, id)) : boxedDoc(shown, resting.order, phone),
             stored: doc.stored,
