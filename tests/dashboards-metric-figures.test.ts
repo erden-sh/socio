@@ -216,7 +216,7 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
             ['West', 1600, 200, 0.125, 1],
             [null, 0, 10, null, 0],
         ]);
-        expect(together.rows.flatMap(({ empty }) => empty ?? [])).toEqual([
+        expect(together.rows.flatMap(({ empty }) => (empty ? [empty] : []))).toEqual([
             { refund_rate: 'no_divisor' },
             { refund_rate: 'no_divisor' },
         ]);
