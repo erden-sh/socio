@@ -16,6 +16,7 @@ import { DataError } from '@socio/foundation/dataspace/data-error';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import type { DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
+import type { DashboardExplainResponse } from '@socio/shared/dashboards/explain';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 import type { MetricTry } from '@socio/shared/metrics/api';
 
@@ -25,6 +26,7 @@ import { MockAuthProvider } from '../src/server/auth/mock.js';
 import { LegacyModuleContext } from '../src/server/composition/base.js';
 import { dashboardDataReads, dashboardsModule } from '../src/server/dashboards/module.js';
 import { SpecRunner } from '../src/server/dataspace/query-spec/run.js';
+import { Flags } from '../src/server/flags/contract.js';
 import { metricAgentTools } from '../src/server/metrics/module.js';
 
 import { boardOf } from './helpers/board.js';
@@ -274,7 +276,12 @@ async function makeWorld() {
         workspace.db
             .prepare("UPDATE dashboards SET status = 'published', spaceId = ? WHERE id = ?")
             .run(dot.spaceId!, id);
-    return { alice, bob, socio, agent, make, goLive, definitions, data, refunds, close };
+    const metricsOff = () => {
+        const flags = context.services.get(Flags);
+        const enabled = flags.enabled.bind(flags);
+        vi.spyOn(flags, 'enabled').mockImplementation((flag, userId) => flag !== 'metrics' && enabled(flag, userId));
+    };
+    return { alice, bob, socio, agent, make, goLive, metricsOff, definitions, data, refunds, close };
 }
 let f: Awaited<ReturnType<typeof makeWorld>>;
 beforeAll(async () => {
@@ -973,4 +980,18 @@ it('drops the counts of missing amounts with the rows they are of, from a previe
         expect('missingInRows' in one).toBe(!cut.includes(one));
         expect(one).toMatchObject({ rows: 5, totalsMissing: { sales: [{ ...lacks('sales'), rows: 5 }] } });
     }
+});
+
+it('explains a figure over HTTP to who has metrics, and isn’t there for anyone else', async () => {
+    const id = await f.make({ net: tiles({ metric: 'sales', window: NOVEMBER }) });
+    f.goLive(id);
+    const body = { block: 'net', metric: 'sales' };
+    const path = `/dashboards/${id}/explain`;
+    expect(await f.alice<DashboardExplainResponse>(path, body)).toMatchObject({
+        answer: { status: 'ok', value: NOVEMBER_TOTALS.sales, reads: [{ data: { name: 'Acme sales' } }] },
+    });
+    expect(await f.alice(path, { ...body, metric: 'refunds' }, 400)).toMatchObject({ code: 'dashboards.no_metric' });
+    expect(await f.alice(path, { ...body, rows: 5 }, 400)).toMatchObject({ code: 'dashboards.bad_request' });
+    f.metricsOff();
+    expect(await f.alice(path, body, 404)).toMatchObject({ code: 'flags.unavailable' });
 });

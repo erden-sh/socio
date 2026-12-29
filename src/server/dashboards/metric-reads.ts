@@ -34,6 +34,8 @@ export interface MetricReading {
     info: DashboardMetricsInfo;
     /** How each query over metrics runs, or why it doesn't: by its block, and `<block>.detail` for a table's detail. */
     runs: MetricRuns;
+    /** Each metric found, by its name. */
+    used: ReadonlyMap<string, UsedMetric>;
 }
 
 function infoOf({ standing, metric, parts, archived, reads, unitChanged }: UsedMetric): DashboardMetricInfo {
@@ -135,6 +137,7 @@ export async function readMetrics(
     return {
         expanded,
         runs: new Map(runs),
+        used: metrics,
         info: {
             names: Object.fromEntries(
                 saved.map(({ metric, version }) => {
