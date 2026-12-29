@@ -653,6 +653,9 @@ reads.
 node apps/mobile/e2e/servers.mjs --dashboards --device emulator-5554
 ```
 
+`--spaces <n>` gives Ada n more Spaces on workspace A ("Space 1" and on), for a picker longer than its
+sheet: with 13, the share sheet lists 15.
+
 **AI reply reports** (CB-382): `servers.mjs --reports` starts the same fake cloud (with `--social` too,
 one fake for both), which grants `reports:write` and is the reports collector as well
 (`SOCIO_CLOUD_REPORTS_ORIGIN`, its own origin), and once each workspace has enrolled, Ada turns "Share AI
