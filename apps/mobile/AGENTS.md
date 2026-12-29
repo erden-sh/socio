@@ -2306,8 +2306,11 @@ Account sheet is a root stack route over them:
   the app's symbol of that name in `src/screens/module-icons.ts` (its SF Symbol on iOS).
 - **Each screen keeps itself as the workspace's last screen** (`useRememberScreen`, the scope's `kv`; a
   private chat too; a page as `Page/<spaceId>/<pageId>`, `pageScreen`; a Space's library as
-  `Space/<spaceId>`, `spaceScreen`; an issue as `Issue/<key>`, `issueScreen`), and Home opens the kept
-  one over itself once per scope (`last-screen.ts`). They draw "Reconnecting…" while the server is away
+  `Space/<spaceId>`, `spaceScreen`; an issue as `Issue/<key>`, `issueScreen`; a dashboard as
+  `Dashboard/<id>`, `dashboardScreen`), and Home opens the kept
+  one over itself once per scope (`last-screen.ts`). A dashboard opens in More over its list, and only
+  while the phone has its copy, else the list opens; one refused as it shows says so there, and the
+  list is the last screen from then. They draw "Reconnecting…" while the server is away
   (with the session banners, `StatusBanners`), and a placeholder when no scope is open (no workspace, or
   one that didn't open).
 - **The first run** (`src/shell/first-run.ts`): once both shell rows have come and the chat

@@ -20,6 +20,7 @@ import {
     restoreAction,
     pageAction,
     restorePageAction,
+    restoreDashboardAction,
     restoreIssueAction,
     issueAction,
     jobAction,
@@ -411,6 +412,16 @@ describe("Home opening the kept last screen, on React Navigation's routers", () 
         expect(restorePageAction(null, true)).toBeNull();
         expect(read('screens/home.tsx')).toContain('restorePageAction(pageKept, navigation.isFocused())');
         expect(read('platform/active-scope.ts')).toContain('await preloadKeptPage(scope');
+    });
+
+    it('opens a kept dashboard in the More tab, only while Home is focused', () => {
+        const after = dispatch(root('Home'), restoreDashboardAction('db1', true)!);
+        expect(names(after)).toEqual(['Tabs']);
+        expect(tab(after)).toBe('More');
+        expect(restoreDashboardAction('db1', false)).toBeNull();
+        expect(restoreDashboardAction(null, true)).toBeNull();
+        expect(read('screens/home.tsx')).toContain('restoreDashboardAction(dashboardKept, navigation.isFocused())');
+        expect(read('platform/active-scope.ts')).toContain('await preloadKeptDashboard(scope');
     });
 
     it('opens a kept issue over Home on the root stack, at its CB- key, only while Home is focused', () => {

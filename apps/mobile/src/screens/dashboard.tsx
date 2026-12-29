@@ -10,6 +10,7 @@ import { dashboards } from '../i18n/words';
 import { useHasWorkspaceScope, useWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { dashboardBlocks, type ParamRow, paramRows, runLine, sourceErrorLine, windowPick } from '../shell/dashboards';
+import { dashboardScreen } from '../shell/last-screen';
 import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import { createDashboardReader, type DashboardReader, type DashboardReadState } from '../sync/dashboard-reader';
 import { createLiveDashboardSource } from '../sync/dashboard-source';
@@ -21,7 +22,7 @@ import { CustomWindow } from './dashboard-window';
 import { DateField } from './dataset-date-field';
 import { useOpenLink } from './open-link';
 import { useRouteSheet } from './route-sheet';
-import { StatusBanners } from './shell-parts';
+import { StatusBanners, useRememberScreen } from './shell-parts';
 
 // One dashboard (CB-452): the `Dashboard` route at the web's
 // `/dashboards/:id`, pushed from the Dashboards list. Its blocks stacked in
@@ -85,6 +86,8 @@ function Dashboard({ id }: { id: string }) {
     const say = useSay();
     const openLink = useOpenLink();
     const { reader, state } = useDashboardReader(id);
+    // Lost, it isn't the last screen any more: the next start opens the list.
+    useRememberScreen(state.refused === null ? dashboardScreen(id) : 'Dashboards');
     const [settings, setSettings] = useState(false);
     const definition = state.definition;
     const parameters = definition?.parameters ?? [];
