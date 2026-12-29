@@ -52,11 +52,12 @@ export interface SamplerPorts {
     now?: () => number;
 }
 
-/** The day being sampled, and when it ends. */
+/** The day being sampled, when it ends, and until when this process leads (`signal`). */
 interface Night {
     day: string;
     timeZone: string;
     end: number;
+    signal: AbortSignal;
 }
 interface Target {
     metric: string;
@@ -134,16 +135,12 @@ export class MetricSampler {
         const timeZone = this.ports.workspaceTimeZone();
         const day = todayIn(timeZone, now);
         const end = zoneStart(addDays(day, 1), timeZone);
-        return end - now <= SAMPLE_WINDOW_MS ? { day, timeZone, end } : undefined;
+        return end - now <= SAMPLE_WINDOW_MS ? { day, timeZone, end, signal: this.stopping.signal } : undefined;
     }
 
-    /** Whether it is still that day, in the same zone, with this process leading. */
-    private still({ day, timeZone }: Night) {
-        return (
-            !this.stopping.signal.aborted &&
-            this.ports.workspaceTimeZone() === timeZone &&
-            todayIn(timeZone, this.now()) === day
-        );
+    /** Whether it is still that day, in the same zone, with this process leading ever since. */
+    private still({ day, timeZone, signal }: Night) {
+        return !signal.aborted && this.ports.workspaceTimeZone() === timeZone && todayIn(timeZone, this.now()) === day;
     }
 
     /** Whether one more read may start: it can end before the day does, and none runs beside it. */
@@ -319,7 +316,7 @@ export class MetricSampler {
         if (!this.mayRead(night)) {
             return 'stop';
         }
-        const takenAt = this.now();
+        let takenAt = this.now();
         const before = await this.look(target);
         if (!before) {
             return 'again';
@@ -330,7 +327,7 @@ export class MetricSampler {
                 : (await this.tooSlow({ versionId: target.versionId, day: night.day, split }))
                   ? none('too_slow')
                   : // One that can't even be asked for holds up no other.
-                    await this.read(night, target.versionId, before, split, takenAt).catch(() => none('failed'));
+                    await this.read(night, target, before, split, (at) => (takenAt = at)).catch(() => none('failed'));
         // Nothing was read, and nothing is kept: the next tick asks again, and the other figures go on.
         if (outcome === 'later') {
             return 'again';
@@ -341,8 +338,16 @@ export class MetricSampler {
         }
         return this.ports.repo.together(async () => {
             const after = await this.look(target);
+            // It may have waited for its turn to write: asked again here, with nothing between this and the write.
+            if (!this.still(night)) {
+                return 'stop';
+            }
             // In other hands since, or readable again: the next try is as things are now.
             if (!after || after.ownerUserId !== before.ownerUserId || ('why' in before && !('why' in after))) {
+                return 'again';
+            }
+            // What isn't a choice any more may be a name or free text, which is never kept.
+            if (split && !('why' in after) && !this.splits(after).includes(split)) {
                 return 'again';
             }
             const kept = {
@@ -372,14 +377,23 @@ export class MetricSampler {
     /** A level's figure now, whole or for each group of a split; undefined when it was stopped, `later` when it has to come back. */
     private async read(
         run: Run,
-        versionId: string,
+        target: Target,
         look: Extract<Look, { definition: MetricDefinition }>,
         split: string,
-        at: number,
+        starts: (at: number) => void,
     ): Promise<SampleOutcome | 'later' | undefined> {
-        const { signal } = this.stopping;
+        const { signal } = run;
         const { definition: def, ownerUserId: userId } = look;
-        const [figureOf, scheduled] = await this.leaveFor(run, versionId, split, look);
+        const [figureOf, scheduled] = await this.leaveFor(run, target.versionId, split, look);
+        // Storing the audit entry may have taken a while: is there still the time, and is the split still a choice?
+        if (split && !this.splits(await this.look(target)).includes(split)) {
+            return 'later';
+        }
+        if (!this.mayRead(run)) {
+            return undefined;
+        }
+        const at = this.now();
+        starts(at);
         const query = metricQuery(def);
         const measures = query.measures ?? [];
         const names = new Set([...measures.map(({ name }) => name), split]);

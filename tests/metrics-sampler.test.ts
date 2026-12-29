@@ -160,6 +160,80 @@ it('leaves nothing behind when it stops leading, and starts no read beside the o
     expect(await f.day()).toEqual([['', 700]]);
 });
 
+it('keeps nothing when it stops leading while it waits to write, not even if it leads again by then', async () => {
+    for (const again of [false, true]) {
+        const f = await world();
+        await published(f, f.level({ dimensions: [] }));
+        const sampler = f.sampler();
+        const together = f.repo.together.bind(f.repo);
+        vi.spyOn(f.repo, 'together').mockImplementationOnce((work) => {
+            void sampler.stop();
+            if (again) {
+                sampler.start();
+            }
+            return together(work);
+        });
+        await sampler.tick();
+        expect(f.run).toHaveBeenCalledTimes(1);
+        expect(await f.day()).toEqual([]);
+    }
+});
+
+it('starts no read when storing its audit entry took the time it had, and says when a read began', async () => {
+    const f = await world();
+    await published(f, f.level({ dimensions: [] }));
+    const store = f.specs.scheduledReads;
+    const slowly = (until: string) =>
+        vi.spyOn(f.specs, 'scheduledReads').mockImplementationOnce(async (asked) => {
+            const reads = await store(asked);
+            f.clock.now = at(until);
+            return reads;
+        });
+    slowly('2026-11-30T23:20:00Z');
+    await f.sampler().tick();
+    expect(await f.samples.ofDay('2026-11-30')).toMatchObject([
+        { state: 'taken', takenAt: at('2026-11-30T23:20:00Z') },
+    ]);
+    f.clock.now = at('2026-12-01T23:59:00Z');
+    slowly('2026-12-01T23:59:59Z');
+    await f.sampler().tick();
+    expect(f.run).toHaveBeenCalledTimes(1);
+    expect(await f.day('2026-12-01')).toEqual([]);
+});
+
+it('keeps no split whose field stopped being a choice, before its read or during it', async () => {
+    const choice = { kind: 'select', settings: { options: [{ id: 'north', label: 'North', color: 'green' }] } };
+    for (const during of [false, true]) {
+        const f = await world();
+        await published(f, f.level());
+        await f.declare(f.sales, 'region', choice);
+        const sampler = f.sampler();
+        const isText = () => f.declare(f.sales, 'region', { kind: 'text', settings: {} }, 1);
+        const reads: unknown[] = [];
+        const grouped = (asked: Parameters<typeof f.run>) => !!(asked[1].spec as { groupBy?: unknown }).groupBy;
+        f.run.mockImplementation(async (...asked) => {
+            reads.push(grouped(asked) ? 'split' : 'whole');
+            const answer = await f.specs.run(...asked);
+            if (during && grouped(asked)) {
+                await isText();
+            }
+            return answer;
+        });
+        if (!during) {
+            // After the splits were chosen, as the split's history is read.
+            const before = f.samples.statesBefore.bind(f.samples);
+            vi.spyOn(f.samples, 'statesBefore').mockImplementationOnce(async (of) => {
+                await isText();
+                return before(of);
+            });
+        }
+        await sampler.tick();
+        await sampler.tick();
+        expect(reads).toEqual(during ? ['whole', 'split'] : ['whole']);
+        expect(await f.day()).toEqual([['', 700]]);
+    }
+});
+
 it('keeps one value when two servers sample at once, and only what is missing after a cut', async () => {
     const f = await world();
     await published(f, f.level());
