@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 
 import { AbstractAgent } from '@ag-ui/client';
 import { type BaseEvent, type RunAgentInput, EventType } from '@ag-ui/core';
-import { BuiltInAgent, type ToolDefinition, defineTool, convertInputToTanStackAI } from '@copilotkit/runtime/v2';
+import { BuiltInAgent, type ToolDefinition, convertInputToTanStackAI } from '@copilotkit/runtime/v2';
 import { chat, type AnyTextAdapter, type ChatMiddleware } from '@tanstack/ai';
 import { Observable, concatMap } from 'rxjs';
 import { z } from 'zod';
@@ -33,6 +33,7 @@ import { searches } from '@socio/foundation/search/providers';
 import { assertSkillsFit, helpText, skillNote, type ChatSkill } from '@socio/foundation/skills/chat-skill';
 import { withoutSkillActions } from '@socio/foundation/skills/skill-actions';
 import { batchRows, smallerStepsNote } from '@socio/foundation/turns/batch-rows';
+import { defineTool } from '@socio/foundation/turns/define-tool';
 import { DEFAULT_MAX_IMAGES, messageText, modelReadableMessages } from '@socio/foundation/turns/media-parts';
 import { limitedOutput } from '@socio/foundation/turns/output-limit';
 import { textToolCallsRecovered } from '@socio/foundation/turns/text-tool-calls';

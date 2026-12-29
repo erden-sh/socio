@@ -18,6 +18,7 @@ import {
     type ToolLine,
     type ToolTranslate,
 } from '@socio/shared/runs/tool-labels';
+import { TOOL_OUTCOMES, type ToolOutcome } from '@socio/shared/runs/tool-outcomes';
 import { formatDuration, toolOutcome } from '@socio/shared/runs/turn-steps';
 
 // A turn's trace as the web and the app show it (CB-72): how a
@@ -52,18 +53,30 @@ const en = ({ verb, detail, ...rest }: ToolLabelText) => ({
     ...(detail === undefined ? {} : { detail: sayToolLine(english, detail) }),
 });
 
+const words = Object.keys(TOOL_OUTCOMES) as ToolOutcome[];
+const REFUSALS = words.filter((word) => TOOL_OUTCOMES[word] === 'refused');
+
 it('tells how a tool step ended from its result', () => {
     expect(toolOutcome(undefined, true)).toEqual({ state: 'running' });
     expect(toolOutcome(undefined, false)).toEqual({ state: 'stopped' });
     expect(toolOutcome('{"rows":[]}', false)).toEqual({ state: 'done' });
     // A refusal did nothing, also in a chat opened again, whose long results come as previews.
-    for (const outcome of ['error', 'conflict', 'not_found']) {
+    for (const outcome of REFUSALS) {
         const refusal = JSON.stringify({ outcome, message: 'Not saved.', problems: [{ path: '$', message: 'x' }] });
         for (const result of [refusal, lightToolResult(refusal)]) {
             expect(toolOutcome(result, false)).toEqual({ state: 'failed', message: 'Not saved.' });
         }
     }
-    expect(toolOutcome('{"outcome":"filed"}', false)).toEqual({ state: 'done' });
+    // An approval that the automatic review denied: nothing ran.
+    expect(toolOutcome('{"status":"denied","outcome":"Denied by auto review.","message":"No."}', false)).toEqual({
+        state: 'failed',
+        message: 'No.',
+    });
+    for (const outcome of words.filter((word) => TOOL_OUTCOMES[word] === 'done')) {
+        expect(toolOutcome(JSON.stringify({ outcome, message: 'Filed.' }), false)).toEqual({ state: 'done' });
+    }
+    // An approved action's outcome is its text, whatever it says.
+    expect(toolOutcome('{"status":"approved","outcome":"constructor"}', false)).toEqual({ state: 'done' });
     // A nonzero exit is not a success.
     expect(toolOutcome(JSON.stringify({ exitCode: 1, stderr: 'File not found' }), false)).toEqual({
         state: 'failed',

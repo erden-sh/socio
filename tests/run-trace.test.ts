@@ -557,6 +557,14 @@ it('reads a tool result’s outcome without keeping its payload', () => {
         error: 'dashboards.conflict',
     });
     expect(resultOutcome({ outcome: 'not_found', message: SECRET })).toEqual({ outcome: 'error', error: 'not_found' });
+    expect(resultOutcome({ outcome: 'forbidden', message: SECRET })).toEqual({
+        outcome: 'refused',
+        error: 'forbidden',
+    });
+    expect(resultOutcome({ outcome: 'unreachable', message: SECRET })).toEqual({
+        outcome: 'error',
+        error: 'unreachable',
+    });
     expect(resultOutcome({ outcome: 'filed' })).toEqual({ outcome: 'ok' });
     expect(resultOutcome({ status: 'denied' })).toEqual({
         outcome: 'refused',

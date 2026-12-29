@@ -1,9 +1,9 @@
 // Must stay first: see packages/foundation/src/no-vendor-telemetry.ts.
 import '@socio/foundation/no-vendor-telemetry';
-import { defineTool } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
 import { DEFAULT_DOT_REQUEST_LIMITS, type DotRequestLimits } from '@socio/foundation/issues/settings';
+import { defineTool } from '@socio/foundation/turns/define-tool';
 
 import type { DotRequests } from './requests.js';
 

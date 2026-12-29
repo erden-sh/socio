@@ -1,8 +1,8 @@
 // Must stay first: see packages/foundation/src/no-vendor-telemetry.ts.
 import '@socio/foundation/no-vendor-telemetry';
-import { defineTool } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
+import { defineTool } from '@socio/foundation/turns/define-tool';
 import type { WebReadResult, WebResponse } from '@socio/foundation/web/reads';
 import type { WebIdentity } from '@socio/shared/web/web-types';
 

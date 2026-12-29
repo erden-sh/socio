@@ -1,9 +1,9 @@
 // Must stay first: see packages/foundation/src/no-vendor-telemetry.ts.
 import '@socio/foundation/no-vendor-telemetry';
 import type { Message } from '@ag-ui/client';
-import { defineTool } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
+import { defineTool } from '@socio/foundation/turns/define-tool';
 import { messageText } from '@socio/foundation/turns/media-parts';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import { withoutInlineImages } from '@socio/shared/tool-images';

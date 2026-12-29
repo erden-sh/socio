@@ -1,10 +1,11 @@
 // Must stay first: see packages/foundation/src/no-vendor-telemetry.ts.
 import '@socio/foundation/no-vendor-telemetry';
-import { defineTool, type ToolDefinition } from '@copilotkit/runtime/v2';
+import type { ToolDefinition } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { toolError } from '@socio/foundation/http/tool-error';
+import { defineTool } from '@socio/foundation/turns/define-tool';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import { JOB_ENTRIES } from '@socio/shared/schedule-types';
 import type { Action } from '@socio/shared/types';
@@ -34,7 +35,7 @@ export const JOB_TOOL_NAMES = [
 /** How long `job_run` waits for a short run before answering "running". */
 const RUN_WAIT_MS = 20_000;
 
-async function attempt(turn: DotTurn, work: () => unknown) {
+async function attempt<Answer>(turn: DotTurn, work: () => Answer | Promise<Answer>) {
     turn.check();
     try {
         return await work();
