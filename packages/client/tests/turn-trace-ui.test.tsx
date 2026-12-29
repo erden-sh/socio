@@ -190,6 +190,46 @@ it('marks a failed step, with its error first and not repeated', async () => {
     expect(query.querySelector('[aria-label="Result"]')).toBeNull();
 });
 
+it('marks a refused dashboard as failed, with its reason only where the result has it', () => {
+    const turn = (result: object) =>
+        [
+            { id: 'u1', role: 'user', content: 'Make a dashboard.' },
+            {
+                id: 'a1',
+                role: 'assistant',
+                content: '',
+                toolCalls: [
+                    {
+                        id: 'c1',
+                        type: 'function',
+                        function: { name: 'create_dashboard', arguments: '{"definition":{"title":"Sales"}}' },
+                    },
+                ],
+            },
+            { id: 't1', role: 'tool', toolCallId: 'c1', content: JSON.stringify(result) },
+            { id: 'a2', role: 'assistant', content: 'It was refused.' },
+        ] as Message[];
+    const shown = (result: object) => {
+        const view = render(turn(result));
+        if (!trace(view).open) {
+            toggle(trace(view));
+        }
+        const made = step(view, 'create_dashboard');
+        if (!made.open) {
+            toggle(made);
+        }
+        expect(trace(view).querySelector('summary')!.textContent).toContain('1 failed');
+        expect(made.dataset.state).toBe('failed');
+        return made.querySelector('[role="alert"]')!.textContent;
+    };
+    const message = 'This dashboard has problems.';
+    expect(shown({ outcome: 'error', code: 'dashboards.invalid', message })).toBe(message);
+    // Someone else in the room gets the server's withheld copy.
+    expect(shown({ withheld: true, tool: 'create_dashboard', status: 'failed', note: 'Private.' })).toBe(
+        'This step failed.',
+    );
+});
+
 it('shows each message’s time in its action row', async () => {
     const { messages, times } = await history();
     const view = render(messages, { times });
