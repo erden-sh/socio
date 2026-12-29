@@ -108,8 +108,11 @@ export interface PageRevisionRepository {
     /** Who made the edit that kept the page's latest revision, and when. */
     latest(pageId: string): Promise<{ id: number; authorId: string | null; replacedAt: number } | undefined>;
     insert(revision: StoredPageRevision): Promise<void>;
-    /** The revision's author saved again within its editing session. */
-    saved(id: number, at: number): Promise<void>;
+}
+
+/** A person's own work on a page: what Home offers to pick up (socio-196). */
+export interface PageTouchRepository {
+    put(pageId: string, userId: string, at: number): Promise<void>;
 }
 
 /** A reviewed draft saved as a page, by the tool call that proposed it. */
@@ -220,4 +223,5 @@ export interface PageRepositories {
     use: PageUseRepository;
     tags: PageTagRepository;
     links: PageLinkRepository;
+    touches: PageTouchRepository;
 }
