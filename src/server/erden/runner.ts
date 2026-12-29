@@ -20,7 +20,7 @@
  * a user or a container of its own before a file from outside reaches it.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -168,14 +168,18 @@ export class ErdenRunner {
         if (entries.reduce((sum, [, text]) => sum + Buffer.byteLength(text), 0) > MAX_FILES_BYTES) {
             return { status: 'failed', problems: [{ message: 'This project is too big to check.' }] };
         }
-        const tmp = this.options.tmp ?? tmpdir();
+        // Erden refuses a folder behind a link, and a manifest whose mode isn't exactly 0644, whatever the server's umask.
+        const tmp = await realpath(this.options.tmp ?? tmpdir());
         await (this.swept ??= this.sweep(tmp));
         const dir = await mkdtemp(join(tmp, FOLDER));
         try {
             const [home, project] = [join(dir, 'home'), join(dir, 'project')];
             await mkdir(home);
             await mkdir(project);
-            await Promise.all(entries.map(([name, text]) => writeFile(join(project, name), text)));
+            for (const [name, text] of entries) {
+                await writeFile(join(project, name), text);
+                await chmod(join(project, name), 0o644);
+            }
             const deadline = performance.now() + (this.options.timeoutMs ?? 15_000);
             // The lock a check needs. The project names no dependency, so nothing is looked for.
             for (const command of ['install', 'check']) {

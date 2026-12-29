@@ -8,6 +8,7 @@ import {
     readdirSync,
     readFileSync,
     rmSync,
+    symlinkSync,
     utimesSync,
     writeFileSync,
 } from 'node:fs';
@@ -136,6 +137,16 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
             problems: [{ message: 'Erden couldn’t read this project.' }],
         });
         expect(left()).toEqual([]);
+    });
+
+    it('passes under any umask, and through a linked temporary folder', async () => {
+        symlinkSync(join(dir, 'tmp'), join(dir, 'link'));
+        const before = process.umask(0o077);
+        try {
+            expect(await runner({ tmp: join(dir, 'link') }).check(good())).toEqual({ status: 'passed' });
+        } finally {
+            process.umask(before);
+        }
     });
 
     it.each([
