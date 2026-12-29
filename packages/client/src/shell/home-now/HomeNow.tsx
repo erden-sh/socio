@@ -20,7 +20,7 @@ import { HomeContext, type HomeState } from './home-context';
 import { ShortcutsDialog } from './shortcuts-dialog';
 import { BlockData, LISTS, PLACES } from './surface/blocks';
 import { Gallery } from './surface/Gallery';
-import { useLayoutDoc, without } from './surface/model';
+import { drawnLayout, useLayoutDoc, without } from './surface/model';
 import { usePlaceText } from './surface/place-text';
 import { Say } from './surface/Say';
 import { Surface, type SurfaceHandle } from './surface/Surface';
@@ -148,13 +148,15 @@ function PersonHome() {
     const ready = settled || known.every((widget) => !LISTS.has(widget.type));
 
     /** A gesture while a proposal shows keeps the proposal with it: what is seen is what is saved. */
-    const save: typeof commit = (next, label, from, touched, moved = []) => {
+    const save: typeof commit = (next, label, from, touched, moved = [], seen = layout.stored) => {
         commit(
             next,
             label,
-            arranged ? layout.doc : from,
+            // With a proposal on show, what changed is measured from the page under it.
+            arranged ? drawnLayout(seen) : from,
             [...(arranged?.touched ?? []), ...touched],
             [...(arranged?.moved ?? []), ...moved],
+            seen,
         );
         setProposal(undefined);
     };
@@ -345,6 +347,7 @@ function PersonHome() {
                             visible={visible}
                             totals={totals}
                             commit={save}
+                            stored={layout.stored}
                             phone={phone}
                             showing={proposal}
                             onChooseShortcuts={setChoosing}

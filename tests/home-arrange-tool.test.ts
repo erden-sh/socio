@@ -65,5 +65,6 @@ it('builds a later call in the same turn on what an earlier one proposed', async
     await call({ operations: [{ op: 'add', place: 'issue-chart' }] });
     const wider = await call({ operations: [{ op: 'width', place: 'issue-chart', columns: 12 }] });
     expect(wider.refused).toEqual([]);
-    expect(wider.operations).toHaveLength(1);
+    // The whole proposal, so a chat's latest card stands on its own.
+    expect(wider.operations).toMatchObject([{ op: 'add' }, { op: 'width' }]);
 });
