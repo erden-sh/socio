@@ -369,7 +369,40 @@ it('opens a month of a level by the date of what it opens to', async () => {
     const sources = { pay: { dataset: f.sales, table: 'payments' } };
     const plain = await f.make(monthly, { sources }, rows);
     expect((await opened(plain, '2026-11-01')).rows).toMatchObject([{ values: { n: 1 } }]);
-    // What a level is now isn't what it was in that month.
-    const level = await f.make(monthly, {}, { ...open, window: OCTOBER_ON });
-    await expect(opened(level, '2026-11-01')).rejects.toMatchObject({ code: 'dashboards.no_detail' });
+});
+
+it('leaves a level empty in what a month opens to, and gives the figures beside it', async () => {
+    const f = await world();
+    await f.keep('2026-10-31', [{ group: 'n', value: 300 }]);
+    await f.keep('2026-11-30', [{ group: 'n', value: 400 }]);
+    const both = ['open_orders', 'gross_sales'];
+    const dated = { window: OCTOBER_ON, bucket: 'month', groupBy: ['region'] };
+    const row = async (id: string, more: Json = {}) => {
+        const { columns } = await f.result(id);
+        const cells = columns.flatMap(({ role }) => (role === 'time' ? ['2026-11-01'] : role === 'group' ? ['n'] : []));
+        const body = { block: 'b', row: JSON.stringify(cells), ...more };
+        const { answer } = await f.dashboards.detail('alice', id, body as never, undefined, true);
+        expect(answer).toMatchObject({ status: 'ok' });
+        return (answer as { result: SpecResult }).result;
+    };
+    const why = { notSampled: { never: 'filtered' } };
+    // From a table of a level alone, and from one with a metric beside it.
+    for (const table of [open, { metrics: both }, { metrics: both.toReversed() }]) {
+        for (const detail of [{ metrics: both }, { metrics: both.toReversed() }]) {
+            const id = await f.make({ ...table, ...dated }, {}, { ...detail, window: OCTOBER_ON });
+            const { totals, totalsRecorded } = await row(id);
+            expect(totals).toEqual({ open_orders: null, gross_sales: 500 });
+            expect(totalsRecorded).toEqual({ open_orders: why });
+        }
+        // What it is now isn't what it was in that month: its table isn't read for it.
+        const alone = await f.make({ ...table, ...dated }, {}, { ...open, window: OCTOBER_ON });
+        expect(await row(alone)).toMatchObject({
+            totals: { open_orders: null },
+            totalsRecorded: { open_orders: why },
+        });
+    }
+    // Compared, the sales are still held against the month before.
+    const compared = { metrics: both, window: OCTOBER_ON, compare: 'previous' };
+    const { totals } = await row(await f.make({ ...open, ...dated }, {}, compared));
+    expect(totals).toMatchObject({ open_orders: null, 'open_orders:previous': null, gross_sales: 500 });
 });

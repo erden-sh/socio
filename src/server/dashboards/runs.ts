@@ -747,7 +747,8 @@ export class DashboardRuns {
     /**
      * Everything a query over metrics reads (`readsOf`): each from its table, or a
      * level's past from its samples. `opened`: for a table's row alone, which narrows
-     * each read by `exact`. No sample is of some of a level's rows.
+     * each read by `exact`. No sample is of some of a level's rows; and in a row of
+     * certain dates (`onDates`) a level is empty today too: what it is now isn't of them.
      */
     private reading(
         who: string | DataReader,
@@ -756,12 +757,18 @@ export class DashboardRuns {
         values: ParamValues,
         ctx: ResolveContext,
         how: RunHow,
-        opened?: { earlier: Earlier | undefined; ranges: readonly ClosedRange[]; exact: ReadonlyArray<RowGroup[]> },
+        opened?: {
+            earlier: Earlier | undefined;
+            ranges: readonly ClosedRange[];
+            exact: ReadonlyArray<RowGroup[]>;
+            onDates: boolean;
+        },
     ): { reads: Read[]; earlier: Earlier | undefined; choices: () => LevelBlock['choices'] } {
         const dates = datesOf(def, plan, values, ctx);
         const earlier = opened ? opened.earlier : earlierOf(plan, dates, how.at);
         const { levels } = this.ports;
-        const block = dates && levels ? levelBlock(plan, dates, ctx.workspaceTimeZone, how.at) : undefined;
+        const block =
+            dates && levels ? levelBlock(plan, dates, ctx.workspaceTimeZone, how.at, opened?.onDates) : undefined;
         const asked = opened && plan.dated ? { ...plan, dated: { ...plan.dated, filtered: true as const } } : plan;
         const own = plan.reads.length;
         const reads = readsOf(plan, earlier, opened?.ranges).map(({ query, scope }, i): Read => {
@@ -776,10 +783,12 @@ export class DashboardRuns {
                 return async () => ({ status: 'error', code: DASHBOARD_RUN_CODES.specProblems });
             }
             const range = i < own ? undefined : (opened?.ranges[i - own] ?? earlier!.range);
-            return block
-                ? (free) =>
-                      readLevel(levels!, who, asked, { read, use: plan.uses[i % own]! }, block, range, () => now(free))
-                : now;
+            if (!block) {
+                return now;
+            }
+            const one = { read, use: plan.uses[i % own]! };
+            return (free) =>
+                readLevel(levels!, who, asked, one, block, range, opened?.onDates ? undefined : () => now(free));
         });
         return { reads, earlier, choices: () => block?.choices };
     }
@@ -805,10 +814,8 @@ export class DashboardRuns {
             plan.reads.flatMap((read, i): Array<[number, Read]> => {
                 const of = { read, use: plan.uses[i]! };
                 // Its dates don't have today in them: its table isn't asked.
-                const never = () =>
-                    Promise.resolve({ status: 'error' as const, code: DASHBOARD_RUN_CODES.queryFailed });
                 return block && read.kind === 'balance'
-                    ? [[i, () => readLevel(levels!, who, whole, of, block, undefined, never)]]
+                    ? [[i, () => readLevel(levels!, who, whole, of, block, undefined, undefined)]]
                     : [];
             }),
         );
@@ -1067,11 +1074,12 @@ export class DashboardRuns {
             const place = placeIn(query, undatedTable(shown) ? tableFor(shown, query) : shown);
             return place ? this.query(who, def, block.detail.query, values, ctx, how, { exact: place }) : 'no_detail';
         }
-        const places = opened.reads.map(({ query, kind }) => {
-            const place = placeIn(query, tableFor(shown, query));
-            // What a level is now isn't what it was on the row's dates.
-            return opened.dated && kind === 'balance' && place?.some((group) => 'time' in group) ? null : place;
-        });
+        const onDates = !!opened.dated && parent.result.columns.some(({ role }) => role === 'time');
+        const placed = opened.reads.map(({ query, kind }) =>
+            onDates && kind === 'balance' ? undefined : placeIn(query, tableFor(shown, query)),
+        );
+        // A level isn't read for a row of certain dates: its place is only what the others' dates are compared by.
+        const places = placed.map((place) => (place === undefined ? (placed.find((one) => one) ?? []) : place));
         if (!places.every((place) => place !== null)) {
             return 'no_detail';
         }
@@ -1087,7 +1095,7 @@ export class DashboardRuns {
         const same = ranges.every((range) => isDeepStrictEqual(range, ranges[0]));
         const earlier = compared && ranges.length ? { ...compared, ...(same ? { range: ranges[0]! } : {}) } : undefined;
         const exact = [...places, ...beside.map((place) => place.exact)];
-        const detail = this.reading(who, def, opened, values, ctx, how, { earlier, ranges, exact });
+        const detail = this.reading(who, def, opened, values, ctx, how, { earlier, ranges, exact, onDates });
         const answers = await Promise.all(detail.reads.map((read) => read()));
         return mergedAnswer(opened, answers, earlier, detail.choices());
     }
