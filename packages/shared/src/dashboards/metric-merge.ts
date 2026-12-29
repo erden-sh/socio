@@ -12,8 +12,10 @@
  * - After a read that was cut short it stays empty, since the row may be among
  *   those left out. The result then says it is `truncated`.
  * - Where no read has a value, all of them stay empty, as each does alone.
+ *
+ * Each empty figure comes with its reason (`EmptyReason`).
  */
-import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
+import type { EmptyFigures, EmptyReason, SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
 import type { MeasureExpr, QuerySort } from '../dataset-query/spec.js';
 import { ratioFigure } from '../metrics/query.js';
 import type { MetricUnit } from '../metrics/units.js';
@@ -36,30 +38,49 @@ function figureColumn(metric: string, unit: MetricUnit): SpecColumn {
         : { ...column, kind: unit.unit === 'percent' ? 'percent' : 'number' };
 }
 
-/** The figures of one row from each read's values there: `undefined` where a read has no row. */
+/** A figure, or why it is empty; neither when that can't be told. */
+type Figure = { value: SpecCell; why?: EmptyReason };
+
+/** The figures of one row from each read's values there (`undefined` where a read has no row), and why the empty ones are. */
 function figuresOf(
     { reads, figures }: MetricPlan,
     results: readonly SpecResult[],
     values: ReadonlyArray<Values | undefined>,
-): Record<string, SpecCell> {
-    const cells = reads.map(({ metric }, i) => values[i]?.[metric] ?? null);
-    const some = cells.some((cell) => cell !== null);
-    /** Whether a figure is empty for want of knowing it, not of rows to count. */
-    const unknown = reads.map(({ rows }, i) => {
+): { values: Record<string, SpecCell>; empty?: EmptyFigures } {
+    /** Each read's own figure, before any is taken for 0. */
+    const found = reads.map(({ metric, kind, rows, coarse }, i): Figure => {
         const row = values[i];
-        return cells[i] === null && (row ? rows.some((count) => Number(row[count] ?? 0) > 0) : results[i]!.truncated);
-    });
-    const figure = (of: MetricFigure): SpecCell => {
-        if ('read' in of) {
-            const { read } = of;
-            return cells[read] ?? (some && !unknown[read] && reads[read]!.kind !== 'balance' ? 0 : null);
+        const value = row?.[metric] ?? null;
+        if (value !== null) {
+            return { value };
         }
-        const { numerator, denominator } = of;
+        if (row ? rows.some((count) => Number(row[count] ?? 0) > 0) : results[i]!.truncated) {
+            return { value, ...(!row ? { why: 'cut_short' } : coarse ? {} : { why: 'no_amounts' }) };
+        }
+        return { value, why: kind === 'balance' ? 'no_level' : 'no_rows' };
+    });
+    const some = found.some(({ value }) => value !== null);
+    const figure = (of: MetricFigure): Figure => {
+        if ('read' in of) {
+            const own = found[of.read]!;
+            return some && own.why === 'no_rows' ? { value: 0 } : own;
+        }
+        const [top, bottom] = [found[of.numerator]!, found[of.denominator]!];
+        const unknown = [top, bottom].find(({ value, why }) => value === null && why !== 'no_rows');
+        if (unknown) {
+            return unknown;
+        }
         // A whole number past 2^53 comes as its digits; a ratio needs no more than a double of it.
-        const [top, bottom] = [cells[numerator]!, cells[denominator]!].map((c) => (c === null ? null : Number(c)));
-        return unknown[numerator] || unknown[denominator] ? null : ratioFigure(top!, bottom!, reads[numerator]!.kind);
+        const [over, under] = [top, bottom].map(({ value }) => (value === null ? null : Number(value)));
+        const value = ratioFigure(over!, under!, reads[of.numerator]!.kind);
+        return value === null ? { value, why: over === null && under === null ? 'no_rows' : 'no_divisor' } : { value };
     };
-    return Object.fromEntries(figures.map((of) => [of.metric, figure(of)]));
+    const all = figures.map((of) => [of.metric, figure(of)] as const);
+    const empty = all.flatMap(([metric, { why }]) => (why ? [[metric, why] as const] : []));
+    return {
+        values: Object.fromEntries(all.map(([metric, { value }]) => [metric, value])),
+        ...(empty.length ? { empty: Object.fromEntries(empty) } : {}),
+    };
 }
 
 /** What a read left out of its figure (`SpecResult.excluded`): its value over what it left out of each measure. */
@@ -169,12 +190,14 @@ function mergeRows(
     });
     const rows = [...found.values()].map((same): SpecRow => {
         const present = same.filter((part) => part !== undefined);
-        const values = same.map((part) => part?.row.values);
+        const { values, empty } = figuresOf(
+            plan,
+            results,
+            same.map((part) => part?.row.values),
+        );
         return {
-            values: {
-                ...Object.fromEntries(dims.map((dim, i) => [dim, present[0]!.at[i]!])),
-                ...figuresOf(plan, results, values),
-            },
+            values: { ...Object.fromEntries(dims.map((dim, i) => [dim, present[0]!.at[i]!])), ...values },
+            ...(empty ? { empty } : {}),
             ...(present.some(({ row }) => row.partial) ? { partial: true as const } : {}),
             ...(present.some(({ row }) => row.unverified) ? { unverified: true as const } : {}),
         };
@@ -235,7 +258,11 @@ export function mergeMetricResults(plan: MetricPlan, results: readonly SpecResul
     const users = Object.assign({}, ...results.map((result) => result.users)) as NonNullable<SpecResult['users']>;
     const lists = results.map((result) => partsOf(result.rows, kept(result, dims)));
     // The totals are whole even when the rows were cut short.
-    const totals = results.map((result) => result.totals ?? {});
+    const totals = figuresOf(
+        plan,
+        results,
+        results.map((result) => result.totals ?? {}),
+    );
     return {
         engine: first.engine,
         columns: [
@@ -243,7 +270,8 @@ export function mergeMetricResults(plan: MetricPlan, results: readonly SpecResul
             ...plan.figures.map(({ metric, unit }) => figureColumn(metric, unit)),
         ],
         rows: mergeRows(plan, results, lists, dims, plan.sort),
-        totals: figuresOf(plan, results, totals),
+        totals: totals.values,
+        ...(totals.empty ? { totalsEmpty: totals.empty } : {}),
         ...(subtotals.length ? { subtotals: Object.fromEntries(subtotals) as SpecResult['subtotals'] } : {}),
         ...(excluded.length
             ? {

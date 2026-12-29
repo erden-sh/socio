@@ -184,6 +184,16 @@
         "running": "Changing a dashboard",
         "done": "Changed a dashboard"
     },
+    "list-metrics": {
+        "running": "Looking for metrics",
+        "done": "Looked for metrics",
+        "detail": "about “{{words}}”"
+    },
+    "read-metric": {
+        "running": "Reading",
+        "done": "Read",
+        "none": "a metric"
+    },
     "list-views": {
         "running": "Listing views",
         "done": "Listed views",

@@ -8,7 +8,7 @@ import { formatLimit, formatMoment, formatShare } from '@socio/shared/dashboards
 import {
     DASHBOARD_SCHEMA_PATH,
     dashboardDefinitionJsonSchema,
-    withSchemaRef,
+    withoutSchemaRef,
     checkDashboardDefinition,
     utf8Length,
     DASHBOARD_BLOCK_TYPES,
@@ -965,11 +965,11 @@ describe('route bodies', () => {
 describe('the definition’s JSON Schema ($schema)', () => {
     const base = () => structuredClone(salesDashboard) as Record<string, unknown>;
 
-    it('accepts the served path or that path on any origin, and keeps it', () => {
+    it('accepts the served path or that path on any origin, and never keeps it', () => {
         for (const ref of [DASHBOARD_SCHEMA_PATH, `https://socio.example.com${DASHBOARD_SCHEMA_PATH}`]) {
             const checked = checkDashboardDefinition({ ...base(), $schema: ref });
             expect(checked.ok).toBe(true);
-            expect(checked.ok && checked.definition.$schema).toBe(ref);
+            expect(checked).toEqual(checkDashboardDefinition(base()));
         }
     });
 
@@ -980,13 +980,19 @@ describe('the definition’s JSON Schema ($schema)', () => {
         expect(checkDashboardDefinition(base()).ok).toBe(true);
     });
 
+    it('takes it off the top level only, and leaves alone what isn’t a definition', () => {
+        const kept = { schema: 1, blocks: { $schema: 'a name' } };
+        expect(withoutSchemaRef({ $schema: 'x', ...kept })).toEqual(kept);
+        expect(withoutSchemaRef(kept)).toBe(kept);
+        expect([null, 'x', 7].map(withoutSchemaRef)).toEqual([null, 'x', 7]);
+    });
+
     it('generates a schema from the definition, with the version’s address', () => {
         const json = dashboardDefinitionJsonSchema() as { $id: string; properties: Record<string, unknown> };
         expect(json.$id).toBe(DASHBOARD_SCHEMA_PATH);
         expect(Object.keys(json.properties)).toEqual(
             expect.arrayContaining(['$schema', 'schema', 'blocks', 'sources']),
         );
-        expect(withSchemaRef<{ $schema?: string }>({}).$schema).toBe(DASHBOARD_SCHEMA_PATH);
     });
 
     it('describes the fields, which editors show on hover', () => {

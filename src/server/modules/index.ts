@@ -18,6 +18,7 @@ import { dashboardsModule } from '../dashboards/module.js';
 import { makeDataModule } from '../dataspace/module.js';
 import { dispatchSchema } from '../dispatch/migrations.js';
 import { helpDocsModule } from '../docs/module.js';
+import { erdenModule } from '../erden/module.js';
 import { flagsModule } from '../flags/module.js';
 import { gatewayModule } from '../gateway/module.js';
 import { githubModule } from '../github/module.js';
@@ -89,6 +90,7 @@ export const serverModules = [
     chatNamesModule,
     dashboardsModule,
     metricsModule,
+    erdenModule,
     helpDocsModule,
 ] as const satisfies readonly ServerModule[];
 
