@@ -4,10 +4,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import type { ErdenProjectWords } from '@socio/shared/erden/api';
+
 import { tokenLines } from '../src/lib/code-lines';
 import { ProjectPage } from '../src/modules/erden/ProjectPage';
 
-// A project's page: its files, one at a time, and what an earlier save held.
+// A project's page: what it says in words, its files, one at a time, and what an earlier save held.
 
 declare global {
     var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -17,6 +19,33 @@ const NOW = {
     'words.shapes.ttl': ':Rule a :Shape .\n',
     'words.ttl': ':Pen a :Thing .\n:Pen :says """one\ntwo""" .\n',
 };
+const WORDS: ErdenProjectWords['words'] = {
+    words: [
+        {
+            kind: 'class',
+            name: 'Customer',
+            label: { text: 'cliente', lang: 'es' },
+            meaning: { text: 'Someone who bought something.' },
+            also: [{ file: 'shops.ttl', labels: [], meanings: [{ text: 'Someone with an account.' }] }],
+            kindOf: [{ text: 'Party' }],
+            rules: [{ rule: 0 }],
+            moreRules: 0,
+        },
+        {
+            kind: 'class',
+            name: 'ActiveCustomer',
+            also: [],
+            kindOf: [{ text: 'cliente', lang: 'es', word: 0 }],
+            rules: [{ rule: 1 }, { rule: 0, from: { text: 'cliente', lang: 'es', word: 0 } }],
+            moreRules: 2,
+        },
+        { kind: 'property', name: 'price', also: [], kindOf: [], rules: [], moreRules: 0 },
+    ],
+    rules: [{ text: 'Has a name.' }, { text: 'Bought lately.' }],
+    moreWords: 1,
+    rest: true,
+};
+let words: () => Response;
 let refusal: Response | undefined;
 let archivedAt: number | null;
 let host: HTMLDivElement;
@@ -26,9 +55,13 @@ let router: ReturnType<typeof createMemoryRouter>;
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     refusal = undefined;
+    words = () => Response.json({ revision: 3, words: WORDS });
     archivedAt = null;
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
         const url = new URL(String(input), 'https://socio.example.com');
+        if (url.pathname.endsWith('/words')) {
+            return words();
+        }
         if (url.pathname.endsWith('/saves')) {
             return Response.json({
                 saves: [
@@ -64,7 +97,7 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-const show = async (at = '/erden/p1') => {
+const show = async (at = '/erden/p1?file=words.ttl') => {
     router = createMemoryRouter([{ path: '/erden/:id', element: <ProjectPage id="p1" /> }], { initialEntries: [at] });
     await act(async () => root.render(<RouterProvider router={router} />));
 };
@@ -77,9 +110,69 @@ const press = (name: string | RegExp) =>
     });
 const lines = () => [...host.querySelectorAll('[data-slot="code-lines"] code')].map((line) => line.textContent);
 
-it('opens on the words, a line at a time, and goes to the rules', async () => {
+it('says first what the words mean, all of it in view', async () => {
+    await show('/erden/p1');
+    const said = [...host.querySelectorAll<HTMLElement>('[data-slot="erden-word"]')];
+    expect(said.map((word) => [...word.children].map((line) => line.textContent))).toEqual([
+        [
+            'cliente',
+            'A kind of Party',
+            'Someone who bought something.',
+            'Also defined in shops.ttlSomeone with an account.',
+            'Has a name.',
+        ],
+        [
+            'ActiveCustomer',
+            'A kind of cliente',
+            'Bought lately.Has a name. from cliente',
+            '2 more rules are in the files.',
+        ],
+        ['price'],
+    ]);
+    expect(said[0]!.querySelector('h3 [lang]')!.getAttribute('lang')).toBe('es');
+    expect(said[1]!.querySelector('h3')!.className).toContain('text-muted-foreground');
+    const text = host.querySelector('[data-slot="erden-words"]')!.textContent;
+    expect(text).toContain('What is said of themprice');
+    expect(text).toContain('1 more word is in the files.');
+    expect(host.querySelector('[data-slot="erden-words"] details, [data-slot="erden-words"] [hidden]')).toBeNull();
+});
+
+it('leads from a word to the broader one, to where else it is defined and to the files', async () => {
+    HTMLElement.prototype.scrollIntoView = () => {};
+    await show('/erden/p1');
+    await press('cliente');
+    expect(document.activeElement).toBe(host.querySelector('[data-slot="erden-word"]'));
+    const link = [...host.querySelectorAll('a')].find((a) => a.textContent === 'shops.ttl');
+    expect(link!.getAttribute('href')).toBe('/erden/p1?file=shops.ttl');
+    await press('shown in the files');
+    expect(router.state.location.search).toBe('?file=words.ttl');
+    expect(lines()).toHaveLength(3);
+    await press('Words');
+    expect(router.state.location.search).toBe('');
+    expect(host.querySelectorAll('[data-slot="erden-word"]')).toHaveLength(3);
+});
+
+it('opens the files when the words take too long, and tries again when they fail', async () => {
+    words = () => Response.json({ revision: 3, words: null });
+    await show('/erden/p1');
+    expect(host.querySelector('[role="status"]')!.textContent).toContain('takes too long');
+    expect(lines()).toHaveLength(3);
+    act(() => root.unmount());
+    root = createRoot(host);
+    words = () => Response.json({ error: 'Busy.', code: 'erden.words_busy' }, { status: 429 });
+    await show('/erden/p1');
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    words = () => Response.json({ revision: 3, words: WORDS });
+    await press('Try again');
+    expect(host.querySelectorAll('[data-slot="erden-word"]')).toHaveLength(3);
+});
+
+it('shows a file a line at a time, and goes to another', async () => {
     await show();
-    expect([...host.querySelectorAll('nav a')].map((a) => a.textContent)).toEqual(['words.ttl', 'words.shapes.ttl']);
+    expect([...host.querySelectorAll('[data-slot="erden-files"] a')].map((a) => a.textContent)).toEqual([
+        'words.ttl',
+        'words.shapes.ttl',
+    ]);
     expect(lines()).toEqual([':Pen a :Thing .\n', ':Pen :says """one\n', 'two""" .\n']);
     await press('words.shapes.ttl');
     expect(router.state.location.search).toBe('?file=words.shapes.ttl');

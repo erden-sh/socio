@@ -33,7 +33,9 @@
         "failed": "The project couldn’t be read. Try again in a moment.",
         "files": "Files",
         "no-files": "This project has no files yet.",
-        "address": "Its words are under"
+        "address": "Its words are under",
+        "views": "Ways to read the project",
+        "words": "Words"
     },
     "file": {
         "words": "What words mean",
@@ -52,6 +54,22 @@
     "earlier": {
         "line": "You are reading an earlier save.",
         "back": "Read the newest"
+    },
+    "words": {
+        "kind-of": "A kind of <words/>",
+        "also": "Also defined in <file/>",
+        "rules": "Rules",
+        "from": "from <word/>",
+        "properties": "What is said of them",
+        "none": "The files of this project declare no words yet.",
+        "rest": "What can’t be put in words is <files>shown in the files</files>.",
+        "too-long": "Putting this project in words takes too long. Here are its files.",
+        "failed": "The words couldn’t be read. Try again in a moment.",
+        "again": "Try again",
+        "more_one": "{{count, number}} more word is in the files.",
+        "more_other": "{{count, number}} more words are in the files.",
+        "more-rules_one": "{{count, number}} more rule is in the files.",
+        "more-rules_other": "{{count, number}} more rules are in the files."
     },
     "problems": {
         "check_failed": "Erden found a problem and didn’t say more.",

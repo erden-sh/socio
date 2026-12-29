@@ -3,8 +3,13 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 
 import { useTranslation } from '@socio/i18n/react';
-import { ERDEN_SHAPES_SUFFIX, type ErdenProject, type ErdenProjectSave } from '@socio/shared/erden/api';
-import { compareText, dateTimeFormat } from '@socio/shared/locale';
+import {
+    ERDEN_SHAPES_SUFFIX,
+    erdenFilesInOrder,
+    type ErdenProject,
+    type ErdenProjectSave,
+} from '@socio/shared/erden/api';
+import { dateTimeFormat } from '@socio/shared/locale';
 import { MODULE_IDS } from '@socio/shared/modules';
 import { turtleTokens } from '@socio/shared/text/turtle-tokens';
 
@@ -16,6 +21,8 @@ import { LocalTime } from '../../lib/local-time';
 import { useCrumbTitle } from '../../shell/crumb-title';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
+import { ProjectWords } from './ProjectWords';
+
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -23,14 +30,11 @@ import { Skeleton } from '@/components/ui/skeleton';
 const COPIED_MS = 2000;
 const moment = (at: number) => dateTimeFormat({ dateStyle: 'medium', timeStyle: 'short' }).format(at);
 const isRules = (file: string) => file.endsWith(ERDEN_SHAPES_SUFFIX);
-/** The words before the rules about them. */
-const inOrder = (files: Record<string, string>) =>
-    Object.keys(files).sort((a, b) => Number(isRules(a)) - Number(isRules(b)) || compareText(a, b));
 
 /**
- * `/erden/:id`: a project's files to read, copy and download, as they are now
- * or as an earlier save left them. `?file=` and `?save=` in the address say
- * which, so a link shows the same.
+ * `/erden/:id`: what a project says in words, and its files to read, copy and
+ * download, as they are now or as an earlier save left them. `?file=` (none:
+ * the words) and `?save=` in the address say which, so a link shows the same.
  */
 export function ProjectPage({ id }: { id: string }) {
     const { t } = useTranslation(['erden']);
@@ -64,7 +68,7 @@ export function ProjectPage({ id }: { id: string }) {
     const known = shown?.project;
     const { project, error } = shown?.save === save ? shown : {};
     useCrumbTitle(id, known?.name ?? '');
-    const files = project ? inOrder(project.files) : [];
+    const files = project ? erdenFilesInOrder(project.files) : [];
     const asked = search.get('file') ?? '';
     const file = files.includes(asked) ? asked : files[0];
     /** The same page with another file or save, the rest of the address as it is. */
@@ -82,6 +86,30 @@ export function ProjectPage({ id }: { id: string }) {
     const listed = Array.isArray(saves) ? saves : [];
     const earlier =
         save && save !== String(listed[0]?.revision) ? listed.find((s) => String(s.revision) === save) : undefined;
+
+    const reading = project && file && (
+        <>
+            <nav
+                aria-label={t('erden:project.files')}
+                data-slot="erden-files"
+                className="flex max-h-44 flex-wrap gap-1 overflow-y-auto"
+            >
+                {files.map((name) => (
+                    <Link
+                        key={name}
+                        to={to({ file: name })}
+                        replace
+                        preventScrollReset
+                        aria-current={name === file ? 'true' : undefined}
+                        className="rounded-lg px-3 py-1.5 font-mono text-xs wrap-anywhere text-muted-foreground hover:bg-accent hover:text-foreground aria-[current]:bg-accent aria-[current]:text-foreground max-[700px]:py-3"
+                    >
+                        {name}
+                    </Link>
+                ))}
+            </nav>
+            <ProjectFile key={`${project.revision}:${file}`} name={file} text={project.files[file]!} />
+        </>
+    );
 
     return (
         <WorkspacePage
@@ -117,28 +145,35 @@ export function ProjectPage({ id }: { id: string }) {
                             </p>
                         ) : (
                             <>
-                                <nav
-                                    aria-label={t('erden:project.files')}
-                                    className="flex max-h-44 flex-wrap gap-1 overflow-y-auto"
-                                >
-                                    {files.map((name) => (
+                                <nav aria-label={t('erden:project.views')} className="flex gap-4 border-b text-sm">
+                                    {(
+                                        [
+                                            [t('erden:project.words'), to({ file: '' }), !asked],
+                                            [t('erden:project.files'), to({ file }), !!asked],
+                                        ] as const
+                                    ).map(([name, target, open]) => (
                                         <Link
                                             key={name}
-                                            to={to({ file: name })}
-                                            replace
+                                            to={target}
                                             preventScrollReset
-                                            aria-current={name === file ? 'true' : undefined}
-                                            className="rounded-lg px-3 py-1.5 font-mono text-xs wrap-anywhere text-muted-foreground hover:bg-accent hover:text-foreground aria-[current]:bg-accent aria-[current]:text-foreground max-[700px]:py-3"
+                                            aria-current={open ? 'page' : undefined}
+                                            className="-mb-px border-b-2 border-transparent py-2 text-muted-foreground hover:text-foreground aria-[current]:border-primary aria-[current]:font-medium aria-[current]:text-foreground max-[700px]:py-3"
                                         >
                                             {name}
                                         </Link>
                                     ))}
                                 </nav>
-                                <ProjectFile
-                                    key={`${project.revision}:${file}`}
-                                    name={file}
-                                    text={project.files[file]!}
-                                />
+                                {asked ? (
+                                    reading
+                                ) : (
+                                    <ProjectWords
+                                        key={save}
+                                        id={id}
+                                        save={save}
+                                        toFile={(name = file) => to({ file: name })}
+                                        otherwise={reading}
+                                    />
+                                )}
                             </>
                         )}
                         {known && (
