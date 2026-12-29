@@ -37,6 +37,7 @@
  * by a new ratio, while what names a version of it still reads that version.
  * Its name stays its own, and its owner can restore it.
  */
+import { DataError } from '@socio/foundation/dataspace/data-error';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 import {
@@ -114,6 +115,14 @@ export class MetricError extends Error {
     }
 }
 const notFound = () => new MetricError('There is no such metric.', 404, METRIC_ROUTE_CODES.notFound);
+const tooManySteps = () =>
+    new MetricError(
+        'This range has too many steps to show them all. Choose a shorter range or longer steps.',
+        400,
+        METRIC_ROUTE_CODES.tooManySteps,
+    );
+/** The runner's own refusal of more steps than it fills, with advice for a query and not for this. */
+const TOO_MANY_BUCKETS = 'dataspace.spec_too_many_buckets';
 const invalid = (problems: MetricProblem[]) =>
     new MetricError('This metric has problems.', 400, METRIC_ROUTE_CODES.invalid, { problems });
 
@@ -709,11 +718,7 @@ export class Metrics {
             zeroFilledMeasures(def),
         );
         if (stepped && result.truncated) {
-            throw new MetricError(
-                'This range has too many steps to show them all. Choose a shorter range or longer steps.',
-                400,
-                METRIC_ROUTE_CODES.tooManySteps,
-            );
+            throw tooManySteps();
         }
         // A whole number past 2^53 comes as its digits: the nearest number is close enough to look at.
         const number = (value: unknown) => {
@@ -769,7 +774,11 @@ export class Metrics {
         zeroFilled?: readonly string[],
     ): Promise<SpecResult> {
         const body = { spec: { ...spec, timeZone: this.ports.workspaceTimeZone() } };
-        const answer = await this.ports.specs.run(reader, body, 'dashboard', at, undefined, zeroFilled);
+        const answer = await this.ports.specs
+            .run(reader, body, 'dashboard', at, undefined, zeroFilled)
+            .catch((error: unknown) => {
+                throw error instanceof DataError && error.code === TOO_MANY_BUCKETS ? tooManySteps() : error;
+            });
         if ('ok' in answer) {
             throw invalid(answer.problems);
         }

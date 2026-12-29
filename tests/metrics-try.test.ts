@@ -130,6 +130,11 @@ it('refuses a range with more steps than it can show, and never leaves some out'
     for (const definition of [net(f.sales), rate()]) {
         const tooMany = { status: 400, code: 'metrics.too_many_steps' };
         await expect(f.service.try('alice', { definition, range, bucket: 'day' })).rejects.toMatchObject(tooMany);
+        // Past what the runner fills at all, it is the same refusal.
+        const ages = { between: ['2000-01-01', '2026-12-31'] as [string, string] };
+        const refused = await f.service.try('alice', { definition, range: ages, bucket: 'day' }).catch((e) => e);
+        expect(refused).toMatchObject(tooMany);
+        expect(refused.message).not.toContain('fill');
         expect((await f.service.try('alice', { definition, range, bucket: 'month' })).series).toHaveLength(24);
         expect((await f.service.try('alice', { definition, range })).value).not.toBeNull();
     }
