@@ -121,8 +121,8 @@ export function snap(rect: Rect, others: readonly Rect[], reach: number): { x: n
     return { x: along('x'), y: along('y'), guides };
 }
 
-/** The zoom the canvas goes between. */
-export const ZOOM = { least: 0.25, most: 2 };
+/** The zoom the canvas goes between: the least shows the widest and tallest a layout can be stored. */
+export const ZOOM = { least: 0.01, most: 2 };
 
 /** The camera that shows all of `all` in a view so big, with room around it, at full size at most. */
 export function fitCamera(all: Rect, width: number, height: number) {
