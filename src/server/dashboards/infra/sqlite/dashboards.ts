@@ -246,6 +246,16 @@ export class SqliteDashboards implements DashboardRepository {
         });
     }
 
+    async pinnedVersions() {
+        const rows = await this.db
+            .selectDistinct({ versionId: dashboardMetrics.versionId })
+            .from(dashboardMetrics)
+            .innerJoin(d, eq(d.id, dashboardMetrics.dashboardId))
+            .where(and(eq(d.status, 'published'), isNull(d.deletedAt)))
+            .all();
+        return rows.map(({ versionId }) => versionId);
+    }
+
     async versions(id: string) {
         const rows = await this.db
             .select({

@@ -118,6 +118,9 @@ it('layers default, env, instance, plan and workspace, most specific last', () =
     expect(evaluateFlag(ga, narrowed, carol, false).enabled).toBe(true);
     expect(evaluateFlag(ga, narrowed, alice, false).enabled).toBe(true); // An admin too since the operator role was retired (CB-390).
     expect(evaluateFlag(ga, narrowed, { userId: 'dan' }, false).enabled).toBe(false);
+    // On for somebody: a rule that names a role or a person, unless a later layer turns it off for all.
+    expect(evaluateFlag(ga, narrowed, 'anyone', false).enabled).toBe(true);
+    expect(evaluateFlag(ga, { ...narrowed, workspace: nobody }, 'anyone', false).enabled).toBe(false);
 });
 
 it('stops at a locked instance rule and a plan that leaves a flag out', () => {
@@ -477,6 +480,7 @@ it('never lists or turns on a dev flag in a customer deployment, through any rou
         expect(shell).not.toHaveProperty('internal');
     }
     expect(flags.enabled('beta-only' as FlagKey, 'alice')).toBe(false);
+    expect(flags.anyone('beta-only' as FlagKey)).toBe(false);
     expect(flags.toolsOff('alice').has('lab_tool')).toBe(true);
     const state = (await (await alice('/flags')).json()) as FlagsAdminState;
     expect(state.flags.map((flag) => flag.key)).not.toContain('beta-only');

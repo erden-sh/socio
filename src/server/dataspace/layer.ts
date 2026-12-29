@@ -35,7 +35,7 @@ import {
 } from './contract.js';
 import { dataspaceViews } from './data-views.js';
 import { sharedSpecRunner } from './query-spec/run.js';
-import { declaredFields, describeSource, readerListing, readerSources } from './query-spec/sources.js';
+import { declaredFields, describeSource, fieldKinds, readerListing, readerSources } from './query-spec/sources.js';
 import { validateSpec } from './query-spec/validate.js';
 import { DataSpace, type DataSpaceOptions } from './space.js';
 import { DataSpaceInstance } from './tags.js';
@@ -156,6 +156,8 @@ export const DataSpecsLive = Layer.effect(
             listing: (reader) => readerListing(space, reader),
             readsDataset: (userId, id) => space.readsDataset(userId, id),
             activePeople: () => space.viewPeople().flatMap((person) => (person.active ? [person.id] : [])),
+            longestReadMs: () => space.longestReadMs(),
+            fieldKinds: (reader, id, table) => fieldKinds(space, reader, id, table),
             describe: (reader, id) => describeSource(space, reader, id),
             declaredFields: (reader, id, table) => declaredFields(space, reader, id, table),
             run: (reader, body, surface, at, exact, figure) =>
