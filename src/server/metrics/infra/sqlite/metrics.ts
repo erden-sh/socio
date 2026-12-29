@@ -1,4 +1,4 @@
-import { and, count, desc, eq, isNotNull, isNull, max, ne, notExists, sql } from 'drizzle-orm';
+import { and, count, desc, eq, exists, isNotNull, isNull, max, ne, notExists, sql } from 'drizzle-orm';
 
 import type { SqliteData } from '@socio/data/open';
 import { canonicalJson } from '@socio/shared/metrics/definition';
@@ -221,6 +221,56 @@ export class SqliteMetrics implements MetricRepository {
                 }
             }
         });
+    }
+
+    discard(name: string, version: number, baseRevision: number) {
+        return this.write('discard metric draft', async () => {
+            const at = and(eq(v.metric, name), eq(v.version, version), isNull(v.publishedAt));
+            // Archived ones too: that is how a name nobody uses is freed.
+            const moved = await this.db
+                .update(m)
+                .set({ revision: baseRevision + 1 })
+                .where(and(named(name), eq(m.revision, baseRevision), exists(this.db.select().from(v).where(at))))
+                .run();
+            if (Number(moved.changes) === 0) {
+                return false;
+            }
+            await this.db
+                .delete(r)
+                .where(and(eq(r.metric, name), eq(r.version, version)))
+                .run();
+            await this.db.delete(v).where(at).run();
+            const left = this.db.select().from(v).where(eq(v.metric, name));
+            await this.db
+                .delete(m)
+                .where(and(eq(m.name, name), notExists(left)))
+                .run();
+            return true;
+        });
+    }
+
+    async savers(name: string, version: number) {
+        const rows = await this.db
+            .selectDistinct({ via: r.savedVia })
+            .from(r)
+            .where(and(eq(r.metric, name), eq(r.version, version)))
+            .all();
+        return rows.map((row) => row.via);
+    }
+
+    async draftsUsing(ownerUserId: string, metric: string, version: number) {
+        const part = (side: string) =>
+            sql`(json_extract(${r.definition}, ${`$.${side}.metric`}) = ${metric}
+                AND json_extract(${r.definition}, ${`$.${side}.version`}) = ${version})`;
+        const rows = await this.db
+            .select({ name: m.name })
+            .from(m)
+            .innerJoin(v, and(eq(v.metric, m.name), isNull(v.publishedAt)))
+            .innerJoin(r, and(eq(r.metric, v.metric), eq(r.version, v.version), newest))
+            .where(and(eq(m.ownerUserId, ownerUserId), sql`(${part('numerator')} OR ${part('denominator')})`))
+            .orderBy(m.name)
+            .all();
+        return rows.map((row) => row.name);
     }
 
     archive(name: string, archived: boolean, by: string, at: number, baseRevision: number) {

@@ -10,7 +10,8 @@ import { MODULE_IDS } from '@socio/shared/modules';
  *   started from.
  * - `metric_versions`: a version is one meaning; `publishedAt` is when it
  *   stopped changing, `publishedRevision` the save that went live then.
- * - `metric_revisions`: every save, never updated or deleted. A version reads
+ * - `metric_revisions`: every save, never updated. Only a draft its owner
+ *   discards is deleted, and a metric nobody published when its owner is purged. A version reads
  *   as its newest one, so a wording edit to a published version is one more
  *   row here and the words it replaced stay. `unit` is what its figures were
  *   in when it was saved: a column's settings can change under it.

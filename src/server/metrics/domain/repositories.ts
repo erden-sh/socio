@@ -105,6 +105,15 @@ export interface MetricRepository {
      */
     publish(drafts: readonly MetricPublish[], by: string, at: number): Promise<void>;
     /**
+     * A draft version deleted with its saves, and the metric with it when it
+     * was never published; false when it isn't a draft at `baseRevision`.
+     */
+    discard(name: string, version: number, baseRevision: number): Promise<boolean>;
+    /** What a version's saves came through, each once (`savedVia`). */
+    savers(name: string, version: number): Promise<Array<string | null>>;
+    /** The person's draft ratios that divide this version, by name. */
+    draftsUsing(ownerUserId: string, metric: string, version: number): Promise<string[]>;
+    /**
      * Archived, or (`archived: false`) brought back; false when it isn't at
      * `baseRevision` or already is so. `MetricMoved` when what it brings back
      * counts what another published metric does now.
