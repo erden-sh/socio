@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import Svg, { Circle, Defs, G, Line, Path, Pattern, Rect, Text as SvgText } from 'react-native-svg';
 
+import { spokenNote } from '@socio/shared/dashboards/blocks';
+
 import { useSay } from '../i18n/use-t';
 import { dashboards } from '../i18n/words';
 import {
@@ -284,7 +286,7 @@ export function DashboardChart(props: { name: string; type: 'bar' | 'line'; char
                 </View>
             )}
             {chart.partialNote === null ? null : (
-                <Text variant="footnote" tone="muted">
+                <Text variant="footnote" tone="muted" accessibilityLabel={spokenNote(say(chart.partialNote))}>
                     {say(chart.partialNote)}
                 </Text>
             )}
