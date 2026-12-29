@@ -148,6 +148,20 @@ it('shows the entry to whose access it was and who manages the dataset, and name
     expect(JSON.stringify(stored)).not.toMatch(/Alice|Bob/);
 });
 
+it('still reads sensibly once the person whose access it was is deleted', async () => {
+    const f = await metricsWorld(cleanup, [{ id: 'a', amount_cents: 500 }]);
+    await (f.specs as DataSpecsShape).scheduledReads({ userId: 'bob', datasetId: f.sales, upTo: 12, what: night });
+    // As the purge leaves it: the audit keeps their id, and nobody has it any more.
+    f.db.prepare("DELETE FROM users WHERE id = 'bob'").run();
+    const [line] = f.data.auditFor('alice', { datasetId: f.sales });
+    expect(line).toMatchObject({
+        actorKind: 'system',
+        action: 'scheduled_reads',
+        detail: `${night}: up to 12 figures, with the access of someone who is gone`,
+    });
+    expect(JSON.stringify(line)).not.toMatch(/bob|undefined|null’s/i);
+});
+
 it('reads nothing the person can’t, nor once they can’t any more', async () => {
     const f = await metricsWorld(cleanup, [{ id: 'a', amount_cents: 500 }]);
     const { scheduledReads, run } = f.specs as DataSpecsShape;
