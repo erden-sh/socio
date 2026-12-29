@@ -727,10 +727,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         const known = newest();
         try {
             const read = heard(await source.read(id, stored?.tag ?? null));
-            // Lost meanwhile (a refused run or detail), or an action's answer is as new: an answer to a read
-            // begun before applies nothing.
-            const newer = read.status === 'fresh' && read.response.dashboard.version > storedVersion();
-            if (closed || gen !== generation || (took !== taken && !newer)) {
+            // Lost meanwhile (a refused run or detail): an answer to a read begun before applies nothing.
+            if (closed || gen !== generation) {
                 return 'failed';
             }
             if (droppedSince(since, read.status === 'fresh' ? read.response.dashboard.spaceId : undefined)) {
@@ -742,7 +740,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 return 'unchanged';
             }
             if (read.status === 'fresh' && newest() > known && read.response.dashboard.version < newest()) {
-                // A read that crossed this one brought a newer version: this older one shows nowhere.
+                // An action, or a read that crossed this one, brought a newer version: this older one shows nowhere.
                 if (storedVersion() < newest()) {
                     await readAgain();
                 }

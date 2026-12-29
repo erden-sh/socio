@@ -1,5 +1,3 @@
-import { writeFileSync } from 'node:fs';
-
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -33,7 +31,7 @@ import { syncSetup } from './helpers';
 // and at no moment does a screen or the list go back to an older version than
 // it showed. A failure names its seed; `trace` has the steps.
 
-const SEEDS = Number(process.env.ORDERS ?? 150);
+const SEEDS = 150;
 const STEPS = 40;
 const ID = 'db1';
 const SPACES = ['everyday', 'sales'];
@@ -446,11 +444,8 @@ describe('any order of reads, actions, losses and answers', () => {
                     wrong.push({ seed, found, trace });
                 }
             }
-            if (process.env.ORDERS_OUT) {
-                writeFileSync(`${process.env.ORDERS_OUT}-${last}.json`, JSON.stringify(wrong, null, 1));
-            }
             expect(wrong.slice(0, 1), `${wrong.length} of ${SEEDS} orders`).toEqual([]);
         },
-        600_000,
+        120_000,
     );
 });

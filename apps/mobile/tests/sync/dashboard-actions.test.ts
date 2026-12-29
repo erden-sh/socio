@@ -340,6 +340,128 @@ describe('asking', () => {
     });
 });
 
+// tests/sync/dashboard-orders.test.ts finds most of these by chance; these are the ones it can miss.
+describe('answers that cross', () => {
+    /** A list source whose answers wait to be given, in any order. */
+    const lists = () => {
+        const waiting: ((rows: readonly DashboardSummary[]) => void)[] = [];
+        const list = () =>
+            new Promise<DashboardListResponse>((resolve) => {
+                waiting.push((rows) => resolve({ schema: 1, dashboards: [...rows] }));
+            });
+        return { source: { list }, waiting };
+    };
+    /** Later than every copy these tests keep. */
+    const now = () => Date.now() + 60_000;
+
+    it('drops an older list heard after a newer one, and loses no dashboard it leaves out', async () => {
+        const s = await setup();
+        const reader = await s.reader();
+        const { source, waiting } = lists();
+        const rows: (number | undefined)[] = [];
+        const older = readDashboardList(source, s.copies, (state) => rows.push(state.list?.dashboards.length), { now });
+        const newer = readDashboardList(source, s.copies, () => {}, { now });
+        await expect.poll(() => waiting.length).toBe(2);
+        waiting[1]!([PUBLISHED]);
+        await newer;
+        waiting[0]!([]);
+        expect((await older).loading).toBe(false);
+        expect(rows.at(-1)).toBe(1);
+        expect((await s.copies.readList())?.list.dashboards).toHaveLength(1);
+        expect(shown(reader).version).toBe(3);
+        expect(await s.copies.read(SPACE, 'db1')).not.toBeNull();
+    });
+
+    it('loses no dashboard an older list leaves out when a newer one names it while the older is written', async () => {
+        const s = await setup();
+        const reader = await s.reader();
+        const { source, waiting } = lists();
+        let written = () => {};
+        const held = new Promise<void>((resolve) => (written = resolve));
+        const slow: DashboardCopies = {
+            ...s.copies,
+            putList: async (...args) => {
+                const putting = s.copies.putList(...args);
+                await (args[0].list.dashboards.length === 0 ? held : putting);
+            },
+        };
+        const older = readDashboardList(source, slow, () => {}, { now });
+        const newer = readDashboardList(source, slow, () => {}, { now });
+        await expect.poll(() => waiting.length).toBe(2);
+        waiting[0]!([]);
+        waiting[1]!([PUBLISHED]);
+        await newer;
+        written();
+        await older;
+        expect(shown(reader).version).toBe(3);
+        expect(await s.copies.read(SPACE, 'db1')).not.toBeNull();
+    });
+
+    it('asks again when the dashboard was read elsewhere while a read was being refused', async () => {
+        const s = await setup();
+        const reader = await s.reader();
+        const other = await s.reader();
+        const release = s.hold('read');
+        s.failHeld('read', new DashboardSourceError('refused', 'x', 404, DASHBOARD_ROUTE_CODES.notFound));
+        s.asked.length = 0;
+        const asking = reader.ask('draft');
+        await expect.poll(() => s.asked.includes('read')).toBe(true);
+        s.letNext('read');
+        await other.refresh();
+        release();
+        expect(await asking).toMatchObject({ status: 'ready' });
+        expect(shown(reader).version).toBe(3);
+        expect(shown(other).version).toBe(3);
+    });
+
+    it('shows the newer version another screen read, not the older one its own read answers', async () => {
+        const s = await setup();
+        const reader = await s.reader();
+        const other = await s.reader();
+        const versions = new Set<number>();
+        reader.subscribe(() => versions.add(shown(reader).version));
+        const release = s.hold('read');
+        s.change({ version: 4 });
+        s.asked.length = 0;
+        const reading = reader.refresh();
+        await expect.poll(() => s.asked.includes('read')).toBe(true);
+        s.letNext('read');
+        s.change({ version: 5 });
+        await other.refresh();
+        release();
+        await reading;
+        await expect.poll(() => shown(reader).version).toBe(5);
+        expect([...versions]).not.toContain(4);
+    });
+
+    it('shows what the dashboard is now when an action’s answer is older than what another screen read', async () => {
+        const s = await setup();
+        const reader = await s.reader();
+        const other = await s.reader();
+        const release = s.hold('draft 3');
+        const acting = reader.act('draft', 3);
+        await expect.poll(() => s.asked.includes('draft 3')).toBe(true);
+        s.change({ version: 5 });
+        await other.refresh();
+        release();
+        expect(await acting).toEqual({ status: 'done' });
+        expect(shown(reader)).toMatchObject({ version: 5, status: 'draft' });
+    });
+
+    it('keeps nothing of an action whose Space was lost before its answer', async () => {
+        const s = await setup();
+        const reader = await s.reader();
+        const release = s.hold('draft 3');
+        const acting = reader.act('draft', 3);
+        await expect.poll(() => s.asked.includes('draft 3')).toBe(true);
+        await s.copies.dropSpace(SPACE);
+        release();
+        await acting;
+        expect(reader.state().dashboard).toBeNull();
+        expect(await s.copies.read(SPACE, 'db1')).toBeNull();
+    });
+});
+
 describe('an action that went through', () => {
     it('shows on the screen, in the list and in the copies, which move with it', async () => {
         const s = await setup();

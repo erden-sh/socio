@@ -1163,6 +1163,11 @@ fake server and a real `cache.db` (`node:sqlite`):
   it (`current`, `put`'s mark). A refused action never drops a dashboard: the dashboard is read again, and
   only that read says whether it is still the person's. Failing blocking checks are listed with their
   figures. `tests/sync/dashboard-actions.test.ts`, `tests/shell/dashboard-actions-render.test.ts`.
+  Answers can cross, so the newest one asked for or the newer version wins, never the last to arrive: an older
+  list never replaces a newer one (`listReads`), an older version never shows over a newer one, and a refusal
+  to something asked before the server last answered for the dashboard (`hear`, `heardSince`) reads it again
+  and goes by that. `tests/sync/dashboard-orders.test.ts` tries random orders; "answers that cross" in
+  `dashboard-actions.test.ts` has the ones chance can miss.
   `tests/sync/dashboard-reader.test.ts`, `tests/contract/dashboards.test.ts` against servers.mjs
   `--dashboards`, Maestro's `dashboards.yaml`.
 - **Spaces kept offline** (`kept-spaces.ts`, `keep-offline.ts`; the scope's `keptSpaces` and
