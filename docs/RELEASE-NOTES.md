@@ -29,6 +29,66 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Summary
+
+Large dashboards on analytical tables no longer lose blocks: their queries wait in a fair line, and a figure that can't be refreshed just now stays, with its time. Text conditions and one-month views on those tables are faster, and chat steps say when files are missing or a result isn't known.
+
+- Large dashboards no longer lose blocks; queries wait in a fair line (analytics-3)
+- A figure that can't be refreshed just now stays, with its time (analytics-3, analytics-10)
+- Faster text conditions and one-month views on analytical tables (analytics-3)
+- Charts mark every bar the date range cuts short (analytics-8)
+- Uploads and external tools say when files are missing or a result isn't known (analytics-2)
+
+### Changed
+
+- **Faster dashboards and views on analytical tables:** conditions on text, text searches and sorting by text no longer slow a query down. In a test with 6 million made-up rows, a query with one text condition took 0.2 s instead of 1.9 s. Texts with accents or in other alphabets gain less, or take as long as before. (analytics-3)
+
+- **A dashboard or view for one month reads only that month** of an analytical table, not all of it. This helps when the table stores its dates as dates or times; lists of rows and running totals over all history take as long as before. (analytics-3)
+
+- **Large dashboards on analytical tables no longer lose blocks.** Their queries wait in a fair line instead of being refused: people take turns, and a view someone opens goes ahead of their own dashboards. In a test with 6 million made-up rows and ten people opening twelve blocks each at once, 70 of 120 blocks were missing before; now all are drawn, in about 9 s instead of 19. One person's dashboard with 24 blocks takes 2 s instead of 9. (analytics-3)
+
+- **A dashboard has 30 seconds for all its figures**, or as long as *Longest analytical query* allows if that is longer. What isn't read by then says so; asked again, it is often ready. (analytics-3)
+
+- **A figure that can't be refreshed just now stays.** The top of the page says how many blocks are older, from when and why, with *Try again*: "Updated 12:38 PM, 2 blocks from 12:37 PM." Each such block gives its own time. It works on the web and in Socio Mobile's next build. Such a figure goes as soon as a refresh finds that someone lost access to the data. (analytics-3, analytics-10)
+
+- Leaving a dashboard, or changing a setting, stops the queries nobody waits for any more. (analytics-3)
+
+- **A link can open one table of a dataset:** add `?table=<name>` to the dataset's address. Without it, or when that table is gone, the dataset opens as before.
+
+### Fixed
+
+- **Uploads where files are missing say so.** The step shows "3 of 5 files", and fails when none was stored. The socio is given the names of the missing files, to say them. (analytics-2)
+
+- **A finished answer's folded line** says when files are missing, beside failed steps: "Worked for 5.4s · 2 steps · 1 failed · 2 files missing". (analytics-1)
+
+- **External tools:** a call the tool answered with an error, or that wasn't sent, shows as failed. When nobody knows whether it worked, the approval says "Result unknown" and to check there before trying again. The socio is told not to repeat it by itself. (analytics-2)
+
+- An approved action cut off by a restart is no longer reported to the socio as done. It hears the real result where there is a record, otherwise that it isn't known. (analytics-2)
+
+- An upload that waits for approval shows its approval card in the chat. (analytics-2)
+
+- **Charts mark every bar that the date range cuts short,** at both ends, and count only the days in the range: "Partial: Sep 28 (5 of 7 days) and Dec 28 (1 of 7 days)". Before, a first week with two days missing looked like a drop. Beside an earlier period with a different number of days, the note says so: "Last year: all 31 days." Tables mark such rows too, and socios are told the days. (analytics-8)
+
+- Home (early access): blocks behave normally until you press Edit, which is also where you add blocks and ask your socio to arrange Home. (socio-196)
+
+- Home (early access): asking your socio to change Home keeps the conversation, the same one as the Ask panel, so follow-ups understand what you said before. (socio-196)
+
+- Home (early access): after a canvas change, your socio now reads the blocks in the order shown, so it can confirm what moved. (socio-196)
+
+- Scrollbars everywhere match the sidebar. (socio-196)
+
+### Upgrading
+
+- Metrics 4 adds one empty table and index, `metric_samples`, which v0.79.1 never reads. (analytics-1)
+
+- Metrics 5 adds one small empty table, `metric_lost_access`, which v0.79.1 never reads either. (analytics-1)
+
+- Approvals 8: a nullable column (`outcomeUnknown`). v0.79.1 runs on the same schema and shows such a request as approved, with its sentence. Approvals settled before the upgrade stay as they were. (analytics-2)
+
+- *Longest analytical query*: keep it at 50 seconds or less. Proxies, iPhones and Safari may give up on a page's request after 60. (analytics-3)
+
+- Metrics and Erden projects are still in development: leave `metrics` and `erden-projects` off. (analytics-1)
+
 ## v0.79.1 (2026-12-29)
 
 Steps a socio couldn't complete now show in the chat as failed with the reason, and checking a dashboard too often says so instead of failing. Asking your socio to move a block on the early-access Home canvas now puts it where you asked.
@@ -57,11 +117,11 @@ Steps a socio couldn't complete now show in the chat as failed with the reason, 
 
 ## v0.79.0 (2026-12-29)
 
-Dashboards can stop a publish when a check fails, go back to draft or out of their Space, and be edited with JSON and SQL highlighted. A new Home page is ready as early access, off until an admin turns it on, and chat messages now send from a plain-HTTP address.
+Dashboards can stop a publish when a check fails, go back to draft or out of their Space, and be edited with JSON highlighted. A new Home page is ready as early access, off until an admin turns it on, and chat messages now send from a plain-HTTP address.
 
 - Dashboard checks that can block publishing, and checks of whether the data is up to date (socio-118, analytics-1)
 - Return a dashboard to draft, take it out of its Space, or share an existing one to a Space (socio-118, analytics-1)
-- Dashboard definitions edited with JSON and SQL highlighted (socio-210)
+- Dashboard definitions edited with JSON highlighted (socio-210)
 - A new Home page as early access, off by default (socio-196)
 - Chat messages send from a plain-HTTP address (socio-196)
 
@@ -77,7 +137,7 @@ Dashboards can stop a publish when a check fails, go back to draft or out of the
 
 - **Share to a Space:** an existing dashboard can be shared to a Space. (analytics-1)
 
-- **Editing definitions:** the dashboard editor highlights JSON and SQL. About 1.4 MB (gzipped) of files load the first time someone opens the editor, not before. Dashboard definitions have a JSON Schema the server serves. (socio-210)
+- **Editing definitions:** the dashboard editor highlights JSON. About 1.4 MB (gzipped) of files load the first time someone opens the editor, not before. Dashboard definitions have a JSON Schema the server serves. (socio-210)
 
 ### Changed
 
