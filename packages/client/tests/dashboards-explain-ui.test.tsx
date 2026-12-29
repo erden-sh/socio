@@ -358,6 +358,28 @@ it('never puts an older refresh over a newer one, and takes the checks that ran 
     expect(host.textContent).toContain('1 check failing');
 });
 
+it('takes a newer check that has no result over an older one that passed', async () => {
+    const check = (more: object) => ({ name: 'c', label: 'C', severity: 'error', kind: 'compare', ...more });
+    server.run = { ...server.run, checks: [check({ status: 'pass' })] } as never;
+    const waiting: Array<(answer: unknown) => void> = [];
+    server.refresh = () => new Promise((resolve) => waiting.push(resolve));
+    const answer = (more: object) => ({ ...run(140_000, ['total']), checks: [check(more)] });
+    await page();
+    for (const value of [130_000, 140_000]) {
+        server.explain = () => explained(figure({ value }));
+        await open();
+        await until(() => panel()!.textContent!.includes('This is now'), 'the note');
+        await escape();
+        await until(() => !panel(), 'the panel closed');
+    }
+    await act(async () => waiting[1]!(answer({ status: 'unknown', reasonCode: 'no_access' })));
+    await until(() => host.textContent!.includes('1 check can’t run'), 'the check without a result');
+    await act(async () => waiting[0]!(answer({ status: 'pass' })));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(host.textContent).toContain('1 check can’t run');
+    expect(host.textContent).not.toContain('All checks pass');
+});
+
 it('tells whole amounts apart however large, and not sums that differ in their last digit', async () => {
     const large = 1_000_000_000_000;
     // The second pair is half a cent off each, and shown a dollar apart.
@@ -485,15 +507,23 @@ it('says which day a level is from, that a period isn’t over, and which rows l
 it('takes "from before" off a block it refreshed, and leaves it on one that is still busy', async () => {
     const busy = { status: 'error', code: 'dataspace.analytics_busy' };
     const card = () => host.querySelector('[data-block="total"]')!.textContent!;
-    const old = 'These figures are from';
+    const old = 'From ';
+    /** The line at the top, which counts the blocks with older figures. */
+    const line = () => host.querySelector('[data-slot="dashboard-kept"]')!.textContent;
     await page();
     expect(card()).not.toContain(old);
     // Refresh finds the server busy: the tile keeps its figure and says since when.
-    server.run = { ...server.run, blocks: { ...server.run.blocks, total: busy } } as never;
+    server.run = {
+        ...{ ...server.run, at: 600_001 },
+        blocks: { ...server.run.blocks, total: busy, regions: busy },
+    } as never;
     const refresh = [...host.querySelectorAll('button')].find((button) => button.textContent!.includes('Refresh'))!;
     await act(async () => refresh.click());
     await until(() => card().includes(old), 'the time of the kept figure');
     expect(card()).toContain('$1,251');
+    expect(line()).toMatch(/^Updated .*, 2 blocks from /);
+    /** A refused refresh puts these words there anew, to be said again (`dashboards-page-ui.test.tsx`). */
+    const words = host.querySelector('[data-slot="dashboard-kept"]')!.firstChild;
 
     server.explain = () => explained(figure({ value: 130_000 }));
     server.refresh = () => ({ ...run(0), blocks: { total: busy } });
@@ -503,6 +533,11 @@ it('takes "from before" off a block it refreshed, and leaves it on one that is s
     await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
     expect(card()).toContain('$1,251');
     expect(card()).toContain(old);
+    expect(line()).toMatch(/, 2 blocks from /);
+    // Nobody asked to refresh the page, so nothing is said of it: behind the open panel it isn't read out either.
+    const status = host.querySelector('[data-slot="dashboard-kept"]')!;
+    expect(status.firstChild).toBe(words);
+    expect(status.closest('[aria-hidden="true"]')).not.toBeNull();
     expect(panel()!.textContent).not.toContain('The dashboard shows it too');
     await escape();
     await until(() => !panel(), 'the panel closed');
@@ -512,6 +547,9 @@ it('takes "from before" off a block it refreshed, and leaves it on one that is s
     await until(() => panel()!.textContent!.includes('The dashboard shows it too.'), 'the page with it');
     expect(card()).toContain('$1,300');
     expect(card()).not.toContain(old);
+    expect(line()).toMatch(/^Updated .*, 1 block from /);
+    expect(status.firstChild).toBe(words);
+    expect(status.closest('[aria-hidden="true"]')).not.toBeNull();
 });
 
 it('stops the refresh of a block when the page is left', async () => {

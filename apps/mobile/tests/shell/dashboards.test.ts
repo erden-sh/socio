@@ -19,6 +19,7 @@ import {
     salesRun,
 } from '@socio/shared/dashboards/definition-fixtures';
 import { result, salesByMonth } from '@socio/shared/dashboards/fixtures';
+import { keepAll, keptTime, type ShownRun } from '@socio/shared/dashboards/kept';
 import type { Space } from '@socio/shared/types';
 
 import { BUNDLED } from '../../src/i18n/bundled';
@@ -191,7 +192,7 @@ describe('the blocks', () => {
         expect(bar.chart.model.series.map((series) => series.label)).toEqual(['Online', 'In store']);
         expect(bar.chart.model.labels).toHaveLength(12);
         expect(bar.chart.legend.map((entry) => entry.slot)).toEqual([0, 1]);
-        expect(en(bar.chart.partialNote!)).toMatch(/^\* .+ is still in progress$/);
+        expect(en(bar.chart.partialNote!)).toBe('* Dec 2026 is partial (2 of 31 days)');
         // No bucket holds unverified figures here.
         expect(bar.chart.unverifiedNote).toBeNull();
         expect(en(bar.chart.summary)).toBe('Net sales by month: Online and In store by Month, 12 points');
@@ -432,7 +433,7 @@ describe('the blocks', () => {
             blocks({ ...salesRun, kept: { blocks: blocksKept, checks } } as DashboardRunResponse)
                 .filter((view) => view.kept !== null)
                 .map(({ name, kept: line }) => [name, line!]);
-        const line = dashboards('block.kept', { time: NOW });
+        const line = dashboards('block.from', { time: keptTime(NOW, NOW) });
         expect(kept({ by_region: NOW }, {})).toEqual([['by_region', line]]);
         // The text quotes the tiles, and a check; the list and the status show the checks.
         expect(kept({ kpis: NOW }, {}).map(([name]) => name)).toEqual(['kpis', 'summary']);
@@ -441,7 +442,22 @@ describe('the blocks', () => {
                 .map(([name]) => name)
                 .sort(),
         ).toEqual(['checks', 'health', 'summary']);
-        expect(en(line)).toContain('Couldn’t refresh this just now.');
+        // The tiles draw a small line from the months: that one is older, their figures aren't.
+        const months = salesRun.blocks.by_month!;
+        const withLine = JSON.parse(JSON.stringify(months)) as typeof months;
+        if (withLine.status === 'ok') {
+            withLine.result.rows.forEach((row, i) => (row.values.net = i));
+        }
+        const small = blocks({
+            ...salesRun,
+            blocks: { ...salesRun.blocks, by_month: withLine },
+            kept: { blocks: { by_month: NOW }, checks: {} },
+        } as DashboardRunResponse);
+        expect(byName(small, 'kpis').kept).toEqual(dashboards('block.line-from', { time: keptTime(NOW, NOW) }));
+        expect(byName(small, 'by_month').kept).toEqual(line);
+        expect(kept({ by_month: NOW }, {})).toEqual([['by_month', line]]);
+        // Only when: why stands once, over the blocks.
+        expect(en(line)).toMatch(/^From \d+:\d\d\s[AP]M$/);
     });
 
     it('shows a block of a kind this build doesn’t know by its title, to open on the web', () => {
@@ -542,25 +558,81 @@ describe('words for codes', () => {
 });
 
 describe('the run’s line', () => {
+    const offline = new DashboardSourceError('offline', 'x');
+    const failed = new DashboardSourceError('failed', 'x', 500);
+    const settledRun = { run: salesRun as ShownRun, definition, error: null, running: false, now: NOW, pulls: 0 };
+
     it('says when the run shown ran, and that it is the last one offline', () => {
-        expect(runLine({ run: null, error: null, running: false })).toBeNull();
-        expect(runLine({ run: { at: 1 }, error: null, running: false })?.key).toBe('app.dashboards:page.updated');
-        expect(runLine({ run: { at: 1 }, error: new DashboardSourceError('offline', 'x'), running: false })?.key).toBe(
-            'app.dashboards:page.offline',
+        expect(runLine({ ...settledRun, run: null })).toBeNull();
+        expect(runLine(settledRun)?.key).toBe('app.dashboards:page.updated');
+        expect(runLine({ ...settledRun, error: offline })?.key).toBe('app.dashboards:page.offline');
+        expect(runLine({ ...settledRun, error: failed })?.key).toBe('app.dashboards:page.stale');
+    });
+
+    it('says once, over the blocks, which figures are from before a refresh, and why', () => {
+        const line = (run: ShownRun, more: object = {}) =>
+            en(runLine({ ...settledRun, run, ...more })!).replace(/\u202f/g, ' ');
+        const at = (minute: number) => new Date(2026, 11, 26, 12, minute).getTime();
+        const now = at(40);
+        const kept = (blocks: Record<string, number>): ShownRun => ({
+            ...salesRun,
+            at: at(38),
+            kept: { blocks, checks: {} },
+        });
+        // The tiles, and the text that quotes them.
+        expect(line(kept({ kpis: at(37) }), { now })).toBe(
+            'Updated 12:38 PM, 2 blocks from 12:37 PM. Too much was asked for at once.',
         );
-        expect(
-            runLine({ run: { at: 1 }, error: new DashboardSourceError('failed', 'x', 500), running: false })?.key,
-        ).toBe('app.dashboards:page.stale');
+        expect(line(kept({ by_region: at(37) }), { now })).toContain('PM, 1 block from 12:37 PM.');
+        expect(line(kept({ kpis: at(37), by_region: at(15) }), { now })).toBe(
+            'Updated 12:38 PM, 3 blocks from 12:15 PM or later. Too much was asked for at once.',
+        );
+        const whole = keepAll({
+            ...salesRun,
+            at: at(37),
+            checks: salesRun.checks.map((one) => ({ ...one, at: at(37) })),
+        });
+        expect(line(whole, { now })).toBe('Figures from 12:37 PM. Too much was asked for at once.');
+        // The next day, with its date.
+        expect(line(whole, { now: now + 86_400_000 })).toContain('Figures from Dec 26, 12:37 PM.');
+        // Offline after a refresh that read nothing: the figures' own time, not that refresh's.
+        const later = { ...whole, at: at(38) };
+        expect(runLine({ ...settledRun, run: later, error: offline })).toEqual(
+            dashboards('page.offline', { time: at(37) }),
+        );
+    });
+
+    it('tells a screen reader of older figures once per refresh', () => {
+        const run = keepAll({ ...salesRun, at: 60_000 });
+        const said = staleNotice(null, { ...settledRun, run, reading: false })!;
+        expect(said.line).toEqual(runLine({ ...settledRun, run }));
+        for (const state of [
+            { ...settledRun, run, reading: false },
+            // The next day, nothing new to say; nor while the next refresh is out.
+            { ...settledRun, run, now: NOW + 86_400_000, reading: false },
+            { ...settledRun, run, running: true, reading: true },
+        ]) {
+            expect(staleNotice(said, state)).toBe(said);
+        }
+        // Not before the refresh is over.
+        expect(staleNotice(null, { ...settledRun, run, reading: true })).toBeNull();
+        const next = staleNotice(said, { ...settledRun, run: { ...run, at: 120_000 }, reading: false });
+        expect(next).not.toBe(said);
+        // Pulled again and refused again: the same words, for another pull.
+        expect(staleNotice(said, { ...settledRun, run, pulls: 1, reading: true })).toBe(said);
+        expect(staleNotice(said, { ...settledRun, run, pulls: 1, reading: false })).toMatchObject({
+            line: said.line,
+            pulls: 1,
+        });
+        expect(staleNotice(next, { ...settledRun, reading: false })).toBeNull();
     });
 
     it('tells a screen reader once that the figures are no longer current', () => {
-        const offline = new DashboardSourceError('offline', 'x');
-        const failed = new DashboardSourceError('failed', 'x', 500);
-        const run = { at: 1 };
-        const settled = { run, error: null, running: false, reading: false };
+        const run = salesRun;
+        const settled = { ...settledRun, reading: false };
         expect(staleNotice(null, settled)).toBeNull();
         const said = staleNotice(null, { ...settled, error: offline });
-        expect(said).toEqual({ at: 1, line: runLine({ run, error: offline, running: false }) });
+        expect(said).toEqual({ of: `${run.at}`, line: runLine({ ...settled, error: offline }), pulls: 0 });
         // The definition is answered and the run is out, or fails again, one way or the other: nothing new.
         for (const state of [
             { ...settled, error: offline, reading: true },

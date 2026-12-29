@@ -20,6 +20,8 @@ import {
     type ConversationsShape,
     type SociosShape,
     type SpacesShape,
+    People,
+    type PeopleShape,
 } from '../src/server/workspace/contract.js';
 
 import { testDatabase } from './helpers/test-database.js';
@@ -65,6 +67,7 @@ function layer() {
             dotsFor: () => [dot],
         } as unknown as SociosShape),
         Layer.succeed(Conversations, conversations),
+        Layer.succeed(People, {} as PeopleShape),
     );
     return { sources, live: AskLive({ db }).pipe(Layer.provide(deps)) };
 }
