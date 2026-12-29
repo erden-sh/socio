@@ -9,7 +9,15 @@ import {
     type DashboardDefinition,
 } from '@socio/shared/dashboards/definition';
 import { salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
-import { keepAll, keepFigures, keptFigures, keptNote, keptSince, keptTime } from '@socio/shared/dashboards/kept';
+import {
+    keepAll,
+    keepFigures,
+    keepOthers,
+    keptFigures,
+    keptNote,
+    keptSince,
+    keptTime,
+} from '@socio/shared/dashboards/kept';
 
 import { DashboardRuns, refusalOf } from '../src/server/dashboards/runs.js';
 import { engineBusy } from '../src/server/dataspace/contract.js';
@@ -259,4 +267,56 @@ it('answers "busy" for a check or a metric only when nothing else is wrong, whic
         { status: 'error', code: 'dataspace.analytics_off' },
     ];
     expect(refusalOf(answers as Parameters<typeof refusalOf>[0])).toEqual(answers[1]);
+});
+
+it('takes the time off a block and a check read again on their own, and leaves the others', () => {
+    const check = (name: string, status: 'pass' | 'fail' | 'unknown', at: number) => ({
+        ...{ name, label: name, status, at },
+        ...(status === 'unknown' ? { reasonCode: 'busy' as const } : {}),
+    });
+    const first = run(1, { a: ok, b: ok }, { checks: [check('c', 'pass', 1), check('d', 'pass', 1)] });
+    const second = keepAll(first);
+    expect(second.kept).toEqual({ blocks: { a: 1, b: 1 }, checks: { c: 1, d: 1 } });
+    const now = { ...ok, result: { ...(ok as { result: object }).result } } as BlockAnswer;
+    const one = keepOthers(second, { blocks: { a: now }, checks: [check('c', 'fail', 2)], at: 2 });
+    expect(one.blocks.a).toBe(now);
+    expect(one.checks.map(({ name, status }) => [name, status])).toEqual([
+        ['c', 'fail'],
+        ['d', 'pass'],
+    ]);
+    expect(one.kept).toEqual({ blocks: { b: 1 }, checks: { d: 1 } });
+    // Busy again: it stays from when it was read.
+    const still = keepOthers(one, { blocks: { b: busy }, checks: [check('d', 'unknown', 3)], at: 3 });
+    expect([still.blocks.b, still.kept]).toEqual([ok, one.kept]);
+    // With the last one read, nothing is from before.
+    const both = keepOthers(still, { blocks: { b: now }, checks: [check('d', 'pass', 4)], at: 4 });
+    expect(both).not.toHaveProperty('kept');
+    // One no longer allowed isn't kept, nor its time.
+    const lost: BlockAnswer = { status: 'no_access', source: 'orders' };
+    expect(keepOthers(second, { blocks: { a: lost, b: now }, checks: [], at: 5 })).toMatchObject({
+        blocks: { a: lost },
+        kept: { blocks: {}, checks: { c: 1, d: 1 } },
+    });
+});
+
+it('says of a figure read again on its own when that was, however it is kept later', () => {
+    const minute = 60_000;
+    const first = run(0, { by_month: ok, by_region: ok });
+    const again = keepOthers(first, { blocks: { by_region: ok }, checks: [], at: 10 * minute });
+    expect(again).toMatchObject({ at: 0, again: { by_region: 10 * minute } });
+    expect(again).not.toHaveProperty('kept');
+    const from = { by_region: 10 * minute };
+    const later = { blocks: { by_region: busy }, checks: [], at: 20 * minute };
+    const own = keepOthers(again, later);
+    expect(own.kept!.blocks).toEqual(from);
+    expect(keepFigures(again, run(20 * minute, { by_month: ok, by_region: busy })).kept!.blocks).toEqual(from);
+    expect(keepAll(again).kept!.blocks).toEqual({ by_month: 0, ...from });
+    // The rest of the page is older than it: the line over the page doesn't say otherwise.
+    const def = readDashboardDefinition({
+        ...salesDashboard,
+        layout: { rows: [{ blocks: ['by_month', 'by_region'] }] },
+    })!;
+    expect(keptFigures(def, own)).toEqual({ count: 1, since: 0, later: true, updated: false });
+    // A run of the whole page starts over.
+    expect(keepFigures(again, run(30 * minute, { by_month: ok, by_region: ok }))).not.toHaveProperty('again');
 });
