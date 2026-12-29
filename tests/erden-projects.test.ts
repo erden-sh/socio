@@ -155,7 +155,7 @@ it('checks a project as a save left it, and says what came of it', async () => {
     const { service, create, save, check } = world();
     const { id } = await create();
     await save(id, { baseRevision: 1, files: { 'b.ttl': null } });
-    expect(await service.check('alice', id)).toEqual({ revision: 2, status: 'passed', problems: [] });
+    expect(await service.check('alice', id)).toEqual({ revision: 2, status: 'passed', problems: [], notes: [] });
     expect(check).toHaveBeenLastCalledWith({ 'a.ttl': word('a') }, 'https://example.com/words#');
     const message = 'Line 2 of a.ttl isn’t Turtle that Erden can read.';
     check.mockResolvedValueOnce({
@@ -169,12 +169,28 @@ it('checks a project as a save left it, and says what came of it', async () => {
             { path: '$.files["a.ttl"]', code: 'not_turtle', message, params: { file: 'a.ttl', line: 2 } },
             { path: '$.files', code: 'check_failed', message: 'Erden’s x check failed.', params: {} },
         ],
+        notes: [],
+    });
+    const note = { kind: 'property_undeclared' as const, about: 'https://example.com/words#x', file: 'a.ttl', line: 2 };
+    check.mockResolvedValueOnce({ status: 'passed', notes: [{ ...note, message: 'Nothing says.' }] });
+    expect(await service.check('ada', id)).toEqual({
+        revision: 2,
+        status: 'passed',
+        problems: [],
+        notes: [
+            {
+                path: '$.files["a.ttl"]',
+                code: 'property_undeclared',
+                message: 'Nothing says.',
+                params: { about: 'https://example.com/words#x', file: 'a.ttl', line: 2 },
+            },
+        ],
     });
     // Too much to check, or nothing to check it with: neither is a fault, and neither comes with one.
     check.mockResolvedValueOnce({ status: 'failed', unfinished: true, problems: [{ message: 'It took too long.' }] });
-    expect(await service.check('alice', id)).toEqual({ revision: 2, status: 'unfinished', problems: [] });
+    expect(await service.check('alice', id)).toEqual({ revision: 2, status: 'unfinished', problems: [], notes: [] });
     check.mockResolvedValueOnce({ status: 'unavailable', reason: 'missing' });
-    expect(await service.check('alice', id)).toEqual({ revision: 2, status: 'not_checked', problems: [] });
+    expect(await service.check('alice', id)).toEqual({ revision: 2, status: 'not_checked', problems: [], notes: [] });
     expect(await refusal(service.check('bob', id))).toBe('403 erden.forbidden');
     expect(await refusal(service.check('alice', id, 3))).toBe('404 erden.not_found');
 });

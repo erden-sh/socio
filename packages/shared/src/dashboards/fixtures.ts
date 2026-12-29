@@ -49,7 +49,7 @@ export const salesByMonth = result(
             wholesale: wholesale[i]!,
             'net:previous_year': lastYear[i]!,
         },
-        ...(i === 11 ? { partial: true as const } : {}),
+        ...(i === 11 ? { partial: true as const, cut: [{ days: 2, of: 31 }] } : {}),
     })),
     {
         totals: {
@@ -227,7 +227,7 @@ export const bookingsBySpace = result(
             month: `2026-${m}-01`,
             ...Object.fromEntries(Object.entries(spaces).map(([name, values]) => [name, values[i]!])),
         },
-        ...(i === spaceMonths.length - 1 ? { partial: true as const } : {}),
+        ...(i === spaceMonths.length - 1 ? { partial: true as const, cut: [{ days: 2, of: 31 }] } : {}),
     })),
 );
 
@@ -246,7 +246,7 @@ export const membersByMonth = result(
         ['12', 4, 2],
     ].map(([m, monthly, annual], i) => ({
         values: { month: `2026-${m}-01`, monthly, annual },
-        ...(i === 5 ? { partial: true as const } : {}),
+        ...(i === 5 ? { partial: true as const, cut: [{ days: 2, of: 31 }] } : {}),
     })),
     { totals: { monthly: 251, annual: 122 } },
 );

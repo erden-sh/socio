@@ -797,6 +797,46 @@ it('holds a month still running against as many days of the one before', async (
     }
 });
 
+it('says how many days count of each step the dates cut, and of the one before it', async () => {
+    // Monday, November 3 to Tuesday the 11th, against October 25 to November 2.
+    const window = { between: ['2025-11-03', '2025-11-11'] };
+    const id = await f.make({ weeks: compared(['sales'], { window, bucket: 'week' }) });
+    const { rows } = resultOf(await run(f.alice, id), 'weeks');
+    const before = (days: number) => ({ window: 'previous_period', days, of: 7 });
+    expect(rows.map(({ values, cut }) => [values.time, cut])).toEqual([
+        ['2025-11-03', [{ days: 7, of: 7 }, before(2)]],
+        ['2025-11-10', [{ days: 2, of: 7 }, before(7)]],
+    ]);
+    for (const call of [f.socio, f.agent]) {
+        const { blocks } = await call('preview_dashboard', { id });
+        expect(blocks).toMatchObject([{ partialRows: [0, 1], partialDays: { 0: [{ days: 7 }, before(2)] } }]);
+    }
+});
+
+it('takes months of other lengths for whole: November against October, February against a leap year’s', async () => {
+    const id = await f.make({
+        before: compared(['sales'], { window: 'previous_month', bucket: 'month' }),
+        year: {
+            ...compared(['sales'], { window: 'previous_month', bucket: 'month', compare: 'previous_year' }),
+            columns: [{ column: 'sales' }, { column: 'sales:previous_year', label: 'Last year' }],
+        },
+    });
+    for (const [today, block, from, to] of [
+        ['2025-12-12', 'before', '2025-10-01', '2025-10-31'],
+        ['2025-03-12', 'year', '2024-02-01', '2024-02-29'],
+    ] as const) {
+        vi.useFakeTimers({ toFake: ['Date'], now: Date.parse(`${today}T15:00:00Z`) });
+        try {
+            const { rows, windows } = resultOf(await run(f.alice, id), block);
+            expect(windows).toMatchObject([{ from, to }]);
+            expect(rows.length).toBeGreaterThan(0);
+            expect(rows.filter(({ cut, partial }) => cut || partial)).toEqual([]);
+        } finally {
+            vi.useRealTimers();
+        }
+    }
+});
+
 /** On a day, what is compared, and by hand: sales, refunds and their rate, now and then, and why any is empty. */
 it.each([
     {

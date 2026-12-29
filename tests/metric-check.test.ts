@@ -168,8 +168,10 @@ describe('an answer that doesn’t say where', () => {
     const slow: ErdenAnswer = { status: 'failed', unfinished: true, problems: [{ message: 'It took too long.' }] };
     const run = async (...answers: ErdenAnswer[]) => {
         const lines: string[] = [];
-        const check = vi.fn(async () => answers.shift()!);
+        const check = vi.fn(async (..._asked: Parameters<ErdenRunner['check']>) => answers.shift()!);
         const answer = await checkMetrics({ check }, [draft], [part], (line) => lines.push(line));
+        // A person waits for it to go live.
+        expect(check.mock.calls.every(([, how]) => how?.urgent)).toBe(true);
         return { answer, lines: lines.join('\n'), checks: check.mock.calls.length };
     };
 
