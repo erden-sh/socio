@@ -343,6 +343,28 @@ describe('a table at a phone’s width (#349)', () => {
         expect(grid.props.style.width).toBeGreaterThan(280);
     });
 
+    it('marks a period that isn’t whole with an asterisk, which a screen reader says as a word', () => {
+        const table = views().find((view) => view.name === 'by_region')!;
+        const marked =
+            table.kind === 'table'
+                ? {
+                      ...table,
+                      table: {
+                          ...table.table!,
+                          rows: table.table!.rows.map((row, i) =>
+                              i === 0 ? { ...row, label: 'Dec 2026', partial: true } : row,
+                          ),
+                      },
+                  }
+                : table;
+        const [first, second] = labels(laidOut(marked, 323), 'dashboard-row-by_region-');
+        expect(first!.props.children).toBe('Dec 2026*');
+        expect(first!.props.accessibilityLabel).toBe(
+            JSON.stringify({ key: 'app.dashboards:table.partial-row', values: { label: 'Dec 2026' } }),
+        );
+        expect(second!.props.accessibilityLabel).toBeUndefined();
+    });
+
     it('keeps a detail row’s name on one line too, its tag under it', () => {
         const base = views().find((view) => view.name === 'by_region');
         const key = base?.kind === 'table' ? base.table!.rows[1]!.key : '';
@@ -358,7 +380,13 @@ describe('a table at a phone’s width (#349)', () => {
                         status: 'ok',
                         result: {
                             ...regions,
-                            rows: regions.rows.map((row, i) => (i === 1 ? { ...row, unverified: true } : row)),
+                            rows: regions.rows.map((row, i) =>
+                                i === 1
+                                    ? { ...row, unverified: true }
+                                    : i === 2
+                                      ? { ...row, partial: true as const }
+                                      : row,
+                            ),
                         },
                     },
                 },
@@ -368,6 +396,16 @@ describe('a table at a phone’s width (#349)', () => {
         const renderer = laidOut(opened, 323);
         const found = labels(renderer, 'dashboard-detail-by_region-');
         expect(found).toHaveLength(regions.rows.length);
+        // A period that isn't whole is marked and said as in the row above it.
+        const names = found.map((label) => String(label.props.children));
+        expect(names.map((name) => name.endsWith('*'))).toEqual(names.map((_, i) => i === 2));
+        expect(found.map((label) => label.props.accessibilityLabel)).toEqual(
+            names.map((name, i) =>
+                i === 2
+                    ? JSON.stringify({ key: 'app.dashboards:table.partial-row', values: { label: name.slice(0, -1) } })
+                    : undefined,
+            ),
+        );
         for (const label of found) {
             expect(label.props.numberOfLines).toBe(1);
             expect(label.props.ellipsizeMode).toBe('tail');
