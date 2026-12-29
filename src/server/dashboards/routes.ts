@@ -246,12 +246,16 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
     app.post(
         '/dashboards/:id/run',
         limit,
-        answer(async (c, userId) => service.run(userId, c.req.param('id')!, await body(c, dashboardRunBody))),
+        answer(async (c, userId) =>
+            service.run(userId, c.req.param('id')!, await body(c, dashboardRunBody), c.req.raw.signal),
+        ),
     );
     app.post(
         '/dashboards/:id/detail',
         limit,
-        answer(async (c, userId) => service.detail(userId, c.req.param('id')!, await body(c, dashboardDetailBody))),
+        answer(async (c, userId) =>
+            service.detail(userId, c.req.param('id')!, await body(c, dashboardDetailBody), c.req.raw.signal),
+        ),
     );
     return app;
 }

@@ -113,7 +113,7 @@ export class DatasetAnalytics {
                 throw shuttingDown();
             }
             options.turn?.signal?.throwIfAborted();
-            const sent = () => this.send(job, options.timeoutMs) as Promise<T>;
+            const sent = () => this.send(job, options.timeoutMs, options.turn?.signal) as Promise<T>;
             return await sent().catch((error: unknown) => {
                 if (
                     error instanceof Stopped &&
@@ -203,7 +203,8 @@ export class DatasetAnalytics {
         });
         return child;
     }
-    private send(job: WorkerJob, timeoutMs: number) {
+    /** Sends a job; `signal` asks the process to stop it, which answers once it has. */
+    private send(job: WorkerJob, timeoutMs: number, signal?: AbortSignal) {
         if (this.idleTimer) {
             clearTimeout(this.idleTimer);
             this.idleTimer = undefined;
@@ -216,6 +217,7 @@ export class DatasetAnalytics {
                 if (!this.pending.delete(id)) {
                     return;
                 }
+                signal?.removeEventListener('abort', cancel);
                 reject(
                     new DataError(
                         `The analytical job ran longer than ${Math.round(timeoutMs / 1000)} s and was stopped.`,
@@ -231,7 +233,10 @@ export class DatasetAnalytics {
                 }
                 child.kill('SIGKILL');
             }, timeoutMs);
+            const cancel = () => child.connected && child.send({ cancel: id }, () => {});
+            signal?.addEventListener('abort', cancel, { once: true });
             const done = () => {
+                signal?.removeEventListener('abort', cancel);
                 clearTimeout(timer);
                 if (![...this.pending.values()].some((waiting) => waiting.child === child)) {
                     child.unref();

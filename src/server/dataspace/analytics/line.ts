@@ -30,7 +30,7 @@ export interface Turn {
     asks: 'person' | 'agent' | 'schedule' | 'write';
     /** A dashboard's read: it waits as long as `signal` lets it. */
     patient?: true;
-    /** Takes it out of the line, with the signal's reason. A job that has begun isn't stopped. */
+    /** Takes it out of the line, with the signal's reason; a query that has begun is told to stop. */
     signal?: AbortSignal;
     /** Told that it waits, and that it begins. */
     onWait?(): void;

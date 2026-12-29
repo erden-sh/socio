@@ -57,7 +57,7 @@ const stored = (version: number, title = 'Acme sales'): DashboardResponse => ({
 
 let host: HTMLDivElement;
 let root: Root;
-let requests: Array<{ method: string; path: string; search: string; body: unknown }>;
+let requests: Array<{ method: string; path: string; search: string; body: unknown; signal?: AbortSignal | null }>;
 /** What the server answers next, by request. */
 let server: {
     dashboard: () => DashboardResponse | Response | Promise<DashboardResponse | Response>;
@@ -85,7 +85,7 @@ beforeEach(() => {
         const url = new URL(input, 'http://app.test');
         const method = init?.method ?? 'GET';
         const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
-        requests.push({ method, path: url.pathname, search: url.search, body });
+        requests.push({ method, path: url.pathname, search: url.search, body, signal: init?.signal });
         if (url.pathname === '/api/dashboards/db1') {
             const stored = await server.dashboard();
             return stored instanceof Response ? stored : Response.json(stored);
@@ -172,6 +172,26 @@ it('never shows a run of another version, and stops after loading the definition
     expect(runs()).toHaveLength(2);
     expect(document.querySelector('[data-block="by_region"] tbody tr')).toBeNull();
     expect(document.querySelector('[data-block="by_region"]')!.textContent).toContain('Couldn’t run this dashboard.');
+});
+
+it('cancels a run’s request when Refresh asks again, and when the page is left', async () => {
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] tbody tr'), 'the figures');
+    // As the browser does: a canceled request fails, and that is no failure to show.
+    server.run = () =>
+        new Promise((_, reject) => {
+            const { signal } = runs().at(-1)!;
+            signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+        });
+    const refresh = [...document.querySelectorAll('button')].find((b) =>
+        /Refresh/.test(b.getAttribute('aria-label') ?? b.textContent ?? ''),
+    )!;
+    const canceled = () => runs().map((run) => run.signal?.aborted);
+    act(() => refresh.click());
+    await until(() => runs().length === 2, 'the refresh');
+    expect(canceled()).toEqual([true, false]);
+    act(() => root.render(null));
+    expect(canceled()).toEqual([true, true]);
 });
 
 it('takes an older run off the page as soon as a newer definition loads', async () => {

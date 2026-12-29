@@ -71,6 +71,8 @@ function fakeSource(options: { version?: number } = {}) {
     const calls = {
         read: [] as (string | null)[],
         run: [] as DashboardRunBody[],
+        /** Each run's request, to see which were canceled. */
+        signals: [] as (AbortSignal | undefined)[],
         detail: [] as DashboardDetailBody[],
         state: [] as DashboardStateBody[],
         list: 0,
@@ -112,8 +114,9 @@ function fakeSource(options: { version?: number } = {}) {
                 ? { status: 'unchanged' }
                 : { status: 'fresh', response: dashboard(version), tag: `W/"${version}"` };
         },
-        async run(_id, body) {
+        async run(_id, body, signal) {
             calls.run.push(body);
+            calls.signals.push(signal);
             if (holdRun !== null) {
                 await holdRun;
             }
@@ -390,6 +393,23 @@ describe('refreshing and choosing', () => {
         expect(fake.calls.run.at(-1)).toMatchObject({ fresh: true });
         // The refresh sends the ETag it holds: an unchanged definition is a 304.
         expect(fake.calls.read).toEqual([null, 'W/"3"']);
+    });
+
+    it('cancels a run’s request once a newer one is asked for, or the screen closes', async () => {
+        const fake = fakeSource();
+        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1' });
+        await reader.open();
+        const release = fake.holdRuns();
+        const canceled = () => fake.calls.signals.map((signal) => signal?.aborted);
+        const first = reader.refresh();
+        await vi.waitFor(() => expect(canceled()).toHaveLength(2));
+        const second = reader.refresh();
+        await vi.waitFor(() => expect(canceled()).toHaveLength(3));
+        expect(canceled().slice(1)).toEqual([true, false]);
+        reader.close();
+        expect(canceled().slice(1)).toEqual([true, true]);
+        release();
+        await Promise.all([first, second]);
     });
 
     it('runs again on a choice, and saves only the parameters kept for the person once they settle', async () => {
