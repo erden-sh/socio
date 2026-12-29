@@ -5,6 +5,9 @@
  * amount is, marked as not counted, since people ask which those are.
  */
 import type { SpecCell, SpecColumn, SpecResult } from '../dataset-query/result.js';
+import type { FigureMeasures, MeasureExpr } from '../dataset-query/spec.js';
+
+import { exprMeasures } from './definition.js';
 
 /** The most rows one read gives. Read once: a list asked for in parts could change between them. */
 export const ROWS_BEHIND_LIMIT = 500;
@@ -42,7 +45,12 @@ export interface RowsBehind {
     at: number;
 }
 
-/** The runner's answer to `FigureMeasures.behind`. */
+/** What the runner is asked for: the rows behind a figure worked out as `value`. */
+export const behindFigure = (value: MeasureExpr, limit: number): FigureMeasures => ({
+    behind: { measures: [...new Set(exprMeasures(value).map(({ name }) => name))], limit },
+});
+
+/** The runner's answer to it. */
 export function rowsBehind({ columns, rows, totals, truncated, users, timeZone, at }: SpecResult): RowsBehind {
     return {
         columns,

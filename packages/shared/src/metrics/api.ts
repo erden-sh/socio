@@ -322,9 +322,9 @@ export interface MetricTry {
     /** Today, in `timeZone`, when `value` has a balance's value now in it. */
     asOf?: string;
     /**
-     * Some of the rows it reads, exclusions left out; null for a ratio, whose two
-     * metrics have their own. The newest first by its date; where that has others
-     * to fall back to, the rows without it come after, by the next date.
+     * Some of the rows it counts, exclusions left out; null for a ratio, whose two
+     * metrics have their own. The newest first by the day they count on; those
+     * that hold no amount come after.
      */
     rows: { columns: SpecColumn[]; items: Array<SpecRow['values']> } | null;
     at: number;

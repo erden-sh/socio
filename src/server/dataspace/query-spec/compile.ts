@@ -1075,11 +1075,12 @@ class Compiler {
                 `CASE WHEN ${taken[i]} THEN 1 ELSE 0 END AS c_y${i}`,
                 `CASE WHEN ${taken[i]} AND c_val${i} IS NOT NULL THEN ${exact[i]} END AS c_a${i}`,
             ]),
-            'count(*) OVER () AS c_n',
-            'count(CASE WHEN c_has THEN 1 END) OVER () AS c_c',
+            'c_n',
+            'c_c',
         ];
         const head = this.head(where, !!key.length);
-        const sql = `WITH ${head.join(',\n')},\nq4 AS (SELECT *, ${brings} AS c_has FROM q3 WHERE ${and([this.inRange(range), or(taken)])})\nSELECT ${select.join(', ')} FROM q4 ORDER BY ${order.map(d.orderTerm).join(', ')} LIMIT ${this.b.bind(limit)}`;
+        // Counted by themselves: beside the rows, the engine would hold every column of each of them.
+        const sql = `WITH ${head.join(',\n')},\nq4 AS NOT MATERIALIZED (SELECT *, ${brings} AS c_has FROM q3 WHERE ${and([this.inRange(range), or(taken)])})\nSELECT ${select.join(', ')} FROM q4, (SELECT count(*) AS c_n, count(CASE WHEN c_has THEN 1 END) AS c_c FROM q4) AS n ORDER BY ${order.map(d.orderTerm).join(', ')} LIMIT ${this.b.bind(limit)}`;
         return {
             sql,
             params: this.b.params,

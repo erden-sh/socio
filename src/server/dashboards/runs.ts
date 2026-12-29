@@ -46,8 +46,7 @@ import {
     type QuerySpec,
     type FigureMeasures,
 } from '@socio/shared/dataset-query/spec';
-import { exprMeasures } from '@socio/shared/metrics/definition';
-import { ROWS_BEHIND_LIMIT, rowsBehind, type RowsBehind } from '@socio/shared/metrics/rows-behind';
+import { behindFigure, ROWS_BEHIND_LIMIT, rowsBehind, type RowsBehind } from '@socio/shared/metrics/rows-behind';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
 import { engineBusy, type DataReader, type DataSpecsShape } from '../dataspace/contract.js';
@@ -767,11 +766,10 @@ export class DashboardRuns {
             time,
             ...query
         } = read.query as SourceQuery & { time?: { field: unknown } };
-        const measures = [...new Set(exprMeasures(read.value).map(({ name }) => name))];
         const answer = await this.within(how, (within) =>
             this.query(who, def, { ...query, ...(time ? { time: { field: time.field } } : {}) }, values, ctx, within, {
                 ...(exact ? { exact } : {}),
-                figure: { ...read.figure, behind: { measures, limit: ROWS_BEHIND_LIMIT } },
+                figure: behindFigure(read.value, ROWS_BEHIND_LIMIT),
             }),
         );
         return answer.status === 'ok' ? { status: 'ok', result: rowsBehind(answer.result) } : answer;

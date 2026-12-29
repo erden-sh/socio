@@ -18,6 +18,7 @@ const row = (id: number, more: Record<string, unknown> = {}) => ({
     kind: 'charge',
     cents: 1000 + id,
     price: 0.1,
+    made_at: `2026-11-${String(id).padStart(2, '0')}T${id % 2 ? '18:20' : '18:10'}:00Z`,
     is_test: false,
     ...more,
 });
@@ -48,6 +49,7 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
                         { name: 'id', type: 'INTEGER', primaryKey: true },
                         { name: 'paid_on', type: 'TEXT', analyticalType: 'DATE' },
                         { name: 'entered_on', type: 'TEXT', analyticalType: 'DATE' },
+                        { name: 'made_at', type: 'DATETIME' },
                         { name: 'region', type: 'TEXT' },
                         { name: 'kind', type: 'TEXT' },
                         { name: 'cents', type: 'INTEGER' },
@@ -123,6 +125,28 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
         expect(ids((await behind(either, ['charges'])).rows)).toEqual([2, 10, 9, 1, 4]);
         const west = [{ field: 'region', value: 'West' }] as never;
         expect(ids((await behind({}, ['charges'], 500, west)).rows)).toEqual([2, 1, 4]);
+    });
+
+    it('counts instants on their day in the figure’s zone, as the figure does', async () => {
+        // 18:15 UTC is midnight in Kathmandu: odd ids, at 18:20, fall on the day after there.
+        for (const timeZone of ['Asia/Kathmandu', 'UTC', 'America/New_York']) {
+            const query = {
+                time: { field: 'made_at' },
+                window: { between: ['2026-11-03', '2026-11-07'] },
+                timeZone,
+            };
+            const { rows, total } = await behind(query, ['charges', 'refunds']);
+            const source = { dataset: f.dataset.id, table: 'payments' };
+            const { totals } = (await f.run({ ...base, source, ...query, totals: true } as never)) as SpecResult;
+            const sum = (name: string) => addAmounts(rows.flatMap(({ brings }) => brings[name] ?? []));
+            expect([timeZone, sum('charges'), sum('refunds')]).toEqual([
+                timeZone,
+                String(totals!.charges ?? 0),
+                String(totals!.refunds ?? 0),
+            ]);
+            expect(ids(rows)).toEqual(timeZone === 'Asia/Kathmandu' ? [6, 3, 4] : [7, 6, 3, 4]);
+            expect(total).toEqual({ rows: rows.length, counted: rows.length - 1 });
+        }
     });
 
     it('leaves out what a verified figure does, and starts an extreme with its amount', async () => {
