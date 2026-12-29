@@ -1,0 +1,250 @@
+import { and, count, desc, eq, isNotNull, isNull, max, ne, notExists, sql } from 'drizzle-orm';
+
+import type { SqliteData } from '@socio/data/open';
+import { canonicalJson } from '@socio/shared/metrics/definition';
+
+import {
+    MetricMoved,
+    type MetricPublish,
+    type MetricRepository,
+    type MetricSave,
+    type StoredMetric,
+} from '../../domain/repositories.js';
+
+import { metricRevisions, metrics, metricVersions } from './schema.js';
+
+const m = metrics;
+const v = metricVersions;
+const r = metricRevisions;
+/** A version reads as its newest save. */
+const newest = sql`${r.revision} = (SELECT max(newer.revision) FROM metric_revisions AS newer
+    WHERE newer.metric = ${r.metric} AND newer.version = ${r.version})`;
+/** The metric of exactly this name. The key ignores case, which keeps names apart; reads and writes don't. */
+const named = (name: string) => and(eq(m.name, name), sql`${m.name} = ${name} COLLATE BINARY`);
+const versionColumns = {
+    version: v.version,
+    publishedAt: v.publishedAt,
+    publishedBy: v.publishedBy,
+    publishedRevision: v.publishedRevision,
+    revision: r.revision,
+    definition: r.definition,
+    formula: r.formula,
+    unit: r.unit,
+    savedBy: r.savedBy,
+    savedAt: r.savedAt,
+    savedVia: r.savedVia,
+};
+
+/** Metrics on the connection's data layer: each write a unit of its own, or joining the open one. */
+export class SqliteMetrics implements MetricRepository {
+    constructor(private data: SqliteData) {}
+
+    private get db() {
+        return this.data.uow.executor();
+    }
+
+    private write<T>(label: string, work: () => Promise<T>) {
+        return this.data.uow.run(work, { label });
+    }
+
+    async get(name: string) {
+        const metric = await this.db.select().from(m).where(named(name)).get();
+        if (!metric) {
+            return undefined;
+        }
+        const versions = await this.db
+            .select(versionColumns)
+            .from(v)
+            .innerJoin(r, and(eq(r.metric, v.metric), eq(r.version, v.version), newest))
+            .where(eq(v.metric, name))
+            .orderBy(desc(v.version))
+            .all();
+        return { ...metric, versions };
+    }
+
+    async taken(name: string) {
+        return !!(await this.db.select({ name: m.name }).from(m).where(eq(m.name, name)).get());
+    }
+
+    async withFormula(formula: string, except: string) {
+        const published = this.db
+            .select({ version: max(v.version) })
+            .from(v)
+            .where(and(eq(v.metric, m.name), isNotNull(v.publishedAt)));
+        return this.db
+            .select({
+                metric: m.name,
+                version: v.version,
+                published: sql<number>`${v.publishedAt} IS NOT NULL`.mapWith(Boolean),
+            })
+            .from(r)
+            .innerJoin(m, eq(m.name, r.metric))
+            .innerJoin(v, and(eq(v.metric, r.metric), eq(v.version, r.version)))
+            .where(
+                and(
+                    eq(r.formula, formula),
+                    ne(m.name, except),
+                    isNull(m.archivedAt),
+                    newest,
+                    sql`(${v.publishedAt} IS NULL OR ${v.version} = (${published}))`,
+                ),
+            )
+            .orderBy(m.name, v.version)
+            .all();
+    }
+
+    insert(
+        metric: Pick<StoredMetric, 'name' | 'ownerUserId' | 'createdFor'>,
+        save: MetricSave,
+        { agentDraftLimit }: { agentDraftLimit?: number } = {},
+    ) {
+        return this.write('insert metric', async () => {
+            if (await this.taken(metric.name)) {
+                return 'taken' as const;
+            }
+            if (agentDraftLimit !== undefined && metric.createdFor !== null) {
+                const published = this.db
+                    .select({ one: sql`1` })
+                    .from(v)
+                    .where(and(eq(v.metric, m.name), isNotNull(v.publishedAt)));
+                const drafts = await this.db
+                    .select({ n: count() })
+                    .from(m)
+                    .where(and(eq(m.createdFor, metric.createdFor), isNull(m.archivedAt), notExists(published)))
+                    .get();
+                if (Number(drafts?.n ?? 0) >= agentDraftLimit) {
+                    return 'draft_limit' as const;
+                }
+            }
+            await this.db
+                .insert(m)
+                .values({ ...metric, revision: 1, createdAt: save.savedAt, updatedAt: save.savedAt })
+                .run();
+            await this.db.insert(v).values({ metric: metric.name, version: 1 }).run();
+            await this.db
+                .insert(r)
+                .values({ ...save, metric: metric.name, version: 1, revision: 1 })
+                .run();
+            return 'made' as const;
+        });
+    }
+
+    private version(name: string, version: number) {
+        return this.db
+            .select(versionColumns)
+            .from(v)
+            .innerJoin(r, and(eq(r.metric, v.metric), eq(r.version, v.version), newest))
+            .where(and(eq(v.metric, name), eq(v.version, version)))
+            .get();
+    }
+
+    /** Another published metric with this formula, whose version now it is. */
+    private async holder(formula: string, except: string) {
+        return (await this.withFormula(formula, except)).find((same) => same.published)?.metric;
+    }
+
+    /** The live metric one revision on; false when it isn't at `baseRevision`. */
+    private async moveOn(name: string, baseRevision: number, at: number) {
+        const { changes } = await this.db
+            .update(m)
+            .set({ revision: baseRevision + 1, updatedAt: at })
+            .where(and(named(name), eq(m.revision, baseRevision), isNull(m.archivedAt)))
+            .run();
+        return Number(changes) > 0;
+    }
+
+    save(name: string, version: number, save: MetricSave, baseRevision: number) {
+        return this.write('save metric', async () => {
+            if (!(await this.moveOn(name, baseRevision, save.savedAt))) {
+                return false;
+            }
+            const before = await this.version(name, version);
+            if (before && before.publishedAt !== null && before.formula !== save.formula) {
+                throw new Error(`Version ${version} of "${name}" is published: what it counts can't change.`);
+            }
+            await this.db.insert(v).values({ metric: name, version }).onConflictDoNothing().run();
+            await this.db
+                .insert(r)
+                .values({ ...save, metric: name, version, revision: baseRevision + 1 })
+                .run();
+            return true;
+        });
+    }
+
+    publish(drafts: readonly MetricPublish[], by: string, at: number) {
+        return this.write('publish metrics', async () => {
+            for (const { metric, version, revision, formula, unit } of drafts) {
+                if (!(await this.moveOn(metric, revision, at))) {
+                    throw new MetricMoved('revision', metric);
+                }
+                const saved = await this.version(metric, version);
+                if (!saved) {
+                    throw new MetricMoved('revision', metric);
+                }
+                if (canonicalJson(saved.unit) !== canonicalJson(unit)) {
+                    const { definition } = saved;
+                    await this.db
+                        .insert(r)
+                        .values({
+                            metric,
+                            version,
+                            revision: revision + 1,
+                            definition,
+                            formula,
+                            unit,
+                            savedBy: by,
+                            savedAt: at,
+                        })
+                        .run();
+                }
+                const { changes } = await this.db
+                    .update(v)
+                    .set({
+                        publishedAt: at,
+                        publishedBy: by,
+                        publishedRevision: sql`(SELECT max(saved.revision) FROM metric_revisions AS saved
+                            WHERE saved.metric = ${metric} AND saved.version = ${version})`,
+                    })
+                    .where(and(eq(v.metric, metric), eq(v.version, version), isNull(v.publishedAt)))
+                    .run();
+                if (Number(changes) === 0) {
+                    throw new MetricMoved('revision', metric);
+                }
+                // Another draft may share it: whichever is published first has the formula.
+                const other = await this.holder(formula, metric);
+                if (other !== undefined) {
+                    throw new MetricMoved('formula', metric, other);
+                }
+            }
+        });
+    }
+
+    archive(name: string, archived: boolean, by: string, at: number, baseRevision: number) {
+        return this.write(archived ? 'archive metric' : 'restore metric', async () => {
+            const { changes } = await this.db
+                .update(m)
+                .set({
+                    archivedAt: archived ? at : null,
+                    archivedBy: archived ? by : null,
+                    updatedAt: at,
+                    revision: baseRevision + 1,
+                })
+                .where(
+                    and(
+                        named(name),
+                        eq(m.revision, baseRevision),
+                        archived ? isNull(m.archivedAt) : isNotNull(m.archivedAt),
+                    ),
+                )
+                .run();
+            if (Number(changes) > 0 && !archived) {
+                const current = (await this.get(name))?.versions.find((version) => version.publishedAt !== null);
+                const other = current && (await this.holder(current.formula, name));
+                if (other !== undefined) {
+                    throw new MetricMoved('formula', name, other);
+                }
+            }
+            return Number(changes) > 0;
+        });
+    }
+}

@@ -41,6 +41,7 @@ import type {
     SharedAreaView,
     TableInfo,
 } from '@socio/shared/data-types';
+import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecResult, SpecRunBody } from '@socio/shared/dataset-query/result';
 import type { ExactGroup, SpecProblem, SpecValidateBody, SpecValidation } from '@socio/shared/dataset-query/spec';
 import type {
@@ -984,6 +985,12 @@ export interface DataSpecsShape {
     activePeople(): string[];
     /** One dataset's tables and fields as the reader reads them, no rows; throws the data space's 404. */
     describe(reader: DataReader, datasetId: string): DataSourceDescription;
+    /**
+     * What someone said a table's fields hold, where it still fits the column:
+     * `describe` also guesses a kind for a field nobody declared. Throws the
+     * data space's 404 for a dataset the reader can't read.
+     */
+    declaredFields(reader: DataReader, datasetId: string, table: string): FieldSetting[];
     /**
      * A spec run as the person, through the same runner as
      * `POST /api/data/specs/run` (one cache, one per-viewer rate), for the

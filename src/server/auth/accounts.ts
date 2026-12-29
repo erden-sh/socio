@@ -1,7 +1,9 @@
 import {
     ASSET_KINDS,
+    ownedList,
     type AssetKind,
     type AssetTransfer,
+    type OwnedItem,
     type OwnedKind,
     type OwnedList,
     type ThreadFollower,
@@ -18,6 +20,7 @@ import type { InferenceShape } from '../inference/contract.js';
 import type { McpConnectionsShape } from '../mcp/contract.js';
 import type { MediaOwnershipShape } from '../media/contract.js';
 import type { MemoryOwnershipShape } from '../memory/contract.js';
+import type { MetricOwnershipShape } from '../metrics/contract.js';
 import type { PluginsShape } from '../plugins/contract.js';
 import type { RoomsShape } from '../rooms/contract.js';
 import {
@@ -490,6 +493,7 @@ export interface AssetServices {
     spaces: SpaceMembershipOwnershipShape;
     data: Pick<DataSpaceShape, 'ownedData' | 'prepareTransfer'>;
     media: MediaOwnershipShape;
+    metrics: MetricOwnershipShape;
     conversations: ConversationOwnershipShape;
     memories: MemoryOwnershipShape;
     /** What follows a moved conversation besides episodes: its context and page links, learning evidence and Telegram chat. */
@@ -504,6 +508,12 @@ export interface AssetServices {
 /** The reason a deactivation pauses schedules with, and what a moved one says instead. */
 const movedSchedule = (fromName: string) =>
     `Paused: it moved from ${fromName}, whose account is deactivated. Resume it to run it.`;
+
+/** The metrics a person published, counted with the data they move with. */
+const withMetrics = (data: OwnedList, metrics: OwnedItem[]): OwnedList => ({
+    count: data.count + metrics.length,
+    items: ownedList([...metrics, ...data.items]).items,
+});
 
 const merge = (tallies: TransferTally[]): TransferTally => {
     const moved: Record<string, number> = {};
@@ -545,7 +555,7 @@ export function assetTransfers(platform: AssetServices): PeopleAssets {
         schedules: platform.schedules.owned(userId),
         socios: platform.socios.owned(userId),
         spaces: platform.spaces.owned(userId),
-        data: platform.data.ownedData(userId),
+        data: withMetrics(platform.data.ownedData(userId), platform.metrics.owned(userId)),
         conversations: platform.conversations.owned(userId),
         memories: platform.memories.owned(userId),
     });
@@ -596,6 +606,7 @@ export function assetTransfers(platform: AssetServices): PeopleAssets {
                     if (data) {
                         add('data', data.commit());
                         add('data', platform.media.transfer(parties));
+                        add('data', platform.metrics.transfer(parties));
                     }
                     const threadKind: AssetKind | undefined = kinds.has('conversations')
                         ? 'conversations'

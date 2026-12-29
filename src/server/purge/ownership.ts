@@ -39,6 +39,10 @@ export const OWNERSHIP: Record<string, Ownership> = {
     'media_attachments.ownerUserId': moved('data', 'they name a file of the data space'),
     'media_folders.ownerUserId': moved('data', 'library folders; one the new owner has is kept once'),
     'media_embeds.ownerUserId': moved('data', 'they name a file of the data space'),
+    'metrics.ownerUserId': moved(
+        'data',
+        'the published ones, with a draft of their next version: someone has to be able to correct what others use; a metric never published stays theirs',
+    ),
     'thread_bindings.ownerId': moved('conversations', 'their own conversations, never rooms'),
     'context_threads.userId': moved('conversations', 'follows its conversation; dropped on a clash'),
     'page_threads.userId': moved('conversations', 'follows its conversation; dropped on a clash'),

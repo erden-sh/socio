@@ -482,6 +482,19 @@ export const REFERENCES: Reference[] = [
     history('dashboards', 'deletedBy', 'users'),
     history('dashboard_versions', 'savedBy', 'users'),
     owns('dashboard_state', 'userId', 'users'),
+    // A metric nobody published goes with its owner. A published one stays
+    // whole, a draft of its next version included, naming who made, saved and
+    // published it: a save alone never goes, or an older one would show again.
+    owns(
+        'metrics',
+        'ownerUserId',
+        'users',
+        'name NOT IN (SELECT metric FROM metric_versions WHERE publishedAt IS NOT NULL)',
+    ),
+    history('metrics', 'createdFor', 'users'),
+    history('metrics', 'archivedBy', 'users'),
+    history('metric_versions', 'publishedBy', 'users'),
+    history('metric_revisions', 'savedBy', 'users'),
     // A dataset's attachment namespace (CB-451) goes with its dataset; who
     // uploaded each file is history (the file itself is its owner's).
     owns('data_dataset_files', 'datasetId', 'datasets'),
@@ -598,6 +611,8 @@ export const NESTED: Nested[] = [
     { table: 'data_view_recent', column: 'viewId', parent: 'data_views', key: 'id' },
     { table: 'dashboard_versions', column: 'dashboardId', parent: 'dashboards', key: 'id' },
     { table: 'dashboard_state', column: 'dashboardId', parent: 'dashboards', key: 'id' },
+    { table: 'metric_versions', column: 'metric', parent: 'metrics', key: 'name' },
+    { table: 'metric_revisions', column: 'metric', parent: 'metrics', key: 'name' },
     { table: 'coding_runs', column: 'sessionId', parent: 'coding_sessions', key: 'id' },
     { table: 'coding_denials', column: 'sessionId', parent: 'coding_sessions', key: 'id' },
     { table: 'coding_thread_events', column: 'sessionId', parent: 'coding_sessions', key: 'id' },
