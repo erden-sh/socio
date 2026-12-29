@@ -52,7 +52,7 @@ export async function checkMetrics(
     log: (line: string) => void,
 ): Promise<MetricsAnswer> {
     const check = (metrics: readonly VersionedMetric[]) =>
-        runner.check(metricsProject(metrics, { prefix: 'ws', metrics: NAMESPACE }));
+        runner.check(metricsProject(metrics, { prefix: 'ws', metrics: NAMESPACE }), { urgent: true });
     const answer = await check([...drafts, ...parts]);
     if (answer.status !== 'failed') {
         return { status: answer.status };

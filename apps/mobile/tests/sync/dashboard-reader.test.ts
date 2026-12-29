@@ -6,6 +6,7 @@ import {
     type DashboardListResponse,
     type DashboardResponse,
     type DashboardRunBody,
+    type DashboardRunResponse,
     type DashboardStateBody,
 } from '@socio/shared/dashboards/api';
 import { salesDashboard, salesDetail, salesRun } from '@socio/shared/dashboards/definition-fixtures';
@@ -393,6 +394,76 @@ describe('refreshing and choosing', () => {
         expect(fake.calls.run.at(-1)).toMatchObject({ fresh: true });
         // The refresh sends the ETag it holds: an unchanged definition is a 304.
         expect(fake.calls.read).toEqual([null, 'W/"3"']);
+    });
+
+    it('keeps figures through a busy refresh, in the stored copy too, and asks again on the next opening', async () => {
+        const fake = fakeSource();
+        const { copies } = memoryCopies();
+        let now = 1_000;
+        const open = () => createDashboardReader({ source: fake.source, copies, id: 'db1', now: () => now });
+        const reader = open();
+        await reader.open();
+        const before = reader.state().run!;
+        const [name] = Object.entries(before.blocks).find(([, answer]) => answer.status === 'ok')!;
+        const answer = fake.source.run;
+        const next = (block: DashboardRunResponse['blocks'][string]) => {
+            Object.assign(fake.source, {
+                run: async (...asked: Parameters<typeof answer>) => {
+                    const ran = await answer(...asked);
+                    return { ...ran, blocks: { ...ran.blocks, [name]: block } };
+                },
+            });
+        };
+        next({ status: 'error', code: 'dataspace.analytics_busy' });
+        await reader.refresh();
+        expect(reader.state().run).toMatchObject({
+            kept: { blocks: { [name]: before.at } },
+            blocks: { [name]: before.blocks[name] },
+        });
+        reader.close();
+        now += 1;
+        const runs = fake.calls.run.length;
+        const again = open();
+        void again.open();
+        await vi.waitFor(() => expect(again.state().run?.kept?.blocks).toEqual({ [name]: before.at }));
+        await vi.waitFor(() => expect(fake.calls.run).toHaveLength(runs + 1));
+        next({ status: 'no_access', source: 'orders' });
+        await again.refresh();
+        expect(again.state().run!.blocks[name]).toEqual({ status: 'no_access', source: 'orders' });
+        expect(again.state().run).not.toHaveProperty('kept');
+        again.close();
+    });
+
+    it('never leaves a figure under another setting, nor under another version, when the answer is busy', async () => {
+        const fake = fakeSource();
+        const { copies } = memoryCopies();
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
+        await reader.open();
+        const [name] = Object.entries(reader.state().run!.blocks).find(([, answer]) => answer.status === 'ok')!;
+        const answer = fake.source.run;
+        const busy = { status: 'error', code: 'dataspace.analytics_busy' } as const;
+        const only = (when: (body: DashboardRunBody) => boolean) =>
+            Object.assign(fake.source, {
+                run: async (...asked: Parameters<typeof answer>) => {
+                    const ran = await answer(...asked);
+                    return when(asked[1]) ? { ...ran, blocks: { ...ran.blocks, [name]: busy } } : ran;
+                },
+            });
+        only((body) => body.params?.basis === 'accrual');
+        reader.choose('basis', 'accrual');
+        await vi.waitFor(() => expect(reader.state().run?.params).toMatchObject({ basis: 'accrual' }));
+        expect(reader.state().params).toMatchObject({ basis: 'accrual' });
+        expect(reader.state().run!.blocks[name]).toEqual(busy);
+        expect(reader.state().run).not.toHaveProperty('kept');
+        // A newer definition: its busy answer brings back nothing of the one before.
+        reader.choose('basis', 'cash');
+        await vi.waitFor(() => expect(reader.state().run!.blocks[name]!.status).toBe('ok'));
+        only(() => true);
+        fake.setVersion(4);
+        await reader.refresh();
+        await vi.waitFor(() => expect(reader.state().run?.version).toBe(4));
+        expect(reader.state().run!.blocks[name]).toEqual(busy);
+        reader.close();
     });
 
     it('cancels a run’s request once a newer one is asked for, or the screen closes', async () => {

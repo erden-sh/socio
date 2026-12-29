@@ -5,12 +5,12 @@ import {
     type DashboardListResponse,
     type DashboardResponse,
     type DashboardRunBody,
-    type DashboardRunResponse,
     type DashboardState,
     type DashboardSummary,
 } from '@socio/shared/dashboards/api';
 import { tableRowKey } from '@socio/shared/dashboards/blocks';
 import { readDashboardDefinition, type DashboardParam, type ReadDefinition } from '@socio/shared/dashboards/definition';
+import { keepFigures, type ShownRun } from '@socio/shared/dashboards/kept';
 import { acceptParam, rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 
@@ -82,7 +82,7 @@ export interface DashboardReadState {
     /** A definition this build can't read at all (a newer schema). */
     readonly unreadable: boolean;
     /** The run shown, always of `dashboard`'s version; null while none is. */
-    readonly run: DashboardRunResponse | null;
+    readonly run: ShownRun | null;
     /**
      * The settings that label what shows: the shown run's (what it ran with), else the defaults,
      * the person's state, then this visit's choices.
@@ -618,7 +618,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     }
 
     /** Shows a dashboard's answer, with its run when it ran with that version. */
-    function show(dashboard: DashboardResponse, run: DashboardRunResponse | null, from: 'stored' | 'server') {
+    function show(dashboard: DashboardResponse, run: ShownRun | null, from: 'stored' | 'server') {
         const definition = readDashboardDefinition(dashboard.dashboard.definition);
         const kept = dashboard.state?.open ?? {};
         const paired = pairedRun(run, dashboard.dashboard.version);
@@ -666,10 +666,11 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         set({ running: true, asked: sameValues(state.params, params) ? null : params });
         try {
             const body = { params: sentParams(params), ...(fresh ? { fresh: true } : {}) };
-            const answer = await source.run(id, body, signal);
+            const ran = await source.run(id, body, signal);
             if (!answered(asked) || closed || n !== runs) {
                 return;
             }
+            const answer = keepFigures(state.run, ran);
             if (answer.version !== state.dashboard?.dashboard.version) {
                 // Saved since the definition was read: read it again, once, then show the run if they agree.
                 if (!retried && (await readWhole(true)) === 'changed') {
@@ -946,6 +947,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             stored !== null &&
             state.run !== null &&
             stored.ranAt !== null &&
+            // Figures kept from before are asked for again.
+            state.run.kept === undefined &&
             now() - stored.ranAt < RUN_REUSE_MS &&
             sameValues(stored.asked, params);
         if (recent) {
