@@ -1,17 +1,27 @@
 import { LockKeyhole } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import { BlockState, type ExplainAsked } from '@socio/plugin-ui/blocks';
 import type { DashboardMetricInfo, DashboardMetricsInfo } from '@socio/shared/dashboards/api';
-import { figure as figureOf, formatDays, formatFigure, formatMoment } from '@socio/shared/dashboards/blocks';
-import type { DashboardExplainResponse, ExplainedFigure } from '@socio/shared/dashboards/explain';
-import { measureLabel, unitColumn } from '@socio/shared/dashboards/explain-lines';
+import {
+    figure as figureOf,
+    formatDays,
+    formatExact,
+    formatFigure,
+    formatMoment,
+} from '@socio/shared/dashboards/blocks';
+import type { DashboardExplainResponse, ExplainedFigure, ExplainedRead } from '@socio/shared/dashboards/explain';
+import { figureLines, measureLabel, unitColumn, type FigureLine } from '@socio/shared/dashboards/explain-lines';
 import type { ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecCell } from '@socio/shared/dataset-query/result';
+import type { FilterNode } from '@socio/shared/dataset-query/spec';
+import { listFormat } from '@socio/shared/locale';
 import type { MetricUnit } from '@socio/shared/metrics/units';
+import { jsonTokens } from '@socio/shared/text/json-tokens';
 
 import { useErrorText } from '../../i18n/error-text';
+import { useInlinedOrOnDemand } from '../../i18n/on-demand';
 import { api, ApiError } from '../../lib/api';
 import { usePeopleNames } from '../dataspace/views/people';
 
@@ -246,10 +256,16 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 )}
             </div>
             {words?.meaning && <p>{words.meaning}</p>}
-            {answer && result?.status !== 'no_access' && ownerName && (
-                <dl>
-                    <Row label={t('dashboards:explain.owner')}>{ownerName}</Row>
-                </dl>
+            {result?.status === 'ok' && words ? (
+                <Details figure={result} label={words.label} unit={words.unit} owner={ownerName} />
+            ) : (
+                answer &&
+                result?.status !== 'no_access' &&
+                ownerName && (
+                    <dl>
+                        <Row label={t('dashboards:explain.owner')}>{ownerName}</Row>
+                    </dl>
+                )
             )}
         </div>
     );
@@ -309,11 +325,232 @@ function Figure({
     );
 }
 
+function Details({
+    figure,
+    label,
+    unit,
+    owner,
+}: {
+    figure: ExplainedFigure;
+    label: string;
+    unit: MetricUnit;
+    owner: string | undefined;
+}) {
+    const { t } = useTranslation(['dashboards']);
+    const { reads, definition, value } = figure;
+    const ratio = reads.length > 1;
+    const definitions = [
+        ...(definition ? [{ label, definition }] : []),
+        ...reads.map((read) => ({ label: read.label, definition: read.definition })),
+    ];
+    const rest = (
+        <>
+            {figure.filter && <Narrowed filter={figure.filter} />}
+            {owner && <Row label={t('dashboards:explain.owner')}>{owner}</Row>}
+        </>
+    );
+    return (
+        <>
+            {ratio && value !== null && (
+                <Lines
+                    lines={reads.map((read, i) => {
+                        const { lines } = figureLines(read);
+                        return {
+                            label: i ? t('dashboards:explain.divided-by', { label: read.label }) : read.label,
+                            // Without rows a part counts as 0, as the figure counts it.
+                            value: read.value ?? (read.empty === 'no_rows' ? 0 : null),
+                            unit: read.unit,
+                            ...(lines.length === 1 && lines[0]!.rows !== undefined ? { rows: lines[0]!.rows } : {}),
+                        };
+                    })}
+                    total={{ label, value, unit }}
+                />
+            )}
+            {reads.map((read, i) => (
+                // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
+                <section key={i} aria-label={read.label}>
+                    {ratio && <h3>{read.label}</h3>}
+                    <Read read={read} part={ratio}>
+                        {!ratio && rest}
+                    </Read>
+                </section>
+            ))}
+            {ratio && (figure.filter || owner) && <dl>{rest}</dl>}
+            {definitions.map((one, i) => (
+                // A ratio's parts come in their order, and may be the same metric.
+                // oxlint-disable-next-line react/no-array-index-key -- a definition is its place
+                <section key={i}>
+                    <h3>
+                        {definitions.length > 1
+                            ? t('dashboards:explain.definition-of', { label: one.label })
+                            : t('dashboards:explain.definition')}
+                    </h3>
+                    <JsonCode value={one.definition} label={one.label} />
+                </section>
+            ))}
+        </>
+    );
+}
+
+/**
+ * What one figure over a table is made of, where it reads and what it leaves
+ * out. A ratio's `part` with one line says it in the ratio's own arithmetic.
+ */
+function Read({ read, part, children }: { read: ExplainedRead; part: boolean; children: ReactNode }) {
+    const { t } = useTranslation(['dashboards']);
+    const { lines, adds, formula } = figureLines(read);
+    const { dataset: _, name, table } = read.data;
+    return (
+        <>
+            {read.value !== null && (!part || adds || formula) && (
+                <Lines
+                    lines={lines}
+                    {...(formula ? { formula } : {})}
+                    {...(adds || formula ? { total: { label: read.label, value: read.value, unit: read.unit } } : {})}
+                />
+            )}
+            <dl>
+                <Row label={t('dashboards:explain.data')}>
+                    {t('dashboards:explain.table', { dataset: name, table })}
+                </Row>
+                {read.datedBy.length > 0 && (
+                    <Row label={t('dashboards:explain.dated-by')}>
+                        {read.datedBy.map((column) => (
+                            <code key={column}>{column}</code>
+                        ))}
+                        {read.datedBy.length > 1 && <span>{t('dashboards:explain.dated-first')}</span>}
+                    </Row>
+                )}
+                {read.leftOut.length > 0 && (
+                    <Row label={t('dashboards:explain.left-out')}>
+                        <ul>
+                            {read.leftOut.map(({ label, rows, value }) => (
+                                <li key={label}>
+                                    {rows === null
+                                        ? t('dashboards:explain.left-out-unknown', { label })
+                                        : value === null || rows === 0
+                                          ? t('dashboards:explain.left-out-item', { label, count: rows })
+                                          : t('dashboards:explain.left-out-value', {
+                                                label,
+                                                count: rows,
+                                                value: formatExact(value, unitColumn(read.unit)),
+                                            })}
+                                </li>
+                            ))}
+                        </ul>
+                    </Row>
+                )}
+                {children}
+            </dl>
+        </>
+    );
+}
+
 function Row({ label, children }: { label: string; children: ReactNode }) {
     return (
         <div>
             <dt>{label}</dt>
             <dd>{children}</dd>
         </div>
+    );
+}
+
+function Lines({ lines, total, formula }: { lines: FigureLine[]; total?: FigureLine; formula?: string }) {
+    const { t } = useTranslation(['dashboards']);
+    return (
+        <div className="explain-lines">
+            <table>
+                <tbody>
+                    {lines.map(({ label, value, unit, rows }, i) => (
+                        // The same part may be added twice.
+                        // oxlint-disable-next-line react/no-array-index-key -- a line is its place
+                        <tr key={i}>
+                            <th scope="row">
+                                {rows === undefined ? label : t('dashboards:explain.line', { label, count: rows })}
+                            </th>
+                            <td>{value === null ? '–' : formatExact(value, unitColumn(unit))}</td>
+                        </tr>
+                    ))}
+                </tbody>
+                {total && (
+                    <tfoot>
+                        <tr>
+                            <th scope="row">
+                                {total.label}
+                                {formula && <span>{formula}</span>}
+                            </th>
+                            <td>{formatExact(total.value, unitColumn(total.unit))}</td>
+                        </tr>
+                    </tfoot>
+                )}
+            </table>
+        </div>
+    );
+}
+
+/** The conditions a block adds, in the words the dataset views use for theirs. */
+function Narrowed({ filter }: { filter: FilterNode }) {
+    const { t } = useTranslation(['dashboards', 'dataspace.views']);
+    if (!useInlinedOrOnDemand(['dataspace.views'])) {
+        return null;
+    }
+    const valueText = (value: unknown): string =>
+        Array.isArray(value)
+            ? listFormat({ type: 'unit' }).format(value.map(valueText))
+            : typeof value === 'object' && value !== null
+              ? JSON.stringify(value)
+              : String(value);
+    const text = (node: FilterNode, inside = false): string => {
+        if ('field' in node) {
+            const op = t(`dataspace.views:ops.${node.op}`);
+            return node.value === undefined ? `${node.field} ${op}` : `${node.field} ${op} ${valueText(node.value)}`;
+        }
+        const members = ('all' in node ? node.all : node.any).map((member) => text(member, true));
+        const joined = listFormat({ type: 'all' in node ? 'conjunction' : 'disjunction' }).format(members);
+        return inside && members.length > 1 ? `(${joined})` : joined;
+    };
+    return <Row label={t('dashboards:explain.narrowed')}>{text(filter)}</Row>;
+}
+
+/** The lines of a definition that show before someone asks for the rest: most come for the arithmetic. */
+const FIRST_LINES = 6;
+
+/** JSON with its keys, texts and numbers told apart by color, its first lines until opened. */
+function JsonCode({ value, label }: { value: unknown; label: string }) {
+    const { t } = useTranslation(['dashboards']);
+    const [all, setAll] = useState(false);
+    const id = useId();
+    const lines = JSON.stringify(value, null, 2).split('\n');
+    // One more line than the first few isn't worth a button.
+    const long = lines.length > FIRST_LINES + 1;
+    const text = (all || !long ? lines : [...lines.slice(0, FIRST_LINES), '  …']).join('\n');
+    return (
+        <>
+            <pre id={id} className="explain-code" role="group" aria-label={label}>
+                <code>
+                    {jsonTokens(text).map(({ kind, text }, i) =>
+                        kind === 'space' ? (
+                            text
+                        ) : (
+                            // oxlint-disable-next-line react/no-array-index-key -- a piece of text is its place
+                            <span key={i} data-token={kind}>
+                                {text}
+                            </span>
+                        ),
+                    )}
+                </code>
+            </pre>
+            {long && (
+                <button
+                    type="button"
+                    className="explain-more"
+                    aria-expanded={all}
+                    aria-controls={id}
+                    onClick={() => setAll(!all)}
+                >
+                    {t(all ? 'dashboards:explain.show-less' : 'dashboards:explain.show-all')}
+                </button>
+            )}
+        </>
     );
 }

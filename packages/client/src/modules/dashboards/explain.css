@@ -12,6 +12,11 @@
     margin: 0;
     overflow-wrap: anywhere;
 }
+.explain h3 {
+    margin: 0 0 8px;
+    font-size: 14px;
+    font-weight: 600;
+}
 .explain-figure {
     font-size: 34px;
     font-weight: 600;
@@ -83,6 +88,38 @@
         min-height: 44px;
     }
 }
+.explain-lines {
+    margin-bottom: 8px;
+    padding: 8px 14px;
+    border-radius: var(--radius);
+    background: var(--muted);
+}
+.explain-lines table {
+    width: 100%;
+}
+.explain-lines th {
+    padding: 5px 12px 5px 0;
+    font-weight: 400;
+    text-align: start;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+.explain-lines td {
+    padding: 5px 0;
+    text-align: end;
+    vertical-align: top;
+    white-space: nowrap;
+}
+.explain-lines tfoot :is(th, td) {
+    border-top: 1px solid var(--muted-foreground);
+    font-weight: 600;
+}
+.explain-lines tfoot span {
+    display: block;
+    color: var(--muted-foreground);
+    font-size: 13px;
+    font-weight: 400;
+}
 .explain dl {
     margin: 0;
 }
@@ -99,4 +136,51 @@
 .explain dd {
     margin: 0;
     overflow-wrap: anywhere;
+}
+.explain dd code {
+    margin-inline-end: 6px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--muted);
+    font-size: 13px;
+}
+.explain-code {
+    margin: 0;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--card);
+    font-size: 12.5px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.explain-more {
+    margin-top: 6px;
+    padding: 4px 0;
+    border: 0;
+    background: none;
+    color: var(--foreground);
+    font-size: 13px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+}
+@media (pointer: coarse) {
+    .explain-more {
+        min-height: 44px;
+    }
+}
+/* The JSON editor's colors (code-theme.ts). */
+.explain-code [data-token='key'] {
+    color: var(--status-info);
+}
+.explain-code [data-token='string'] {
+    color: var(--status-passed);
+}
+.explain-code :is([data-token='number'], [data-token='word']) {
+    color: var(--status-warning);
+}
+.explain-code [data-token='mark'] {
+    color: var(--muted-foreground);
 }

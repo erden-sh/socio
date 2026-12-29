@@ -222,5 +222,20 @@
     "explain.owner": "Row label: the person who decided what this figure means.",
     "explain.no-access": "The person can't read the data behind a figure. {{source}} is the source's name on the dashboard.",
     "explain.ask-owner": "Under explain.no-access. {{name}} is a person.",
-    "explain.empty.not_sampled": "In place of a level (a balance) on a past day: nobody recorded it at the time, and the data only says what it is now."
+    "explain.empty.not_sampled": "In place of a level (a balance) on a past day: nobody recorded it at the time, and the data only says what it is now.",
+    "explain.line": "A part of a figure and the number of rows behind it: \"Refunds (1 row)\".",
+    "explain.divided-by": "The second line of a ratio's arithmetic: \"Divided by Sales\".",
+    "explain.data": "Row label: the dataset and table a figure reads.",
+    "explain.table": "Value of the Data row. Both are names from the person's data.",
+    "explain.dated-by": "Row label: the column that decides which day a row counts on.",
+    "explain.dated-first": "After several column names: the first of them that has a date decides.",
+    "explain.narrowed": "Row label: the conditions the dashboard's block adds, such as one region.",
+    "explain.left-out": "Row label: rows the figure doesn't count, such as test orders.",
+    "explain.left-out-item": "Rows left out for a reason, with no amount to show.",
+    "explain.left-out-value": "Rows left out for a reason, and what they add up to: \"Test orders (1 row, $3.00)\".",
+    "explain.left-out-unknown": "Rows left out for a reason; how many wasn't worked out.",
+    "explain.definition": "Heading over a figure's definition, shown as code (JSON).",
+    "explain.definition-of": "Heading over one of the definitions a ratio is made of.",
+    "explain.show-all": "Button under the first lines of a figure's definition (JSON): shows the rest.",
+    "explain.show-less": "The same button once all of the definition shows: back to its first lines."
 }

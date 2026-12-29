@@ -507,3 +507,90 @@ it('stops the refresh of a block when the page is left', async () => {
     expect(refresh()!.signal!.aborted).toBe(true);
     root = createRoot(host);
 });
+
+const lines = () =>
+    [...panel()!.querySelectorAll('.explain-lines tr')].map((tr) => [...tr.children].map((cell) => cell.textContent));
+
+it('shows what the figure is made of, where it is from and what it leaves out', async () => {
+    const filter = {
+        all: [
+            { field: 'region', op: 'is_any_of', value: ['north', 'south'] },
+            {
+                any: [
+                    { field: 'kind', op: 'is', value: 'card' },
+                    { field: 'note', op: 'is_empty' },
+                ],
+            },
+        ],
+    } as ExplainedFigure['filter'];
+    server.explain = () => explained(figure({ filter }));
+    await page();
+    await open();
+    await until(() => panel()!.textContent!.includes('Narrowed to'), 'the conditions');
+    expect(lines()).toEqual([
+        ['Charges (2 rows)', '$1,500.50'],
+        ['Refunds (1 row)', '-$250.00'],
+        ['Net sales', '$1,250.50'],
+    ]);
+    const facts = Object.fromEntries(
+        [...panel()!.querySelectorAll('dl > div')].map((one) => [...one.children].map((cell) => cell.textContent)),
+    ) as Record<string, string>;
+    expect(facts).toMatchObject({
+        Data: 'Acme sales, table payments',
+        'Dated by': 'paid_on',
+        'Left out': 'Test orders (3 rows, $3.00)Old ones (not counted)',
+        'Narrowed to': 'region is any of north, south and (kind is card or note is empty)',
+    });
+    const { violations } = await axe.run(panel()!, { rules: { 'color-contrast': { enabled: false } } });
+    expect(violations.map((one) => one.id)).toEqual([]);
+});
+
+it('starts a definition with its first lines, and shows all of it when asked', async () => {
+    await page();
+    await open();
+    await until(() => !!panel()!.querySelector('.explain-more'), 'the definition');
+    const more = () => panel()!.querySelector<HTMLButtonElement>('.explain-more')!;
+    const code = () => panel()!.querySelector('.explain-code')!.textContent!;
+    expect([more().textContent, more().ariaExpanded]).toEqual(['Show all', 'false']);
+    expect(code()).toContain('"kind": "flow"');
+    expect(code()).not.toContain('sub');
+    await act(async () => more().click());
+    expect([more().textContent, more().ariaExpanded]).toEqual(['Show less', 'true']);
+    expect(JSON.parse(code())).toEqual(definition);
+    expect(panel()!.querySelector('[data-token="key"]')!.textContent).toBe('"schema"');
+    await act(async () => more().click());
+    expect(code()).not.toContain('sub');
+});
+
+it('shows a ratio as what it divides, each part once, and an empty figure without arithmetic', async () => {
+    const [read] = figure().reads;
+    const one = (label: string, value: number, rows: number) => ({
+        ...{ ...read!, metric: label, label, value, arithmetic: label },
+        measures: [{ name: label, op: 'sum' as const, value, unit: usd, rows }],
+    });
+    const reads = [one('Refunds', 25_000, 1), one('Sales', 150_050, 2)];
+    server.run = run(1 / 6);
+    server.explain = () => ({
+        ...explained(figure({ value: 1 / 6, reads, definition: { ...definition, kind: 'ratio' } as never })),
+        metric: { metric: 'net', ...info('Refund rate'), unit: { unit: 'percent' } },
+    });
+    await page();
+    await open();
+    await until(() => !!panel()!.querySelector('.explain-code'), 'the answer');
+    expect(lines()).toEqual([
+        ['Refunds (1 row)', '$250.00'],
+        ['Divided by Sales (2 rows)', '$1,500.50'],
+        ['Refund rate', '16.67%'],
+    ]);
+    expect([...panel()!.querySelectorAll('h3')].map((head) => head.textContent)).toEqual([
+        ...['Refunds', 'Sales'],
+        ...['Refund rate', 'Refunds', 'Sales'].map((label) => `Definition of ${label}`),
+    ]);
+    await escape();
+    await until(() => !panel(), 'the panel closed');
+    const empty = { value: null, empty: 'no_rows' as const };
+    server.explain = () => explained(figure({ ...empty, reads: [{ ...read!, ...empty }] }));
+    await open();
+    await until(() => panel()!.textContent!.includes('Acme sales, table payments'), 'the data');
+    expect(lines()).toEqual([]);
+});
