@@ -23,7 +23,7 @@ import type { Space } from '@socio/shared/types';
 
 import { BUNDLED } from '../../src/i18n/bundled';
 import { createAppI18n } from '../../src/i18n/instance';
-import { say, type Line, type Translate } from '../../src/i18n/words';
+import { dashboards, say, type Line, type Translate } from '../../src/i18n/words';
 import { editedSpaces } from '../../src/shell/dashboard-actions';
 import {
     answerState,
@@ -427,6 +427,14 @@ describe('the blocks', () => {
         expect(notes.kind === 'notes' && notes.markdown).toBe('Net is the order total less refunds.');
     });
 
+    it('says under a block that its figures are from before a refresh, and when', () => {
+        const [name] = Object.entries(salesRun.blocks).find(([, answer]) => answer.status === 'ok')!;
+        const views = blocks({ ...salesRun, kept: { [name]: NOW } } as DashboardRunResponse);
+        expect(byName(views, name).kept).toEqual(dashboards('block.kept', { time: NOW }));
+        expect(views.filter((view) => view.kept !== null)).toHaveLength(1);
+        expect(en(byName(views, name).kept!)).toContain('Couldn’t refresh this just now.');
+    });
+
     it('shows a block of a kind this build doesn’t know by its title, to open on the web', () => {
         const future = readDashboardDefinition(futureBlockDashboard) as ReadDefinition;
         const views = dashboardBlocks({
@@ -440,6 +448,7 @@ describe('the blocks', () => {
         expect(byName(views, 'map')).toEqual({
             name: 'map',
             title: 'Orders on a map',
+            kept: null,
             description: null,
             kind: 'unsupported',
         });

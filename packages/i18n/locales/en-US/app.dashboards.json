@@ -44,7 +44,7 @@
         "spec-problems": "This block’s query no longer fits its data. Open the dashboard on the web to fix it.",
         "table-missing": "The table this block reads is gone.",
         "timeout": "This block took too long to read. Pull to try again.",
-        "busy": "The data is busy right now. Pull to try again in a moment.",
+        "busy": "This took too long because too much is being asked for at once. Pull to try again.",
         "analytics-off": "The data this block reads is turned off right now.",
         "rate-limited": "Too many figures asked for at once. Wait a minute, then pull to try again.",
         "too-many-buckets": "This period holds more points than a chart can draw. Choose a shorter one."
@@ -53,6 +53,7 @@
         "loading": "Loading…",
         "no-access": "You can’t read {{source}}, so this block shows nothing.",
         "empty": "Nothing to show for this period.",
+        "kept": "Couldn’t refresh this just now. These figures are from {{time, datetime(month: short; day: numeric; hour: numeric; minute: 2-digit)}}.",
         "unsupported": "This kind of block shows only on the web for now.",
         "unverified": "Unverified",
         "unverified-line": "Includes figures that aren’t checked yet.",

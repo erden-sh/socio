@@ -671,6 +671,9 @@ export class DashboardRuns {
                     } else if (answer.code === DASHBOARD_RUN_CODES.rateLimited) {
                         reason = 'Too many queries just now. Wait a minute, then try again.';
                         reasonCode = 'rate_limited';
+                    } else if (answer.code === DASHBOARD_RUN_CODES.analyticsBusy) {
+                        reason = 'Too much is being asked for right now. Try again in a moment.';
+                        reasonCode = 'busy';
                     } else {
                         reason = 'Its query didn’t run.';
                         reasonCode = 'query_failed';

@@ -198,6 +198,88 @@ it('cancels a run’s request when a setting changes meanwhile, and when the pag
     expect(canceled()).toEqual([true, true]);
 });
 
+it('keeps the figures through a refresh that finds the data busy, says so, and asks again', async () => {
+    render('/dashboards/db1');
+    const block = () => document.querySelector('[data-block="by_region"]')!;
+    await until(() => !!block()?.querySelector('tbody tr'), 'the figures');
+    const figures = block().querySelector('tbody')!.textContent;
+    const answered = (answer: DashboardRunResponse['blocks'][string]) => ({
+        ...salesRun,
+        at: salesRun.at + 60_000,
+        blocks: { ...salesRun.blocks, by_region: answer },
+    });
+    const button = (words: RegExp, within: ParentNode = document) =>
+        [...within.querySelectorAll('button')].find((b) => words.test(b.textContent ?? ''))!;
+    server.run = () => answered({ status: 'error', code: 'dataspace.analytics_busy' });
+    act(() => button(/Refresh/).click());
+    await until(() => !!block().querySelector('[data-slot="block-kept"]'), 'the note');
+    expect(block().querySelector('tbody')!.textContent).toBe(figures);
+    expect(block().textContent).toContain('Couldn’t refresh this just now');
+    // The whole refresh refused for now: every block with figures says so.
+    vi.stubGlobal(
+        'fetch',
+        (
+            (answer) => (input: string, init?: RequestInit) =>
+                input.endsWith('/run')
+                    ? Promise.resolve(Response.json({ error: 'Too many.', code: 'http.rate_limited' }, { status: 429 }))
+                    : answer(input, init)
+        )(globalThis.fetch as (input: string, init?: RequestInit) => Promise<Response>),
+    );
+    act(() => button(/Refresh/).click());
+    await until(() => document.querySelectorAll('[data-slot="block-kept"]').length > 1, 'a note on every block');
+    expect(block().querySelector('tbody')!.textContent).toBe(figures);
+});
+
+it('never leaves a figure under another setting, nor under another version, when the answer is busy', async () => {
+    const busyRun = (params: Record<string, unknown>, version = 3) =>
+        ({
+            ...salesRun,
+            version,
+            params: { ...salesRun.params, ...params },
+            blocks: { ...salesRun.blocks, by_region: { status: 'error', code: 'dataspace.analytics_busy' } },
+        }) as DashboardRunResponse;
+    const router = render('/dashboards/db1');
+    const block = () => document.querySelector('[data-block="by_region"]')!;
+    const gone = async (what: string) => {
+        await until(() => !!block()?.querySelector('[data-state="error"]'), what);
+        expect(block().querySelector('tbody')).toBeNull();
+        expect(block().querySelector('[data-slot="block-kept"]')).toBeNull();
+    };
+    await until(() => !!block()?.querySelector('tbody tr'), 'the figures');
+    // The period, by its link.
+    server.run = (body) => busyRun(body.params);
+    await act(() => router.navigate('/dashboards/db1?param.period=ytd'));
+    await gone('the busy block under the new period');
+    // Back: figures again, then a busy one of a newer definition.
+    server.run = (body) => ({ ...salesRun, params: { ...salesRun.params, ...body.params } }) as DashboardRunResponse;
+    await act(() => router.navigate('/dashboards/db1'));
+    await until(() => !!block().querySelector('tbody tr'), 'the figures again');
+    server.dashboard = () => stored(4);
+    server.run = (body) => busyRun(body.params, 4);
+    act(() => [...document.querySelectorAll('button')].find((b) => /Refresh/.test(b.textContent ?? ''))!.click());
+    await gone('the busy block of the newer definition');
+});
+
+it('takes the figures away once the person can’t read them, and offers a busy block without any again', async () => {
+    const without = (answer: DashboardRunResponse['blocks'][string]) => ({
+        ...salesRun,
+        blocks: { ...salesRun.blocks, by_region: answer },
+    });
+    server.run = () => without({ status: 'error', code: 'dataspace.analytics_busy' });
+    render('/dashboards/db1');
+    const block = () => document.querySelector('[data-block="by_region"]')!;
+    await until(() => !!block()?.querySelector('[data-state="error"]'), 'the busy block');
+    expect(block().textContent).toContain('This took too long because too much is being asked for at once.');
+    server.run = () => salesRun;
+    act(() => block().querySelector<HTMLButtonElement>('[data-state="error"] button')!.click());
+    await until(() => !!block().querySelector('tbody tr'), 'the figures');
+    server.run = () => without({ status: 'no_access', source: 'orders' });
+    act(() => [...document.querySelectorAll('button')].find((b) => /Refresh/.test(b.textContent ?? ''))!.click());
+    await until(() => !!block().querySelector('[data-state="no-access"]'), 'the refusal');
+    expect(block().querySelector('tbody')).toBeNull();
+    expect(block().querySelector('[data-slot="block-kept"]')).toBeNull();
+});
+
 it('takes an older run off the page as soon as a newer definition loads', async () => {
     render('/dashboards/db1');
     await until(() => !!document.querySelector('[data-block="by_region"] tbody tr'), 'version 3’s figures');
