@@ -1,6 +1,7 @@
 import {
     DASHBOARD_ROUTE_CODES,
     type BlockAnswer,
+    type DashboardAudience,
     type DashboardListResponse,
     type DashboardResponse,
     type DashboardRunBody,
@@ -45,8 +46,8 @@ import { type DashboardAction, type DashboardSource, DashboardSourceError } from
 // - A Space the person lost (the copies' `dropSpace`) clears the screen at
 //   once, and an answer to a read begun before that drop is neither kept
 //   nor shown (`mark`, `droppedSince`).
-// - `ask()` and `act()` publish the dashboard, return it to draft or unshare
-//   it, online only and never queued. `ask` reads it again first, so the
+// - `ask()` and `act()` publish the dashboard, return it to draft, unshare or
+//   share it, online only and never queued. `ask` reads it again first, so the
 //   question is about what the server has now. What `act` is answered shows
 //   at once, and replaces the copy and the list's row (the copies' `replace`),
 //   even when the screen closed meanwhile; a read begun before it is dropped.
@@ -111,8 +112,10 @@ export type DashboardAsk =
     | {
           readonly status: 'ready';
           readonly dashboard: DashboardSummary;
-          /** How many others see it now; null when that couldn't be counted. */
+          /** How many others see it now, or will once a draft is published; null when that couldn't be counted. */
           readonly others: number | null;
+          /** How many of those can't read all its data. */
+          readonly withoutData: number;
       }
     /** Someone changed it, or the person's rights: the screen shows it as it is now. */
     | { readonly status: 'changed' }
@@ -131,16 +134,24 @@ export function mayAct(dashboard: DashboardSummary, action: DashboardAction): bo
             return dashboard.canReturnToDraft === true;
         case 'unshare':
             return dashboard.canUnshare === true;
+        case 'share':
+            return dashboard.canShare === true;
     }
 }
 
+/**
+ * An audience but the person asking: `people` counts them, `withoutData` only the others who can't
+ * read all its data.
+ */
+const othersOf = ({ people, withoutData }: DashboardAudience) => ({ others: Math.max(0, people - 1), withoutData });
+
 /** Whether a dashboard is as the action leaves it. */
-const isDone = (dashboard: DashboardSummary, action: DashboardAction) =>
+const isDone = (dashboard: DashboardSummary, action: DashboardAction, to: string | undefined) =>
     action === 'publish'
         ? dashboard.status === 'published'
         : action === 'draft'
           ? dashboard.status === 'draft'
-          : dashboard.spaceId === null;
+          : dashboard.spaceId === (to ?? null);
 
 export interface DashboardReader {
     state(): DashboardReadState;
@@ -157,8 +168,10 @@ export interface DashboardReader {
     retryRow(block: string, row: string): void;
     /** Reads the dashboard again, and who sees it, before asking the person to confirm an action. */
     ask(action: DashboardAction): Promise<DashboardAsk>;
-    /** Does it, to the version the person was asked about. */
-    act(action: DashboardAction, baseVersion: number): Promise<DashboardActOutcome>;
+    /** How many others would see it in a Space, and how many of those can't read all its data; null when not counted. */
+    gain(spaceId: string): Promise<{ readonly others: number; readonly withoutData: number } | null>;
+    /** Does it, to the version the person was asked about; a share, to the Space `to`. */
+    act(action: DashboardAction, baseVersion: number, to?: string): Promise<DashboardActOutcome>;
     /** Stops: saves what waits to be saved, and takes no more answers. */
     close(): void;
 }
@@ -540,13 +553,18 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         if (dashboard === null) {
             return { status: 'changed' };
         }
-        // A draft and one in no Space are already their owner's alone: nobody to count.
-        if (action === 'publish' || dashboard.status === 'draft' || dashboard.spaceId === null) {
-            return { status: 'ready', dashboard, others: 0 };
+        // One in no Space, and a draft that isn't being published, are their owner's alone: nobody to count.
+        const publishing = action === 'publish';
+        if (dashboard.spaceId === null || (dashboard.status === 'draft' && !publishing)) {
+            return { status: 'ready', dashboard, others: 0, withoutData: 0 };
         }
         let others: number | null;
+        let withoutData = 0;
         try {
-            others = Math.max(0, (await source.audience(id)).people - 1);
+            const counted = othersOf(await source.audience(id, publishing ? 'published' : undefined));
+            // An older server counts a draft's owner alone, and doesn't say so: that is no count.
+            others = publishing && counted.others === 0 ? null : counted.others;
+            withoutData = counted.withoutData;
         } catch (error) {
             const failure = asError(error);
             if (failure.kind === 'offline') {
@@ -559,13 +577,21 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             return { status: 'failed', error: state.refused };
         }
         const still = asked();
-        return still === null ? { status: 'changed' } : { status: 'ready', dashboard: still, others };
+        return still === null ? { status: 'changed' } : { status: 'ready', dashboard: still, others, withoutData };
     }
 
-    async function act(action: DashboardAction, baseVersion: number): Promise<DashboardActOutcome> {
+    async function gain(space: string) {
+        try {
+            return othersOf(await source.audience(id, { space }));
+        } catch {
+            return null;
+        }
+    }
+
+    async function act(action: DashboardAction, baseVersion: number, to?: string): Promise<DashboardActOutcome> {
         const since = mark();
         try {
-            const response = await source.act(id, action, baseVersion);
+            const response = await source.act(id, action, baseVersion, to);
             // The answer carries no ETag: the next read takes the dashboard whole.
             if (!(await apply(response, null, since)) && !droppedSince(since, response.dashboard.spaceId)) {
                 // Changed again before the answer came: show what it is now.
@@ -577,7 +603,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             // The answer may have been lost after the server took it: the dashboard itself says.
             const unread = await readAgain();
             const now = stored?.dashboard.dashboard;
-            return unread === null && now !== undefined && isDone(now, action)
+            return unread === null && now !== undefined && isDone(now, action, to)
                 ? { status: 'done' }
                 : { status: 'failed', error: failure };
         }
@@ -1089,6 +1115,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             void loadDetail(block, row);
         },
         ask,
+        gain,
         act,
         close() {
             if (saveTimer !== null) {
