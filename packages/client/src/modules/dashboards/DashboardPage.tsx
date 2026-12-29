@@ -35,7 +35,7 @@ import { DashboardMenu } from './DashboardMenu';
 import { ExplainPanel } from './ExplainPanel';
 import { FailingChecks } from './FailingChecks';
 import { ago } from './format';
-import { keptLine } from './kept-line';
+import { KeptLine } from './KeptLine';
 import { listPrefsSession, noteOpened } from './list-prefs';
 import { ParamBar } from './ParamBar';
 import { send } from './send';
@@ -498,7 +498,7 @@ function OpenDashboard({ id }: { id: string }) {
                         )}
                         {/* Always there, so a screen reader hears it fill, once for the whole page. */}
                         <span role="status" data-slot="dashboard-kept">
-                            {run && older && keptLine(t, run.at, older)}
+                            {run && older && <KeptLine at={run.at} older={older} />}
                         </span>
                         {older && (
                             <>

@@ -444,7 +444,7 @@ describe('the blocks', () => {
         ).toEqual(['checks', 'health', 'summary']);
         // The tiles draw a small line from the months: that one is older, their figures aren't.
         const months = salesRun.blocks.by_month!;
-        const withLine = structuredClone(months);
+        const withLine = JSON.parse(JSON.stringify(months)) as typeof months;
         if (withLine.status === 'ok') {
             withLine.result.rows.forEach((row, i) => (row.values.net = i));
         }
