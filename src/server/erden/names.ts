@@ -18,9 +18,6 @@ const PIECES =
 /** How long it goes on before others have their turn. */
 const TURN_MS = 8;
 
-/** The longest end of a prefix's address that is put before its names. */
-const MAX_TAIL = 200;
-
 /** What an address ends in, after the last `#` or `/`. */
 export const lastName = (iri: string) => iri.slice(Math.max(iri.lastIndexOf('#'), iri.lastIndexOf('/')) + 1);
 
@@ -48,42 +45,52 @@ function localName(piece: string): string {
     return piece.slice(colon + 1, end).replace(/\\(.)/g, '$1');
 }
 
-/** Any name in the words, and among the rules one that something is said of: a target always ends its phrase. */
-export async function knownNames(files: Readonly<Record<string, string>>): Promise<Set<string>> {
+/**
+ * Which of the `wanted` names the files know: any name in the words, and among the
+ * rules one that something is said of, as a target always ends its phrase.
+ */
+export async function knownNames(
+    files: Readonly<Record<string, string>>,
+    wanted: ReadonlySet<string>,
+): Promise<Set<string>> {
     const known = new Set<string>();
     let since = performance.now();
     let pieces = 0;
-    for (const [file, turtle] of Object.entries(files)) {
+    for (const [file, turtle] of wanted.size ? Object.entries(files) : []) {
         if (!file.endsWith('.ttl')) {
             continue;
         }
         const rules = file.endsWith(ERDEN_SHAPES_SUFFIX);
-        /** What each prefix puts before a name, where its address goes on after the last `#` or `/`. */
-        const tails = new Map<string, string>();
+        /** Where a prefix's address goes on after its last `#` or `/`: the wanted names by what follows that. */
+        const byRest = new Map<string, Map<string, string>>();
         const know = (piece: string) => {
-            if (piece.startsWith('<')) {
-                known.add(lastName(addressOf(piece)));
-                return;
-            }
-            const name = localName(piece);
-            known.add(lastName(name));
-            const tail = tails.get(piece.slice(0, piece.indexOf(':') + 1));
-            if (tail) {
-                known.add(lastName(tail + name));
+            const address = piece.startsWith('<');
+            const name = address ? addressOf(piece) : localName(piece);
+            const whole = address ? undefined : byRest.get(piece.slice(0, piece.indexOf(':') + 1))?.get(name);
+            for (const found of [lastName(name), whole]) {
+                if (found !== undefined && wanted.has(found)) {
+                    known.add(found);
+                }
             }
         };
+        /** The prefix a declaration is about, between its `@prefix` and its address. */
+        let declared: string | undefined;
         let before: string | undefined;
         for (const [piece] of turtle.matchAll(PIECES)) {
-            if (++pieces % 500 === 0 && performance.now() - since > TURN_MS) {
+            // A prefix goes over all the wanted names: it asks for the time at each.
+            if ((++pieces % 500 === 0 || declared !== undefined) && performance.now() - since > TURN_MS) {
                 await setImmediate();
                 since = performance.now();
             }
             if (piece.startsWith('#')) {
                 continue;
             }
-            if (before?.endsWith(':') && piece.startsWith('<')) {
-                tails.set(before, lastName(addressOf(piece)).slice(0, MAX_TAIL));
+            if (declared !== undefined && piece.startsWith('<')) {
+                const tail = lastName(addressOf(piece));
+                const longer = tail ? [...wanted].filter((name) => name.startsWith(tail)) : [];
+                byRest.set(declared, new Map(longer.map((name) => [name.slice(tail.length), name])));
             }
+            declared = before !== undefined && /^@?prefix$/i.test(before) ? piece : undefined;
             if (before !== undefined && !/^[;,()[\]{}.]/.test(piece)) {
                 know(before);
             }

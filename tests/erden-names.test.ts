@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import { knownNames } from '../src/server/erden/names.js';
 
 const among = async (file: string, turtle: string, ...names: string[]) => {
-    const known = await knownNames({ [file]: turtle });
+    const known = await knownNames({ [file]: turtle }, new Set(names));
     return names.filter((name) => known.has(name));
 };
 
@@ -40,11 +40,24 @@ it('knows a name as it is meant, not as it is written', async () => {
     }
 });
 
+it('puts what a prefix’s address ends in before its names, however long, until another declaration', async () => {
+    const long = 'x'.repeat(300);
+    const said = `@prefix : <https://example.com/words#v1-> .
+        PREFIX l: <https://example.com/words#${long}>
+        : <http://www.w3.org/2000/01/rdf-schema#label> "Words" . :Thing a :T . l:Thing a :T .
+        @prefix : <https://example.com/words#v2-> . :Other a :T .`;
+    const names = ['v1-Thing', `${long}Thing`, 'v2-Other'];
+    for (const file of ['w.ttl', 'r.shapes.ttl']) {
+        expect(await among(file, said, ...names, 'labelThing', 'v1-Other', 'v2-Thing'), file).toEqual(names);
+    }
+});
+
 it('holds the server for a moment only, on the biggest project there is', async () => {
     const lines = (line: string) => line.repeat(Math.floor((256 * 1024) / line.length));
     const files = {
         'names.ttl': lines(':a :b :c .\n'),
         'comments.ttl': `:a # x\n${lines('#\n')} a :b .`,
+        'prefixes.ttl': lines(`@prefix p: <https://example.com/#${'x'.repeat(200)}> .\n`),
         'strings.ttl': `:a :b """${lines('" \\" x ')}""" .`,
         'long.ttl': `<https://example.com/${'x'.repeat(100_000)}/> a :b . :a${'.'.repeat(100_000)}b a :b .`,
         'rules.shapes.ttl': lines(':R sh:targetClass :Produkt ; a sh:NodeShape .\n'),
@@ -55,7 +68,8 @@ it('holds the server for a moment only, on the biggest project there is', async 
         longest = Math.max(longest, performance.now() - last);
         last = performance.now();
     }, 1);
-    await knownNames(files);
+    const wanted = Array.from({ length: 1000 }, (_, i) => `${'x'.repeat(200)}${i}`);
+    await knownNames(files, new Set(wanted));
     await new Promise((resolve) => setTimeout(resolve, 5));
     clearInterval(timer);
     // About 10 ms, with room for a busy machine.

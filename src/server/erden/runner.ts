@@ -435,7 +435,7 @@ async function idleRules({ shacl, core }: NonNullable<Report['stages']>, files: 
             !declared.has(targetTerm) &&
             !targetTerm.startsWith('http://www.w3.org/'),
     );
-    const known = undeclared.length ? await knownNames(files) : new Set();
+    const known = await knownNames(files, new Set(undeclared.map(({ targetTerm }) => lastName(String(targetTerm)))));
     const typos = undeclared.filter(({ targetTerm }) => !known.has(lastName(String(targetTerm))));
     return [
         ...typos.map(({ shape, targetTerm }): ErdenProblem => ({
