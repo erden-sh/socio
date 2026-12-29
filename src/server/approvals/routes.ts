@@ -86,7 +86,7 @@ export function approvalRoutes(platform: ApprovalRoutesPlatform) {
     });
     app.get('/approvals/:id', async (c) => {
         try {
-            return c.json(await approvals.get(c.req.param('id'), c.get('user').id));
+            return c.json(await approvals.get(c.req.param('id'), c.get('user').id, { onCard: true }));
         } catch (error) {
             return fail(c, error);
         }

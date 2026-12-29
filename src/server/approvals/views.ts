@@ -1,4 +1,5 @@
-import type { ApprovalsState, ApprovalView } from '@socio/shared/approvals';
+import { APPROVAL_CAPABILITIES, type ApprovalsState, type ApprovalView } from '@socio/shared/approvals';
+import { metricToolsOn } from '@socio/shared/metrics/agent-tools';
 import { SOCIO_ACCESS_CAPABILITIES } from '@socio/shared/socio-access';
 
 import type { FlagsShape } from '../flags/contract.js';
@@ -32,13 +33,15 @@ export async function approvalsView(
     const recent = auto ? await approvals.list(userId, { limit: 100, auto: true }) : all;
     // Delegated app access stays out of sight while its flag is off for
     // this person (CB-232).
+    const metrics = metricToolsOn((flag) => sources.flags.enabled(flag, userId));
     const delegated = sources.flags.enabled('socio-actor-access', userId);
     return {
         capabilities: approvals
             .capabilities()
+            .filter((item) => item.id !== APPROVAL_CAPABILITIES.columnUnit || metrics)
             .filter((item) => delegated || !(Object.values(SOCIO_ACCESS_CAPABILITIES) as string[]).includes(item.id)),
         // Asked for by status: a hundred newer decided ones never hide one still waiting.
-        pending: await approvals.list(userId, { status: 'pending' }),
+        pending: await approvals.list(userId, { status: 'pending', onCard: true }),
         recent: recent.filter((item) => item.status !== 'pending').slice(0, 50),
         policies: await approvals.policies(userId),
         audit: await approvals.auditFor(userId, 100),
@@ -53,7 +56,7 @@ export async function approvalView(
     userId: string,
 ): Promise<ApprovalView | null> {
     try {
-        return await sources.approvals.get(id, userId);
+        return await sources.approvals.get(id, userId, { onCard: true });
     } catch (error) {
         if (error instanceof ApprovalError && error.status === 404) {
             return null;

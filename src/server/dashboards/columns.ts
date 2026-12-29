@@ -14,6 +14,7 @@ import {
     type BlockCondition,
     type DashboardDefinition,
 } from '@socio/shared/dashboards/definition';
+import { metricQueries, queryMetrics, readsOf, type DashboardMetric } from '@socio/shared/dashboards/metric-refs';
 import type { ParamValues } from '@socio/shared/dashboards/resolve';
 import { specPath, type SpecProblem } from '@socio/shared/dataset-query/spec';
 import { listFormat } from '@socio/shared/locale';
@@ -176,4 +177,111 @@ export function columnProblems(def: DashboardDefinition, answers: ReadonlyMap<st
         }
     }
     return problems;
+}
+
+/** Each object in a value, itself included. */
+function* objectsIn(value: unknown): Generator<Record<string, unknown>> {
+    if (typeof value === 'object' && value !== null) {
+        if (!Array.isArray(value)) {
+            yield value as Record<string, unknown>;
+        }
+        for (const one of Object.values(value)) {
+            yield* objectsIn(one);
+        }
+    }
+}
+
+/** The texts of a `field`: a name, several to try in turn, or one for each value of a switch. */
+const fieldNames = (field: unknown): string[] =>
+    typeof field === 'string'
+        ? [field]
+        : typeof field === 'object' && field !== null
+          ? Object.entries(field).flatMap(([key, one]) => (key === '$switch' ? [] : fieldNames(one)))
+          : [];
+
+/** Whether what is written reads the column: as a `field`, and not as a sort's, which may name a measure. */
+const reads = (written: unknown, column: string): boolean => {
+    const { sort: _sort, ...rest } = (written ?? {}) as Record<string, unknown>;
+    for (const { field } of objectsIn(rest)) {
+        if (fieldNames(field).some((name) => name.toLowerCase() === column)) {
+            return true;
+        }
+    }
+    return false;
+};
+
+/** Whether a query answers its table's rows as they are, each column under its own name (the compiler's `aggregate`, not). */
+const isRows = ({ measures, windows, time }: Record<string, unknown>) =>
+    [measures, windows].every((list) => list === undefined || (Array.isArray(list) && !list.length)) &&
+    !(time as { bucket?: unknown } | undefined)?.bucket;
+
+/** Whether a block shows the column out of the rows of one of `tables`: `columnProblems` knows each place that names one. */
+function showsColumn(def: DashboardDefinition, tables: ReadonlyMap<string, unknown>, column: string): boolean {
+    let shown = false;
+    const has = (name: string) => {
+        shown ||= name.toLowerCase() === column;
+        return true;
+    };
+    const rows: QueryAnswer[] = [{ values: {}, columns: { has } as ReadonlySet<string>, time: true }];
+    const overRows = (query: unknown) => {
+        const { source } = query as { source?: unknown };
+        return typeof source === 'string' && tables.has(source) && isRows(query as Record<string, unknown>);
+    };
+    const answers = new Map<string, QueryAnswer[]>();
+    for (const [name, block] of Object.entries(def.blocks)) {
+        if ('query' in block && overRows(block.query)) {
+            answers.set(at('blocks', name, 'query'), rows);
+        }
+        if (block.type === 'table' && block.detail && overRows(block.detail.query)) {
+            answers.set(at('blocks', name, 'detail', 'query'), rows);
+            // Its rows show in the table's own columns, and without a label under their first one, whichever that is.
+            shown ||= !block.detail.label;
+            block.columns.forEach((c) => has(c.column));
+        }
+    }
+    if (answers.size) {
+        columnProblems(def, answers);
+    }
+    return shown;
+}
+
+/**
+ * Whether a stored definition reads a table's column: in a block's query or
+ * its detail's (or the rows either shows), a check's, a source's own filter, or one of `metrics`, the
+ * ones it names.
+ */
+export function usesColumn(
+    definition: unknown,
+    metrics: readonly DashboardMetric[],
+    { dataset, table, column }: { dataset: string; table: string; column: string },
+): boolean {
+    const name = column.toLowerCase();
+    const isTable = (source: unknown) => {
+        const { dataset: from, table: of } = (source ?? {}) as { dataset?: unknown; table?: unknown };
+        return from === dataset && of === table;
+    };
+    const { sources = {}, blocks, checks } = definition as Partial<Record<'sources' | 'blocks' | 'checks', object>>;
+    const tables = new Map(Object.entries(sources).filter(([, source]) => isTable(source)));
+    if ([...tables.values()].some((source) => reads(source, name))) {
+        return true;
+    }
+    for (const query of objectsIn([blocks, checks])) {
+        if (typeof query.source === 'string' && tables.has(query.source) && reads(query, name)) {
+            return true;
+        }
+    }
+    if (blocks && tables.size && showsColumn(definition as DashboardDefinition, tables, name)) {
+        return true;
+    }
+    const over = metrics.filter((metric) => readsOf(metric).some((def) => isTable(def.source)));
+    if (over.some((metric) => readsOf(metric).some((def) => isTable(def.source) && reads(def, name)))) {
+        return true;
+    }
+    // Split or filtered by it.
+    const named = new Set(over.map((metric) => metric.definition.metric));
+    return metricQueries(blocks).some(
+        ({ query }) =>
+            queryMetrics(query).some((metric) => named.has(metric)) &&
+            (query.groupBy?.some((field) => field.toLowerCase() === name) || reads(query, name)),
+    );
 }

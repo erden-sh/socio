@@ -55,6 +55,9 @@ import type {
     ViewDraftSaved,
     ViewListResponse,
     ViewSaved,
+    FieldSettingsResponse,
+    FieldSettingsSaved,
+    WriteRefusal,
 } from '@socio/shared/dataset-views/contract';
 import type { DataLimits } from '@socio/shared/dataspace/limits';
 import type { DataQueryRun } from '@socio/shared/operations/operations-data-sources';
@@ -1093,6 +1096,24 @@ export interface DataTableViewsShape {
 export class DataTableViews extends Context.Service<DataTableViews, DataTableViewsShape>()(
     'socio/dataspace/DataTableViews',
 ) {}
+
+/** What saving a field's settings came to: the field as saved, or the refusal as the route answers it. */
+export type FieldSaveOutcome =
+    | { ok: true; saved: FieldSettingsSaved }
+    | { ok: false; status: 400 | 403 | 409; refusal: WriteRefusal };
+
+/** A table's field settings, read and saved as a person (`GET` and `PUT …/fields`). */
+export interface DataFieldsShape {
+    /** Throws the data space's 404 for a dataset the person can't read. `manager`: who may change them, when it isn't this person and they may know. */
+    settings(
+        userId: string,
+        datasetId: string,
+        table: string,
+    ): FieldSettingsResponse & { name: string; manager?: string };
+    save(userId: string, datasetId: string, table: string, field: string, body: unknown): Promise<FieldSaveOutcome>;
+}
+
+export class DataFields extends Context.Service<DataFields, DataFieldsShape>()('socio/dataspace/DataFields') {}
 
 /**
  * The data views the live state and the web reads serve (`GET /api/data`

@@ -11,6 +11,7 @@ const INPUTS: Record<(typeof METRIC_TOOL_NAMES)[number], object> = {
     query_metric: { metric: 'net_sales' },
     try_metric: { definition: { metric: 'net_sales' } },
     define_metric: { definition: { metric: 'net_sales' } },
+    propose_unit: { dataset: 'none', table: 'payments', column: 'amount', kind: 'number' },
 };
 
 /**
@@ -35,7 +36,8 @@ export async function expectMetricCaller(
     const watched = taking.map((method) => vi.spyOn(Metrics.prototype, method));
     const never = personal.map((method) => vi.spyOn(Metrics.prototype, method));
     try {
-        for (const tool of METRIC_TOOL_NAMES) {
+        // `propose_unit` asks the data space, never the metrics service (tests/metrics-propose-unit.test.ts holds it).
+        for (const tool of METRIC_TOOL_NAMES.filter((name) => name !== 'propose_unit')) {
             watched.forEach((spy) => spy.mockClear());
             await call(tool, INPUTS[tool]);
             const seen = watched.flatMap((spy) => spy.mock.calls.map(([who]) => who));

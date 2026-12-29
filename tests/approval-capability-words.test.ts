@@ -7,6 +7,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { Context } from 'effect';
 import { afterEach, expect, it } from 'vitest';
 
 import { appsSettingsFromEnv } from '@socio/foundation/apps/settings';
@@ -17,7 +18,9 @@ import { APP_APPROVALS } from '@socio/shared/apps/app-types';
 import { CODING_RUNTIME_CAPABILITIES, CODING_SESSION_CAPABILITIES } from '@socio/shared/coding/coding-sessions';
 import { SOCIO_ACCESS_CAPABILITIES } from '@socio/shared/socio-access';
 
+import { LegacyModuleContext } from '../src/server/composition/base.js';
 import { REPO_EXTRACT_CAPABILITY, REPO_EXTRACT_STANDING_CAPABILITY } from '../src/server/gateway/extract.js';
+import { metricsModule } from '../src/server/metrics/module.js';
 
 import { makeTestRuntime } from './helpers/test-runtime.js';
 
@@ -60,7 +63,7 @@ it('words every capability id the server registers, each under a key of its own'
 it('words every capability a running server lists as its label lowered at its start, byte for byte', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'cb-capability-words-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
-    const { platform, dispose } = await makeTestRuntime({
+    const { platform, edge, dispose } = await makeTestRuntime({
         config: {
             data: { userDataDir: join(dir, 'userdata'), apiUrl: 'http://app:4310' },
             // Mini apps on, so their capabilities register too.
@@ -68,6 +71,8 @@ it('words every capability a running server lists as its label lowered at its st
         },
     });
     cleanup.push(dispose);
+    // The metrics module registers its own as its routes are made, at start.
+    metricsModule.routes!(Context.get(edge.services, LegacyModuleContext));
     const listed = platform.approvals.capabilities();
     // The server registers exactly the list above: a new registration (the dashboards', CB-452)
     // fails here until it has words.

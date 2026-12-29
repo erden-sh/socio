@@ -51,6 +51,7 @@ import type { ErrorParams } from '@socio/shared/api-error';
 import type { DashboardRunBody } from '@socio/shared/dashboards/api';
 import type {
     DefineMetricInput,
+    ProposeUnitInput,
     ListMetricsInput,
     QueryMetricInput,
     ReadMetricInput,
@@ -147,6 +148,8 @@ export interface AgentDataWrites {
 export interface AgentMetricWrites {
     try(writer: AgentWriter, input: TryMetricInput): Promise<object>;
     define(writer: AgentWriter, input: DefineMetricInput): Promise<object>;
+    /** Says where the person sets what a column holds; asks or changes nothing. */
+    proposeUnit(reader: AgentReader, input: ProposeUnitInput): Promise<object>;
 }
 
 /** The same audience-filtered catalog used by the web documentation. */
