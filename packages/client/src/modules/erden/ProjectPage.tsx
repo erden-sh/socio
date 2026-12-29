@@ -10,6 +10,7 @@ import { turtleTokens } from '@socio/shared/text/turtle-tokens';
 
 import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
+import { useLiveTopic } from '../../lib/change-channel';
 import { CodeLines } from '../../lib/code-lines';
 import { saveFile } from '../../lib/files';
 import { LocalTime } from '../../lib/local-time';
@@ -39,26 +40,32 @@ export function ProjectPage({ id }: { id: string }) {
     const save = /^[1-9]\d{0,8}$/.exec(search.get('save') ?? '')?.[0] ?? '';
     const [shown, setShown] = useState<{ save: string; project?: ErdenProject; error?: unknown }>();
     const [saves, setSaves] = useState<ErdenProjectSave[] | 'failed'>();
+    /** Counts the readings: each more reads again, and leaves what is shown when that fails. */
+    const [round, setRound] = useState(0);
+    const again = () => setRound((before) => before + 1);
+    // Back in this tab: whatever changed meanwhile shows.
+    useLiveTopic('erden', again);
     useEffect(() => {
         let current = true;
         api<ErdenProject>(`/erden/projects/${encodeURIComponent(id)}${save && `?revision=${save}`}`).then(
             (project) => current && setShown({ save, project }),
-            (error: unknown) => current && setShown({ save, error }),
+            (error: unknown) =>
+                current && setShown((before) => (before?.save === save && before.project ? before : { save, error })),
         );
         return () => {
             current = false;
         };
-    }, [id, save]);
+    }, [id, save, round]);
     useEffect(() => {
         let current = true;
         api<{ saves: ErdenProjectSave[] }>(`/erden/projects/${encodeURIComponent(id)}/saves`).then(
             (answer) => current && setSaves(answer.saves),
-            () => current && setSaves('failed'),
+            () => current && setSaves((before) => before ?? 'failed'),
         );
         return () => {
             current = false;
         };
-    }, [id]);
+    }, [id, round]);
 
     // The name stays while another save is read; its files don't.
     const known = shown?.project;
@@ -99,9 +106,20 @@ export function ProjectPage({ id }: { id: string }) {
                     <p role="alert" className="text-sm text-destructive">
                         {errorText(error, t('erden:project.failed'))}
                     </p>
-                    <Button asChild variant="outline">
-                        <Link to="/erden">{t('erden:project.back')}</Link>
-                    </Button>
+                    <div className="flex flex-wrap gap-2">
+                        <Button
+                            variant="outline"
+                            onClick={() => {
+                                setShown(undefined);
+                                again();
+                            }}
+                        >
+                            {t('erden:list.again')}
+                        </Button>
+                        <Button asChild variant="ghost">
+                            <Link to="/erden">{t('erden:project.back')}</Link>
+                        </Button>
+                    </div>
                 </div>
             ) : (
                 <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">

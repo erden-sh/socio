@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { closeChangeChannel, refreshShown } from '../src/lib/change-channel';
 import { tokenLines } from '../src/lib/code-lines';
 import { ProjectPage } from '../src/modules/erden/ProjectPage';
 
@@ -19,6 +20,7 @@ const NOW = {
 };
 let refusal: Response | undefined;
 let archivedAt: number | null;
+let now: Record<string, string>;
 let host: HTMLDivElement;
 let root: Root;
 let router: ReturnType<typeof createMemoryRouter>;
@@ -27,6 +29,7 @@ beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     refusal = undefined;
     archivedAt = null;
+    now = NOW;
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
         const url = new URL(String(input), 'https://socio.example.com');
         if (url.pathname.endsWith('/saves')) {
@@ -50,7 +53,7 @@ beforeEach(() => {
                 updatedAt: 1,
                 archivedAt,
                 canEdit: false,
-                files: revision === 3 ? NOW : { 'words.ttl': ':Pencil a :Thing .\n' },
+                files: revision === 3 ? now : { 'words.ttl': ':Pencil a :Thing .\n' },
             })
         );
     });
@@ -61,6 +64,7 @@ beforeEach(() => {
 afterEach(() => {
     act(() => root.unmount());
     host.remove();
+    closeChangeChannel();
     vi.unstubAllGlobals();
 });
 
@@ -134,6 +138,26 @@ it('says what a project that isn’t there is, with a way to the list', async ()
     await show();
     expect(host.querySelector('[role="alert"]')!.textContent).toBe('There is no such project.');
     expect(host.querySelector('a[href="/erden"]')).not.toBeNull();
+});
+
+it('shows a newer save when the tab comes back, and keeps what it shows when that can’t be read', async () => {
+    await show('/erden/p1');
+    now = { 'words.ttl': ':Ink a :Thing .\n' };
+    await act(() => refreshShown());
+    expect(lines()).toEqual([':Ink a :Thing .\n']);
+    refusal = Response.json({ error: 'Down.' }, { status: 503 });
+    await act(() => refreshShown());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(lines()).toEqual([':Ink a :Thing .\n']);
+});
+
+it('tries again when the project couldn’t be read', async () => {
+    refusal = Response.json({ error: 'Down.' }, { status: 503 });
+    await show('/erden/p1');
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    refusal = undefined;
+    await press('Try again');
+    expect(lines()).toHaveLength(3);
 });
 
 it('splits tokens at every line, however it ends', () => {
