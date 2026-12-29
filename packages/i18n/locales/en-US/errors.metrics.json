@@ -1,5 +1,6 @@
 {
     "archived": "This metric is archived. Restore it first.",
+    "bad_request": "This request isn’t in the shape this route takes.",
     "check_limit": "Too many metric checks: at most {{max, number}} a minute. Wait a minute, then try again.",
     "conflict": "Someone changed this metric since you opened it. Read it again, then make your change.",
     "draft_exists": "This metric already has a draft, version {{version, number}}: change that one.",
@@ -9,5 +10,7 @@
     "invalid": "This metric has problems.",
     "not_found": "There is no such metric.",
     "not_its_draft": "Agents discard only the drafts they made themselves: ask the person to discard this one.",
-    "published": "This version is published, so it stays. Archive the metric to take it out of use."
+    "not_yours": "Only a workspace admin who can read its data can take over a metric, once its owner has left or can’t read that data.",
+    "published": "This version is published, so it stays. Archive the metric to take it out of use.",
+    "too_large": "Send a smaller metric: up to 64 KB."
 }
