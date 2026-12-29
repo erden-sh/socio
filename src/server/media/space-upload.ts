@@ -2,10 +2,11 @@
 import '@socio/foundation/no-vendor-telemetry';
 import { createHash } from 'node:crypto';
 
-import { defineTool, type ToolDefinition } from '@copilotkit/runtime/v2';
+import type { ToolDefinition } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
+import { defineTool } from '@socio/foundation/turns/define-tool';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import { APPROVAL_CAPABILITIES } from '@socio/shared/approvals';
 import { pageImageMarkdown } from '@socio/shared/page-image';

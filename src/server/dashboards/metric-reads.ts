@@ -124,8 +124,8 @@ export async function readMetrics(
                 'What this block’s amounts are in has changed, so they aren’t shown until their owner confirms it.',
             );
         }
-        // Rows a detail opens to, and the figures of earlier dates, aren't read yet.
-        return detail || plan.compare ? failed(DASHBOARD_RUN_CODES.queryFailed) : plan;
+        // Rows a detail opens to aren't read yet.
+        return detail ? failed(DASHBOARD_RUN_CODES.queryFailed) : plan;
     };
     const runs = metricQueries(def.blocks).map(({ block, path, query }) => {
         const detail = path.includes('detail', 2);

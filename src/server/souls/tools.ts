@@ -1,9 +1,9 @@
 // Must stay first: see packages/foundation/src/no-vendor-telemetry.ts.
 import '@socio/foundation/no-vendor-telemetry';
-import { defineTool } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
 import { toolError } from '@socio/foundation/http/tool-error';
+import { defineTool } from '@socio/foundation/turns/define-tool';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import { canEditSoul, SOUL_FIELD_MAX, SOUL_INSTRUCTIONS_MIN } from '@socio/shared/soul';
 

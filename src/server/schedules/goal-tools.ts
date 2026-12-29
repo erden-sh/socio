@@ -1,9 +1,10 @@
 // Must stay first: see packages/foundation/src/no-vendor-telemetry.ts.
 import '@socio/foundation/no-vendor-telemetry';
-import { defineTool, type ToolDefinition } from '@copilotkit/runtime/v2';
+import type { ToolDefinition } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
 import { toolError } from '@socio/foundation/http/tool-error';
+import { defineTool } from '@socio/foundation/turns/define-tool';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import { GOAL_COMMENT_MAX } from '@socio/shared/schedule-types';
 
@@ -24,7 +25,7 @@ export async function turnGoal(goals: GoalService, turn: DotTurn) {
     return goal && goal.userId === turn.userId && goal.dotId === turn.dot.id ? goal : undefined;
 }
 
-async function attempt(turn: DotTurn, work: () => unknown) {
+async function attempt<const Answer>(turn: DotTurn, work: () => Answer | Promise<Answer>) {
     turn.check();
     try {
         return await work();

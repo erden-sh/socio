@@ -3,6 +3,7 @@ import type { Message, ToolCall } from '@ag-ui/core';
 import { contentText } from '../chat/content-text.js';
 
 import type { Args } from './tool-labels.js';
+import { refusedAnswer } from './tool-outcomes.js';
 import type { Span, TraceTimes } from './trace-times.js';
 
 /**
@@ -51,16 +52,9 @@ export function fieldsOf(value: unknown): Args {
 }
 
 /**
- * Whether a result's `outcome` says the tool did nothing: how the data,
- * dashboard and view tools refuse (`Refusal`), with why in `message`. An
- * issue or page that isn't there is `not_found` too.
- */
-export const refusedOutcome = (outcome: unknown): outcome is 'error' | 'conflict' | 'not_found' =>
-    outcome === 'error' || outcome === 'conflict' || outcome === 'not_found';
-
-/**
  * How a tool step ended, from its result: a result with an `error`, an
- * error status, a refusal's `outcome`, `ok: false` or a nonzero exit code failed; one the runtime
+ * error status, a refusal's `outcome` or `status` (`refusedAnswer`), `ok: false`
+ * or a nonzero exit code failed; one the runtime
  * closed for a stop says so. No result yet is running while the turn is,
  * and stopped after it (the turn ended without one).
  */
@@ -77,7 +71,7 @@ export function toolOutcome(result: string | undefined, live: boolean): { state:
     if (message(data.error)) {
         return { state: 'failed', message: data.error as string };
     }
-    if (data.status === 'error' || data.status === 'failed' || data.ok === false || refusedOutcome(data.outcome)) {
+    if (data.ok === false || refusedAnswer(data)) {
         return {
             state: 'failed',
             message: message(data.message) ?? message(data.reason),
