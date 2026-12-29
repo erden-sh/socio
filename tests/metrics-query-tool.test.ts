@@ -114,6 +114,10 @@ it('divides a ratio’s parts over the range, and shows a percentage as one', as
     await published(f, flowMetric(f.sales));
     await published(f, refundsMetric(f.sales));
     await make(f, ratioMetric());
+    const { id, parts } = (await f.repo.get('refund_rate'))!.versions[0]!;
+    const answer = JSON.stringify(await f.query(ALICE, 'refund_rate'));
+    // The ids of a version and of its parts are the server's.
+    [id, parts!.numerator, parts!.denominator].forEach((one) => expect(answer).not.toContain(one));
     expect(await f.query(ALICE, 'refund_rate', { range: NOVEMBER, by: 'month' })).toMatchObject({
         draft: true,
         unit: 'percent',
