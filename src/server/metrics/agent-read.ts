@@ -18,21 +18,19 @@ export const LISTED = 20;
 /** Characters of a meaning, and of a label, in a list. */
 export const LISTED_TEXT = 240;
 const LISTED_LABEL = 80;
-/** The exclusions a list names of one metric, and the versions a read does. */
+/** The exclusions a list names of one metric. */
 const LISTED_EXCLUSIONS = 5;
-const READ_VERSIONS = 10;
 
 const cut = (text: string, most: number) => {
     const letters = [...text];
     return letters.length > most ? `${letters.slice(0, most).join('')}…` : text;
 };
 
-/** A unit in a word: a currency's code for money. */
-const unitWord = (unit: MetricUnit) => (unit.unit === 'money' ? unit.currency : unit.unit);
-
-/** The same, and how its column holds it: what a changed unit may differ in alone. */
-const heldAs = (unit: MetricUnit) =>
-    unit.unit === 'money' && unit.minorUnits ? `${unit.currency} in minor units` : unitWord(unit);
+/** A unit in words. For money, its currency, and whether its columns hold cents: a sum of them isn't dollars. */
+const unitWords = (unit: MetricUnit) =>
+    unit.unit !== 'money' ? unit.unit : unit.minorUnits ? `${unit.currency}, stored in minor units` : unit.currency;
+/** Which kind of money: its definition's, or for a ratio that is an amount, its part's. */
+const basisOf = ({ unit }: MetricSummary) => (unit.unit === 'money' ? { basis: unit.basis } : {});
 
 /** What tells one metric from another: its words, what it counts by, and what it leaves out. */
 function listed(m: MetricSummary) {
@@ -44,8 +42,8 @@ function listed(m: MetricSummary) {
         label: cut(m.label, LISTED_LABEL),
         meaning: cut(m.meaning, LISTED_TEXT),
         kind: m.kind,
-        ...(m.basis ? { basis: m.basis } : {}),
-        unit: unitWord(m.unit),
+        ...basisOf(m),
+        unit: unitWords(m.unit),
         ...(m.datedBy ? { datedBy: m.datedBy } : {}),
         ...(m.leavesOut
             ? {
@@ -113,17 +111,19 @@ export function metricReads(service: Pick<Metrics, 'list' | 'read'>) {
         read: (reader: DataReader, { metric: name, version }: ReadMetricInput) =>
             answered(async () => {
                 const { metric, versions } = await service.read(reader, name, version);
+                const draft = versions.find((v) => v.status === 'draft');
                 return {
                     metric: metric.metric,
                     version: metric.version,
                     status: metric.status,
-                    unit: unitWord(metric.unit),
+                    ...basisOf(metric),
+                    unit: unitWords(metric.unit),
                     ...(metric.archivedAt !== undefined ? { archived: true } : {}),
                     ...(metric.unitChanged
                         ? {
                               unitChanged: {
-                                  was: heldAs(metric.unit),
-                                  now: metric.unitChanged.now && heldAs(metric.unitChanged.now),
+                                  was: unitWords(metric.unit),
+                                  now: metric.unitChanged.now && unitWords(metric.unitChanged.now),
                               },
                               note: 'What its columns hold was changed since this version was saved, so its figures can’t be used until its owner publishes a new version.',
                           }
@@ -131,7 +131,9 @@ export function metricReads(service: Pick<Metrics, 'list' | 'read'>) {
                     // Its owner's alone: what a change of it starts from.
                     ...(metric.revision !== undefined ? { revision: metric.revision } : {}),
                     definition: metric.definition,
-                    versions: versions.slice(0, READ_VERSIONS).map((v) => ({ version: v.version, status: v.status })),
+                    // Every one the reader sees, newest first.
+                    published: versions.filter((v) => v !== draft).map((v) => v.version),
+                    ...(draft ? { draftVersion: draft.version } : {}),
                 };
             }),
     };

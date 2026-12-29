@@ -14,6 +14,7 @@ import {
     metricsWorld,
     make,
     published,
+    publishAsIs,
     ratioMetric,
     refundsMetric,
     type MetricsWorld,
@@ -40,6 +41,8 @@ async function world() {
         reads.read(who, { metric, ...(version ? { version } : {}) });
     return { ...f, list, read, socioFor };
 }
+/** What tells a sum of 12,345 from $12,345. */
+const CENTS = 'USD, stored in minor units';
 // oxlint-disable-next-line typescript/no-explicit-any -- as below
 const names = (answer: Record<string, any>): string[] => answer.metrics.map((m: { metric: string }) => m.metric);
 /** The same table and money as `gross_sales`, but `field` is what is summed: another formula. */
@@ -54,7 +57,7 @@ it('tells metrics apart by their money, their date and what they leave out', asy
     await published(f, refundsMetric(f.sales));
     await published(f, { ...ratioMetric(), denominator: { metric: 'sales_b', version: 1 } });
     const { metrics } = await f.list(ALICE);
-    const same = { version: 1, label: 'Sales', meaning: 'Money from customers.', kind: 'flow', unit: 'USD' };
+    const same = { version: 1, label: 'Sales', meaning: 'Money from customers.', kind: 'flow', unit: CENTS };
     expect(metrics.filter((m: { label: string }) => m.label === 'Sales')).toEqual([
         { metric: 'sales_a', ...same, basis: 'collected', datedBy: 'paid_on', leavesOut: ['Test orders'] },
         { metric: 'sales_b', ...same, basis: 'booked', datedBy: 'made_on', leavesOut: ['Test orders'] },
@@ -95,10 +98,11 @@ it('reads one: its definition, versions, and a revision for its owner alone', as
         metric: 'gross_sales',
         version: 1,
         status: 'published',
-        unit: 'USD',
+        basis: 'collected',
+        unit: CENTS,
         revision: expect.any(Number),
         definition: flowMetric(f.sales),
-        versions: [{ version: 1, status: 'published' }],
+        published: [1],
         untrusted: METRIC_UNTRUSTED,
     });
     const { revision: _, ...shared } = mine;
@@ -106,9 +110,38 @@ it('reads one: its definition, versions, and a revision for its owner alone', as
     // Its column is said to hold euros now: the figures aren't what the version says.
     await f.declare(f.sales, 'amount_cents', { kind: 'currency', settings: { currency: 'EUR', minorUnits: true } }, 1);
     expect(await f.read(ALICE, 'gross_sales')).toMatchObject({
-        unit: 'USD',
-        unitChanged: { was: 'USD in minor units', now: 'EUR in minor units' },
+        unit: CENTS,
+        unitChanged: { was: CENTS, now: 'EUR, stored in minor units' },
     });
+});
+
+it('names every version, and the kind of money of a ratio that is an amount', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    for (let version = 1; version < 13; version++) {
+        const { revision } = (await f.service.read('alice', 'gross_sales')).metric;
+        const definition = flowMetric(f.sales, 'gross_sales', { value: { mul: ['charges', version + 1] } });
+        await f.service.save('alice', 'gross_sales', { version, baseRevision: revision!, definition });
+        if (version < 12) {
+            await publishAsIs(f, 'gross_sales');
+        }
+    }
+    const newest = Array.from({ length: 12 }, (_, i) => 12 - i);
+    expect(await f.read(ALICE, 'gross_sales', 1)).toMatchObject({ version: 1, published: newest, draftVersion: 13 });
+    expect(await f.read(BOB, 'gross_sales')).toMatchObject({ version: 12, published: newest });
+    expect(await f.read(BOB, 'gross_sales')).not.toHaveProperty('draftVersion');
+
+    const count = { measures: [{ name: 'orders', op: 'count' }], value: 'orders', basis: undefined };
+    await published(f, flowMetric(f.sales, 'orders', count));
+    await make(f, {
+        ...ratioMetric(),
+        metric: 'average_order',
+        numerator: { metric: 'gross_sales', version: 12 },
+        denominator: { metric: 'orders', version: 1 },
+    });
+    const average = { basis: 'collected', unit: CENTS };
+    expect(await f.read(ALICE, 'average_order')).toMatchObject(average);
+    expect((await f.list(ALICE, { kind: 'ratio' })).metrics).toEqual([expect.objectContaining(average)]);
 });
 
 it('shows no more than the person, and through a socio no more than both', async () => {

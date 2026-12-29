@@ -11,6 +11,7 @@ import { afterEach, expect, it } from 'vitest';
 
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import { METRIC_TOOL_NAMES } from '@socio/shared/metrics/agent-tools';
+import type { OpsToolUse } from '@socio/shared/operations/operations-knowledge';
 
 import { DEFAULT_MOCK_USERS } from '../src/server/auth/config.js';
 import { LegacyModuleContext } from '../src/server/composition/base.js';
@@ -71,7 +72,8 @@ async function world(flags: Record<string, boolean>) {
                 context: Context.get(edge.services, LegacyModuleContext),
                 capabilities: Context.get(edge.services, LegacyCapabilities),
             },
-            [],
+            // Used while metrics were on, so an admin's Operations still has the calls.
+            METRIC_TOOL_NAMES.map((tool) => ({ tool, calls: 3, errors: 0 }) as OpsToolUse),
         );
     return { dot, tools, names, call, coverage, stop: () => (stopped = true) };
 }
@@ -82,6 +84,7 @@ const metricNames = (names: readonly string[]) => names.filter((name) => /metric
 it('gives a socio the metric tools while metrics are on, as its person and within its turn', async () => {
     const f = await world({ metrics: true, dashboards: true });
     expect(metricNames(f.names)).toEqual([...METRIC_TOOL_NAMES]);
+    expect(f.coverage().tools).toContainEqual(expect.objectContaining({ name: 'list_metrics', capability: 'metrics' }));
     expect(await f.call('list_metrics')).toMatchObject({ metrics: [], note: expect.any(String) });
     expect(await f.call('read_metric', { metric: 'net_sales' })).toMatchObject({ outcome: 'not_found' });
     expect(JSON.stringify(await f.call('capabilities'))).toContain('look for a metric with list_metrics first');
