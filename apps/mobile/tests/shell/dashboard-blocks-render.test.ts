@@ -7,6 +7,9 @@ import { readDashboardDefinition, type ReadDefinition } from '@socio/shared/dash
 import { salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
 import type { result } from '@socio/shared/dashboards/fixtures';
 
+import { BUNDLED } from '../../src/i18n/bundled';
+import { createAppI18n } from '../../src/i18n/instance';
+import { say, type Words } from '../../src/i18n/words';
 import { DashboardBlock } from '../../src/screens/dashboard-blocks';
 import {
     type BlockView,
@@ -370,4 +373,21 @@ describe('a table at a phone’s width (#349)', () => {
             expect(hostParent(label).props.className).not.toMatch(/flex-row/);
         }
     });
+});
+
+it('shows the asterisk before a chart’s note, and leaves it out of what a screen reader says', () => {
+    const { i18n } = createAppI18n('en-US', BUNDLED);
+    const en = (line: Words) => say((key, options) => i18n.t(key, options as never) as unknown as string, line);
+    const views = dashboardBlocks({ definition, run, failed: null, open: {}, details: {}, now: Date.now() });
+    const chart = views.find((view) => view.name === 'by_month')!;
+    // The note in words, as the app says it (this file's `useSay` leaves a line as it is).
+    const noted =
+        chart.kind === 'chart' && chart.chart?.partialNote
+            ? { ...chart, chart: { ...chart.chart, partialNote: en(chart.chart.partialNote) as unknown as Words } }
+            : chart;
+    const words = 'Dec 2026 is partial (2 of 31 days)';
+    const [note] = render(noted).root.findAll(
+        (node) => (node.type as unknown) === 'Text' && node.props.children === `* ${words}`,
+    );
+    expect(note!.props.accessibilityLabel).toBe(words);
 });
