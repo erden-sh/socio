@@ -301,6 +301,24 @@
         "unchecked": "Some rows may have no amount. They weren’t counted.",
         "owner": "Defined by",
         "no-access": "You don’t have access to {{source}}, so there is no figure to show.",
-        "ask-owner": "{{name}} defined this figure. Ask them about access."
+        "ask-owner": "{{name}} defined this figure. Ask them about access.",
+        "line_one": "{{label}} ({{count, number}} row)",
+        "line_other": "{{label}} ({{count, number}} rows)",
+        "divided-by": "Divided by {{label}}",
+        "data": "Data",
+        "table": "{{dataset}}, table {{table}}",
+        "dated-by": "Dated by",
+        "dated-first": "the first that has a date",
+        "narrowed": "Narrowed to",
+        "left-out": "Left out",
+        "left-out-item_one": "{{label}} ({{count, number}} row)",
+        "left-out-item_other": "{{label}} ({{count, number}} rows)",
+        "left-out-value_one": "{{label}} ({{count, number}} row, {{value}})",
+        "left-out-value_other": "{{label}} ({{count, number}} rows, {{value}})",
+        "left-out-unknown": "{{label}} (not counted)",
+        "definition": "Definition",
+        "definition-of": "Definition of {{label}}",
+        "show-all": "Show all",
+        "show-less": "Show less"
     }
 }
