@@ -178,7 +178,10 @@ type Step = (this: unknown, stream: AsyncIterable<unknown>, ...rest: unknown[]) 
  * later run (a page review answered later) may get the conversation without
  * them; a request whose function call has no reasoning before it gets the
  * kept items put back in front of the call. Within one turn TanStack sends
- * them back itself, so nothing is added twice (by item ID).
+ * them back itself, so nothing is added twice (by item ID). One adapter is
+ * one turn's, so what it keeps in memory is that turn's; what the store
+ * gives back is the run's own and earlier runs' for the same person only
+ * (`runToolCallExtras`).
  */
 function withReasoningCarry(target: { processStreamChunks: Step }, source: string, store?: ToolCallExtrasStore) {
     const kept = new Map<string, Json[]>();
