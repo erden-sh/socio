@@ -646,7 +646,11 @@ export class Pages implements PageStoreShape {
      * called for what a socio, a schedule or a connected agent does as them.
      * A failure loses the note, not the request.
      */
-    async noteWork(pageId: string, userId: string, now = Date.now()) {
+    async noteWork(spaceId: string, pageId: string, userId: string, now = Date.now()) {
+        const live = this.db.prepare(`SELECT 1 FROM pages WHERE id=? AND spaceId=? AND ${LIVE}`).get(pageId, spaceId);
+        if (!live || !this.isPerson(userId)) {
+            return;
+        }
         try {
             await this.unit('note page work', () => this.repos.touches.put(pageId, userId, now));
         } catch {

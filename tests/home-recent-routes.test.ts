@@ -40,6 +40,9 @@ it('lists only the pages the person worked on in the app, in Spaces they can rea
     );
     await workspace.pages.noteUse(everyday.id, shared.id, 'bob');
     expect(await titles(bob)).toEqual(['Bob wrote this']);
+    // Opening it himself counts, even though freshness already counted it today.
+    expect((await bob(`/spaces/${everyday.id}/pages/${shared.id}/used`, 'POST')).status).toBe(204);
+    expect((await titles(bob)).toSorted()).toEqual(['Alice wrote this', 'Bob wrote this']);
 
     // A save of his own in the app, or opening it from a search, puts a page on his list, newest first.
     vi.useFakeTimers({ toFake: ['Date'] });
@@ -51,8 +54,12 @@ it('lists only the pages the person worked on in the app, in Spaces they can rea
     });
     vi.setSystemTime(start + 1000);
     expect((await bob(`/spaces/${everyday.id}/pages/${theirs.id}/used`, 'POST')).status).toBe(204);
-    vi.useRealTimers();
     expect((await titles(bob)).slice(0, 2)).toEqual(['A schedule wrote this', 'Alice wrote this']);
+    // Opening one again the same day brings it back to the front.
+    vi.setSystemTime(start + 2000);
+    await bob(`/spaces/${everyday.id}/pages/${shared.id}/used`, 'POST');
+    expect((await titles(bob))[0]).toBe('Alice wrote this');
+    vi.useRealTimers();
 
     // A page of a Space he can't read is left out, whatever was once noted.
     const hidden = (await json<Page[]>(alice(`/spaces/${secret.id}/pages`)))[0]!;

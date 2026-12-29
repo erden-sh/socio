@@ -117,7 +117,7 @@ export function pageRoutes(platform: PageRouteServices) {
             toolCallId,
             thread.ownerId,
         );
-        await platform.workspace.pages.noteWork(page.id, c.get('user').id);
+        await platform.workspace.pages.noteWork(page.spaceId, page.id, c.get('user').id);
         return c.json(page, 201);
     });
     app.get('/conversations/:id/page-context', (c) => {
@@ -174,10 +174,9 @@ export function pageRoutes(platform: PageRouteServices) {
     app.post('/spaces/:spaceId/pages/:id/used', async (c) => {
         // Unreadable or not, the same answer: nothing counted, nothing said.
         if (spaceAccess.canRead(c.req.param('spaceId'), c.get('user').id)) {
-            // False for a page that isn't there: nothing to pick up then.
-            if (await platform.workspace.pages.noteUse(c.req.param('spaceId'), c.req.param('id'), c.get('user').id)) {
-                await platform.workspace.pages.noteWork(c.req.param('id'), c.get('user').id);
-            }
+            await platform.workspace.pages.noteUse(c.req.param('spaceId'), c.req.param('id'), c.get('user').id);
+            // Every opening, not only the first of the day that freshness counts.
+            await platform.workspace.pages.noteWork(c.req.param('spaceId'), c.req.param('id'), c.get('user').id);
         }
         return c.body(null, 204);
     });
@@ -264,7 +263,7 @@ export function pageRoutes(platform: PageRouteServices) {
             );
         }
         const page = await platform.workspace.pages.create(readable(c), data.data, null, c.get('user').id);
-        await platform.workspace.pages.noteWork(page.id, c.get('user').id);
+        await platform.workspace.pages.noteWork(page.spaceId, page.id, c.get('user').id);
         return c.json(page, 201);
     });
     app.patch('/spaces/:spaceId/pages/:id', async (c) => {
@@ -280,7 +279,7 @@ export function pageRoutes(platform: PageRouteServices) {
         const page = await platform.workspace.pages.update(readable(c), c.req.param('id'), data.data, {
             by: c.get('user').id,
         });
-        await platform.workspace.pages.noteWork(page.id, c.get('user').id);
+        await platform.workspace.pages.noteWork(page.spaceId, page.id, c.get('user').id);
         return c.json(page);
     });
     // A page's cover (CB-308): whoever may edit the page sets it, from one of
@@ -486,7 +485,7 @@ export function pageRoutes(platform: PageRouteServices) {
         }
         platform.workspace.requireOwnedThread(c.get('user').id, c.req.param('id'));
         const page = await platform.pages.saveConversation(c.req.param('id'), data.data.title, data.data.parentId);
-        await platform.workspace.pages.noteWork(page.id, c.get('user').id);
+        await platform.workspace.pages.noteWork(page.spaceId, page.id, c.get('user').id);
         return c.json(page, 201);
     });
     app.onError((error, c) =>
