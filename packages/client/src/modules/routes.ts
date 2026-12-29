@@ -6,6 +6,7 @@ import chat from './chat/routes';
 import dashboards from './dashboards/routes';
 import data from './dataspace/routes';
 import dots from './dots/routes';
+import erden from './erden/routes';
 import issues from './issues/routes';
 import learning from './learning/routes';
 import media from './media/routes';
@@ -32,6 +33,7 @@ export const moduleRoutes = [
     memories,
     data,
     dashboards,
+    erden,
     media,
     approvals,
     apps,
