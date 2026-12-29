@@ -15,11 +15,14 @@ const INK: Record<JsonTokenKind, string | undefined> = {
 /** The longest text colored, in characters. A longer one shows plain, to keep the page's pieces few. */
 const COLORED = 64 * 1024;
 
+/** Every way a line may end, as the server counts them. */
+const LINE_END = /\r\n?|\n/;
+
 /** Tokens a line at a time: one that spans lines, such as a long string, is on each of them. */
 export function tokenLines(tokens: readonly JsonToken[]): JsonToken[][] {
     const lines: JsonToken[][] = [[]];
     for (const { kind, text } of tokens) {
-        for (const [i, part] of text.split('\n').entries()) {
+        for (const [i, part] of text.split(LINE_END).entries()) {
             if (i > 0) {
                 lines.push([]);
             }
@@ -43,7 +46,7 @@ export const CodeLines = memo(function CodeLines({
     label: string;
 }) {
     const lines = useMemo(() => {
-        const whole = text.replace(/\n$/, '');
+        const whole = text.replace(/(?:\r\n?|\n)$/, '');
         return tokenLines(whole.length > COLORED ? [{ kind: 'plain', text: whole }] : tokens(whole));
     }, [text, tokens]);
     return (

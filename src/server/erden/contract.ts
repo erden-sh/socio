@@ -38,6 +38,8 @@ export interface ErdenProblem {
     /** The file that couldn't be read, and where. */
     file?: string;
     line?: number;
+    /** What `message` gives as the reason, by itself: the words of a rule or of Erden, which nobody can translate. */
+    why?: string;
     message: string;
 }
 export type Unavailable = 'missing' | 'unconfined' | 'broken';
