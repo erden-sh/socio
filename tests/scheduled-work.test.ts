@@ -4,7 +4,10 @@
  */
 import { afterEach, expect, it } from 'vitest';
 
+import type { ScheduledReads } from '../src/server/dataspace/contract.js';
+
 import { flowMetric, metricsWorld } from './helpers/metrics-world.js';
+import { specFixture } from './helpers/spec-fixture.js';
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
@@ -36,3 +39,22 @@ it('gives a read the time an analytical one may take, and the five seconds until
     const f = await metricsWorld(cleanup);
     expect(f.specs.longestReadMs()).toBe(35_000);
 });
+
+it('never waits behind other analytical queries on a schedule, so that time holds, while a person’s does', async () => {
+    const f = await specFixture(
+        [{ name: 't', columns: [{ name: 'n', type: 'INTEGER' }], rows: [{ n: 5 }] }],
+        {},
+        { analyticsQueryConcurrency: 1 },
+        { engine: 'duckdb' },
+    );
+    cleanup.push(f.close);
+    const asked = { userId: 'u_ana', datasetId: f.dataset.id, upTo: 1, what: 'Nightly samples' };
+    const scheduled = await f.space.scheduledReads(asked);
+    const ask = (scheduled?: ScheduledReads) =>
+        f.space.specAnalyticsQuery('u_ana', f.dataset.id, 'SELECT n FROM t', [], undefined, scheduled);
+    const [running, waiting] = [ask(), ask()];
+    await expect(ask(scheduled)).rejects.toMatchObject({ status: 429, code: 'dataspace.analytics_busy' });
+    expect(f.space.analytics.status()).toMatchObject({ running: 1, queued: 1 });
+    await Promise.all([running, waiting]);
+    expect((await ask(scheduled)).rows).toEqual([[5]]);
+}, 60_000);

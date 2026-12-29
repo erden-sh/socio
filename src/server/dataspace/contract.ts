@@ -1013,7 +1013,11 @@ export interface DataSpecsShape {
     readsDataset(userId: string, datasetId: string): boolean;
     /** The ids of the workspace's active people, never a service account's. */
     activePeople(): string[];
-    /** The longest a spec's query may go on before it is surely stopped, whichever kind of table it reads (ms). */
+    /**
+     * The longest a scheduled spec's query may go on before it is surely
+     * stopped, whichever kind of table it reads (ms). On an analytical one it
+     * never waits for other queries: while they are at their limit, it is a 429.
+     */
     longestReadMs(): number;
     /** One dataset's tables and fields as the reader reads them, no rows; throws the data space's 404. */
     describe(reader: DataReader, datasetId: string): DataSourceDescription;
