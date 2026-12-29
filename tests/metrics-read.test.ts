@@ -11,10 +11,12 @@ import {
     flowMetric as flow,
     metricsWorld,
     NOT_FOUND,
+    publishAsIs,
     published,
     ratioMetric as rate,
     refundsMetric as refunds,
     stored,
+    type MetricsWorld,
 } from './helpers/metrics-world.js';
 
 const cleanup: Array<() => unknown> = [];
@@ -24,6 +26,12 @@ afterEach(async () => {
     }
 });
 const fixture = () => metricsWorld(cleanup);
+/** The next draft version of a metric, saved through the store. */
+const next = async (f: MetricsWorld, version: number, definition: ReturnType<typeof flow>) => {
+    const { revision, versions } = (await f.repo.get(definition.metric))!;
+    const save = { ...versions[0]!, definition, formula: `formula ${version}`, savedAt: version };
+    expect(await f.repo.save(definition.metric, version, save, revision)).toBe(true);
+};
 
 it('shows a draft to its owner alone, and a published metric to whoever reads its data', async () => {
     const f = await fixture();
@@ -55,17 +63,52 @@ it('shows a draft to its owner alone, and a published metric to whoever reads it
     }
 });
 
-it('hides a ratio with either part’s data', async () => {
+it.each([
+    ['numerator', 'sales', 'ledger'],
+    ['denominator', 'ledger', 'sales'],
+] as const)('hides a ratio with its %s’s data', async (_, sales, returned) => {
     const f = await fixture();
-    await published(f, flow(f.sales));
-    await published(f, refunds(f.ledger));
+    await published(f, flow(f[sales]));
+    await published(f, refunds(f[returned]));
     await published(f, rate());
     await expect(f.service.read('bob', 'refund_rate')).rejects.toMatchObject(NOT_FOUND);
     await f.share(f.ledger);
     expect((await f.service.read('bob', 'refund_rate')).metric.kind).toBe('ratio');
 });
 
-it('reads for a socio only what both it and its person reach', async () => {
+it('answers only the versions a reader sees, and says nothing of the others', async () => {
+    const f = await fixture();
+    // Version 1 over the data Bob reads, 2 over data he doesn't, 3 Alice's draft over the first again.
+    await published(f, flow(f.sales));
+    await next(f, 2, flow(f.ledger));
+    await publishAsIs(f, 'gross_sales');
+    await next(f, 3, flow(f.sales, 'gross_sales', { exclude: [] }));
+    const seen = async (who: string, version?: number) => {
+        const { metric, versions } = await f.service.read(who, 'gross_sales', version);
+        return { shown: metric.version, versions: versions.map((v) => `${v.version} ${v.status}`), metric };
+    };
+    const all = ['3 draft', '2 published', '1 published'];
+    expect(await seen('alice')).toMatchObject({ shown: 2, versions: all, metric: { draftVersion: 3 } });
+    expect(await seen('alice', 3)).toMatchObject({ shown: 3, metric: { status: 'draft' } });
+    const bobs = await seen('bob');
+    expect(bobs).toMatchObject({ shown: 1, versions: ['1 published'], metric: { definition: flow(f.sales) } });
+    for (const only of ['revision', 'draftVersion']) {
+        expect(bobs.metric).not.toHaveProperty(only);
+    }
+    // The hidden ones answer exactly as one that never was.
+    for (const version of [2, 3, 4]) {
+        await expect(seen('bob', version)).rejects.toMatchObject(NOT_FOUND);
+    }
+    // A dashboard adds the version it uses, not the draft beside it.
+    f.onBobsDashboard.push({ metric: 'gross_sales', version: 2 }, { metric: 'gross_sales', version: 3 });
+    expect(await seen('bob')).toMatchObject({ shown: 2, versions: ['2 published', '1 published'] });
+    await expect(seen('bob', 3)).rejects.toMatchObject(NOT_FOUND);
+    await f.share(f.sales, false);
+    expect(await seen('bob')).toMatchObject({ shown: 2, versions: ['2 published'] });
+});
+
+// That a socio reaches nothing its person can't read is `sources`' own, tested in dataset-query-socio-analytical.test.ts.
+it('reads for a socio only what it reaches itself, not all its person does', async () => {
     const f = await fixture();
     await stored(f, flow(f.sales));
     await published(f, flow(f.ledger, 'ledger_sales'));
@@ -74,7 +117,7 @@ it('reads for a socio only what both it and its person reach', async () => {
     expect((await f.service.read('alice', 'ledger_sales')).metric.version).toBe(1);
 });
 
-it('lets a dashboard’s reader read the version it uses, and nothing more', async () => {
+it('lets a dashboard’s reader read the metric it uses, and only while it does', async () => {
     const f = await fixture();
     await published(f, flow(f.ledger));
     await expect(f.service.read('bob', 'gross_sales')).rejects.toMatchObject(NOT_FOUND);
