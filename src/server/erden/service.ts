@@ -10,6 +10,7 @@
  */
 import { randomUUID } from 'node:crypto';
 
+import { RateLimits } from '@socio/foundation/http/rate-limits';
 import {
     ERDEN_PROJECT_CODES,
     ERDEN_PROJECT_LIMITS,
@@ -22,7 +23,7 @@ import {
 import type { ErdenProjectChange, ErdenProjectRepository, StoredErdenProject } from './domain/repositories.js';
 import { filesProblems, ReaderBusy } from './reader.js';
 
-/** A refused request, answered as `{ error, code, … }` with `status`. */
+/** A refused request, answered as `{ error, code, … }` with `status`; the numbers its words name are in `extra.params`. */
 export class ErdenProjectError extends Error {
     constructor(
         message: string,
@@ -38,6 +39,8 @@ export interface ErdenProjectPorts {
     repo: ErdenProjectRepository;
     /** Whether an active person is a workspace admin. */
     isAdmin: (userId: string) => boolean;
+    /** People's names by id: those the workspace still knows, deactivated ones included. */
+    names: () => ReadonlyMap<string, string>;
     now?: () => number;
 }
 
@@ -49,7 +52,20 @@ const summary = (project: StoredErdenProject): ErdenProjectSummary => {
     return shown;
 };
 
+/** A project, or a change of one, too big to keep. */
+export function tooLarge() {
+    const { files, fileBytes, bytes } = ERDEN_PROJECT_LIMITS;
+    return new ErdenProjectError(
+        `A project has up to ${files} files, each up to ${fileBytes / 1024} KB and ${bytes / 1024} KB together.`,
+        413,
+        ERDEN_PROJECT_CODES.tooLarge,
+        { params: { files, fileKb: fileBytes / 1024, kb: bytes / 1024 } },
+    );
+}
+
 export class ErdenProjects {
+    private recentSaves = new RateLimits(ERDEN_PROJECT_LIMITS.savesPerMinute, 60_000);
+
     constructor(private ports: ErdenProjectPorts) {}
 
     private now() {
@@ -69,7 +85,8 @@ export class ErdenProjects {
         return project;
     }
 
-    private editor(userId: string) {
+    /** Refuses anyone who may not change projects. */
+    editor(userId: string) {
         if (!this.mayEdit(userId)) {
             throw new ErdenProjectError('Only an admin can change projects.', 403, ERDEN_PROJECT_CODES.forbidden);
         }
@@ -92,9 +109,12 @@ export class ErdenProjects {
         return { ...summary(project), revision: shown, latestRevision, files, canEdit: this.mayEdit(userId) };
     }
 
+    /** The latest saves, each with the name of who made it, never their id. */
     async saves(id: string): Promise<ErdenProjectSave[]> {
         await this.found(id);
-        return this.ports.repo.saves(id, ERDEN_PROJECT_LIMITS.saves);
+        const saves = await this.ports.repo.saves(id, ERDEN_PROJECT_LIMITS.saves);
+        const names = this.ports.names();
+        return saves.map(({ savedBy, ...save }) => ({ ...save, savedByName: names.get(savedBy) ?? null }));
     }
 
     async create(
@@ -106,9 +126,10 @@ export class ErdenProjects {
             throw new ErdenProjectError(
                 'This address is taken: use one of your own.',
                 400,
-                ERDEN_PROJECT_CODES.badRequest,
+                ERDEN_PROJECT_CODES.namespaceTaken,
             );
         }
+        this.countSave(userId);
         this.sized(files);
         await this.readable(files);
         const id = randomUUID();
@@ -120,8 +141,8 @@ export class ErdenProjects {
                 throw new ErdenProjectError(
                     `The workspace already has ${max} projects.`,
                     409,
-                    ERDEN_PROJECT_CODES.tooMany,
-                    { max },
+                    ERDEN_PROJECT_CODES.projectLimit,
+                    { params: { max } },
                 );
             }
             await this.ports.repo.insert({ id, name, namespace, files }, userId, this.now());
@@ -140,6 +161,7 @@ export class ErdenProjects {
     ): Promise<ErdenProject> {
         await this.found(id);
         this.editor(userId);
+        this.countSave(userId);
         // Read before the unit of work, which waits for nothing but the database.
         this.sized(change.files);
         await this.readable(change.files);
@@ -197,7 +219,19 @@ export class ErdenProjects {
         });
     }
 
-    /** Refuses a project, or a change of one, too big to keep. */
+    /** One save of the few a person makes a minute, so that nobody keeps the reader from the others. */
+    private countSave(userId: string) {
+        if (!this.recentSaves.take(userId, this.now())) {
+            const max = ERDEN_PROJECT_LIMITS.savesPerMinute;
+            throw new ErdenProjectError(
+                `Too many saves: at most ${max} a minute. Wait a minute, then try again.`,
+                429,
+                ERDEN_PROJECT_CODES.saveLimit,
+                { params: { max } },
+            );
+        }
+    }
+
     private sized(files: Record<string, string | null>) {
         const sizes = Object.values(files).flatMap((text) => (text === null ? [] : Buffer.byteLength(text)));
         const { files: most, fileBytes, bytes } = ERDEN_PROJECT_LIMITS;
@@ -206,12 +240,7 @@ export class ErdenProjects {
             sizes.some((size) => size > fileBytes) ||
             sizes.reduce((sum, size) => sum + size, 0) > bytes
         ) {
-            throw new ErdenProjectError(
-                `A project has up to ${most} files, each up to ${fileBytes / 1024} KB and ${bytes / 1024} KB together.`,
-                413,
-                ERDEN_PROJECT_CODES.tooLarge,
-                { files: most, fileKb: fileBytes / 1024, kb: bytes / 1024 },
-            );
+            throw tooLarge();
         }
     }
 
