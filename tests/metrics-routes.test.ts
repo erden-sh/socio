@@ -3,12 +3,16 @@
  * the list with its filters and pages, what each person's answers leave out,
  * and the refusals' shapes.
  */
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
+import { DataError } from '@socio/foundation/dataspace/data-error';
 import { readApiErrorBody } from '@socio/shared/api-error';
 import { DASHBOARD_LIMITS } from '@socio/shared/dashboards/definition';
 import { METRIC_API_LIMITS, type MetricListResponse, type MetricResponse } from '@socio/shared/metrics/api';
 import { SERVICE_SCOPES } from '@socio/shared/service-accounts';
+
+import { Dashboards } from '../src/server/dashboards/service.js';
+import { Metrics } from '../src/server/metrics/service.js';
 
 import { json, makeWorld } from './helpers/dv-e2e.js';
 import {
@@ -20,6 +24,7 @@ import {
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
+    vi.restoreAllMocks();
     for (const fn of cleanup.splice(0).reverse()) {
         await fn();
     }
@@ -283,30 +288,58 @@ it('refuses a request of the wrong shape or size', async () => {
     expect(refused).toMatchObject({ code: 'metrics.invalid', problems: [{ path: '$.value', code: 'no_measure' }] });
 });
 
-it('sends a refusal’s numbers where the app reads them, for its words in any language', async () => {
+it('answers too many checks as a limit, with its number where the app reads it', async () => {
+    const w = await world();
+    for (const [path, max, of] of [
+        ['/metrics/validate', METRIC_API_LIMITS.validationsPerMinute, 'metrics.check_limit'],
+        ['/dashboards/validate', DASHBOARD_LIMITS.validationsPerMinute, 'dataspace.query_rate_limited'],
+    ] as const) {
+        const statuses = new Set<number>();
+        for (let i = 0; i < max; i++) {
+            statuses.add((await w.bob(path, 'POST', { definition: {} })).status);
+        }
+        expect([...statuses], path).toEqual([200]);
+        const refused = await json(w.bob(path, 'POST', { definition: {} }), 429);
+        expect(readApiErrorBody(refused)).toEqual({
+            error: expect.stringContaining(`at most ${max} a minute`),
+            code: of,
+            params: { max },
+        });
+        // One person's limit is no one else's.
+        expect((await w.alice(path, 'POST', { definition: {} })).status, path).toBe(200);
+    }
+});
+
+it('answers any error of the data space with its own status, code and values', async () => {
+    const w = await world();
+    const errors = [
+        new DataError('The database is busy.', 503, 'dataspace.database_busy'),
+        new DataError('You can’t read this dataset.', 403, 'dataspace.no_access', { name: 'Sales' }),
+        new DataError('It took too long.', 504),
+    ];
+    for (const error of errors) {
+        vi.spyOn(Metrics.prototype, 'list').mockRejectedValueOnce(error);
+        vi.spyOn(Dashboards.prototype, 'list').mockRejectedValueOnce(error);
+        for (const path of ['/metrics', '/dashboards']) {
+            const response = await w.alice(path);
+            expect(response.status, path).toBe(error.status);
+            const params = error.code === 'dataspace.no_access' ? { params: { name: 'Sales' } } : {};
+            expect(await response.json(), path).toEqual({
+                error: error.message,
+                ...(error.code ? { code: error.code } : {}),
+                ...params,
+            });
+        }
+    }
+});
+
+it('names the draft that waits where the app reads it', async () => {
     const w = await withDraft();
-    const read = async (response: Response | Promise<Response>, status: number) =>
-        readApiErrorBody(await json(response, status));
-    // Version 2 waits as a draft, so a change of version 1 is refused.
     const definition = flow(w.id, 'gross_sales', { dimensions: [] });
     const { revision } = (await json<MetricResponse>(w.alice('/metrics/gross_sales'))).metric;
-    expect(
-        await read(w.alice('/metrics/gross_sales', 'PUT', { version: 1, baseRevision: revision, definition }), 409),
-    ).toMatchObject({ code: 'metrics.draft_exists', params: { version: 2 } });
-    const last = async (path: string, max: number) => {
-        for (let i = 0; i < max; i++) {
-            await w.bob(path, 'POST', { definition: {} });
-        }
-        return read(w.bob(path, 'POST', { definition: {} }), 429);
-    };
-    const checks = METRIC_API_LIMITS.validationsPerMinute;
-    expect(await last('/metrics/validate', checks)).toMatchObject({
-        code: 'metrics.check_limit',
-        params: { max: checks },
-    });
-    const dashboardChecks = DASHBOARD_LIMITS.validationsPerMinute;
-    expect(await last('/dashboards/validate', dashboardChecks)).toMatchObject({
-        code: 'dataspace.query_rate_limited',
-        params: { max: dashboardChecks },
+    const change = w.alice('/metrics/gross_sales', 'PUT', { version: 1, baseRevision: revision, definition });
+    expect(readApiErrorBody(await json(change, 409))).toMatchObject({
+        code: 'metrics.draft_exists',
+        params: { version: 2 },
     });
 });

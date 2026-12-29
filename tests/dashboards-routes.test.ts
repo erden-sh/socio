@@ -35,6 +35,7 @@ import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboar
 import { dashboardTables } from '../src/server/dashboards/infra/sqlite/schema.js';
 import { DashboardRuns } from '../src/server/dashboards/runs.js';
 
+import { V0_78_0 } from './helpers/dashboard-releases.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
 
 const cleanup: Array<() => unknown> = [];
@@ -1998,17 +1999,6 @@ it('counts only others who can’t read the data, never the person asking', asyn
     expect(await ask('?as=published')).toEqual(others);
 });
 
-/** v0.78.0's rule for a definition's top level: these keys and no other. A release we may go back to reads what we store. */
-const V0_78_0 = z.strictObject({
-    schema: z.literal(1),
-    title: z.string(),
-    sources: z.record(z.string(), z.unknown()),
-    layout: z.unknown(),
-    blocks: z.record(z.string(), z.unknown()),
-    ...Object.fromEntries(
-        ['description', 'timeZone', 'parameters', 'checks'].map((key) => [key, z.unknown().optional()]),
-    ),
-});
 /** Every definition stored of a dashboard: the current one, then its versions, newest first. */
 const storedOf = (f: Awaited<ReturnType<typeof fixture>>, id: string) =>
     [
@@ -2103,5 +2093,15 @@ it('answers a save that changes nothing with a conflict when someone else saved 
             code: 'dashboards.conflict',
             current: { version: 2, title: 'Theirs' },
         });
+    }
+});
+
+it('refuses a field of a save there isn’t yet, with the metrics flag as without it', async () => {
+    for (const metrics of [false, true]) {
+        const f = await fixture({ dashboards: true, metrics });
+        const definition = definitionOf(f.dataset.id);
+        const id = await makeDraft(f, definition);
+        const body = { baseVersion: 1, definition, repick: ['net_sales'] };
+        expect(await codeOf(f.alice(`/dashboards/${id}`, 'PUT', body), 400)).toBe('dashboards.bad_request');
     }
 });

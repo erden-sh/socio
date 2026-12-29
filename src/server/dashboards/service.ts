@@ -61,6 +61,13 @@ import {
     type DashboardDefinition,
     type ReadDefinition,
 } from '@socio/shared/dashboards/definition';
+import {
+    planColumns,
+    type ExpandedDashboard,
+    type MetricPlan,
+    type MetricsMissing,
+} from '@socio/shared/dashboards/metric-expand';
+import { usesMetrics, type MetricDashboard } from '@socio/shared/dashboards/metric-refs';
 import { rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
 import {
     blockSource,
@@ -94,11 +101,20 @@ import {
     viaOf,
     type DashboardMove,
     type DashboardRepository,
+    type SavedMetric,
     type StoredDashboard,
     type StoredDashboardListing,
     type StoredDashboardOutline,
     type StoredDashboardSummary,
 } from './domain/repositories.js';
+import {
+    authored,
+    checkMetricSave,
+    sameMetrics,
+    savedMetrics,
+    withoutEmptyMetrics,
+    type DashboardMetrics,
+} from './metric-saves.js';
 import { DashboardRuns, detailProbes, detailProblems } from './runs.js';
 
 /** A refused request, answered as `{ error, code, … }` with `status`. */
@@ -126,6 +142,37 @@ const MOVE_REFUSED: Record<DashboardMove, string> = {
     shared: 'Only its owner can share this dashboard, and only to a Space they edit.',
 };
 
+/**
+ * The two queries of each table with a detail; one pair per read of a detail
+ * over metrics. The rows of a metric's table are grouped by the same fields
+ * whichever of its reads is asked, and a metric's detail reads a row's dates by
+ * the date that metric is counted on.
+ */
+function detailPairs(def: DashboardDefinition, plans?: ExpandedDashboard['plans']) {
+    const reads = (plan: MetricPlan | MetricsMissing | undefined) => (plan && 'reads' in plan ? plan.reads : []);
+    return Object.entries(def.blocks).flatMap(([name, block]) => {
+        // A table that reads another block's query runs that query (`blockSource`).
+        const shown = block.type === 'table' && block.detail ? blockSource(def, name) : null;
+        if (block.type !== 'table' || !block.detail || !shown) {
+            return [];
+        }
+        const at = specPath(['blocks', name, 'detail', 'query']);
+        const parentQuery = reads(plans?.get(shown.block)?.query)[0]?.query ?? shown.query;
+        const counted = reads(plans?.get(name)?.detail);
+        if (!counted.length) {
+            return [{ at, parentQuery, detailQuery: block.detail.query as SourceQuery }];
+        }
+        return counted.map(({ query }) => ({
+            at,
+            detailQuery: query,
+            parentQuery:
+                parentQuery.time && query.time
+                    ? { ...parentQuery, time: { ...parentQuery.time, field: (query.time as { field: unknown }).field } }
+                    : parentQuery,
+        }));
+    });
+}
+
 /** The open rows kept per table block. */
 const OPEN_ROWS = 200;
 
@@ -145,9 +192,17 @@ export interface DashboardsPorts {
     };
     /** Specs checked against live tables as a person (`DataSpecs`). */
     specs: DataSpecsShape;
+    /** The metrics a definition may name, for the people who have them. Without it, nobody does. */
+    metrics?: DashboardMetrics;
     /** The workspace's zone, for a definition in `workspace` time. */
     workspaceTimeZone: () => string;
     now?: () => number;
+}
+
+/** A definition that saves, and the metrics it names. */
+interface Savable {
+    definition: DashboardDefinition | MetricDashboard;
+    metrics?: SavedMetric[];
 }
 
 /** JSON text the store answered, parsed; undefined for anything else. */
@@ -227,6 +282,11 @@ export class Dashboards {
     constructor(private ports: DashboardsPorts) {
         this.now = ports.now ?? (() => Date.now());
         this.runs = new DashboardRuns({ specs: ports.specs });
+    }
+
+    /** Whether a person may name metrics in a dashboard (`DashboardMetrics.on`). */
+    hasMetrics(userId: string): boolean {
+        return this.ports.metrics?.on(userId) ?? false;
     }
 
     // Access -------------------------------------------------------------------
@@ -318,7 +378,8 @@ export class Dashboards {
     /** A dashboard the person sees, else a 404 (a dashboard they can't see is one that isn't there). */
     private async visible(who: string | DataReader, id: string) {
         const d = await this.ports.repo.get(id);
-        if (!d || !this.sees(who, d)) {
+        // Until a dashboard with metrics reads as a plain one, it isn't there without the flag.
+        if (!d || !this.sees(who, d) || (usesMetrics(d.definition) && !this.hasMetrics(readerOf(who).userId))) {
             throw notFound();
         }
         return d;
@@ -370,9 +431,11 @@ export class Dashboards {
             userId,
             space === undefined || space === 'none' ? readable : readable.filter((id) => id === space),
         );
+        const metrics = this.hasMetrics(userId);
         const shown = rows.filter(
             (d) =>
                 this.sees(reader, d) &&
+                (metrics || !d.outline.usesMetrics) &&
                 (space === undefined || (space === 'none' ? d.spaceId === null : d.spaceId === space)),
         );
         return {
@@ -424,7 +487,7 @@ export class Dashboards {
     // Checks -------------------------------------------------------------------
 
     /** `POST /dashboards/validate`: a definition's problems, shape and live fields, for the reader asking. */
-    validate(who: string | DataReader, input: unknown): DashboardValidation {
+    async validate(who: string | DataReader, input: unknown): Promise<DashboardValidation> {
         // Each check runs every spec of the definition on the event loop: a person asks a few a minute.
         if (!this.validations.take(readerOf(who).userId)) {
             throw new DataError(
@@ -434,23 +497,50 @@ export class Dashboards {
                 { max: DASHBOARD_LIMITS.validationsPerMinute },
             );
         }
-        const problems = this.problems(who, input);
+        const checked = await this.checked(who, input);
+        const problems = checked.ok ? [] : checked.problems;
         return { ok: !problems.length, problems };
     }
 
-    private problems(who: string | DataReader, input: unknown): SpecProblem[] {
+    /** What a save checks, over the metrics `saved` before: with the `metrics` flag a definition may name some. */
+    private async checked(
+        who: string | DataReader,
+        written: unknown,
+        saved: readonly SavedMetric[] = [],
+    ): Promise<(Savable & { ok: true }) | { ok: false; problems: SpecProblem[] }> {
+        const reader = readerOf(who);
+        const metrics = this.hasMetrics(reader.userId) ? this.ports.metrics : undefined;
+        const input = metrics ? withoutEmptyMetrics(written) : written;
+        if (metrics && usesMetrics(input)) {
+            const checked = await checkMetricSave(metrics, reader, input, saved);
+            if (!checked.ok) {
+                return checked;
+            }
+            const { definition, plans } = checked.expanded;
+            const problems = authored(checked.expanded, this.liveProblems(who, definition, { plans }));
+            return problems.length ? { ok: false, problems } : checked;
+        }
         const checked = checkDashboardDefinition(input);
-        return checked.ok ? this.liveProblems(who, checked.definition) : checked.problems;
+        const problems = checked.ok ? this.liveProblems(who, checked.definition) : checked.problems;
+        return checked.ok && !problems.length ? checked : { ok: false, problems };
     }
 
     /** A definition that saves for this reader now, or `400 dashboards.invalid`. */
-    private valid(who: string | DataReader, input: unknown): DashboardDefinition {
-        const checked = checkDashboardDefinition(input);
-        const problems = checked.ok ? this.liveProblems(who, checked.definition) : checked.problems;
-        if (!checked.ok || problems.length) {
-            throw invalid(problems);
+    private async valid(who: string | DataReader, input: unknown, saved?: readonly SavedMetric[]): Promise<Savable> {
+        const checked = await this.checked(who, input, saved);
+        if (!checked.ok) {
+            throw invalid(checked.problems);
         }
-        return checked.definition;
+        return checked;
+    }
+
+    /** A definition others may see now: `valid`, and without metrics until a publish checks those too. */
+    private async validLive(who: string | DataReader, input: unknown): Promise<DashboardDefinition> {
+        if (this.hasMetrics(readerOf(who).userId) && usesMetrics(withoutEmptyMetrics(input))) {
+            const message = 'A dashboard that uses metrics can’t be published yet: keep it a draft.';
+            throw invalid([{ path: '$.metrics', message }]);
+        }
+        return (await this.valid(who, input)).definition as DashboardDefinition;
     }
 
     /**
@@ -501,8 +591,15 @@ export class Dashboards {
     private liveProblems(
         who: string | DataReader,
         def: DashboardDefinition,
-        /** An unsaved run: a source the reader can't read isn't a problem; its blocks answer `no_access`. */
-        tolerateUnreadable = false,
+        {
+            tolerateUnreadable = false,
+            plans,
+        }: {
+            /** An unsaved run: a source the reader can't read isn't a problem; its blocks answer `no_access`. */
+            tolerateUnreadable?: boolean;
+            /** What its metric queries run as: those are checked, not the ones `def` shows in their place. */
+            plans?: ExpandedDashboard['plans'];
+        } = {},
     ): SpecProblem[] {
         const queries: Array<{
             query: SourceQuery;
@@ -510,13 +607,24 @@ export class Dashboards {
             own?: (path: string) => string | undefined;
             /** A check side: it runs as one figure over the whole window (`wholeWindow`). */
             whole?: boolean;
+            /** The answer's columns where the query is one of several behind it. */
+            answered?: ReadonlySet<string>;
         }> = [];
         for (const [name, block] of Object.entries(def.blocks)) {
+            const add = (query: SourceQuery, path: string[], plan?: MetricPlan | MetricsMissing) => {
+                if (plan && 'reads' in plan) {
+                    const answered = new Set(planColumns(plan));
+                    queries.push(...plan.reads.map((read) => ({ query: read.query, path, answered })));
+                } else {
+                    queries.push({ query, path });
+                }
+            };
+            const plan = plans?.get(name);
             if ('query' in block && 'source' in block.query) {
-                queries.push({ query: block.query as SourceQuery, path: ['blocks', name, 'query'] });
+                add(block.query as SourceQuery, ['blocks', name, 'query'], plan?.query);
             }
             if (block.type === 'table' && block.detail) {
-                queries.push({ query: block.detail.query as SourceQuery, path: ['blocks', name, 'detail', 'query'] });
+                add(block.detail.query as SourceQuery, ['blocks', name, 'detail', 'query'], plan?.detail);
             }
         }
         (def.checks ?? []).forEach((check, i) =>
@@ -553,7 +661,7 @@ export class Dashboards {
         };
         // Each block query's answer columns, for every parameter value that changes them.
         const answers = new Map<string, QueryAnswer[]>();
-        for (const { query, path, own = (p: string) => p, whole } of queries) {
+        for (const { query, path, own = (p: string) => p, whole, answered: planned } of queries) {
             if (capped) {
                 break;
             }
@@ -600,7 +708,10 @@ export class Dashboards {
                     }
                     if (answered) {
                         const key = path.join('.');
-                        answers.set(key, [...(answers.get(key) ?? []), { values, columns, time: time === true }]);
+                        answers.set(key, [
+                            ...(answers.get(key) ?? []),
+                            { values, columns: planned ?? columns, time: time === true },
+                        ]);
                     }
                 } catch (error) {
                     if (!(error instanceof DataError && error.status === 404)) {
@@ -627,7 +738,7 @@ export class Dashboards {
             return uniqueProblems(problems);
         }
         problems.push(...columnProblems(def, answers));
-        problems.push(...this.detailProblems(who, def, check));
+        problems.push(...this.detailProblems(def, check, plans));
         if (capped) {
             problems.push(limitProblem());
         }
@@ -642,24 +753,14 @@ export class Dashboards {
      * saves never answers `dashboards.no_detail` for its own rows.
      */
     private detailProblems(
-        who: string | DataReader,
         def: DashboardDefinition,
         check: (spec: QuerySpec) => SpecValidation | undefined,
+        plans?: ExpandedDashboard['plans'],
     ): SpecProblem[] {
         const problems: SpecProblem[] = [];
         // Resolved as a run resolves them: the workspace's zone is the one a query without its own reads in.
         const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone() };
-        for (const [name, block] of Object.entries(def.blocks)) {
-            if (block.type !== 'table' || !block.detail) {
-                continue;
-            }
-            const at = specPath(['blocks', name, 'detail', 'query']);
-            // A table that reads another block's query runs that query (`blockSource`).
-            const parentQuery = blockSource(def, name)?.query;
-            const detailQuery = block.detail.query as SourceQuery;
-            if (!parentQuery) {
-                continue;
-            }
+        for (const { at, parentQuery, detailQuery } of detailPairs(def, plans)) {
             const bothDatasets = [parentQuery, detailQuery].every((q) => {
                 const source = Object.hasOwn(def.sources, q.source) ? def.sources[q.source] : undefined;
                 return !!source && 'dataset' in source;
@@ -740,22 +841,16 @@ export class Dashboards {
         ) {
             throw forbidden('You can add dashboards only to a Space you edit.');
         }
-        const checked = checkDashboardDefinition(body.definition);
-        if (!checked.ok) {
-            throw invalid(checked.problems);
-        }
-        const live = this.liveProblems(reader, checked.definition);
-        if (live.length) {
-            throw invalid(live);
-        }
+        const { definition, metrics } = await this.valid(reader, body.definition);
         const at = this.now();
         const d: StoredDashboard = {
             id: `db_${randomBytes(12).toString('base64url')}`,
             ownerUserId: userId,
             spaceId,
             createdFor: draftsOnly(writer) ? userId : null,
-            title: checked.definition.title,
-            definition: checked.definition,
+            title: definition.title,
+            definition,
+            ...(metrics ? { metrics } : {}),
             version: 1,
             status: 'draft',
             createdAt: at,
@@ -826,17 +921,23 @@ export class Dashboards {
         if (d.version !== body.baseVersion) {
             throw await conflict(d);
         }
-        const definition = this.valid(reader, body.definition);
-        // Nothing changed, a `$schema` sent with it aside: no checks and no new version.
-        const unchanged = JSON.stringify(definition) === JSON.stringify(d.definition);
+        const { definition, metrics } =
+            d.status === 'published'
+                ? { definition: await this.validLive(reader, body.definition) }
+                : await this.valid(reader, body.definition, savedMetrics(d));
+        // Nothing changed, a `$schema` sent with it aside: no checks and no new version. Another version of a
+        // metric under the same name and number is a change.
+        const unchanged =
+            JSON.stringify(definition) === JSON.stringify(d.definition) && sameMetrics(metrics, savedMetrics(d));
         if (d.status === 'published' && !unchanged) {
-            await this.mustPass(reader, id, definition);
+            await this.mustPass(reader, id, definition as DashboardDefinition);
         }
         const saved = await this.ports.repo.save(
             id,
             {
                 title: definition.title,
                 definition,
+                ...(metrics ? { metrics } : {}),
                 updatedBy: userId,
                 updatedAt: this.now(),
                 updatedVia: writerVia(writer),
@@ -878,7 +979,7 @@ export class Dashboards {
                 throw await conflict();
             }
             // The same checks as a save, for this person now: a source may have changed since the draft was made.
-            await this.mustPass(userId, id, this.valid(userId, d.definition));
+            await this.mustPass(userId, id, await this.validLive(userId, d.definition));
             if (!(await this.ports.repo.publish(id, userId, this.now(), d.version))) {
                 const now = await this.ports.repo.get(id);
                 if (!now || !this.sees(userId, now)) {
@@ -956,7 +1057,7 @@ export class Dashboards {
                 if (d.version !== baseVersion) {
                     throw await conflict();
                 }
-                await this.mustPass(userId, id, this.valid(userId, d.definition));
+                await this.mustPass(userId, id, await this.validLive(userId, d.definition));
                 // They take a while: the person may no longer edit the Space.
                 allowed(d);
             }
@@ -1174,7 +1275,7 @@ export class Dashboards {
             throw invalid(checked.problems);
         }
         // Save-time authorization stays strict; a plugin's page asks for an unreadable source to fail only its own blocks.
-        const live = this.liveProblems(who, checked.definition, tolerateUnreadable);
+        const live = this.liveProblems(who, checked.definition, { tolerateUnreadable });
         if (live.length) {
             throw invalid(live);
         }
