@@ -17,6 +17,7 @@ import {
     figure,
     formatFigure,
     formatLimit,
+    formatMoment,
     formatRatio,
     formatShare,
     rowPartial,
@@ -546,7 +547,9 @@ export function checkLine(check: DashboardCheckResult): Words {
             ? dashboards('checks.nothing-to-check')
             : check.reasonCode === 'mixed_signs'
               ? dashboards('checks.mixed-signs')
-              : dashboards('checks.cant-run');
+              : check.reasonCode === 'no_dates'
+                ? dashboards('checks.no-dates')
+                : dashboards('checks.cant-run');
     }
     const show = (value: number | null | undefined) => (value == null ? '—' : formatFigure(value, check.format));
     if (check.left !== undefined && check.right !== undefined) {
@@ -557,6 +560,9 @@ export function checkLine(check: DashboardCheckResult): Words {
             difference: show(check.difference),
             tolerance: show(check.tolerance),
         });
+    }
+    if (check.newest !== undefined && check.limit !== undefined) {
+        return dashboards('checks.fresh', { newest: formatMoment(check.newest), limit: formatMoment(check.limit) });
     }
     if (check.share !== undefined && check.max !== undefined) {
         const figures = { share: formatShare(check.share, check.max), max: formatLimit(check.max) };
@@ -869,16 +875,18 @@ function blockView(
         case 'checks': {
             const checks = checksOf(block.checks, figures.checks);
             const gaps = checksOf(block.gaps ?? [], figures.checks).flatMap((check) =>
-                check.share !== undefined && check.max !== undefined
-                    ? [
-                          dashboards('checks.gap-share', {
-                              label: check.label,
-                              share: formatShare(check.share, check.max),
-                          }),
-                      ]
-                    : typeof check.unmatched === 'number'
-                      ? [dashboards('checks.gap', { label: check.label, count: check.unmatched })]
-                      : [],
+                check.newest !== undefined
+                    ? [dashboards('checks.gap-fresh', { label: check.label, newest: formatMoment(check.newest) })]
+                    : check.share !== undefined && check.max !== undefined
+                      ? [
+                            dashboards('checks.gap-share', {
+                                label: check.label,
+                                share: formatShare(check.share, check.max),
+                            }),
+                        ]
+                      : typeof check.unmatched === 'number'
+                        ? [dashboards('checks.gap', { label: check.label, count: check.unmatched })]
+                        : [],
             );
             const at = checks.length > 0 ? Math.min(...checks.map((check) => check.at)) : null;
             return {

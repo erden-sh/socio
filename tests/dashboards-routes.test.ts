@@ -86,6 +86,7 @@ async function fixture(flags: Record<string, boolean> = { dashboards: true }) {
                 { name: 'amount', type: 'REAL' },
                 { name: 'kind', type: 'TEXT' },
                 { name: 'paid_on', type: 'DATETIME' },
+                { name: 'booked_on', type: 'TEXT' },
             ],
         }),
     });
@@ -1624,6 +1625,46 @@ it('sends a share as a count to clients that don’t ask for the whole definitio
     await json(
         f.alice(`/dashboards/${id}?form=edit`, 'PUT', { baseVersion: 1, definition: whole.dashboard.definition }),
     );
+});
+
+it('finds the newest date up to today, blocks publishing on it, and takes only a date field', async () => {
+    const f = await fixture();
+    const fresh = (field: string, unit: string) => {
+        const d = gated(f.dataset.id);
+        d.checks[1] = {
+            name: 'every_kind',
+            label: 'Payments are up to date',
+            onFail: 'block',
+            fresh: { source: 'payments', field, within: { count: 1, unit } },
+        };
+        return d;
+    };
+    // `paid_on` holds a date and time, `booked_on` a date.
+    const settings = `/data/datasets/${f.dataset.id}/tables/payments/fields/booked_on`;
+    await json(f.alice(settings, 'PUT', { schema: 1, baseVersion: 0, kind: 'date', settings: {} }));
+    const publish = (id: string, status: number) =>
+        json<Refusal>(f.alice(`/dashboards/${id}/publish`, 'POST'), status).then((answer) => answer.checks);
+    const row = (id: string, day: string) => ({ id, amount: 1, kind: 'card', paid_on: day, booked_on: day });
+    const ids = await Promise.all(['paid_on', 'booked_on'].map((field) => makeDraft(f, fresh(field, 'week'))));
+    for (const id of ids) {
+        expect(await publish(id, 409)).toMatchObject([{ status: 'unknown', reasonCode: 'no_dates' }]);
+    }
+    // A date far ahead doesn't make old data new.
+    await f.seed([row('p1', '2020-01-10'), row('p2', '2999-01-10')]);
+    const failing = { status: 'fail', rows: 1, unmatched: 1 };
+    expect(await publish(ids[0]!, 409)).toMatchObject([{ ...failing, newest: '2020-01-10T00:00:00+00:00' }]);
+    expect(await publish(ids[1]!, 409)).toMatchObject([{ ...failing, newest: '2020-01-10' }]);
+    await f.seed([row('p3', new Date().toISOString().slice(0, 10))]);
+    for (const id of ids) {
+        await publish(id, 200);
+    }
+    for (const field of ['amount', 'nope']) {
+        const checked = await json<DashboardValidation>(
+            f.alice('/dashboards/validate', 'POST', { definition: fresh(field, 'day') }),
+        );
+        expect(checked.ok).toBe(false);
+        expect(new Set(checked.problems.map((p) => p.path))).toEqual(new Set(['$.checks[1].fresh.field']));
+    }
 });
 
 /** A dashboard of Alice's (an admin, so an editor) in the Space, published at version 2. */

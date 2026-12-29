@@ -6,7 +6,7 @@
  * - `GET /dashboards`: the dashboards the person sees (`DashboardListResponse`).
  * - `GET /dashboards/:id`: one, with the person's remembered state (`DashboardResponse`).
  *   Every answer has its checks in a form older clients read (`readerForm`):
- *   without `onFail`, a `share` as a `count`. An editor asks for them whole with
+ *   without `onFail`, a `share` or `fresh` as a `count`. An editor asks for them whole with
  *   `?form=edit` (`DASHBOARD_EDIT_FORM`), on its saves too. A reader needs no
  *   form: a check's result in a run carries every figure it draws.
  * - `POST /dashboards` (`createDashboardBody`), `PUT /dashboards/:id`

@@ -62,6 +62,8 @@ const VALUES: Record<string, unknown> = {
     tolerance: '$1',
     share: '11.3%',
     max: '2%',
+    newest: 'Dec 26, 2026',
+    limit: 'Dec 27, 2026',
     whole: '$20',
     from: Date.UTC(2026, 0, 1, 12),
     to: Date.UTC(2026, 2, 31, 12),
