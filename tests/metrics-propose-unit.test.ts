@@ -260,6 +260,18 @@ it('makes one card of the same question asked at once', async () => {
     expect(await f.approvals.list('alice', { status: 'pending' })).toHaveLength(1);
 });
 
+it('takes a column in any case as the one it is', async () => {
+    const f = await world();
+    await f.dashboard('alice', 'Sales', 'amount');
+    const asked = await f.propose({ column: 'AMOUNT' });
+    expect(asked).toMatchObject({ status: 'pending_approval' });
+    const view = await f.approvals.get(asked.id, 'alice', { onCard: true });
+    expect(view.affects).toMatchObject({ dashboards: ['Sales'] });
+    expect(view.summary).toContain('“amount” in “Acme sales”, table “payments”');
+    expect(await f.approvals.decide(asked.id, 'alice', true)).toMatchObject({ status: 'approved' });
+    expect(f.field()).toMatchObject({ kind: 'currency', version: 1 });
+});
+
 it('says how a currency of thousandths is stored', async () => {
     const f = await world();
     const dinars = { schema: 1, kind: 'currency', settings: { currency: 'KWD', minorUnits: true }, baseVersion: 0 };

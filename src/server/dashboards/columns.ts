@@ -210,9 +210,44 @@ const reads = (written: unknown, column: string): boolean => {
     return false;
 };
 
+/** Whether a query answers its table's rows as they are, each column under its own name (the compiler's `aggregate`, not). */
+const isRows = ({ measures, windows, time }: Record<string, unknown>) =>
+    [measures, windows].every((list) => list === undefined || (Array.isArray(list) && !list.length)) &&
+    !(time as { bucket?: unknown } | undefined)?.bucket;
+
+/** Whether a block shows the column out of the rows of one of `tables`: `columnProblems` knows each place that names one. */
+function showsColumn(def: DashboardDefinition, tables: ReadonlyMap<string, unknown>, column: string): boolean {
+    let shown = false;
+    const has = (name: string) => {
+        shown ||= name.toLowerCase() === column;
+        return true;
+    };
+    const rows: QueryAnswer[] = [{ values: {}, columns: { has } as ReadonlySet<string>, time: true }];
+    const overRows = (query: unknown) => {
+        const { source } = query as { source?: unknown };
+        return typeof source === 'string' && tables.has(source) && isRows(query as Record<string, unknown>);
+    };
+    const answers = new Map<string, QueryAnswer[]>();
+    for (const [name, block] of Object.entries(def.blocks)) {
+        if ('query' in block && overRows(block.query)) {
+            answers.set(at('blocks', name, 'query'), rows);
+        }
+        if (block.type === 'table' && block.detail && overRows(block.detail.query)) {
+            answers.set(at('blocks', name, 'detail', 'query'), rows);
+            // Its rows show in the table's own columns, and without a label under their first one, whichever that is.
+            shown ||= !block.detail.label;
+            block.columns.forEach((c) => has(c.column));
+        }
+    }
+    if (answers.size) {
+        columnProblems(def, answers);
+    }
+    return shown;
+}
+
 /**
  * Whether a stored definition reads a table's column: in a block's query or
- * its detail's, a check's, a source's own filter, or one of `metrics`, the
+ * its detail's (or the rows either shows), a check's, a source's own filter, or one of `metrics`, the
  * ones it names.
  */
 export function usesColumn(
@@ -234,6 +269,9 @@ export function usesColumn(
         if (typeof query.source === 'string' && tables.has(query.source) && reads(query, name)) {
             return true;
         }
+    }
+    if (blocks && tables.size && showsColumn(definition as DashboardDefinition, tables, name)) {
+        return true;
     }
     const over = metrics.filter((metric) => readsOf(metric).some((def) => isTable(def.source)));
     if (over.some((metric) => readsOf(metric).some((def) => isTable(def.source) && reads(def, name)))) {

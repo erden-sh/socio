@@ -7,7 +7,12 @@ const at = { dataset: 'd1', table: 'payments', column: 'amount' };
 const sources = { pay: { dataset: 'd1', table: 'payments' }, other: { dataset: 'd1', table: 'refunds' } };
 const count = { name: 'n', op: 'count' };
 const sum = { name: 'total', op: 'sum', field: 'amount' };
-const block = (query: object, extra: object = {}) => ({ sources, blocks: { b: { type: 'table', query, ...extra } } });
+const label = { column: 'kind', label: 'Kind' };
+const block = (query: object, extra: object = {}) => ({
+    sources,
+    blocks: { b: { type: 'table', query, label, columns: [{ column: 'n', label: 'N' }], ...extra } },
+});
+const shows = (column: string) => ({ columns: [{ column, label: 'Shown' }] });
 const pay = (query: object) => ({ source: 'pay', measures: [count], ...query });
 
 it.each([
@@ -19,6 +24,20 @@ it.each([
     ['a switch', block(pay({ measures: [{ ...sum, field: { $switch: 'by', cases: { a: 'net', b: 'amount' } } }] }))],
     ['one of several dates', block(pay({ time: { field: { coalesce: ['paid', 'amount'] } } }))],
     ['a table’s detail', block(pay({}), { detail: { query: pay({ measures: [sum] }) } })],
+    ['a table of rows', block({ source: 'pay' }, shows('amount'))],
+    ['a table’s rows under an amount', block({ source: 'pay' }, { label: { column: 'amount', label: 'Amount' } })],
+    ['a detail of rows', block(pay({}), { ...shows('amount'), detail: { query: { source: 'pay' }, label } })],
+    ['a detail under its first column', block(pay({}), { detail: { query: { source: 'pay' } } })],
+    [
+        'a tile of another block’s rows',
+        {
+            sources,
+            blocks: {
+                ...block({ source: 'pay' }).blocks,
+                t: { type: 'tiles', query: { block: 'b' }, tiles: [{ measure: 'amount', label: 'First' }] },
+            },
+        },
+    ],
     ['a comparison', { sources, checks: [{ compare: { left: pay({}), right: { source: 'pay', measure: sum } } }] }],
     ['a count', { sources, checks: [{ count: { source: 'pay', where: { field: 'amount', op: 'empty' } } }] }],
     [
@@ -34,6 +53,10 @@ it.each([
     ['a value', block(pay({ filter: { field: 'kind', op: 'is', value: 'amount' } }))],
     ['a switch called that', block(pay({ measures: [{ ...sum, field: { $switch: 'amount', cases: { a: 'net' } } }] }))],
     ['another table’s column', block({ source: 'other', measures: [sum] })],
+    ['rows that show other columns', block({ source: 'pay' })],
+    ['a detail of rows that shows others', block(pay({}), { detail: { query: { source: 'pay' }, label } })],
+    ['another table’s rows', block({ source: 'other' }, shows('amount'))],
+    ['a figure called that', block(pay({}), shows('amount'))],
     ['nothing', {}],
 ])('is not taken in by %s', (_name, definition) => {
     expect(usesColumn(definition, [], at)).toBe(false);

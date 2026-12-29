@@ -537,7 +537,20 @@ it('knows which dashboards read a column through a metric, for who sees them', a
     const definition = { ...split, title: 'Split', blocks: { sales: { ...table, ...columns } } };
     await f.dashboards.create('alice', { definition } as never);
     expect(await using('alice', 'region')).toEqual(['Split']);
+    // Rows as they are, in a table and in what its rows open to.
+    const rows = { source: 'pay' };
+    const shown = { label: { column: 'kind', label: 'Kind' }, columns: [{ column: 'amount_cents', label: 'Amount' }] };
+    const raw = (title: string, block: Json) => ({
+        ...plain(f.sales),
+        title,
+        blocks: { sales: { ...table, ...block } },
+    });
+    await f.dashboards.create('alice', { definition: raw('Rows', { query: rows, ...shown }) } as never);
+    const summed = { ...rows, groupBy: [{ field: 'kind' }], measures: [{ name: 'amount_cents', op: 'count' }] };
+    const opens = { query: summed, ...shown, detail: { query: rows, label: shown.label } };
+    await f.dashboards.create('alice', { definition: raw('Opens to rows', opens) } as never);
+    expect(await using('alice', 'amount_cents')).toEqual(['Opens to rows', 'Rows', 'Split', 'Through a metric']);
     // Without metrics, their dashboards aren't there.
     f.flag.on = false;
-    expect(await using('alice', 'amount_cents')).toEqual([]);
+    expect(await using('alice', 'amount_cents')).toEqual(['Opens to rows', 'Rows']);
 });
