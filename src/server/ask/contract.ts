@@ -27,8 +27,11 @@ import type { ThreadFollower } from '@socio/shared/auth';
 export interface AskShape {
     /** The item's conversation with `dotId` (default: the socio last asked), without making one. */
     lookup(userId: string, ref: AskContextRef, dotId?: string): Promise<AskLookup>;
-    /** The person's conversation about the item with this socio, made on first use. */
-    open(userId: string, ref: AskContextRef, dotId: string): Promise<AskOpened>;
+    /**
+     * The person's conversation about the item with this socio, made on first
+     * use; `fresh` starts a new one in its place.
+     */
+    open(userId: string, ref: AskContextRef, dotId: string, fresh?: boolean): Promise<AskOpened>;
     /** Remembers the socio the person picked, for the next screen. */
     pick(userId: string, dotId: string): void;
     /** The item a panel conversation is about, for this turn only, or an empty string. */
