@@ -361,7 +361,9 @@ it('gives who can’t read one of the metrics the blocks without it, and says wh
     const { blocks } = await run(f.bob, id);
     const refused = { status: 'no_access', source: 'refunds' };
     expect(blocks).toMatchObject({ regions: refused, rate: refused, sales: { result: { totals: { sales: 2400 } } } });
-    expect(JSON.stringify(blocks)).not.toMatch(/260|0\.125/);
+    // Without the time it ran at, whose digits may be the same.
+    const said = JSON.stringify(blocks, (key, value: unknown) => (key === 'at' ? undefined : value));
+    expect(said).not.toMatch(/260|0\.125/);
 });
 
 /** Refunds over sales for a month whose rows are all on its second day, and why it is empty. */
