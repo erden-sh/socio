@@ -25,6 +25,7 @@ import { DEFAULT_MOCK_USERS } from '../src/server/auth/config.js';
 import { MockAuthProvider } from '../src/server/auth/mock.js';
 import { LegacyModuleContext } from '../src/server/composition/base.js';
 import { dashboardDataReads, dashboardsModule } from '../src/server/dashboards/module.js';
+import { Dashboards } from '../src/server/dashboards/service.js';
 import { SpecRunner } from '../src/server/dataspace/query-spec/run.js';
 import { Flags } from '../src/server/flags/contract.js';
 import { metricAgentTools } from '../src/server/metrics/module.js';
@@ -1127,6 +1128,10 @@ it('explains a figure over HTTP to who has metrics, and isn’t there for anyone
     expect(await f.alice<DashboardExplainResponse>(path, body)).toMatchObject({
         answer: { status: 'ok', value: NOVEMBER_TOTALS.sales, reads: [{ data: { name: 'Acme sales' } }] },
     });
+    // The request's own signal goes with it, so that closing the panel stops its reads.
+    const explain = vi.spyOn(Dashboards.prototype, 'explain');
+    await f.alice(path, body);
+    expect(explain.mock.calls[0]![3]).toBeInstanceOf(AbortSignal);
     expect(await f.alice(path, { ...body, metric: 'refunds' }, 400)).toMatchObject({ code: 'dashboards.no_metric' });
     expect(await f.alice(path, { ...body, rows: 5 }, 400)).toMatchObject({ code: 'dashboards.bad_request' });
     f.metricsOff();
