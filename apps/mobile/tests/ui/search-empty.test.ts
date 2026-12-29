@@ -231,9 +231,10 @@ describe('where the empty state centers (CB-552)', () => {
         expect(component).toContain('box.current?.measureInWindow((_x, y) => setTop(y))');
         expect(component).toContain('const later = setTimeout(place, KEYBOARD_SETTLE_MS);');
         expect(component).toContain('}, [fill, keyboard]);');
-        const hook = body(state, 'export function useEmptyFill');
-        expect(hook).toContain("KeyboardEvents.addListener('keyboardWillShow', (event) => setKeyboard(event.height))");
-        expect(hook).toContain("KeyboardEvents.addListener('keyboardWillHide', () => setKeyboard(0))");
+        expect(body(state, 'export function useEmptyFill')).toContain('const keyboard = useKeyboardHeight();');
+        const hook = read('ui/use-keyboard-height.ts');
+        expect(hook).toContain("KeyboardEvents.addListener('keyboardWillShow', (event) => setHeight(event.height))");
+        expect(hook).toContain("KeyboardEvents.addListener('keyboardWillHide', () => setHeight(0))");
         expect(state).not.toContain('FILL_DEBUG');
     });
 });
