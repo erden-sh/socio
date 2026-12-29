@@ -22,6 +22,7 @@ import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow, SpecRunBody } from '@socio/shared/dataset-query/result';
 import type { FilterValue, SpecProblem, FigureMeasures } from '@socio/shared/dataset-query/spec';
 import { rowidKey, rowKey, type KeyValue } from '@socio/shared/dataset-views/schema';
+import { exactAmount } from '@socio/shared/metrics/rows-behind';
 import type { DataQueryOutcome, DataQueryRun } from '@socio/shared/operations/operations-data-sources';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
@@ -879,6 +880,33 @@ export function shapeResult(
     };
 
     const columns = planColumns(plan);
+    if (plan.behind) {
+        const { behind, keys } = plan;
+        const rows = raw.rows.map((row): SpecRow => {
+            const cell = (name: string) => scalar(row[index.get(name)!]);
+            const own = (keys.length ? keys.map((_, i) => `k${i}`) : ['k0']).filter((name) => index.has(name));
+            const values = Object.fromEntries(
+                plan.fields.map((f, i) => {
+                    const value = scalar(row[own.length + i]);
+                    notePeople(f.kind, value);
+                    return [f.name, value];
+                }),
+            );
+            const brings = behind.flatMap((name, i) =>
+                Number(cell(`c_y${i}`)) ? [[name, exactAmount(cell(`c_a${i}`))] as const] : [],
+            );
+            const [first] = own.map((name) => cell(name) as KeyValue);
+            const key = keys.length
+                ? rowKey(own.map((name) => cell(name) as KeyValue))
+                : own.length
+                  ? rowidKey(first as number | string)
+                  : undefined;
+            return { ...(key === undefined ? {} : { key }), values, brings: Object.fromEntries(brings) };
+        });
+        const counted = (name: string) => (raw.rows.length ? Number(raw.rows[0]![index.get(name)!]) : 0);
+        const totals = { rows: counted('c_n'), counted: counted('c_c') };
+        return { ...base, truncated: totals.rows > rows.length, columns, rows, totals, ...users() };
+    }
     if (plan.mode === 'rows') {
         const keyCount = Math.max(plan.keys.length, 1);
         const rows: SpecRow[] = raw.rows.map((row) => {

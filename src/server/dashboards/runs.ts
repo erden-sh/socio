@@ -23,7 +23,7 @@ import {
 import { evaluateCheck, type CheckFigures, type DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
 import { isNotNow } from '@socio/shared/dashboards/kept';
 import { comparedRange, comparedSteps } from '@socio/shared/dashboards/metric-compare';
-import type { MetricPlan } from '@socio/shared/dashboards/metric-expand';
+import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-expand';
 import { mergeMetricResults, type EarlierAnswers } from '@socio/shared/dashboards/metric-merge';
 import {
     blockSource,
@@ -46,6 +46,8 @@ import {
     type QuerySpec,
     type FigureMeasures,
 } from '@socio/shared/dataset-query/spec';
+import { exprMeasures } from '@socio/shared/metrics/definition';
+import { ROWS_BEHIND_LIMIT, rowsBehind, type RowsBehind } from '@socio/shared/metrics/rows-behind';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
 import { engineBusy, type DataReader, type DataSpecsShape } from '../dataspace/contract.js';
@@ -742,6 +744,37 @@ export class DashboardRuns {
             ...(format ? { format } : {}),
             ...(whole ? { whole } : {}),
         });
+    }
+
+    /**
+     * The rows one of a metric's reads makes its figure of (`RowsBehind`):
+     * read as the block's figure is, by the same query's dates, filter and
+     * settings, as the person asking, in one read. `exact`: only those of one
+     * place in the block. A figure's total is never these rows added up.
+     */
+    async rowsBehind(
+        who: string | DataReader,
+        def: ReadDefinition,
+        read: MetricRead,
+        values: ParamValues,
+        ctx: ResolveContext,
+        how: RunHow,
+        { exact }: { exact?: RowGroup[] | undefined } = {},
+    ): Promise<{ status: 'ok'; result: RowsBehind } | NotRun> {
+        const {
+            groupBy: _,
+            totals: _totals,
+            time,
+            ...query
+        } = read.query as SourceQuery & { time?: { field: unknown } };
+        const measures = [...new Set(exprMeasures(read.value).map(({ name }) => name))];
+        const answer = await this.within(how, (within) =>
+            this.query(who, def, { ...query, ...(time ? { time: { field: time.field } } : {}) }, values, ctx, within, {
+                ...(exact ? { exact } : {}),
+                figure: { ...read.figure, behind: { measures, limit: ROWS_BEHIND_LIMIT } },
+            }),
+        );
+        return answer.status === 'ok' ? { status: 'ok', result: rowsBehind(answer.result) } : answer;
     }
 
     /**

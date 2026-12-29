@@ -1,0 +1,168 @@
+/**
+ * The rows behind a metric's figure (`FigureMeasures.behind`): the same dates,
+ * filter and verified rows as the figure, on both engines, with exact amounts.
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import type { SpecResult } from '@socio/shared/dataset-query/result';
+import { addAmounts, exactAmount, rowsBehind } from '@socio/shared/metrics/rows-behind';
+
+import { specFixture } from './helpers/spec-fixture.js';
+
+const DAY = { from: '2026-11-01', to: '2026-11-30' };
+const row = (id: number, more: Record<string, unknown> = {}) => ({
+    id,
+    paid_on: '2026-11-10',
+    entered_on: '2026-11-20',
+    region: 'West',
+    kind: 'charge',
+    cents: 1000 + id,
+    price: 0.1,
+    is_test: false,
+    ...more,
+});
+const ROWS = [
+    row(1, { paid_on: '2026-11-03' }),
+    row(2, { paid_on: '2026-11-30', price: 0.2 }),
+    row(3, { kind: 'refund', cents: 300, paid_on: '2026-11-12' }),
+    row(4, { cents: null, price: null, paid_on: '2026-11-29' }),
+    row(5, { is_test: true }),
+    row(6, { paid_on: '2026-10-31' }),
+    row(7, { paid_on: '2026-12-01' }),
+    // Neither a charge nor a refund: no sum takes it.
+    row(8, { kind: 'note' }),
+    row(9, { region: 'East', paid_on: '2026-11-04' }),
+    // No main date: it counts on the day it was entered.
+    row(10, { paid_on: null }),
+];
+const of = (kind: string) => ({ field: 'kind', op: 'is', value: kind });
+
+describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
+    let f: Awaited<ReturnType<typeof specFixture>>;
+    beforeAll(async () => {
+        f = await specFixture(
+            [
+                {
+                    name: 'payments',
+                    columns: [
+                        { name: 'id', type: 'INTEGER', primaryKey: true },
+                        { name: 'paid_on', type: 'TEXT', analyticalType: 'DATE' },
+                        { name: 'entered_on', type: 'TEXT', analyticalType: 'DATE' },
+                        { name: 'region', type: 'TEXT' },
+                        { name: 'kind', type: 'TEXT' },
+                        { name: 'cents', type: 'INTEGER' },
+                        { name: 'price', type: 'NUMERIC' },
+                        { name: 'is_test', type: 'BOOLEAN' },
+                    ],
+                    rows: ROWS,
+                    settings: [
+                        { column: 'paid_on', kind: 'date' },
+                        { column: 'entered_on', kind: 'date' },
+                    ],
+                },
+            ],
+            {},
+            {},
+            { engine },
+        );
+    });
+    afterAll(() => f.close());
+
+    const measures = [
+        { name: 'charges', op: 'sum', field: 'cents', where: of('charge') },
+        { name: 'refunds', op: 'sum', field: 'cents', where: of('refund') },
+        { name: 'rows_1', op: 'count' },
+    ];
+    const base = {
+        measures,
+        time: { field: 'paid_on' },
+        window: { between: [DAY.from, DAY.to] },
+        filter: { field: 'is_test', op: 'is', value: false },
+    };
+    const behind = async (query: object, names: string[], limit = 500, exact?: never) =>
+        rowsBehind(
+            (await f.run({ ...base, source: { dataset: f.dataset.id, table: 'payments' }, ...query } as never, {
+                figure: { behind: { measures: names, limit } },
+                ...(exact ? { exact } : {}),
+            })) as SpecResult,
+        );
+    const ids = (rows: { values: Record<string, unknown> }[]) => rows.map(({ values }) => values.id);
+
+    it('gives the rows its sums take, the newest first, and those without an amount last', async () => {
+        const { rows, total, truncated, columns } = await behind({}, ['charges', 'refunds']);
+        expect(ids(rows)).toEqual([2, 3, 9, 1, 4]);
+        expect(rows.map(({ brings }) => brings)).toEqual([
+            { charges: '1002' },
+            { refunds: '300' },
+            { charges: '1009' },
+            { charges: '1001' },
+            { charges: null },
+        ]);
+        expect(rows.map(({ counted }) => counted)).toEqual([true, true, true, true, false]);
+        expect([total, truncated]).toEqual([{ rows: 5, counted: 4 }, false]);
+        expect(columns.map(({ name }) => name)).toEqual(expect.arrayContaining(['id', 'cents', 'is_test']));
+        // The same rows the figure adds up.
+        const { totals } = (await f.run({
+            ...base,
+            source: { dataset: f.dataset.id, table: 'payments' },
+            totals: true,
+        } as never)) as SpecResult;
+        const sum = (name: string) => addAmounts(rows.flatMap(({ brings }) => brings[name] ?? []));
+        expect([sum('charges'), sum('refunds')]).toEqual([String(totals!.charges), String(totals!.refunds)]);
+    });
+
+    it('gives the first ones past its limit, and says how many there are', async () => {
+        const cut = await behind({}, ['charges', 'refunds'], 2);
+        expect([ids(cut.rows), cut.total, cut.truncated]).toEqual([[2, 3], { rows: 5, counted: 4 }, true]);
+        const none = await behind({ window: { between: ['2020-01-01', '2020-01-31'] } }, ['charges']);
+        expect([none.rows, none.total, none.truncated]).toEqual([[], { rows: 0, counted: 0 }, false]);
+    });
+
+    it('counts a row on its first date that is there, and narrows to one place', async () => {
+        const either = { time: { field: { coalesce: ['paid_on', 'entered_on'] } } };
+        expect(ids((await behind(either, ['charges'])).rows)).toEqual([2, 10, 9, 1, 4]);
+        const west = [{ field: 'region', value: 'West' }] as never;
+        expect(ids((await behind({}, ['charges'], 500, west)).rows)).toEqual([2, 1, 4]);
+    });
+
+    it('leaves out what a verified figure does, and starts an extreme with its amount', async () => {
+        const verified = {
+            source: {
+                dataset: f.dataset.id,
+                table: 'payments',
+                verified: { field: 'region', op: 'is', value: 'West' },
+            },
+        };
+        expect(ids((await behind(verified, ['charges'])).rows)).toEqual([2, 1, 4]);
+        const extreme = (op: string) => behind({ measures: [{ name: 'm', op, field: 'cents' }] }, ['m']);
+        expect(ids((await extreme('max')).rows)).toEqual([9, 8, 2, 1, 3, 4]);
+        expect(ids((await extreme('min')).rows)).toEqual([3, 1, 2, 8, 9, 4]);
+    });
+
+    it('gives decimals digit for digit, and one for a counted row', async () => {
+        const priced = await behind({ measures: [{ name: 'p', op: 'sum', field: 'price' }] }, ['p']);
+        expect(priced.rows.map(({ brings }) => brings.p)).toEqual(['0.2', '0.1', '0.1', '0.1', '0.1', null]);
+        expect(addAmounts(priced.rows.flatMap(({ brings }) => brings.p ?? []))).toBe('0.6');
+        const counted = await behind({ measures: [{ name: 'n', op: 'count', field: 'cents' }] }, ['n']);
+        expect(counted.rows.map(({ brings }) => brings.n)).toEqual(['1', '1', '1', '1', '1', null]);
+    });
+});
+
+it('writes and adds amounts without rounding', () => {
+    const cases: Array<[number | string, string]> = [
+        [0.1, '0.1'],
+        [-12.5, '-12.5'],
+        [1e21, '1000000000000000000000'],
+        [1.5e-7, '0.00000015'],
+        [-0, '0'],
+        ['9007199254740993', '9007199254740993'],
+        ['12.10', '12.1'],
+        ['-0.05', '-0.05'],
+        ['2026-11-01', '2026-11-01'],
+    ];
+    expect(cases.map(([value]) => exactAmount(value))).toEqual(cases.map(([, text]) => text));
+    expect([exactAmount(null), exactAmount(true)]).toEqual([null, 'true']);
+    expect(addAmounts([])).toBe('0');
+    expect(addAmounts(['0.1', '0.2', '-0.05'])).toBe('0.25');
+    expect(addAmounts(['9007199254740993', '0.01', '-0.01', '1'])).toBe('9007199254740994');
+});
