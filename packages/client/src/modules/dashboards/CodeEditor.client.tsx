@@ -39,7 +39,7 @@ editor.addKeybindingRules([
 ]);
 
 const THEME = 'socio';
-/** The definition's address: a `$schema` path in it resolves on this origin. */
+/** The definition's address. The schema is this editor's own setting (`fileMatch`): the text needn't name it. */
 const modelUri = () => Uri.parse(`${location.origin}/dashboards/definition.json`);
 
 let schema: Promise<unknown> | undefined;

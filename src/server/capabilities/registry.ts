@@ -38,6 +38,9 @@ export class CapabilityRegistry implements CapabilitiesShape {
         const available = new Set(toolNames);
         const capabilities = [];
         for (const definition of this.list()) {
+            if (definition.offered && !definition.offered(turn.userId)) {
+                continue;
+            }
             let status: CapabilityStatus;
             try {
                 status = (await definition.status?.(turn)) ?? { enabled: true };

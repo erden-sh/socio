@@ -49,6 +49,7 @@ import { withErrorParams } from '@socio/foundation/http/error-body';
 import type { AgentGrantAdminView, AgentGrantView } from '@socio/shared/agent-grants';
 import type { ErrorParams } from '@socio/shared/api-error';
 import type { DashboardRunBody } from '@socio/shared/dashboards/api';
+import type { ListMetricsInput, ReadMetricInput } from '@socio/shared/metrics/agent-tools';
 import type { User } from '@socio/shared/types';
 
 // ── Plain types ──────────────────────────────────────────────────────────
@@ -87,6 +88,12 @@ export interface AgentDataReads {
         target: { id: string } | { definition: unknown },
         params?: DashboardRunBody['params'],
     ): Promise<object>;
+}
+
+/** The metric tools' reads (`data:read`), which the composition fills from metrics (`metrics/agent-read.ts`). */
+export interface AgentMetricReads {
+    list(reader: AgentReader, input: ListMetricsInput): Promise<object>;
+    read(reader: AgentReader, input: ReadMetricInput): Promise<object>;
 }
 
 /** A connected agent as a data writer (step 14): its person, and the grant its writes came through. */
