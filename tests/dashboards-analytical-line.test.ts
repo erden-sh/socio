@@ -58,11 +58,13 @@ const runner = (options: ConstructorParameters<typeof SpecRunner>[1] = {}) =>
             detailFor: (_who, id) => f.sources.detailFor('u_ana', id),
             datasetVersion: (_who, id) => f.sources.datasetVersion('u_ana', id),
             specAnalyticsQuery: async (who, id, sql, params, plugin, scheduled, turn) => {
-                await line.enter(turn!, 2);
+                // A read may end after its test did: it gives back its place on its own line, not the next test's.
+                const [mine, reads] = [line, begun];
+                await mine.enter(turn!, 2);
                 try {
                     await new Promise<void>((resolve, reject) => {
                         const one = { who: String(who), end: resolve, stopped: false };
-                        begun.push(one);
+                        reads.push(one);
                         turn!.signal!.addEventListener('abort', () => {
                             one.stopped = true;
                             reject(turn!.signal!.reason as Error);
@@ -73,7 +75,7 @@ const runner = (options: ConstructorParameters<typeof SpecRunner>[1] = {}) =>
                     });
                     return await real()(typeof who === 'string' ? 'u_ana' : who, id, sql, params, plugin, scheduled);
                 } finally {
-                    line.leave();
+                    mine.leave();
                 }
             },
         },
