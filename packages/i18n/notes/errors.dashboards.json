@@ -5,6 +5,8 @@
     "conflict": "Dashboards: a person saved a dashboard someone else saved meanwhile. They choose to keep theirs, take the other person's, or save theirs as a new dashboard.",
     "draft_limit": "Dashboards: a connected agent or a socio tried to make a new draft dashboard for a person who already has the most agent-made drafts allowed. It must delete or publish some drafts first. Usually read by the agent. {{max}}: the most agent-made drafts a person may have.",
     "drafts_only": "Dashboards: a connected agent or a socio tried to change a published dashboard. Agents only change drafts, which the person then publishes; the agent can make a draft copy instead. Usually read by the agent, rarely by people.",
+    "figure_changed": "Dashboards: shown in place of a block whose number was defined over amounts in one unit (such as US dollars) that are now recorded as another; the person who defined the number has to confirm it.",
+    "figure_gone": "Dashboards: shown in place of a block when the number it shows was deleted by the person who defined it.",
     "forbidden": "Dashboards: a person tried to change, publish or delete a dashboard they can only view, or to add one to a Space they can't edit.",
     "in_another_space": "Dashboards: a person tried to share a dashboard to a Space (a shared area of the workspace) while it is in another one, usually from a page opened before it moved.",
     "invalid": "Dashboards: a saved dashboard definition has problems; each problem is listed beside it (in English, with where it is).",

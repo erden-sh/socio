@@ -120,7 +120,9 @@ export function DashboardEditor({ id }: { id?: string }) {
         }
         setBusy(true);
         setFailing(undefined);
-        const answer = await send<DashboardValidation>('/dashboards/validate', 'POST', body);
+        // Checked as a save over this one; only a server that sent `metrics` takes the name.
+        const over = id && loaded?.metrics ? { dashboard: id } : {};
+        const answer = await send<DashboardValidation>('/dashboards/validate', 'POST', { ...body, ...over });
         setBusy(false);
         if (answer.ok) {
             setError(undefined);
