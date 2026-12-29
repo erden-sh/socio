@@ -104,8 +104,9 @@ const clip = (text: string) =>
 /**
  * A long tool result's preview: for an object, its short fields (status,
  * error, title, exit code…), which say how the step went and what its
- * line reads; for anything else, its first characters. The step fetches
- * the whole result when it is opened.
+ * line reads; for anything else, its first characters. The files an upload
+ * left out are kept by path, without why: the folded line counts them. The
+ * step fetches the whole result when it is opened.
  */
 export function lightToolResult(content: string): string {
     let value: unknown;
@@ -124,6 +125,13 @@ export function lightToolResult(content: string): string {
               ? [[key, field]]
               : [],
     );
+    const { missing } = value as { missing?: unknown };
+    if (Array.isArray(missing)) {
+        const paths = missing.flatMap((file: { path?: unknown } | null) =>
+            typeof file?.path === 'string' ? [{ path: file.path }] : [],
+        );
+        fields.push(['missing', paths]);
+    }
     return JSON.stringify(Object.fromEntries(fields));
 }
 

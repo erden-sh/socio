@@ -684,6 +684,8 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         // Metrics, their versions and every save (metrics 1 and 2).
         ['metric_freed_names', 0],
         ['metric_revisions', 0],
+        // Nothing is sampled from before sampling starts (metrics 4).
+        ['metric_samples', 0],
         ['metric_versions', 0],
         ['metrics', 0],
         ['model_prices', 0],

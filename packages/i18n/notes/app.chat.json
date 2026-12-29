@@ -255,6 +255,7 @@
     "trace.stopped": "On a step that stopped before it finished.",
     "trace.running": "What a screen reader says for a step still running.",
     "trace.failed-count": "How many steps failed, after the row over a reply.",
+    "trace.files-missing": "After the row over a reply, and after how many steps failed if any did: how many files the socio couldn't upload to a Space, though it uploaded others. Start with a number or in lowercase.",
     "trace.shows-steps": "What a screen reader says after the row over a reply while it is closed.",
     "trace.hides-steps": "What a screen reader says after the row over a reply while it is open.",
     "trace.shows-detail": "What a screen reader says after a step: opens its detail.",

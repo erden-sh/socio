@@ -13,6 +13,7 @@ import {
     splitTurns,
     toolOutcome,
     turnSteps,
+    turnTrouble,
     workedMs,
     type ReasoningStep,
     type StepState,
@@ -66,6 +67,8 @@ export interface TraceSummary {
     readonly icon: TraceIcon;
     /** Tool steps that failed. */
     readonly failed: number;
+    /** Files a finished turn's uploads left out of a Space, when any. */
+    readonly filesMissing?: number;
 }
 
 /** How many chats' turns {@link chatTurns} keeps: the chat shown, its trace sheet and a few switched between. */
@@ -176,15 +179,26 @@ export const THINKING = line('trace.thinking');
 /** While tools run. */
 export const WORKING = line('trace.working');
 
+const troubleOf = (steps: readonly TraceStep[], live: boolean) => {
+    const { failed, filesMissing } = turnTrouble(steps, live);
+    return filesMissing > 0 ? { failed, filesMissing } : { failed };
+};
+
+/** What the row says after its label, a failure first: "1 failed", "2 files missing". */
+export const troubleLines = ({ failed, filesMissing = 0 }: Pick<TraceSummary, 'failed' | 'filesMissing'>) => [
+    ...(failed > 0 ? [{ tone: 'destructive' as const, words: line('trace.failed-count', { count: failed }) }] : []),
+    ...(filesMissing > 0
+        ? [{ tone: 'default' as const, words: line('trace.files-missing', { count: filesMissing }) }]
+        : []),
+];
+
 /** A finished turn's row: the web's summary line. */
 export function traceSummary(turn: Pick<ChatTurn, 'steps' | 'start'>): TraceSummary {
     const { steps } = turn;
-    const failed = steps.filter(
-        (step) => step.kind === 'tool' && toolOutcome(step.result, false).state === 'failed',
-    ).length;
+    const trouble = troubleOf(steps, false);
     const only = steps.length === 1 && steps[0]!.kind === 'reasoning' ? steps[0] : undefined;
     if (only) {
-        return { label: thoughtLine(reasoningSeconds(only)), icon: 'brain', failed };
+        return { label: thoughtLine(reasoningSeconds(only)), icon: 'brain', ...trouble };
     }
     const worked = workedMs(steps, turn.start);
     return {
@@ -193,7 +207,7 @@ export function traceSummary(turn: Pick<ChatTurn, 'steps' | 'start'>): TraceSumm
                 ? line('trace.worked-through', { steps: count(steps.length) })
                 : line('trace.worked-for', { time: durationLine(worked), steps: count(steps.length) }),
         icon: 'list-checks',
-        failed,
+        ...trouble,
     };
 }
 
@@ -289,18 +303,16 @@ export function liveTraceSummary(phase: string | undefined, steps: readonly Trac
     if (steps.length === 0) {
         return liveSummary(phase);
     }
-    const failed = steps.filter(
-        (step) => step.kind === 'tool' && toolOutcome(step.result, true).state === 'failed',
-    ).length;
+    const trouble = troubleOf(steps, true);
     const only = onlyReasoning(steps);
     if (only) {
         return {
             label: only.streaming ? THINKING : thoughtLine(reasoningSeconds(only)),
             icon: 'brain',
-            failed,
+            ...trouble,
         };
     }
-    return { label: line('trace.working-steps', { steps: count(steps.length) }), icon: 'loader-circle', failed };
+    return { label: line('trace.working-steps', { steps: count(steps.length) }), icon: 'loader-circle', ...trouble };
 }
 
 /** The running turn's row, from the live turn's phase; none while it writes or between phases. */

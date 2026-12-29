@@ -9,10 +9,10 @@ import { APPROVAL_CAPABILITIES, approvalCardId } from '@socio/shared/approvals';
 import { lightToolResult } from '@socio/shared/chat/chat-history';
 import type { Page } from '@socio/shared/pages/page-library';
 import { toolLabel } from '@socio/shared/runs/tool-labels';
-import { toolOutcome } from '@socio/shared/runs/turn-steps';
+import { toolOutcome, turnTrouble, type ToolStep } from '@socio/shared/runs/turn-steps';
 import type { Space } from '@socio/shared/types';
 
-import { SPACE_UPLOAD_LIMITS } from '../src/server/media/contract.js';
+import { MediaError, SPACE_UPLOAD_LIMITS } from '../src/server/media/contract.js';
 import { mediaSchema } from '../src/server/media/migrations.js';
 import type { MediaService } from '../src/server/media/service.js';
 
@@ -376,6 +376,36 @@ it('says which files are missing, and fails only when none was stored', async ()
     const twice = await f.upload('ada', { ...args, files: [args.files[0], args.files[0]] });
     expect(twice).toMatchObject({ complete: true, reused: 1, failed: 0 });
     expect(twice.missing).toBeUndefined();
+});
+
+it('names a file in every result as the call does, so a retry that stores it clears it', async () => {
+    const f = await fixture();
+    await f.policy('bypass');
+    await f.put('ada', 'import/a.png', PNG);
+    await f.put('ada', 'import/b.png', pngOf(70, 6));
+    const args = { spaceId: f.space.id, files: [{ path: 'import/a.png' }, { path: 'import/b.png' }] };
+    // Refused as it is stored, after the approval.
+    const save = f.media.saveSpaceUpload.bind(f.media) as (...asked: unknown[]) => Promise<unknown>;
+    const spy = vi.spyOn(f.media, 'saveSpaceUpload').mockImplementation((async (...asked: unknown[]) => {
+        const [, file, options] = asked as [string, { name: string }, { reuseOnly?: boolean } | undefined];
+        if (file.name === 'b.png' && !options?.reuseOnly) {
+            throw new MediaError('Storage is full.', 413);
+        }
+        return save(...asked);
+    }) as never);
+    const partly = await f.upload('ada', args);
+    expect(partly.missing).toEqual([{ path: 'import/b.png', error: 'Storage is full.' }]);
+    expect(partly.results!.map((file) => file.path)).toEqual(['import/a.png', 'import/b.png']);
+    spy.mockRestore();
+    const step = (result: unknown): ToolStep => ({
+        kind: 'tool',
+        id: 'c',
+        call: { id: 'c', type: 'function', function: { name: 'space_media_upload', arguments: JSON.stringify(args) } },
+        result: JSON.stringify(result),
+        span: {},
+    });
+    expect(turnTrouble([step(partly)], false).filesMissing).toBe(1);
+    expect(turnTrouble([step(partly), step(await f.upload('ada', args))], false).filesMissing).toBe(0);
 });
 
 it('adds the upload columns to media embeds, keeping every row (media 7)', () => {
