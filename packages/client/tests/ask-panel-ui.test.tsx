@@ -1000,3 +1000,17 @@ it('keeps the skip link’s target on the page’s area, not the docked panel, w
     expect(document.activeElement).toBe(target);
     expect(dialog()).not.toBeNull();
 });
+
+it('asks again on each opening: its socio, and the conversation there is now (socio-196)', async () => {
+    await render('/');
+    await ask({ context: { kind: 'home', id: '' }, dotId: 'd1' });
+    const lookups = () => requests.filter((request) => request.method === 'GET').map((request) => request.url);
+    expect(lookups().at(-1)).toBe('/api/ask/conversation?kind=home&id=&dotId=d1');
+    const before = lookups().length;
+    // The box on Home may have started a new conversation since: opening again reads it.
+    await ask({ context: { kind: 'home', id: '' }, dotId: 'd1' });
+    expect(lookups().length).toBeGreaterThan(before);
+    // Another socio picked here gives way to the one an opening names.
+    await ask({ context: { kind: 'home', id: '' }, dotId: 'd2' });
+    expect(lookups().at(-1)).toBe('/api/ask/conversation?kind=home&id=&dotId=d2');
+});

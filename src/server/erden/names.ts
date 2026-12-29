@@ -133,6 +133,7 @@ export async function placesOf(
     const said = new Map<string, Place>();
     const named = new Map<string, Place>();
     const turn = turns();
+    const longest = [...addresses].reduce((most, { length }) => Math.max(most, length), 0);
     for (const [file, turtle] of addresses.size ? Object.entries(files) : []) {
         const prefixes = new Map<string, string>();
         /** Pieces since the last statement ended; what the two after `@prefix` are. */
@@ -163,11 +164,13 @@ export async function placesOf(
                 continue;
             }
             const colon = piece.indexOf(':');
+            const before = piece.startsWith('<') ? '' : (prefixes.get(piece.slice(0, colon + 1)) ?? '');
+            // One longer than any looked for isn't put together: there may be many, all long.
             const address = piece.startsWith('<')
                 ? addressOf(piece)
-                : colon < 0 || /^["']/.test(piece)
+                : colon < 0 || /^["']/.test(piece) || before.length > longest
                   ? undefined
-                  : (prefixes.get(piece.slice(0, colon + 1)) ?? '') + localName(piece);
+                  : before + localName(piece);
             if (
                 address !== undefined &&
                 addresses.has(address) &&
