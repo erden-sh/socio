@@ -545,6 +545,8 @@ it('lists only socio tools that read, never write, as runnable from text', () =>
         validate_dashboard: 'src/server/dashboards/socio-tools.ts',
         preview_dashboard: 'src/server/dashboards/socio-tools.ts',
         list_views: 'src/server/dashboards/socio-tools.ts',
+        list_metrics: 'src/server/metrics/socio-tools.ts',
+        read_metric: 'src/server/metrics/socio-tools.ts',
     };
     expect([...READ_ONLY_TEXT_CALL_TOOLS].sort()).toEqual(Object.keys(where).sort());
     for (const [tool, file] of Object.entries(where)) {

@@ -114,6 +114,12 @@ export interface MetricSummary {
     meaning: string;
     kind: MetricKind | 'unsupported';
     basis?: MoneyBasis;
+    /** The date it is counted on: a field, or those it falls back through. */
+    datedBy?: string | string[];
+    /** The labels of what it leaves out. */
+    leavesOut?: string[];
+    /** A ratio's two metrics, the one divided first. */
+    ratioOf?: [MetricPin, MetricPin];
     /** What its figures are in, as its owner confirmed it: recorded with the version, not read from the columns now. */
     unit: MetricUnit;
     /** The version described: the newest published one the person sees, else their draft. */

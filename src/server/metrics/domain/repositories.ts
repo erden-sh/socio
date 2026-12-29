@@ -35,6 +35,8 @@ export interface StoredMetricVersion extends MetricSave {
     publishedAt: number | null;
     publishedBy: string | null;
     publishedRevision: number | null;
+    /** The labels of its definition's exclusions: a list leaves out what they exclude by. */
+    leavesOut: string[];
 }
 
 /** One save's words. */
@@ -82,7 +84,7 @@ export interface MetricRepository {
     get(name: string): Promise<StoredMetricWithVersions | undefined>;
     /**
      * Every metric by name, archived or not, for a list: its versions'
-     * definitions have only their wording, kind, basis and what they read.
+     * definitions have only their wording, kind, basis, date and what they read.
      */
     all(): Promise<StoredMetricWithVersions[]>;
     /** A version's saves from revision `from` on, newest first. */

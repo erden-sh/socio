@@ -32,6 +32,11 @@ export interface CapabilityDefinition {
      * (a flag); `description` otherwise, and where no turn is at hand.
      */
     describe?: (turn: DotTurn) => string;
+    /**
+     * Whether this person may know of it: one in development, behind a flag
+     * that is off for them, isn't listed at all. Everyone may when absent.
+     */
+    offered?: (userId: string) => boolean;
     /** The Dot tools it brings. */
     tools?: readonly string[];
     /** The approval capability ids its actions use (`data.create_dataset`). */

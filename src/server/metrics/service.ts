@@ -487,6 +487,13 @@ export class Metrics {
             meaning: def?.meaning ?? '',
             kind: def?.kind ?? 'unsupported',
             ...(def && 'basis' in def && def.basis ? { basis: def.basis } : {}),
+            ...(def && 'time' in def && def.time
+                ? { datedBy: typeof def.time.field === 'string' ? def.time.field : def.time.field.coalesce }
+                : {}),
+            ...(shown.leavesOut.length ? { leavesOut: shown.leavesOut } : {}),
+            ...(def?.kind === 'ratio' && def.numerator && def.denominator
+                ? { ratioOf: [def.numerator, def.denominator] as [MetricPin, MetricPin] }
+                : {}),
             unit: shown.unit,
             version: shown.version,
             status: isPublished(shown) ? 'published' : 'draft',

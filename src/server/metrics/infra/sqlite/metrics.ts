@@ -35,6 +35,10 @@ const versionColumns = {
     savedBy: r.savedBy,
     savedAt: r.savedAt,
     savedVia: r.savedVia,
+    leavesOut: sql<string[]>`(SELECT json_group_array(json_extract(value, '$.label') ORDER BY key)
+        FROM json_each(${r.definition}, '$.exclude'))`.mapWith(
+        (labels: unknown) => JSON.parse(String(labels)) as string[],
+    ),
 };
 
 /** Metrics on the connection's data layer: each write a unit of its own, or joining the open one. */
@@ -76,7 +80,7 @@ export class SqliteMetrics implements MetricRepository {
                     ...versionColumns,
                     // The query part (up to 64 KB) never leaves the database for a list.
                     definition: sql<unknown>`json_remove(${r.definition}, '$.measures', '$.value', '$.exclude',
-                        '$.dimensions', '$.time', '$.source.verified')`.mapWith(r.definition),
+                        '$.dimensions', '$.source.verified')`.mapWith(r.definition),
                 },
             })
             .from(m)
