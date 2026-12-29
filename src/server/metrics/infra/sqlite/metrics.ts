@@ -19,6 +19,8 @@ const r = metricRevisions;
 /** A version reads as its newest save. */
 const newest = sql`${r.revision} = (SELECT max(newer.revision) FROM metric_revisions AS newer
     WHERE newer.metric = ${r.metric} AND newer.version = ${r.version})`;
+/** The metric of exactly this name. The key ignores case, which keeps names apart; reads and writes don't. */
+const named = (name: string) => and(eq(m.name, name), sql`${m.name} = ${name} COLLATE BINARY`);
 const versionColumns = {
     version: v.version,
     publishedAt: v.publishedAt,
@@ -46,9 +48,8 @@ export class SqliteMetrics implements MetricRepository {
     }
 
     async get(name: string) {
-        const metric = await this.db.select().from(m).where(eq(m.name, name)).get();
-        // The column ignores case; a name in another case is another name to whoever asks.
-        if (!metric || metric.name !== name) {
+        const metric = await this.db.select().from(m).where(named(name)).get();
+        if (!metric) {
             return undefined;
         }
         const versions = await this.db
@@ -147,7 +148,7 @@ export class SqliteMetrics implements MetricRepository {
         const { changes } = await this.db
             .update(m)
             .set({ revision: baseRevision + 1, updatedAt: at })
-            .where(and(eq(m.name, name), eq(m.revision, baseRevision), isNull(m.archivedAt)))
+            .where(and(named(name), eq(m.revision, baseRevision), isNull(m.archivedAt)))
             .run();
         return Number(changes) > 0;
     }
@@ -230,7 +231,7 @@ export class SqliteMetrics implements MetricRepository {
                 })
                 .where(
                     and(
-                        eq(m.name, name),
+                        named(name),
                         eq(m.revision, baseRevision),
                         archived ? isNull(m.archivedAt) : isNotNull(m.archivedAt),
                     ),

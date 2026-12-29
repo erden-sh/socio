@@ -131,7 +131,7 @@
             "title": "Data space",
             "count_one": "{{count}} item",
             "count_other": "{{count}} items",
-            "what": "Datasets (private scratch areas too), files and media, folders, embeds, the grants they gave and the metrics they published."
+            "what": "Datasets (private scratch areas too), files and media, folders, embeds and the grants they gave."
         },
         "conversations": {
             "title": "Conversations",

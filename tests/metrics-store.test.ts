@@ -158,6 +158,25 @@ it('never changes what a published version counts, and restores one only while n
     expect(await repo.get('net_sales')).toMatchObject({ archivedAt: 3, revision: 4 });
 });
 
+it('changes a metric only under its own spelling', async () => {
+    const { db, repo } = store();
+    const publish = (metric: string, at: number) =>
+        repo.publish([{ metric, version: 1, revision: 1, formula: 'a', unit: USD }], 'alice', at);
+    await repo.insert(mine('Net_Sales'), save('a'));
+    expect(await repo.save('net_sales', 1, save('a'), 1)).toBe(false);
+    await expect(publish('net_sales', 2)).rejects.toMatchObject({ why: 'revision' });
+    await publish('Net_Sales', 2);
+    expect(await repo.archive('net_sales', true, 'alice', 3, 2)).toBe(false);
+    expect(await repo.archive('Net_Sales', true, 'alice', 3, 2)).toBe(true);
+    await repo.insert(mine('money_in'), save('a'));
+    await publish('money_in', 4);
+    // Restored under another spelling, it would have skipped the check of its formula.
+    expect(await repo.archive('net_sales', false, 'alice', 5, 3)).toBe(false);
+    await expect(repo.archive('Net_Sales', false, 'alice', 5, 3)).rejects.toMatchObject({ why: 'formula' });
+    expect(await repo.get('Net_Sales')).toMatchObject({ archivedAt: 3, revision: 3 });
+    expect(db.prepare("SELECT count(*) AS n FROM metric_revisions WHERE metric = 'net_sales'").get()).toEqual({ n: 1 });
+});
+
 it('purges a person’s unpublished metrics whole, and leaves a published one with every save', async () => {
     const { db, repo } = store();
     const run = (sql: string) => db.exec(sql);
