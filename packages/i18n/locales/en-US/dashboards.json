@@ -112,6 +112,15 @@
         "last-year_other": "Last {{count, number}} years"
     },
     "dates": {
+        "check": "Covers {{dates}}",
+        "block": "Its own dates: {{dates}}",
+        "block-all": "All dates",
+        "block-own": "Its own dates",
+        "block-mixed": "Figures with their own dates",
+        "checked": "Checked",
+        "checked-for": "Checked for {{dates, list}}",
+        "all": "all dates",
+        "own": "dates of its own",
         "ytd": "the year to date",
         "previous_year": "last year",
         "trailing_12_months": "the last 12 months",

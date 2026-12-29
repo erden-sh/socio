@@ -13,6 +13,7 @@ import {
     type DashboardFigures,
 } from '@socio/shared/dashboards/evaluate';
 import { isNotNow, keptNote, keptTime, type KeptNote, type ShownRun } from '@socio/shared/dashboards/kept';
+import { blockHasWindow, checkDates, checksOtherDates } from '@socio/shared/dashboards/range';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { dateTimeFormat } from '@socio/shared/locale';
 
@@ -20,7 +21,9 @@ import { BlockCard, BlockState, type BlockStatus } from './Block';
 import { BarChart, LineChart } from './ChartBlock';
 import { ChecksCard, StatusPill } from './Checks';
 import { DataTable } from './DataTable';
+import { DatesNote, QuotedDatesNote } from './DatesNote';
 import { ExplainButton } from './ExplainButton';
+import { useRangeWords } from './range-words';
 import { Callout, Notes, TextBlock } from './Text';
 import { Tiles, type TileProps } from './Tiles';
 import './dashboard.css';
@@ -49,6 +52,8 @@ export interface DashboardBlocksProps {
     onOpen: (block: string, keys: string[]) => void;
     /** A block's refusal in words; by default its English. */
     blockErrorText?: BlockErrorText;
+    /** The page has the dashboard's date range: a block with other dates says which, and one that follows it for which dates it is checked. */
+    dates?: boolean;
     /** How a figure is worked out: with it, each block over metrics has a small button that asks for it. */
     explain?: { metrics: DashboardMetricsInfo; open: (asked: ExplainAsked) => void };
 }
@@ -202,6 +207,7 @@ function OneBlock({
     figures: DashboardFigures;
 }): ReactNode {
     const versusOf = useVersusWords();
+    const rangeWords = useRangeWords();
     const { t } = useTranslation(['dashboards']);
     const id = `block-${name}`;
     const answer: BlockAnswer | undefined = props.run?.blocks[name];
@@ -220,7 +226,24 @@ function OneBlock({
                 }
               : undefined;
     const note = props.failed ? undefined : keptNote(name, block, props.run);
-    const kept = note && <KeptLine {...note} />;
+    // A level has no dates to say: a metric's query without a window is one.
+    const dateless = (of: string) => !!props.explain?.metrics.blocks[of] && !blockHasWindow(props.def, of);
+    const dated = props.dates && result && !dateless(name);
+    const quoted = props.dates && props.run && !props.failed && 'markdown' in block ? block.markdown : undefined;
+    const kept = (
+        <>
+            {dated && <DatesNote def={props.def} name={name} params={props.run?.params ?? {}} figures={figures} />}
+            {quoted && (
+                <QuotedDatesNote
+                    def={props.def}
+                    refs={Object.keys(bindingsFor(quoted, figures))}
+                    params={props.run?.params ?? {}}
+                    dateless={dateless}
+                />
+            )}
+            {note && <KeptLine {...note} />}
+        </>
+    );
     /** The button for the metrics among `columns`, a comparison's under its own metric; none without any. */
     const corner = (label: string, columns: readonly string[]) => {
         const { explain } = props;
@@ -342,7 +365,13 @@ function OneBlock({
             );
         }
         case 'checks': {
-            const checks = checksOf(block.checks, figures.checks);
+            const checks = checksOf(block.checks, figures.checks).map((check) => {
+                const written = props.dates && props.def.checks?.find(({ name: one }) => one === check.name);
+                const dates = written && checkDates(written, props.run?.params ?? {});
+                return dates && dates !== 'range'
+                    ? { ...check, dates: t('dashboards:dates.check', { dates: rangeWords.within(dates) }) }
+                    : check;
+            });
             const gaps = checksOf(block.gaps ?? [], figures.checks).flatMap((check) =>
                 check.newest !== undefined
                     ? [t('dashboards:page.gap-fresh', { label: check.label, newest: formatMoment(check.newest) })]
@@ -384,7 +413,13 @@ function OneBlock({
                 <div id={id} className="dashboard-block dashboard-status" data-block={name}>
                     <BlockCard title={block.title}>
                         {props.run ? (
-                            <StatusPill checks={checks} {...(target ? { href: `#block-${target}` } : {})} />
+                            <StatusPill
+                                checks={checks}
+                                otherDates={
+                                    !!props.dates && checksOtherDates(props.def, block.checks, props.run.params)
+                                }
+                                {...(target ? { href: `#block-${target}` } : {})}
+                            />
                         ) : (
                             <BlockState compact state={state ?? { status: 'loading' }} />
                         )}

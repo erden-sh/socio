@@ -24,7 +24,7 @@ import {
     type ShownRun,
 } from '@socio/shared/dashboards/kept';
 import { paramQueryKey, paramsFromQuery, paramsToQuery } from '@socio/shared/dashboards/params';
-import { onlyRangeDiffers, RANGE_PARAM, rangeParam } from '@socio/shared/dashboards/range';
+import { checksOtherDates, onlyRangeDiffers, RANGE_PARAM, rangeParam } from '@socio/shared/dashboards/range';
 import { blockSource, type ParamValue, type ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import type { QueryWindow } from '@socio/shared/dataset-query/spec';
@@ -684,7 +684,15 @@ function OpenDashboard({ id }: { id: string }) {
             actions={
                 <>
                     {checks.length > 0 && (
-                        <StatusPill checks={checks} {...(checksBlock ? { href: `#block-${checksBlock}` } : {})} />
+                        <StatusPill
+                            checks={checks}
+                            otherDates={checksOtherDates(
+                                def,
+                                checks.map((check) => check.name),
+                                run?.params ?? {},
+                            )}
+                            {...(checksBlock ? { href: `#block-${checksBlock}` } : {})}
+                        />
                     )}
                     <Button
                         variant="outline"
@@ -769,6 +777,7 @@ function OpenDashboard({ id }: { id: string }) {
                 loadDetail={loadDetail}
                 open={open}
                 onOpen={openRows}
+                dates={!!range}
                 {...(dashboard.metrics ? { explain: { metrics: dashboard.metrics, open: setAsked } } : {})}
             />
             {dashboard.metrics && (
