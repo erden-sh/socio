@@ -37,6 +37,8 @@ export interface RowsAsked {
     version: number;
     /** The dashboard, or what this person may see of it, has changed since: the figure is asked for again. */
     onStale: () => void;
+    /** The server refused them: the page checks that the dashboard may still be read. */
+    onRefused: (error: unknown) => void;
 }
 
 type Answer = DashboardExplainRowsResponse['answer'] | { failure: unknown };
@@ -60,8 +62,8 @@ export function ExplainRows({
     const [tries, setTries] = useState(0);
     const { dashboardId, open, version } = asked;
     const body = JSON.stringify({ ...asked.body, read: at });
-    const stale = useRef(asked.onStale);
-    stale.current = asked.onStale;
+    const latest = useRef(asked);
+    latest.current = asked;
     useEffect(() => {
         if (!open) {
             return;
@@ -80,10 +82,15 @@ export function ExplainRows({
                 }
                 setAnswer(response.answer);
                 if (response.version !== version || response.answer.status === 'no_access') {
-                    stale.current();
+                    latest.current.onStale();
                 }
             },
-            (failure: unknown) => !ended.signal.aborted && setAnswer({ failure }),
+            (failure: unknown) => {
+                if (!ended.signal.aborted) {
+                    setAnswer({ failure });
+                    latest.current.onRefused(failure);
+                }
+            },
         );
         return () => ended.abort();
     }, [open, dashboardId, body, version, tries]);
