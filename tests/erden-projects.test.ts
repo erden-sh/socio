@@ -28,7 +28,8 @@ function world() {
     const admins = new Set(['alice', 'ada']);
     /** Who stops being an admin right after they are next asked about. */
     const leaving = new Set<string>();
-    let now = 0;
+    // Each look at the clock is a minute on, so only a test that stops it meets the limit of saves.
+    const clock = { now: 0, step: 60_000 };
     const service = new ErdenProjects({
         repo: new SqliteErdenProjects(sqliteData(db)),
         isAdmin: (userId) => {
@@ -38,7 +39,8 @@ function world() {
             }
             return is;
         },
-        now: () => ++now,
+        names: () => new Map([['alice', 'Alice']]),
+        now: () => (clock.now += clock.step),
     });
     const create = (who = 'alice', body: Partial<CreateErdenProjectBody> = {}) =>
         service.create(
@@ -52,13 +54,31 @@ function world() {
         );
     const save = (id: string, body: SaveErdenProjectBody, who = 'alice') =>
         service.save(who, id, saveErdenProjectBody.parse(body));
-    return { service, create, save, admins, leaving };
+    return { service, create, save, admins, leaving, clock };
 }
 const refusal = (work: Promise<unknown>) =>
     work.then(
         () => 'done',
         (error: { status?: number; code?: string }) => `${error.status} ${error.code}`,
     );
+
+it('takes a few saves a minute from each person, refused ones and new projects included', async () => {
+    const { service, create, save, clock } = world();
+    const { id } = await create();
+    clock.step = 0;
+    clock.now += 60_000;
+    const stale = () => refusal(save(id, { baseRevision: 9, name: 'x' }));
+    for (let n = 0; n < ERDEN_PROJECT_LIMITS.savesPerMinute; n++) {
+        expect(await stale()).toBe('409 erden.conflict');
+    }
+    expect(await stale()).toBe('429 erden.save_limit');
+    expect(await refusal(create())).toBe('429 erden.save_limit');
+    expect(await refusal(save(id, { baseRevision: 1, name: 'Goods' }, 'ada'))).toBe('done');
+    // Nobody in the workspace goes by that id anymore.
+    expect((await service.saves(id))[0]).toMatchObject({ revision: 2, savedByName: null });
+    clock.now += 60_000;
+    expect(await stale()).toBe('409 erden.conflict');
+});
 
 it('reads a project now, and as each save left it', async () => {
     const { service, create, save } = world();
@@ -71,8 +91,8 @@ it('reads a project now, and as each save left it', async () => {
         namespace: 'https://example.com/words#',
         revision: 3,
         latestRevision: 3,
-        createdAt: 1,
-        updatedAt: 3,
+        createdAt: 2 * 60_000,
+        updatedAt: 6 * 60_000,
         archivedAt: null,
         files: { 'a.ttl': word('changed'), 'c.shapes.ttl': word('c') },
         canEdit: false,
@@ -84,10 +104,10 @@ it('reads a project now, and as each save left it', async () => {
     expect(old).toMatchObject({ revision: 1, latestRevision: 3 });
     expect(await refusal(save(id, { baseRevision: old.revision, files: old.files }))).toBe('409 erden.conflict');
     expect(await refusal(service.read('bob', id, 4))).toBe('404 erden.not_found');
-    expect((await service.saves(id)).map((s) => `${s.revision} ${s.savedBy}`)).toEqual([
-        '3 alice',
-        '2 alice',
-        '1 alice',
+    expect((await service.saves(id)).map((s) => `${s.revision} ${s.savedByName}`)).toEqual([
+        '3 Alice',
+        '2 Alice',
+        '1 Alice',
     ]);
     // A save that changes nothing isn't one.
     expect((await save(id, { baseRevision: 3, name: 'Goods', files: { 'gone.ttl': null } })).revision).toBe(3);
@@ -131,7 +151,7 @@ it('makes and saves nothing for someone who stops being an admin while their fil
 it('archives a project whole, and brings it back', async () => {
     const { service, create, save } = world();
     const { id } = await create();
-    expect(await service.archive('ada', id, 1)).toMatchObject({ revision: 2, archivedAt: 2 });
+    expect(await service.archive('ada', id, 1)).toMatchObject({ revision: 2, archivedAt: 3 * 60_000 });
     expect(await service.list()).toEqual([]);
     expect((await service.list(true)).map((project) => project.id)).toEqual([id]);
     expect(await refusal(save(id, { baseRevision: 2, name: 'No' }))).toBe('409 erden.archived');

@@ -8,5 +8,6 @@
     "namespace_taken": "This address is taken: use one of your own.",
     "not_found": "There is no such project.",
     "project_limit": "The workspace already has {{max, number}} projects.",
+    "save_limit": "Too many saves: at most {{max, number}} a minute. Wait a minute, then try again.",
     "too_large": "A project has up to {{files, number}} files, each up to {{fileKb, number}} KB and {{kb, number}} KB together."
 }

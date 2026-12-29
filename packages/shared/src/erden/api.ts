@@ -9,6 +9,8 @@ export const ERDEN_PROJECT_LIMITS = {
     /** Bytes of one file, and of all of a project's together. */
     fileBytes: 256 * 1024,
     bytes: 1024 * 1024,
+    /** Saves one person makes a minute, new projects included: reading one's files can take seconds, one save at a time. */
+    savesPerMinute: 6,
     /** Saves listed at a time. */
     saves: 50,
 } as const;
@@ -62,7 +64,8 @@ export interface ErdenProject extends ErdenProjectSummary {
 }
 export interface ErdenProjectSave {
     revision: number;
-    savedBy: string;
+    /** Null: someone no longer in the workspace. */
+    savedByName: string | null;
     savedAt: number;
 }
 
@@ -76,6 +79,7 @@ export const ERDEN_PROJECT_CODES = {
     projectLimit: 'erden.project_limit',
     tooLarge: 'erden.too_large',
     busy: 'erden.busy',
+    saveLimit: 'erden.save_limit',
     namespaceTaken: 'erden.namespace_taken',
 } as const;
 export type ErdenProjectCode = (typeof ERDEN_PROJECT_CODES)[keyof typeof ERDEN_PROJECT_CODES];

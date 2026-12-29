@@ -1,7 +1,7 @@
 /** `/api/erden/projects` behind the `erden-projects` flag: who may call what, and the refusals' shapes. */
 import { afterEach, expect, it } from 'vitest';
 
-import type { ErdenProject } from '@socio/shared/erden/api';
+import { ERDEN_PROJECT_LIMITS, type ErdenProject } from '@socio/shared/erden/api';
 import { SERVICE_SCOPES } from '@socio/shared/service-accounts';
 
 import { json, makeWorld } from './helpers/dv-e2e.js';
@@ -80,7 +80,6 @@ it('takes a project from new to changed, archived and restored', async () => {
     const w = await world();
     const made = await json<ErdenProject>(w.alice(AT, 'POST', NEW), 201);
     expect(made).toMatchObject({ ...NEW, revision: 1, archivedAt: null, canEdit: true });
-    // Every id a person sees, and nobody's name but in the saves.
     expect(Object.keys(made)).not.toContain('createdBy');
     const at = `${AT}/${made.id}`;
     const change = { baseRevision: 1, name: 'Goods', files: { 'words.ttl': null, 'more.ttl': '' } };
@@ -90,11 +89,9 @@ it('takes a project from new to changed, archived and restored', async () => {
         files: { 'more.ttl': '' },
     });
     expect((await json<ErdenProject>(w.bob(`${at}?revision=1`))).files).toEqual(NEW.files);
-    expect(await json(w.bob(`${at}/saves`))).toMatchObject({
-        saves: [
-            { revision: 2, savedBy: 'alice' },
-            { revision: 1, savedBy: 'alice' },
-        ],
+    expect(await json(w.bob(`${at}/saves`))).toEqual({
+        // Names, and nobody's id.
+        saves: [2, 1].map((revision) => ({ revision, savedByName: 'Alice', savedAt: expect.any(Number) })),
     });
     await json(w.alice(`${at}/archive`, 'POST', { baseRevision: 2 }));
     expect(await json(w.bob(AT))).toEqual({ projects: [] });
@@ -148,5 +145,47 @@ it('refuses with a code, and with every problem of the files', async () => {
             { path: '$.files["bad.ttl"]', code: 'turtle_syntax', params: { line: 1 } },
             { path: '$.files["far.ttl"]', code: 'turtle_outside' },
         ],
+    });
+});
+
+it('takes a full project however its JSON is escaped, and stops reading a bigger request', async () => {
+    const w = await world();
+    const { files: most, fileBytes, bytes } = ERDEN_PROJECT_LIMITS;
+    expect(most * fileBytes).toBeGreaterThan(bytes);
+    // Every byte takes six: `#` and the rest of a comment, written \u0023 and so on.
+    const escaped = (text: string) =>
+        [...text].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`).join('');
+    const file = escaped('#'.repeat(fileBytes));
+    const files = Array.from({ length: bytes / fileBytes }, (_, n) => `"f${n}.ttl":"${file}"`).join();
+    const full = `{"name":"Products","namespace":"https://example.com/words#","files":{${files}}}`;
+    const made = await json<ErdenProject>(w.alice(AT, 'POST', full), 201);
+    expect(Object.values(made.files).map((text) => text.length)).toEqual(Array(4).fill(fileBytes));
+
+    // A body with no length, that would never end.
+    const signIn = await calls(w, {})('/auth/mock/login', 'POST', { userId: 'alice' });
+    const cookie = signIn.headers.get('set-cookie')!.split(';')[0]!;
+    const endless = async (path: string, method: string) => {
+        let sent = 0;
+        const body = new ReadableStream({
+            pull(controller) {
+                sent += 65_536;
+                controller.enqueue(new Uint8Array(65_536).fill(32));
+            },
+        });
+        const response = await w.app.request(`/api${path}`, {
+            method,
+            headers: { cookie, 'Content-Type': 'application/json' },
+            body,
+            duplex: 'half',
+        } as RequestInit);
+        expect(await json(response, 413)).toMatchObject({ code: 'erden.too_large', kb: 1024 });
+        return sent;
+    };
+    expect(await endless(AT, 'POST')).toBeLessThan(7 * bytes);
+    expect(await endless(`${AT}/${made.id}`, 'PUT')).toBeLessThan(7 * bytes);
+    // The rest keep the API's own limit.
+    const big = JSON.stringify({ baseRevision: 1, more: ' '.repeat(1_000_000) });
+    expect(await json(w.alice(`${AT}/${made.id}/archive`, 'POST', big), 413)).toMatchObject({
+        code: 'http.too_large',
     });
 });

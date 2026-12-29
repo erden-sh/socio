@@ -8,5 +8,6 @@
     "namespace_taken": "Erden projects: an admin gave a new project a web address, which its words are named by, that belongs to Socio or Erden. “Your own” means an address on the workspace’s or company’s own site.",
     "not_found": "Erden projects: a person asked for a project, or an earlier save of one, that doesn’t exist.",
     "project_limit": "Erden projects: an admin tried to make another project when the workspace has the most allowed, archived ones included. {{max}}: that number.",
+    "save_limit": "Erden projects: an admin, or a script of theirs, saved projects too often. Nothing was saved. {{max}}: the most saves one person makes a minute.",
     "too_large": "Erden projects: a save would make a project too big. {{files}}: the most files. {{fileKb}}: the most kilobytes in one file. {{kb}}: the most in all its files together."
 }
