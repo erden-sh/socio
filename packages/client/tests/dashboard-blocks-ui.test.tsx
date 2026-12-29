@@ -1036,6 +1036,29 @@ describe('checks', () => {
         expect(view.querySelector('.block-gaps')!.textContent).toBe('Known gaps14 bookings had no end time.');
     });
 
+    it('shows a share with its limit, or why it has none', () => {
+        const base = { name: 'a', label: 'Payments have a region', at: 0 };
+        const failing = { ...base, status: 'fail' as const, share: 14 / 124, max: 0.02, rows: 124, unmatched: 14 };
+        const whole = { value: 12_430_000, column: { kind: 'currency' as const, currency: 'USD', minorUnits: true } };
+        const view = render(
+            <ChecksCard
+                now={0}
+                checks={[
+                    failing,
+                    { ...failing, name: 'b', whole },
+                    { ...base, name: 'c', status: 'unknown', reasonCode: 'nothing_to_check', reason: 'English' },
+                    { ...base, name: 'd', status: 'unknown', reasonCode: 'mixed_signs', reason: 'English' },
+                ]}
+            />,
+        );
+        expect([...view.querySelectorAll('.check-figures')].map((p) => p.textContent)).toEqual([
+            '11.3% of 124 rows don’t meet this. The limit is 2%.',
+            '11.3% of $124,300 doesn’t meet this. The limit is 2%.',
+            'There are no rows or amounts to check.',
+            'Some amounts are negative and some positive, so their share can’t be worked out.',
+        ]);
+    });
+
     it('sums up the worst state in the status pill', () => {
         const pill = (checks: { status: 'pass' | 'fail' | 'unknown' }[]) => {
             render(<StatusPill checks={checks} href="#checks" />);

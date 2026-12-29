@@ -26,7 +26,7 @@ import {
     DASHBOARD_LIMITS,
     DASHBOARDS_SCHEMA,
     dashboardDefinitionJsonSchema,
-    withoutOnFail,
+    readerForm,
 } from '@socio/shared/dashboards/definition';
 
 import { DashboardError, type Dashboards } from './service.js';
@@ -37,9 +37,9 @@ const MAX_BODY = DASHBOARD_LIMITS.bytes + 16 * 1024;
 /** Whether the client asked for the definition whole, to edit it (`DASHBOARD_EDIT_FORM`). */
 const edits = (c: Context<AppEnv>) => c.req.query('form') === 'edit';
 
-/** A dashboard as this client reads it: without the checks' `onFail`, unless it asked for them. */
+/** A dashboard as this client reads it: its checks in the form every client knows, unless it asked for them whole. */
 function sent(c: Context<AppEnv>, dashboard: DashboardResponse['dashboard']) {
-    const definition = edits(c) ? dashboard.definition : withoutOnFail(dashboard.definition);
+    const definition = edits(c) ? dashboard.definition : readerForm(dashboard.definition);
     return definition === dashboard.definition ? dashboard : { ...dashboard, definition };
 }
 const sentIn = (c: Context<AppEnv>, answer: DashboardResponse): DashboardResponse => ({

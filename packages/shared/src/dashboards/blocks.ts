@@ -148,6 +148,42 @@ export function formatFigure(
     return numberFormat({ maximumFractionDigits: 2 }).format(value);
 }
 
+/** Whether a share is over its limit by more than a rounding error (a few units in the last place of the limit). */
+export const overLimit = (share: number, max: number) => share > max * (1 + 4 * Number.EPSILON);
+
+/** A share check's limit as text, exactly as written: "2%", "0.05%". */
+export const formatLimit = (max: number) =>
+    numberFormat({ style: 'percent', maximumSignificantDigits: 15 }).format(max);
+
+/**
+ * A share check's share as text: one digit after the point, or as many as it
+ * takes to read on the right side of its limit (2.04% over a limit of 2%), and
+ * not as 0% or 100% when it is neither. One too close to tell apart with six
+ * digits says which side it is on: ">2%", ">0%", "<100%".
+ */
+export function formatShare(share: number, max: number) {
+    if (share === max || (share > max && !overLimit(share, max))) {
+        return formatLimit(max);
+    }
+    const limit = Number((max * 100).toPrecision(15));
+    for (let digits = 1; digits <= 6; digits++) {
+        const shown = Number((share * 100).toFixed(digits));
+        const truthful =
+            (share > max ? shown > limit : shown < limit) && (share === 0 || shown > 0) && (share >= 1 || shown < 100);
+        if (truthful) {
+            return numberFormat({ style: 'percent', maximumFractionDigits: digits }).format(share);
+        }
+    }
+    const shown = Number((share * 100).toFixed(6));
+    if (shown === 0 && limit > 1e-6) {
+        return `>${formatLimit(0)}`;
+    }
+    if (shown >= 100 && limit < 100 - 1e-6) {
+        return `<${formatLimit(1)}`;
+    }
+    return `${share > max ? '>' : '<'}${formatLimit(max)}`;
+}
+
 /** A change's ratio as a signed percent ("+6.3%", "−2.4%"). */
 export const formatRatio = (ratio: number) =>
     numberFormat({ style: 'percent', maximumFractionDigits: 1, minimumFractionDigits: 1, signDisplay: 'exceptZero' })
@@ -261,10 +297,24 @@ export interface CheckResult {
     /** Rows checked, and rows that didn't match. */
     rows?: number;
     unmatched?: number;
+    /**
+     * A share check's figures, beside `rows` and `unmatched` (what a client
+     * from before the kind shows): the share found and the most allowed, as
+     * fractions, and for a field's sum the whole it is of, with its column.
+     */
+    share?: number;
+    max?: number;
+    whole?: { value: number; column?: FigureColumn };
     /** Why it couldn’t run, in English: for agents and logs. A screen words `reasonCode`. */
     reason?: string;
     /** Why it couldn’t run, as a key the blocks translate (`blocks:checks.reason_<code>`). */
-    reasonCode?: 'no_access' | 'source_unavailable' | 'rate_limited' | 'query_failed';
+    reasonCode?:
+        | 'no_access'
+        | 'source_unavailable'
+        | 'rate_limited'
+        | 'query_failed'
+        | 'nothing_to_check'
+        | 'mixed_signs';
     /** What the reason’s words fill in. */
     reasonParams?: { source?: string };
     at: number;

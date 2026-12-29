@@ -24,9 +24,11 @@ import { evaluateCheck, type CheckFigures, type DashboardCheckResult } from '@so
 import {
     blockSource,
     checkQuery,
+    checkSideNames,
     resolveBlockQuery,
     runSpecs,
     wholeWindow,
+    type CheckSideName,
     type ParamValues,
     type ResolveContext,
     type SourceQuery,
@@ -468,9 +470,7 @@ export class DashboardRuns {
             }
         }
         const checks = (def.checks ?? []).filter((c) => want.checks.has(c.name));
-        const sides = checks.flatMap((check) =>
-            ('compare' in check ? (['left', 'right'] as const) : (['count'] as const)).map((side) => ({ check, side })),
-        );
+        const sides = checks.flatMap((check) => checkSideNames(check).map((side) => ({ check, side })));
         const jobs = [
             ...[...runs.values()].map((r) => () => this.query(who, def, r.query, values, ctx, options)),
             ...sides.map(
@@ -499,7 +499,7 @@ export class DashboardRuns {
 
     private checkResult(
         check: DashboardCheck,
-        sides: Array<{ side: 'left' | 'right' | 'count'; answer: Answer }>,
+        sides: Array<{ side: CheckSideName; answer: Answer }>,
         at: number,
     ): DashboardCheckResult {
         const figures: CheckFigures = {};
@@ -507,9 +507,15 @@ export class DashboardRuns {
         let reasonCode: DashboardCheckResult['reasonCode'];
         let reasonParams: DashboardCheckResult['reasonParams'];
         let format: ReturnType<typeof columnOf> | undefined;
+        let whole: ReturnType<typeof columnOf> | undefined;
         const figure = (result: SpecResult, name: string): number | null => {
             const value = result.rows[0]?.values[name] ?? result.totals?.[name] ?? null;
             return typeof value === 'number' ? value : null;
+        };
+        // A whole number past 2^53 comes as its digits; a share needs no more than a double of it.
+        const amount = (result: SpecResult, name: string): number | null => {
+            const value = result.rows[0]?.values[name];
+            return typeof value === 'string' && /^-?\d+$/.test(value) ? Number(value) : figure(result, name);
         };
         for (const { side, answer } of sides) {
             if (answer.status !== 'ok') {
@@ -529,12 +535,18 @@ export class DashboardRuns {
                         reasonCode = 'query_failed';
                     }
                 }
-                figures[side === 'count' ? 'unmatched' : side] = null;
+                figures[side === 'count' || side === 'share' ? 'unmatched' : side] = null;
                 continue;
             }
-            if (side === 'count') {
+            if (side === 'count' || side === 'share') {
                 figures.rows = figure(answer.result, 'rows');
                 figures.unmatched = figure(answer.result, 'unmatched');
+                if (side === 'share') {
+                    for (const name of ['whole', 'part', 'lowest', 'highest'] as const) {
+                        figures[name] = amount(answer.result, name);
+                    }
+                    whole = columnOf(answer.result, 'whole');
+                }
             } else {
                 figures[side] = figure(answer.result, 'value');
                 format ??= columnOf(answer.result, 'value');
@@ -545,6 +557,7 @@ export class DashboardRuns {
             ...(reasonCode ? { reasonCode } : {}),
             ...(reasonParams ? { reasonParams } : {}),
             ...(format ? { format } : {}),
+            ...(whole ? { whole } : {}),
         });
     }
 

@@ -61,11 +61,16 @@
         "reason_source_unavailable": "Plugin data sources aren’t available yet.",
         "reason_rate_limited": "Too many queries just now. Wait a minute, then try again.",
         "reason_query_failed": "Its query didn’t run.",
+        "reason_nothing_to_check": "There are no rows or amounts to check.",
+        "reason_mixed_signs": "Some amounts are negative and some positive, so their share can’t be worked out.",
         "compare": "<b>{{left}}</b> and <b>{{right}}</b>. Difference <b>{{difference}}</b>.",
         "compare_within": "<b>{{left}}</b> and <b>{{right}}</b>. Difference <b>{{difference}}</b>, within the <b>{{tolerance}}</b> allowed.",
         "compare_over": "<b>{{left}}</b> and <b>{{right}}</b>. Difference <b>{{difference}}</b>, over the <b>{{tolerance}}</b> allowed.",
         "count_one": "<b>{{count, number}}</b> row checked, <b>{{unmatched, number}}</b> unmatched.",
         "count_other": "<b>{{count, number}}</b> rows checked, <b>{{unmatched, number}}</b> unmatched.",
+        "share_one": "<b>{{share}}</b> of <b>{{count, number}}</b> row doesn’t meet this. The limit is <b>{{max}}</b>.",
+        "share_other": "<b>{{share}}</b> of <b>{{count, number}}</b> rows don’t meet this. The limit is <b>{{max}}</b>.",
+        "share-sum": "<b>{{share}}</b> of <b>{{whole}}</b> doesn’t meet this. The limit is <b>{{max}}</b>.",
         "gaps": "Known gaps"
     },
     "pill": {

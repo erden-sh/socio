@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { DashboardRunResponse } from '@socio/shared/dashboards/api';
-import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
+import { checkDashboardDefinition, readDashboardDefinition, readerForm } from '@socio/shared/dashboards/definition';
 import { futureBlockDashboard, salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
 import { salesByMonth, salesByRegion, westByCategory } from '@socio/shared/dashboards/fixtures';
 
@@ -242,4 +242,30 @@ it('words every comparison window after "vs", custom ones included', () => {
     expect(words('between_2026-01-01_2026-03-31')).toBe('Jan 1, 2026 to Mar 31, 2026');
     // A label this client doesn't know reads as words, never as a key.
     expect(words('next_fortnight')).toBe('next fortnight');
+});
+
+it('shows a share a text binds, on the definition a reader gets', () => {
+    // Both read the dashboard without `?form=edit`, where the check is a stand-in count.
+    const stored = {
+        ...salesDashboard,
+        blocks: {
+            ...salesDashboard.blocks,
+            summary: { type: 'text', title: 'Summary', markdown: 'Without a region: {{ check.has_region.share }}.' },
+        },
+        checks: [
+            ...salesDashboard.checks!,
+            {
+                name: 'has_region',
+                label: 'Orders have a region',
+                share: { source: 'orders', where: { field: 'region', op: 'is_empty' }, of: { op: 'count' }, max: 0.02 },
+            },
+        ],
+    };
+    expect(checkDashboardDefinition(stored).ok).toBe(true);
+    const def = readDashboardDefinition(readerForm(stored))!;
+    expect(def.checks!.at(-1)).toHaveProperty('count');
+    const figures = { status: 'fail' as const, share: 14 / 124, max: 0.02, rows: 124, unmatched: 14 };
+    const share = { name: 'has_region', label: 'Orders have a region', at: 0, ...figures };
+    const run = { ...salesRun, checks: [...salesRun.checks, share] };
+    expect(block(render({ def, run }), 'summary')!.textContent).toContain('Without a region: 11.3%.');
 });
