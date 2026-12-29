@@ -95,6 +95,19 @@ describe('replaying a change on a Home that changed meanwhile', () => {
         expect([ids(sent)[0], ids(sent).at(-1)]).toEqual(['shortcuts', 'ask']);
     });
 
+    test('a batch that moves one touched block past another keeps the move', () => {
+        const batch = arrangeHome(defaultHomeLayout(), [
+            { op: 'width', place: 'ask', columns: 6 },
+            { op: 'move', place: 'shortcuts', to: 'top' },
+        ]);
+        const result = rebaseHome(
+            { base: defaultHomeLayout(), next: batch.layout, touched: batch.touched, seen: null },
+            resized(defaultHomeLayout(), 'waiting', 30),
+        );
+        expect(ids(result).slice(0, 2)).toEqual(['shortcuts', 'ask']);
+        expect([heightOf(result, 'waiting'), result!.boxed.find((item) => item.id === 'ask')!.span]).toEqual([30, 6]);
+    });
+
     test('a resize doesn’t undo a move of the same block made elsewhere', () => {
         const result = rebaseHome(change(resized(base, 'ask', 40), 'ask'), moved(base, 'ask', 5));
         expect([ids(result).at(-1), heightOf(result, 'ask')]).toEqual(['ask', 40]);
@@ -165,19 +178,20 @@ describe('what a socio may change', () => {
         expect(place('issue-chart')).toBeDefined();
     });
 
-    test('at the edge of the canvas a place stays within bounds', () => {
+    test('where the canvas has no room left, the operation is refused and nothing moves', () => {
         const at = (id: string, x: number, y: number) => ({ id, x, y, w: 480, h: 100 });
         const edge: HomeLayout = {
             ...defaultHomeLayout(),
             mode: 'canvas',
-            canvas: [at('ask', 9900, -9900), at('shortcuts', 0, 9900), at('upcoming', 0, 0)],
+            canvas: [at('ask', 10_000, 10_000), at('shortcuts', 0, -10_000), at('upcoming', 0, 0)],
         };
         for (const op of [
             { op: 'add', place: 'issue-chart' },
             { op: 'move', place: 'upcoming', to: 'top' },
             { op: 'move', place: 'upcoming', to: 'bottom' },
         ] as const) {
-            expect(homeLayoutSchema.safeParse(arrangeHome(edge, [op]).layout).success).toBe(true);
+            const { layout, refused } = arrangeHome(edge, [op]);
+            expect([refused.map((one) => one.why), layout]).toEqual([['no-room'], edge]);
         }
     });
 

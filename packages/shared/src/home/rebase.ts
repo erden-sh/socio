@@ -30,12 +30,6 @@ const sorted = (_: string, value: unknown) =>
 export const sameHome = (a: unknown, b: unknown) => JSON.stringify(a, sorted) === JSON.stringify(b, sorted);
 const byId = <T extends Placed>(list: readonly T[]) => new Map(list.map((item) => [item.id, item]));
 
-/** How many of the blocks left alone come before `id`. */
-function position(list: readonly Placed[], id: string, alone: ReadonlySet<string>): number {
-    const at = list.findIndex((item) => item.id === id);
-    return list.slice(0, at).filter((item) => alone.has(item.id)).length;
-}
-
 /**
  * One list of the document after the change, over `latest`. A block the
  * change removed goes; one it added is put in; one it touched is as the
@@ -52,14 +46,17 @@ function merge<T extends Placed>(
     const before = byId(base);
     const after = byId(next);
     const stored = byId(latest);
-    const alone = new Set(
-        base.map((item) => item.id).filter((id) => after.has(id) && stored.has(id) && !touched.has(id)),
-    );
+    // A touched block moved if it changed sides with another: one left alone, or another touched.
+    const inBoth = (id: string) => before.has(id) && after.has(id) && stored.has(id);
+    const was = base.map((item) => item.id).filter(inBoth);
+    const now = next.map((item) => item.id).filter(inBoth);
+    const earlier = new Map(was.map((id, index) => [id, index]));
     const moved = new Set(
-        next
-            .map((item) => item.id)
-            .filter((id) => touched.has(id) && before.has(id) && stored.has(id))
-            .filter((id) => position(base, id, alone) !== position(next, id, alone)),
+        now.filter(
+            (id, index) =>
+                touched.has(id) &&
+                now.some((other, at) => other !== id && at < index !== earlier.get(other)! < earlier.get(id)!),
+        ),
     );
     /** What the change did to this block itself, where it differs from before. */
     const mine = (item: T) =>

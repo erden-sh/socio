@@ -28,7 +28,7 @@ export const homeOpSchema = z.discriminatedUnion('op', [
 export type HomeOp = z.infer<typeof homeOpSchema>;
 
 /** Why an operation changed nothing. */
-export type HomeOpRefusal = 'not-on-home' | 'already-on-home' | 'several' | 'full' | 'unchanged';
+export type HomeOpRefusal = 'not-on-home' | 'already-on-home' | 'several' | 'full' | 'unchanged' | 'no-room';
 export interface HomeArrangement {
     layout: HomeLayout;
     applied: HomeOp[];
@@ -41,8 +41,8 @@ export interface HomeArrangement {
 const CANVAS_COLUMN = 80;
 const CANVAS_GAP = 20;
 const CANVAS_HEIGHT = 240;
-/** A canvas coordinate or size, kept within what a document may hold. */
-const bounded = (value: number) => Math.max(-10_000, Math.min(10_000, value));
+/** Whether a canvas coordinate is one a document may hold. */
+const holds = (value: number) => Math.abs(value) <= 10_000;
 
 const clean = <T>(value: T) => JSON.parse(JSON.stringify(value)) as T;
 
@@ -68,22 +68,23 @@ export function arrangeHome(layout: HomeLayout, ops: readonly HomeOp[]): HomeArr
                 refused.push({ op, why: taken ? 'already-on-home' : 'full' });
                 continue;
             }
+            // Beside everything on the canvas; refused rather than put on top of something.
+            const beside = canvas?.length
+                ? {
+                      id: op.place,
+                      x: Math.max(...canvas.map((item) => item.x + item.w)) + CANVAS_GAP,
+                      y: Math.min(...canvas.map((item) => item.y)),
+                      w: 6 * CANVAS_COLUMN,
+                      h: CANVAS_HEIGHT,
+                  }
+                : undefined;
+            if (beside && !holds(beside.x)) {
+                refused.push({ op, why: 'no-room' });
+                continue;
+            }
             widgets = [...widgets, { id: op.place, type: op.place }];
             boxed = [...boxed, { id: op.place, span: 6 }];
-            if (canvas?.length) {
-                const right = Math.max(...canvas.map((item) => item.x + item.w));
-                const top = Math.min(...canvas.map((item) => item.y));
-                canvas = [
-                    ...canvas,
-                    {
-                        id: op.place,
-                        x: bounded(right + CANVAS_GAP),
-                        y: top,
-                        w: 6 * CANVAS_COLUMN,
-                        h: CANVAS_HEIGHT,
-                    },
-                ];
-            }
+            canvas = beside ? [...canvas!, beside] : canvas;
             applied.push(op);
             touched.add(op.place);
             continue;
@@ -114,19 +115,19 @@ export function arrangeHome(layout: HomeLayout, ops: readonly HomeOp[]): HomeArr
             // To an end it takes the whole row, so it is plainly first (or last).
             const moved = { ...item, x: 0, span: HOME_COLUMNS };
             boxed = op.to === 'top' ? [moved, ...rest] : [...rest, moved];
-            if (canvas && others.length) {
+            const mine = canvas?.find((one) => one.id === id);
+            if (canvas && mine && others.length) {
+                const y =
+                    op.to === 'top'
+                        ? Math.min(...others.map((o) => o.y)) - mine.h - CANVAS_GAP
+                        : Math.max(...others.map((o) => o.y + o.h)) + CANVAS_GAP;
+                if (!holds(y)) {
+                    boxed = was.boxed;
+                    refused.push({ op, why: 'no-room' });
+                    continue;
+                }
                 canvas = canvas.map((one) =>
-                    one.id === id
-                        ? {
-                              ...one,
-                              x: Math.min(...others.map((o) => o.x)),
-                              y: bounded(
-                                  op.to === 'top'
-                                      ? Math.min(...others.map((o) => o.y)) - one.h - CANVAS_GAP
-                                      : Math.max(...others.map((o) => o.y + o.h)) + CANVAS_GAP,
-                              ),
-                          }
-                        : one,
+                    one.id === id ? { ...one, x: Math.min(...others.map((o) => o.x)), y } : one,
                 );
             }
         }
