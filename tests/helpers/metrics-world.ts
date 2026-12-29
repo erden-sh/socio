@@ -119,6 +119,7 @@ export async function metricsWorld(cleanup: Array<() => unknown>, rows: Array<Re
         socio,
         agent,
         dotId: dot.id,
+        engine: data.engine,
         db: workspace.db,
     };
 }
