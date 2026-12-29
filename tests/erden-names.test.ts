@@ -54,6 +54,42 @@ r:Ink a :Thing .
     expect(parsed).toEqual(expect.arrayContaining(names.map((name) => `https://example.com/${name}`)));
 });
 
+it('reads every base and relative address as Erden’s parser does', async () => {
+    const bases = [
+        'https://example.com/a/b',
+        'https://example.com/a/../b/./c?d=/e#f',
+        'http://example.com:80/a/b/',
+        'https://EXAMPLE.com',
+        'https://example.com/é/%C3%A9/',
+        'urn:x:y',
+    ];
+    const written =
+        '|x|./x|../x|../../../x|x/../y/.|x/..|/x|/x/../y|//other.example.com/x|?q=../z|#f|../Café|Caf\\u00e9|%7Ex'.split(
+            '|',
+        );
+    for (const base of bases) {
+        const file = [`@base <${base}> .`, ...written.map((address) => `<${address}> a <https://example.com/T> .`)];
+        const said = [...file, `@base <../deep/> .`, `@prefix p: <x/../y#> .`, `p:z a <> .`].join('\n');
+        const terms = new Parser({ format: 'text/turtle' }).parse(said).map((quad) => quad.subject.value);
+        const places = await placesOf({ 'a.ttl': said }, new Set(terms));
+        // One statement to a line, from the second; the last is after two declarations.
+        const first = terms.map((term) => terms.indexOf(term) + 2 + (terms.indexOf(term) === written.length ? 2 : 0));
+        expect(
+            terms.map((term) => places.get(term)?.line),
+            base,
+        ).toEqual(first);
+    }
+});
+
+it('tells two addresses apart that a browser takes for one', async () => {
+    const said = `@base <https://example.com/a/b> .
+<../Café> a <https://example.com/Thing> .
+<https://example.com/Caf%C3%A9> a <https://example.com/Thing> .`;
+    const all = ['https://example.com/Café', 'https://example.com/Caf%C3%A9'];
+    const places = await placesOf({ 'a.ttl': said }, new Set(all));
+    expect(all.map((address) => places.get(address)?.line)).toEqual([2, 3]);
+});
+
 it.each(['\n', '\r', '\r\n'])('counts the lines that end with %j', async (end) => {
     const file = ['@prefix : <https://example.com/words#> .', '# :Pen', '', ':Pen a :Thing .'].join(end);
     const places = await placesOf({ 'a.ttl': file }, new Set(['https://example.com/words#Pen']));

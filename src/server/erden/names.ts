@@ -6,6 +6,8 @@
  */
 import { setImmediate } from 'node:timers/promises';
 
+import { Parser } from 'n3';
+
 import { ERDEN_SHAPES_SUFFIX } from '@socio/shared/erden/api';
 
 /** Turtle's pieces: strings and comments, addresses, punctuation, and all else, a name or a number with the dot after it. */
@@ -117,29 +119,23 @@ export async function knownNames(
     return known;
 }
 
-/** The longest base put together from others, and the longest address with `../` in it: a file can have thousands of either. */
+/** The longest base and address together that are looked at: the parser takes long over longer ones. */
 const MAX_JOINED = 2_000;
 
-/** What an address means where `base` holds (RFC 3986), as Erden's parser reads it. */
-function against(base: string) {
-    const whole = base.replace(/#[^]*$/, '');
-    const path = whole.replace(/\?[^]*$/, '');
-    const root = /^[^:/?#]+:(?:\/\/[^/?#]*)?/.exec(path)?.[0] ?? '';
-    const folder = path.slice(0, Math.max(path.lastIndexOf('/') + 1, root.length));
-    return (address: string): string | undefined => {
-        if (/^[a-z][a-z\d+.-]*:/i.test(address)) {
-            return address;
-        }
-        const full = address.startsWith('//')
-            ? root.slice(0, root.indexOf(':') + 1) + address
-            : address === '' || address.startsWith('#')
-              ? whole + address
-              : (address.startsWith('/') ? root : address.startsWith('?') ? path : folder) + address;
-        if (!/(?:^|\/)\.\.?(?:[/?#]|$)/.test(address)) {
-            return full;
-        }
-        return full.length <= MAX_JOINED && URL.canParse(full) ? new URL(full).href : undefined;
-    };
+/** What an address in a file means where `base` holds: Erden's parser is asked, in a text of one statement. */
+function resolved(piece: string, base: string): string | undefined {
+    const written = addressOf(piece);
+    if (/^[a-z][a-z\d+.-]*:/i.test(written)) {
+        return written;
+    }
+    if (base.length + piece.length > MAX_JOINED) {
+        return undefined;
+    }
+    try {
+        return new Parser({ format: 'text/turtle', baseIRI: base }).parse(`${piece} a <x:x> .`)[0]!.subject.value;
+    } catch {
+        return undefined;
+    }
 }
 
 export interface Place {
@@ -161,7 +157,7 @@ export async function placesOf(
     const longest = [...addresses].reduce((most, { length }) => Math.max(most, length), 0);
     for (const [file, turtle] of addresses.size ? Object.entries(files) : []) {
         const prefixes = new Map<string, string>();
-        let resolved = against('');
+        let base = '';
         /** Whether a statement begins here; in a declaration, whose address comes next. */
         let begins = true;
         let declares: 'base' | 'prefix' | undefined;
@@ -185,10 +181,9 @@ export async function placesOf(
                 continue;
             }
             if (declares) {
-                const written = addressOf(piece);
-                const declared = resolved(written) ?? '';
+                const declared = resolved(piece, base) ?? '';
                 if (declares === 'base') {
-                    resolved = against(declared === written || declared.length <= MAX_JOINED ? declared : '');
+                    base = declared;
                 } else {
                     prefixes.set(prefix!, declared);
                 }
@@ -198,7 +193,7 @@ export async function placesOf(
             }
             const colon = piece.indexOf(':');
             const address = piece.startsWith('<')
-                ? resolved(addressOf(piece))
+                ? resolved(piece, base)
                 : colon < 0 || /^["']/.test(piece)
                   ? undefined
                   : (prefixes.get(piece.slice(0, colon + 1)) ?? '') + localName(piece);
