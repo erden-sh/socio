@@ -129,6 +129,7 @@ import type { FileMovesShape, LocalMigrationResult, LocalObjectStoreShape, Resea
 
 import { partsDir, STAGING_DIR, stagedPath, type AnalyticalTable } from './analytics/declare.js';
 import type { StageAnswer, WorkerJob } from './analytics/ipc.js';
+import type { Turn } from './analytics/line.js';
 import { DatasetAnalytics } from './analytics/process.js';
 import { DataApiTokens, type DataApiTokenAuditLine } from './api-tokens.js';
 import type {
@@ -158,7 +159,7 @@ import type {
     DataFile,
     Dataset,
 } from './contract.js';
-import { DEFAULT_DATA_LIMITS, type DataLimits } from './contract.js';
+import { ANALYTICS_KILL_MS, DEFAULT_DATA_LIMITS, type DataLimits } from './contract.js';
 import { datasetFileName, datasetFilePath, datasetFileType, UploadRate } from './dataset-files.js';
 import { readProblems, tablesAfter } from './domain/plugin-needs.js';
 import type {
@@ -477,9 +478,6 @@ interface RateScope {
     /** A later try: it is not charged again for what the first one paid. */
     replaying: boolean;
 }
-
-/** How long after an analytical query's limit its process is killed, when interrupting it didn't stop it. */
-const ANALYTICS_KILL_MS = 5_000;
 
 export class DataSpace implements DataSpaceShape {
     /** The limits in force: an admin's, over the environment's, over the defaults. */
@@ -5652,7 +5650,11 @@ export class DataSpace implements DataSpaceShape {
         const text = sql.replace(/\s+/g, ' ');
         try {
             this.analyticalReach(actor, row, 'read');
-            const result = await this.runAnalyticsQuery(row, sql, params, maxRows);
+            const turn: Turn =
+                actor.kind === 'user'
+                    ? { of: actor.userId, asks: 'person' }
+                    : { of: `${actor.kind} ${row.id}`, asks: 'agent' };
+            const result = await this.runAnalyticsQuery(row, sql, params, maxRows, false, turn);
             this.audit(actor, 'analytics_query', 'ok', {
                 area,
                 datasetId: row.id,
@@ -5695,6 +5697,7 @@ export class DataSpace implements DataSpaceShape {
         params: Array<string | number | null>,
         plugin?: string,
         scheduled?: ScheduledReads,
+        turn?: Turn,
     ): Promise<QueryResult & { dataset: string; datasetId: string }> {
         let actor: Extract<DataActor, { kind: 'user' | 'dot' }>;
         let row: DatasetRow;
@@ -5721,8 +5724,9 @@ export class DataSpace implements DataSpaceShape {
                     'dataspace.analytics_off',
                 );
             }
-            // A scheduled read never queues, before people's or past its own time: it is tried again later.
-            const result = await this.runAnalyticsQuery(row, sql, params, undefined, true, !scheduled);
+            // A scheduled read never waits, before people's or past its own time: it is tried again later.
+            const place: Turn | undefined = turn ?? (scheduled ? { of: 'schedule', asks: 'schedule' } : undefined);
+            const result = await this.runAnalyticsQuery(row, sql, params, undefined, true, place);
             this.auditRead(actor, 'analytics_query', {
                 datasetId: row.id,
                 target: row.name,
@@ -5785,7 +5789,7 @@ export class DataSpace implements DataSpaceShape {
         params: Array<string | number | boolean | null>,
         maxRows?: number,
         numbersAsDouble = false,
-        wait = true,
+        turn?: Turn,
     ) {
         const limits = this.limits;
         return this.analytics.run<QueryResult>(
@@ -5806,7 +5810,7 @@ export class DataSpace implements DataSpaceShape {
             {
                 timeoutMs: limits.analyticsQueryTimeoutMs + ANALYTICS_KILL_MS,
                 concurrency: limits.analyticsQueryConcurrency,
-                wait,
+                ...(turn ? { turn } : {}),
             },
         );
     }
