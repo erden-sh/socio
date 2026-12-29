@@ -4,10 +4,13 @@
  */
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { getCookie } from 'hono/cookie';
 import type { z } from 'zod';
 
 import { requireFlag, type FlagGate } from '@socio/foundation/flags/guard';
 import type { AppEnv } from '@socio/foundation/http/app-env';
+import { LOCALE_COOKIE, resolveRequestLocale } from '@socio/i18n/negotiate';
+import { PSEUDO_LOCALE, SUPPORTED_LOCALES } from '@socio/i18n/registry';
 import {
     archiveErdenProjectBody,
     checkErdenProjectBody,
@@ -35,6 +38,23 @@ const parsed = <T>(schema: z.ZodType<T>, input: unknown): T => {
     }
     return read.data;
 };
+
+/** The save asked for, or the newest. */
+const askedRevision = (c: Context) => {
+    const revision = c.req.query('revision');
+    if (revision !== undefined && !/^[1-9]\d{0,8}$/.test(revision)) {
+        throw badRequest();
+    }
+    return revision === undefined ? undefined : Number(revision);
+};
+
+/** Any language Socio knows, offered yet or not: a project may have words in it. */
+const LANGUAGES = SUPPORTED_LOCALES.filter((locale) => locale !== PSEUDO_LOCALE);
+const localeOf = (c: Context) =>
+    resolveRequestLocale(
+        { cookie: getCookie(c, LOCALE_COOKIE) ?? null, acceptLanguage: c.req.header('Accept-Language') ?? null },
+        LANGUAGES,
+    );
 
 export function erdenRoutes(service: ErdenProjects, flags: FlagGate) {
     const app = new Hono<AppEnv>();
@@ -72,13 +92,11 @@ export function erdenRoutes(service: ErdenProjects, flags: FlagGate) {
     );
     app.get(
         `${AT}/:id`,
-        answer((c, userId) => {
-            const revision = c.req.query('revision');
-            if (revision !== undefined && !/^[1-9]\d{0,8}$/.test(revision)) {
-                throw badRequest();
-            }
-            return service.read(userId, c.req.param('id')!, revision === undefined ? undefined : Number(revision));
-        }),
+        answer((c, userId) => service.read(userId, c.req.param('id')!, askedRevision(c))),
+    );
+    app.get(
+        `${AT}/:id/words`,
+        answer((c, userId) => service.inWords(userId, c.req.param('id')!, localeOf(c), askedRevision(c))),
     );
     app.put(
         `${AT}/:id`,

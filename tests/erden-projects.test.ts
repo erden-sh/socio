@@ -396,7 +396,7 @@ it('refuses a file that needs too much memory, and one that is too slow, each fo
     expect(child.spawnargs).toContain('--max-old-space-size=256');
     let said = '';
     child.stderr!.on('data', (chunk) => (said = (said + chunk).slice(-20_000)));
-    child.send({ 'a.ttl': up });
+    child.send({ files: { 'a.ttl': up } });
     const signal = await new Promise((resolve) => child.once('close', (_, by) => resolve(by)));
     expect(signal).toBe('SIGABRT');
     expect(said).toContain('JavaScript heap out of memory');
