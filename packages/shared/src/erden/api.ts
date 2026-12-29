@@ -52,6 +52,10 @@ export interface ErdenProjectSummary {
     archivedAt: number | null;
 }
 export interface ErdenProject extends ErdenProjectSummary {
+    /** The revision `files` is from: an earlier one when that was asked for, so a save based on it conflicts. */
+    revision: number;
+    /** The project's newest revision, which its name and the rest are from. */
+    latestRevision: number;
     files: Record<string, string>;
     /** Whether the person asking may change it. */
     canEdit: boolean;

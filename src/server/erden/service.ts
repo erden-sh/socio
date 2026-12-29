@@ -86,8 +86,10 @@ export class ErdenProjects {
         if (revision !== undefined && (revision < 1 || revision > project.revision)) {
             throw new ErdenProjectError('There is no such project.', 404, ERDEN_PROJECT_CODES.notFound);
         }
-        const files = await this.ports.repo.files(id, revision ?? project.revision);
-        return { ...summary(project), files, canEdit: this.mayEdit(userId) };
+        const { revision: latestRevision } = project;
+        const shown = revision ?? latestRevision;
+        const files = await this.ports.repo.files(id, shown);
+        return { ...summary(project), revision: shown, latestRevision, files, canEdit: this.mayEdit(userId) };
     }
 
     async saves(id: string): Promise<ErdenProjectSave[]> {
@@ -111,6 +113,8 @@ export class ErdenProjects {
         await this.readable(files);
         const id = randomUUID();
         await this.ports.repo.together(async () => {
+            // Again: they may have stopped being an admin while the files were read.
+            this.editor(userId);
             const max = ERDEN_PROJECT_LIMITS.projects;
             if ((await this.ports.repo.all()).length >= max) {
                 throw new ErdenProjectError(
