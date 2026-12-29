@@ -30,15 +30,16 @@ export function measureLabel(name: string): string {
 }
 
 /** Taken away instead of added; a whole number that came as its digits stays exact. */
-function negated(value: SpecCell): SpecCell {
+export function negated<T extends SpecCell>(value: T): T;
+export function negated(value: SpecCell): SpecCell {
     if (typeof value === 'string') {
-        return value.startsWith('-') ? value.slice(1) : `-${value}`;
+        return value.startsWith('-') ? value.slice(1) : value === '0' ? value : `-${value}`;
     }
     return typeof value === 'number' && value !== 0 ? -value : value;
 }
 
 /** An expression that only adds and takes away, as its names and signs; undefined for any other. */
-function terms(expr: MeasureExpr, sign: 1 | -1 = 1): Array<{ name: string; sign: 1 | -1 }> | undefined {
+export function terms(expr: MeasureExpr, sign: 1 | -1 = 1): Array<{ name: string; sign: 1 | -1 }> | undefined {
     if (typeof expr === 'string') {
         return [{ name: expr, sign }];
     }
