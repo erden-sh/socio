@@ -82,10 +82,17 @@ export async function metricsWorld(cleanup: Array<() => unknown>) {
     /** The versions a dashboard Bob can open uses (slice 9's port). */
     const onBobsDashboard: MetricPin[] = [];
     const repo = new SqliteMetrics(sqliteData(workspace.db));
-    const specs = Context.get(edge.services, DataSpecs);
+    const live = Context.get(edge.services, DataSpecs);
+    /** Who has left the workspace, and who is an admin of it. */
+    const left = new Set<string>();
+    const admins = new Set<string>();
+    const audited: unknown[] = [];
+    const specs = { ...live, activePeople: () => live.activePeople().filter((id) => !left.has(id)) };
     const service = new Metrics({
         repo,
         specs,
+        isAdmin: (userId) => admins.has(userId),
+        audit: (entry) => audited.push(entry),
         onDashboard: async (reader, pin) =>
             reader.userId === 'bob' &&
             onBobsDashboard.some((p) => p.metric === pin.metric && p.version === pin.version),
@@ -101,6 +108,9 @@ export async function metricsWorld(cleanup: Array<() => unknown>) {
         share,
         declare,
         onBobsDashboard,
+        left,
+        admins,
+        audited,
         socio,
         agent,
         dotId: dot.id,
@@ -174,3 +184,6 @@ export const problems = async (work: Promise<unknown>) => {
     return error.extra!.problems!.map((p) => `${p.path} ${p.code}`);
 };
 export const NOT_FOUND = { status: 404, code: 'metrics.not_found', message: 'There is no such metric.', extra: {} };
+/** The owner's publish of a draft, as the service checks it. */
+export const publishMetric = (f: MetricsWorld, name: string, version: number, baseRevision: number) =>
+    f.service.publish('alice', name, { version, baseRevision });

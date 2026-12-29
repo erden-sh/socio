@@ -1,5 +1,6 @@
 {
     "archived": "Metrics: its owner tried to change or publish a metric they had archived (taken out of use). Restoring it makes it usable again.",
+    "bad_request": "Metrics: an app or agent sent a request in the wrong shape. Seen by integrations and developers more than people.",
     "check_limit": "Metrics: a person, or an agent acting for them, checked metric definitions too often. {{max}}: the most checks a minute.",
     "conflict": "Metrics: a person or an agent saved, published or archived a metric that changed after they opened it. Nothing was saved.",
     "draft_exists": "Metrics: its owner tried to give a published metric a new meaning, which makes a new draft version, while another draft version is waiting. {{version}}: the waiting draft's version number.",
@@ -7,5 +8,9 @@
     "drafts_only": "Metrics: a connected agent or a socio tried to change the label or description of a published metric, which has no draft step. Usually read by the agent.",
     "forbidden": "Metrics: a person tried to change, publish or archive a metric someone else owns.",
     "invalid": "Metrics: a metric's definition has problems, so it wasn't saved or published; each problem is listed beside it (in English, with where it is).",
-    "not_found": "Metrics: a person asked for a metric or a version of one that doesn't exist or that they can't see. A metric is a number defined once for the workspace, such as net sales."
+    "not_found": "Metrics: a person asked for a metric or a version of one that doesn't exist or that they can't see. A metric is a number defined once for the workspace, such as net sales.",
+    "not_its_draft": "Metrics: a connected agent or a socio tried to throw away a draft that the person, or another agent, also worked on. Usually read by the agent.",
+    "not_yours": "Metrics: a person tried to become the owner of someone else's metric. Only an admin who can read the dataset behind the metric can do that, and only after the owner's account is deactivated or removed, or the owner lost access to that dataset.",
+    "published": "Metrics: someone tried to throw away a version that is already published. Published versions stay; archiving takes the whole metric out of use.",
+    "too_large": "Metrics: a metric's definition over the size limit (64 KB) was sent; usually made by an agent or an app."
 }

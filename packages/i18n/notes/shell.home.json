@@ -154,5 +154,11 @@
     "now.chooser.later": "Accessible label of a button that reorders shortcuts.",
     "now.chooser.remove": "Accessible label of a button that takes a shortcut off the list.",
     "now.chooser.moved": "Announced to screen readers after a shortcut is moved.",
-    "now.did-not-fit": "Shown when a block couldn’t be added because Home already holds as many as it can."
+    "now.did-not-fit": "Shown when a block couldn’t be added because Home already holds as many as it can.",
+    "now.chooser.unavailable": "Stands for a saved shortcut the person can’t open at the moment.",
+    "now.menu.taller": "Menu item: make the block taller.",
+    "now.menu.shorter": "Menu item: make the block shorter.",
+    "now.gallery.full": "Shown in the Add panel when Home holds as many blocks as it can.",
+    "now.proposal.partly": "The chat card after Keep, when some of the proposed changes no longer fit.",
+    "now.proposal.nothing": "The chat card after Keep, when none of the proposed changes apply any more."
 }

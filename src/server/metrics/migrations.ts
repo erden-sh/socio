@@ -10,10 +10,15 @@ import { MODULE_IDS } from '@socio/shared/modules';
  *   started from.
  * - `metric_versions`: a version is one meaning; `publishedAt` is when it
  *   stopped changing, `publishedRevision` the save that went live then.
- * - `metric_revisions`: every save, never updated or deleted. A version reads
+ * - `metric_revisions`: every save, never updated. Only a draft its owner
+ *   discards is deleted, and a metric nobody published when its owner is purged. A version reads
  *   as its newest one, so a wording edit to a published version is one more
  *   row here and the words it replaced stay. `unit` is what its figures were
  *   in when it was saved: a column's settings can change under it.
+ * - `metric_freed_names`: the last revision of a metric its owner discarded
+ *   whole. Their next one of that name goes on from it, so a request meant for
+ *   the old one can't change the new. Nobody else's does: that would tell them
+ *   the name was used before.
  */
 export const metricsSchema: SchemaSet = {
     id: MODULE_IDS.metrics,
@@ -53,6 +58,16 @@ export const metricsSchema: SchemaSet = {
       );
       CREATE INDEX metric_revisions_version ON metric_revisions(metric, version, revision);
       CREATE INDEX metric_revisions_formula ON metric_revisions(formula);`,
+        },
+        {
+            version: 2,
+            name: 'names of discarded metrics, and where their revisions ended',
+            up: `CREATE TABLE metric_freed_names(
+        name TEXT NOT NULL COLLATE NOCASE,
+        ownerUserId TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK(revision > 0),
+        PRIMARY KEY(name, ownerUserId)
+      );`,
         },
     ],
 };

@@ -4,7 +4,12 @@ import { z } from 'zod';
 
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import { arrangeHome, homeOpSchema } from '@socio/shared/home/arrange';
-import { defaultHomeLayout, HOME_LAYOUT_VERSION, type StoredHomeLayout } from '@socio/shared/home/layout';
+import {
+    defaultHomeLayout,
+    HOME_LAYOUT_VERSION,
+    type HomeLayout,
+    type StoredHomeLayout,
+} from '@socio/shared/home/layout';
 
 /**
  * `arrange_home`: a socio proposes changes to the Home of the person it acts
@@ -12,6 +17,8 @@ import { defaultHomeLayout, HOME_LAYOUT_VERSION, type StoredHomeLayout } from '@
  * and keeping replays the operations on their Home as it is then.
  */
 export function arrangeHomeTool(home: (userId: string) => StoredHomeLayout | undefined, turn: DotTurn) {
+    /** The Home as this turn's proposals have it so far: a later call builds on an earlier one. */
+    let draft: HomeLayout | undefined;
     return defineTool({
         name: 'arrange_home',
         description: [
@@ -30,7 +37,8 @@ export function arrangeHomeTool(home: (userId: string) => StoredHomeLayout | und
             if (stored && (stored.version as number) > HOME_LAYOUT_VERSION) {
                 return { error: 'This Home was saved by a newer version of Socio and cannot be changed here.' };
             }
-            const { layout, applied, refused } = arrangeHome(stored ?? defaultHomeLayout(), operations);
+            const { layout, applied, refused } = arrangeHome(draft ?? stored ?? defaultHomeLayout(), operations);
+            draft = layout;
             return {
                 operations: applied,
                 refused,
