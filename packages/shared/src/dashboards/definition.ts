@@ -437,7 +437,12 @@ export const shareCheck = z
                         })
                         .strict(),
                 ]),
-                max: z.number().min(0).lt(1, 'Write the limit as a fraction below 1: 0.02 is 2%.'),
+                max: z
+                    .number()
+                    .min(0)
+                    .lt(1, 'Write the limit as a fraction below 1: 0.02 is 2%.')
+                    // So a limit always shows exactly (`formatLimit`), and a share beside it reads true.
+                    .refine((max) => Number(max.toFixed(10)) === max, 'Use at most 10 digits after the point.'),
                 filter: z.unknown().optional(),
                 time: z.unknown().optional(),
                 window: z.unknown().optional(),
@@ -571,7 +576,7 @@ const CHECK_FIELD_HELP: Record<string, Record<string, string>> = {
         where: 'The condition of the rows that count against the limit, such as an empty region.',
         of: 'What the share is of: the rows, or the sum of a field.',
         field: 'A number field whose amounts are all positive or all negative.',
-        max: 'The largest share that passes, as a fraction below 1: 0.02 is 2%.',
+        max: 'The largest share that passes, as a fraction below 1, with at most 10 digits after the point: 0.02 is 2%.',
         filter: 'The rows to look at; all without it.',
         time: 'The date field the window reads.',
         window: 'The dates to look at; all without it.',
