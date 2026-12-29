@@ -56,6 +56,7 @@ const rows = Array.from({ length: 600 }, (_, id) => ({
     booked_at: instant(),
     paid_on: one([true, true, true, false]) ? instant().slice(0, 10) : one([null, ...FAR]),
     booked_on: instant().slice(0, 10),
+    far_at: one([instant(), ...FAR.flatMap((day) => [`${day}T00:00:00.000Z`, `${day}T23:59:59.999Z`])]),
     region: one(['East', 'West', '', null]),
     amount: one([null, below(1000)]),
     checked: one([true, false]),
@@ -66,6 +67,7 @@ const TABLE = {
         { name: 'id', type: 'INTEGER' as const },
         { name: 'paid_at', type: 'DATETIME' as const },
         { name: 'booked_at', type: 'DATETIME' as const },
+        { name: 'far_at', type: 'DATETIME' as const },
         { name: 'paid_on', type: 'TEXT' as const, analyticalType: 'DATE' },
         { name: 'booked_on', type: 'TEXT' as const, analyticalType: 'DATE' },
         { name: 'region', type: 'TEXT' as const },
@@ -165,8 +167,8 @@ it('gives the same answers over random dates, zones, windows and groupings', asy
                 ...(random() < 0.3 ? { verified: { field: 'checked', op: 'is', value: true } } : {}),
             },
         });
-        // A balance since the start still ends with the last day shown.
-        expect(near).toBe(true);
+        // A balance since the start reads all there is.
+        expect(near).toBe(!running.some((m) => !('from' in (m as { running: object }).running)));
     }
 });
 
@@ -184,7 +186,12 @@ it('leaves alone what counts rows of other days, or whose dates aren’t stored 
     }
     expect(DUCKDB.nearDays!('t."x"', 'TEXT', { from: '2026-11-01', to: null })).toBeUndefined();
     expect(DUCKDB.nearDays!('t."x"', 'INTEGER', { from: '2026-11-01', to: null })).toBeUndefined();
-    expect(DUCKDB.nearDays!('t."x"', 'DATE', { from: '0001-01-01', to: '9999-12-31' })).toBeUndefined();
+    for (const from of [null, '0001-01-01', '1000-12-31', '9000-01-01']) {
+        expect(DUCKDB.nearDays!('t."x"', 'TIMESTAMP', { from, to: '2026-12-31' })).toBeUndefined();
+    }
+    expect(DUCKDB.nearDays!('t."x"', 'DATE', { from: '1001-01-01', to: '9999-12-31' })).toBe(
+        `t."x" >= DATE '1000-12-31'`,
+    );
     expect(DUCKDB.nearDays!('t."x"', 'DATE', { from: '2026-03-01', to: '2026-12-31' })).toBe(
         `t."x" >= DATE '2026-02-28' AND t."x" < DATE '2027-01-02'`,
     );
@@ -192,16 +199,46 @@ it('leaves alone what counts rows of other days, or whose dates aren’t stored 
 
 it('gives the same answers at the ends of the calendar', async () => {
     // A query's days start with the year 100; the rows go back to the first.
-    const asked = FAR.filter((day) => day >= '0100');
+    const asked = [...FAR.filter((day) => day >= '0100'), '1001-01-01', '1001-12-31'].sort();
     for (const from of asked) {
         for (const to of asked.filter((day) => day >= from)) {
-            await twice({
-                time: { field: 'paid_on' },
-                window: { between: [from, to] },
-                measures: [sum, count],
-                timeZone: one(ZONES),
-            });
+            for (const field of ['paid_on', 'far_at']) {
+                await twice({
+                    time: { field },
+                    window: { between: [from, to] },
+                    measures: [sum, count],
+                    timeZone: one(ZONES),
+                });
+            }
         }
+    }
+});
+
+it('gives the same answers where an instant’s day is in the year 10000', async () => {
+    // As text, that day comes between the years 1000 and 1001, and before today.
+    for (const timeZone of ['Asia/Kathmandu', 'Pacific/Kiritimati', 'Europe/Paris', 'Etc/GMT+12']) {
+        const time = { field: 'far_at' };
+        for (const window of [
+            { between: ['1000-01-01', '1001-12-31'] },
+            { between: ['1001-01-01', '1001-12-31'] },
+            { between: ['2026-11-01', '2026-11-30'] },
+        ]) {
+            await twice({ time, window, measures: [sum, count], timeZone });
+        }
+        const balance = { name: 'balance', running: { of: 'total' } };
+        const month = { between: ['2026-11-01', '2026-11-30'] };
+        await twice({
+            time: { ...time, bucket: 'month' },
+            window: month,
+            measures: [sum, balance],
+            timeZone,
+        });
+        await twice({
+            time,
+            windows: [month, { between: ['1000-01-01', '1001-12-31'] }],
+            measures: [sum, count],
+            timeZone,
+        });
     }
 });
 
