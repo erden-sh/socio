@@ -151,6 +151,11 @@ export class ErdenRunner {
         }
     }
 
+    /** Whether the program is here, on a system it can be shut in on. Only a check says whether it works. */
+    installed(): boolean {
+        return !!(this.options.bin ?? erdenBin()) && !!confined([], LIMITS);
+    }
+
     /** Stops the check that runs and refuses the rest. */
     close() {
         this.closed = true;
@@ -501,7 +506,8 @@ function refusalOf({ stderr }: Ran): { problem?: ErdenProblem } {
             }
             const why = code === 'SHACL_REFUSED' && String(message).split('(shapes-invalid): ')[1];
             if (why) {
-                return { problem: { kind: 'rule_invalid', message: `A rule can’t be read: ${why.slice(0, 500)}` } };
+                const said = why.slice(0, 500);
+                return { problem: { kind: 'rule_invalid', why: said, message: `A rule can’t be read: ${said}` } };
             }
         }
     } catch {

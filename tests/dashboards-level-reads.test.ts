@@ -81,8 +81,9 @@ async function world(workspaceTimeZone = 'UTC') {
                   : { state: kept, figure: null, groups: null }),
         });
     /** A dashboard everyone sees, over one block's query. */
-    const make = async (query: Json, more: Json = {}) => {
-        const names = (query.metrics as string[] | undefined) ?? [query.metric as string];
+    const make = async (query: Json, more: Json = {}, detail?: Json) => {
+        const named = (one: Json) => (one.metrics as string[] | undefined) ?? [one.metric as string];
+        const names = [...new Set([...named(query), ...(detail ? named(detail) : [])])];
         const definition = {
             schema: 1,
             title: 'Acme',
@@ -109,6 +110,16 @@ async function world(workspaceTimeZone = 'UTC') {
             query: query as never,
             tiles: names.map((measure) => ({ measure })),
         };
+        if (detail) {
+            definition.blocks.b = {
+                type: 'table',
+                title: 'B',
+                query,
+                label: { column: 'region', label: 'Region' },
+                columns: named(query).map((column) => ({ column })),
+                detail: { query: detail },
+            } as never;
+        }
         f.db
             .prepare("UPDATE dashboards SET status = 'published', spaceId = 's1', definition = ? WHERE id = ?")
             .run(JSON.stringify(definition), dashboard.id);
@@ -294,4 +305,29 @@ it('stands beside a metric counted over the same dates', async () => {
     const both = { metrics: ['open_orders', 'gross_sales'], window: NOVEMBER };
     const got = await f.result(await f.make(both));
     expect(got.totals).toEqual({ open_orders: 450, gross_sales: 740 });
+});
+
+it('opens a row of a past table to its own figures, and to none of a level’s past', async () => {
+    const f = await world();
+    const region = { ...open, window: NOVEMBER, groupBy: ['region'] };
+    await f.keep('2026-11-30', 450);
+    await f.keep('2026-11-30', [
+        { group: 'n', value: 400 },
+        { group: null, value: 30 },
+        { group: null, value: 20, other: true },
+    ]);
+    const openRow = async (id: string, row: unknown[]) =>
+        (await f.dashboards.detail('alice', id, { block: 'b', row: JSON.stringify(row) } as never)).answer;
+    const sales = await f.make(region, {}, { metric: 'gross_sales', window: NOVEMBER });
+    expect(await openRow(sales, ['n'])).toMatchObject({ status: 'ok', result: { totals: { gross_sales: 500 } } });
+    expect(await openRow(sales, [null])).toMatchObject({ status: 'ok', result: { totals: { gross_sales: 200 } } });
+    // Several values together: no rows are theirs alone.
+    await expect(openRow(sales, [null, { other: true }])).rejects.toMatchObject({ code: 'dashboards.no_detail' });
+    f.runs.mockClear();
+    expect(await openRow(await f.make(region, {}, { ...open, window: NOVEMBER }), ['n'])).toMatchObject({
+        status: 'ok',
+        result: { totals: { open_orders: null }, totalsEmpty: { open_orders: 'not_sampled' } },
+    });
+    // Today's figure isn't even read for it.
+    expect(f.runs).not.toHaveBeenCalled();
 });

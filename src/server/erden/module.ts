@@ -21,6 +21,7 @@ export const erdenModule: ServerModule = {
                 !people.isDeactivated(userId) &&
                 people.users().some((user) => user.id === userId && user.role === 'admin'),
             check: (...asked) => services.get(ErdenChecks).project(...asked),
+            canCheck: () => services.get(ErdenChecks).installed(),
             names: () => new Map(people.users().map((user) => [user.id, user.name])),
         });
         return erdenRoutes(service, services.get(Flags));

@@ -10,12 +10,12 @@ import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Context } from 'effect';
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
 import type { DotTurn } from '@socio/foundation/turns/turn';
-import type { DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
+import type { DashboardDetailResponse, DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
 import type { DashboardExplainResponse } from '@socio/shared/dashboards/explain';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 import type { MetricTry } from '@socio/shared/metrics/api';
@@ -203,9 +203,12 @@ async function makeWorld() {
         await alice(`/metrics/${name}/publish`, { version: 1, baseRevision: 1 });
     }
     /** A dashboard of Alice's; its blocks name metrics at version 1. */
-    const make = async (blocks: Json) => {
+    const make = async (blocks: Json, sources: Json = {}) => {
         const names = new Set<string>();
-        for (const { query } of Object.values(blocks) as Array<{ query: Json }>) {
+        const queries = (Object.values(blocks) as Array<{ query: Json; detail?: { query: Json } }>).flatMap(
+            ({ query, detail }) => [query, ...(detail ? [detail.query] : [])],
+        );
+        for (const query of queries) {
             for (const name of (query.metrics as string[] | undefined) ?? [query.metric as string | undefined]) {
                 if (name) {
                     names.add(name);
@@ -215,7 +218,7 @@ async function makeWorld() {
         const definition = {
             schema: 1,
             title: 'Acme',
-            sources: {},
+            sources,
             metrics: Object.fromEntries([...names].map((name) => [name, { version: 1 }])),
             layout: { rows: Object.keys(blocks).map((name) => ({ blocks: [name] })) },
             blocks,
@@ -363,6 +366,158 @@ it('gives a person, their socio and their connected agent the same figures', asy
             },
         ]);
     }
+});
+
+describe('a row opened to its detail', () => {
+    const NINETY = { between: ['2025-10-01', '2025-11-30'] };
+    const FIGURES = ['sales', 'refunds', 'refund_rate'];
+    const table = (query: Json, detail: Json, label = 'region') => ({
+        type: 'table',
+        title: 'Table',
+        query,
+        label: { column: label, label: 'Row' },
+        columns: [
+            query.source
+                ? { column: 'total', label: 'Total' }
+                : { column: (query.metrics as string[] | undefined)?.[0] ?? (query.metric as string) },
+        ],
+        detail: { query: detail },
+    });
+    const open = async (id: string, row: unknown[], as = f.alice) =>
+        (await as<DashboardDetailResponse>(`/dashboards/${id}/detail`, { block: 'b', row: JSON.stringify(row) }))
+            .answer;
+    const rowsOf = (answer: DashboardDetailResponse['answer']) => {
+        expect(answer).toMatchObject({ status: 'ok' });
+        return (answer as { result: SpecResult }).result.rows.map(({ values }) => values);
+    };
+
+    it('shows the same metrics of that row alone, which add up to it', async () => {
+        const id = await f.make({
+            b: table(
+                { metrics: FIGURES, window: NOVEMBER, groupBy: ['region'] },
+                { metrics: FIGURES, window: NOVEMBER, bucket: 'day' },
+            ),
+        });
+        const answer = await open(id, ['West']);
+        const days = rowsOf(answer).filter(({ sales, refunds }) => sales || refunds);
+        expect(days).toEqual([
+            { time: '2025-11-02', sales: 1000, refunds: 0, refund_rate: 0 },
+            { time: '2025-11-03', sales: 600, refunds: 200, refund_rate: 200 / 600 },
+        ]);
+        // The table's own row: 1600, 200 and an eighth.
+        expect((answer as { result: SpecResult }).result.totals).toEqual({
+            sales: 1600,
+            refunds: 200,
+            refund_rate: 0.125,
+        });
+        // A row without a region is one of its own, and one that isn't there is said to be gone.
+        expect(rowsOf(await open(id, [null])).filter(({ refunds }) => refunds)).toMatchObject([{ refunds: 10 }]);
+        const gone = f.alice(`/dashboards/${id}/detail`, { block: 'b', row: '["Nowhere"]' }, 404);
+        expect(await gone).toMatchObject({ code: 'dashboards.row_not_found' });
+    });
+
+    it('opens a month by each metric’s own dates, and compares it with the month before', async () => {
+        const id = await f.make({
+            b: table(
+                { metrics: ['sales', 'refunds'], window: NINETY, bucket: 'month' },
+                { metrics: ['sales', 'refunds'], window: NINETY, groupBy: ['region'] },
+                'time',
+            ),
+        });
+        expect(rowsOf(await open(id, ['2025-10-01']))).toEqual([{ region: 'East', sales: 70, refunds: 0 }]);
+        // Three months beside the three before: November stands beside August, wherever the detail is read.
+        const [quarter, august] = [
+            { between: ['2025-09-01', '2025-11-30'] },
+            { between: ['2025-08-01', '2025-08-31'] },
+        ];
+        const compared = { metric: 'sales', groupBy: ['region'], compare: 'previous' };
+        const beside = await f.make({
+            b: table({ metric: 'sales', window: quarter, bucket: 'month' }, { ...compared, window: quarter }, 'time'),
+            august: { ...table({ metric: 'sales', window: august, groupBy: ['region'] }, {}), detail: undefined },
+        });
+        const opened = rowsOf(await open(beside, ['2025-11-01']));
+        expect(opened).toEqual([
+            { region: 'East', sales: 500, 'sales:previous': null },
+            { region: 'North', sales: 300, 'sales:previous': null },
+            { region: 'West', sales: 1600, 'sales:previous': 100 },
+        ]);
+        expect(resultOf(await run(f.alice, beside), 'august').rows.map(({ values }) => values)).toEqual([
+            { region: 'West', sales: 100 },
+        ]);
+        // A month alone: the same as the block that asks for that month.
+        const alone = { ...compared, window: NOVEMBER };
+        const id2 = await f.make({
+            b: table({ metric: 'sales', window: NOVEMBER, bucket: 'month' }, alone, 'time'),
+            same: { ...table(alone, {}), detail: undefined },
+        });
+        const same = resultOf(await run(f.alice, id2), 'same');
+        expect(rowsOf(await open(id2, ['2025-11-01']))).toEqual(same.rows.map(({ values }) => values));
+    });
+
+    describe('compares the days of a row', () => {
+        const sales = { metric: 'sales', compare: 'previous' };
+        const read = async (query: Json, detail: Json, row: unknown[], label = 'time') => {
+            const paid = f.definitions.sales!.source as Json;
+            const answer = await open(await f.make({ b: table(query, detail, label) }, { paid }), row);
+            expect(answer).toMatchObject({ status: 'ok' });
+            return (answer as { result: SpecResult }).result;
+        };
+        /** Payments counted, by whatever `more` says. */
+        const plain = (more: Json) => ({ source: 'paid', measures: [{ name: 'total', op: 'count' }], ...more });
+
+        it('with as many days before them, whichever months those are in', async () => {
+            const window = { between: ['2025-11-10', '2025-11-20'] };
+            const byMonth = plain({ time: { field: 'day', bucket: 'month' }, window: NOVEMBER });
+            const { totals, windows } = await read(byMonth, { ...sales, window }, ['2025-11-01'], 'day');
+            expect(totals).toEqual({ sales: null, 'sales:previous': 2400 });
+            expect(windows).toMatchObject([{ from: '2025-10-30', to: '2025-11-09' }]);
+        });
+
+        it('with those the row itself is compared with, when the table says', async () => {
+            const window = { between: ['2025-11-10', '2025-11-20'] };
+            // Beside November the table draws the end of October, and the detail adds up to that.
+            const { totals } = await read({ ...sales, window, bucket: 'month' }, { ...sales, window }, ['2025-11-01']);
+            expect(totals).toEqual({ sales: null, 'sales:previous': null });
+        });
+
+        it.each([
+            ['by month', { field: 'day', bucket: 'month' }, '2025-11-01', 2400],
+            ['by day', { field: 'day' }, '2025-11-02', 1500],
+        ])('when a table groups its rows %s by the metric’s own date', async (_, group, row, now) => {
+            const window = { between: ['2025-08-31', '2025-11-30'] };
+            const { totals } = await read(plain({ groupBy: [group] }), { ...sales, window }, [row], 'day');
+            expect(totals).toEqual({ sales: now, 'sales:previous': 100 });
+        });
+
+        it('with none, when only a rule says which days they are', async () => {
+            const rules = [{ label: 'Late', when: { field: 'day', op: 'on_or_after', value: '2025-11-01' } }];
+            const late = plain({ segments: { name: 'part', rules, other: 'Early' }, groupBy: [{ segment: 'part' }] });
+            const { totals } = await read(late, { ...sales, window: NOVEMBER }, ['Late'], 'part');
+            expect(totals).toEqual({ sales: 2400, 'sales:previous': null });
+        });
+
+        it('of one row in years of them', async () => {
+            const byDay = { metric: 'sales', window: { between: ['2025-07-01', '2025-07-31'] }, bucket: 'day' };
+            const years = {
+                metric: 'sales',
+                compare: 'previous_year',
+                window: { between: ['2010-01-01', '2025-11-30'] },
+            };
+            const { totals } = await read(byDay, years, ['2025-07-02']);
+            expect(totals).toEqual({ sales: 100, 'sales:previous_year': 100 });
+        });
+    });
+
+    it('gives none of it to who can’t read one of them', async () => {
+        const id = await f.make({
+            b: table(
+                { metric: 'sales', window: NOVEMBER, groupBy: ['region'] },
+                { metrics: ['sales', 'refunds'], window: NOVEMBER, bucket: 'day' },
+            ),
+        });
+        f.goLive(id);
+        expect(await open(id, ['West'], f.bob)).toEqual({ status: 'no_access', source: 'refunds' });
+    });
 });
 
 it('gives who can’t read one of the metrics the blocks without it, and says why for the others', async () => {
@@ -526,6 +681,14 @@ it('gives no figure in a unit its metric wasn’t saved with, wherever it is ask
         same: { ...tiles({ metric: 'refunds', window }), query: { block: 'refunds' } },
         rate: tiles({ metric: 'refund_rate', window }),
         sales: tiles({ metric: 'sales', window }),
+        regions: {
+            type: 'table',
+            title: 'Regions',
+            query: { metric: 'refunds', window, groupBy: ['region'] },
+            label: { column: 'region', label: 'Region' },
+            columns: [{ column: 'refunds' }],
+            detail: { query: { metric: 'refunds', window, bucket: 'day' } },
+        },
     });
     let said = 1;
     const settle = (currency: string) =>
@@ -563,6 +726,17 @@ it('gives no figure in a unit its metric wasn’t saved with, wherever it is ask
     // And from then on.
     await shown();
     await back();
+    // Not even whether a row is there.
+    const gone = async () => {
+        const opened = f.alice<DashboardDetailResponse>(`/dashboards/${id}/detail`, {
+            block: 'regions',
+            row: '["Nowhere"]',
+        });
+        expect((await opened).answer).toMatchObject(changed);
+    };
+    await (
+        await meanwhile(gone)
+    )();
     for (const metric of ['refunds', 'refund_rate']) {
         const range = '2025-11-01..2025-11-27';
         const asked = async () => {

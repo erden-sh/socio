@@ -67,6 +67,8 @@ export interface ErdenProject extends ErdenProjectSummary {
     files: Record<string, string>;
     /** Whether the person asking may change it. */
     canEdit: boolean;
+    /** Whether this server can check it: said only to who may ask for a check. */
+    canCheck?: boolean;
 }
 export interface ErdenProjectSave {
     revision: number;
@@ -85,7 +87,7 @@ export interface ErdenProjectCheck {
      * - `not_checked`: Erden doesn't run on this server.
      */
     status: 'passed' | 'failed' | 'unfinished' | 'not_checked';
-    /** With `failed`. `params` names what each is about: a word (`about`), a property, a rule, a file and its line. */
+    /** With `failed`. `params` names what each is about: a word (`about`, and `name`, its short one), a property, a rule and its own words (`why`), a file and its line. */
     problems: SpecProblem[];
     /** With `passed` or `failed`: what Erden passed over, such as a property nothing declares. Show them with `passed` too. */
     notes: SpecProblem[];
