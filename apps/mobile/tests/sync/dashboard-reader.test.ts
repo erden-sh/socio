@@ -444,7 +444,121 @@ describe('refreshing and choosing', () => {
     });
 });
 
+describe('catching up after no answer', () => {
+    const offlineReader = async (over: Partial<StoredDashboard> = {}) => {
+        const fake = fakeSource();
+        const { copies, rows, key } = memoryCopies();
+        rows.set(key('everyday', 'db1'), storedCopy(over));
+        let at = RUN_REUSE_MS * 10;
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', now: () => at });
+        fake.offline(true);
+        await reader.open();
+        return { fake, reader, later: (ms: number) => (at += ms) };
+    };
+
+    it('reads and runs again as opening does, and the offline note goes', async () => {
+        const { fake, reader } = await offlineReader();
+        expect(reader.state().error?.kind).toBe('offline');
+        expect(reader.behind()).toBe(true);
+        expect(await reader.catchUp()).toBe(true);
+        expect(fake.calls.run).toHaveLength(0);
+        fake.offline(false);
+        expect(await reader.catchUp()).toBe(false);
+        expect(reader.state()).toMatchObject({ error: null, running: false, from: 'server' });
+        expect(fake.calls.run).toHaveLength(1);
+        expect(fake.calls.run[0]).not.toHaveProperty('fresh');
+        // Nothing to catch up on: nothing is asked.
+        const reads = fake.calls.read.length;
+        expect(await reader.catchUp()).toBe(false);
+        expect(fake.calls.read).toHaveLength(reads);
+        reader.close();
+    });
+
+    it('does not run again when the last run is under a minute old', async () => {
+        const { fake, reader, later } = await offlineReader();
+        fake.offline(false);
+        await reader.catchUp();
+        fake.offline(true);
+        await reader.refresh();
+        expect(reader.behind()).toBe(true);
+        fake.offline(false);
+        later(RUN_REUSE_MS - 1);
+        const ran = fake.calls.run.length;
+        expect(await reader.catchUp()).toBe(false);
+        expect(fake.calls.run).toHaveLength(ran);
+        expect(reader.state().error).toBeNull();
+        reader.close();
+    });
+
+    it('reads an open row that failed offline again, with no new run', async () => {
+        const fake = fakeSource();
+        const { copies, rows, key } = memoryCopies();
+        rows.set(
+            key('everyday', 'db1'),
+            storedCopy({
+                dashboard: dashboard(3, { params: {}, open: { by_region: ['West'] } }),
+                ranAt: 1_000,
+            }),
+        );
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', now: () => 2_000 });
+        fake.offline(true);
+        await reader.open();
+        const at = detailKey('by_region', 'West');
+        await vi.waitFor(() => expect(reader.state().details[at]?.status).toBe('failed'));
+        fake.offline(false);
+        expect(await reader.catchUp()).toBe(false);
+        expect(fake.calls.run).toHaveLength(0);
+        await vi.waitFor(() => expect(reader.state().details[at]?.status).toBe('ready'));
+        reader.close();
+    });
+
+    it('is not behind while a read or a run is out, nor after an answer that would not change', async () => {
+        const { fake, reader } = await offlineReader();
+        fake.offline(false);
+        const release = fake.holdRuns();
+        const catching = reader.catchUp();
+        expect(reader.behind()).toBe(false);
+        await vi.waitFor(() => expect(fake.calls.run).toHaveLength(1));
+        expect(reader.behind()).toBe(false);
+        expect(reader.state().reading).toBe(true);
+        release();
+        await catching;
+        expect(reader.state().reading).toBe(false);
+        fake.refuse(new DashboardSourceError('failed', 'busy', 429));
+        await reader.refresh();
+        expect(reader.state().error?.status).toBe(429);
+        expect(reader.behind()).toBe(false);
+        fake.refuse(new DashboardSourceError('failed', 'down', 503));
+        await reader.refresh();
+        expect(reader.behind()).toBe(true);
+        reader.close();
+        expect(reader.behind()).toBe(false);
+    });
+
+    it('clears a dashboard lost during the outage', async () => {
+        const { fake, reader } = await offlineReader();
+        fake.offline(false);
+        fake.refuse(new DashboardSourceError('refused', 'x', 404, DASHBOARD_ROUTE_CODES.notFound));
+        expect(await reader.catchUp()).toBe(false);
+        expect(reader.state()).toMatchObject({ dashboard: null, run: null });
+        expect(reader.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.notFound);
+        reader.close();
+    });
+});
+
 describe('the list', () => {
+    it('stays offline while it is read again, until an answer', async () => {
+        const fake = fakeSource();
+        const { copies, putList } = memoryCopies();
+        putList([], 7);
+        fake.offline(true);
+        const { error } = await readDashboardList(fake.source, copies, () => {});
+        fake.offline(false);
+        const kinds: (string | undefined)[] = [];
+        await readDashboardList(fake.source, copies, (state) => kinds.push(state.error?.kind), { last: error });
+        expect(kinds).toEqual(['offline', undefined]);
+    });
+
     it('shows the stored list at once, then the server’s, which it keeps', async () => {
         const fake = fakeSource();
         const { copies, putList, list } = memoryCopies();

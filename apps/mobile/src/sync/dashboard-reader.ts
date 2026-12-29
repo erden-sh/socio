@@ -15,7 +15,7 @@ import { acceptParam, rememberedParams, resolveParams } from '@socio/shared/dash
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 
 import { createDashboardCopies, type DashboardCopies, pairedRun, type StoredDashboard } from './dashboard-copies';
-import { type DashboardAction, type DashboardSource, DashboardSourceError } from './dashboard-source';
+import { type DashboardAction, type DashboardSource, DashboardSourceError, unanswered } from './dashboard-source';
 
 // One dashboard while a screen shows it (CB-452), under Node:
 // - `open()` shows the stored copy at once (the definition, and the last run
@@ -25,7 +25,8 @@ import { type DashboardAction, type DashboardSource, DashboardSourceError } from
 //   isn't asked again when the stored one ran with the same choices less than
 //   `RUN_REUSE_MS` ago: the runs share a per-person limit with the data
 //   routes, so coming back to the screen doesn't spend it.
-// - Offline (no answer), the stored copy stays, with its run's time.
+// - Offline (no answer), the stored copy stays, with its run's time. `catchUp()`
+//   then does again what opening does, once the server answers (catch-up.ts).
 // - `refresh()` (pull to refresh) reads the definition again and runs with
 //   `fresh: true`, skipping the server's cache.
 // - `choose()` changes a parameter and runs again; the parameters kept for
@@ -98,6 +99,8 @@ export interface DashboardReadState {
     /** The definition or run is being read. */
     readonly opening: boolean;
     readonly running: boolean;
+    /** A whole read is out, its run included: opening, a refresh or a catch-up. */
+    readonly reading: boolean;
     /** The last read's or run's failure; what shows is the copy from before it. */
     readonly error: DashboardSourceError | null;
     /** The dashboard can't be read any more (gone, refused, the flag off): nothing shows. */
@@ -161,6 +164,10 @@ export interface DashboardReader {
     open(): Promise<void>;
     /** Reads the definition again and runs with `fresh: true`. */
     refresh(): Promise<void>;
+    /** Whether the last read or run got no answer, with none out now. */
+    behind(): boolean;
+    /** Reads and runs again as opening does, keeping the settings shown; resolves with `behind()`. */
+    catchUp(): Promise<boolean>;
     /** Changes a parameter: runs again, and saves it when it is kept for the person. */
     choose(name: string, value: ParamValue): void;
     /** Opens or closes a table row, reading its detail when it opens. */
@@ -198,6 +205,7 @@ const EMPTY: DashboardReadState = {
     from: 'none',
     opening: true,
     running: false,
+    reading: false,
     error: null,
     refused: null,
     open: {},
@@ -843,6 +851,11 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             stored = copy;
             show(copy.dashboard, copy.run, 'stored');
         }
+        await readAndRun(null);
+    }
+
+    /** The definition from the server, then a run unless one ran just now with the settings: `shown`'s, or the saved ones. */
+    async function readAndRun(shown: ParamValues | null) {
         const read = await readWhole(true);
         if (closed) {
             return;
@@ -857,7 +870,11 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             return;
         }
         set({ opening: false });
-        const params = valuesFor(state.definition, state.dashboard);
+        const def = state.definition;
+        const params =
+            shown === null || def === null
+                ? valuesFor(def, state.dashboard)
+                : resolveParams(def, state.dashboard?.state?.params, shown, chosen);
         const recent =
             stored !== null &&
             state.run !== null &&
@@ -865,11 +882,35 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             now() - stored.ranAt < RUN_REUSE_MS &&
             sameValues(stored.asked, params);
         if (recent) {
+            // An open row that failed is read again too: no run clears it.
+            for (const [key, detail] of Object.entries(state.details)) {
+                if (detail.status === 'failed') {
+                    detailReads.delete(key);
+                }
+            }
             loadOpenDetails();
             return;
         }
-        await run(false);
+        await run(false, false, shown);
     }
+
+    /** Reads out: opening, a refresh or a catch-up. */
+    let out = 0;
+    async function reading(read: () => Promise<void>) {
+        out += 1;
+        // No listener is called: nothing that shows has changed yet, and the next change carries it.
+        state = { ...state, reading: true };
+        try {
+            await read();
+        } finally {
+            out -= 1;
+            set({ reading: out > 0 });
+        }
+    }
+    const behind = () => out === 0 && !state.running && !closed && unanswered(state.error);
+    // The settings shown, taken before the read: a newer definition drops the run they label,
+    // and they still hold where the new definition takes them (`resolveParams` checks each).
+    const settingsShown = () => (state.run !== null ? state.params : null);
 
     const api: DashboardReader = {
         state: () => state,
@@ -880,7 +921,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             };
         },
         open() {
-            opened ??= openNow().catch((error: unknown) => {
+            opened ??= reading(openNow).catch((error: unknown) => {
                 onError(error);
                 set({ opening: false, error: asError(error) });
             });
@@ -888,13 +929,20 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         },
         async refresh() {
             await opened;
-            // The settings shown, taken before the read: a newer definition drops the run they label,
-            // and they still hold where the new definition takes them (`resolveParams` checks each).
-            const shown = state.run !== null ? state.params : null;
-            const read = await readWhole(true);
-            if (read === 'changed' || read === 'unchanged') {
-                await run(true, false, shown);
+            await reading(async () => {
+                const shown = settingsShown();
+                const read = await readWhole(true);
+                if (read === 'changed' || read === 'unchanged') {
+                    await run(true, false, shown);
+                }
+            });
+        },
+        behind,
+        async catchUp() {
+            if (behind()) {
+                await reading(() => readAndRun(settingsShown()));
             }
+            return unanswered(state.error);
         },
         choose(name, value) {
             const def = state.definition;
@@ -986,16 +1034,21 @@ export function shownList(
           };
 }
 
+/** Whether the list shown is offline: its last read got no list, for any reason but a refusal. */
+export const listOffline = ({ error }: Pick<DashboardListState, 'error'>): boolean =>
+    error !== null && error.kind !== 'refused';
+
 /**
  * Reads the Dashboards list: what is known of it at once (`onState`), then the server's, again while its
  * answers settle nothing. A refusal (the flag off, say) drops what showed; no answer keeps the list
- * with its time.
+ * with its time. `last` is the failure shown: it stays until this read is answered, so an offline
+ * list doesn't look current while it is read again.
  */
 export async function readDashboardList(
     source: Pick<DashboardSource, 'list'>,
     copies: DashboardCopies,
     onState: (state: DashboardListState) => void,
-    options: { readonly now?: () => number } = {},
+    options: { readonly now?: () => number; readonly last?: DashboardSourceError | null } = {},
 ): Promise<DashboardListState> {
     const now = options.now ?? Date.now;
     const show = (loading: boolean, error: DashboardSourceError | null = null) => {
@@ -1004,7 +1057,7 @@ export async function readDashboardList(
         return state;
     };
     await copies.ready;
-    show(true);
+    show(true, options.last?.kind === 'refused' ? null : (options.last ?? null));
     for (let tries = 0; tries < READ_AGAIN_TRIES; tries += 1) {
         const asked = copies.ask();
         try {

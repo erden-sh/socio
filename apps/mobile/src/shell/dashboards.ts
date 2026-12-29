@@ -189,8 +189,35 @@ export function runLine(state: {
     return dashboards('page.updated', { time: run.at });
 }
 
-/** The list's offline line: the stored list and when it was read. */
-export const listOfflineLine = (storedAt: number): Words => dashboards('list.offline', { time: storedAt });
+/** What a screen reader was told of figures that are no longer current: the run's time, and its line. */
+export interface StaleNotice {
+    readonly at: number;
+    readonly line: Words;
+}
+
+/**
+ * What a screen reader is told once the run shown stops being current: `runLine`'s offline or stale
+ * line, said once per outage. `held` stays while a read or a run is out, and while the same run
+ * fails again, and goes only once the dashboard is settled with no failure, or shows no run.
+ */
+export function staleNotice(
+    held: StaleNotice | null,
+    state: Parameters<typeof runLine>[0] & { readonly reading: boolean },
+): StaleNotice | null {
+    const { run, error, running, reading } = state;
+    if (run === null) {
+        return null;
+    }
+    if (running || error === null) {
+        return running || reading ? held : null;
+    }
+    const line = runLine(state);
+    return line === null || held?.at === run.at ? held : { at: run.at, line };
+}
+
+/** The line over the list, always there: when it was read, and whether the last read got no answer. */
+export const listLine = (readAt: number, offline: boolean): Words =>
+    dashboards(offline ? 'list.offline' : 'list.updated', { time: readAt });
 
 // ----- Blocks -----
 
