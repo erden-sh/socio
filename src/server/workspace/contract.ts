@@ -132,6 +132,8 @@ export interface WorkspaceAuditEntry {
         | 'flag_tier'
         /** The data key: a re-seal or a recovery key check, by key id only (CB-322). */
         | 'data_key'
+        /** A metric an admin took over from an owner who left. */
+        | 'metric'
         /**
          * A Socio Secret: created, replaced, deleted, granted, revoked, read or
          * refused. Its id (or `name:<NAME>` for a refused name nothing holds);

@@ -3,6 +3,8 @@ import { useEffect, useLayoutEffect, useRef, type HTMLAttributes, type ReactNode
 
 import type { Rect } from './geometry';
 
+import { cn } from '@/lib/utils';
+
 export const SPRING = { type: 'spring', stiffness: 380, damping: 36, mass: 0.9 } as const;
 /** When the page rearranges by itself (a socio, the gallery, undo): slow enough to follow with the eye. */
 const SETTLE = { type: 'spring', stiffness: 190, damping: 27, mass: 1 } as const;
@@ -94,10 +96,13 @@ export function Block({
                 y,
                 width,
                 height,
-                zIndex: lifted ? 30 : 1,
                 willChange: held ? 'transform' : undefined,
             }}
-            className="group/block @container rounded-xl select-none [-webkit-touch-callout:none] hover:z-10 focus-within:z-10"
+            // In classes, so that hover and focus can raise a block over its neighbors.
+            className={cn(
+                'group/block @container rounded-xl select-none [-webkit-touch-callout:none]',
+                lifted ? 'z-30' : 'z-[1] hover:z-10 focus-within:z-10',
+            )}
         >
             <div ref={content} className={natural ? 'min-w-0' : 'h-full min-w-0'}>
                 {children}

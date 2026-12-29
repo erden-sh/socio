@@ -1,7 +1,7 @@
 import { animate, useMotionValue, useMotionValueEvent, useReducedMotion } from 'motion/react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
-import { bounds, type Item, type Rect } from './geometry';
+import { bounds, fitCamera, ZOOM, type Item, type Rect } from './geometry';
 import { scrollerOf } from './scroller';
 
 /** The camera over the blocks: still on the page, pannable and zoomable on the canvas. */
@@ -63,12 +63,12 @@ export function useCamera(
         const all = bounds(now.items.map((item) => now.canvasRect(item.id)));
         const box = view.current!;
         const height = window.innerHeight - box.getBoundingClientRect().top - 12;
-        const z = Math.max(0.55, Math.min(1, (box.clientWidth - 96) / all.w, (height - 110) / all.h));
-        fly((box.clientWidth - all.w * z) / 2 - all.x * z, 24 - all.y * z, z);
+        const to = fitCamera(all, box.clientWidth, height);
+        fly(to.x, to.y, to.z);
     }, [fly, live, view]);
     const zoomAt = useCallback(
         (factor: number, px: number, py: number) => {
-            const z = Math.max(0.25, Math.min(2, zoom.get() * factor));
+            const z = Math.max(ZOOM.least, Math.min(ZOOM.most, zoom.get() * factor));
             const ratio = z / zoom.get();
             camX.jump(px - (px - camX.get()) * ratio);
             camY.jump(py - (py - camY.get()) * ratio);
@@ -136,23 +136,39 @@ export function useCamera(
         return () => element.removeEventListener('wheel', wheel);
     }, [canvas, zoomAt, view]);
 
+    /** Ends the pan in hand, if any. */
+    const stopPan = useRef<() => void>(undefined);
+    useEffect(() => () => stopPan.current?.(), [canvas]);
     const pan = (event: React.PointerEvent) => {
         if (!canvas || event.button !== 0 || (event.target as HTMLElement).closest('[data-block], [data-nodrag]')) {
             return;
         }
+        stopPan.current?.();
         const from = { x: event.clientX - camX.get(), y: event.clientY - camY.get() };
+        // Only the pointer that began it moves or ends it.
         const move = (e: PointerEvent) => {
-            camX.jump(e.clientX - from.x);
-            camY.jump(e.clientY - from.y);
+            if (e.pointerId === event.pointerId) {
+                camX.jump(e.clientX - from.x);
+                camY.jump(e.clientY - from.y);
+            }
         };
-        const up = () => {
+        const end = () => {
             window.removeEventListener('pointermove', move);
             window.removeEventListener('pointerup', up);
+            window.removeEventListener('pointercancel', up);
             document.body.style.cursor = '';
+            stopPan.current = undefined;
         };
+        const up = (e: PointerEvent) => {
+            if (e.pointerId === event.pointerId) {
+                end();
+            }
+        };
+        stopPan.current = end;
         document.body.style.cursor = 'grabbing';
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerup', up);
+        window.addEventListener('pointercancel', up);
     };
 
     return { camX, camY, zoom, percent, grid, toWorld, fit, zoomAt, pan };

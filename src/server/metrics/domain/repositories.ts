@@ -37,6 +37,9 @@ export interface StoredMetricVersion extends MetricSave {
     publishedRevision: number | null;
 }
 
+/** One save's words. */
+export type StoredWording = Pick<MetricSave, 'savedBy' | 'savedAt' | 'savedVia'> & { label: unknown; meaning: unknown };
+
 /** A metric with its versions, newest first. */
 export interface StoredMetricWithVersions extends StoredMetric {
     versions: StoredMetricVersion[];
@@ -77,6 +80,13 @@ export interface MetricRepository {
     together<T>(work: () => Promise<T>): Promise<T>;
     /** A metric by its exact name, archived or not. */
     get(name: string): Promise<StoredMetricWithVersions | undefined>;
+    /**
+     * Every metric by name, archived or not, for a list: its versions'
+     * definitions have only their wording, kind, basis and what they read.
+     */
+    all(): Promise<StoredMetricWithVersions[]>;
+    /** A version's saves from revision `from` on, newest first. */
+    wordings(name: string, version: number, from: number, limit: number): Promise<StoredWording[]>;
     /** Whether a name is used, in any case. */
     taken(name: string): Promise<boolean>;
     /** The live metrics but `except` whose published version now, or draft, has this formula. */
@@ -104,6 +114,18 @@ export interface MetricRepository {
      * it was saved with is saved again by who publishes it: they confirmed this one.
      */
     publish(drafts: readonly MetricPublish[], by: string, at: number): Promise<void>;
+    /**
+     * A draft version deleted with its saves, and the metric with it when it
+     * was never published: the owner's next one of that name goes on from its
+     * revision. Which of the two went; false when it isn't a draft at `baseRevision`.
+     */
+    discard(name: string, version: number, baseRevision: number): Promise<false | 'version' | 'metric'>;
+    /** A metric given from one owner to another; false when it is no longer `from`'s. */
+    handOver(name: string, from: string, to: string, at: number): Promise<boolean>;
+    /** What a version's saves came through, each once (`savedVia`). */
+    savers(name: string, version: number): Promise<Array<string | null>>;
+    /** The person's draft ratios that divide this version, by name. */
+    draftsUsing(ownerUserId: string, metric: string, version: number): Promise<string[]>;
     /**
      * Archived, or (`archived: false`) brought back; false when it isn't at
      * `baseRevision` or already is so. `MetricMoved` when what it brings back

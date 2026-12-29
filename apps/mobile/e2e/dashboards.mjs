@@ -15,7 +15,10 @@
 //   settings Basis, Period and Channel; "Ideas", a draft of hers;
 // - "Team sales", Ben's in Ada's Space (Ada makes him its editor), published, over Ada's orders and his
 //   prices: Ada reads the dashboard but not Ben's scratch, so its
-//   "Payouts" block answers her `no_access`.
+//   "Payouts" block answers her `no_access`;
+// - "Space orders", Ada's own in the Space, published, which she may return to
+//   draft or unshare; and "Order quality", her draft there, whose blocking
+//   check (every order has a region) fails, so it can't be published.
 
 import { randomUUID } from 'node:crypto';
 
@@ -26,6 +29,8 @@ export const ORDERS_DATASET = 'Acme orders';
 export const PERSONAL_DASHBOARD = 'Acme sales';
 export const DRAFT_DASHBOARD = 'Ideas';
 export const SPACE_DASHBOARD = 'Team sales';
+export const OWN_SPACE_DASHBOARD = 'Space orders';
+export const FAILING_DASHBOARD = 'Order quality';
 /** The Space dashboard's block over Ben's payouts, which Ada can't read. */
 export const NO_ACCESS_BLOCK = 'payouts';
 
@@ -433,6 +438,37 @@ const draftDefinition = {
 };
 
 /**
+ * One tile over the orders, with a check that some of them fail: every order has a region.
+ * @param {string} orders the orders' dataset
+ * @param {string} title
+ * @param {boolean} blocks whether the check blocks publishing
+ */
+const ordersDefinition = (orders, title, blocks) => ({
+    schema: 1,
+    title,
+    timeZone: 'workspace',
+    sources: { orders: { dataset: orders, table: 'orders' } },
+    layout: { rows: [{ blocks: ['kpis'] }, { blocks: ['checks'] }] },
+    blocks: {
+        kpis: {
+            type: 'tiles',
+            title: 'All orders',
+            query: { source: 'orders', measures: [{ name: 'orders', op: 'count' }] },
+            tiles: [{ measure: 'orders', label: 'Orders' }],
+        },
+        checks: { type: 'checks', title: 'Data confidence', checks: ['every_region'] },
+    },
+    checks: [
+        {
+            name: 'every_region',
+            label: 'Every order has a region',
+            ...(blocks ? { onFail: 'block' } : {}),
+            count: { source: 'orders', where: { field: 'region', op: 'is_empty' }, expect: 'zero' },
+        },
+    ],
+});
+
+/**
  * Ben's own scratch dataset with a table in it: a chat with a socio of his whose first message says
  * "smoke data", which the fake model answers by making `smoke_prices` there (and asking, in a card
  * of Ben's, to make a dataset). Returns the scratch dataset's id.
@@ -482,7 +518,8 @@ async function benScratchTable(server, ben, spaceId) {
 
 /**
  * Seeds workspace A's dashboards: Ada's orders shared in her Space and her own payouts, Ben's own
- * payouts, Ada's personal dashboard and draft, and Ben's dashboard in Ada's Space, published.
+ * payouts, Ada's personal dashboard and draft, Ben's dashboard in Ada's Space, published, and
+ * Ada's two there: one published, one a draft whose blocking check fails.
  * Returns their ids.
  * @param {{ port: number, letter: string, space: string }} server
  * @param {(method: string, path: string, body?: unknown) => Promise<Response>} ada signedIn's caller
@@ -547,6 +584,11 @@ export async function seedDashboards(server, ada, ben, say) {
         201,
     );
     await asBen('POST', `/api/dashboards/${encodeURIComponent(team.dashboard.id)}/publish`, {});
+    const inSpace = async (/** @type {unknown} */ definition) =>
+        (await asAda('POST', '/api/dashboards', { spaceId: space.id, definition }, 201)).dashboard.id;
+    const ownId = await inSpace(ordersDefinition(orders, OWN_SPACE_DASHBOARD, false));
+    await asAda('POST', `/api/dashboards/${encodeURIComponent(ownId)}/publish`, {});
+    const failingId = await inSpace(ordersDefinition(orders, FAILING_DASHBOARD, true));
     // What the phone will see: Ada can't read Ben's payouts.
     const run = await asAda('POST', `/api/dashboards/${encodeURIComponent(team.dashboard.id)}/run`, {});
     if (run.blocks?.[NO_ACCESS_BLOCK]?.status !== 'no_access') {
@@ -560,12 +602,14 @@ export async function seedDashboards(server, ada, ben, say) {
         );
     }
     say(
-        `${server.letter}: dashboards "${PERSONAL_DASHBOARD}" (${personal.dashboard.id}), draft "${DRAFT_DASHBOARD}" (${draft.dashboard.id}), "${SPACE_DASHBOARD}" in "${server.space}" (${team.dashboard.id}, its "${NO_ACCESS_BLOCK}" block no_access for Ada)`,
+        `${server.letter}: dashboards "${PERSONAL_DASHBOARD}" (${personal.dashboard.id}), draft "${DRAFT_DASHBOARD}" (${draft.dashboard.id}), "${SPACE_DASHBOARD}" in "${server.space}" (${team.dashboard.id}, its "${NO_ACCESS_BLOCK}" block no_access for Ada), "${OWN_SPACE_DASHBOARD}" (${ownId}) and draft "${FAILING_DASHBOARD}" (${failingId}) there, Ada's`,
     );
     return {
         personalId: personal.dashboard.id,
         draftId: draft.dashboard.id,
         spaceDashboardId: team.dashboard.id,
+        ownSpaceDashboardId: ownId,
+        failingDraftId: failingId,
         spaceId: space.id,
         ordersDatasetId: orders,
     };
