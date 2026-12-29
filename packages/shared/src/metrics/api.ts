@@ -265,6 +265,8 @@ export type QueryMetricBody = Pick<TryMetricBody, 'range' | 'bucket'> & { versio
 /** A saved metric's figure, with what a person needs to know what it is. */
 export interface MetricFigure extends Pick<MetricTry, 'value' | 'series' | 'range' | 'timeZone' | 'asOf' | 'at'> {
     metric: MetricSummary;
+    /** A ratio's parts that leave something out, by the versions counted: what the ratio itself leaves out. */
+    partsLeaveOut?: Array<MetricPin & { leavesOut: string[] }>;
 }
 
 /**

@@ -2,9 +2,10 @@
  * `query_metric`: a saved metric's figure for an agent to repeat, with what
  * says which figure it is, or a refusal where it would be another one.
  */
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import { METRIC_UNTRUSTED, type QueryMetricInput } from '@socio/shared/metrics/agent-tools';
+import type { MetricUnit } from '@socio/shared/metrics/units';
 
 import type { DataReader } from '../src/server/dataspace/contract.js';
 import { metricReads } from '../src/server/metrics/agent-read.js';
@@ -121,10 +122,39 @@ it('divides a ratio’s parts over the range, and shows a percentage as one', as
     expect(await f.query(ALICE, 'refund_rate', { range: NOVEMBER, by: 'month' })).toMatchObject({
         draft: true,
         unit: 'percent',
-        value: 0.043999,
+        value: 0.0439985333822,
         shown: '4.4%',
-        steps: [['2025-11-01', 0.043999]],
+        steps: [['2025-11-01', 0.0439985333822]],
+        // The ratio itself leaves nothing out: its parts do.
+        partsLeaveOut: [
+            { metric: 'refunds', version: 1, leavesOut: ['Test orders'] },
+            { metric: 'gross_sales', version: 1, leavesOut: ['Test orders'] },
+        ],
     });
+    expect(await f.query(ALICE, 'gross_sales')).not.toHaveProperty('partsLeaveOut');
+});
+
+it('never rounds a small figure to zero, whole or by steps', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    const { metric } = await f.service.query('alice', 'gross_sales');
+    const asked = (value: number, unit: MetricUnit) => {
+        const from = '2025-11-01T00:00:00';
+        vi.spyOn(f.service, 'query').mockResolvedValueOnce({
+            metric: { ...metric, unit },
+            value,
+            series: [{ from, value }],
+            range: null,
+            timeZone: 'UTC',
+            at: 0,
+        });
+        return f.query(ALICE, 'gross_sales');
+    };
+    // A cent over a thousand items, in a column of cents.
+    const cents: MetricUnit = { unit: 'money', currency: 'USD', minorUnits: true, basis: 'collected' };
+    expect(await asked(0.001, cents)).toMatchObject({ value: 0.00001, steps: [['2025-11-01', 0.00001]] });
+    expect(await asked(1 / 10_000_000, { unit: 'percent' })).toMatchObject({ value: 1e-7 });
+    expect(await asked(0.1 + 0.2, { unit: 'number' })).toMatchObject({ value: 0.3 });
 });
 
 it('gives a level only as it is now, never as it was', async () => {

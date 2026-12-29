@@ -47,13 +47,13 @@ export const basisOf = ({ unit }: Pick<MetricSummary, 'unit'>) => (unit.unit ===
 const currencyDigits = (currency: string) =>
     new Intl.NumberFormat(APP_LOCALE, { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2;
 
+/** A number without the noise of its last binary digits; a small one stays what it is, never zero. */
+const plain = (value: number) => Number(value.toPrecision(12));
 /** A figure as an agent may repeat it: dollars, never the cents a column holds. */
-function amount(value: number | null, unit: MetricUnit): number | null {
-    if (value === null || unit.unit !== 'money') {
-        return value === null ? null : Number(value.toFixed(6));
-    }
-    return Number((unit.minorUnits ? value / 10 ** currencyDigits(unit.currency) : value).toFixed(4));
-}
+const amount = (value: number | null, unit: MetricUnit) =>
+    value === null
+        ? null
+        : plain(unit.unit === 'money' && unit.minorUnits ? value / 10 ** currencyDigits(unit.currency) : value);
 /** The same as a dashboard writes it. */
 export const written = (value: number, unit: MetricUnit, timeZone: string) =>
     formatCell(
@@ -244,6 +244,15 @@ export function metricReads(service: Pick<Metrics, 'list' | 'read' | 'query'>) {
                     meaning: cut(metric.meaning, LISTED_TEXT),
                     ...basisOf(metric),
                     ...leavesOut(metric),
+                    ...(found.partsLeaveOut
+                        ? {
+                              partsLeaveOut: found.partsLeaveOut.map((part) => ({
+                                  metric: part.metric,
+                                  version: part.version,
+                                  ...leavesOut(part),
+                              })),
+                          }
+                        : {}),
                     ...figure(found, metric.unit, !!asked.range),
                 };
             }),
