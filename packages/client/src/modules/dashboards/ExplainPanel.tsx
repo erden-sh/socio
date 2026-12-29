@@ -361,7 +361,10 @@ function Lacking({
 }
 
 /** Whether a part is one sum or count, which a ratio's own arithmetic says all of. */
-const isPlain = (read: ExplainedRead) => figureLines(read).lines.length === 1;
+const isPlain = (read: ExplainedRead) => {
+    const { lines, adds, formula } = figureLines(read);
+    return lines.length === 1 && !adds && !formula;
+};
 
 function Details({
     figure,
@@ -404,7 +407,7 @@ function Details({
                                 // Without rows a part counts as 0, as the figure counts it.
                                 value: read.value ?? (read.empty === 'no_rows' ? 0 : null),
                                 unit: read.unit,
-                                ...(lines.length === 1 && lines[0]!.rows !== undefined ? { rows: lines[0]!.rows } : {}),
+                                ...(isPlain(read) && lines[0]!.rows !== undefined ? { rows: lines[0]!.rows } : {}),
                             };
                         })}
                         total={{ label, value, unit }}
