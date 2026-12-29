@@ -13,8 +13,7 @@ import { dashboardGroups, listOfflineLine, sourceErrorLine } from '../shell/dash
 import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import { spacesQuery } from '../shell/queries';
 import { spaceList } from '../shell/spaces';
-import { withReplaced } from '../sync/dashboard-copies';
-import { type DashboardListState, NO_DASHBOARD_LIST, readDashboardList } from '../sync/dashboard-reader';
+import { type DashboardListState, NO_DASHBOARD_LIST, readDashboardList, shownList } from '../sync/dashboard-reader';
 import { createLiveDashboardSource } from '../sync/dashboard-source';
 import { AppSymbol, Banner, Screen, Text, ToneTile, usePullToRefresh } from '../ui';
 
@@ -45,26 +44,15 @@ function Dashboards() {
     const [source] = useState(() => createLiveDashboardSource({ fetch: scope.fetch, signal: scope.signal }));
     const [state, setState] = useState<DashboardListState>(NO_DASHBOARD_LIST);
     const copies = scope.pages.dashboards;
-    const onError = (error: unknown) => console.warn('[dashboards] the stored list', error);
     useEffect(() => {
         let live = true;
-        void readDashboardList(source, copies, (next) => live && setState(next), { onError });
+        void readDashboardList(source, copies, (next) => live && setState(next));
         return () => {
             live = false;
         };
     }, [source, copies]);
-    useEffect(
-        () =>
-            copies.onReplace(({ dashboard }) =>
-                setState((shown) =>
-                    shown.list === null ? shown : { ...shown, list: withReplaced(shown.list, dashboard.dashboard) },
-                ),
-            ),
-        [copies],
-    );
-    const refreshControl = usePullToRefresh(() =>
-        readDashboardList(source, copies, setState, { onError, shown: state }),
-    );
+    useEffect(() => copies.onChange(() => setState((shown) => shownList(copies, shown))), [copies]);
+    const refreshControl = usePullToRefresh(() => readDashboardList(source, copies, setState));
     const groups = state.list === null ? [] : dashboardGroups(state.list.dashboards, spaceList(spaces));
     const refused = state.error?.kind === 'refused' ? state.error : null;
     return (
@@ -115,7 +103,7 @@ function Dashboards() {
                                     subtitle={subtitle}
                                     trailing={<AppSymbol name="chevron-right" color="muted-foreground" />}
                                     accessibilityLabel={subtitle === null ? row.title : `${row.title}, ${subtitle}`}
-                                    onPress={() => navigation.dispatch(dashboardAction(row.id, row.spaceId))}
+                                    onPress={() => navigation.dispatch(dashboardAction(row.id))}
                                 />
                             );
                         })}

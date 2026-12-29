@@ -60,6 +60,7 @@
     "audit.events.expired": "Audit log entry: the request expired without a decision.",
     "audit.events.bypassed": "Audit log entry: approved automatically by the Bypass policy.",
     "audit.events.executed": "The approved action ran.",
+    "audit.events.unknown": "Audit log entry: the approved action was sent to an outside service and nobody knows whether it worked. It must not read as done or as failed.",
     "audit.events.failed": "Audit log entry: the approved action failed.",
     "audit.events.policy_changed": "Audit log entry: a capability's approval policy was changed.",
     "audit.events.auto_approved": "Audit log entry: the automatic review approved the request.",

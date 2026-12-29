@@ -63,6 +63,8 @@ export const approvalRequests = sqliteTable('approval_requests', {
     openedAt: ms(),
     /** Migration 7: the summary and details as words (`@socio/shared/approval-words`), JSON; NULL when none. */
     words: str(),
+    /** Migration 8: 1 when nobody knows whether the approved action worked; NULL otherwise. */
+    outcomeUnknown: ms(),
 });
 
 export const approvalAudit = sqliteTable('approval_audit', {

@@ -3,6 +3,7 @@
     "status.approved": "Status badge on an approval request a socio (AI agent) made: the person approved it.",
     "status.denied": "Status badge on an approval request: the person denied it.",
     "status.expired": "Status badge on an approval request: nobody decided before it expired.",
+    "status.unknown": "Status badge on an approval request: it was approved and sent to an outside service, and nobody knows whether it worked (the connection broke off). It must not read as done or as failed.",
     "status.failed": "Status badge on an approval request: it was approved but the action failed.",
     "status.undone": "Status badge on an approval request: an automatic approval was reversed afterward.",
     "status.bypass": "Approved by the Bypass policy, without asking the person.",

@@ -5,6 +5,7 @@
         "denied": "Denied",
         "expired": "Expired",
         "failed": "Failed",
+        "unknown": "Result unknown",
         "undone": "Undone",
         "bypass": "Approved (bypass)",
         "auto": "{{status}} (auto)"

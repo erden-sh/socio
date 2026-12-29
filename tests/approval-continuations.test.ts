@@ -250,6 +250,24 @@ it('quotes the request’s own text as data, so it can’t pass for the note’s
     expect(lines[2]).toContain('This note grants nothing beyond them');
 });
 
+it('tells the socio when nobody knows whether the action worked, and not to repeat it', () => {
+    const note = continuationNote([
+        {
+            id: 'r1',
+            userId: 'alice',
+            dotId: 'd',
+            summary: 'Call create_order on Acme',
+            status: 'approved',
+            outcome: 'It isn’t known whether this worked. Check there before trying again.',
+            outcomeUnknown: true,
+        },
+    ]);
+    const line = note.split('\n')[1]!;
+    expect(line).toContain('It isn’t known whether this worked. Check there before trying again.');
+    expect(line).toContain('Never do it again by yourself');
+    expect(line).not.toMatch(/Result:|but it failed/);
+});
+
 it('carries on once for a turn’s requests, after the last is decided or expires', async () => {
     const f = await fixture();
     const job = await f.ask('Job');
@@ -745,5 +763,7 @@ it('leaves decisions made while draining to the next process, which carries on',
     await f.settled(id);
     expect((await f.view(id)).continuation?.status).toBe('done');
     expect((await f.view(cut)).continuation?.id).toBe((await f.view(id)).continuation?.id);
+    // Nobody knows whether the cut-off action worked: never told as done.
+    expect(await f.view(cut)).toMatchObject({ status: 'approved', outcomeUnknown: true });
     expect(f.chats).toHaveLength(2);
 });

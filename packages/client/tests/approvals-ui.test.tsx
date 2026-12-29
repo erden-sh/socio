@@ -396,6 +396,17 @@ it('shows an auto-denied request on its page, without approve or undo', async ()
     expect(button('Undo')).toBeUndefined();
 });
 
+it('says when nobody knows whether an approved action worked, never that it failed', async () => {
+    const outcome = 'It isn’t known whether this worked. Check there before trying again.';
+    items = [request({ id: 'ap9', status: 'approved', decidedVia: 'user', outcome, outcomeUnknown: true })];
+    await open('/approvals/ap9');
+    await until(() => text().includes(outcome), 'the outcome');
+    const card = host.querySelector('[data-slot="approval-card"]')!;
+    expect(card.textContent).toContain('Result unknown');
+    expect(card.textContent).not.toContain('Failed');
+    expect(card.querySelector('.text-destructive')).toBeNull();
+});
+
 it('links a chat’s approval card to its Approvals page', async () => {
     const { ApprovalCard } = await import('../src/modules/approvals/ApprovalCard');
     const { setAppNavigator } = await import('../src/modules/pages/page-navigation');
