@@ -50,7 +50,8 @@ export interface SurfaceNow {
     /** The blocks drawn elsewhere than stored, because they lay on another. */
     apart: readonly string[];
     /** The blocks that move aside for one going from `from` to `to`. */
-    aside: (id: string, from: Rect, to: Rect) => Map<string, Rect>;
+    /** Undefined: there is no room for that. */
+    aside: (id: string, from: Rect, to: Rect) => Map<string, Rect> | undefined;
     /** The document with every place spelled out as it is drawn: what a change starts from. */
     materialized: () => HomeLayout;
     /** The stored layout now; null: the default. */
@@ -102,7 +103,7 @@ export function useGesture({
             /** The stored layout `next` was built on, when that may no longer be the current one. */
             seen?: HomeLayout | null,
         ) => void;
-        label: (what: 'added' | 'resized' | 'moved', type: string) => string;
+        label: (what: 'added' | 'resized' | 'moved' | 'refused', type: string) => string;
     };
 }) {
     const [gesture, setGesture] = useState<Gesture>();
@@ -498,6 +499,11 @@ export function useGesture({
                     rect.h = listHeight(Math.min(20, rowsFit(rect.h + ROW / 2)));
                 }
                 const pushed = now.aside(s.id, s.start, rect);
+                // Nowhere for what is there to go: it stays as it was.
+                if (!pushed) {
+                    setSaid(handlers.label('refused', s.type));
+                    return;
+                }
                 handlers.commit(
                     canvasDoc(s.base, now.items, now.canvasRect, [
                         ...[...pushed].map(([id, at]) => ({ id, rect: at })),

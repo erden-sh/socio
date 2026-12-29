@@ -67,22 +67,60 @@ function push<T extends Box>(boxes: readonly (readonly [string, T])[], way: Push
     return moved;
 }
 
+const within = (box: Box) => Math.abs(box.x) <= LIMIT && Math.abs(box.y) <= LIMIT;
+
+/**
+ * Where no one way is long enough: each box that lies on another goes to the
+ * nearest free place beside those already there. Undefined: one has none.
+ */
+function settle<T extends Box>(boxes: readonly (readonly [string, T])[], fixed?: Box) {
+    const placed: Box[] = fixed ? [fixed] : [];
+    const moved = new Map<string, T>();
+    for (const [id, box] of [...boxes].sort(
+        ([a, one], [b, two]) => one.y - two.y || one.x - two.x || (a < b ? -1 : 1),
+    )) {
+        const free = (at: Box) => within(at) && !placed.some((other) => overlaps(other, at));
+        let at: Box = box;
+        if (!free(at)) {
+            const xs = [box.x, -LIMIT, ...placed.flatMap((o) => [o.x + o.w + PUSH_GAP, o.x - box.w - PUSH_GAP])];
+            const ys = [box.y, -LIMIT, ...placed.flatMap((o) => [o.y + o.h + PUSH_GAP, o.y - box.h - PUSH_GAP])];
+            let best: { at: Box; far: number } | undefined;
+            for (const x of xs) {
+                for (const y of ys) {
+                    const far = Math.abs(x - box.x) + Math.abs(y - box.y);
+                    if ((!best || far < best.far) && free({ ...box, x, y })) {
+                        best = { at: { ...box, x, y }, far };
+                    }
+                }
+            }
+            if (!best) {
+                return undefined;
+            }
+            at = best.at;
+            moved.set(id, at as T);
+        }
+        placed.push(at);
+    }
+    return moved;
+}
+
 /**
  * The boxes that move, and where to, so that none lies on another or on
  * `fixed`. They go `way`, or another way where that would take one further
- * than a layout can hold.
+ * than a layout can hold, or wherever there is room. Undefined: there is none,
+ * and what asked must not be done.
  */
 export function pushAside<T extends Box>(
     boxes: readonly (readonly [string, T])[],
     way: PushDirection,
     fixed?: Box,
-): Map<string, T> {
+): Map<string, T> | undefined {
     const ways: PushDirection[] = [way, 'down', 'right', 'up', 'left'];
     for (const one of ways) {
         const moved = push(boxes, one, fixed);
-        if ([...moved.values()].every((box) => Math.abs(box.x) <= LIMIT && Math.abs(box.y) <= LIMIT)) {
+        if ([...moved.values()].every(within)) {
             return moved;
         }
     }
-    return new Map();
+    return settle(boxes, fixed);
 }

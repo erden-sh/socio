@@ -146,6 +146,11 @@ export function arrangeHome(layout: HomeLayout, ops: readonly HomeOp[]): HomeArr
             if (wide) {
                 const beside = canvas!.filter((one) => one.id !== id).map((one) => [one.id, one] as const);
                 const aside = pushAside(beside, 'right', wide);
+                if (!aside) {
+                    ({ boxed, canvas } = start);
+                    refused.push({ op, why: 'no-room' });
+                    continue;
+                }
                 canvas = canvas!.map((one) => aside.get(one.id) ?? one);
                 // Replayed with the change, so that a later tab doesn't put them back underneath.
                 pushed.push(...aside.keys());

@@ -23,11 +23,11 @@ describe('pushAside', () => {
             ['far', box(300, 900)],
         ] as const;
         const moved = pushAside(rest, 'right', box(260, 0));
-        expect(Object.fromEntries(moved)).toEqual({ a: box(480, 0), b: box(700, 0) });
+        expect(Object.fromEntries(moved!)).toEqual({ a: box(480, 0), b: box(700, 0) });
         // Both lie under it, or under each other once the first has moved.
-        expect(Object.fromEntries(pushAside(rest, 'left', box(380, 0)))).toEqual({ a: box(-60, 0), b: box(160, 0) });
-        expect(pushAside(rest, 'down', box(300, 50)).get('a')).toEqual(box(300, 170));
-        expect(pushAside(rest, 'up', box(300, -50)).get('a')).toEqual(box(300, -170));
+        expect(Object.fromEntries(pushAside(rest, 'left', box(380, 0))!)).toEqual({ a: box(-60, 0), b: box(160, 0) });
+        expect(pushAside(rest, 'down', box(300, 50))!.get('a')).toEqual(box(300, 170));
+        expect(pushAside(rest, 'up', box(300, -50))!.get('a')).toEqual(box(300, -170));
     });
 
     it('leaves everything where it is once the hand has moved away', () => {
@@ -39,7 +39,7 @@ describe('pushAside', () => {
                 ],
                 'right',
                 box(0, 400),
-            ).size,
+            )!.size,
         ).toBe(0);
     });
 
@@ -62,16 +62,27 @@ describe('pushAside', () => {
             const fixed = box(next(900), next(700), 80 + next(400), 60 + next(300));
             for (const way of ['left', 'right', 'up', 'down'] as PushDirection[]) {
                 const moved = pushAside(boxes, way, fixed);
-                expect(none([fixed, ...boxes.map(([id, at]) => moved.get(id) ?? at)])).toBe(true);
+                expect(none([fixed, ...boxes.map(([id, at]) => moved!.get(id) ?? at)])).toBe(true);
             }
         }
     });
 
     it('goes another way rather than past what a layout can hold', () => {
         const moved = pushAside([['a', box(9_900, 0)]], 'right', box(9_850, 0));
-        expect(moved.get('a')!.x).toBeLessThanOrEqual(10_000);
-        expect(overlaps(moved.get('a')!, box(9_850, 0))).toBe(false);
+        expect(moved!.get('a')!.x).toBeLessThanOrEqual(10_000);
+        expect(overlaps(moved!.get('a')!, box(9_850, 0))).toBe(false);
     });
+});
+
+it('finds room in two directions when no single one is long enough, and says when there is none', () => {
+    // Twelve large blocks in one place: every row or column of them runs past what can be stored.
+    const piled = Array.from({ length: 12 }, (_, i) => [`b${i}`, box(0, 0, 1000, 1000)] as const);
+    const moved = pushAside(piled, 'right')!;
+    const after = piled.map(([id, at]) => moved.get(id) ?? at);
+    expect(none(after)).toBe(true);
+    expect(after.every((at) => Math.abs(at.x) <= 10_000 && Math.abs(at.y) <= 10_000)).toBe(true);
+    const huge = Array.from({ length: 12 }, (_, i) => [`h${i}`, box(0, 0, 10_000, 10_000)] as const);
+    expect(pushAside(huge, 'down')).toBeUndefined();
 });
 
 it('widens a block through arrange_home without laying it on its neighbor', () => {

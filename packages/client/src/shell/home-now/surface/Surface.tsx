@@ -3,13 +3,13 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import { pushAside, pushDirection } from '@socio/shared/home/collide';
+import { pushAside } from '@socio/shared/home/collide';
 import { HOME_STEP, HOME_WIDGET_LIMIT, type HomeLayout } from '@socio/shared/home/layout';
 
 import { Block, SPRING } from './Block';
 import { BlockBody, Grow, listHeight, LISTS, NATURAL, PLACES } from './blocks';
 import { BlockToolbar, ResizeHandles, type Nudge } from './BlockTools';
-import { boxedDoc, canvasDoc, round } from './documents';
+import { asideFor, boxedDoc, canvasDoc, round } from './documents';
 import { bounds, COLUMNS, GAP, pack, type Item, type Rect } from './geometry';
 import { freeId, placements, without } from './model';
 import { usePlaceText } from './place-text';
@@ -118,27 +118,30 @@ export function Surface({
 
     const places = new Map(shownDoc.canvas?.map((item) => [item.id, item]));
     const resting = pack(items, width, phone);
-    const storedRect = (id: string): Rect => {
+    const rawRect = (id: string): Rect => {
         const at = places.get(id);
         const home = resting.rects.get(id)!;
         return at ? { x: at.x, y: at.y, w: at.w, h: NATURAL.has(byId.get(id)!.type) ? home.h : at.h } : home;
     };
+    /** As it would be stored: what is drawn, pushed and saved are the same numbers. */
+    const storedRect = (id: string): Rect => round(id, rawRect(id));
     const boxes = (but?: string) =>
         items
             // What is being brought in pushes; it is never pushed before it is there.
             .filter((item) => item.id !== but && doc.widgets.some((widget) => widget.id === item.id))
             .map((item) => [item.id, canvasRect(item.id)] as const);
     // Stored on top of each other (before, or by another tab): drawn apart, and saved with the next change.
-    const apart = canvas
-        ? pushAside(
-              items
-                  .filter((item) => doc.widgets.some((widget) => widget.id === item.id))
-                  .map((item) => [item.id, storedRect(item.id)] as const),
-              'down',
-          )
-        : new Map<string, Rect>();
+    const apart =
+        (canvas &&
+            pushAside<Rect>(
+                items
+                    .filter((item) => doc.widgets.some((widget) => widget.id === item.id))
+                    .map((item) => [item.id, storedRect(item.id)] as const),
+                'down',
+            )) ||
+        new Map<string, Rect>();
     const canvasRect = (id: string): Rect => apart.get(id) ?? storedRect(id);
-    const aside = (id: string, from: Rect, to: Rect) => pushAside(boxes(id), pushDirection(from, to), to);
+    const aside = (id: string, from: Rect, to: Rect) => asideFor(boxes(id), id, from, to);
     const materialized = () =>
         canvas ? canvasDoc(shownDoc, items, canvasRect) : boxedDoc(shownDoc, resting.order, phone);
     live.current = {
@@ -215,6 +218,9 @@ export function Surface({
             commit,
             label: (what, type) => {
                 const name = nameOf(type);
+                if (what === 'refused') {
+                    return t('shell.home:now.no-room');
+                }
                 return what === 'added'
                     ? t('shell.home:now.did.added', { name })
                     : what === 'resized'
@@ -266,6 +272,10 @@ export function Surface({
                       : at.h,
             };
             const pushed = now.aside(id, at, rect);
+            if (!pushed) {
+                setSaid(t('shell.home:now.no-room'));
+                return;
+            }
             const moved = [...[...pushed].map(([other, to]) => ({ id: other, rect: to })), { id, rect }];
             commit(canvasDoc(now.shownDoc, now.items, now.canvasRect, moved), label, from, [
                 ...new Set([id, ...pushed.keys(), ...now.apart]),

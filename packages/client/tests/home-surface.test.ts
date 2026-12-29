@@ -4,6 +4,7 @@ import { describe, expect, it, test } from 'vitest';
 import { defaultHomeLayout, type HomeLayout } from '@socio/shared/home/layout';
 
 import { clearance } from '../src/shell/home-now/surface/clearance';
+import { asideFor, round } from '../src/shell/home-now/surface/documents';
 import {
     fitCamera,
     revealCamera,
@@ -134,6 +135,22 @@ it('never zooms in on a zoom out, even from a view fitted below the least by han
     expect(zoomBy(0.011, 0.8)).toBe(0.01);
     expect(zoomBy(1, 1.25)).toBe(1.25);
     expect(zoomBy(1.9, 1.25)).toBe(2);
+});
+
+it('pushes on the places as they will be stored, so that saving puts nothing back on another', () => {
+    const boxes = [['there', { x: 10_000, y: 0, w: 200, h: 100 }]] as const;
+    const saved = (id: string, from: Rect, to: Rect) => {
+        const pushed = asideFor(boxes, id, from, to)!;
+        const rects = [round(id, to), ...boxes.map(([other, at]) => pushed.get(other) ?? at)];
+        return overlapping(rects);
+    };
+    // Dropped past what can be stored: it lands on the block at the edge.
+    expect(saved('held', { x: 9_000, y: 0, w: 200, h: 100 }, { x: 10_400, y: 0, w: 200, h: 100 })).toBe(false);
+    // A stretch to a half pixel that only touches until it is rounded.
+    const near = [['beside', { x: 241, y: 0, w: 200, h: 100 }]] as const;
+    const to = { x: 0.5, y: 0, w: 240.5, h: 100 };
+    const pushed = asideFor(near, 'held', { x: 20, y: 0, w: 221, h: 100 }, to)!;
+    expect(overlapping([round('held', to), pushed.get('beside') ?? near[0][1]])).toBe(false);
 });
 
 const newer = (revision: number, layout: HomeLayout | null = null) => ({ revision, layout });

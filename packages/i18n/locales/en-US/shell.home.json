@@ -229,6 +229,7 @@
         },
         "did-not-fit": "Your Home is full, so that wasn’t added.",
         "edit": "Edit",
-        "done": "Done"
+        "done": "Done",
+        "no-room": "There’s no room there for the blocks in the way."
     }
 }

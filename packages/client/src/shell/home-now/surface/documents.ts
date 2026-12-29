@@ -1,3 +1,4 @@
+import { pushAside, pushDirection } from '@socio/shared/home/collide';
 import type { HomeLayout } from '@socio/shared/home/layout';
 
 import type { Item, Rect } from './geometry';
@@ -12,6 +13,20 @@ export const round = (id: string, rect: Rect) => ({
     w: clampInt(rect.w, 1),
     h: clampInt(rect.h, 1),
 });
+
+/**
+ * The blocks that move aside for one going from `from` to `to`, worked out on
+ * the places as they will be stored: rounding after would put them back on
+ * each other. Undefined: there is no room for that.
+ */
+export function asideFor(others: readonly (readonly [string, Rect])[], id: string, from: Rect, to: Rect) {
+    const put = round(id, to);
+    return pushAside<Rect>(
+        others.map(([other, at]) => [other, round(other, at)] as const),
+        pushDirection(from, put),
+        put,
+    );
+}
 
 /** The boxed document for an order the packer made, hidden widgets kept. */
 export function boxedDoc(
