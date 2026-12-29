@@ -161,8 +161,8 @@ export const DataSpecsLive = Layer.effect(
             fieldKinds: (reader, id, table) => fieldKinds(space, reader, id, table),
             describe: (reader, id) => describeSource(space, reader, id),
             declaredFields: (reader, id, table) => declaredFields(space, reader, id, table),
-            run: (reader, body, surface, at, exact, figure, signal) =>
-                sharedSpecRunner(space).run(reader, body, surface, 'person', at, exact, signal, figure),
+            run: (reader, body, surface, at, exact, figure, signal, patient) =>
+                sharedSpecRunner(space).run(reader, body, surface, 'person', at, exact, signal, figure, patient),
             scheduledReads: (asked) => space.scheduledReads(asked),
         };
     }),

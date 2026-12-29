@@ -26,7 +26,7 @@ import type { DataQueryOutcome, DataQueryRun } from '@socio/shared/operations/op
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
 import type { Turn } from '../analytics/line.js';
-import { readerOf, type DataReader, type ScheduledReads } from '../contract.js';
+import { readerOf, type DataReader, type PatientRead, type ScheduledReads } from '../contract.js';
 
 import { checkSpec, parseSpec, specFields } from './check.js';
 import {
@@ -228,8 +228,10 @@ export class QueryBudget {
          * A dashboard run asks one query per block and check, so its live
          * queries have a minute of their own: a few parameter changes on a
          * big dashboard can't spend what views, plugin pages and agents
-         * need. Analytical (DuckDB) queries of a dashboard still spend the
-         * one analytical minute, shared with every other surface.
+         * need. On analytical tables (DuckDB) a person's dashboards spend
+         * this one too: what keeps them from holding up everything else is
+         * the engine's line (`../analytics/line.ts`), where a person's views
+         * come before their dashboards and people take turns.
          */
         readonly dashboardPerMinute = 600,
         /**
@@ -240,21 +242,22 @@ export class QueryBudget {
         /** Of those, on analytical tables. */
         readonly scheduledAnalyticalPerMinute = 10,
     ) {}
+    /** Each spends one of `userId`'s queries this minute, or throws the 429; what it returns gives that one back. */
     chargeScheduled(analytical: boolean, now: number = Date.now()) {
-        this.limit(this.scheduledRate, this.scheduledPerMinute, 'all', now);
+        const spent = [this.limit(this.scheduledRate, this.scheduledPerMinute, 'all', now)];
         if (analytical) {
-            this.limit(this.scheduledRate, this.scheduledAnalyticalPerMinute, 'analytical', now);
+            spent.push(this.limit(this.scheduledRate, this.scheduledAnalyticalPerMinute, 'analytical', now));
         }
+        return () => spent.forEach((giveBack) => giveBack());
     }
     chargeDashboard(userId: string, now: number = Date.now()) {
-        this.limit(this.dashboardRate, this.dashboardPerMinute, userId, now);
+        return this.limit(this.dashboardRate, this.dashboardPerMinute, userId, now);
     }
-    /** Spends one of `userId`'s queries this minute, or throws the 429. */
     charge(userId: string, now: number = Date.now()) {
-        this.limit(this.rate, this.perMinute, userId, now);
+        return this.limit(this.rate, this.perMinute, userId, now);
     }
     chargeAnalytical(userId: string, now: number = Date.now()) {
-        this.limit(this.analyticalRate, this.analyticalPerMinute, userId, now);
+        return this.limit(this.analyticalRate, this.analyticalPerMinute, userId, now);
     }
     private limit(rate: Map<string, number[]>, max: number, viewer: string, now: number) {
         const recent = (rate.get(viewer) ?? []).filter((at) => at > now - 60_000);
@@ -269,6 +272,13 @@ export class QueryBudget {
         }
         recent.push(now);
         rate.set(viewer, recent);
+        return () => {
+            const spent = rate.get(viewer) ?? [];
+            const at = spent.lastIndexOf(now);
+            if (at >= 0) {
+                spent.splice(at, 1);
+            }
+        };
     }
 }
 
@@ -354,6 +364,8 @@ export class SpecRunner {
         signal?: AbortSignal,
         /** What the caller says of a metric's measures. */
         figure?: FigureMeasures,
+        /** One of many a person asked for by opening a dashboard. */
+        patient?: PatientRead,
     ): Promise<SpecResult | SpecRunRefusal> {
         if (signal?.aborted) {
             throw stopped(signal);
@@ -504,13 +516,15 @@ export class SpecRunner {
             );
             return reused(hit.result, 'cached spec');
         }
+        // A person's dashboard alone: an agent, a socio or a plugin's page has another surface.
+        const waits = surface === 'dashboard' && !scheduled ? patient : undefined;
         const byAgent = asker === 'socio' || (reader.kind === 'user' && reader.agent);
         // Each kind has a place of its own in the engine's line: one joins another's read only once it has begun.
         const placeOf = (kind: string) => `${kind} ${key}`;
-        const place = placeOf(engine !== 'duckdb' ? '' : byAgent ? 'agent' : 'person');
+        const place = placeOf(engine !== 'duckdb' ? '' : byAgent ? 'agent' : waits ? 'dashboard' : 'person');
         const pending =
             this.running.get(place) ??
-            ['person', 'agent'].map((kind) => this.running.get(placeOf(kind))).find((one) => one?.begun);
+            ['person', 'dashboard', 'agent'].map((kind) => this.running.get(placeOf(kind))).find((one) => one?.begun);
         if (pending) {
             const entry = await this.join(pending, signal);
             timing(
@@ -519,17 +533,15 @@ export class SpecRunner {
             );
             return reused(entry.result, 'shared spec run');
         }
-        if (scheduled) {
-            this.budget.chargeScheduled(engine === 'duckdb', started);
-        } else {
-            if (surface === 'dashboard') {
-                this.budget.chargeDashboard(userId, started);
-            } else {
-                this.budget.charge(userId, started);
-            }
-            if (engine === 'duckdb') {
-                this.budget.chargeAnalytical(userId, started);
-            }
+        const spent = scheduled
+            ? [this.budget.chargeScheduled(engine === 'duckdb', started)]
+            : [
+                  surface === 'dashboard'
+                      ? this.budget.chargeDashboard(userId, started)
+                      : this.budget.charge(userId, started),
+              ];
+        if (engine === 'duckdb' && !scheduled && !waits) {
+            spent.push(this.budget.chargeAnalytical(userId, started));
         }
         // One query, shared by whoever asks for it meanwhile: it stops when every one of them has gone.
         const abort = new AbortController();
@@ -554,6 +566,7 @@ export class SpecRunner {
             onStart: () => {
                 shared.begun = true;
             },
+            ...(waits ? { patient: true, ...(waits.onWait ? { onWait: waits.onWait } : {}) } : {}),
         };
         const read =
             engine === 'duckdb'
@@ -592,6 +605,10 @@ export class SpecRunner {
                 return entry;
             })
             .catch((error: unknown) => {
+                if (engine === 'duckdb' && !shared.begun) {
+                    // The engine never saw it, so it costs nothing.
+                    spent.forEach((giveBack) => giveBack());
+                }
                 if (error instanceof DataError && error.code === 'dataspace.query_canceled') {
                     // Nobody waited for it: no failure to look into.
                     throw error;
