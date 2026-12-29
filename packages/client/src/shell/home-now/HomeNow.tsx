@@ -276,7 +276,8 @@ function PersonHome() {
                         'relative mx-auto flex w-full flex-col',
                         // The canvas is the page: it takes the view's height and nothing scrolls.
                         canvas
-                            ? 'min-h-0 max-w-none shrink basis-0 grow overflow-hidden'
+                            ? // A window too short for the canvas's least height scrolls to the rest.
+                              'min-h-0 max-w-none shrink basis-0 grow overflow-y-auto'
                             : cn('gap-5 px-4 pt-(--page-top) pb-4 md:px-8', fresh ? 'max-w-3xl' : 'max-w-5xl'),
                         // Over the whole window; menus and dialogs still open above it.
                         full && 'fixed inset-0 z-40 bg-background',

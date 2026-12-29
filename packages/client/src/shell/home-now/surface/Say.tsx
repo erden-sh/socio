@@ -156,7 +156,7 @@ export function Say({
                         initial={{ opacity: 0, y: 12, scale: 0.96 }}
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         exit={{ opacity: 0, y: 12 }}
-                        className="pointer-events-auto flex max-w-xl items-center gap-3 rounded-2xl border bg-popover py-2 pr-2 pl-3 text-sm shadow-lg"
+                        className="pointer-events-auto flex max-h-[20dvh] max-w-xl items-center gap-3 overflow-y-auto rounded-2xl border bg-popover py-2 pr-2 pl-3 text-sm shadow-lg"
                     >
                         <Mascot
                             identity={homeDot.id}

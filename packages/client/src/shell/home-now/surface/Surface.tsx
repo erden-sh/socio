@@ -296,7 +296,7 @@ export function Surface({
                 'relative min-w-0',
                 gesture?.fresh && !canvas && 'z-50',
                 // The canvas is all of the room it is given, edge to edge.
-                canvas && 'min-h-0 flex-1 cursor-grab touch-none overflow-hidden bg-muted/30',
+                canvas && 'min-h-[26rem] flex-1 cursor-grab touch-none overflow-hidden bg-muted/30',
             )}
             style={{
                 height: canvas ? undefined : pageHeight,
