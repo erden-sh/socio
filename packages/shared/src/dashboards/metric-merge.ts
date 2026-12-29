@@ -258,16 +258,16 @@ export function mergeMetricResults(
     const step = splits.some((column) => column.role === 'time') ? METRIC_TIME_COLUMN : undefined;
     const nowAt = new Map([...(earlier?.steps ?? [])].flatMap(([now, then]) => (then === null ? [] : [[then, now]])));
     const running = plan.bucket && bucketStart(first.today, plan.bucket);
-    /** Earlier rows, each at the step it is compared with. Whether that one is still running, and checked, is its own. */
+    /** Earlier rows, each at the step it is compared with: it is that step which may still be running. */
     const earlierParts = (rows: readonly SpecRow[], names: readonly string[], stepped: boolean) =>
-        partsOf(rows, names).flatMap(({ at: [then, ...rest], row: { values } }): Part[] => {
+        partsOf(rows, names).flatMap(({ at, row: { partial: _, ...row } }): Part[] => {
             if (!stepped) {
-                return [{ at: [then!, ...rest].slice(0, names.length), row: { values } }];
+                return [{ at, row }];
             }
-            const now = nowAt.get(String(then));
+            const now = nowAt.get(String(at[0]));
             return now === undefined
                 ? []
-                : [{ at: [now, ...rest], row: { values, ...(now === running ? { partial: true } : {}) } }];
+                : [{ at: [now, ...at.slice(1)], row: { ...row, ...(now === running ? { partial: true } : {}) } }];
         });
     const merged = (
         rowsOf: (result: SpecResult, names: readonly string[]) => readonly SpecRow[],
@@ -300,8 +300,7 @@ export function mergeMetricResults(
         ? dims.map((dim) => [dim, merged((result, [name]) => result.subtotals?.[name!] ?? [], [dim], [])])
         : [];
     const every = [...results, ...(earlier?.results ?? [])];
-    const excluded = results.flatMap((result) => result.excluded ?? []);
-    const excludedAny = every.some((result) => result.excluded);
+    const excluded = every.flatMap((result) => result.excluded ?? []);
     const leftOut = (of: MetricFigure, from: readonly SpecResult[] | undefined) => {
         const left = 'read' in of ? from?.[of.read]!.excluded : undefined;
         return left && 'read' in of ? excludedFigure(plan.reads[of.read]!.value, left.value) : null;
@@ -333,11 +332,11 @@ export function mergeMetricResults(
         totals: totals.values,
         ...(totals.empty ? { totalsEmpty: totals.empty } : {}),
         ...(subtotals.length ? { subtotals: Object.fromEntries(subtotals) as SpecResult['subtotals'] } : {}),
-        ...(excludedAny
+        ...(excluded.length
             ? {
                   excluded: {
-                      // Two metrics may leave out the same rows, so this is at least how many there are.
-                      rows: Math.max(0, ...excluded.map(({ rows }) => rows)),
+                      // Two metrics may leave out the same rows, so this is at least how many there are, of either dates.
+                      rows: Math.max(...excluded.map(({ rows }) => rows)),
                       value: Object.fromEntries(
                           plan.figures.flatMap((of) => [
                               [of.metric, leftOut(of, results)],
