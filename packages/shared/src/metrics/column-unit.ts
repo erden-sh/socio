@@ -64,6 +64,9 @@ const holds = (unit: ColumnUnit, money: string) =>
         number: 'a plain number',
     })[unitSentence(unit)];
 
+/** Which of its detail lines says where to change it back. */
+export const COLUMN_UNDO_LINE = 2;
+
 /**
  * A proposal's request in English, as the socio reads it and as a client
  * without its words shows it. In en-US the words say the same

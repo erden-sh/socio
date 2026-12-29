@@ -10,6 +10,7 @@ import {
 } from '@socio/shared/approvals-view';
 import type { CodingRuntimeCard, CodingSessionCard } from '@socio/shared/coding/coding-sessions';
 import { lowerText } from '@socio/shared/locale';
+import { COLUMN_UNDO_LINE } from '@socio/shared/metrics/column-unit';
 import {
     ACTION_PARAMS,
     type AppAccessCard,
@@ -440,7 +441,8 @@ function runtimeBody(card: CodingRuntimeCard): ApprovalBody {
 export function approvalBody(view: ApprovalView): ApprovalBody {
     const body = ownBody(view);
     const lines = [...body.lines, ...affectsLines(view.affects)];
-    return { ...body, lines, link: view.affects?.link ?? null };
+    // The app's dataset screen lists its tables: a link with a query would open the browser instead (`appPathOf`).
+    return { ...body, lines, link: view.affects?.link.split('?')[0] ?? null };
 }
 
 /** The structured card's, else the summary and its detail lines. */
@@ -462,7 +464,14 @@ function ownBody(view: ApprovalView): ApprovalBody {
     return {
         ...EMPTY_BODY,
         lead: summary === '' || /[.!?…]$/.test(summary) ? summary : `${summary}.`,
-        lines: view.details.map((line) => ({ text: inert(line, 2000), tone: 'muted' })),
+        lines: view.details.map((line, i) => ({
+            // The stored line says where the web sets it; the app has a screen of its own.
+            text:
+                view.words?.code === 'column.unit' && i === COLUMN_UNDO_LINE
+                    ? approvalCard('affects.undo-app')
+                    : inert(line, 2000),
+            tone: 'muted',
+        })),
     };
 }
 
