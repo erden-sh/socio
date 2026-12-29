@@ -178,7 +178,8 @@ export async function fullToolResult(
 ): Promise<string | undefined> {
     const actors = roomReader === undefined ? undefined : runner.toolActors(threadId);
     let withheld: string | undefined;
-    for (const row of runner.rowsMentioning(threadId, messageId ?? toolCallId)) {
+    // By its call: a message stored without an id has one only once replayed.
+    for (const row of runner.rowsMentioning(threadId, toolCallId)) {
         for (const found of await replay.messages(threadId, row.events)) {
             if (
                 found.role !== 'tool' ||

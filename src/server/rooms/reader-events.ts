@@ -55,12 +55,16 @@ const bare = (event: BaseEvent): BaseEvent => {
  *
  * Whose a message is comes from one rule, `provenanceOf`, over the stored
  * runs as they are when it is asked (`toolActors`, never kept) and what the
- * run in hand has made so far: a result or reasoning event goes out whole
- * only when its message is the reader's by that rule, and so does each
- * message of a run's input or a snapshot: an input never makes a message
- * anyone's, and a snapshot in a run whose trigger differs from the maker's
- * makes what it carries no one's. A run nobody is known to have started
- * counts as no one's, so the filter fails closed.
+ * run in hand has named so far: every event that names a message (its
+ * start, a part, an encrypted value, a tool call under it) is its run's
+ * claim on it. A result or reasoning event goes out whole only when its
+ * message is the reader's by that rule, and so does each message of a
+ * run's input or a snapshot: an input never makes a message anyone's, and
+ * its copy of one another run made is left out (`messageMakers`: what
+ * shows under that id is the maker's alone, as in a replay), and a
+ * snapshot in a run whose trigger differs from the maker's makes what it
+ * carries no one's. A run nobody is known to have started counts as no
+ * one's, so the filter fails closed.
  */
 export function readerFilter(reader: string, source: ReaderEventSource) {
     let run = '';
@@ -154,6 +158,21 @@ export function readerFilter(reader: string, source: ReaderEventSource) {
         return own;
     };
     return (event: BaseEvent): BaseEvent | undefined => {
+        if (event.type !== EventType.RUN_STARTED && event.type !== EventType.MESSAGES_SNAPSHOT) {
+            // Each message it names is its run's: a part or an encrypted
+            // value of one changes it as much as its start does.
+            const { messageId, parentMessageId, subtype, entityId } = event as {
+                messageId?: unknown;
+                parentMessageId?: unknown;
+                subtype?: unknown;
+                entityId?: unknown;
+            };
+            make(messageId);
+            make(parentMessageId);
+            if (event.type === EventType.REASONING_ENCRYPTED_VALUE && subtype === 'message') {
+                make(entityId);
+            }
+        }
         switch (event.type as string) {
             case EventType.RUN_STARTED: {
                 const { runId, input } = event as {
@@ -167,9 +186,14 @@ export function readerFilter(reader: string, source: ReaderEventSource) {
                 if (!input?.messages?.length) {
                     return event;
                 }
+                const makers = source.messageMakers();
+                const kept = input.messages.filter((message) => {
+                    const maker = makers.get(messageActorKey(message.id));
+                    return maker === undefined || maker === run;
+                });
                 return {
                     ...event,
-                    input: { ...input, messages: messages(input.messages) },
+                    input: { ...input, messages: messages(kept) },
                 } as BaseEvent;
             }
             case EventType.MESSAGES_SNAPSHOT: {
@@ -199,7 +223,6 @@ export function readerFilter(reader: string, source: ReaderEventSource) {
                     toolCallId?: unknown;
                     content?: unknown;
                 };
-                make(messageId);
                 const name = typeof toolCallId === 'string' ? names.get(toolCallId) : undefined;
                 // By its message, as the rule names it; one with none (only a
                 // run in progress sends one: a replay gives each its id) by its run.
@@ -217,7 +240,6 @@ export function readerFilter(reader: string, source: ReaderEventSource) {
             // results. Its start and end go out bare (the reader's "thinking…");
             // its text, and any encrypted form, not at all.
             case EventType.REASONING_MESSAGE_START:
-                make((event as { messageId?: unknown }).messageId);
                 return ownThought(event) ? event : bare(event);
             case EventType.REASONING_MESSAGE_END:
                 return ownThought(event) ? event : bare(event);
@@ -230,7 +252,6 @@ export function readerFilter(reader: string, source: ReaderEventSource) {
             case LEGACY_THINKING_EVENT.THINKING_TEXT_MESSAGE_END:
                 return theirs() ? event : bare(event);
             case EventType.REASONING_MESSAGE_CHUNK:
-                make((event as { messageId?: unknown }).messageId);
                 return ownThought(event) ? event : undefined;
             case EventType.REASONING_MESSAGE_CONTENT:
                 return ownThought(event) ? event : undefined;

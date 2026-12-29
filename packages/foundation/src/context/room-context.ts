@@ -57,8 +57,9 @@ export const noteActorKey = messageActorKey;
 export const reasoningActorKey = messageActorKey;
 
 /**
- * A run's word on a message (`provenanceOf`). `made`: a tool result or
- * reasoning event it emitted, or a message of its request the runner took
+ * A run's word on a message (`provenanceOf`). `made`: an event it emitted
+ * that names the message (a tool result, reasoning, a part or an encrypted
+ * value of one, a tool call under one), or a message of its request the runner took
  * as new and wrote down as the run's (its trace's `messages`: a person's
  * message, an approval's note, a tool's answer to the run's open call).
  * `replaced`: a message its snapshot carries, which takes the place of
@@ -116,6 +117,24 @@ export function provenanceOf(claims: Iterable<RunClaim>): Map<string, string> {
         }
     }
     return actors;
+}
+
+/**
+ * The run that made each message, by its key (`messageActorKey`), from runs'
+ * `made` claims (`RunClaim`); '' when more than one run made it. A message
+ * no run made has no entry.
+ */
+export function makersOf(claims: Iterable<RunClaim>): Map<string, string> {
+    const makers = new Map<string, string>();
+    for (const { run, message, form } of claims) {
+        if (form !== 'made') {
+            continue;
+        }
+        const key = messageActorKey(message);
+        const maker = makers.get(key);
+        makers.set(key, maker === undefined || maker === run ? run : '');
+    }
+    return makers;
 }
 
 /**

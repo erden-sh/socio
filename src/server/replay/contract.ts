@@ -23,6 +23,8 @@ export interface StoredRunRow {
     seq: number;
     runId: string;
     events: string;
+    /** The messages its request carries that another run made, left out of its replay (`replayableEvents`). */
+    carried?: string[];
 }
 
 /** What a replay leaves: the messages, and the state the events set. */

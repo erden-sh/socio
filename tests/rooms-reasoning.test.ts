@@ -307,6 +307,7 @@ it('fails closed on reasoning: a turn nobody is known to have started is no oneâ
     const filter = readerFilter('mo', {
         runActor: () => '',
         toolActors: () => new Map([['reasoning:old', 'ada']]),
+        messageMakers: () => new Map(),
     });
     filter({ type: EventType.RUN_STARTED, runId: 'r' } as BaseEvent);
     expect(

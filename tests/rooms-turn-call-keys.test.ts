@@ -12,15 +12,16 @@ import {
     withPrivateResultsWithheld,
     withToolActors,
 } from '@socio/foundation/context/room-context';
-import { replayableEvents, storedMessageId } from '@socio/foundation/replay/replayable-events';
+import { replayableEvents } from '@socio/foundation/replay/replayable-events';
 import { approvalNoteMessagePrefix } from '@socio/shared/approvals';
+import { mergeHistory } from '@socio/shared/chat/history-chain';
 import { SENDER_METADATA, TOOL_ACTOR_METADATA } from '@socio/shared/types';
 
 import { recallTool } from '../src/server/context/recall.js';
 import { InlineReplayer } from '../src/server/replay/pool.js';
 import { replayMessages } from '../src/server/replay/replay.js';
 import { readerFilter } from '../src/server/rooms/reader-events.js';
-import { fullToolResult } from '../src/server/workspace/chat-history.js';
+import { fullToolResult, historyRun } from '../src/server/workspace/chat-history.js';
 
 import { matrixChats, roomsFixture, runAs, ToolAgent, type Caller } from './fixtures/rooms.js';
 import { LocalAgentRunner } from './helpers/runners.js';
@@ -202,7 +203,13 @@ function storedRuns() {
         fullToolResult(runner, replay, 'room', call, reader, message);
     const history = async (reader: string) =>
         JSON.stringify(roomReaderView(await runner.messages('room'), runner.toolActors('room'), reader));
-    return { runner, store, full, history };
+    /** One stored run's page of history, as `reader` gets it. */
+    const runHistory = async (runId: string, reader: string) => {
+        const row = runner.historyRows('room', { limit: 100 }).find((stored) => stored.runId === runId)!;
+        const actors = runner.toolActors('room');
+        return historyRun(replay, 'room', row, null, undefined, (messages) => roomReaderView(messages, actors, reader));
+    };
+    return { runner, store, full, history, runHistory };
 }
 
 /** A tool call's events, its result under `message` (none: a result event that names no message). */
@@ -227,9 +234,18 @@ function streamed(runner: LocalAgentRunner, reader: string, events: object[], pe
     const filter = readerFilter(reader, {
         runActor: (runId) => people[runId] ?? runner.runActor(runId),
         toolActors: () => runner.toolActors('room'),
+        messageMakers: () => runner.messageMakers('room'),
     });
     return JSON.stringify(events.map((event) => filter(event as BaseEvent)));
 }
+
+/** Every stored run's events, oldest first, as they are stored (with what their requests carry). */
+const allStored = (runner: LocalAgentRunner) =>
+    (
+        (runner as unknown as { db: DatabaseSync }).db
+            .prepare("SELECT runId, events FROM agent_runs WHERE threadId='room' ORDER BY seq")
+            .all() as { runId: string; events: string }[]
+    ).flatMap((row) => replayableEvents('room', row));
 
 /** A stored run's events as a stream replays them. */
 const replayed = (runner: LocalAgentRunner, runId: string) => {
@@ -270,8 +286,8 @@ it('gives a message stored with no id the same id on every replay, its run’s, 
     expect((await runner.messages('room')).map((message) => message.id)).toEqual(ids);
     const result = first.find((message) => message.role === 'tool')!;
     const reasoning = first.find((message) => message.role === 'reasoning')!;
-    expect(result.id).toBe(storedMessageId('run-ada', 3));
-    expect(reasoning.id).toBe(storedMessageId('run-ada', 5));
+    expect(result.id).toBe('socio:stored:run-ada:3');
+    expect(reasoning.id).toBe('socio:stored:run-ada:5');
     const actors = runner.toolActors('room');
     expect(actors.get(messageActorKey(result.id))).toBe('ada');
     expect(actors.get(messageActorKey(reasoning.id))).toBe('ada');
@@ -631,3 +647,93 @@ class SnapshotAgent extends ToolAgent {
 }
 
 const call = (id: string) => ({ id, type: 'function', function: { name: 'calendar_read', arguments: '{}' } });
+
+it('shows a message only as the run that made it left it, whatever a later run’s request carries under its id', async () => {
+    for (const role of ['tool', 'reasoning', 'note'] as const) {
+        const { runner, store, full, history, runHistory } = storedRuns();
+        const id = role === 'note' ? `${approvalNoteMessagePrefix}copied` : `${role}-copied`;
+        const original =
+            role === 'tool'
+                ? tool(id, 'call-c', 'ADA-OWN')
+                : role === 'reasoning'
+                  ? { id, role, content: 'ADA-OWN' }
+                  : { id, role: 'user', content: 'ADA-OWN' };
+        if (role === 'note') {
+            store('run-ada', 'ada', [], [{ id, author: { kind: 'person', id: 'ada' } }], [original]);
+        } else {
+            store('run-ada', 'ada', role === 'tool' ? toolCall('run-ada', 'call-c', 'ADA-OWN', id) : thought(id, 'ADA-OWN'));
+        }
+        const changed = {
+            ...original,
+            content: `MO-CHANGED-${role}`,
+            ...(role === 'reasoning' ? { encryptedValue: 'MO-CHANGED-SEALED' } : {}),
+        };
+        store('run-mo', 'mo', [], undefined, [changed]);
+        expect(runner.toolActors('room').get(messageActorKey(id)), role).toBe('ada');
+        for (const view of [
+            JSON.stringify(await runHistory('run-mo', 'ada')),
+            JSON.stringify(await runHistory('run-mo', 'mo')),
+            await history('ada'),
+            streamed(runner, 'ada', allStored(runner)),
+            streamed(runner, 'ada', [started('run-mo-2', [changed])], { 'run-mo-2': 'mo' }),
+        ]) {
+            expect(view, role).not.toContain('MO-CHANGED');
+        }
+        expect(JSON.stringify(await runHistory('run-ada', 'ada')), role).toContain('ADA-OWN');
+        if (role === 'tool') {
+            expect(await full('call-c', 'ada', id)).toBe('ADA-OWN');
+        }
+    }
+});
+
+it('takes a later run’s encrypted value or part for a stored message as its claim on it', async () => {
+    const { runner, store, history, runHistory } = storedRuns();
+    store('run-ada', 'ada', thought('opaque', 'ADA-THOUGHT'));
+    const sealed = {
+        type: EventType.REASONING_ENCRYPTED_VALUE,
+        subtype: 'message',
+        entityId: 'opaque',
+        encryptedValue: 'MO-UPDATE',
+    };
+    // His run in progress: an encrypted value or a part for her message.
+    for (const update of [sealed, { type: EventType.REASONING_MESSAGE_CONTENT, messageId: 'opaque', delta: 'MO-UPDATE' }]) {
+        expect(streamed(runner, 'ada', [started('run-mo'), update], { 'run-mo': 'mo' }), update.type).not.toContain(
+            'MO-UPDATE',
+        );
+    }
+    // Then stored.
+    store('run-mo', 'mo', [sealed]);
+    expect(runner.toolActors('room').get(messageActorKey('opaque'))).toBe('');
+    for (const reader of ['ada', 'mo']) {
+        expect(await history(reader), reader).not.toContain('MO-UPDATE');
+        expect(JSON.stringify(await runHistory('run-mo', reader)), reader).not.toContain('MO-UPDATE');
+        expect(streamed(runner, reader, allStored(runner)), reader).not.toContain('MO-UPDATE');
+    }
+});
+
+it('opens a stored-without-id result’s full text by the id its replay gives it', async () => {
+    const { runner, store, full } = storedRuns();
+    store('run-ada', 'ada', toolCall('run-ada', 'call-old', 'ADA-LONG-RESULT', null));
+    const result = (await runner.messages('room')).find((message) => message.role === 'tool')!;
+    expect(await full('call-old', 'ada', result.id)).toBe('ADA-LONG-RESULT');
+    expect(await full('call-old', 'mo', result.id)).not.toContain('ADA-LONG-RESULT');
+});
+
+it('never gives a message stored without an id one the run names itself', async () => {
+    for (const parent of ['run-n:3', 'socio:stored:run-n:3']) {
+        const { runner, store, history, runHistory } = storedRuns();
+        store('run-n', 'ada', [
+            { type: EventType.TOOL_CALL_START, toolCallId: 'call-n', toolCallName: 'calendar_read', parentMessageId: parent },
+            { type: EventType.TOOL_CALL_END, toolCallId: 'call-n' },
+            { type: EventType.TOOL_CALL_RESULT, toolCallId: 'call-n', content: 'ADA-NUMBERED', role: 'tool' },
+        ]);
+        const messages = await runner.messages('room');
+        const result = messages.find((message) => message.role === 'tool')!;
+        expect(messages.map((message) => message.id), parent).toEqual([parent, result.id]);
+        expect(result.id, parent).not.toBe(parent);
+        expect(runner.toolActors('room').get(messageActorKey(result.id)), parent).toBe('ada');
+        expect(await history('ada'), parent).toContain('ADA-NUMBERED');
+        const merged = mergeHistory([await runHistory('run-n', 'ada')], []).messages;
+        expect(JSON.stringify(merged), parent).toContain('ADA-NUMBERED');
+    }
+});
