@@ -1065,6 +1065,12 @@ describe('a share check', () => {
         expect(amounts(-200, -50, -90, -1)).toMatchObject({ status: 'fail', share: 0.25 });
         expect(amounts(200, null, 1, 90)).toMatchObject({ status: 'pass', share: 0 });
         expect(amounts(200, 0, -50, 90)).toMatchObject({ status: 'unknown', reasonCode: 'mixed_signs' });
+        const none = check({ ...sum, max: 0 });
+        for (const sign of [1, -1]) {
+            // Too small a part for the division to show is still over a limit of none.
+            const figures = { whole: sign * 1e308, part: sign * 1e-100, lowest: sign, highest: sign };
+            expect(evaluateCheck(none, { rows: 2, unmatched: 1, ...figures }, 1).status).toBe('fail');
+        }
         // A sum past the largest number divides to 0: no result, never a pass.
         expect(amounts(Infinity, 1, 1, 1e308)).toMatchObject({ status: 'unknown', reasonCode: 'query_failed' });
         expect(amounts(Infinity, Infinity, 1, 1e308).status).toBe('unknown');
@@ -1090,7 +1096,23 @@ describe('a share check', () => {
             '1.999%',
             '2.04%',
         ]);
-        expect([formatShare(1e-13, 0), formatLimit(1e-13)]).toEqual(['0.00000000001%', '0.00000000001%']);
+        const close = [
+            [1e-13, 0],
+            [Number.MIN_VALUE, 0],
+            [1e-13, 0.02],
+            [0.020000000000000025, 0.02],
+            [0.0199999999999, 0.02],
+            [0.9999999999999999, 0.02],
+        ] as const;
+        expect(close.map(([share, max]) => formatShare(share, max))).toEqual([
+            '>0%',
+            '>0%',
+            '>0%',
+            '>2%',
+            '<2%',
+            '<100%',
+        ]);
+        expect(formatLimit(1e-13)).toBe('0.00000000001%');
         expect(formatShare(0.1 + 0.2, 0.3)).toBe('30%');
         expect([formatLimit(0.0005), formatLimit(0.07)]).toEqual(['0.05%', '7%']);
         const failing = evaluateCheck(check(), { rows: 124, unmatched: 14 }, 1);

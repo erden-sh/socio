@@ -161,7 +161,9 @@ function shareResult(
             reason: 'There are no rows or amounts to check.',
         };
     }
-    const share = (sum ? (figures.part ?? 0) : unmatched) / whole;
+    const part = sum ? (figures.part ?? 0) : unmatched;
+    // A part too small for the division to show is still more than none.
+    const share = part / whole || (part ? Number.MIN_VALUE : 0);
     return {
         status: overLimit(share, max) ? 'fail' : 'pass',
         share,
