@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { createMemoryRouter, RouterProvider } from 'react-router';
+import { createMemoryRouter, RouterProvider, useLoaderData } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { DatasetDetail } from '@socio/shared/data-types';
@@ -105,9 +105,11 @@ const shell = (on: boolean) =>
 
 const render = (on: boolean, initial: DatasetDetail, search = '') => {
     current = initial;
+    // As its route: the loader runs again at each visit.
+    const Page = () => <DatasetPage initial={useLoaderData<DatasetDetail>()} />;
     const router = createMemoryRouter(
-        [{ path: '/data/datasets/:datasetId', element: <DatasetPage initial={initial} /> }],
-        { initialEntries: [`/data/datasets/d1${search}`] },
+        [{ path: '/data/datasets/:datasetId', element: <Page />, loader: () => current }],
+        { initialEntries: [`/data/datasets/d1${search}`], hydrationData: { loaderData: { '0': initial } } },
     );
     act(() =>
         root.render(
@@ -152,8 +154,16 @@ it('opens the table a link asks for, else the first', async () => {
     expect(chosen()).toContain('orders');
     await go('?table=payments');
     expect(chosen()).toContain('payments');
-    await go('?table=gone');
+    await go('?table=refunds');
     expect(chosen()).toContain('payments');
+    // One made since the page opened: picked once the page hears of it, and then a refresh leaves the choice alone.
+    current = { ...two, tables: [...two.tables, table('refunds')] };
+    await go('?table=refunds');
+    expect(chosen()).toContain('refunds');
+    act(() => host.querySelector<HTMLElement>('[role="tab"][aria-selected="false"]')!.click());
+    current = { ...current };
+    await act(() => router.revalidate());
+    expect(chosen()).toContain('orders');
     act(() => root.render(null));
     render(false, two, '?table=gone');
     await until(() => !!chosen(), 'the tables');

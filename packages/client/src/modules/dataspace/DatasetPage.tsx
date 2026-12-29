@@ -157,22 +157,19 @@ export function DatasetPage({
     const [detail, setDetail] = useState<DatasetDetail | undefined>(seed);
     const seeded = useRef(!!seed);
     const [missing, setMissing] = useState(false);
-    // The table a link asks for (`?table=`), else the first.
+    const [table, setTable] = useState(seed?.tables[0]?.name ?? '');
+    // The table a link asks for (`?table=`), at each visit: picked as soon as the dataset is known to have it,
+    // unless the person picks one first.
     const linked = useSearchParams()[0].get('table');
-    const firstOf = useCallback(
-        (tables: DatasetDetail['tables']) => (tables.find((item) => item.name === linked) ?? tables[0])?.name ?? '',
-        [linked],
-    );
-    const [table, setTable] = useState(firstOf(seed?.tables ?? []));
-    // Such a link followed while this page is open picks its table then; a table chosen since stays through refreshes.
     const visit = useLocation().key;
     const [visited, setVisited] = useState(visit);
+    const [wanted, setWanted] = useState(linked);
     if (visit !== visited) {
         setVisited(visit);
-        // Another dataset's tables aren't here yet: its load falls back to the first when this one isn't there.
-        if (linked && (detail?.dataset.id !== datasetId || detail.tables.some((item) => item.name === linked))) {
-            setTable(linked);
-        }
+        setWanted(linked);
+    } else if (wanted && detail?.dataset.id === datasetId && detail.tables.some((item) => item.name === wanted)) {
+        setWanted(null);
+        setTable(wanted);
     }
     const [page, setPage] = useState<RowsPage>();
     const [offset, setOffset] = useState(0);
@@ -191,14 +188,13 @@ export function DatasetPage({
         rowid: number;
     }>();
     const base = `/data/datasets/${encodeURIComponent(datasetId)}`;
-    const show = useCallback(
-        (next: DatasetDetail) => {
-            setDetail(next);
-            setMissing(false);
-            setTable((current) => (next.tables.some((item) => item.name === current) ? current : firstOf(next.tables)));
-        },
-        [firstOf],
-    );
+    const show = useCallback((next: DatasetDetail) => {
+        setDetail(next);
+        setMissing(false);
+        setTable((current) =>
+            next.tables.some((item) => item.name === current) ? current : (next.tables[0]?.name ?? ''),
+        );
+    }, []);
     const load = useCallback(
         () =>
             api<DatasetDetail>(base)
@@ -521,7 +517,10 @@ export function DatasetPage({
                                         variant={item.name === table ? 'default' : 'outline'}
                                         size="sm"
                                         className="h-auto min-h-8 max-w-full whitespace-normal break-all py-1 text-left"
-                                        onClick={() => setTable(item.name)}
+                                        onClick={() => {
+                                            setWanted(null);
+                                            setTable(item.name);
+                                        }}
                                     >
                                         {item.name}{' '}
                                         <span className="opacity-70">
