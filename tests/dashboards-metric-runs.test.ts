@@ -442,6 +442,9 @@ it('runs one query per table and period, however many blocks show them', async (
     };
     expect(await cost(twenty((i) => ({ metric: 'sales', window: day(10)(i) })))).toBe(20);
     expect(await cost(twenty((i) => ({ metric: 'refund_rate', window: day(11)(i) })))).toBe(40);
+    // Beside the days before, each is asked again for those.
+    const beside = (i: number) => ({ metric: 'refund_rate', window: day(12)(i), compare: 'previous_year' });
+    expect(await cost(twenty(beside))).toBe(80);
     // The same period: one query each for sales, refunds and buyers.
     const same = { between: ['2025-10-01', '2025-12-24'] };
     expect(await cost(twenty((i) => ({ metric: ALL[i % 4]!, window: same })))).toBe(3);
@@ -607,4 +610,175 @@ it('doesn’t count a part whose rows have no amounts as 0, wherever it is asked
     expect(got).toEqual(
         months.map(([name, , value, why]) => [name, value, why, value, value, cents(value), cents(value)]),
     );
+});
+
+/** A table of `metrics` by `groupBy`, or by day, each beside its figure for the dates before. */
+const compared = (metrics: string[], query: Json) => ({
+    type: 'table',
+    title: 'Compared',
+    query: { metrics, compare: 'previous', ...query },
+    label: query.bucket ? { column: 'time', label: 'Day', bucket: 'day' } : { column: 'region', label: 'Region' },
+    columns: metrics.flatMap((column) => [{ column }, { column, show: 'change', comparison: `${column}:previous` }]),
+});
+const cells = ({ rows }: SpecResult, ...names: string[]) => rows.map(({ values }) => names.map((name) => values[name]));
+
+it('shows each figure beside the one of the dates before, the same to a person, their socio and an agent', async () => {
+    // Held against October 2 to 31, when only the East had a sale.
+    const id = await f.make({ regions: compared(ALL, { window: NOVEMBER, groupBy: ['region'] }) });
+    const result = resultOf(await run(f.alice, id), 'regions');
+    const now = { sales: 0, refunds: 0, refund_rate: null, buyers: 0 };
+    const rows = REGIONS.map(({ region, ...figures }) => {
+        const then = region === 'East' ? { sales: 70, refunds: 0, refund_rate: 0, buyers: 1 } : undefined;
+        const before = ALL.map((name) => [`${name}:previous`, then?.[name as keyof typeof then] ?? null]);
+        return { region, ...now, ...figures, ...Object.fromEntries(before) };
+    });
+    expect(result.rows.map(({ values }) => values)).toEqual(rows);
+    // No row in October may be no sale, or data that starts in November: it isn't called a 0.
+    const west = result.rows.find(({ values }) => values.region === 'West')!;
+    expect(west.empty).toEqual(Object.fromEntries(ALL.map((name) => [`${name}:previous`, 'no_rows'])));
+    const totals = {
+        ...NOVEMBER_TOTALS,
+        'sales:previous': 70,
+        'refunds:previous': 0,
+        'refund_rate:previous': 0,
+        'buyers:previous': 1,
+    };
+    expect(result.totals).toEqual(totals);
+    const usd = { kind: 'currency', currency: 'USD', minorUnits: true };
+    expect(result.columns).toMatchObject([
+        { name: 'region' },
+        { name: 'sales', ...usd },
+        { name: 'sales:previous', ...usd, window: 'previous_period' },
+        ...ALL.slice(1).flatMap((name) => [{ name }, { name: `${name}:previous` }]),
+    ]);
+    const windows = [{ label: 'previous_period', from: '2025-10-02', to: '2025-10-31', partial: false }];
+    expect(result).toMatchObject({ window: { from: '2025-11-01', to: '2025-11-30' }, windows });
+    for (const call of [f.socio, f.agent]) {
+        const { blocks } = await call('preview_dashboard', { id });
+        expect(blocks).toMatchObject([{ status: 'ok', sample: rows, totals, windows }]);
+    }
+});
+
+it('holds each step against its counterpart, with what only the earlier one has', async () => {
+    const twoDays = { between: ['2025-11-03', '2025-11-04'] };
+    const line = (query: Json) => ({
+        type: 'line',
+        title: 'By day',
+        xLabel: 'Day',
+        query: { bucket: 'day', ...query },
+        series: [{ column: query.metric }],
+        comparison: { column: `${query.metric as string}:${query.compare as string}`, label: 'Before' },
+    });
+    const id = await f.make({
+        days: line({ metric: 'sales', window: twoDays, compare: 'previous' }),
+        split: compared(['sales'], { window: twoDays, bucket: 'day', groupBy: ['region'] }),
+        sorted: compared(['sales'], {
+            window: { between: ['2025-11-03', '2025-11-03'] },
+            groupBy: ['region'],
+            sort: [{ field: 'sales:previous', dir: 'asc' }],
+        }),
+        none: compared(['sales'], {
+            window: { between: ['2025-04-01', '2025-04-02'] },
+            bucket: 'day',
+            groupBy: ['region'],
+        }),
+        leap: line({ metric: 'net', window: { between: ['2024-02-28', '2024-03-02'] }, compare: 'previous_year' }),
+        ahead: tiles({ metric: 'sales', window: { between: ['2999-01-01', '2999-01-02'] }, compare: 'previous' }),
+    });
+    const answer = await run(f.alice, id);
+    // November 1 had no sales, November 2 had two.
+    const days = resultOf(answer, 'days');
+    expect(cells(days, 'time', 'sales', 'sales:previous')).toEqual([
+        ['2025-11-03', 600, null],
+        ['2025-11-04', 300, 1500],
+    ]);
+    expect(days.totals).toEqual({ sales: 900, 'sales:previous': 1500 });
+    const split = resultOf(answer, 'split');
+    expect(cells(split, 'time', 'region', 'sales', 'sales:previous')).toEqual([
+        ['2025-11-03', 'East', null, null],
+        ['2025-11-03', 'North', null, null],
+        ['2025-11-03', 'West', 600, null],
+        ['2025-11-04', 'East', null, 500],
+        ['2025-11-04', 'North', 300, null],
+        ['2025-11-04', 'West', null, 1000],
+    ]);
+    expect(split.subtotals!.region!.map(({ values }) => Object.values(values))).toEqual([
+        ['East', null, 500],
+        ['North', 300, null],
+        ['West', 600, 1000],
+    ]);
+    expect(split.subtotals!.time!.map(({ values }) => Object.values(values))).toEqual([
+        ['2025-11-03', 600, null],
+        ['2025-11-04', 300, 1500],
+    ]);
+    expect(cells(resultOf(answer, 'sorted'), 'region', 'sales', 'sales:previous')).toEqual([
+        ['East', null, 500],
+        ['West', 600, 1000],
+    ]);
+    // Two days before without a row add none of their own.
+    expect(cells(resultOf(answer, 'none'), 'time', 'region', 'sales', 'sales:previous')).toEqual([
+        ['2025-04-01', 'West', null, null],
+        ['2025-04-02', 'West', 100, null],
+    ]);
+    // 2023 had no February 29 to hold it against.
+    expect(
+        resultOf(answer, 'leap').rows.map(({ values, empty }) => [values.time, empty!['net:previous_year']]),
+    ).toEqual([
+        ['2024-02-28', 'no_rows'],
+        ['2024-02-29', 'no_dates'],
+        ['2024-03-01', 'no_rows'],
+        ['2024-03-02', 'no_rows'],
+    ]);
+    const ahead = resultOf(answer, 'ahead');
+    expect(ahead.totalsEmpty).toEqual({ sales: 'no_rows', 'sales:previous': 'no_dates' });
+    expect(ahead).not.toHaveProperty('windows');
+});
+
+it('compares with what trying the metric out gives for the earlier dates', async () => {
+    const spy = vi.spyOn(f.data, 'query');
+    for (const [from, to, before, then] of [
+        ['2025-11-04', '2025-11-06', '2025-11-01', '2025-11-03'],
+        ['2025-06-02', '2025-07-02', '2025-05-02', '2025-06-01'],
+        ['2025-08-01', '2025-08-30', '2025-07-02', '2025-07-31'],
+    ] as const) {
+        const query = { metrics: ALL, window: { between: [from, to] }, compare: 'previous' };
+        const id = await f.make({ all: tiles(query) });
+        spy.mockClear();
+        const { totals } = resultOf(await run(f.alice, id), 'all');
+        // Sales, refunds and buyers, for either dates.
+        expect([from, spy.mock.calls.length]).toEqual([from, 6]);
+        for (const metric of ALL) {
+            const definition = f.definitions[metric];
+            const { value } = await f.alice<MetricTry>('/metrics/try', {
+                definition,
+                range: { between: [before, then] },
+            });
+            // Beside another metric's figure, one with nothing counted is 0.
+            const zero = value === null && metric === 'refunds' && totals!['sales:previous'] !== null;
+            expect([from, metric, totals![`${metric}:previous`]]).toEqual([from, metric, zero ? 0 : value]);
+        }
+    }
+});
+
+it('holds a month still running against as many days of the one before', async () => {
+    const id = await f.make({
+        month: compared(['sales'], { window: 'this_month', bucket: 'day', groupBy: ['region'] }),
+        year: { ...tiles({ metric: 'sales', window: 'ytd', compare: 'previous_year' }) },
+    });
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2025, 10, 4, 15) });
+    try {
+        const answer = await run(f.alice, id);
+        const month = resultOf(answer, 'month');
+        expect(month).toMatchObject({ windows: [{ from: '2025-10-01', to: '2025-10-04' }] });
+        expect(month.totals).toEqual({ sales: 2400, 'sales:previous': 70 });
+        // October 4 is held against today, which isn't over.
+        const east = month.rows.find(({ values }) => values['sales:previous'] === 70)!;
+        expect(east).toMatchObject({ values: { time: '2025-11-04', region: 'East', sales: null }, partial: true });
+        expect(resultOf(answer, 'year')).toMatchObject({
+            windows: [{ label: 'previous_year', from: '2024-01-01', to: '2024-11-04' }],
+            totals: { 'sales:previous_year': 580 },
+        });
+    } finally {
+        vi.useRealTimers();
+    }
 });
