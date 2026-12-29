@@ -358,6 +358,28 @@ it('never puts an older refresh over a newer one, and takes the checks that ran 
     expect(host.textContent).toContain('1 check failing');
 });
 
+it('takes a newer check that has no result over an older one that passed', async () => {
+    const check = (more: object) => ({ name: 'c', label: 'C', severity: 'error', kind: 'compare', ...more });
+    server.run = { ...server.run, checks: [check({ status: 'pass' })] } as never;
+    const waiting: Array<(answer: unknown) => void> = [];
+    server.refresh = () => new Promise((resolve) => waiting.push(resolve));
+    const answer = (more: object) => ({ ...run(140_000, ['total']), checks: [check(more)] });
+    await page();
+    for (const value of [130_000, 140_000]) {
+        server.explain = () => explained(figure({ value }));
+        await open();
+        await until(() => panel()!.textContent!.includes('This is now'), 'the note');
+        await escape();
+        await until(() => !panel(), 'the panel closed');
+    }
+    await act(async () => waiting[1]!(answer({ status: 'unknown', reasonCode: 'no_access' })));
+    await until(() => host.textContent!.includes('1 check can’t run'), 'the check without a result');
+    await act(async () => waiting[0]!(answer({ status: 'pass' })));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(host.textContent).toContain('1 check can’t run');
+    expect(host.textContent).not.toContain('All checks pass');
+});
+
 it('tells whole amounts apart however large, and not sums that differ in their last digit', async () => {
     const large = 1_000_000_000_000;
     // The second pair is half a cent off each, and shown a dollar apart.

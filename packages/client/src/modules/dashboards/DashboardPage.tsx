@@ -14,7 +14,15 @@ import {
 import { tileFigure } from '@socio/shared/dashboards/blocks';
 import { readDashboardDefinition, type DashboardDefinition } from '@socio/shared/dashboards/definition';
 import type { DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
-import { isNotNow, keepAll, keepFigures, keepOthers, keptFigures, type ShownRun } from '@socio/shared/dashboards/kept';
+import {
+    isCheckNotNow,
+    isNotNow,
+    keepAll,
+    keepFigures,
+    keepOthers,
+    keptFigures,
+    type ShownRun,
+} from '@socio/shared/dashboards/kept';
 import { paramQueryKey, paramsFromQuery, paramsToQuery } from '@socio/shared/dashboards/params';
 import { blockSource, type ParamValue, type ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
@@ -417,14 +425,16 @@ function OpenDashboard({ id }: { id: string }) {
                         blocks.includes(name) && newest(`block ${name}`, one.status !== 'error' || !isNotNow(one.code)),
                 );
                 // The checks its figures wait on ran with them, and other blocks show those too.
-                const checks = answer.checks.filter(({ name, status }) =>
-                    newest(`check ${name}`, status !== 'unknown'),
-                );
+                const checks = answer.checks.filter((check) => newest(`check ${check.name}`, !isCheckNotNow(check)));
                 setRun(
                     (current) =>
                         current && {
                             ...current,
-                            answer: keepOthers(current.answer, { blocks: Object.fromEntries(read), checks }),
+                            answer: keepOthers(current.answer, {
+                                blocks: Object.fromEntries(read),
+                                checks,
+                                at: answer.at,
+                            }),
                         },
                 );
             },
