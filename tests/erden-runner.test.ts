@@ -296,7 +296,7 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
                     .join('');
             const notes = async (words: string, ...targets: string[]) => {
                 const answer = await check({ 'w.ttl': words, 'w.shapes.ttl': `${PREFIXES}${about(...targets)}` });
-                expect(answer.status).toBe('passed');
+                expect(answer).toMatchObject({ status: 'passed' });
                 return ((answer as { notes?: object[] }).notes ?? []) as Array<{ kind: string; about?: string }>;
             };
             expect(await notes(words, 'sh:targetClass :Produkt', 'sh:targetClass :Product')).toEqual([
@@ -320,7 +320,15 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
                 status: 'passed',
                 notes: [expect.objectContaining({ kind: 'rule_idle' })],
             });
-            expect(await notes(words, 'sh:targetNode :nobody ; sh:deactivated true')).toEqual([]);
+            // A rule about one node is checked, whether anything else names that node or not.
+            const node = { 'w.shapes.ttl': `${PREFIXES}${about('sh:targetNode :nobody')}` };
+            expect(await check({ 'w.ttl': words, ...node })).toEqual({
+                status: 'failed',
+                problems: [
+                    expect.objectContaining({ kind: 'rule_broken', about: `${NS}nobody` }),
+                    expect.objectContaining({ kind: 'rule_untested', rule: `${NS}R0` }),
+                ],
+            });
         }, 30_000);
 
         it('doesn’t call one wrong that is only too much to check', async () => {
