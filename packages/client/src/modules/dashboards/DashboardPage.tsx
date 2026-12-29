@@ -159,6 +159,27 @@ function OpenDashboard({ id }: { id: string }) {
         };
     }, []);
 
+    /** The run being asked for: a newer one, or leaving the page, cancels it, so the server stops reading for it. */
+    const asking = useRef<AbortController>(undefined);
+    /** Another date range was chosen, and its figures aren't here yet. */
+    const awaitingRange = useRef(false);
+
+    /** Figures never outlive the person's access: the page is as if opened without it. */
+    const lose = useCallback((error: unknown) => {
+        // A run still out is for a page that is gone.
+        latest.current += 1;
+        asking.current?.abort();
+        awaitingRange.current = false;
+        reloadedFor.current = undefined;
+        setRun(undefined);
+        setRangeFailed(undefined);
+        setAsked(undefined);
+        setLoaded(undefined);
+        setLoadError(error);
+        setRunError(error);
+        setRunning(false);
+    }, []);
+
     const load = useCallback(() => {
         // The person and sign-in the dashboard was opened in: its "Recently viewed" entry is theirs.
         const askedBy = personRef.current;
@@ -176,6 +197,10 @@ function OpenDashboard({ id }: { id: string }) {
                 setOpen(answer.state?.open ?? {});
             },
             (error: unknown) => {
+                if (lostAccess(error)) {
+                    lose(error);
+                    return;
+                }
                 // A failed load (the network, the server) isn't an unreadable definition:
                 // the page says so where its figures go, and Refresh tries again.
                 reloadedFor.current = undefined;
@@ -184,8 +209,19 @@ function OpenDashboard({ id }: { id: string }) {
                 setRunning(false);
             },
         );
-    }, [id]);
+    }, [id, lose]);
     useEffect(load, [load]);
+    /** A row or a metric was refused: that one may be gone, or the whole dashboard, which only reading it tells. */
+    const checkAccess = (error: unknown) => {
+        if (lostAccess(error)) {
+            api<DashboardResponse>(
+                `/dashboards/${encodeURIComponent(id)}`,
+                'GET',
+                undefined,
+                here.current?.signal,
+            ).catch((refused: unknown) => lostAccess(refused) && lose(refused));
+        }
+    };
 
     const def = useMemo(() => (loaded ? readDashboardDefinition(loaded.dashboard.definition) : undefined), [loaded]);
     // The header's last crumb: the title on the page, nothing while it loads.
@@ -233,8 +269,6 @@ function OpenDashboard({ id }: { id: string }) {
 
     const lastShown = useRef(lastRun);
     lastShown.current = lastRun;
-    /** The run being asked for: a newer one, or leaving the page, cancels it, so the server stops reading for it. */
-    const asking = useRef<AbortController>(undefined);
     /** Until the page is left: what its rows' details are read for. */
     const here = useRef<AbortController>(undefined);
     useEffect(() => {
@@ -279,8 +313,6 @@ function OpenDashboard({ id }: { id: string }) {
     };
     const latestRange = useRef({ beforeRange, goBack });
     latestRange.current = { beforeRange, goBack };
-    /** Another date range was chosen, and its figures aren't here yet. */
-    const awaitingRange = useRef(false);
 
     const runNow = useCallback(
         (fresh: boolean) => {
@@ -347,14 +379,7 @@ function OpenDashboard({ id }: { id: string }) {
                     }
                     awaitingRange.current = false;
                     if (lostAccess(error)) {
-                        // Figures never outlive the person's access: the page is as if opened without it.
-                        setRun(undefined);
-                        setRangeFailed(undefined);
-                        setAsked(undefined);
-                        setLoaded(undefined);
-                        setLoadError(error);
-                        setRunError(error);
-                        setRunning(false);
+                        lose(error);
                         return;
                     }
                     const shown = lastShown.current;
@@ -382,7 +407,7 @@ function OpenDashboard({ id }: { id: string }) {
                 },
             );
         },
-        [id, paramsKey, load, t],
+        [id, paramsKey, load, lose, t],
     );
     useEffect(() => {
         if (!def) {
@@ -455,7 +480,10 @@ function OpenDashboard({ id }: { id: string }) {
                 params: run.params,
             },
             here.current?.signal,
-        );
+        ).catch((error: unknown) => {
+            checkAccess(error);
+            throw error;
+        });
         if (answer.version !== run.version) {
             // Someone saved the dashboard since its totals ran: load it again (which runs it
             // again) rather than show another version's rows under them.
@@ -520,8 +548,12 @@ function OpenDashboard({ id }: { id: string }) {
                         : current,
                 );
             },
-            // The page keeps what it shows; its Refresh asks again.
-            () => undefined,
+            // The page keeps what it shows, while the person may read it; its Refresh asks again.
+            (error: unknown) => {
+                if (n === latest.current && lostAccess(error)) {
+                    lose(error);
+                }
+            },
         );
     };
     const publish = async () => {
@@ -735,6 +767,7 @@ function OpenDashboard({ id }: { id: string }) {
                     }}
                     onChanged={rerunBlock}
                     onNewer={load}
+                    onRefused={checkAccess}
                     onClose={closeExplain}
                 />
             )}

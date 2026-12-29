@@ -314,6 +314,45 @@ it('never puts a block refreshed for one date range among another’s figures', 
     expect(host.querySelector('.tile-value')!.textContent).toBe('$9,000');
 });
 
+const refusal = (status: number) => Response.json({ error: 'No.' }, { status });
+const cleared = () => !panel() && !document.querySelector('[data-block]');
+
+it.each([401, 403, 404])('clears the page and the panel when a block is refused (%i)', async (status) => {
+    server.explain = () => explained(figure({ value: 130_000 }));
+    server.refresh = () => refusal(status);
+    await page();
+    act(() => buttons()[0]!.click());
+    await until(cleared, 'the page cleared');
+    expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    expect(document.body.textContent).not.toMatch(/1,251|1,300/);
+});
+
+it('clears the page and the panel when a figure is refused with the dashboard, kept figures too', async () => {
+    await page();
+    // A refresh that found the data busy keeps the figures there were.
+    server.run = refusal(429) as never;
+    act(() => [...document.querySelectorAll('button')].find((one) => one.textContent!.includes('Refresh'))!.click());
+    await until(() => host.querySelector('[data-slot="dashboard-kept"]')!.textContent !== '', 'the kept figures');
+    server.explain = () => refusal(404);
+    server.dashboard = refusal(404) as never;
+    act(() => buttons()[0]!.click());
+    await until(cleared, 'the page cleared');
+    expect(document.body.textContent).not.toMatch(/1,251|Figures from/);
+});
+
+it('keeps the page when only the figure is refused', async () => {
+    server.explain = () => refusal(404);
+    await page();
+    const loads = () => asked.filter(({ path }) => path === '/api/dashboards/db1').length;
+    const before = loads();
+    await open();
+    await until(() => loads() === before + 1, 'the question');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(host.querySelector('.tile-value')!.textContent).toBe('$1,251');
+    expect(panel()).not.toBeNull();
+    expect(asked.filter(({ path }) => path.endsWith('/run'))).toHaveLength(1);
+});
+
 it('doesn’t say the dashboard shows it when refreshing its block fails', async () => {
     server.explain = () => explained(figure({ value: 130_000 }));
     const refused = (code: string) => ({ ...run(0), blocks: { total: { status: 'error', code } } });

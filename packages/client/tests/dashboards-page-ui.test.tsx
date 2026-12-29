@@ -63,7 +63,7 @@ let server: {
     dashboard: () => DashboardResponse | Response | Promise<DashboardResponse | Response>;
     state: () => Promise<unknown> | unknown;
     run: (body: { params: Record<string, unknown> }) => DashboardRunResponse | Promise<DashboardRunResponse>;
-    detail: () => typeof salesDetail;
+    detail: () => typeof salesDetail | Response;
     publish: () => Response;
     move: () => Response;
     audience: () => Response;
@@ -106,7 +106,7 @@ beforeEach(() => {
               : url.pathname.endsWith('/detail')
                 ? server.detail()
                 : {};
-        return Response.json(answer);
+        return answer instanceof Response ? answer : Response.json(answer);
     });
     host = document.createElement('div');
     document.body.append(host);
@@ -421,6 +421,56 @@ it('shows no detail of another version under a row, and loads the dashboard agai
     const details = requests.filter((r) => r.path.endsWith('/detail'));
     expect(details.length).toBeGreaterThanOrEqual(1);
     expect(requests.indexOf(details[0]!)).toBeLessThan(requests.indexOf(loads()[1]!));
+});
+
+const refusal = (status: number) => Response.json({ error: 'No.' }, { status });
+const openRow = () =>
+    act(async () => document.querySelector<HTMLButtonElement>('[data-block="by_region"] button.block-fold')!.click());
+const gone = () => !document.querySelector('[data-block], .status-pill, [data-slot="dashboard-kept"]');
+
+it.each([401, 403, 404])('clears the page when a row is refused with the dashboard (%i)', async (status) => {
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] button.block-fold'), 'the table');
+    server.detail = () => refusal(status);
+    server.dashboard = () => refusal(status);
+    await openRow();
+    await until(gone, 'the page cleared');
+    expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    expect(document.body.textContent).not.toMatch(/431,060|1,418,240/);
+    expect(runs()).toHaveLength(1);
+});
+
+it.each([200, 429, 500, 0])('keeps the page when only the row is gone, or nobody can tell (%i)', async (status) => {
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] button.block-fold'), 'the table');
+    server.detail = () => refusal(404);
+    server.dashboard = () => {
+        if (!status) {
+            throw new TypeError('Failed to fetch');
+        }
+        return status === 200 ? stored(3) : refusal(status);
+    };
+    await openRow();
+    await until(() => loads().length === 2, 'the question');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(gone()).toBe(false);
+    expect(document.body.textContent).toContain('$431,060');
+    expect(runs()).toHaveLength(1);
+});
+
+it('clears the figures when the dashboard, loaded again, may not be read any more', async () => {
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] button.block-fold'), 'the table');
+    // Another version's detail loads the dashboard again.
+    server.detail = () => ({ ...salesDetail, version: 4 });
+    server.dashboard = () => refusal(404);
+    await openRow();
+    await until(gone, 'the page cleared');
+    expect(document.body.textContent).not.toMatch(/431,060|1,418,240/);
+    // With access again, its button brings the dashboard back.
+    server.dashboard = () => stored(3);
+    act(() => [...document.querySelectorAll('button')].find((one) => one.textContent!.includes('Try again'))!.click());
+    await until(() => !!document.querySelector('[data-block="by_region"] button.block-fold'), 'the table again');
 });
 
 it('asks a row’s detail with the settings its totals were run with', async () => {
