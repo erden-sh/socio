@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 
 import { usesColumn } from '../src/server/dashboards/columns.js';
 
-const at = { dataset: 'd1', table: 'payments', column: 'amount' };
+const at = { dataset: 'd1', table: 'payments', column: 'amount', first: 'id' };
 const sources = { pay: { dataset: 'd1', table: 'payments' }, other: { dataset: 'd1', table: 'refunds' } };
 const count = { name: 'n', op: 'count' };
 const sum = { name: 'total', op: 'sum', field: 'amount' };
@@ -27,7 +27,13 @@ it.each([
     ['a table of rows', block({ source: 'pay' }, shows('amount'))],
     ['a table’s rows under an amount', block({ source: 'pay' }, { label: { column: 'amount', label: 'Amount' } })],
     ['a detail of rows', block(pay({}), { ...shows('amount'), detail: { query: { source: 'pay' }, label } })],
-    ['a detail under its first column', block(pay({}), { detail: { query: { source: 'pay' } } })],
+    [
+        'a detail’s comparison',
+        block(pay({}), {
+            columns: [{ column: 'n', label: 'N', comparison: 'amount', show: 'change' }],
+            detail: { query: { source: 'pay' }, label },
+        }),
+    ],
     [
         'a tile of another block’s rows',
         {
@@ -60,4 +66,13 @@ it.each([
     ['nothing', {}],
 ])('is not taken in by %s', (_name, definition) => {
     expect(usesColumn(definition, [], at)).toBe(false);
+});
+
+it('counts a detail without a label of its own by the first column its rows show', () => {
+    const opens = block(pay({}), { detail: { query: { source: 'pay' } } });
+    expect(usesColumn(opens, [], at)).toBe(false);
+    expect(usesColumn(opens, [], { ...at, column: 'ID' })).toBe(true);
+    // Grouped rows are labeled by their grouping, never by the table's first column.
+    const grouped = block(pay({}), { detail: { query: pay({ groupBy: [{ field: 'kind' }] }) } });
+    expect(usesColumn(grouped, [], { ...at, column: 'id' })).toBe(false);
 });

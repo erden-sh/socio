@@ -470,6 +470,9 @@ export class Dashboards {
     /** The titles of the dashboards the person sees that read the column, themselves or through a metric, by title. */
     async using(userId: string, at: { dataset: string; table: string; column: string }) {
         const reader = readerOf(userId);
+        // The columns a rows answer has, as the compiler plans them: the first one labels rows without a label.
+        const { dataset, table } = at;
+        const first = this.ports.specs.validate(reader, { spec: { source: { dataset, table } } }).columns?.[0];
         const listed = (await this.listedFor(reader)).filter(
             ({ outline }) => outline.usesMetrics || listedOutline(outline).datasets?.includes(at.dataset),
         );
@@ -481,7 +484,7 @@ export class Dashboards {
         return listed.flatMap(({ id, title }) => {
             const d = read.get(id);
             const its = d ? savedMetrics(d).flatMap(({ versionId }) => metrics.get(versionId) ?? []) : [];
-            return d && usesColumn(d.definition, its, at) ? [title] : [];
+            return d && usesColumn(d.definition, its, { ...at, first }) ? [title] : [];
         });
     }
 
