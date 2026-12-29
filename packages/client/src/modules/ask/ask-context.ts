@@ -42,7 +42,9 @@ export const askableSocios = (dots: readonly Dot[], spaceId?: string) =>
  */
 export interface AskOpening {
     draft?: string;
-    context?: { kind: 'dataset'; id: string };
+    context?: { kind: 'dataset' | 'home'; id: string };
+    /** The socio to open with, instead of the one last asked. */
+    dotId?: string;
 }
 
 /**

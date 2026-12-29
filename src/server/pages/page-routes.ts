@@ -110,10 +110,15 @@ export function pageRoutes(platform: PageRouteServices) {
                 403,
             );
         }
-        return c.json(
-            await platform.workspace.pages.createReviewed(spaceId, draft, thread.id, toolCallId, thread.ownerId),
-            201,
+        const page = await platform.workspace.pages.createReviewed(
+            spaceId,
+            draft,
+            thread.id,
+            toolCallId,
+            thread.ownerId,
         );
+        await platform.workspace.pages.noteWork(page.spaceId, page.id, c.get('user').id);
+        return c.json(page, 201);
     });
     app.get('/conversations/:id/page-context', (c) => {
         const thread = platform.workspace.requireOwnedThread(c.get('user').id, c.req.param('id'));
@@ -170,6 +175,8 @@ export function pageRoutes(platform: PageRouteServices) {
         // Unreadable or not, the same answer: nothing counted, nothing said.
         if (spaceAccess.canRead(c.req.param('spaceId'), c.get('user').id)) {
             await platform.workspace.pages.noteUse(c.req.param('spaceId'), c.req.param('id'), c.get('user').id);
+            // Every opening, not only the first of the day that freshness counts.
+            await platform.workspace.pages.noteWork(c.req.param('spaceId'), c.req.param('id'), c.get('user').id);
         }
         return c.body(null, 204);
     });
@@ -255,7 +262,9 @@ export function pageRoutes(platform: PageRouteServices) {
                 400,
             );
         }
-        return c.json(await platform.workspace.pages.create(readable(c), data.data, null, c.get('user').id), 201);
+        const page = await platform.workspace.pages.create(readable(c), data.data, null, c.get('user').id);
+        await platform.workspace.pages.noteWork(page.spaceId, page.id, c.get('user').id);
+        return c.json(page, 201);
     });
     app.patch('/spaces/:spaceId/pages/:id', async (c) => {
         const data = pagePatch.safeParse(await c.req.json());
@@ -267,9 +276,11 @@ export function pageRoutes(platform: PageRouteServices) {
         }
         // The editor autosaves; saves within 10 minutes by one person keep one
         // revision.
-        return c.json(
-            await platform.workspace.pages.update(readable(c), c.req.param('id'), data.data, { by: c.get('user').id }),
-        );
+        const page = await platform.workspace.pages.update(readable(c), c.req.param('id'), data.data, {
+            by: c.get('user').id,
+        });
+        await platform.workspace.pages.noteWork(page.spaceId, page.id, c.get('user').id);
+        return c.json(page);
     });
     // A page's cover (CB-308): whoever may edit the page sets it, from one of
     // their own image files or an image already in the Space (the picker's
@@ -473,10 +484,9 @@ export function pageRoutes(platform: PageRouteServices) {
             );
         }
         platform.workspace.requireOwnedThread(c.get('user').id, c.req.param('id'));
-        return c.json(
-            await platform.pages.saveConversation(c.req.param('id'), data.data.title, data.data.parentId),
-            201,
-        );
+        const page = await platform.pages.saveConversation(c.req.param('id'), data.data.title, data.data.parentId);
+        await platform.workspace.pages.noteWork(page.spaceId, page.id, c.get('user').id);
+        return c.json(page, 201);
     });
     app.onError((error, c) =>
         error instanceof SyntaxError

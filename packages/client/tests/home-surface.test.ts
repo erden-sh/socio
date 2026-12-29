@@ -7,6 +7,7 @@ import { clearance } from '../src/shell/home-now/surface/clearance';
 import {
     fitCamera,
     revealCamera,
+    zoomBy,
     pack,
     placeDragged,
     snap,
@@ -125,6 +126,14 @@ it('gets smaller, never under a control, in a view with little room left', () =>
     }
     // Zoomed out already: bringing one into view zooms no closer.
     expect(revealCamera({ x: 0, y: 0, w: 100, h: 50 }, 936, 312, clear, 0.5).z).toBe(0.5);
+});
+
+it('never zooms in on a zoom out, even from a view fitted below the least by hand', () => {
+    expect(zoomBy(0.0032, 0.8)).toBe(0.0032);
+    expect(zoomBy(0.0032, 1.25)).toBeCloseTo(0.004);
+    expect(zoomBy(0.011, 0.8)).toBe(0.01);
+    expect(zoomBy(1, 1.25)).toBe(1.25);
+    expect(zoomBy(1.9, 1.25)).toBe(2);
 });
 
 const newer = (revision: number, layout: HomeLayout | null = null) => ({ revision, layout });

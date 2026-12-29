@@ -23,7 +23,7 @@ import { Data } from '../dataspace/contract.js';
 import { PageMoves, PageStore } from '../pages/contract.js';
 import { Schedules } from '../schedules/contract.js';
 import { Access } from '../spaces/contract.js';
-import { Conversations, Socios, Spaces } from '../workspace/contract.js';
+import { Conversations, People, Socios, Spaces } from '../workspace/contract.js';
 
 import type { AskBoardShape } from './contexts.js';
 import { Ask } from './contract.js';
@@ -51,6 +51,7 @@ export const askService = (boot: AskBoot) =>
             spaceAccess: yield* Access,
             socios: yield* Socios,
             conversations: yield* Conversations,
+            people: yield* People,
         });
     });
 
