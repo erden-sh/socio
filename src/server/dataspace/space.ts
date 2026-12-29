@@ -144,6 +144,8 @@ import type {
     DataReadBatchStatement,
     DataFileRecord,
     DataSpaceShape,
+    ScheduledReads,
+    ScheduledReadsAsked,
     DataTableInput,
     DataWriteOp,
     DeleteStamp,
@@ -160,6 +162,7 @@ import { DEFAULT_DATA_LIMITS, type DataLimits } from './contract.js';
 import { datasetFileName, datasetFilePath, datasetFileType, UploadRate } from './dataset-files.js';
 import { readProblems, tablesAfter } from './domain/plugin-needs.js';
 import type {
+    DataAuditRecord,
     DataSpaceRepositories,
     DatasetSettings,
     FieldSettingRow,
@@ -420,6 +423,14 @@ export const WORKSPACE_DATASETS_CONTRACT_VERSION = 1;
 const APPEND_TIMEOUT_MS = 5 * 60_000;
 /** Staged files and unlisted parts older than this are swept. */
 const SWEEP_AFTER_MS = 60 * 60_000;
+/** The audit's action for what Socio reads on a schedule. */
+const SCHEDULED_READS = 'scheduled_reads';
+interface AuditFields {
+    datasetId?: string | null;
+    target?: string | null;
+    detail?: string | null;
+    area?: string | null;
+}
 /**
  * How long retired parts stay on disk and in the catalog
  * (`retiredKeepHours`): longer than any query and at least one daily backup.
@@ -494,6 +505,8 @@ export class DataSpace implements DataSpaceShape {
     private analyticalLocks = new Map<string, Promise<unknown>>();
     private runner = new QueryRunner();
     private box: SecretBox;
+    /** What each scheduled reads' entry covers, and how many are left of it. */
+    private scheduled = new WeakMap<ScheduledReads, { userId: string; datasetId: string; left: number }>();
     private rate = new Map<string, number[]>();
     /** A retried request's budget charges (`chargedOnce`). */
     private rateScope = new AsyncLocalStorage<RateScope>();
@@ -1104,13 +1117,17 @@ export class DataSpace implements DataSpaceShape {
         actor: DataActor | { kind: 'system'; userId: string },
         action: string,
         outcome: DataAuditEntry['outcome'],
-        fields: {
-            datasetId?: string | null;
-            target?: string | null;
-            detail?: string | null;
-            area?: string | null;
-        } = {},
+        fields: AuditFields = {},
     ) {
+        // Queued behind another chain's unit of work, if one is open (CB-110).
+        this.repos.audit.record(this.auditRecord(actor, action, outcome, fields));
+    }
+    private auditRecord(
+        actor: DataActor | { kind: 'system'; userId: string },
+        action: string,
+        outcome: DataAuditEntry['outcome'],
+        fields: AuditFields,
+    ): DataAuditRecord {
         const now = Date.now();
         const area =
             fields.area !== undefined
@@ -1126,28 +1143,25 @@ export class DataSpace implements DataSpaceShape {
         const api = actor.kind !== 'system' && apiToken(actor) ? actor.apiToken : undefined;
         // A plugin page's read is the person's, through the plugin (step 15).
         // Socio's own, on a schedule, isn't something the person did.
-        const through =
-            actor.kind !== 'user'
-                ? ''
-                : actor.plugin !== undefined
-                  ? `through plugin:${actor.plugin}`
-                  : actor.scheduled
-                    ? 'by Socio, on a schedule'
-                    : '';
+        const scheduled = actor.kind === 'user' && actor.scheduled !== undefined;
+        const through = scheduled
+            ? 'on a schedule'
+            : actor.kind === 'user' && actor.plugin !== undefined
+              ? `through plugin:${actor.plugin}`
+              : '';
         const detail = through ? (fields.detail ? `${through}: ${fields.detail}` : through) : fields.detail;
-        // Queued behind another chain's unit of work, if one is open (CB-110).
-        this.repos.audit.record({
+        return {
             id: randomUUID(),
             ownerUserId: actor.userId,
-            actorKind: plugin ? 'plugin' : actor.kind,
+            actorKind: plugin ? 'plugin' : scheduled ? 'system' : actor.kind,
             actorId:
                 plugin ??
                 (api
                     ? dataApiTokenActor(api.id)
-                    : actor.kind === 'user'
-                      ? actor.userId
-                      : actor.kind === 'system'
-                        ? null
+                    : actor.kind === 'system' || scheduled
+                      ? null
+                      : actor.kind === 'user'
+                        ? actor.userId
                         : actor.dotId),
             dotId: !plugin && !api && (actor.kind === 'dot' || actor.kind === 'token') ? actor.dotId : null,
             byUserId: api?.createdBy ?? null,
@@ -1160,27 +1174,85 @@ export class DataSpace implements DataSpaceShape {
             area,
             // The chat a socio's tool acted in (CB-194).
             threadId: actor.kind === 'dot' ? (actor.threadId ?? null) : null,
-        });
+        };
     }
+    /**
+     * Lets Socio read a dataset on a schedule with a person's access: up to
+     * `upTo` figures, for `what`. The one way to do so. Its audit entry is
+     * stored before this answers, so a crash can't hide reads that happened;
+     * at worst the entry names some that didn't. Reads that succeed add no
+     * entry of their own; refused and failed ones do, and don't count.
+     *
+     * It fails inside a transaction, which could still undo the entry.
+     */
+    async scheduledReads(asked: ScheduledReadsAsked): Promise<ScheduledReads> {
+        const { userId, datasetId, upTo, what } = asked;
+        if (!Number.isSafeInteger(upTo) || upTo < 1) {
+            throw new Error('Scheduled reads are for a whole number of figures, one or more.');
+        }
+        const row = this.readable(userId, datasetId);
+        const entry = this.auditRecord({ kind: 'system', userId }, SCHEDULED_READS, 'ok', {
+            datasetId,
+            target: row.name,
+            detail: `${what}: up to ${upTo} ${upTo === 1 ? 'figure' : 'figures'}`,
+        });
+        await this.repos.audit.recordNow(entry);
+        const reads: ScheduledReads = Object.freeze({ id: entry.id });
+        this.scheduled.set(reads, { userId, datasetId, left: upTo });
+        return reads;
+    }
+    /** Counts one read against what its audit entry says, or refuses it: a bug in Socio, never a person's doing. */
+    private spendScheduled(reads: ScheduledReads, userId: string, datasetId: string) {
+        const of = this.scheduled.get(reads);
+        if (!of || of.userId !== userId || of.datasetId !== datasetId || of.left < 1) {
+            throw new Error('A scheduled read needs an audit entry that covers it (scheduledReads).');
+        }
+        of.left--;
+    }
+    /** After a read's answer: a person's is audited; a scheduled one is in its entry already. */
+    private auditRead(actor: DataActor, action: string, fields: AuditFields) {
+        if (actor.kind !== 'user' || !actor.scheduled) {
+            this.audit(actor, action, 'ok', fields);
+        }
+    }
+    /** A read that failed has its own entry, and leaves room for another in the scheduled one's. */
+    private auditFailedRead(actor: DataActor, action: string, error: unknown, fields: AuditFields) {
+        const of = actor.kind === 'user' && actor.scheduled ? this.scheduled.get(actor.scheduled) : undefined;
+        if (of) {
+            of.left++;
+        }
+        this.audit(actor, action, error instanceof DataError && error.status === 403 ? 'denied' : 'error', fields);
+    }
+    /**
+     * What is recorded of a person's data, newest first. Of a dataset they
+     * manage, also what Socio read on a schedule with anyone's access.
+     */
     auditFor(userId: string, filter: { datasetId?: string; limit?: number } = {}): DataAuditEntry[] {
         const limit = Math.min(filter.limit ?? 200, 1000);
         // A plugin's dataset, for an admin who manages it: everything
         // recorded about it, the plugin's own writes and every admin's.
-        const plugin = filter.datasetId ? this.row(filter.datasetId) : undefined;
-        const all = !!plugin && isCompanyOwner(plugin.ownerUserId) && this.manages(userId, plugin);
-        const rows = (all
-            ? this.db
-                  .prepare('SELECT * FROM data_audit WHERE datasetId=? ORDER BY createdAt DESC, rowid DESC LIMIT ?')
-                  .all(plugin.id, limit)
-            : this.db
-                  .prepare(
-                      `SELECT * FROM data_audit WHERE ownerUserId=?${filter.datasetId ? ' AND datasetId=?' : ''} ORDER BY createdAt DESC, rowid DESC LIMIT ?`,
-                  )
-                  .all(
-                      ...(filter.datasetId ? [userId, filter.datasetId, limit] : [userId, limit]),
-                  )) as unknown as Array<DataAuditEntry & { ownerUserId: string; area: string | null }>;
-        return rows.map(({ ownerUserId: _owner, area: _area, ...entry }) => ({
+        const { datasetId } = filter;
+        const row = datasetId ? this.row(datasetId) : undefined;
+        const managed = !!row && this.manages(userId, row);
+        const [where, params] = !datasetId
+            ? ['ownerUserId=?', [userId]]
+            : !managed
+              ? ['ownerUserId=? AND datasetId=?', [userId, datasetId]]
+              : isCompanyOwner(row.ownerUserId)
+                ? ['datasetId=?', [datasetId]]
+                : ['datasetId=? AND (ownerUserId=? OR action=?)', [datasetId, userId, SCHEDULED_READS]];
+        const rows = this.db
+            .prepare(`SELECT * FROM data_audit WHERE ${where} ORDER BY createdAt DESC, rowid DESC LIMIT ?`)
+            .all(...params, limit) as unknown as Array<DataAuditEntry & { ownerUserId: string; area: string | null }>;
+        // Looked up as it is shown, as a socio's name is: the entry keeps the person's id alone.
+        const people = rows.some(({ action }) => action === SCHEDULED_READS) ? this.options.workspace.users() : [];
+        const whose = (id: string) => {
+            const name = people.find((user) => user.id === id)?.name;
+            return name ? `${name}’s access` : 'the access of someone who is gone';
+        };
+        return rows.map(({ ownerUserId, area: _area, ...entry }) => ({
             ...entry,
+            ...(entry.action === SCHEDULED_READS ? { detail: `${entry.detail}, with ${whose(ownerUserId)}` } : {}),
             dotName: this.dotName(entry.dotId),
         }));
     }
@@ -3546,12 +3618,23 @@ export class DataSpace implements DataSpaceShape {
      * Space they may read (CB-181), or the shared dataset of a company socio
      * whose area they may see (CB-229).
      */
-    /** `readable`, and for a plugin's page also the plugin's reach (`pluginReach`, step 15). */
-    private readableBy(actor: Extract<DataActor, { kind: 'user' }>, id: string) {
+    /**
+     * `readable`, and for a plugin's page also the plugin's reach (`pluginReach`, step 15).
+     * A scheduled read also spends one of those its audit entry covers, and
+     * only where that is accounted for (`covered`).
+     */
+    private readableBy(actor: Extract<DataActor, { kind: 'user' }>, id: string, covered = false) {
         if (actor.plugin !== undefined) {
             this.pluginReach(actor.plugin, actor.userId, id);
         }
-        return this.readable(actor.userId, id);
+        const row = this.readable(actor.userId, id);
+        if (actor.scheduled) {
+            if (!covered) {
+                throw new Error('Nothing is read this way on a schedule.');
+            }
+            this.spendScheduled(actor.scheduled, actor.userId, row.id);
+        }
+        return row;
     }
     private readable(userId: string, id: string) {
         const row = this.row(id);
@@ -4826,7 +4909,7 @@ export class DataSpace implements DataSpaceShape {
             if (!ref) {
                 throw new DataError('Choose a dataset.', 400, 'dataspace.dataset_required');
             }
-            row = this.readableBy(actor, ref);
+            row = this.readableBy(actor, ref, true);
         } else {
             this.limitRate(actor);
             row = this.resolve(actor, ref, 'read').row;
@@ -4839,7 +4922,7 @@ export class DataSpace implements DataSpaceShape {
                 timeoutMs: this.limits.queryTimeoutMs,
                 ...(signal ? { signal } : {}),
             });
-            this.audit(actor, 'query', 'ok', {
+            this.auditRead(actor, 'query', {
                 datasetId: row.id,
                 target: row.name,
                 detail: `${result.rows.length} row(s)${result.truncated ? ', truncated' : ''}: ${sql.replace(/\s+/g, ' ').slice(0, 200)}`,
@@ -4867,7 +4950,7 @@ export class DataSpace implements DataSpaceShape {
                               { table: missing[1]! },
                           )
                     : raw;
-            this.audit(actor, 'query', error instanceof DataError && error.status === 403 ? 'denied' : 'error', {
+            this.auditFailedRead(actor, 'query', error, {
                 datasetId: row.id,
                 target: row.name,
                 detail: `${error instanceof Error ? error.message.slice(0, 120) : 'failed'}: ${sql.replace(/\s+/g, ' ').slice(0, 150)}`,
@@ -5600,7 +5683,7 @@ export class DataSpace implements DataSpaceShape {
         sql: string,
         params: Array<string | number | null>,
         plugin?: string,
-        scheduled?: true,
+        scheduled?: ScheduledReads,
     ): Promise<QueryResult & { dataset: string; datasetId: string }> {
         let actor: Extract<DataActor, { kind: 'user' | 'dot' }>;
         let row: DatasetRow;
@@ -5611,7 +5694,7 @@ export class DataSpace implements DataSpaceShape {
                 ...(plugin !== undefined ? { plugin } : {}),
                 ...(scheduled ? { scheduled } : {}),
             };
-            row = this.readableBy(actor, id);
+            row = this.readableBy(actor, id, true);
         } else {
             actor = who;
             this.limitRate(who);
@@ -5629,23 +5712,18 @@ export class DataSpace implements DataSpaceShape {
             }
             // A scheduled read never queues, before people's or past its own time: it is tried again later.
             const result = await this.runAnalyticsQuery(row, sql, params, undefined, true, !scheduled);
-            this.audit(actor, 'analytics_query', 'ok', {
+            this.auditRead(actor, 'analytics_query', {
                 datasetId: row.id,
                 target: row.name,
                 detail: `query spec: ${result.rows.length} row(s)${result.truncated ? ', truncated' : ''} in ${result.ms} ms`,
             });
             return { dataset: row.name, datasetId: row.id, ...result };
         } catch (error) {
-            this.audit(
-                actor,
-                'analytics_query',
-                error instanceof DataError && error.status === 403 ? 'denied' : 'error',
-                {
-                    datasetId: row.id,
-                    target: row.name,
-                    detail: `query spec: ${error instanceof Error ? error.message.slice(0, 160) : 'failed'}`,
-                },
-            );
+            this.auditFailedRead(actor, 'analytics_query', error, {
+                datasetId: row.id,
+                target: row.name,
+                detail: `query spec: ${error instanceof Error ? error.message.slice(0, 160) : 'failed'}`,
+            });
             throw error;
         }
     }

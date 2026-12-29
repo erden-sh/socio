@@ -163,6 +163,7 @@ export const DataSpecsLive = Layer.effect(
             declaredFields: (reader, id, table) => declaredFields(space, reader, id, table),
             run: (reader, body, surface, at, exact, figure, signal) =>
                 sharedSpecRunner(space).run(reader, body, surface, 'person', at, exact, signal, figure),
+            scheduledReads: (asked) => space.scheduledReads(asked),
         };
     }),
 );
