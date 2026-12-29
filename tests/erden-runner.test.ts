@@ -20,7 +20,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { confined, UNCONFINED } from '../src/server/erden/confine.js';
 import { metricsProject, type ProjectFiles } from '../src/server/erden/project.js';
-import { ErdenRunner, type RunnerOptions } from '../src/server/erden/runner.js';
+import { erdenPackage, ErdenRunner, type RunnerOptions } from '../src/server/erden/runner.js';
 
 const LIMITS = { memory: 1 << 30, cpuSeconds: 30, fileBytes: 1 << 20 };
 const good = () => metricsProject([], { prefix: 'acme', metrics: 'https://example.invalid/acme/metrics#' });
@@ -43,6 +43,15 @@ function run([command, args]: [string, string[]], passed?: Socket) {
         child.once('close', (code) => resolve({ code, out }));
     });
 }
+
+const alive = (pid: string) =>
+    existsSync(`/proc/${pid}/stat`) && !/ Z /.test(readFileSync(`/proc/${pid}/stat`, 'utf8'));
+
+it('knows the package of each Linux', () => {
+    expect(erdenPackage('linux', 'arm64', true)).toBe('@erden-sh/cli-linux-arm64');
+    expect(erdenPackage('linux', 'x64', false)).toBe('@erden-sh/cli-linux-x64-musl');
+    expect(erdenPackage('darwin', 'arm64', false)).toBe('@erden-sh/cli-darwin-arm64');
+});
 
 // Only Linux has the filter. Elsewhere nothing is run at all.
 it.skipIf(process.platform === 'linux')('runs nothing where the network can’t be shut', async () => {
@@ -90,6 +99,36 @@ describe.skipIf(process.platform !== 'linux')('the network, from inside', () => 
             socket.destroy();
             await new Promise((resolve) => server.close(resolve));
         }
+    });
+
+    it('stops one whose memory goes over, shared memory too', async () => {
+        // The kernel's limit for a process doesn't count this mapping.
+        const hold = `use strict; my ($n, $map) = splice @ARGV, 0, 2;
+            my $at = syscall($map+0, 0, $n+0, 3, 0x21, -1, 0); $at > 0 or die "map $!";
+            for (my $i = 0; $i < $n; $i += 4096) { syscall(${process.arch === 'x64' ? 318 : 278}, $at + $i, 1, 0) == 1 or die "fill $!" }
+            print "held"; $| = 1; print "\\n"; sleep 2; print "still here"`;
+        const command = ['perl', '-e', hold, String(64 << 20), process.arch === 'x64' ? '9' : '222'];
+        expect(await run(confined(command, LIMITS)!)).toEqual({ code: 0, out: 'held\nstill here' });
+        const { code, out } = await run(confined(command, { ...LIMITS, memory: 32 << 20 })!);
+        expect(code).toBeNull();
+        expect(out).not.toContain('still here');
+    });
+
+    it('stops all it started when the server is killed', async () => {
+        const script = join(dir, 'server.mts');
+        writeFileSync(
+            script,
+            `import { spawn } from 'node:child_process';
+            import { confined } from ${JSON.stringify(join(process.cwd(), 'src/server/erden/confine.ts'))};
+            const [command, args] = confined(['sh', '-c', 'sleep 60 & echo $!; wait'], ${JSON.stringify(LIMITS)})!;
+            spawn(command, args, { detached: true, stdio: ['ignore', 'inherit', 'inherit'] });
+            setInterval(() => undefined, 1000);`,
+        );
+        const server = spawn(process.execPath, ['--import', 'tsx', script], { stdio: ['ignore', 'pipe', 'inherit'] });
+        const pid = String(await new Promise((resolve) => server.stdout.once('data', resolve))).trim();
+        expect(alive(pid)).toBe(true);
+        server.kill('SIGKILL');
+        await expect.poll(() => alive(pid), { timeout: 3_000 }).toBe(false);
     });
 
     it('runs nothing when the filter is accepted and does nothing', async () => {
@@ -151,7 +190,7 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
 
     it.each([
         ['runs too long', 'sleep 60'],
-        ['prints too much', 'yes | head -c 3000000'],
+        ['prints too much', `head -c 3000000 /dev/zero | tr '\\0' ' '; echo '{"outcome":"passed"}'; exit 0`],
         ['crashes', 'kill -9 $$'],
         ['answers nothing that can be read', 'echo hello'],
     ])('fails a project that %s, when another one passes', async (_, trouble) => {
@@ -216,8 +255,7 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
         const pid = join(dir, 'pid');
         const bin = program(`sleep 60 >/dev/null & echo $! > ${pid}; ${PASS}`);
         expect(await runner({ bin }).check(good())).toEqual({ status: 'passed' });
-        const status = `/proc/${readFileSync(pid, 'utf8').trim()}/stat`;
-        await expect.poll(() => !existsSync(status) || / Z /.test(readFileSync(status, 'utf8'))).toBe(true);
+        await expect.poll(() => alive(readFileSync(pid, 'utf8').trim())).toBe(false);
     });
 
     it('runs one at a time, lets a few wait, and refuses the rest', async () => {

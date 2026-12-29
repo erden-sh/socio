@@ -69,13 +69,26 @@ const LIMITS = { memory: 1 << 30, cpuSeconds: 30, fileBytes: 32 << 20 };
 const MAX_FILES_BYTES = 4 << 20;
 const MAX_PROBLEMS = 100;
 
+/** The package with this machine's build: Erden has one for each of Linux's two C libraries. */
+export const erdenPackage = (platform: string, arch: string, glibc: boolean) =>
+    `@erden-sh/cli-${platform}-${arch}${platform === 'linux' && !glibc ? '-musl' : ''}`;
+
+/** Whether this Node runs on glibc, as `@erden-sh/cli` itself tells. */
+const onGlibc = () =>
+    (process.report.getReport() as { header?: { glibcVersionRuntime?: string } }).header?.glibcVersionRuntime !==
+    undefined;
+
 /** The installed package's program for this machine, found from `@erden-sh/cli`, whose own dependency it is. */
+let found: string | undefined;
 export function erdenBin(): string | undefined {
+    if (found) {
+        return found;
+    }
     try {
         // The platform's package is beside `@erden-sh/cli` itself, wherever a package manager put that.
         const cli = realpathSync(findPackageJSON('@erden-sh/cli', import.meta.url)!);
-        const platform = findPackageJSON(`@erden-sh/cli-${process.platform}-${process.arch}`, cli);
-        return platform && join(dirname(platform), 'bin', 'erden');
+        const platform = findPackageJSON(erdenPackage(process.platform, process.arch, onGlibc()), cli);
+        return (found = platform && join(dirname(platform), 'bin', 'erden'));
     } catch {
         return undefined;
     }
