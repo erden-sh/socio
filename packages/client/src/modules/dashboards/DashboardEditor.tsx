@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useId, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { toast } from 'sonner';
 
@@ -20,6 +20,7 @@ import { useCrumbTitle } from '../../shell/crumb-title';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
+import { CodeEditor, useCodeEditor } from './code-editor';
 import { FailingChecks } from './FailingChecks';
 import { send } from './send';
 
@@ -67,6 +68,15 @@ export function DashboardEditor({ id }: { id?: string }) {
     const [error, setError] = useState<string>();
     const [conflict, setConflict] = useState<DashboardResponse['dashboard']>();
     const [busy, setBusy] = useState(false);
+    const inCode = useCodeEditor();
+    // Counts the texts put in from outside: each opens the code editor anew.
+    const [opened, setOpened] = useState(0);
+    const hint = useId();
+    /** A problem in the reader's words, for the list and for its place in the text. */
+    const say = (problem: SpecProblem) =>
+        problem.code?.includes('.')
+            ? errorText(new ApiError(problem.message, 400, problem.code, problem.params), problem.message)
+            : problemWords(problem);
 
     useEffect(() => {
         if (!id) {
@@ -228,6 +238,9 @@ export function DashboardEditor({ id }: { id?: string }) {
                                 variant="outline"
                                 onClick={() => {
                                     setText(pretty(conflict.definition));
+                                    setOpened((count) => count + 1);
+                                    // The last check was of the text this replaces.
+                                    setProblems(undefined);
                                     setLoaded(conflict);
                                     setConflict(undefined);
                                 }}
@@ -257,12 +270,7 @@ export function DashboardEditor({ id }: { id?: string }) {
                                     {problems.map((problem) => (
                                         <li key={`${problem.path} ${problem.code ?? ''} ${problem.message}`}>
                                             <code className="rounded bg-muted px-1 text-xs">{problem.path}</code>{' '}
-                                            {problem.code?.includes('.')
-                                                ? errorText(
-                                                      new ApiError(problem.message, 400, problem.code, problem.params),
-                                                      problem.message,
-                                                  )
-                                                : problemWords(problem)}
+                                            {say(problem)}
                                         </li>
                                     ))}
                                 </ul>
@@ -272,20 +280,42 @@ export function DashboardEditor({ id }: { id?: string }) {
                         )}
                     </div>
                 )}
-                <label className="grid gap-1">
-                    <span className="text-xs text-muted-foreground">{t('dashboards:editor.json')}</span>
-                    <Textarea
-                        data-slot="dashboard-json"
-                        value={text}
-                        // Read-only while a save is out: a new dashboard opens on its own
-                        // route once created, with the text that was saved.
-                        readOnly={busy}
-                        aria-busy={busy}
-                        spellCheck={false}
-                        onChange={(e) => setText(e.target.value)}
-                        className="min-h-[60vh] font-mono text-xs leading-5"
-                    />
-                </label>
+                {inCode ? (
+                    <div className="grid gap-1">
+                        <span className="text-xs text-muted-foreground">{t('dashboards:editor.json')}</span>
+                        <Suspense fallback={<Skeleton className="h-[65vh] min-h-96" />}>
+                            <CodeEditor
+                                key={opened}
+                                value={text}
+                                onChange={setText}
+                                // As the text box below: read-only while a save is out.
+                                readOnly={busy}
+                                label={t('dashboards:editor.json')}
+                                describedBy={hint}
+                                problems={problems}
+                                say={say}
+                            />
+                        </Suspense>
+                        <p id={hint} className="text-xs text-muted-foreground">
+                            {t('dashboards:editor.keys')}
+                        </p>
+                    </div>
+                ) : (
+                    <label className="grid gap-1">
+                        <span className="text-xs text-muted-foreground">{t('dashboards:editor.json')}</span>
+                        <Textarea
+                            data-slot="dashboard-json"
+                            value={text}
+                            // Read-only while a save is out: a new dashboard opens on its own
+                            // route once created, with the text that was saved.
+                            readOnly={busy}
+                            aria-busy={busy}
+                            spellCheck={false}
+                            onChange={(e) => setText(e.target.value)}
+                            className="min-h-[60vh] font-mono text-xs leading-5"
+                        />
+                    </label>
+                )}
             </div>
         </WorkspacePage>
     );
