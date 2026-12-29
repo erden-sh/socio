@@ -240,7 +240,12 @@ export const DUCKDB: Dialect = {
         return `CAST(${c} AS VARCHAR)`;
     },
     isNumber: (_c, type) => (NUMERIC.has(type) ? 'true' : 'false'),
-    lower: (c, type) => `translate(${asText(c, type)}, ${UPPER}, ${LOWER})`,
+    lower(c, type) {
+        // `translate` folds A to Z alone, as SQLite does, but takes ten times as long as `lower`, which
+        // folds other letters too. On a text of as many bytes as characters, plain ASCII, they are the same.
+        const text = asText(c, type);
+        return `CASE WHEN strlen(${text}) = length(${text}) THEN lower(${text}) ELSE translate(${text}, ${UPPER}, ${LOWER}) END`;
+    },
     binary: (c) => c,
     endsWith: (low, p) => `suffix(${low}, ${p})`,
     noItems: (c, type) => `(len(${items(c, type)}) = 0)`,

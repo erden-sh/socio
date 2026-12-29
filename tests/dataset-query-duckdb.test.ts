@@ -1074,3 +1074,26 @@ describe('analytical tables through the compiler only (decision 5)', () => {
         expect(JSON.stringify(timings)).not.toMatch(/u_ben|u_ana|charge/);
     });
 });
+
+it('folds the letters A to Z alone, as SQLite does, in every character there is', async () => {
+    const instance = await DuckDBInstance.create(':memory:');
+    const connection = await instance.connect();
+    try {
+        // Each code point alone and between two letters (the surrogates are no characters).
+        for (const text of ['chr(i)', "'Ab' || chr(i) || 'Yz'"]) {
+            const alone = "translate(x, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')";
+            const all = await connection.runAndReadAll(
+                `SELECT count(*) AS n, count(*) FILTER (WHERE ${DUCKDB.lower('x', 'TEXT')} IS DISTINCT FROM ${alone}) AS differ
+                 FROM (SELECT ${text} AS x FROM (SELECT CAST(range AS INTEGER) AS i FROM range(1, 1114112)) WHERE i NOT BETWEEN 55296 AND 57343)`,
+            );
+            expect(all.getRows()).toEqual([[1_112_063n, 0n]]);
+        }
+        const none = await connection.runAndReadAll(
+            `SELECT ${DUCKDB.lower("''", 'TEXT')}, ${DUCKDB.lower('CAST(NULL AS VARCHAR)', 'TEXT')}, ${DUCKDB.lower('12', 'INTEGER')}`,
+        );
+        expect(none.getRows()).toEqual([['', null, '12']]);
+    } finally {
+        connection.closeSync();
+        instance.closeSync();
+    }
+});
