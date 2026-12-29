@@ -257,7 +257,13 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
             </div>
             {words?.meaning && <p>{words.meaning}</p>}
             {result?.status === 'ok' && words ? (
-                <Details figure={result} label={words.label} unit={words.unit} owner={ownerName} />
+                <Details
+                    figure={result}
+                    label={words.label}
+                    unit={words.unit}
+                    owner={ownerName}
+                    ownerUserId={words.ownerUserId}
+                />
             ) : (
                 answer &&
                 result?.status !== 'no_access' &&
@@ -312,20 +318,36 @@ function Figure({
     );
 }
 
-/** The rows whose amounts are empty: under the arithmetic, whose counts leave them out, or under the reason there is none. */
-function Lacking({ figure: { missing, reads, amountsUnchecked } }: { figure: ExplainedFigure }) {
+/**
+ * The rows whose amounts are empty: under the arithmetic whose counts leave them
+ * out, or under the reason there is no figure. `of`: those of these parts alone.
+ */
+function Lacking({
+    figure: { missing, reads, amountsUnchecked },
+    of = reads,
+    inside = false,
+}: {
+    figure: ExplainedFigure;
+    of?: ExplainedRead[];
+    /** Under the part's own heading, which names it. */
+    inside?: boolean;
+}) {
     const { t } = useTranslation(['dashboards']);
     // By measure, since one row may lack the amounts of several.
     const lacks = new Map(
-        (missing ?? []).map(({ metric, measure, rows }) => {
-            const read = reads.length > 1 ? reads.find((one) => one.metric === metric) : undefined;
+        (missing ?? []).flatMap(({ metric, measure, rows }) => {
+            const read = of.find((one) => one.metric === metric);
+            if (!read) {
+                return [];
+            }
             const own = measureLabel(measure);
             // As the ratio's arithmetic names it: a part of one line by the part's own name.
-            const label = !read ? own : figureLines(read).lines.length === 1 ? read.label : `${read.label}, ${own}`;
-            return [`${metric} ${measure}`, { label, rows }];
+            const label = reads.length < 2 || inside ? own : isPlain(read) ? read.label : `${read.label}, ${own}`;
+            return [[`${metric} ${measure}`, { label, rows }] as const];
         }),
     );
-    if (!lacks.size && !amountsUnchecked) {
+    const unchecked = amountsUnchecked && !inside;
+    if (!lacks.size && !unchecked) {
         return null;
     }
     return (
@@ -333,30 +355,37 @@ function Lacking({ figure: { missing, reads, amountsUnchecked } }: { figure: Exp
             {[...lacks].map(([key, { label, rows }]) => (
                 <p key={key}>{t('dashboards:explain.missing', { label, count: rows })}</p>
             ))}
-            {amountsUnchecked && <p>{t('dashboards:explain.unchecked')}</p>}
+            {unchecked && <p>{t('dashboards:explain.unchecked')}</p>}
         </div>
     );
 }
+
+/** Whether a part is one sum or count, which a ratio's own arithmetic says all of. */
+const isPlain = (read: ExplainedRead) => figureLines(read).lines.length === 1;
 
 function Details({
     figure,
     label,
     unit,
     owner,
+    ownerUserId,
 }: {
     figure: ExplainedFigure;
     label: string;
     unit: MetricUnit;
     owner: string | undefined;
+    ownerUserId: string;
 }) {
     const { t } = useTranslation(['dashboards']);
-    const { reads, definition, value } = figure;
-    const ratio = reads.length > 1;
+    const { definition, value, amountsUnchecked: unchecked } = figure;
+    const ratio = figure.reads.length > 1;
+    // Beside another metric that has rows, one without any is 0: the figure's own value says so.
+    const reads = ratio ? figure.reads : figure.reads.map((read) => ({ ...read, value }));
     const definitions = [
         ...(definition ? [{ label, definition }] : []),
         ...reads.map((read) => ({ label: read.label, definition: read.definition })),
     ];
-    const lacking = value !== null && <Lacking figure={figure} />;
+    const people = usePeopleNames(ratio ? [...new Set(reads.map((read) => read.ownerUserId))] : [], {});
     const rest = (
         <>
             {figure.filter && <Narrowed filter={figure.filter} />}
@@ -369,7 +398,7 @@ function Details({
                 <div>
                     <Lines
                         lines={reads.map((read, i) => {
-                            const { lines } = figureLines(read);
+                            const { lines } = figureLines(read, unchecked);
                             return {
                                 label: i ? t('dashboards:explain.divided-by', { label: read.label }) : read.label,
                                 // Without rows a part counts as 0, as the figure counts it.
@@ -380,15 +409,27 @@ function Details({
                         })}
                         total={{ label, value, unit }}
                     />
-                    {lacking}
+                    <Lacking figure={figure} of={reads.filter(isPlain)} />
                 </div>
             )}
             {reads.map((read, i) => (
                 // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
                 <section key={i} aria-label={read.label}>
                     {ratio && <h3>{read.label}</h3>}
-                    <Read read={read} part={ratio} notes={!ratio && lacking}>
+                    <Read
+                        read={read}
+                        part={ratio}
+                        unchecked={unchecked}
+                        notes={
+                            value !== null &&
+                            (!ratio || !isPlain(read)) && <Lacking figure={figure} of={[read]} inside={ratio} />
+                        }
+                    >
                         {!ratio && rest}
+                        {/* Its own only when someone else defined it. */}
+                        {ratio && read.ownerUserId !== ownerUserId && people[read.ownerUserId]?.name && (
+                            <Row label={t('dashboards:explain.owner')}>{people[read.ownerUserId]!.name}</Row>
+                        )}
                     </Read>
                 </section>
             ))}
@@ -416,17 +457,19 @@ function Details({
 function Read({
     read,
     part,
+    unchecked,
     notes,
     children,
 }: {
     read: ExplainedRead;
     part: boolean;
+    unchecked: boolean | undefined;
     /** Right under its arithmetic. */
     notes: ReactNode;
     children: ReactNode;
 }) {
     const { t } = useTranslation(['dashboards']);
-    const { lines, adds, formula } = figureLines(read);
+    const { lines, adds, formula } = figureLines(read, unchecked);
     const { dataset: _, name, table } = read.data;
     return (
         <>

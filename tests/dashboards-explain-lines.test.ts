@@ -43,6 +43,10 @@ it('gives each line the rows that were added up, without those that lack an amou
     const missing = [{ metric: 'net_sales', measure: 'net_charges', rows: 1 }];
     const read = { value: 125_050, measures: sales, missing, arithmetic: { sub: ['net_charges', 'refunds'] } };
     expect(figureLines(read as never).lines.map(({ rows }) => rows)).toEqual([1, 1]);
+    // How many lack one isn’t known: neither is how many were added up, but none of none is.
+    const measures = [part('net_charges', 150_050, 2), part('refunds', null, 0)];
+    const unsure = figureLines({ ...read, missing: undefined, measures } as never, true);
+    expect(unsure.lines.map(({ rows }) => rows)).toEqual([undefined, 0]);
 });
 
 it('says how other arithmetic goes, and leaves a lone figure without a total', () => {
