@@ -4,7 +4,7 @@
         "draft": "Draft",
         "empty": "No dashboards yet. Dashboards are made on the web.",
         "loading": "Loading dashboards…",
-        "offline": "Offline. Showing your dashboards as of {{time, datetime(month: short; day: numeric; hour: numeric; minute: 2-digit)}}."
+        "offline": "Offline. List last refreshed {{time, datetime(month: short; day: numeric; hour: numeric; minute: 2-digit)}}."
     },
     "page": {
         "loading": "Opening the dashboard…",
