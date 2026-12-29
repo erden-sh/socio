@@ -71,8 +71,9 @@ export const BlockData = createContext<{
     issues: readonly { status: string }[];
     /** A list this block draws from didn't load: an empty one isn't known to be empty. */
     failed: (type: string) => boolean;
-    remove: (id: string) => void;
-}>({ issues: [], failed: () => false, remove: () => {} });
+    /** Takes a block off; not given outside Edit. */
+    remove?: (id: string) => void;
+}>({ issues: [], failed: () => false });
 
 /** Makes the block it is in tall enough for so many rows. */
 export const Grow = createContext<((rows: number) => void) | undefined>(undefined);
@@ -398,6 +399,7 @@ function ListBlock({ type, height, scroll }: { type: string; height: number; scr
 /** A block whose thing can't be shown: why, and what can be done about it. */
 function Unavailable({ id, title, status, retry }: { id: string; title: string; status: string; retry?: () => void }) {
     const { t } = useTranslation(['shell.home']);
+    // Only while Home is being edited.
     const { remove } = useContext(BlockData);
     return (
         <Card title={title}>
@@ -408,9 +410,11 @@ function Unavailable({ id, title, status, retry }: { id: string; title: string; 
                             {status === 'gone' ? t('shell.home:now.gone') : t('shell.home:now.widget-failed')}
                         </p>
                         {status === 'gone' ? (
-                            <Button size="sm" variant="outline" data-nodrag onClick={() => remove(id)}>
-                                {t('shell.home:now.menu.remove')}
-                            </Button>
+                            remove && (
+                                <Button size="sm" variant="outline" data-nodrag onClick={() => remove(id)}>
+                                    {t('shell.home:now.menu.remove')}
+                                </Button>
+                            )
                         ) : (
                             <Button size="sm" variant="outline" data-nodrag onClick={retry}>
                                 {t('shell.home:now.retry')}

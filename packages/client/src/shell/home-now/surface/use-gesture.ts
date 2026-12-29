@@ -73,6 +73,7 @@ export function useGesture({
     setPending,
     setSaid,
     setSelected,
+    editing,
     handlers,
 }: {
     view: RefObject<HTMLDivElement | null>;
@@ -82,6 +83,8 @@ export function useGesture({
     setPending: (layout: HomeLayout | undefined) => void;
     setSaid: (words: string) => void;
     setSelected: (id: string | undefined) => void;
+    /** Off: a press moves nothing. */
+    editing: boolean;
     handlers: {
         add: (block: NewBlock) => void;
         commit: (
@@ -99,6 +102,13 @@ export function useGesture({
     const [gesture, setGesture] = useState<Gesture>();
     const active = useRef(false);
     const run = useRef<() => void>(undefined);
+    // Done, or another reason to stop editing, puts down what is in hand.
+    useEffect(() => {
+        if (!editing) {
+            run.current?.();
+            setSelected(undefined);
+        }
+    }, [editing, setSelected]);
     /** Stops swallowing the click that follows a release, if that is still on. */
     const unswallow = useRef<() => void>(undefined);
     useEffect(
@@ -122,7 +132,7 @@ export function useGesture({
         /** By the block's grip, which sits where content is never dragged from. */
         grip?: boolean,
     ) => {
-        if (event.button !== 0 || active.current) {
+        if (!editing || event.button !== 0 || active.current) {
             return;
         }
         const target = event.target as HTMLElement;
