@@ -1,4 +1,5 @@
 /** The names a project's files may declare (`names.ts`), and how long looking for them holds the server. */
+import { Parser } from 'n3';
 import { expect, it } from 'vitest';
 
 import { knownNames, placesOf } from '../src/server/erden/names.js';
@@ -28,6 +29,35 @@ it('knows among the rules only what something is said of', async () => {
         'B',
         'C',
     ]);
+});
+
+it('finds an address against the base in force, as Erden’s parser reads it', async () => {
+    const find = async (file: string, ...names: string[]) => {
+        const places = await placesOf({ 'a.ttl': file }, new Set(names.map((name) => `https://example.com/${name}`)));
+        return names.map((name) => places.get(`https://example.com/${name}`)?.line);
+    };
+    const said = `BASE <https://example.com/words>
+PREFIX : <https://example.com/words#>
+:Pen a :Thing .
+<#Cup> a :Thing .
+@base <https://example.com/a/b/c?d#e> .
+@prefix r: <#> .
+r:Ink a :Thing .
+<x> a <> . </y> a <?q> .
+<../z> a <//example.com/w> .`;
+    const names = ['words#Pen', 'words#Cup', 'a/b/c?d#Ink', 'a/b/x', 'a/b/c?d', 'y', 'a/b/c?q', 'a/z', 'w'];
+    expect(await find(said, ...names)).toEqual([3, 4, 7, 8, 8, 8, 8, 9, 9]);
+    // Those are the addresses the parser gives.
+    const parsed = new Parser({ format: 'text/turtle' })
+        .parse(said)
+        .flatMap((quad) => [quad.subject.id, quad.object.id]);
+    expect(parsed).toEqual(expect.arrayContaining(names.map((name) => `https://example.com/${name}`)));
+});
+
+it.each(['\n', '\r', '\r\n'])('counts the lines that end with %j', async (end) => {
+    const file = ['@prefix : <https://example.com/words#> .', '# :Pen', '', ':Pen a :Thing .'].join(end);
+    const places = await placesOf({ 'a.ttl': file }, new Set(['https://example.com/words#Pen']));
+    expect([...places.values()]).toEqual([{ file: 'a.ttl', line: 4 }]);
 });
 
 it('finds an address as it is meant', async () => {
@@ -111,6 +141,7 @@ it('holds the server for a moment only, on the biggest project there is', async 
             (_, i) => `@prefix p${i}: <https://example.com/#x> . p${i}:a a p${i}:b .\n`,
         ).join(''),
         'tails.ttl': `@prefix p: <https://example.com/#${'x'.repeat(30_000)}> .\n${'p:a a p:b .\n'.repeat(15_000)}`,
+        'bases.ttl': `@base <https://example.com/> .\n${lines('@base <a/> . <b> a <c> .\n').slice(0, 200_000)}`,
         'strings.ttl': `:a :b """${lines('" \\" x ')}""" .`,
         'long.ttl': `<https://example.com/${'x'.repeat(100_000)}/> a :b . :a${'.'.repeat(100_000)}b a :b .`,
         'rules.shapes.ttl': lines(':R sh:targetClass :Produkt ; a sh:NodeShape .\n'),

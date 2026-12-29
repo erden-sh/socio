@@ -117,6 +117,31 @@ export async function knownNames(
     return known;
 }
 
+/** The longest base put together from others, and the longest address with `../` in it: a file can have thousands of either. */
+const MAX_JOINED = 2_000;
+
+/** What an address means where `base` holds (RFC 3986), as Erden's parser reads it. */
+function against(base: string) {
+    const whole = base.replace(/#[^]*$/, '');
+    const path = whole.replace(/\?[^]*$/, '');
+    const root = /^[^:/?#]+:(?:\/\/[^/?#]*)?/.exec(path)?.[0] ?? '';
+    const folder = path.slice(0, Math.max(path.lastIndexOf('/') + 1, root.length));
+    return (address: string): string | undefined => {
+        if (/^[a-z][a-z\d+.-]*:/i.test(address)) {
+            return address;
+        }
+        const full = address.startsWith('//')
+            ? root.slice(0, root.indexOf(':') + 1) + address
+            : address === '' || address.startsWith('#')
+              ? whole + address
+              : (address.startsWith('/') ? root : address.startsWith('?') ? path : folder) + address;
+        if (!/(?:^|\/)\.\.?(?:[/?#]|$)/.test(address)) {
+            return full;
+        }
+        return full.length <= MAX_JOINED && URL.canParse(full) ? new URL(full).href : undefined;
+    };
+}
+
 export interface Place {
     file: string;
     line: number;
@@ -136,10 +161,11 @@ export async function placesOf(
     const longest = [...addresses].reduce((most, { length }) => Math.max(most, length), 0);
     for (const [file, turtle] of addresses.size ? Object.entries(files) : []) {
         const prefixes = new Map<string, string>();
-        /** Pieces since the last statement ended; what the two after `@prefix` are. */
+        let resolved = against('');
+        /** Whether a statement begins here; in a declaration, whose address comes next. */
         let begins = true;
+        let declares: 'base' | 'prefix' | undefined;
         let prefix: string | undefined;
-        let declares = false;
         let line = 1;
         let counted = 0;
         for (const { 0: piece, index } of turtle.matchAll(PIECES)) {
@@ -150,34 +176,43 @@ export async function placesOf(
             if (piece.startsWith('#')) {
                 continue;
             }
-            if (begins && /^@?prefix$/i.test(piece)) {
-                declares = true;
+            if (begins && /^@?(?:prefix|base)$/i.test(piece)) {
+                declares = /base$/i.test(piece) ? 'base' : 'prefix';
                 continue;
             }
-            if (declares && prefix === undefined) {
+            if (declares && !piece.startsWith('<')) {
                 prefix = piece;
                 continue;
             }
             if (declares) {
-                prefixes.set(prefix!, addressOf(piece));
-                [declares, prefix, begins] = [false, undefined, true];
+                const written = addressOf(piece);
+                const declared = resolved(written) ?? '';
+                if (declares === 'base') {
+                    resolved = against(declared === written || declared.length <= MAX_JOINED ? declared : '');
+                } else {
+                    prefixes.set(prefix!, declared);
+                }
+                // The dot after `@prefix` ends nothing else.
+                [declares, begins] = [undefined, true];
                 continue;
             }
             const colon = piece.indexOf(':');
-            const before = piece.startsWith('<') ? '' : (prefixes.get(piece.slice(0, colon + 1)) ?? '');
-            // One longer than any looked for isn't put together: there may be many, all long.
             const address = piece.startsWith('<')
-                ? addressOf(piece)
-                : colon < 0 || /^["']/.test(piece) || before.length > longest
+                ? resolved(addressOf(piece))
+                : colon < 0 || /^["']/.test(piece)
                   ? undefined
-                  : before + localName(piece);
+                  : (prefixes.get(piece.slice(0, colon + 1)) ?? '') + localName(piece);
             if (
                 address !== undefined &&
+                // A longer one isn't looked at: there may be many, all long.
+                address.length <= longest &&
                 addresses.has(address) &&
                 !(said.has(address) || (!begins && named.has(address)))
             ) {
                 for (; counted < index; counted++) {
-                    line += turtle.charCodeAt(counted) === 10 ? 1 : 0;
+                    const code = turtle.charCodeAt(counted);
+                    // A line ends with a line feed, a carriage return or both.
+                    line += code === 13 || (code === 10 && turtle.charCodeAt(counted - 1) !== 13) ? 1 : 0;
                 }
                 (begins ? said : named).set(address, { file, line });
             }
