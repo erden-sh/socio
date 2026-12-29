@@ -67,17 +67,22 @@ async function until(check: () => boolean, what: string) {
     throw new Error(`Timed out waiting for ${what}: ${host.textContent}`);
 }
 /** The list anew, as when its tab is opened. */
-const start = (read = net) => {
+const start = (read = net, ofTwo = false) => {
     const body = { block: 'total', metric: 'net', params: { region: 'north' } };
     act(() => root.render(null));
     act(() =>
         root.render(
-            <ExplainRows asked={{ dashboardId: 'db1', body, version: 3, onStale: stale }} read={read} at={0} />,
+            <ExplainRows
+                asked={{ dashboardId: 'db1', body, version: 3, onStale: stale }}
+                read={read}
+                at={0}
+                ofTwo={ofTwo}
+            />,
         ),
     );
 };
-const show = async (read = net) => {
-    start(read);
+const show = async (read = net, ofTwo = false) => {
+    start(read, ofTwo);
     await until(() => !host.querySelector('[aria-busy]'), 'the rows');
 };
 const cells = () =>
@@ -121,7 +126,14 @@ it('shows which rows have no amount, and claims a sum only of the others', async
     answer = () => listed([...TWO, row({ customer: 'Bob' }, { charges: null })]);
     await show();
     expect(cells()[2]).toEqual(['Bob', 'No amount']);
-    expect(says()).toBe('The 2 rows with an amount add up to $1,250.50.');
+    expect(says()).toBe('The 2 rows with an amount add up to $1,250.50. 1 more has no amount.');
+    // Over the list, where it is seen without scrolling.
+    expect(host.querySelector('.explain-rows')!.firstElementChild!.textContent).toBe(says());
+    await show({ ...net, value: 125_051 });
+    expect(says()).toBe('All 3 rows. 1 row has no amount.');
+    answer = () => listed(TWO, { truncated: true, total: { rows: 1_240, counted: 1_237 } });
+    await show();
+    expect(says()).toBe('The first 2 of 1,240 rows. 3 rows have no amount.');
 });
 
 it('claims no sum when the rows don’t give the figure, or aren’t all of them', async () => {
@@ -157,6 +169,11 @@ it('shows 50 at a time without asking again, and goes on at the first new one', 
     expect([cells().length, more()]).toEqual([120, null]);
     expect(document.activeElement!.textContent).toContain('c100');
     expect(asked).toHaveLength(1);
+    // Each of a ratio's lists starts short.
+    await show(net, true);
+    expect([cells().length, more()!.textContent]).toEqual([10, 'Show 50 more']);
+    await act(async () => more()!.click());
+    expect(cells()).toHaveLength(60);
 });
 
 it('says there are too many rows, which asking again won’t change, and lets anything else be tried again', async () => {

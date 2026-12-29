@@ -468,7 +468,7 @@ function Details({
                         // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
                         <section key={i}>
                             {ratio && <h3>{t('dashboards:explain.rows.of', { label: read.label })}</h3>}
-                            <ExplainRows asked={asked} read={read} at={i ? 1 : 0} />
+                            <ExplainRows asked={asked} read={read} at={i ? 1 : 0} ofTwo={ratio} />
                         </section>
                     ))}
                 </TabsContent>

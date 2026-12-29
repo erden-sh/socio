@@ -269,9 +269,11 @@
     "explain.rows.no-amount": "In place of a row's amount when it is empty.",
     "explain.rows.unnamed": "In place of a row's name when it has neither a title nor a key.",
     "explain.rows.more": "Button under the rows: shows the next ones.",
-    "explain.rows.all": "Under the rows when these are all of them.",
-    "explain.rows.add-up": "Under the rows when these are all of them and their amounts give the figure, such as $1,250.50.",
-    "explain.rows.with-amount-add-up": "The same when some of the rows have no amount.",
-    "explain.rows.first": "Under the rows when there are more than can be listed, and how many isn't known.",
-    "explain.rows.first-of": "Under the rows when there are more than can be listed: \"The first 500 of 12,400 rows.\""
+    "explain.rows.all": "Over the rows when these are all of them.",
+    "explain.rows.add-up": "Over the rows when these are all of them and their amounts give the figure, such as $1,250.50.",
+    "explain.rows.with-amount-add-up": "The same when some of the rows have no amount; more is the sentence of explain.rows.more-without.",
+    "explain.rows.more-without": "After \"The 138 rows with an amount add up to $214,311.50.\": the listed rows beside those.",
+    "explain.rows.without": "After \"All 141 rows.\" or \"The first 500 of 1,240 rows.\": how many of all have no amount.",
+    "explain.rows.first": "Over the rows when there are more than can be listed, and how many isn't known.",
+    "explain.rows.first-of": "Over the rows when there are more than can be listed: \"The first 500 of 12,400 rows.\""
 }

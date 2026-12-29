@@ -164,7 +164,15 @@
     font-size: 13px;
 }
 .explain-rows > p {
-    margin-top: 10px;
+    margin-bottom: 4px;
+}
+@media (pointer: coarse) {
+    .explain [role='tablist'] {
+        height: auto;
+    }
+    .explain [role='tab'] {
+        min-height: 44px;
+    }
 }
 .explain dl {
     margin: 0;

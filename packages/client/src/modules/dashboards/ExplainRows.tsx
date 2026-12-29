@@ -26,6 +26,8 @@ import { useCellText } from '../dataspace/views/ViewTable';
 
 /** The rows shown at first, and with each "Show more": they are all read at once. */
 const STEP = 50;
+/** Shown at first of each of a ratio's two lists, so that the second is near. */
+const FIRST_OF_TWO = 10;
 
 /** What to ask for rows with: what the figure above them was asked with. */
 export interface RowsAsked {
@@ -40,7 +42,17 @@ export interface RowsAsked {
 type Answer = DashboardExplainRowsResponse['answer'] | { failure: unknown };
 
 /** The rows one read of the figure is made of. Asked for when they show, and no longer once they don't. */
-export function ExplainRows({ asked, read, at }: { asked: RowsAsked; read: ExplainedRead; at: 0 | 1 }) {
+export function ExplainRows({
+    asked,
+    read,
+    at,
+    ofTwo = false,
+}: {
+    asked: RowsAsked;
+    read: ExplainedRead;
+    at: 0 | 1;
+    ofTwo?: boolean;
+}) {
     const { t } = useTranslation(['dashboards', 'dataspace.views']);
     const ready = useInlinedOrOnDemand(['dataspace.views']);
     const errorText = useErrorText(['dashboards', 'dataspace']);
@@ -84,7 +96,7 @@ export function ExplainRows({ asked, read, at }: { asked: RowsAsked; read: Expla
         );
     }
     if ('status' in answer && answer.status === 'ok') {
-        return <List read={read} answer={answer} />;
+        return <List read={read} answer={answer} first={ofTwo ? FIRST_OF_TWO : STEP} />;
     }
     const code = 'code' in answer ? answer.code : undefined;
     if (code === DASHBOARD_RUN_CODES.queryTimeout || code === DASHBOARD_RUN_CODES.analyticsTimeout) {
@@ -105,9 +117,9 @@ export function ExplainRows({ asked, read, at }: { asked: RowsAsked; read: Expla
     );
 }
 
-function List({ read, answer }: { read: ExplainedRead; answer: ExplainedRows }) {
+function List({ read, answer, first }: { read: ExplainedRead; answer: ExplainedRows; first: number }) {
     const { t } = useTranslation(['dashboards']);
-    const [shown, setShown] = useState(STEP);
+    const [shown, setShown] = useState(first);
     const body = useRef<HTMLTableSectionElement>(null);
     /** The first row "Show more" brought, which gets the focus: the button may be gone. */
     const next = useRef<number>(undefined);
@@ -126,17 +138,25 @@ function List({ read, answer }: { read: ExplainedRead; answer: ExplainedRows }) 
     // The server may not say how many there are in all.
     const total = answer.total as ExplainedRows['total'] | undefined;
     const value = formatExact(read.value, unitColumn(read.unit));
+    // Of all there are: the rows without an amount come last, so a list that is cut may show none.
+    const without = !amounts ? 0 : truncated ? (total ? total.rows - total.counted : 0) : rows.length - counted;
+    const more = t('dashboards:explain.rows.more-without', { count: without });
+    const summed = !truncated && amounts && addsUp(read, answer);
     const says = truncated
         ? total
             ? t('dashboards:explain.rows.first-of', { count: rows.length, total: total.rows })
             : t('dashboards:explain.rows.first', { count: rows.length })
-        : !amounts || !addsUp(read, answer)
+        : !summed
           ? t('dashboards:explain.rows.all', { count: rows.length })
           : counted < rows.length
-            ? t('dashboards:explain.rows.with-amount-add-up', { count: counted, value })
+            ? t('dashboards:explain.rows.with-amount-add-up', { count: counted, value, more })
             : t('dashboards:explain.rows.add-up', { count: rows.length, value });
     return (
         <div className="explain-rows">
+            <p className="explain-quiet">
+                {says}
+                {without > 0 && !summed && ` ${t('dashboards:explain.rows.without', { count: without })}`}
+            </p>
             <table>
                 <thead className="sr-only">
                     <tr>
@@ -167,7 +187,6 @@ function List({ read, answer }: { read: ExplainedRead; answer: ExplainedRows }) 
                     {t('dashboards:explain.rows.more', { count: Math.min(STEP, rows.length - shown) })}
                 </button>
             )}
-            <p className="explain-quiet">{says}</p>
         </div>
     );
 }
