@@ -100,6 +100,11 @@ export async function readMetrics(
         const own = metricQueries({ [name]: def.blocks[name] }).flatMap(({ query }) => queryMetrics(query));
         return [name, [...new Set([...metricsOf(def, name), ...own])]];
     });
+    const inDetail = shown.flatMap(([block, names]) => {
+        const own = metricsOf(def, block);
+        const only = names.filter((name) => !own.includes(name));
+        return only.length ? [[block, only] as const] : [];
+    });
     const expanded = expandMetricDashboard(def, new Map(found.map(([name, { metric }]) => [name, metric])));
     const reads = datasetsOf(specs, reader);
     /**
@@ -146,6 +151,7 @@ export async function readMetrics(
                 }),
             ),
             blocks: Object.fromEntries(shown.filter(([, names]) => names.length)),
+            ...(inDetail.length ? { details: Object.fromEntries(inDetail) } : {}),
         },
     };
 }

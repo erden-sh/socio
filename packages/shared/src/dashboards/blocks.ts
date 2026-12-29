@@ -427,6 +427,12 @@ export function chartNote(
     return partial ? { key: 'note-both', values: { partial, earlier } } : earlier;
 }
 
+/**
+ * A chart's note as a screen reader says it: without the asterisk before it,
+ * which only points at the ones on the axis, and those aren't read.
+ */
+export const spokenNote = (words: string) => words.replace(/^\*\s*/, '');
+
 /** A check's state: unknown when its query failed or the viewer can't read a side. */
 export type CheckStatus = 'pass' | 'fail' | 'unknown';
 

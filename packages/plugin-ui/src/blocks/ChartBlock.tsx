@@ -4,6 +4,7 @@ import { useTranslation } from '@socio/i18n/react';
 import {
     chartModel,
     chartNote,
+    spokenNote,
     formatFigure,
     formatRatio,
     type ChartInput,
@@ -98,6 +99,8 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
         ]);
         return String(t(`blocks:chart.${key}` as never, Object.fromEntries(filled) as never));
     };
+    const noteWords = note ? said(note) : '';
+    const spoken = spokenNote(noteWords);
     const values = model ? model.series.flatMap((s) => s.values).filter((v): v is number => v !== null) : [];
     const summary = model
         ? [
@@ -153,7 +156,12 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
                                     </li>
                                 )}
                             </ul>
-                            {note && <p className="chart-partial-note">{said(note)}</p>}
+                            {note && (
+                                <p className="chart-partial-note">
+                                    <span aria-hidden="true">{noteWords.slice(0, -spoken.length)}</span>
+                                    {spoken}
+                                </p>
+                            )}
                         </div>
                     )}
                     {view === 'chart' ? (

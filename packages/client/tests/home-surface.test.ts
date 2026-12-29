@@ -1,8 +1,19 @@
-import { describe, expect, test } from 'vitest';
+// @vitest-environment jsdom
+import { describe, expect, it, test } from 'vitest';
 
 import { defaultHomeLayout, type HomeLayout } from '@socio/shared/home/layout';
 
-import { fitCamera, pack, placeDragged, snap, type Item, type Rect } from '../src/shell/home-now/surface/geometry';
+import { clearance } from '../src/shell/home-now/surface/clearance';
+import {
+    fitCamera,
+    revealCamera,
+    zoomBy,
+    pack,
+    placeDragged,
+    snap,
+    type Item,
+    type Rect,
+} from '../src/shell/home-now/surface/geometry';
 import { drawnLayout, freeId } from '../src/shell/home-now/surface/model';
 import { LayoutStore } from '../src/shell/home-now/surface/store';
 
@@ -57,6 +68,72 @@ test('Fit shows the whole of a wide or tall canvas', () => {
         expect([x + all.x * z >= 0, x + (all.x + all.w) * z <= 960]).toEqual([true, true]);
         expect([y + all.y * z >= 0, y + (all.y + all.h) * z <= 700]).toEqual([true, true]);
     }
+});
+
+it('fits and reveals clear of whatever floats over the canvas', () => {
+    const place = (element: Element, top: number, height: number, left = 0, width = 960) => {
+        element.getBoundingClientRect = () => new DOMRect(left, top, width, height);
+        return element as HTMLElement;
+    };
+    const view = place(document.createElement('div'), 100, 600);
+    // A bar that wrapped, a popup grown tall above the zoom controls, and the gallery.
+    for (const [covers, top, height] of [
+        ['top', 100, 120],
+        ['bottom', 660, 30],
+        ['bottom', 500, 190],
+        ['right', 164, 500],
+    ] as const) {
+        const over = place(document.createElement('div'), top, height);
+        over.dataset.covers = covers;
+        Object.defineProperty(over, 'offsetLeft', { value: 660 });
+        document.body.append(over);
+    }
+    const clear = clearance(view);
+    expect(clear).toEqual({ top: 136, right: 316, bottom: 216, left: 48 });
+    const all = { x: 0, y: 0, w: 3000, h: 2000 };
+    const { x, y, z } = fitCamera(all, 960, 600, clear);
+    expect([x >= 48, x + all.w * z <= 960 - 316, y >= 136, y + all.h * z <= 600 - 216]).toEqual([
+        true,
+        true,
+        true,
+        true,
+    ]);
+    document.body.replaceChildren();
+});
+
+it('gets smaller, never under a control, in a view with little room left', () => {
+    // A short window: the bar and the zoom controls leave 96 px of 312.
+    const clear = { top: 80, right: 48, bottom: 136, left: 48 };
+    const all = { x: 0, y: 0, w: 3000, h: 450 };
+    for (const camera of [fitCamera(all, 936, 312, clear), revealCamera(all, 936, 312, clear, 1)]) {
+        const { x, y, z } = camera;
+        expect([x >= 48, x + all.w * z <= 936 - 48, y >= 80, y + all.h * z <= 312 - 136]).toEqual([
+            true,
+            true,
+            true,
+            true,
+        ]);
+    }
+    // As large as a stored layout or card may be, below the least zoom by hand.
+    for (const huge of [
+        { x: -10_000, y: -10_000, w: 30_000, h: 30_000 },
+        { x: 0, y: 0, w: 480, h: 10_000 },
+    ]) {
+        for (const { x, y, z } of [fitCamera(huge, 936, 312, clear), revealCamera(huge, 936, 312, clear, 1)]) {
+            expect([x + huge.x * z >= 48, x + (huge.x + huge.w) * z <= 888]).toEqual([true, true]);
+            expect([y + huge.y * z >= 80 - 1e-9, y + (huge.y + huge.h) * z <= 176 + 1e-9]).toEqual([true, true]);
+        }
+    }
+    // Zoomed out already: bringing one into view zooms no closer.
+    expect(revealCamera({ x: 0, y: 0, w: 100, h: 50 }, 936, 312, clear, 0.5).z).toBe(0.5);
+});
+
+it('never zooms in on a zoom out, even from a view fitted below the least by hand', () => {
+    expect(zoomBy(0.0032, 0.8)).toBe(0.0032);
+    expect(zoomBy(0.0032, 1.25)).toBeCloseTo(0.004);
+    expect(zoomBy(0.011, 0.8)).toBe(0.01);
+    expect(zoomBy(1, 1.25)).toBe(1.25);
+    expect(zoomBy(1.9, 1.25)).toBe(2);
 });
 
 const newer = (revision: number, layout: HomeLayout | null = null) => ({ revision, layout });
