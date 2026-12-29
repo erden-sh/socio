@@ -10,6 +10,7 @@ import { MODULE_IDS } from '@socio/shared/modules';
 import { roomsOn, shownChats } from '@socio/shared/rooms/room-view';
 
 import { Mascot } from '../../locals/Mascot';
+import { isAskShortcut, OPEN_ASK } from '../../modules/ask/ask-context';
 import { useModuleContext, useModules } from '../../modules/context';
 import { launcherCards } from '../../modules/derive';
 import { useRoomInvites } from '../../modules/rooms/use-room';
@@ -62,7 +63,9 @@ const escapeTaken = () =>
 
 /**
  * The canvas over the whole window, the browser's chrome included where it
- * allows that. Esc leaves it, after a gesture, a menu or a dialog had it.
+ * allows that. Esc leaves it, after a gesture, a menu or a dialog had it. So
+ * does asking for the Ask panel (the box's "Open this chat", or its shortcut),
+ * which is beside the view and would open underneath.
  */
 function useFullScreen(canvas: boolean) {
     const [wanted, setWanted] = useState(false);
@@ -91,11 +94,17 @@ function useFullScreen(canvas: boolean) {
                 setWanted(false);
             }
         };
+        const aside = () => setWanted(false);
+        const shortcut = (event: KeyboardEvent) => isAskShortcut(event) && aside();
         document.addEventListener('fullscreenchange', left);
         window.addEventListener('keydown', escape);
+        window.addEventListener('keydown', shortcut);
+        window.addEventListener(OPEN_ASK, aside);
         return () => {
             document.removeEventListener('fullscreenchange', left);
             window.removeEventListener('keydown', escape);
+            window.removeEventListener('keydown', shortcut);
+            window.removeEventListener(OPEN_ASK, aside);
             if (document.fullscreenElement) {
                 void document.exitFullscreen?.().catch(() => {});
             }

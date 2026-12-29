@@ -1,16 +1,22 @@
 import { randomUUID } from '@ag-ui/client';
-import { ArrowUp, Sparkles } from 'lucide-react';
+import { ArrowUp, MessagesSquare, SquarePen, Sparkles } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
+import type { AskLookup, AskOpened } from '@socio/shared/ask';
+import { threadRunning } from '@socio/shared/chat/thread-running';
 import type { HomeOp } from '@socio/shared/home/arrange';
 import type { Conversation } from '@socio/shared/types';
 
 import { api } from '../../../lib/api';
 import { Mascot } from '../../../locals/Mascot';
+import { openAsk } from '../../../modules/ask/ask-context';
+import { Markdown } from '../../../modules/chat/ChatMarkdown';
 import { useShell } from '../../shell-context';
 import { proposedOps } from '../proposal';
+
+import { saidIn } from './blocks';
 
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -49,33 +55,46 @@ export function readRun(events: string) {
     return { answer: answer.trim(), operations };
 }
 
-async function ask(dotId: string, text: string, archived: () => void) {
-    const thread = await api<Conversation>('/conversations', 'POST', { dotId, title: text.slice(0, 80) });
-    try {
-        const response = await fetch(`/api/copilotkit/agent/${encodeURIComponent(dotId)}/run`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-            body: JSON.stringify({
-                threadId: thread.id,
-                runId: randomUUID(),
-                messages: [{ id: randomUUID(), role: 'user', content: text }],
-                tools: [],
-                context: [],
-                state: {},
-                forwardedProps: {},
-            }),
-        });
-        if (!response.ok) {
-            throw new Error('run failed');
-        }
-        return readRun(await response.text());
-    } finally {
-        // A passing request, kept to be found but out of the way of their chats.
-        void api(`/conversations/${encodeURIComponent(thread.id)}`, 'PATCH', { archived: true }).then(
-            archived,
-            () => {},
-        );
+/** Home's own conversation with a socio: the "Ask a socio" panel's, for the item "Home". */
+const HOME_CHAT = { kind: 'home', id: '' } as const;
+
+/** The conversation so far, if there is one, and what the socio said last in it. */
+async function earlier(dotId: string) {
+    const { conversation } = await api<AskLookup>(`/ask/conversation?${new URLSearchParams({ ...HOME_CHAT, dotId })}`);
+    if (!conversation) {
+        return {};
     }
+    const transcript = await api<{ messages?: { id: string; role: string; content?: unknown }[] }>(
+        `/conversations/${encodeURIComponent(conversation.id)}/transcript`,
+    );
+    const last = saidIn(transcript.messages ?? []).at(-1);
+    return { conversation, said: last && !last.mine ? last.text : undefined };
+}
+
+const openThread = async (dotId: string, fresh = false) =>
+    (await api<AskOpened>('/ask/conversation', 'POST', { ...HOME_CHAT, dotId, ...(fresh ? { fresh } : {}) }))
+        .conversation;
+
+/** Sends one message; the server gives the model the conversation before it. */
+async function ask(thread: Conversation, text: string) {
+    const response = await fetch(`/api/copilotkit/agent/${encodeURIComponent(thread.dotId)}/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        body: JSON.stringify({
+            threadId: thread.id,
+            runId: randomUUID(),
+            messages: [{ id: randomUUID(), role: 'user', content: text }],
+            tools: [],
+            context: [],
+            state: {},
+            forwardedProps: {},
+        }),
+    });
+    if (!response.ok) {
+        const payload = (await response.json().catch(() => undefined)) as { code?: string } | undefined;
+        throw Object.assign(new Error('run failed'), { payload });
+    }
+    return readRun(await response.text());
 }
 
 /**
@@ -100,6 +119,7 @@ export function Say({
     const [text, setText] = useState('');
     const [busy, setBusy] = useState(false);
     const [reply, setReply] = useState<{ answer: string; proposed: boolean }>();
+    const [thread, setThread] = useState<Conversation>();
     /** Done takes the box away: an answer still on its way then changes nothing. */
     const here = useRef(true);
     useEffect(() => {
@@ -108,17 +128,53 @@ export function Say({
             here.current = false;
         };
     }, []);
+    /** Something has been said or started here since: what was read at first is old. */
+    const moved = useRef(false);
+    // Where they left off, so that a question the socio asked can be answered here.
+    useEffect(() => {
+        let current = true;
+        void earlier(homeDot.id).then(
+            ({ conversation, said }) => {
+                if (current && !moved.current && conversation) {
+                    setThread((now) => now ?? conversation);
+                    if (said) {
+                        setReply((now) => now ?? { answer: said, proposed: false });
+                    }
+                }
+            },
+            // The box works without it.
+            () => {},
+        );
+        return () => {
+            current = false;
+        };
+    }, [homeDot.id]);
+    const startFresh = async () => {
+        moved.current = true;
+        try {
+            setThread(await openThread(homeDot.id, true));
+            setReply(undefined);
+            onDrop();
+            void refresh();
+        } catch {
+            setReply({ answer: t('shell.home:now.say.failed'), proposed: false });
+        }
+    };
     const send = async (event: FormEvent) => {
         event.preventDefault();
         const said = text.trim();
         if (!said || busy) {
             return;
         }
+        moved.current = true;
         setBusy(true);
         setReply(undefined);
         onDrop();
         try {
-            const result = await ask(homeDot.id, said, () => void refresh());
+            const chat = await openThread(homeDot.id);
+            setThread(chat);
+            const result = await ask(chat, said);
+            void refresh();
             if (!here.current) {
                 return;
             }
@@ -126,8 +182,14 @@ export function Say({
             const none = proposed ? t('shell.home:now.say.proposed') : t('shell.home:now.say.nothing');
             setReply({ answer: result.answer || none, proposed });
             setText('');
-        } catch {
-            setReply({ answer: t('shell.home:now.say.failed'), proposed: false });
+        } catch (error) {
+            const busyElsewhere = threadRunning(error);
+            setReply({
+                answer: t(busyElsewhere ? 'shell.home:now.say.still' : 'shell.home:now.say.failed', {
+                    socio: homeDot.name,
+                }),
+                proposed: false,
+            });
         } finally {
             setBusy(false);
         }
@@ -169,9 +231,13 @@ export function Say({
                             decorative
                             className="size-7!"
                         />
-                        <span className="min-w-0 break-words">
-                            {busy ? t('shell.home:now.say.arranging', { socio: homeDot.name }) : reply!.answer}
-                        </span>
+                        <div className="max-h-40 min-w-0 overflow-y-auto break-words [&_p]:my-1">
+                            {busy ? (
+                                t('shell.home:now.say.arranging', { socio: homeDot.name })
+                            ) : (
+                                <Markdown>{reply!.answer}</Markdown>
+                            )}
+                        </div>
                         {reply?.proposed ? (
                             <span className="flex shrink-0 gap-1">
                                 <Button size="sm" data-action="keep" onClick={() => close(onKeep)}>
@@ -204,6 +270,35 @@ export function Say({
                     placeholder={t('shell.home:now.say.placeholder', { socio: homeDot.name })}
                     className="h-9 min-w-0 flex-1 bg-transparent text-sm outline-none"
                 />
+                {thread && (
+                    <>
+                        <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="rounded-full"
+                            data-action="open-chat"
+                            aria-label={t('shell.home:now.say.open')}
+                            title={t('shell.home:now.say.open')}
+                            onClick={() => openAsk({ context: HOME_CHAT, dotId: homeDot.id })}
+                        >
+                            <MessagesSquare />
+                        </Button>
+                        <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="rounded-full"
+                            data-action="fresh-chat"
+                            disabled={busy}
+                            aria-label={t('shell.home:now.say.fresh')}
+                            title={t('shell.home:now.say.fresh')}
+                            onClick={() => void startFresh()}
+                        >
+                            <SquarePen />
+                        </Button>
+                    </>
+                )}
                 <Button
                     type="submit"
                     size="icon"
