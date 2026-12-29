@@ -56,10 +56,61 @@ export const noteActorKey = (messageId: string) => `message:${messageId}`;
 export const reasoningActorKey = (messageId: string) => `reasoning:${messageId}`;
 
 /**
+ * One stored run's word on a message it holds (`provenanceOf`): a tool
+ * result (`kind: 'result'`, with its call id, its message id when it has
+ * one), an approval's note or a reasoning message, in any form a replay
+ * rebuilds it from (an event, the run's input, a snapshot).
+ */
+export interface StoredClaim {
+    run: string;
+    /** The run's person, or '' when no person is known to have started it. */
+    actor: string;
+    kind: 'result' | 'note' | 'reasoning';
+    message?: string;
+    call?: string;
+}
+
+/**
+ * Whose turn each stored message was, from every stored run's claims: a
+ * message one run holds is that run's person's; one that two runs claim is
+ * no one's (''), for good, whichever came first. A call id names a person
+ * only when every result with it, its message id known or not, is that
+ * person's turn's, and no one otherwise.
+ */
+export function provenanceOf(claims: Iterable<StoredClaim>): Map<string, string> {
+    const actors = new Map<string, string>();
+    const runs = new Map<string, string>();
+    for (const { run, actor, kind, message, call } of claims) {
+        if (message) {
+            const key =
+                kind === 'result'
+                    ? resultActorKey(message)
+                    : kind === 'note'
+                      ? noteActorKey(message)
+                      : reasoningActorKey(message);
+            const by = runs.get(key);
+            if (by === undefined) {
+                runs.set(key, run);
+                actors.set(key, actor);
+            } else if (by !== run) {
+                actors.set(key, '');
+            }
+        }
+        if (kind === 'result' && call) {
+            const key = callActorKey(call);
+            const before = actors.get(key);
+            actors.set(key, before === undefined || before === actor ? actor : '');
+        }
+    }
+    return actors;
+}
+
+/**
  * Whose turn a stored `message` was, as `actors` (`toolActors`) names it:
  * a tool result by its own message, else by its call id
  * (`callActorKey`), an approval's note and a reasoning message by their
- * own; undefined when `actors` doesn't name it.
+ * own; undefined when `actors` doesn't name it, for a message no stored
+ * run holds (`withToolActors` reads that as no one's).
  */
 export function storedActor(message: Message, actors: ReadonlyMap<string, string>): string | undefined {
     if (message.role === 'tool') {
@@ -75,13 +126,18 @@ export function storedActor(message: Message, actors: ReadonlyMap<string, string
     return undefined;
 }
 
+/** Whether `message` is one `withToolActors` stamps: a tool result, an approval's note or reasoning. */
+const stamps = (message: Message) =>
+    message.role === 'tool' || message.role === 'reasoning' || (message.role === 'user' && isApprovalNote(message));
+
 const NONE: ReadonlySet<string> = new Set();
 
 /**
- * `messages` with each stored tool result, approval's note and reasoning
- * message stamped with whose turn it was (`storedActor`), and any other
- * stamp taken off: one not in `actors`, or in `own` (the ids of this
- * turn's own messages, not stored yet), is this turn's own, so it gets none.
+ * `messages` with each tool result, approval's note and reasoning message
+ * stamped with whose turn it was (`storedActor`), and any other stamp taken
+ * off. Only the ids in `own` (this turn's own messages, not stored yet) go
+ * unstamped, as the turn's own; any other that no stored run names is
+ * stamped no one's (''), so it is withheld from everyone.
  */
 export function withToolActors(
     messages: readonly Message[],
@@ -90,7 +146,7 @@ export function withToolActors(
 ): Message[] {
     return messages.map((message) => {
         const metadata = metadataOf(message);
-        const actor = own.has(message.id) ? undefined : storedActor(message, actors);
+        const actor = !stamps(message) || own.has(message.id) ? undefined : (storedActor(message, actors) ?? '');
         if (actor === undefined && !(metadata && TOOL_ACTOR_METADATA in metadata)) {
             return message;
         }

@@ -81,7 +81,7 @@ it('merges the store’s runs with the agent’s turns: no duplicates, no gaps, 
     const merged = mergeHistory(runs, live);
     expect(merged.messages.map((message) => message.id)).toEqual(['u1', 'r1', 'u2', 'r2', 'u3']);
     expect(merged.messages[3].content).toBe('whole');
-    expect([...merged.light]).toEqual([['c1', 50_000]]);
+    expect([...merged.light]).toEqual([['r1', { toolCallId: 'c1', size: 50_000 }]]);
     // Without a history: the agent's, as before.
     expect(mergeHistory([], live).messages).toEqual(live);
 });

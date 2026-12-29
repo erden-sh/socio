@@ -322,15 +322,19 @@ export class ChatHistory {
         }
     }
 
-    /** The whole result a preview stands for, fetched once. */
-    fullResult(toolCallId: string): Promise<string> {
-        let found = this.results.get(toolCallId);
+    /**
+     * The whole result a preview stands for, fetched once: by its call and
+     * its own message.
+     */
+    fullResult(toolCallId: string, messageId: string): Promise<string> {
+        const key = `${toolCallId}\n${messageId}`;
+        let found = this.results.get(key);
         if (!found) {
             found = api<{ content: string }>(
-                `/conversations/${encodeURIComponent(this.threadId)}/tool-results/${encodeURIComponent(toolCallId)}`,
+                `/conversations/${encodeURIComponent(this.threadId)}/tool-results/${encodeURIComponent(toolCallId)}?message=${encodeURIComponent(messageId)}`,
             ).then((result) => result.content);
-            found.catch(() => this.results.delete(toolCallId));
-            this.results.set(toolCallId, found);
+            found.catch(() => this.results.delete(key));
+            this.results.set(key, found);
             if (this.results.size > FULL_RESULTS) {
                 this.results.delete(this.results.keys().next().value!);
             }

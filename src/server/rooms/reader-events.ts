@@ -2,6 +2,7 @@ import { EventType, type BaseEvent, type Message } from '@ag-ui/client';
 
 import {
     OWN_CHATS_TOOLS,
+    callActorKey,
     noteActorKey,
     reasoningActorKey,
     resultActorKey,
@@ -52,15 +53,26 @@ const bare = (event: BaseEvent): BaseEvent => {
  * starts and ends, a reasoning message brought whole is emptied). Everything
  * else (people's messages, the socio's answers and its tool calls) is the
  * room's. A run nobody is known to have started counts as no one's, so
- * its results are withheld from all: the filter fails closed.
+ * its results are withheld from all: the filter fails closed. A list of
+ * messages is read against the stored runs as they are when it comes
+ * (`toolActors`, never kept between lists); a message no stored run names
+ * is the run in hand's only when that run brought or made it, and no one's
+ * otherwise.
  */
 export function readerFilter(reader: string, source: ReaderEventSource) {
     let actor = '';
     const names = new Map<string, string>();
-    let stored: ReadonlyMap<string, string> | undefined;
+    // The messages and tool calls the run in hand brought or made so far:
+    // only these are its own when no stored run names them.
+    let fresh = new Set<string>();
+    let freshCalls = new Set<string>();
     const theirs = () => actor !== '' && actor === reader;
-    /** Messages a run brought (its input, a snapshot): each by whose it was. */
-    const messages = (list: readonly Message[]) => {
+    /**
+     * Messages a run brought (`input`: its input, every one of them its own
+     * unless a stored run claims it) or a snapshot (any run's messages): each
+     * by whose it was, read from the stored runs as they are now.
+     */
+    const messages = (list: readonly Message[], input: boolean) => {
         for (const message of list) {
             if (message.role === 'assistant') {
                 for (const call of message.toolCalls ?? []) {
@@ -68,24 +80,32 @@ export function readerFilter(reader: string, source: ReaderEventSource) {
                 }
             }
         }
+        let stored: ReadonlyMap<string, string> | undefined;
         const stamped = list.map((message) => {
             const note = message.role === 'user' && isApprovalNote(message);
             if (message.role !== 'tool' && message.role !== 'reasoning' && !note) {
                 return message;
             }
             stored ??= source.toolActors();
-            // By the message's own key; one not stored yet is the run's.
             const key =
                 message.role === 'tool'
                     ? resultActorKey(message.id)
                     : message.role === 'reasoning'
                       ? reasoningActorKey(message.id)
                       : noteActorKey(message.id);
+            const owner =
+                stored.get(key) ??
+                (input || fresh.has(message.id)
+                    ? actor
+                    : message.role === 'tool' && !freshCalls.has(message.toolCallId)
+                      ? stored.get(callActorKey(message.toolCallId))
+                      : undefined) ??
+                '';
             return {
                 ...message,
                 metadata: {
                     ...metadataOf(message),
-                    [TOOL_ACTOR_METADATA]: stored.get(key) ?? actor,
+                    [TOOL_ACTOR_METADATA]: owner,
                 },
             } as Message;
         });
@@ -104,6 +124,16 @@ export function readerFilter(reader: string, source: ReaderEventSource) {
             return next as Message;
         });
     };
+    /** Notes what the run in hand made: its messages and calls. */
+    const made = (event: BaseEvent) => {
+        const { messageId, toolCallId } = event as { messageId?: unknown; toolCallId?: unknown };
+        if (typeof messageId === 'string') {
+            fresh.add(messageId);
+        }
+        if (typeof toolCallId === 'string') {
+            freshCalls.add(toolCallId);
+        }
+    };
     return (event: BaseEvent): BaseEvent | undefined => {
         switch (event.type as string) {
             case EventType.RUN_STARTED: {
@@ -112,19 +142,22 @@ export function readerFilter(reader: string, source: ReaderEventSource) {
                     input?: { messages?: Message[] };
                 };
                 actor = typeof runId === 'string' ? source.runActor(runId) : '';
+                fresh = new Set((input?.messages ?? []).map((message) => message.id));
+                freshCalls = new Set();
                 if (!input?.messages?.length) {
                     return event;
                 }
                 return {
                     ...event,
-                    input: { ...input, messages: messages(input.messages) },
+                    input: { ...input, messages: messages(input.messages, true) },
                 } as BaseEvent;
             }
             case EventType.MESSAGES_SNAPSHOT: {
                 const list = (event as { messages?: Message[] }).messages;
-                return list ? ({ ...event, messages: messages(list) } as BaseEvent) : event;
+                return list ? ({ ...event, messages: messages(list, false) } as BaseEvent) : event;
             }
             case EventType.TOOL_CALL_START: {
+                made(event);
                 const { toolCallId, toolCallName } = event as {
                     toolCallId?: unknown;
                     toolCallName?: unknown;
@@ -135,6 +168,7 @@ export function readerFilter(reader: string, source: ReaderEventSource) {
                 return event;
             }
             case EventType.TOOL_CALL_RESULT: {
+                made(event);
                 const { toolCallId, content } = event as {
                     toolCallId?: unknown;
                     content?: unknown;
@@ -161,9 +195,12 @@ export function readerFilter(reader: string, source: ReaderEventSource) {
             case LEGACY_THINKING_EVENT.THINKING_END:
             case LEGACY_THINKING_EVENT.THINKING_TEXT_MESSAGE_START:
             case LEGACY_THINKING_EVENT.THINKING_TEXT_MESSAGE_END:
+                made(event);
                 return theirs() ? event : bare(event);
-            case EventType.REASONING_MESSAGE_CONTENT:
             case EventType.REASONING_MESSAGE_CHUNK:
+                made(event);
+                return theirs() ? event : undefined;
+            case EventType.REASONING_MESSAGE_CONTENT:
             case EventType.REASONING_ENCRYPTED_VALUE:
             case LEGACY_THINKING_EVENT.THINKING_TEXT_MESSAGE_CONTENT:
                 return theirs() ? event : undefined;

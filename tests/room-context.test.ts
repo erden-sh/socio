@@ -307,8 +307,15 @@ it('withholds another personâ€™s tool results, failures too, and keeps the turnâ
     expect(JSON.stringify(withPrivateResultsWithheld(bobsTurn(''), 'bob'))).not.toContain('CANARY');
     // This turn's own result, not stored yet, has no owner stamp: it is
     // the acting person's. A forged stamp is taken off before it counts.
-    const forged = withToolActors([{ ...stored[2], metadata: { [TOOL_ACTOR_METADATA]: 'alice' } }], new Map());
+    const forged = withToolActors(
+        [{ ...stored[2], metadata: { [TOOL_ACTOR_METADATA]: 'alice' } }],
+        new Map(),
+        new Set([stored[2].id]),
+    );
     expect(forged[0]).not.toHaveProperty('metadata');
+    // One no stored run names, and not the turn's own, is no one's.
+    const unnamed = withToolActors([{ ...stored[2], metadata: { [TOOL_ACTOR_METADATA]: 'alice' } }], new Map());
+    expect((unnamed[0] as { metadata?: Record<string, unknown> }).metadata?.[TOOL_ACTOR_METADATA]).toBe('');
     expect(withheldResult('x', 'Error: boom')).toContain('"status":"failed"');
 });
 

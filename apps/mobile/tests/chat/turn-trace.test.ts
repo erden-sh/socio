@@ -386,3 +386,41 @@ describe('loadRunTrace', () => {
         await expect(loadRunTrace(async () => answer(200, { runId: 'other' }), 'x')).rejects.toThrow();
     });
 });
+
+describe('a call id two turns use', () => {
+    const turnRun = (seq: number, result: string, light: Record<string, number> = {}): HistoryRun => ({
+        seq,
+        prev: seq === 1 ? null : seq - 1,
+        runId: `run-${seq}`,
+        status: 'finished',
+        startedAt: seq * 1000,
+        finishedAt: seq * 1000 + 500,
+        messages: [
+            { id: `u${seq}`, role: 'user', content: 'Look it up' },
+            {
+                id: `a${seq}`,
+                role: 'assistant',
+                content: '',
+                toolCalls: [{ id: 'c1', type: 'function', function: { name: 'calendar_read', arguments: '{}' } }],
+            },
+            { id: `t${seq}`, role: 'tool', toolCallId: 'c1', content: result },
+        ] as Message[],
+        times: { messages: [], tools: [], reasoning: [] },
+        light,
+        size: 100,
+    });
+
+    it('shows each turn its own result, and fetches the whole one by its own message', () => {
+        const turns = chatTurns([turnRun(1, 'FIRST'), turnRun(2, 'SECOND', { c1: 90_000 })]);
+        expect(turns.map((turn) => turn.steps.map((step) => step.kind === 'tool' && step.result))).toEqual([
+            ['FIRST'],
+            ['SECOND'],
+        ]);
+        expect([...turns[0]!.light]).toEqual([]);
+        expect([...turns[1]!.light]).toEqual([['t2', 90_000]]);
+        const advanced = turns.map((turn) => traceSheet(turn, true).steps[0]!.advanced);
+        expect(advanced[0]).toMatchObject({ callId: 'c1', resultId: 't1' });
+        expect(advanced[0]!.lightSize).toBeUndefined();
+        expect(advanced[1]).toMatchObject({ callId: 'c1', resultId: 't2', lightSize: 90_000 });
+    });
+});

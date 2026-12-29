@@ -216,7 +216,7 @@ function Step({ step, history, opened }: { step: StepView; history: ChatHistory;
 
 function ToolDetails({ step, history }: { step: StepView; history: ChatHistory }) {
     const advanced = step.advanced!;
-    const full = useFullResult(history, advanced.callId, advanced.lightSize !== undefined);
+    const full = useFullResult(history, advanced.callId, advanced.resultId, advanced.lightSize !== undefined);
     const result = full.text ?? step.result;
     const say = useSay();
     return (
@@ -263,7 +263,7 @@ function ToolDetails({ step, history }: { step: StepView; history: ChatHistory }
 }
 
 /** A preview's whole result, fetched once the step opens (the history keeps it). */
-function useFullResult(history: ChatHistory, callId: string, light: boolean) {
+function useFullResult(history: ChatHistory, callId: string, resultId: string | undefined, light: boolean) {
     const [text, setText] = useState<string>();
     const [failed, setFailed] = useState(false);
     const [attempt, setAttempt] = useState(0);
@@ -273,7 +273,7 @@ function useFullResult(history: ChatHistory, callId: string, light: boolean) {
         }
         let active = true;
         setFailed(false);
-        history.fullResult(callId).then(
+        history.fullResult(callId, resultId).then(
             (content) => {
                 if (active) {
                     setText(content);
@@ -289,7 +289,7 @@ function useFullResult(history: ChatHistory, callId: string, light: boolean) {
         return () => {
             active = false;
         };
-    }, [history, callId, light, attempt]);
+    }, [history, callId, resultId, light, attempt]);
     const cut = light && text === undefined;
     return { text, loading: cut && !failed, failed: cut && failed, retry: () => setAttempt((value) => value + 1) };
 }

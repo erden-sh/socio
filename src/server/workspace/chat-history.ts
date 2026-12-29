@@ -161,8 +161,11 @@ function readerView(runner: RunnerShape, threadId: string, reader: string) {
 
 /**
  * One tool call's whole result, as stored: what a cut preview stands for.
- * In a room, only one of the reader's own turns' results with that call id
- * (`storedActor`, by its own message); any other is withheld.
+ * `messageId` names the result's own message (a client that knows it sends
+ * it); without it, the first stored result for the call. In a room only a
+ * result its own turn's person is proven to be the reader's (`storedActor`,
+ * by its own message; one no stored run names is no one's), and any other
+ * is withheld.
  */
 export async function fullToolResult(
     runner: RunnerShape,
@@ -171,15 +174,21 @@ export async function fullToolResult(
     toolCallId: string,
     /** A room's reader: another person's private result is withheld. */
     roomReader?: string,
+    messageId?: string,
 ): Promise<string | undefined> {
     const actors = roomReader === undefined ? undefined : runner.toolActors(threadId);
     let withheld: string | undefined;
-    for (const row of runner.rowsMentioning(threadId, toolCallId)) {
+    for (const row of runner.rowsMentioning(threadId, messageId ?? toolCallId)) {
         for (const found of await replay.messages(threadId, row.events)) {
-            if (found.role !== 'tool' || found.toolCallId !== toolCallId || typeof found.content !== 'string') {
+            if (
+                found.role !== 'tool' ||
+                found.toolCallId !== toolCallId ||
+                (messageId !== undefined && found.id !== messageId) ||
+                typeof found.content !== 'string'
+            ) {
                 continue;
             }
-            if (!actors || storedActor(found, actors) === roomReader) {
+            if (!actors || (storedActor(found, actors) ?? '') === roomReader) {
                 return found.content;
             }
             withheld ??= withheldResult('tool', found.content);
@@ -313,12 +322,14 @@ export function historyRoutes(platform: HistoryRoutesDeps) {
         if (!thread) {
             return c.json({ error: 'Conversation not found.', code: 'workspace.conversation_not_found' }, 404);
         }
+        const message = c.req.query('message');
         const content = await fullToolResult(
             platform.runner,
             platform.replay,
             thread.id,
             c.req.param('toolCallId'),
             roomReader(thread, c.get('user').id),
+            message ? message : undefined,
         );
         return content === undefined
             ? c.json({ error: 'That step’s result isn’t stored.', code: 'workspace.tool_result_missing' }, 404)
