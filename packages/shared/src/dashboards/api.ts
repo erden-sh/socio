@@ -32,6 +32,7 @@ import { z } from 'zod';
 import type { SpecResult } from '../dataset-query/result.js';
 import type { SpecProblem } from '../dataset-query/spec.js';
 import type { WriteVia } from '../dataspace/write-via.js';
+import type { UnrecordedMetric } from '../metrics/api.js';
 import type { MetricUnit } from '../metrics/units.js';
 
 import { dashboardName, DASHBOARD_LIMITS, DASHBOARDS_SCHEMA } from './definition.js';
@@ -266,6 +267,8 @@ export interface DashboardMetricsInfo {
     names: Record<string, DashboardMetricInfo | { version: number; gone: true }>;
     /** Each block that shows some, and which. */
     blocks: Record<string, string[]>;
+    /** Those of them, and of the metrics its ratios divide, that aren't recorded each night any more: told their owner and admins. */
+    unrecorded?: UnrecordedMetric[];
 }
 
 export interface DashboardResponse {

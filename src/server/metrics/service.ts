@@ -39,7 +39,7 @@
  */
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
-import { containsDay, todayIn, windowRange } from '@socio/shared/dataset-query/dates';
+import { addDays, containsDay, todayIn, windowRange } from '@socio/shared/dataset-query/dates';
 import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import {
     coded,
@@ -73,6 +73,7 @@ import {
     type QueryMetricBody,
     type SaveMetricBody,
     type TryMetricBody,
+    type UnrecordedMetric,
 } from '@socio/shared/metrics/api';
 import {
     canonicalJson,
@@ -92,7 +93,7 @@ import {
     type Figure,
 } from '@socio/shared/metrics/figure';
 import { metricQuery } from '@socio/shared/metrics/query';
-import type { SampleNote } from '@socio/shared/metrics/samples';
+import type { MetricSampleState, SampleNote } from '@socio/shared/metrics/samples';
 import {
     checkMetricUnits,
     checkRatioParts,
@@ -230,6 +231,8 @@ const resolvedPart = ({
 });
 const isPublished = (version: Pick<StoredMetricVersion, 'publishedAt'>) => version.publishedAt !== null;
 
+/** The reasons a level isn't recorded that don't pass by themselves. */
+const LASTING: readonly unknown[] = ['owner_left', 'owner_no_access', 'unit_changed'] satisfies MetricSampleState[];
 const unitChanged = () =>
     new MetricError(
         'What a column of this metric holds was changed since this version was saved, so its figures can’t be used until its owner publishes a new version.',
@@ -631,6 +634,36 @@ export class Metrics implements MetricUsesShape {
         return definitionOf(shown)?.kind === 'balance'
             ? recordingOf(this.ports.samples, shown.id, todayIn(this.ports.workspaceTimeZone(), this.now()))
             : undefined;
+    }
+
+    /** `MetricUsesShape.unrecorded`. One night that failed isn't told: the next may go well. */
+    async unrecorded(
+        userId: string,
+        versions: readonly MetricStanding[],
+        published: boolean,
+    ): Promise<UnrecordedMetric[]> {
+        const admin = this.ports.isAdmin(userId);
+        const theirs = new Map(
+            versions.flatMap((v) => (admin || v.ownerUserId === userId ? [[v.versionId, v] as const] : [])),
+        );
+        const today = todayIn(this.ports.workspaceTimeZone(), this.now());
+        const found = await Promise.all(
+            [...theirs.values()].map(async ({ metric: name, versionId }) => {
+                const metric = await this.ports.repo.get(name);
+                const version = metric?.versions.find(({ id }) => id === versionId);
+                const def = definitionOf(version);
+                const newest = metric?.archivedAt === null && metric.versions.find(isPublished) === version;
+                if (def?.kind !== 'balance' || !(newest || published)) {
+                    return [];
+                }
+                const { stopped } = await recordingOf(this.ports.samples, versionId, today);
+                const lasts = LASTING.includes(stopped?.why);
+                return stopped && (lasts || stopped.since < addDays(today, -1))
+                    ? [{ metric: name, label: def.label, ...stopped }]
+                    : [];
+            }),
+        );
+        return found.flat();
     }
 
     private async summary(

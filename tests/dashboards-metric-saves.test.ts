@@ -44,7 +44,11 @@ async function fixture() {
         repo: new SqliteDashboards(sqliteData(f.db)),
         spaces: { spaces: () => [], readsSpace: () => true, editsSpace: () => true },
         specs: f.specs,
-        metrics: { on: () => flag.on, used: (...asked) => f.service.used(...asked) },
+        metrics: {
+            on: () => flag.on,
+            used: (...asked) => f.service.used(...asked),
+            unrecorded: (...asked) => f.service.unrecorded(...asked),
+        },
         workspaceTimeZone: () => 'UTC',
     });
     /** What the server keeps beside a dashboard. */
@@ -509,6 +513,47 @@ it('still draws the rest when a metric is gone, and says which one', async () =>
         code: 'dashboards.figure_gone',
     });
     expect((await f.dashboards.versions('alice', saved.dashboard.id)).versions).toMatchObject([{ version: 1 }]);
+});
+
+it('tells the owner and admins which of its metrics aren’t recorded any more, a ratio’s parts too', async () => {
+    const f = await fixture();
+    const {
+        time: _,
+        exclude: _e,
+        ...level
+    } = flow(f.sales, 'open_orders', {
+        kind: 'balance',
+        label: 'Open orders',
+    });
+    await published(f, level);
+    await published(f, flow(f.sales));
+    const parts = { numerator: { metric: 'open_orders', version: 1 } };
+    await published(f, rate(1, { metric: 'open_rate', ...parts }));
+    const query = { metric: 'open_rate', window: 'this_month' };
+    const board = dashboard({ open: tiles(query, 'open_rate') }, { metrics: { open_rate: { version: 1 } } });
+    const saved = await create(f, board);
+    expect((await shown(f, saved)).metrics).not.toHaveProperty('unrecorded');
+    await f.samples.record({
+        versionId: await f.service.versionId('alice', { metric: 'open_orders', version: 1 }),
+        day: '2026-01-01',
+        split: '',
+        datasetId: f.sales,
+        takenAt: 1,
+        timeZone: 'UTC',
+        state: 'taken',
+        figure: { value: 5 },
+        groups: null,
+    });
+    const told = [{ metric: 'open_orders', label: 'Open orders', since: '2026-01-02' }];
+    expect((await shown(f, saved)).metrics!.unrecorded).toEqual(told);
+    goLive(f, saved);
+    const bobs = async () =>
+        (await shown(f, (await f.dashboards.read('bob', saved.dashboard.id)).answer, 'bob')).metrics!;
+    expect(await bobs()).not.toHaveProperty('unrecorded');
+    f.admins.add('bob');
+    expect((await bobs()).unrecorded).toEqual(told);
+    f.flag.on = false;
+    expect(await shown(f, saved)).not.toHaveProperty('metrics');
 });
 
 it('knows which dashboards read a column through a metric, for who sees them', async () => {

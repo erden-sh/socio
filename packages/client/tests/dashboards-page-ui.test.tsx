@@ -698,3 +698,30 @@ it('publishes the version on screen, and shows the newest one instead when it ch
         { baseVersion: 4 },
     ]);
 });
+
+it('says which metrics aren’t recorded any more, those that stopped together on one line', async () => {
+    const answer = stored(3);
+    server.dashboard = () => ({
+        ...answer,
+        dashboard: {
+            ...answer.dashboard,
+            metrics: {
+                names: {},
+                blocks: {},
+                unrecorded: [
+                    { metric: 'open_orders', label: 'Open orders', since: '2020-11-30', why: 'owner_left' },
+                    { metric: 'stock', label: 'Stock', since: '2020-12-02' },
+                    { metric: 'open_quotes', label: 'Open quotes', since: '2020-11-30', why: 'owner_left' },
+                ],
+            },
+        },
+    });
+    render('/dashboards/db1');
+    const lines = () =>
+        [...document.querySelectorAll('[data-slot="dashboard-unrecorded"] li')].map((line) => line.textContent);
+    await until(() => lines().length > 0, 'the notice');
+    expect(lines()).toEqual([
+        'Open orders and Open quotes: not recorded since November 30, 2020, because the owner left.',
+        'Stock: not recorded since December 2, 2020.',
+    ]);
+});

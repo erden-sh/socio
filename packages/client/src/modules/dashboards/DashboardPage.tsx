@@ -34,6 +34,7 @@ import { ago } from './format';
 import { listPrefsSession, noteOpened } from './list-prefs';
 import { ParamBar } from './ParamBar';
 import { send } from './send';
+import { UnrecordedMetrics } from './UnrecordedMetrics';
 import './dashboards.css';
 
 import { Button } from '@/components/ui/button';
@@ -436,6 +437,7 @@ export function DashboardPage({ id }: { id: string }) {
                     {t('dashboards:page.draft')}
                 </p>
             )}
+            {dashboard.metrics?.unrecorded && <UnrecordedMetrics metrics={dashboard.metrics.unrecorded} />}
             {failing && <FailingChecks {...failing} />}
             <ParamBar
                 parameters={def.parameters ?? []}

@@ -3,7 +3,7 @@ import { Context } from 'effect';
 
 import type { OwnedItem, TransferParties, TransferTally } from '@socio/shared/auth';
 import type { DashboardMetric } from '@socio/shared/dashboards/metric-refs';
-import type { MetricPin } from '@socio/shared/metrics/api';
+import type { MetricPin, UnrecordedMetric } from '@socio/shared/metrics/api';
 
 import type { DataReader } from '../dataspace/contract.js';
 
@@ -64,6 +64,12 @@ export interface MetricUsesShape {
         uses: readonly MetricUse[],
         through: 'data' | 'dashboard',
     ): Promise<Array<UsedMetric | undefined>>;
+    /**
+     * Which levels among `versions` aren't recorded each night any more, of those
+     * the person owns, or of all of them for an admin. `published`: a published
+     * dashboard uses them, which keeps an older or archived version recorded.
+     */
+    unrecorded(userId: string, versions: readonly MetricStanding[], published: boolean): Promise<UnrecordedMetric[]>;
     /** Drafts checked to be published together, and what publishes them in the caller's unit of work (`Metrics.preparePublish`). */
     preparePublish(
         userId: string,

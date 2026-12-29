@@ -132,6 +132,14 @@
         "save": "Not saved. This dashboard is published, so these checks must pass first, with its default settings. The published version hasn’t changed.",
         "share": "Not shared. This dashboard is published, so these checks must pass first, with its default settings."
     },
+    "unrecorded": {
+        "plain": "{{metrics, list}}: not recorded since {{day}}.",
+        "owner-left": "{{metrics, list}}: not recorded since {{day}}, because the owner left.",
+        "owner-no-access": "{{metrics, list}}: not recorded since {{day}}, because the owner couldn’t read the data.",
+        "unit-changed": "{{metrics, list}}: not recorded since {{day}}, because the unit changed and the owner hasn’t confirmed it.",
+        "timed-out": "{{metrics, list}}: not recorded since {{day}}, because reading the data took too long.",
+        "failed": "{{metrics, list}}: not recorded since {{day}}, because the data couldn’t be read."
+    },
     "menu": {
         "label": "More actions",
         "draft": "Return to draft",

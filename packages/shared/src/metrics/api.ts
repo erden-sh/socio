@@ -154,6 +154,9 @@ export interface MetricRecording {
     stopped?: { since: string; why?: Exclude<MetricSampleState, 'taken'> };
 }
 
+/** A level that isn't recorded any more, by the name people know it by. */
+export type UnrecordedMetric = { metric: string; label: string } & NonNullable<MetricRecording['stopped']>;
+
 /** One save of a version, by the words it gave it. */
 export interface MetricWording {
     label: string;

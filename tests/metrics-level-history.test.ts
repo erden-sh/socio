@@ -167,6 +167,41 @@ it('tells its owner and admins since when a level is recorded, and since when an
     expect(await recording()).toEqual({ since: '2026-12-08' });
 });
 
+it('says on a dashboard which levels stopped, but not of one night that went wrong, nor of a version left behind', async () => {
+    const f = await world();
+    const versionId = await f.service.versionId('alice', { metric: 'open_orders', version: 1 });
+    const of = { metric: 'open_orders', version: 1, versionId, ownerUserId: 'alice', published: true };
+    const told = (who = 'alice', live = false) => f.service.unrecorded(who, [of, of], live);
+    const stopped = (since: string, why?: string) => [
+        { metric: 'open_orders', label: 'Gross sales', since, ...(why ? { why } : {}) },
+    ];
+    expect(await told()).toEqual([]);
+    await f.keep('2026-12-08', 100);
+    expect(await told()).toEqual([]);
+    await f.keep('2026-12-09', 'failed');
+    expect(await told()).toEqual([]);
+    // It doesn't pass by itself.
+    await f.keep('2026-12-09', 'owner_left');
+    expect(await told()).toEqual(stopped('2026-12-09', 'owner_left'));
+    expect(await told('bob')).toEqual([]);
+    f.admins.add('bob');
+    expect(await told('bob')).toEqual(stopped('2026-12-09', 'owner_left'));
+    // Out of use, it is only recorded for the published dashboards that show it.
+    const { revision } = (await f.service.read('alice', 'open_orders')).metric;
+    await f.service.archive('alice', 'open_orders', { baseRevision: revision! });
+    expect(await told()).toEqual([]);
+    expect(await told('alice', true)).toEqual(stopped('2026-12-09', 'owner_left'));
+});
+
+it('says two nights that went wrong', async () => {
+    const f = await world();
+    const versionId = await f.service.versionId('alice', { metric: 'open_orders', version: 1 });
+    await f.keep('2026-12-08', 'failed');
+    await f.keep('2026-12-09', 'failed');
+    const of = { metric: 'open_orders', version: 1, versionId, ownerUserId: 'alice', published: true };
+    expect(await f.service.unrecorded('alice', [of], false)).toMatchObject([{ since: '2026-12-08', why: 'failed' }]);
+});
+
 it('counts the metrics recorded with a person’s access, which stop when they leave', async () => {
     const f = await world();
     const { recorded, transfer } = metricOwnership(f.db);
