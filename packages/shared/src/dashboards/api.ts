@@ -285,7 +285,10 @@ export interface DashboardAudience {
     schema: typeof DASHBOARDS_SCHEMA;
     /** The active people whose access lets them see it (now, or as asked), the person asking included. */
     people: number;
-    /** Those of them who can't read at least one dataset it draws from. */
+    /**
+     * Those of them other than the person asking who can't read at least one dataset the
+     * definition lists as a source, whether or not a block still uses it: at most `people - 1`.
+     */
     withoutData: number;
 }
 

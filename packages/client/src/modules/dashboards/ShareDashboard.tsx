@@ -82,7 +82,7 @@ export function ShareDashboard({
         }
     };
     const gain = audience ? Math.max(0, audience.people - 1) : 0;
-    const without = Math.min(audience?.withoutData ?? 0, gain);
+    const without = audience?.withoutData ?? 0;
     return (
         <ConfirmDelete
             slot="dashboard-share"
