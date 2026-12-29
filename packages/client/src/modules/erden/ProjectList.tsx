@@ -94,9 +94,16 @@ export function ProjectList() {
     const row = (project: ErdenProjectSummary) => {
         const kept = project.archivedAt === null;
         return (
-            <li key={project.id} data-slot="erden-project" className="flex min-w-0 items-center gap-3 px-4 py-3">
+            <li
+                key={project.id}
+                data-slot="erden-project"
+                className="relative flex min-w-0 items-center gap-3 px-4 py-3 hover:bg-accent/50"
+            >
                 <div className="min-w-0 flex-1">
-                    <Link to={`/erden/${project.id}`} className="font-medium wrap-anywhere hover:underline">
+                    <Link
+                        to={`/erden/${project.id}`}
+                        className="font-medium wrap-anywhere outline-none after:absolute after:inset-0 focus-visible:underline"
+                    >
                         {project.name}
                     </Link>
                     <p className="text-sm text-muted-foreground">
@@ -115,7 +122,7 @@ export function ProjectList() {
                             <Button
                                 variant="ghost"
                                 size="icon"
-                                className="shrink-0 text-muted-foreground max-[700px]:size-11"
+                                className="relative z-1 shrink-0 text-muted-foreground max-[700px]:size-11"
                                 aria-label={t('erden:list.more', { name: project.name })}
                                 disabled={changing !== ''}
                             >

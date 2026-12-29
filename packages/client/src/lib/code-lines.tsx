@@ -4,10 +4,10 @@ import type { JsonToken, JsonTokenKind } from '@socio/shared/text/json-tokens';
 
 /** The colors of code, the same in every language and as the code editor's (`code-theme.ts`). */
 const INK: Record<JsonTokenKind, string | undefined> = {
-    key: 'text-status-info',
-    string: 'text-status-passed',
-    number: 'text-status-warning',
-    word: 'text-status-warning',
+    key: 'text-(--status-info)',
+    string: 'text-(--status-passed)',
+    number: 'text-(--status-warning)',
+    word: 'text-(--status-warning)',
     mark: 'text-muted-foreground',
     space: undefined,
     plain: undefined,
