@@ -188,6 +188,23 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
     const run = async (query: Json) => {
         const { plan, answers } = await read(query);
         const result = mergeMetricResults(plan, answers);
+        // Every empty figure says why, and no other does; only one whose rows were counted together may not know.
+        const figures = plan.figures.map(({ metric }) => metric);
+        const unsure = plan.figures.flatMap((of) =>
+            ('read' in of ? [of.read] : [of.numerator, of.denominator]).some((i) => plan.reads[i]!.coarse)
+                ? [of.metric]
+                : [],
+        );
+        for (const { values, empty = {} } of [
+            ...result.rows,
+            ...Object.values(result.subtotals ?? {}).flat(),
+            { values: result.totals!, empty: result.totalsEmpty },
+        ]) {
+            const blank = figures.filter((metric) => values[metric] === null);
+            const why = Object.keys(empty);
+            expect(blank).toEqual(expect.arrayContaining(why));
+            expect(blank.filter((metric) => !why.includes(metric) && !unsure.includes(metric))).toEqual([]);
+        }
         expect(new Set(result.columns.map(({ name }) => name))).toEqual(new Set(planColumns(plan)));
         return result;
     };
@@ -204,6 +221,10 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
             ['South', 0, 50, null, 0],
             ['West', 1600, 200, 0.125, 1],
             [null, 0, 10, null, 0],
+        ]);
+        expect(together.rows.flatMap(({ empty }) => (empty ? [empty] : []))).toEqual([
+            { refund_rate: 'no_divisor' },
+            { refund_rate: 'no_divisor' },
         ]);
         expect(together.totals).toEqual({ sales: 2400, refunds: 260, refund_rate: 260 / 2400, buyers: 3 });
         // The same figure alone, row by row and in total.
@@ -257,6 +278,25 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
         expect(result.subtotals!.region![3]!.values.refund_rate).toBe(0.125);
     });
 
+    it('says why each figure is empty', async () => {
+        const why = async (query: Json) => (await run(query)).totalsEmpty;
+        const october = { window: { between: ['2026-10-01', '2026-10-31'] } };
+        const september = { window: { between: ['2026-09-01', '2026-09-30'] } };
+        // Alone, no refunds at all may be true or may be data that stopped coming; beside sales, there were none.
+        expect(await why({ metric: 'refunds', ...october })).toEqual({ refunds: 'no_rows' });
+        const beside = await run({ metrics: ['refunds', 'sales', 'refund_rate'], ...october });
+        expect(beside.totals).toEqual({ refunds: 0, sales: 70, refund_rate: 0 });
+        expect(beside).not.toHaveProperty('totalsEmpty');
+        expect(await why({ metric: 'refund_rate', ...september })).toEqual({ refund_rate: 'no_rows' });
+        const sixth = { window: { between: ['2026-11-06', '2026-11-06'] } };
+        expect(await why({ metric: 'refund_rate', ...sixth })).toEqual({ refund_rate: 'no_divisor' });
+        const third = { window: { between: ['2026-11-03', '2026-11-03'] } };
+        expect(await why({ metric: 'gifts', ...third })).toEqual({ gifts: 'no_amounts' });
+        const north = { filter: { field: 'region', op: 'is', value: 'North' } };
+        expect(await why({ metric: 'stock', ...north })).toEqual({ stock: 'no_level' });
+        expect(await why({ metric: 'turnover', window: 'ytd', ...north })).toEqual({ turnover: 'no_level' });
+    });
+
     it('keeps a figure unknown over rows without amounts, alone or not', async () => {
         const [alone, together] = [
             await run({ metric: 'gifts', ...november, groupBy: ['region'] }),
@@ -293,6 +333,8 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
             try {
                 const { totals, rows } = await run({ metrics: ['sales', 'gifts'], ...november, groupBy: ['region'] });
                 expect(totals).toEqual({ sales: 2400, gifts: null });
+                // Whether its rows hold no amount or none is a gift counted can't be told, so it isn't claimed.
+                expect(rows.map(({ empty }) => empty)).toEqual([undefined, undefined, undefined]);
                 // The East has no gifts at all, so it still has none; the West has one of an amount nobody knows.
                 expect(rows.map(({ values }) => [values.region, values.gifts])).toEqual([
                     ['East', 0],
@@ -344,8 +386,9 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
         expect(result.truncated).toBe(true);
         expect(result.totals).toEqual({ sales: 2400, refunds: 260, refund_rate: 260 / 2400 });
         const kept = new Set(cut.rows.map(({ values }) => values.region));
-        for (const { values } of result.rows.filter((row) => !kept.has(row.values.region!))) {
+        for (const { values, empty } of result.rows.filter((row) => !kept.has(row.values.region!))) {
             expect(values).toMatchObject({ refunds: null, refund_rate: null });
+            expect(empty).toEqual({ refunds: 'cut_short', refund_rate: 'cut_short' });
         }
     });
 

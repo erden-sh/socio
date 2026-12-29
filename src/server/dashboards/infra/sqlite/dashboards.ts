@@ -2,6 +2,7 @@ import { and, asc, count, desc, eq, inArray, isNotNull, isNull, or, sql, type SQ
 
 import type { SqliteData } from '@socio/data/open';
 import { DASHBOARD_EVENTS, type DashboardEvent, type DashboardState } from '@socio/shared/dashboards/api';
+import { withoutSchemaRef } from '@socio/shared/dashboards/definition';
 
 import {
     viaOf,
@@ -30,6 +31,8 @@ const { definition: _definition, ...summaryColumns } = {
     updatedVia: d.updatedVia,
     publishedAt: d.publishedAt,
 };
+/** The stored definition without a `$schema` (`withoutSchemaRef`). */
+const withoutRef = sql`json_remove(${d.definition}, ${'$."$schema"'})`;
 const columns = { ...summaryColumns, definition: d.definition };
 /**
  * What a list shows of each definition, taken out by SQLite's JSON
@@ -67,7 +70,8 @@ export class SqliteDashboards implements DashboardRepository {
     }
 
     async get(id: string) {
-        return (await this.db.select(columns).from(d).where(live(id)).get()) as StoredDashboard | undefined;
+        const row = (await this.db.select(columns).from(d).where(live(id)).get()) as StoredDashboard | undefined;
+        return row && { ...row, definition: withoutSchemaRef(row.definition) };
     }
 
     async candidates(userId: string, spaceIds: readonly string[]) {
@@ -125,19 +129,22 @@ export class SqliteDashboards implements DashboardRepository {
         id: string,
         change: Pick<StoredDashboard, 'title' | 'definition' | 'updatedBy' | 'updatedAt' | 'updatedVia'>,
         baseVersion: number,
-        { draftOnly = false }: { draftOnly?: boolean } = {},
+        { draftOnly = false, unchanged = false }: { draftOnly?: boolean; unchanged?: boolean } = {},
     ) {
         return this.write('save dashboard', async () => {
             const version = baseVersion + 1;
             const { changes } = await this.db
                 .update(d)
-                .set({ ...change, version })
+                .set(unchanged ? { definition: change.definition } : { ...change, version })
                 .where(
                     and(live(id), eq(d.version, baseVersion), ...(draftOnly ? [eq(d.status, 'draft' as const)] : [])),
                 )
                 .run();
             if (Number(changes) === 0) {
                 return false;
+            }
+            if (unchanged) {
+                return true;
             }
             await this.db
                 .insert(dashboardVersions)
@@ -175,7 +182,7 @@ export class SqliteDashboards implements DashboardRepository {
             const version = baseVersion + 1;
             const { changes } = await this.db
                 .update(d)
-                .set({ ...change, updatedAt: at, updatedBy: by, updatedVia: null, version })
+                .set({ ...change, definition: withoutRef, updatedAt: at, updatedBy: by, updatedVia: null, version })
                 .where(and(live(id), from, eq(d.version, baseVersion)))
                 .run();
             if (Number(changes) === 0) {
