@@ -23,7 +23,7 @@ import type { Space } from '@socio/shared/types';
 
 import { BUNDLED } from '../../src/i18n/bundled';
 import { createAppI18n } from '../../src/i18n/instance';
-import { say, type Line, type Translate } from '../../src/i18n/words';
+import { dashboards, say, type Line, type Translate } from '../../src/i18n/words';
 import { editedSpaces } from '../../src/shell/dashboard-actions';
 import {
     answerState,
@@ -191,7 +191,7 @@ describe('the blocks', () => {
         expect(bar.chart.model.series.map((series) => series.label)).toEqual(['Online', 'In store']);
         expect(bar.chart.model.labels).toHaveLength(12);
         expect(bar.chart.legend.map((entry) => entry.slot)).toEqual([0, 1]);
-        expect(en(bar.chart.partialNote!)).toMatch(/^\* .+ is still in progress$/);
+        expect(en(bar.chart.partialNote!)).toBe('* Dec 2026 is partial (2 of 31 days)');
         // No bucket holds unverified figures here.
         expect(bar.chart.unverifiedNote).toBeNull();
         expect(en(bar.chart.summary)).toBe('Net sales by month: Online and In store by Month, 12 points');
@@ -427,6 +427,23 @@ describe('the blocks', () => {
         expect(notes.kind === 'notes' && notes.markdown).toBe('Net is the order total less refunds.');
     });
 
+    it('says under a block that its figures are from before a refresh, and when', () => {
+        const kept = (blocksKept: object, checks: object) =>
+            blocks({ ...salesRun, kept: { blocks: blocksKept, checks } } as DashboardRunResponse)
+                .filter((view) => view.kept !== null)
+                .map(({ name, kept: line }) => [name, line!]);
+        const line = dashboards('block.kept', { time: NOW });
+        expect(kept({ by_region: NOW }, {})).toEqual([['by_region', line]]);
+        // The text quotes the tiles, and a check; the list and the status show the checks.
+        expect(kept({ kpis: NOW }, {}).map(([name]) => name)).toEqual(['kpis', 'summary']);
+        expect(
+            kept({}, { payouts_match: NOW })
+                .map(([name]) => name)
+                .sort(),
+        ).toEqual(['checks', 'health', 'summary']);
+        expect(en(line)).toContain('Couldn’t refresh this just now.');
+    });
+
     it('shows a block of a kind this build doesn’t know by its title, to open on the web', () => {
         const future = readDashboardDefinition(futureBlockDashboard) as ReadDefinition;
         const views = dashboardBlocks({
@@ -440,6 +457,7 @@ describe('the blocks', () => {
         expect(byName(views, 'map')).toEqual({
             name: 'map',
             title: 'Orders on a map',
+            kept: null,
             description: null,
             kind: 'unsupported',
         });

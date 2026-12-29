@@ -21,6 +21,7 @@ import {
     type DashboardRunResponse,
     type DashboardSummary,
 } from '@socio/shared/dashboards/api';
+import { rowPartial } from '@socio/shared/dashboards/blocks';
 import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 
 import type { DataReader, DataSpecsShape } from '../dataspace/contract.js';
@@ -89,16 +90,18 @@ const rowValues = (row: Pick<SpecRow, 'values'>) =>
     Object.fromEntries(Object.entries(row.values).map(([k, v]) => [k, cell(v)]));
 /**
  * The positions of the shown rows whose figures aren't settled, when there
- * are any: groups holding rows that aren't verified, and buckets that
- * contain today (still filling).
+ * are any: groups holding rows that aren't verified, and buckets that the
+ * range or today cuts short, with how many of their days count.
  */
 function unsettledOf(source: readonly SpecRow[], shown: number) {
     const rows = source.slice(0, shown);
     const unverified = rows.flatMap((row, i) => (row.unverified ? [i] : []));
-    const partial = rows.flatMap((row, i) => (row.partial ? [i] : []));
+    const partial = rows.flatMap((row, i) => (rowPartial(row) ? [i] : []));
+    const days = rows.flatMap((row, i) => (row.cut ? [[i, row.cut] as const] : []));
     return {
         ...(unverified.length ? { unverifiedRows: unverified } : {}),
         ...(partial.length ? { partialRows: partial } : {}),
+        ...(days.length ? { partialDays: Object.fromEntries(days) } : {}),
     };
 }
 
@@ -313,6 +316,7 @@ function runSummary(run: Omit<DashboardRunResponse, 'version'> & { version?: num
             block.sample = [];
             delete block.unverifiedRows;
             delete block.partialRows;
+            delete block.partialDays;
             delete block.emptyInRows;
             delete block.missingInRows;
             cut = true;
