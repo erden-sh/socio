@@ -23,6 +23,7 @@ import type {
     Data,
     DataCounters,
     DatasetViewTools,
+    DataFields,
     DataSpecs,
     DataTableViews,
     DataViewPages,
@@ -195,6 +196,7 @@ export type ModuleHookServices =
     | DataSpaceInstance
     | DataViewPages
     | DataCounters
+    | DataFields
     | DataSpecs
     | DataTableViews
     | Actors

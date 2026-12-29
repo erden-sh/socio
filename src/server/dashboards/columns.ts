@@ -177,3 +177,25 @@ export function columnProblems(def: DashboardDefinition, answers: ReadonlyMap<st
     }
     return problems;
 }
+
+/** Whether a value, or any value in it, is this text. */
+const names = (value: unknown, text: string): boolean =>
+    typeof value === 'string'
+        ? value.toLowerCase() === text
+        : typeof value === 'object' && value !== null && Object.values(value).some((one) => names(one, text));
+
+/** Whether a stored definition has a query, or a source's own filter, over the table that names its column. */
+export function usesColumn(definition: unknown, dataset: string, table: string, column: string): boolean {
+    const { sources, blocks } = definition as {
+        sources?: Record<string, { dataset?: unknown; table?: unknown; verified?: unknown }>;
+        blocks?: Record<string, { query?: { source?: unknown } }>;
+    };
+    const text = column.toLowerCase();
+    return Object.entries(sources ?? {}).some(
+        ([key, source]) =>
+            source.dataset === dataset &&
+            source.table === table &&
+            (names(source.verified, text) ||
+                Object.values(blocks ?? {}).some(({ query }) => query?.source === key && names(query, text))),
+    );
+}

@@ -52,6 +52,7 @@ export const APPROVAL_CAPABILITIES = {
     spaceCreate: 'space.create',
     unfurlRecursive: 'unfurl.recursive',
     spaceMediaUpload: 'media.space_upload',
+    columnUnit: 'column.unit',
 } as const;
 export type ApprovalCapabilityId = (typeof APPROVAL_CAPABILITIES)[keyof typeof APPROVAL_CAPABILITIES];
 
@@ -97,6 +98,19 @@ export interface ApprovalAutoView {
     undoable: boolean;
 }
 
+/**
+ * What a waiting request would touch, worked out each time it is read, for
+ * its person as they are then: never stored with it, nor told to the socio.
+ */
+export interface ApprovalAffects {
+    /** Where they look at it, a path of this workspace. */
+    link: string;
+    /** Titles of dashboards they see that it changes, some of them… */
+    dashboards: string[];
+    /** …and how many more. */
+    more: number;
+}
+
 /** One approval request, as its user sees it (card, page, list). */
 export interface ApprovalView {
     id: string;
@@ -134,6 +148,7 @@ export interface ApprovalView {
      * beside `outcome`'s words.
      */
     outcomeUnknown?: boolean;
+    affects?: ApprovalAffects;
     /** The auto review, when the policy was `auto`. */
     auto?: ApprovalAutoView | null;
     /**

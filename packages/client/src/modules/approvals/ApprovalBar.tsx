@@ -128,7 +128,7 @@ function WordedApprovalBar({
     const { view, busy, decide } = first;
     // Actions and access beyond read are allowed on their card only: the
     // bar shows none of what the person decides on.
-    const onCard = decidedOnCard(view.card);
+    const onCard = decidedOnCard(view.card, view.capability);
     const { summary } = requestText(view);
     return (
         <div

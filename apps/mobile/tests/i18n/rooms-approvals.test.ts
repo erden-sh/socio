@@ -494,6 +494,9 @@ const REQUESTS: readonly ApprovalView[] = [
     // A session on the person's own Claude plan: no token budget to show.
     approval('subscription', { card: coding({ budgetTokens: null }) }),
     approval('unknown', { status: 'approved', decidedVia: 'user', outcome: 'Not known', outcomeUnknown: true }),
+    approval('column', { affects: { link: '/data/datasets/d1', dashboards: ['Sales'], more: 0 } }),
+    approval('columns', { affects: { link: '/data/datasets/d1', dashboards: ['Sales', 'Rates'], more: 2 } }),
+    approval('column-alone', { affects: { link: '/data/datasets/d1', dashboards: [], more: 0 } }),
 ];
 
 const OUTCOMES = [

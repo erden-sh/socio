@@ -1,4 +1,4 @@
-import type { ApprovalView } from './approvals.js';
+import { APPROVAL_CAPABILITIES, type ApprovalView } from './approvals.js';
 import { activeLocale, lowerText } from './locale.js';
 import type { SocioAccessCard } from './socio-access.js';
 
@@ -19,10 +19,12 @@ export const mustOpenFirst = (view: Pick<ApprovalView, 'review'>) => !!view.revi
  * read, or a coding session (CB-239: repository, model, budget and push
  * are on its card only). A bar that shows a line of
  * summary, not the parameters, origin, owner, task or room, offers Deny
- * and Show request there, never Allow.
+ * and Show request there, never Allow. So is what a column holds: the card
+ * says whose figures it changes.
  */
-export const decidedOnCard = (card: SocioAccessCard | null | undefined) =>
-    !!card && (card.kind !== 'app_access' || card.access !== 'read');
+export const decidedOnCard = (card: SocioAccessCard | null | undefined, capability?: string) =>
+    capability === APPROVAL_CAPABILITIES.columnUnit ||
+    (!!card && (card.kind !== 'app_access' || card.access !== 'read'));
 
 /** Whether the socio is still to carry on after this decision (CB-58). */
 export const carryingOn = (view?: Pick<ApprovalView, 'continuation'>) =>

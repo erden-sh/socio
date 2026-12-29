@@ -9,14 +9,13 @@ import { METRIC_TOOLS } from '@socio/shared/metrics/agent-tools';
 
 import type { DataReader, DataWriter } from '../dataspace/contract.js';
 
-import type { MetricReads } from './agent-read.js';
-import type { MetricWrites } from './agent-write.js';
+import type { MetricTools } from './module.js';
 
 /**
  * The metric tools of one turn: the socio reads for the turn's person, within
  * its own grants, and what it defines is a draft for them. The same work as connected agents' tools.
  */
-export function metricTools(work: MetricReads & MetricWrites, turn: DotTurn): ToolDefinition[] {
+export function metricTools(work: MetricTools, turn: DotTurn): ToolDefinition[] {
     const reader: DataReader = { kind: 'dot', userId: turn.userId, dotId: turn.dot.id, threadId: turn.threadId };
     const writer: DataWriter = reader;
     const run = <T>(ask: () => Promise<T>) => {
@@ -53,6 +52,12 @@ export function metricTools(work: MetricReads & MetricWrites, turn: DotTurn): To
             description: METRIC_TOOLS.define_metric.description,
             parameters: z.object(METRIC_TOOLS.define_metric.input),
             execute: async (input) => run(() => work.define(writer, input)),
+        }),
+        defineTool({
+            name: 'propose_unit',
+            description: METRIC_TOOLS.propose_unit.description,
+            parameters: z.object(METRIC_TOOLS.propose_unit.input),
+            execute: async (input) => run(() => work.proposeUnit(reader, input)),
         }),
     ];
 }

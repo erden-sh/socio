@@ -26,6 +26,7 @@ export const METRIC_TOOL_NAMES = [
     'query_metric',
     'try_metric',
     'define_metric',
+    'propose_unit',
 ] as const;
 export type MetricToolName = (typeof METRIC_TOOL_NAMES)[number];
 
@@ -133,6 +134,22 @@ export const METRIC_TOOLS = {
             baseRevision: z.number().int().min(1).optional().describe('With version: the revision you read.'),
         },
     },
+    propose_unit: {
+        description:
+            'Ask the person to say what a column holds, when a metric needs it and nobody has said. Ask them first what it is, the currency too: never guess. They decide on a card.',
+        input: {
+            dataset: z.string().trim().min(1).max(64).describe('A dataset id.'),
+            table: z.string().trim().min(1).max(128),
+            column: z.string().trim().min(1).max(128),
+            kind: z.enum(['currency', 'percent', 'number']).describe('percent: 0.12 is 12%.'),
+            currency: z
+                .string()
+                .regex(/^[A-Z]{3}$/)
+                .optional()
+                .describe('For money, such as USD.'),
+            minorUnits: z.boolean().optional().describe('For money stored in cents.'),
+        },
+    },
 } as const satisfies Record<MetricToolName, { description: string; input: z.ZodRawShape }>;
 
 export type ListMetricsInput = z.infer<z.ZodObject<(typeof METRIC_TOOLS)['list_metrics']['input']>>;
@@ -140,3 +157,4 @@ export type ReadMetricInput = z.infer<z.ZodObject<(typeof METRIC_TOOLS)['read_me
 export type QueryMetricInput = z.infer<z.ZodObject<(typeof METRIC_TOOLS)['query_metric']['input']>>;
 export type TryMetricInput = z.infer<z.ZodObject<(typeof METRIC_TOOLS)['try_metric']['input']>>;
 export type DefineMetricInput = z.infer<z.ZodObject<(typeof METRIC_TOOLS)['define_metric']['input']>>;
+export type ProposeUnitInput = z.infer<z.ZodObject<(typeof METRIC_TOOLS)['propose_unit']['input']>>;

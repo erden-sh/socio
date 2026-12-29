@@ -31,7 +31,7 @@ export interface NoticeReader {
  */
 export function approvalNotice(
     view: Pick<ApprovalView, 'dotName' | 'summary' | 'id' | 'auto'> &
-        Partial<Pick<ApprovalView, 'details' | 'card' | 'words'>>,
+        Partial<Pick<ApprovalView, 'details' | 'card' | 'affects' | 'words'>>,
     origin?: string,
     kind: NoticeConversationKind = 'dm',
     reader?: NoticeReader,
@@ -40,9 +40,9 @@ export function approvalNotice(
         return noticeFor(view, reader, origin, kind);
     }
     const where = origin ? `${origin.replace(/\/$/, '')}/approvals/${view.id}` : 'Approvals in Socio';
-    // A request with a card (CB-232) is decided on that card only:
+    // A request with a card (CB-232), or whose card says what it changes, is decided on that card only:
     // its facts, its quoted words and its parameters don't fit a message.
-    if (view.card) {
+    if (view.card || view.affects) {
         return `Approval needed: ${view.summary}.\nDecide on its card in Socio: ${where}`;
     }
     const details = (view.details ?? []).join('\n');
@@ -68,7 +68,7 @@ function noticeFor(
         : t('telegram.bot:approval.notice.where');
     const text = approvalText({ ...view, details: view.details ?? [] }, t, locale);
     const needed = t('telegram.bot:approval.notice.needed', { summary: text.summary });
-    if (view.card) {
+    if (view.card || view.affects) {
         return `${needed}\n${t('telegram.bot:approval.notice.card', { where })}`;
     }
     const details = text.details.join('\n');
@@ -110,7 +110,7 @@ export function approvalNotices(sources: ApprovalNoticeSources) {
                 approvalNotice(view, sources.config.appOrigin, conversation.kind, reader),
                 undefined,
                 // No Approve button for a carded request: decided on its card.
-                view.card
+                view.card || view.affects
                     ? {}
                     : {
                           buttons: approvalButtons(
