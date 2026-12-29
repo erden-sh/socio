@@ -14,6 +14,7 @@ import { WorkspaceSettings } from '../settings/contract.js';
 import { Audit, People } from '../workspace/contract.js';
 
 import { metricReads, type MetricReads } from './agent-read.js';
+import { metricWrites, type MetricWrites } from './agent-write.js';
 import { SqliteMetrics } from './infra/sqlite/metrics.js';
 import { metricsSchema } from './migrations.js';
 import { metricRoutes } from './routes.js';
@@ -54,9 +55,11 @@ export function metricsService({
     return service;
 }
 
-/** The metric tools' reads, for connected agents' and socios' tools alike. */
-export const metricAgentReads = (context: Pick<ModuleContext, 'db' | 'services'>): MetricReads =>
-    metricReads(metricsService(context));
+/** The metric tools' work, for connected agents' and socios' tools alike. */
+export function metricAgentTools(context: Pick<ModuleContext, 'db' | 'services'>): MetricReads & MetricWrites {
+    const service = metricsService(context);
+    return { ...metricReads(service), ...metricWrites(service) };
+}
 
 /** Whether a turn's person has the metric tools. */
 const offered = ({ services }: Pick<ModuleContext, 'services'>, userId: string) =>
@@ -70,7 +73,7 @@ const offered = ({ services }: Pick<ModuleContext, 'services'>, userId: string) 
 export const metricsModule: ServerModule = {
     ...metricsSchema,
     routes: (context) => metricRoutes(metricsService(context), context.services.get(Flags)),
-    dotTools: (context, turn) => (offered(context, turn.userId) ? metricTools(metricAgentReads(context), turn) : []),
+    dotTools: (context, turn) => (offered(context, turn.userId) ? metricTools(metricAgentTools(context), turn) : []),
     capabilities: (context) => [
         {
             id: 'metrics',
