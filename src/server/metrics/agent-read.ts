@@ -47,13 +47,9 @@ const basisOf = ({ unit }: Pick<MetricSummary, 'unit'>) => (unit.unit === 'money
 const currencyDigits = (currency: string) =>
     new Intl.NumberFormat(APP_LOCALE, { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2;
 
-/** A number without the noise of its last binary digits; a small one stays what it is, never zero. */
-const plain = (value: number) => Number(value.toPrecision(12));
-/** A figure as an agent may repeat it: dollars, never the cents a column holds. */
+/** A figure as an agent may repeat it: dollars, never the cents a column holds. Whole: only `shown` is rounded. */
 const amount = (value: number | null, unit: MetricUnit) =>
-    value === null
-        ? null
-        : plain(unit.unit === 'money' && unit.minorUnits ? value / 10 ** currencyDigits(unit.currency) : value);
+    value !== null && unit.unit === 'money' && unit.minorUnits ? value / 10 ** currencyDigits(unit.currency) : value;
 /** The same as a dashboard writes it. */
 const written = (value: number, unit: MetricUnit, timeZone: string) =>
     formatCell(

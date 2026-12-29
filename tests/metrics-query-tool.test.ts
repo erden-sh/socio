@@ -122,9 +122,9 @@ it('divides a ratio’s parts over the range, and shows a percentage as one', as
     expect(await f.query(ALICE, 'refund_rate', { range: NOVEMBER, by: 'month' })).toMatchObject({
         draft: true,
         unit: 'percent',
-        value: 0.0439985333822,
+        value: expect.closeTo(0.0439985, 7),
         shown: '4.4%',
-        steps: [['2025-11-01', 0.0439985333822]],
+        steps: [['2025-11-01', expect.closeTo(0.0439985, 7)]],
         // The ratio itself leaves nothing out: its parts do.
         partsLeaveOut: [
             { metric: 'refunds', version: 1, leavesOut: ['Test orders'] },
@@ -134,7 +134,7 @@ it('divides a ratio’s parts over the range, and shows a percentage as one', as
     expect(await f.query(ALICE, 'gross_sales')).not.toHaveProperty('partsLeaveOut');
 });
 
-it('never rounds a small figure to zero, whole or by steps', async () => {
+it('never rounds a figure, small or large, whole or by steps', async () => {
     const f = await world();
     await published(f, flowMetric(f.sales));
     const { metric } = await f.service.query('alice', 'gross_sales');
@@ -154,7 +154,13 @@ it('never rounds a small figure to zero, whole or by steps', async () => {
     const cents: MetricUnit = { unit: 'money', currency: 'USD', minorUnits: true, basis: 'collected' };
     expect(await asked(0.001, cents)).toMatchObject({ value: 0.00001, steps: [['2025-11-01', 0.00001]] });
     expect(await asked(1 / 10_000_000, { unit: 'percent' })).toMatchObject({ value: 1e-7 });
-    expect(await asked(0.1 + 0.2, { unit: 'number' })).toMatchObject({ value: 0.3 });
+    // Nor a large one's last digits.
+    expect(await asked(1_234_567_890_123, cents)).toMatchObject({
+        value: 12_345_678_901.23,
+        shown: '$12,345,678,901.23',
+        steps: [['2025-11-01', 12_345_678_901.23]],
+    });
+    expect(await asked(9_007_199_254_740_991, { unit: 'count' })).toMatchObject({ value: 9_007_199_254_740_991 });
 });
 
 it('gives a level only as it is now, never as it was', async () => {
