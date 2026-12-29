@@ -1,6 +1,6 @@
 /**
  * What takes the nightly samples: each published level's value, late in the
- * workspace's day, whole and then by its splits.
+ * workspace's day.
  *
  * - Which: a metric's newest published version, the versions published
  *   dashboards use, however old, and the levels a ratio among those divides.
@@ -13,8 +13,7 @@
  *   wasn't sampled stays without one: no later value ever takes its place.
  *
  * A read of an analytical table that runs out of time may end the process that
- * everyone's analytical queries share. So one that did waits for the next night,
- * and a split that did several nights in a row isn't read again.
+ * everyone's analytical queries share. So one that did waits for the next night.
  *
  * It runs on the leader alone, one read at a time. What one tick doesn't get to,
  * the next does, until the day ends.
@@ -25,13 +24,13 @@ import type { SpecResult } from '@socio/shared/dataset-query/result';
 import type { MetricDefinition } from '@socio/shared/metrics/definition';
 import { figureMeasures, readFigure, rowCounts } from '@socio/shared/metrics/figure';
 import { metricQuery } from '@socio/shared/metrics/query';
-import { METRIC_SAMPLE_LIMITS, sampleSplits, type MetricSampleState } from '@socio/shared/metrics/samples';
+import type { MetricSampleState } from '@socio/shared/metrics/samples';
 
 import type { DataSpecsShape, ScheduledReads } from '../dataspace/contract.js';
 
 import type { MetricUsesShape } from './contract.js';
 import type { MetricRepository, StoredMetricVersion } from './domain/repositories.js';
-import type { SampleKey, SampleOutcome, SampleRepository, StoredSample } from './domain/samples.js';
+import type { SampleOutcome, SampleRepository, StoredSample } from './domain/samples.js';
 
 /** How long before the day ends its samples are taken. */
 export const SAMPLE_WINDOW_MS = 60 * 60_000;
@@ -41,8 +40,8 @@ export const SAMPLE_RETRY_MS = 10 * 60_000;
 export interface SamplerPorts {
     metrics: Pick<MetricUsesShape, 'used'>;
     repo: Pick<MetricRepository, 'all' | 'get' | 'together'>;
-    samples: Pick<SampleRepository, 'record' | 'ofDay' | 'statesBefore'>;
-    specs: Pick<DataSpecsShape, 'run' | 'fieldKinds' | 'activePeople' | 'longestReadMs' | 'scheduledReads'>;
+    samples: Pick<SampleRepository, 'record' | 'ofDay'>;
+    specs: Pick<DataSpecsShape, 'run' | 'activePeople' | 'longestReadMs' | 'scheduledReads'>;
     /** The version ids published dashboards use. */
     pinnedVersions: () => Promise<string[]>;
     /** Whether a person has metrics: only what they own is sampled then. */
@@ -80,8 +79,7 @@ type Took = 'settled' | 'again' | 'stop';
 const none = (state: Exclude<MetricSampleState, 'taken'>): SampleOutcome => ({ state, figure: null, groups: null });
 const isPublished = ({ publishedAt }: Pick<StoredMetricVersion, 'publishedAt'>) => publishedAt !== null;
 /** The states that aren't tried again the same night: the others may pass. */
-const SETTLED: readonly MetricSampleState[] = ['taken', 'too_many_groups', 'timed_out', 'too_slow'];
-const figureKey = (versionId: string, split: string) => JSON.stringify([versionId, split]);
+const SETTLED: readonly MetricSampleState[] = ['taken', 'timed_out'];
 /** A day as the audit names it. */
 const dayName = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
 const isSettled = ({ state }: Pick<StoredSample, 'state'>) => SETTLED.includes(state);
@@ -169,44 +167,20 @@ export class MetricSampler {
             this.leave.clear();
         }
         const targets = (await this.targets()).filter(({ versionId }) => !this.complete.versions.has(versionId));
-        const kept = new Map(
-            (await this.ports.samples.ofDay(night.day)).map((s) => [figureKey(s.versionId, s.split), s] as const),
-        );
+        const kept = new Map((await this.ports.samples.ofDay(night.day)).map((s) => [s.versionId, s] as const));
         const run: Run = { ...night, targets, kept };
-        /** Versions with a sample to try again later. */
-        const open = new Set<string>();
-        const settle = async (target: Target, split: string): Promise<Took> => {
-            const sample = kept.get(figureKey(target.versionId, split));
+        for (const target of targets) {
+            const sample = kept.get(target.versionId);
             const took =
                 sample && isSettled(sample)
                     ? 'settled'
                     : sample && this.now() - sample.takenAt < SAMPLE_RETRY_MS
                       ? 'again'
-                      : await this.take(run, target, split);
-            if (took !== 'settled') {
-                open.add(target.versionId);
-            }
-            return took;
-        };
-        // Every whole figure first: a night cut short lacks splits before it lacks a metric.
-        for (const target of targets) {
-            if ((await settle(target, '')) === 'stop') {
+                      : await this.take(run, target);
+            if (took === 'stop') {
                 return;
             }
-        }
-        const slow = new Set(
-            (await this.ports.samples.ofDay(night.day)).flatMap(({ versionId, split, state }) =>
-                split === '' && state === 'timed_out' ? [versionId] : [],
-            ),
-        );
-        for (const target of targets.filter(({ versionId }) => !open.has(versionId))) {
-            // Where the whole ran out of time, its splits would too.
-            for (const split of slow.has(target.versionId) ? [] : this.splits(await this.look(target))) {
-                if ((await settle(target, split)) === 'stop') {
-                    return;
-                }
-            }
-            if (!open.has(target.versionId)) {
+            if (took === 'settled') {
                 this.complete.versions.add(target.versionId);
             }
         }
@@ -263,29 +237,14 @@ export class MetricSampler {
         return use.unitChanged ? { ...of, why: 'unit_changed' } : { ...of, definition: use.metric.definition };
     }
 
-    /** The fields a version is sampled by, as its owner reads them now. */
-    private splits(look: Look | undefined): string[] {
-        if (!look || 'why' in look) {
-            return [];
-        }
-        const { ownerUserId: userId, datasetId, definition } = look;
-        const { source, dimensions = [] } = definition;
-        const kinds = this.ports.specs.fieldKinds(
-            { kind: 'user', userId },
-            datasetId,
-            (source as { table: string }).table,
-        );
-        return sampleSplits(dimensions, (field) => kinds.get(field)).flatMap(({ field, why }) => (why ? [] : [field]));
-    }
-
     /**
      * The leave to read one figure of a dataset, as its owner. Without one yet,
      * an audit entry is stored first, for all that is left to read there tonight.
      */
-    private async leaveFor(run: Run, versionId: string, split: string, look: Look): Promise<[string, ScheduledReads]> {
+    private async leaveFor(run: Run, versionId: string, look: Look): Promise<[string, ScheduledReads]> {
         const { ownerUserId: userId, datasetId } = look;
-        const key = (of: string, by: string) => JSON.stringify([userId, datasetId, of, by]);
-        const mine = key(versionId, split);
+        const key = (of: string) => JSON.stringify([userId, datasetId, of]);
+        const mine = key(versionId);
         const had = this.leave.get(mine);
         if (had) {
             return [mine, had];
@@ -294,12 +253,10 @@ export class MetricSampler {
         for (const target of run.targets) {
             const other = await this.look(target);
             if (other?.ownerUserId === userId && other.datasetId === datasetId && !('why' in other)) {
-                for (const by of ['', ...this.splits(other)]) {
-                    const sample = run.kept.get(figureKey(target.versionId, by));
-                    const one = key(target.versionId, by);
-                    if (!(sample && isSettled(sample)) && !this.leave.has(one)) {
-                        due.add(one);
-                    }
+                const sample = run.kept.get(target.versionId);
+                const one = key(target.versionId);
+                if (!(sample && isSettled(sample)) && !this.leave.has(one)) {
+                    due.add(one);
                 }
             }
         }
@@ -312,7 +269,7 @@ export class MetricSampler {
     }
 
     /** One sample read and kept, or why there is none. */
-    private async take(night: Run, target: Target, split: string): Promise<Took> {
+    private async take(night: Run, target: Target): Promise<Took> {
         if (!this.mayRead(night)) {
             return 'stop';
         }
@@ -324,10 +281,8 @@ export class MetricSampler {
         const outcome =
             'why' in before
                 ? none(before.why)
-                : (await this.tooSlow({ versionId: target.versionId, day: night.day, split }))
-                  ? none('too_slow')
-                  : // One that can't even be asked for holds up no other.
-                    await this.read(night, target, before, split, (at) => (takenAt = at)).catch(() => none('failed'));
+                : // One that can't even be asked for holds up no other.
+                  await this.read(night, target, before, (at) => (takenAt = at)).catch(() => none('failed'));
         // Nothing was read, and nothing is kept: the next tick asks again, and the other figures go on.
         if (outcome === 'later') {
             return 'again';
@@ -346,14 +301,10 @@ export class MetricSampler {
             if (!after || after.ownerUserId !== before.ownerUserId || ('why' in before && !('why' in after))) {
                 return 'again';
             }
-            // What isn't a choice any more may be a name or free text, which is never kept.
-            if (split && !('why' in after) && !this.splits(after).includes(split)) {
-                return 'again';
-            }
             const kept = {
                 versionId: target.versionId,
                 day: night.day,
-                split,
+                split: '',
                 datasetId: after.datasetId,
                 takenAt,
                 timeZone: night.timeZone,
@@ -364,31 +315,17 @@ export class MetricSampler {
         });
     }
 
-    /** Whether a split ran out of time on enough nights in a row not to be read again; a night nobody tried doesn't count. */
-    private async tooSlow(of: SampleKey): Promise<boolean> {
-        const states = of.split ? await this.ports.samples.statesBefore(of) : [];
-        const last = states.slice(0, METRIC_SAMPLE_LIMITS.slowNights);
-        return (
-            states.includes('too_slow') ||
-            (last.length === METRIC_SAMPLE_LIMITS.slowNights && last.every((state) => state === 'timed_out'))
-        );
-    }
-
-    /** A level's figure now, whole or for each group of a split; undefined when it was stopped, `later` when it has to come back. */
+    /** A level's figure now; undefined when it was stopped, `later` when it has to come back. */
     private async read(
         run: Run,
         target: Target,
         look: Extract<Look, { definition: MetricDefinition }>,
-        split: string,
         starts: (at: number) => void,
     ): Promise<SampleOutcome | 'later' | undefined> {
         const { signal } = run;
         const { definition: def, ownerUserId: userId } = look;
-        const [figureOf, scheduled] = await this.leaveFor(run, target.versionId, split, look);
-        // Storing the audit entry may have taken a while: is there still the time, and is the split still a choice?
-        if (split && !this.splits(await this.look(target)).includes(split)) {
-            return 'later';
-        }
+        const [figureOf, scheduled] = await this.leaveFor(run, target.versionId, look);
+        // Storing the audit entry may have taken a while: is there still the time?
         if (!this.mayRead(run)) {
             return undefined;
         }
@@ -396,12 +333,11 @@ export class MetricSampler {
         starts(at);
         const query = metricQuery(def);
         const measures = query.measures ?? [];
-        const names = new Set([...measures.map(({ name }) => name), split]);
+        const names = new Set(measures.map(({ name }) => name));
         const { counts, ...counted } = rowCounts(measures, def.value!, names, [query.filter, query.source.verified]);
         const spec = {
             ...query,
             measures: [...measures, ...counts],
-            ...(split ? { groupBy: [{ field: split }] } : {}),
             timeZone: run.timeZone,
         };
         let result: SpecResult;
@@ -441,15 +377,10 @@ export class MetricSampler {
             }
             return none(status === 504 ? 'timed_out' : 'failed');
         }
-        const figure = (values: SpecResult['rows'][number]['values'] | undefined) =>
-            readFigure(def.metric, 'balance', counted, values);
-        if (!split) {
-            return { state: 'taken', figure: figure(result.rows[0]?.values), groups: null };
-        }
-        if (result.truncated || result.rows.length > METRIC_SAMPLE_LIMITS.groups) {
-            return none('too_many_groups');
-        }
-        const groups = result.rows.map(({ values }) => ({ group: values[split] ?? null, ...figure(values) }));
-        return { state: 'taken', figure: null, groups };
+        return {
+            state: 'taken',
+            figure: readFigure(def.metric, 'balance', counted, result.rows[0]?.values),
+            groups: null,
+        };
     }
 }

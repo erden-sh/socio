@@ -41,8 +41,6 @@ export interface SampleRepository {
     record(sample: StoredSample): Promise<boolean>;
     /** Every sample of a day, of whichever version. */
     ofDay(day: string): Promise<StoredSample[]>;
-    /** How a version's samples went before a day, whole or by one split, the latest first. */
-    statesBefore(of: SampleKey): Promise<MetricSampleState[]>;
     /** A version's samples, whole or by one split, from one day to another, both included, by day. */
     between(of: Pick<SampleKey, 'versionId' | 'split'>, from: string, to: string): Promise<StoredSample[]>;
 }
