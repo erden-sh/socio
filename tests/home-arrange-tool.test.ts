@@ -56,3 +56,14 @@ it('proposes operations on the saved Home, says which did nothing, and saves not
     });
     expect(JSON.stringify(stored)).toBe(before);
 });
+
+it('builds a later call in the same turn on what an earlier one proposed', async () => {
+    const tool = hooks({})
+        .tools(turn())
+        .find((one) => one.name === 'arrange_home')!;
+    const call = tool.execute as (args: unknown) => Promise<{ operations: unknown[]; refused: unknown[] }>;
+    await call({ operations: [{ op: 'add', place: 'issue-chart' }] });
+    const wider = await call({ operations: [{ op: 'width', place: 'issue-chart', columns: 12 }] });
+    expect(wider.refused).toEqual([]);
+    expect(wider.operations).toHaveLength(1);
+});

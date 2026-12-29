@@ -4,7 +4,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { defaultHomeLayout, type HomeLayout, type StoredHomeLayout } from '@socio/shared/home/layout';
+import {
+    defaultHomeLayout,
+    homeLayoutSaveSchema,
+    type HomeLayout,
+    type StoredHomeLayout,
+} from '@socio/shared/home/layout';
 import type { State, WorkspaceState } from '@socio/shared/types';
 
 import { createTestRouter } from './helpers/app-router';
@@ -69,6 +74,9 @@ async function server(input: string, init?: RequestInit) {
         const refusal = refusals.shift();
         if (refusal) {
             return json({ error: 'Refused.', code: refusal.code }, refusal.status);
+        }
+        if (!homeLayoutSaveSchema.safeParse(sent).success) {
+            return json({ error: 'Invalid.', code: 'workspace.home_layout_invalid' }, 400);
         }
         if (sent.expectedRevision !== (stored?.revision ?? 0)) {
             return json({ error: 'Stale.', code: 'workspace.home_layout_conflict' }, 409);
@@ -348,8 +356,10 @@ it('lets the person choose which shortcuts show and how many', async () => {
 
 describe('asking a socio', () => {
     const proposed = [
+        { type: 'TOOL_CALL_START', toolCallId: 'c1', toolCallName: 'arrange_home' },
         {
             type: 'TOOL_CALL_RESULT',
+            toolCallId: 'c1',
             content: JSON.stringify({ operations: [{ op: 'move', place: 'upcoming', to: 'top' }], saved: false }),
         },
         { type: 'TEXT_MESSAGE_CONTENT', delta: 'Coming up is first now.' },

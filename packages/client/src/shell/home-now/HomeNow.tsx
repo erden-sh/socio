@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import { arrangeHome, HOME_ADDABLE, type HomeOp } from '@socio/shared/home/arrange';
+import { HOME_WIDGET_LIMIT } from '@socio/shared/home/layout';
 import { sameHome } from '@socio/shared/home/rebase';
 import { MODULE_IDS } from '@socio/shared/modules';
 import { roomsOn, shownChats } from '@socio/shared/rooms/room-view';
@@ -62,6 +63,11 @@ function usePhone() {
  * proposes changes.
  */
 export default function HomeNow() {
+    // Keyed by the person: after an account switch nothing of the last one's page is left.
+    return <PersonHome key={useShell().workspace.user.id} />;
+}
+
+function PersonHome() {
     const { t } = useTranslation(['shell.home']);
     const placeText = usePlaceText();
     const shell = useShell();
@@ -88,18 +94,11 @@ export default function HomeNow() {
     // Kinds this page has no block for stay in the document, undrawn.
     const known = doc.widgets.filter((widget) => Object.hasOwn(PLACES, widget.type) && allowed(widget.type));
 
-    const needs = new Set<HomeSource>(known.flatMap((widget) => SOURCES[widget.type] ?? []));
-    if (adding) {
-        for (const source of Object.values(SOURCES).flat()) {
-            needs.add(source);
-        }
-    }
-    if (!reachable.has('approvals')) {
-        needs.delete('approvals');
-    }
-    if (!reachable.has('issues')) {
-        needs.delete('issues');
-    }
+    const readable = (source: HomeSource) =>
+        (source !== 'approvals' || reachable.has('approvals')) && (source !== 'issues' || reachable.has('issues'));
+    /** What the blocks on the page read; the gallery's previews ask for more, and the page doesn't wait for that. */
+    const own = [...new Set(known.flatMap((widget) => SOURCES[widget.type] ?? []))].filter(readable);
+    const needs = new Set<HomeSource>([...own, ...(adding ? Object.values(SOURCES).flat().filter(readable) : [])]);
     const {
         invites,
         loaded: invitesLoaded,
@@ -142,8 +141,8 @@ export default function HomeNow() {
         invites,
         reloadInvites,
     };
-    const settled = data.settled([...needs]);
-    const failed = data.failed([...needs]);
+    const settled = data.settled(own);
+    const failed = data.failed(own);
     const canvas = doc.mode === 'canvas' && !phone;
     // Lists take their height from what they hold: wait for it, so nothing jumps.
     const ready = settled || known.every((widget) => !LISTS.has(widget.type));
@@ -405,7 +404,8 @@ export default function HomeNow() {
                         {adding && (
                             <Gallery
                                 available={HOME_ADDABLE.filter(allowed)}
-                                placed={visible}
+                                placed={new Set(doc.widgets.map((widget) => widget.type))}
+                                full={doc.widgets.length >= HOME_WIDGET_LIMIT}
                                 pages={data.pages}
                                 phone={phone}
                                 onBring={(event, block) => surface.current?.bring(event, block)}
