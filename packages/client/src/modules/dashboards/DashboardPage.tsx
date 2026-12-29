@@ -7,7 +7,6 @@ import { Trans, useTranslation } from '@socio/i18n/react';
 import { StatusPill, tableRowKey, type ExplainAsked } from '@socio/plugin-ui/blocks';
 import {
     DASHBOARD_ROUTE_CODES,
-    DASHBOARD_RUN_CODES,
     type DashboardDetailResponse,
     type DashboardResponse,
     type DashboardRunResponse,
@@ -15,7 +14,15 @@ import {
 import { tileFigure } from '@socio/shared/dashboards/blocks';
 import { readDashboardDefinition, type DashboardDefinition } from '@socio/shared/dashboards/definition';
 import type { DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
-import { keepAll, keepFigures, keptFigures, type ShownRun } from '@socio/shared/dashboards/kept';
+import {
+    isCheckNotNow,
+    isNotNow,
+    keepAll,
+    keepFigures,
+    keepOthers,
+    keptFigures,
+    type ShownRun,
+} from '@socio/shared/dashboards/kept';
 import { paramQueryKey, paramsFromQuery, paramsToQuery } from '@socio/shared/dashboards/params';
 import { blockSource, type ParamValue, type ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
@@ -39,6 +46,7 @@ import { KeptLine } from './KeptLine';
 import { listPrefsSession, noteOpened } from './list-prefs';
 import { ParamBar } from './ParamBar';
 import { send } from './send';
+import { UnrecordedMetrics } from './UnrecordedMetrics';
 import './dashboards.css';
 
 import { Button } from '@/components/ui/button';
@@ -389,10 +397,11 @@ function OpenDashboard({ id }: { id: string }) {
         const sourceOf = (name: string) => blockSource(def as DashboardDefinition, name)?.block;
         const n = latest.current;
         const rerun = ++reruns.current.last;
-        const newest = (key: string) => {
+        /** Whether this is the newest answer of `key` so far. One that says "not now" leaves room for an older one. */
+        const newest = (key: string, answered: boolean) => {
             const { of } = reruns.current;
             const is = rerun >= (of.get(key) ?? 0);
-            if (is) {
+            if (is && answered) {
                 of.set(key, rerun);
             }
             return is;
@@ -401,38 +410,34 @@ function OpenDashboard({ id }: { id: string }) {
         const blocks = Object.keys(def.blocks).filter(
             (name) => name === block || (source && sourceOf(name) === source),
         );
-        api<DashboardRunResponse>(`/dashboards/${encodeURIComponent(id)}/run`, 'POST', {
-            params: run.params,
-            blocks,
-            fresh: true,
-        }).then(
+        api<DashboardRunResponse>(
+            `/dashboards/${encodeURIComponent(id)}/run`,
+            'POST',
+            { params: run.params, blocks, fresh: true },
+            here.current?.signal,
+        ).then(
             (answer) => {
                 // A run of the whole page since then has these figures too.
-                if (n === latest.current && answer.version === shownVersion.current) {
-                    // One that couldn't be read just now keeps its figure; one that no longer holds doesn't.
-                    const lasting: string[] = [DASHBOARD_RUN_CODES.figureChanged, DASHBOARD_RUN_CODES.figureGone];
-                    const read = Object.entries(answer.blocks).filter(
-                        ([name, block]) =>
-                            blocks.includes(name) &&
-                            (block.status !== 'error' || lasting.includes(block.code)) &&
-                            newest(`block ${name}`),
-                    );
-                    // The checks its figures wait on ran with them, and other blocks show those too.
-                    const checks = new Map(
-                        answer.checks.filter(({ name }) => newest(`check ${name}`)).map((check) => [check.name, check]),
-                    );
-                    setRun(
-                        (current) =>
-                            current && {
-                                ...current,
-                                answer: {
-                                    ...current.answer,
-                                    blocks: { ...current.answer.blocks, ...Object.fromEntries(read) },
-                                    checks: current.answer.checks.map((check) => checks.get(check.name) ?? check),
-                                },
-                            },
-                    );
+                if (n !== latest.current || answer.version !== shownVersion.current) {
+                    return;
                 }
+                const read = Object.entries(answer.blocks).filter(
+                    ([name, one]) =>
+                        blocks.includes(name) && newest(`block ${name}`, one.status !== 'error' || !isNotNow(one.code)),
+                );
+                // The checks its figures wait on ran with them, and other blocks show those too.
+                const checks = answer.checks.filter((check) => newest(`check ${check.name}`, !isCheckNotNow(check)));
+                setRun(
+                    (current) =>
+                        current && {
+                            ...current,
+                            answer: keepOthers(current.answer, {
+                                blocks: Object.fromEntries(read),
+                                checks,
+                                at: answer.at,
+                            }),
+                        },
+                );
             },
             // The page keeps what it shows; its Refresh asks again.
             () => undefined,
@@ -488,6 +493,7 @@ function OpenDashboard({ id }: { id: string }) {
         );
     }
     const { dashboard } = loaded;
+    const [first, ...others] = dashboard.metrics?.unrecorded ?? [];
     /** What shows from before the last refresh: the header says so and offers to try again, for every block. */
     const older = runError ? undefined : keptFigures(def, run);
     // The header's pill counts the checks people act on, not the informational ones.
@@ -577,6 +583,14 @@ function OpenDashboard({ id }: { id: string }) {
                 <p data-slot="dashboard-draft" className="mb-4 rounded-md border bg-muted/50 px-3 py-2 text-sm">
                     {t('dashboards:page.draft')}
                 </p>
+            )}
+            {/* It says whether the figures are up to date, so it comes with the first of them, and stays while others load. */}
+            {dashboard.metrics && first && (!!lastRun || !!runError) && (
+                <UnrecordedMetrics
+                    unrecorded={[first, ...others]}
+                    info={dashboard.metrics}
+                    run={runError || older ? undefined : run}
+                />
             )}
             {failing && <FailingChecks {...failing} />}
             <ParamBar

@@ -1,3 +1,4 @@
+import { BLOCK_MOST, pushAside, pushDirection } from '@socio/shared/home/collide';
 import type { HomeLayout } from '@socio/shared/home/layout';
 
 import type { Item, Rect } from './geometry';
@@ -9,9 +10,23 @@ export const round = (id: string, rect: Rect) => ({
     id,
     x: clampInt(rect.x, -10_000),
     y: clampInt(rect.y, -10_000),
-    w: clampInt(rect.w, 1),
-    h: clampInt(rect.h, 1),
+    w: Math.min(BLOCK_MOST, clampInt(rect.w, 1)),
+    h: Math.min(BLOCK_MOST, clampInt(rect.h, 1)),
 });
+
+/**
+ * The blocks that move aside for one going from `from` to `to`, worked out on
+ * the places as they will be stored: rounding after would put them back on
+ * each other.
+ */
+export function asideFor(others: readonly (readonly [string, Rect])[], id: string, from: Rect, to: Rect) {
+    const put = round(id, to);
+    return pushAside<Rect>(
+        others.map(([other, at]) => [other, round(other, at)] as const),
+        pushDirection(from, put),
+        put,
+    );
+}
 
 /** The boxed document for an order the packer made, hidden widgets kept. */
 export function boxedDoc(
@@ -52,8 +67,9 @@ export function canvasDoc(
         const { x, y } = round(item.id, at(item.id));
         if (!stored) {
             rects.set(item.id, round(item.id, at(item.id)));
-        } else if (stored.x !== x || stored.y !== y) {
-            rects.set(item.id, { ...stored, x, y });
+        } else if (stored.x !== x || stored.y !== y || stored.w > BLOCK_MOST || stored.h > BLOCK_MOST) {
+            const w = Math.min(stored.w, BLOCK_MOST);
+            rects.set(item.id, { ...stored, x, y, w, h: Math.min(stored.h, BLOCK_MOST) });
         }
     }
     for (const { id, rect } of moved) {
