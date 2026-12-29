@@ -6,6 +6,7 @@ import type { DashboardRunResponse } from '@socio/shared/dashboards/api';
 import { readDashboardDefinition, type ReadDefinition } from '@socio/shared/dashboards/definition';
 import { salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
 import type { result } from '@socio/shared/dashboards/fixtures';
+import type { ShownRun } from '@socio/shared/dashboards/kept';
 
 import { DashboardBlock } from '../../src/screens/dashboard-blocks';
 import {
@@ -370,4 +371,24 @@ describe('a table at a phone’s width (#349)', () => {
             expect(hostParent(label).props.className).not.toMatch(/flex-row/);
         }
     });
+});
+
+it('lets a screen reader read a callout’s sentences one by one, and since when its figures are', () => {
+    const at = salesRun.at;
+    const failing: ShownRun = {
+        ...salesRun,
+        checks: salesRun.checks.map((check) =>
+            check.name === 'payouts_match'
+                ? { ...check, status: 'fail', left: 10, right: 400, difference: 390 }
+                : check,
+        ),
+        kept: { blocks: {}, checks: { payouts_match: at } },
+    };
+    const views = dashboardBlocks({ definition, run: failing, failed: null, open: {}, details: {}, now: at });
+    const { root } = render(views.find((view) => view.kind === 'callout')!);
+    // Grouped, iOS joins what is inside into one label: "… yet., From 12:37 PM".
+    expect(root.findAll((node) => node.props.accessible === true)).toEqual([]);
+    const texts = root.findAll((node) => String(node.type) === 'Text');
+    expect(texts).toHaveLength(2);
+    expect(texts[1]!.props.testID).toBe('dashboard-block-gap_note-kept');
 });
