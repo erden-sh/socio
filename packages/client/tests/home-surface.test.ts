@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 
 import { defaultHomeLayout, type HomeLayout } from '@socio/shared/home/layout';
 
-import { pack, placeDragged, snap, type Item, type Rect } from '../src/shell/home-now/surface/geometry';
+import { fitCamera, pack, placeDragged, snap, type Item, type Rect } from '../src/shell/home-now/surface/geometry';
 import { drawnLayout, freeId } from '../src/shell/home-now/surface/model';
 import { LayoutStore } from '../src/shell/home-now/surface/store';
 
@@ -42,6 +42,18 @@ describe('Home geometry', () => {
         expect(at.x).toBe(100);
         expect(at.guides).toContainEqual({ axis: 'x', at: 100 });
     });
+});
+
+test('Fit shows the whole of a wide or tall canvas', () => {
+    for (const all of [
+        { x: -500, y: 0, w: 2000, h: 300 },
+        { x: 0, y: -400, w: 300, h: 2000 },
+    ]) {
+        const { x, y, z } = fitCamera(all, 960, 700);
+        expect(z).toBeLessThan(0.55);
+        expect([x + all.x * z >= 0, x + (all.x + all.w) * z <= 960]).toEqual([true, true]);
+        expect([y + all.y * z >= 0, y + (all.y + all.h) * z <= 700]).toEqual([true, true]);
+    }
 });
 
 const newer = (revision: number, layout: HomeLayout | null = null) => ({ revision, layout });
@@ -97,6 +109,59 @@ describe('saving, one change at a time', () => {
         await settle();
         expect([saves, store.state]).toEqual([4, 'failed']);
         expect(store.layout!.boxed[0]!.id).toBe('upcoming');
+    });
+
+    test('an answer that arrives late never replaces a later copy', async () => {
+        const answers: (() => void)[] = [];
+        let fail = false;
+        const store = new LayoutStore(
+            undefined,
+            {
+                save: (revision, layout) =>
+                    new Promise((resolve, reject) =>
+                        answers.push(() => (fail ? reject(new Error('gone')) : resolve(newer(revision + 1, layout)))),
+                    ),
+                read: async () => undefined,
+                settled: () => {},
+            },
+            () => {},
+        );
+        const later = { ...defaultHomeLayout(), widgets: [], boxed: [] };
+        store.commit(moveFirst('upcoming'));
+        store.adopt(newer(2, later));
+        answers.shift()!();
+        await settle();
+        // Saved, and the copy read meanwhile still stands.
+        expect([store.state, store.layout]).toEqual(['saved', later]);
+
+        fail = true;
+        store.commit(moveFirst('resume'));
+        store.adopt(newer(9, { ...later, version: 2 } as unknown as HomeLayout));
+        answers.shift()!();
+        await settle();
+        expect([store.state, store.layout]).toEqual(['newer', null]);
+    });
+
+    test('a change the server refuses as it is doesn’t hold up what follows', async () => {
+        let calls = 0;
+        const store = new LayoutStore(
+            undefined,
+            {
+                save: async (revision, layout) => {
+                    if ((calls += 1) === 1) {
+                        throw Object.assign(new Error('no'), { code: 'workspace.home_layout_invalid' });
+                    }
+                    return newer(revision + 1, layout);
+                },
+                read: async () => undefined,
+                settled: () => {},
+            },
+            () => {},
+        );
+        store.commit(moveFirst('upcoming'));
+        store.commit(moveFirst('resume'));
+        await settle();
+        expect([store.state, store.layout?.boxed[0]?.id, calls]).toEqual(['saved', 'resume', 2]);
     });
 
     test('a Home from a later version is never written', async () => {
