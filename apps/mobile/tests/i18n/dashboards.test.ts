@@ -46,6 +46,7 @@ const ENGLISH = leaves(read('en-US', DASHBOARDS));
 /** Values for any key's variables. */
 const VALUES: Record<string, unknown> = {
     time: Date.UTC(2026, 11, 2, 15, 0),
+    since: '12:37 PM',
     source: 'orders',
     space: 'Everyday',
     window: 'previous year',

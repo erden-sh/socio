@@ -617,7 +617,7 @@ describe('an open dashboard', () => {
         const settled = {
             ...{ dashboard: { dashboard: published }, params: {}, asked: null, run, open: {}, details: {} },
             definition: { title: published.title, blocks: {}, layout: { rows: [] } },
-            ...{ error: null, refused: null, running: false, reading: false, unreadable: false },
+            ...{ error: null, refused: null, running: false, reading: false, pulls: 0, unreadable: false },
         };
         let state: object = settled;
         const listeners = new Set<() => void>();
