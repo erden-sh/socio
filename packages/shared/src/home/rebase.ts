@@ -44,24 +44,22 @@ function merge<T extends Placed>(
     next: readonly T[],
     latest: readonly T[],
     touched: ReadonlySet<string>,
-    meant: ReadonlySet<string>,
+    meant: ReadonlySet<string> | undefined,
+    /** For placements: the widgets the replay keeps. */
+    kept?: ReadonlySet<string>,
 ): T[] {
     const before = byId(base);
     const after = byId(next);
     const stored = byId(latest);
-    // A block meant to move did if it changed sides with another. One only resized or set up
-    // stays wherever it is now, though others moved past it.
+    // A change that says what it meant to move is taken at its word: the neighbors it went past
+    // may be ones it added or removed. Otherwise a touched block moved if it changed sides.
     const inBoth = (id: string) => before.has(id) && after.has(id) && stored.has(id);
     const was = base.map((item) => item.id).filter(inBoth);
     const now = next.map((item) => item.id).filter(inBoth);
     const earlier = new Map(was.map((id, index) => [id, index]));
-    const moved = new Set(
-        now.filter(
-            (id, index) =>
-                meant.has(id) &&
-                now.some((other, at) => other !== id && at < index !== earlier.get(other)! < earlier.get(id)!),
-        ),
-    );
+    const crossed = (id: string, index: number) =>
+        now.some((other, at) => other !== id && at < index !== earlier.get(other)! < earlier.get(id)!);
+    const moved = new Set(now.filter((id, index) => (meant ? meant.has(id) : touched.has(id) && crossed(id, index))));
     /** What the change did to this block itself, where it differs from before. */
     const mine = (item: T) =>
         touched.has(item.id) && !sameHome(before.get(item.id), after.get(item.id)) ? after.get(item.id) : undefined;
@@ -69,7 +67,8 @@ function merge<T extends Placed>(
         .filter((item) => !(before.has(item.id) && !after.has(item.id)) && !moved.has(item.id))
         .map((item) => mine(item) ?? item);
     next.forEach((item, index) => {
-        const added = !before.has(item.id) && !stored.has(item.id);
+        // New with this change; or a widget that had no stored place yet, which the change gave one.
+        const added = !stored.has(item.id) && (!before.has(item.id) || (!!kept?.has(item.id) && !!mine(item)));
         if (!(added || moved.has(item.id)) || result.some((other) => other.id === item.id)) {
             return;
         }
@@ -127,7 +126,7 @@ export function rebaseHome(change: HomeChange, latest: HomeLayout | null): HomeL
     const from = base ?? defaultHomeLayout();
     const onto = latest ?? defaultHomeLayout();
     const touched = new Set(change.touched);
-    const meant = new Set(change.moved ?? change.touched);
+    const meant = change.moved && new Set(change.moved);
     const widgets = fitting(
         merge(from.widgets, next.widgets, onto.widgets, touched, meant),
         new Set(onto.widgets.map((widget) => widget.id)),
@@ -137,12 +136,12 @@ export function rebaseHome(change: HomeChange, latest: HomeLayout | null): HomeL
     // With no canvas stored there is nothing to merge into: the change's own is whole.
     const canvas = !onto.canvas
         ? next.canvas && placed(next.canvas)
-        : placed(merge(from.canvas ?? [], next.canvas ?? from.canvas ?? [], onto.canvas, touched, meant));
+        : placed(merge(from.canvas ?? [], next.canvas ?? from.canvas ?? [], onto.canvas, touched, meant, ids));
     return {
         ...onto,
         mode: next.mode === from.mode ? onto.mode : next.mode,
         widgets,
-        boxed: placed(merge(from.boxed, next.boxed, onto.boxed, touched, meant)),
+        boxed: placed(merge(from.boxed, next.boxed, onto.boxed, touched, meant, ids)),
         canvas,
     };
 }

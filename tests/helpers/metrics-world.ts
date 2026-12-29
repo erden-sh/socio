@@ -31,9 +31,10 @@ export const METRIC_COLUMNS: DataColumnInput[] = [
     { name: 'region', type: 'TEXT' },
     { name: 'is_test', type: 'BOOLEAN' },
     { name: 'paid_on', type: 'DATETIME' },
+    { name: 'made_on', type: 'DATETIME' },
 ];
 
-export async function metricsWorld(cleanup: Array<() => unknown>) {
+export async function metricsWorld(cleanup: Array<() => unknown>, rows: Array<Record<string, unknown>> = []) {
     const dir = mkdtempSync(join(tmpdir(), 'metrics-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
     const { workspace, platform, edge, dispose } = await makeTestRuntime({
@@ -62,6 +63,9 @@ export async function metricsWorld(cleanup: Array<() => unknown>) {
             op: 'create_table',
             input: { table: 'payments', columns: [...METRIC_COLUMNS] },
         });
+        if (rows.length) {
+            await data.write(asSocio, made.id, { op: 'insert', table: 'payments', rows });
+        }
         for (const [column, currency] of [
             ['amount_cents', 'USD'],
             ['tax_cents', 'EUR'],
@@ -82,10 +86,18 @@ export async function metricsWorld(cleanup: Array<() => unknown>) {
     /** The versions a dashboard Bob can open uses (slice 9's port). */
     const onBobsDashboard: MetricPin[] = [];
     const repo = new SqliteMetrics(sqliteData(workspace.db));
-    const specs = Context.get(edge.services, DataSpecs);
+    const live = Context.get(edge.services, DataSpecs);
+    /** Who has left the workspace, and who is an admin of it. */
+    const left = new Set<string>();
+    const admins = new Set<string>();
+    const audited: unknown[] = [];
+    const specs = { ...live, activePeople: () => live.activePeople().filter((id) => !left.has(id)) };
     const service = new Metrics({
         repo,
         specs,
+        isAdmin: (userId) => admins.has(userId),
+        audit: (entry) => audited.push(entry),
+        workspaceTimeZone: () => 'UTC',
         onDashboard: async (reader, pin) =>
             reader.userId === 'bob' &&
             onBobsDashboard.some((p) => p.metric === pin.metric && p.version === pin.version),
@@ -101,6 +113,9 @@ export async function metricsWorld(cleanup: Array<() => unknown>) {
         share,
         declare,
         onBobsDashboard,
+        left,
+        admins,
+        audited,
         socio,
         agent,
         dotId: dot.id,

@@ -78,6 +78,9 @@ it('lists only the pages the person worked on, in Spaces they can still read', a
         expectedRevision: current.revision + 1,
     });
     expect((await json<RecentPage[]>(bob('/pages/recent')))[0]).toMatchObject({ id: mine.id, at: start + 2000 });
+    // Nor do they move the last editor's: hers is still her edit.
+    const hers = await json<RecentPage[]>(alice('/pages/recent'));
+    expect(hers.find((page) => page.id === mine.id)!.at).toBe(start + 3000);
 
     // A page of a Space they can't read now is left out, though they worked on it when they could.
     const hidden = (await json<Page[]>(alice(`/spaces/${secret.id}/pages`)))[0]!;
@@ -87,6 +90,43 @@ it('lists only the pages the person worked on, in Spaces they can still read', a
     // A deleted page leaves it.
     await bob(`/spaces/${everyday.id}/pages/${mine.id}`, 'DELETE');
     expect(await titles(bob)).toEqual(['Alice wrote this']);
+});
+
+it('loses a page with the access to its Space', async () => {
+    const { as } = await homeApp();
+    const alice = await as('alice');
+    const bob = await as('bob');
+    const secret = await json<Space>(alice('/spaces', 'POST', { name: 'Secret', private: true }));
+    expect((await alice(`/spaces/${secret.id}/people/bob`, 'PUT', { role: 'editor' })).status).toBe(200);
+    await bob(`/spaces/${secret.id}/pages`, 'POST', { title: 'Bob’s, for a while', content: 'x' });
+    const titles = async () => (await json<RecentPage[]>(bob('/pages/recent'))).map((page) => page.title);
+    expect(await titles()).toEqual(['Bob’s, for a while']);
+    expect((await alice(`/spaces/${secret.id}/people/bob`, 'DELETE')).status).toBe(200);
+    expect(await titles()).toEqual([]);
+});
+
+it('tells each person the latest turns of their own live chats only', async () => {
+    const { app, as, runs, platform, workspace } = await homeApp();
+    const alice = await as('alice');
+    const bob = await as('bob');
+    const chat = async (userId: string) =>
+        (await platform.createConversation(workspace.dots()[0]!.id, 'A chat', userId)).id;
+    const mine = await chat('bob');
+    const archived = await chat('bob');
+    const deleted = await chat('bob');
+    const hers = await chat('alice');
+    [mine, archived, deleted, hers].forEach((threadId, index) =>
+        runs
+            .prepare(
+                "INSERT INTO agent_runs(runId, threadId, status, source, startedAt, events) VALUES (?, ?, 'completed', 'chat', ?, '[]')",
+            )
+            .run(`run-${index}`, threadId, 100 + index),
+    );
+    expect((await bob(`/conversations/${archived}`, 'PATCH', { archived: true })).status).toBe(200);
+    expect((await bob(`/conversations/${deleted}`, 'DELETE')).status).toBe(200);
+    expect(await json(bob('/runs/latest'))).toEqual({ [mine]: 100 });
+    expect(await json(alice('/runs/latest'))).toEqual({ [hers]: 103 });
+    expect((await app.request('/api/runs/latest')).status).toBe(401);
 });
 
 it('gives each of the viewer’s chats its own latest turn, whatever ran elsewhere since', async () => {

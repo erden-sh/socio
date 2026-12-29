@@ -325,6 +325,9 @@ importers:
       lucide-react:
         specifier: ^1.80.0
         version: 1.80.0(@types/react@19.3.2)(react@19.3.0)
+      motion:
+        specifier: 14.14.0
+        version: 14.14.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       next-themes:
         specifier: ^0.4.6
         version: 0.4.6(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -399,8 +402,8 @@ importers:
         specifier: 0.3.332
         version: 0.3.332(@anthropic-ai/sdk@0.132.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(zod@4.6.7))(zod@4.6.7)
       '@erden-sh/cli':
-        specifier: 0.2.2
-        version: 0.2.2
+        specifier: 0.4.0
+        version: 0.4.0
       '@openai/codex':
         specifier: 0.172.0
         version: 0.172.0
@@ -867,6 +870,9 @@ importers:
       lucide-react:
         specifier: ^1.80.0
         version: 1.80.0(@types/react@19.3.2)(react@19.3.0)
+      motion:
+        specifier: 14.14.0
+        version: 14.14.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       next-themes:
         specifier: ^0.4.6
         version: 0.4.6(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -2324,38 +2330,38 @@ packages:
   '@epic-web/invariant@1.0.0':
     resolution: {integrity: sha512-lrTPqgvfFQtR/eY/qkIzp98OGdNJu0m5ji3q/nJI8v3SXkRKEnWiOxMmbvcSoAIzv/cGiuvRy57k4suKQSAdwA==}
 
-  '@erden-sh/cli-darwin-arm64@0.2.2':
-    resolution: {integrity: sha512-s7Nm3iZXC2W8waB7LF5WkHKCglHErGTZc4FeJ/jZUp/bvyh2brqhQyZMcs0MrTYouYCLek8W0cFT1NNNONGivA==}
+  '@erden-sh/cli-darwin-arm64@0.4.0':
+    resolution: {integrity: sha512-LKV1nxnIBg62nq7E+Z+YE17ReeQEBJntCRxYVk3YrNkA5IIFaGu7gsLF8e+U4L0hlAs6doWZYD1J75pzbSCZFg==}
     cpu: [arm64]
     os: [darwin]
 
-  '@erden-sh/cli-linux-arm64-musl@0.2.2':
-    resolution: {integrity: sha512-lkTMBMbssb1+P8h2KQ/LuC0/SeKC3oo4v1P2CoSRtyRekuLQNvcr+FQj14y0chY43std17zuZhmUSNiUMzIrKA==}
+  '@erden-sh/cli-linux-arm64-musl@0.4.0':
+    resolution: {integrity: sha512-ooD0tICD7ormv2SgiPK/yWCJW0SHM4PGAfBbnp+vQBOqyt4sMX14eE9JCLHHg/NiX8WHpoPNkZaGwOQFpe3tuA==}
     cpu: [arm64]
     os: [linux]
 
-  '@erden-sh/cli-linux-arm64@0.2.2':
-    resolution: {integrity: sha512-1V8eTHkVffDLXL2coAr+U46EtsmdaozdNPLionOAwPu/eShx0KQqy2PY216rbd/fWBEINFovQKUvl9nS+WGp2w==}
+  '@erden-sh/cli-linux-arm64@0.4.0':
+    resolution: {integrity: sha512-k2qNG6YzFIyHSTozW6NKWFYuepnR21XiVMXGc7aVBI7RNgWtvHaPTl6byGwSJRZK1tpbqhBnoqXxzmffnPTQow==}
     cpu: [arm64]
     os: [linux]
 
-  '@erden-sh/cli-linux-x64-musl@0.2.2':
-    resolution: {integrity: sha512-V06ucmmF7TwM6ELBbFsQm4dbiIQIpREreHj05jmglNi6jz8A9d5rYK7gHM3JLfIFdSd2hVzWdN5ZV8nRbzhcIg==}
+  '@erden-sh/cli-linux-x64-musl@0.4.0':
+    resolution: {integrity: sha512-yh2dTRV8L+W0B6EOpv692IYptLFWqsjSNS16+ZKfWuoypPnpPAJ59Vp/Ir531Rdhu4EyWE43HRcG2XdXh3HT+g==}
     cpu: [x64]
     os: [linux]
 
-  '@erden-sh/cli-linux-x64@0.2.2':
-    resolution: {integrity: sha512-Z1rja+hjJBq1XSXRN26JA+gWm+QnZuzurvgRCR4jAEV6nQsTn7OGjG2MGzAyYidNHDnp/wBo8mql+yl5taC4UQ==}
+  '@erden-sh/cli-linux-x64@0.4.0':
+    resolution: {integrity: sha512-bwRHOMSYKaYjZZlpNJp0gw8cCtAMPksa/6Eh4HNHWSzsJAFLweoqgWAN7vgjC0ClKw+s/bARuyBunJ+F45g1FQ==}
     cpu: [x64]
     os: [linux]
 
-  '@erden-sh/cli-win32-x64@0.2.2':
-    resolution: {integrity: sha512-pOnZNECKRr8fxsBKuDlQ1QMQaNX7mwscLMSD4ThzBk3wgf6Glk1tigjrQ7XFAHjWYpJDvkNkeRWiUjRh3mjf4w==}
+  '@erden-sh/cli-win32-x64@0.4.0':
+    resolution: {integrity: sha512-7pJmDaC4jrC2T+D1XdT8nVuCn0tXo6iYDP0YkAXJ5w5FrieVzCODogvlP07ljcpP8GwTMGzdmJ40PvfSVIudzA==}
     cpu: [x64]
     os: [win32]
 
-  '@erden-sh/cli@0.2.2':
-    resolution: {integrity: sha512-SMeianQGBQog6SyjdYCaP/uVhEx4z/buE1iy/u90p3rYFxhDxOOdtXyuae7EYVHev5LDhnzhgvwp4bIuSfXo0g==}
+  '@erden-sh/cli@0.4.0':
+    resolution: {integrity: sha512-Br8C9fOl/cLlsXRkPiwdgLwkAqvoS2/nlBHU7orJEn8D7wEVZqwawCIQ8Q7dcRnvTY35YGzTv6XsiV55Hilmuw==}
     engines: {node: '>=18'}
     hasBin: true
 
@@ -12239,32 +12245,32 @@ snapshots:
 
   '@epic-web/invariant@1.0.0': {}
 
-  '@erden-sh/cli-darwin-arm64@0.2.2':
+  '@erden-sh/cli-darwin-arm64@0.4.0':
     optional: true
 
-  '@erden-sh/cli-linux-arm64-musl@0.2.2':
+  '@erden-sh/cli-linux-arm64-musl@0.4.0':
     optional: true
 
-  '@erden-sh/cli-linux-arm64@0.2.2':
+  '@erden-sh/cli-linux-arm64@0.4.0':
     optional: true
 
-  '@erden-sh/cli-linux-x64-musl@0.2.2':
+  '@erden-sh/cli-linux-x64-musl@0.4.0':
     optional: true
 
-  '@erden-sh/cli-linux-x64@0.2.2':
+  '@erden-sh/cli-linux-x64@0.4.0':
     optional: true
 
-  '@erden-sh/cli-win32-x64@0.2.2':
+  '@erden-sh/cli-win32-x64@0.4.0':
     optional: true
 
-  '@erden-sh/cli@0.2.2':
+  '@erden-sh/cli@0.4.0':
     optionalDependencies:
-      '@erden-sh/cli-darwin-arm64': 0.2.2
-      '@erden-sh/cli-linux-arm64': 0.2.2
-      '@erden-sh/cli-linux-arm64-musl': 0.2.2
-      '@erden-sh/cli-linux-x64': 0.2.2
-      '@erden-sh/cli-linux-x64-musl': 0.2.2
-      '@erden-sh/cli-win32-x64': 0.2.2
+      '@erden-sh/cli-darwin-arm64': 0.4.0
+      '@erden-sh/cli-linux-arm64': 0.4.0
+      '@erden-sh/cli-linux-arm64-musl': 0.4.0
+      '@erden-sh/cli-linux-x64': 0.4.0
+      '@erden-sh/cli-linux-x64-musl': 0.4.0
+      '@erden-sh/cli-win32-x64': 0.4.0
 
   '@erden-sh/ui@0.1.2(@types/react-dom@19.3.0(@types/react@19.3.2))(@types/react@19.3.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
     dependencies:

@@ -3,6 +3,18 @@
  * and the web. A metric is named by its name, which never changes; one of its
  * versions by `MetricPin`.
  *
+ * Routes, under `/api`, behind the `metrics` flag:
+ *
+ * - `GET /metrics` (`listMetricsQuery`): the metrics the person sees, a page at a time.
+ * - `GET /metrics/:name`, with `?version=`: one, with its versions.
+ * - `POST /metrics/validate` (`createMetricBody`): a definition's problems, or its unit.
+ * - `POST /metrics/try` (`tryMetricBody`): a definition's figures and a few of its rows, unsaved.
+ * - `POST /metrics` (`createMetricBody`), `PUT /metrics/:name` (`saveMetricBody`),
+ *   `POST /metrics/:name/publish` (`publishMetricBody`), and
+ *   `POST /metrics/:name/archive` and `/restore` (`archiveMetricBody`).
+ * - `POST /metrics/:name/discard` (`discardMetricBody`): a draft thrown away (`MetricDiscarded`).
+ * - `POST /metrics/:name/take-over`: an admin's, for a metric whose owner has left.
+ *
  * Who: a definition is read by whoever reads its data (a ratio's, by whoever
  * reads both its parts'). A draft is seen only by its owner, the person who
  * made it or whom an agent made it for; only they change, publish and archive
@@ -10,10 +22,18 @@
  */
 import { z } from 'zod';
 
-import type { SpecProblem } from '../dataset-query/spec.js';
+import type { SpecColumn, SpecRow } from '../dataset-query/result.js';
+import { DATE_BUCKETS, queryWindow, type SpecProblem } from '../dataset-query/spec.js';
 import type { WriteVia } from '../dataspace/write-via.js';
 
-import { METRICS_SCHEMA, metricPin, type MetricKind, type MoneyBasis } from './definition.js';
+import {
+    METRIC_KINDS,
+    MONEY_BASES,
+    METRICS_SCHEMA,
+    metricPin,
+    type MetricKind,
+    type MoneyBasis,
+} from './definition.js';
 import type { MetricUnit, UnitCheck } from './units.js';
 
 export type MetricPin = z.infer<typeof metricPin>;
@@ -24,10 +44,24 @@ export const METRIC_API_LIMITS = {
     agentDrafts: 50,
     /** Definitions one person may check a minute. */
     validationsPerMinute: 60,
+    /** Metrics in one answer of the list. */
+    listed: 100,
+    /** Characters of the words a list is searched for. */
+    words: 200,
+    /** The rows a try shows, newest first. */
+    triedRows: 10,
+    /** The wordings one version answers, newest first. */
+    wordings: 50,
 } as const;
 
 /** The `code` of every refusal, beside its `error` text. */
 export const METRIC_ROUTE_CODES = {
+    /** 404: the `metrics` flag is off for the person: every route answers as absent. */
+    flagsUnavailable: 'flags.unavailable',
+    /** 400: a body or a query that isn't the route's shape. */
+    badRequest: 'metrics.bad_request',
+    /** 413: a body over the definition's size limit. */
+    tooLarge: 'metrics.too_large',
     /** 404: no such metric or version, or one the person can't see. */
     notFound: 'metrics.not_found',
     /** 403: the person sees it but isn't its owner. */
@@ -42,12 +76,16 @@ export const METRIC_ROUTE_CODES = {
     draftExists: 'metrics.draft_exists',
     /** 409: it is archived: restore it first. */
     archived: 'metrics.archived',
+    /** 403: a metric is taken over by an admin who reads its data, once its owner has left or can't read it. */
+    notYours: 'metrics.not_yours',
     /** 409: that version is published: nothing discards it. */
     published: 'metrics.published',
     /** 403: an agent or a socio tried to discard a draft someone else saved too. */
     notItsDraft: 'metrics.not_its_draft',
     /** 429: agents already hold `max` never-published metrics for the person. */
     draftLimit: 'metrics.draft_limit',
+    /** 400: a definition tried over a range with more steps than one answer holds. */
+    tooManySteps: 'metrics.too_many_steps',
     /** 429: more than `max` definitions checked in a minute. */
     checkLimit: 'metrics.check_limit',
 } as const;
@@ -89,6 +127,42 @@ export interface MetricSummary {
     /** For its owner alone: the draft waiting to be published. */
     draftVersion?: number;
     canEdit: boolean;
+    /** Its owner has left or can't read its data now, and the person asking is an admin who can: they may take it over. */
+    canTakeOver?: true;
+}
+
+/** One save of a version, by the words it gave it. */
+export interface MetricWording {
+    label: string;
+    meaning: string;
+    savedAt: number;
+    savedBy: string;
+    via?: WriteVia;
+}
+
+export const listMetricsQuery = z
+    .object({
+        /** Words that must all be in its name, label or meaning. */
+        q: z.string().max(METRIC_API_LIMITS.words).optional(),
+        /** Reads this dataset, itself or through a ratio's part. */
+        dataset: z.string().min(1).max(64).optional(),
+        kind: z.enum(METRIC_KINDS).optional(),
+        basis: z.enum(MONEY_BASES).optional(),
+        /** `true`: the archived ones instead of the others. */
+        archived: z.enum(['true', 'false']).optional(),
+        limit: z.coerce.number().int().min(1).max(METRIC_API_LIMITS.listed).optional(),
+        /** The answer before's `next`. */
+        after: z.string().max(METRIC_API_LIMITS.words).optional(),
+    })
+    .strict();
+export type ListMetricsQuery = z.infer<typeof listMetricsQuery>;
+
+export interface MetricListResponse {
+    schema: typeof METRICS_SCHEMA;
+    /** By name, without their definitions. */
+    metrics: MetricSummary[];
+    /** Set when there are more: ask again with it as `after`. */
+    next?: string;
 }
 
 export interface MetricResponse {
@@ -104,6 +178,8 @@ export interface MetricResponse {
          */
         unitChanged?: { now: MetricUnit | null };
     };
+    /** What `version` was called, newest first: since it was published, or for its owner since it was drafted. */
+    wordings: MetricWording[];
     /** The versions the person sees, newest first. */
     versions: MetricVersion[];
 }
@@ -152,3 +228,38 @@ export type ArchiveMetricBody = z.infer<typeof archiveMetricBody>;
 
 /** The unit of a definition that saves, or its problems. A refused save answers `metrics.invalid` with the same `problems`. */
 export type MetricValidation = UnitCheck;
+
+export const tryMetricBody = z
+    .object({
+        definition: z.unknown(),
+        /** The days it counts, in the workspace's zone; the last 90 when absent. A balance is its value now, whatever this says. */
+        range: queryWindow.optional(),
+        /** Its figure for each step of the range too. */
+        bucket: z.enum(DATE_BUCKETS).optional(),
+    })
+    .strict();
+export type TryMetricBody = z.infer<typeof tryMetricBody>;
+
+/**
+ * A definition run as the person asking. Null figures: nothing to add up, or
+ * nothing to divide by. A whole number past 2^53 is the nearest one a number holds.
+ */
+export interface MetricTry {
+    schema: typeof METRICS_SCHEMA;
+    unit: MetricUnit;
+    value: number | null;
+    /** What the value is made of: its measures by name, or a ratio's two metrics. */
+    parts: Array<{ name: string; version?: number; value: number | null }>;
+    /** With `bucket`: the figure of every step (`metrics.too_many_steps` when they are too many), by its first day. Not for a balance, or a ratio over one: they have no past. */
+    series?: Array<{ from: string; value: number | null }>;
+    /** The days counted; null for a balance. */
+    range: { from: string; to: string } | null;
+    timeZone: string;
+    /**
+     * Some of the rows it reads, exclusions left out; null for a ratio, whose two
+     * metrics have their own. The newest first by its date; where that has others
+     * to fall back to, the rows without it come after, by the next date.
+     */
+    rows: { columns: SpecColumn[]; items: Array<SpecRow['values']> } | null;
+    at: number;
+}
