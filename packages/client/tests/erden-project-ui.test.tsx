@@ -21,6 +21,7 @@ const NOW = {
 let refusal: Response | undefined;
 let archivedAt: number | null;
 let now: Record<string, string>;
+let latest: number;
 let host: HTMLDivElement;
 let root: Root;
 let router: ReturnType<typeof createMemoryRouter>;
@@ -30,6 +31,7 @@ beforeEach(() => {
     refusal = undefined;
     archivedAt = null;
     now = NOW;
+    latest = 3;
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
         const url = new URL(String(input), 'https://socio.example.com');
         if (url.pathname.endsWith('/saves')) {
@@ -48,7 +50,7 @@ beforeEach(() => {
                 name: 'Acme words',
                 namespace: 'https://example.com/words#',
                 revision,
-                latestRevision: 3,
+                latestRevision: latest,
                 createdAt: 1,
                 updatedAt: 1,
                 archivedAt,
@@ -158,6 +160,14 @@ it('tries again when the project couldn’t be read', async () => {
     refusal = undefined;
     await press('Try again');
     expect(lines()).toHaveLength(3);
+});
+
+it('takes the newest save for no earlier one, though the project was archived since', async () => {
+    latest = 4;
+    await show('/erden/p1?save=3');
+    expect(host.querySelector('[data-slot="erden-earlier"]')).toBeNull();
+    await press(/Someone no longer here/);
+    expect(host.querySelector('[data-slot="erden-earlier"]')).not.toBeNull();
 });
 
 it('splits tokens at every line, however it ends', () => {
