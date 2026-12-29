@@ -1,9 +1,12 @@
 import { primaryKey, sqliteTable } from 'drizzle-orm/sqlite-core';
 
 import { int, json, ms, str } from '@socio/data/columns.sqlite';
+import type { Figure } from '@socio/shared/metrics/figure';
+import type { MetricSampleState } from '@socio/shared/metrics/samples';
 import type { MetricUnit } from '@socio/shared/metrics/units';
 
 import type { MetricParts } from '../../domain/repositories.js';
+import type { SampleGroup } from '../../domain/samples.js';
 
 /**
  * Metrics' tables on the data layer (CB-110), as `../../migrations.ts` makes
@@ -61,4 +64,20 @@ export const metricFreedNames = sqliteTable(
     (table) => [primaryKey({ columns: [table.name, table.ownerUserId] })],
 );
 
-export const metricTables = [metrics, metricVersions, metricRevisions, metricFreedNames] as const;
+export const metricSamples = sqliteTable(
+    'metric_samples',
+    {
+        versionId: str().notNull(),
+        day: str().notNull(),
+        split: str().notNull(),
+        datasetId: str().notNull(),
+        takenAt: ms().notNull(),
+        timeZone: str().notNull(),
+        state: str().$type<MetricSampleState>().notNull(),
+        figure: json<Figure>(),
+        groups: json<SampleGroup[]>(),
+    },
+    (table) => [primaryKey({ columns: [table.versionId, table.day, table.split] })],
+);
+
+export const metricTables = [metrics, metricVersions, metricRevisions, metricFreedNames, metricSamples] as const;

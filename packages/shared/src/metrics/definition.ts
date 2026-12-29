@@ -99,7 +99,7 @@ export const metricDefinition = z
             .optional(),
         /** The fields it may be split by. */
         dimensions: z.array(filterCondition.shape.field).max(METRIC_LIMITS.dimensions).optional(),
-        /** How often a published metric is sampled; daily when absent. */
+        /** How often a published level is sampled: daily, whether it says so or not. `hourly` is read but not saved. */
         sample: z.enum(['daily', 'hourly']).optional(),
         better: z.enum(['up', 'down', 'none']).optional(),
         /** A ratio's two metrics, each at one version, so its figure changes only with its own version. */
@@ -301,6 +301,11 @@ function metricProblems(
         problem(['time'], 'balance_time', 'A balance is a level at a moment, so it has no date: take "time" out.');
     } else if (def.kind !== 'balance' && !has('time')) {
         problem(['time'], 'time_needed', 'Say which date it’s counted on: set time.field.');
+    }
+
+    if (def.sample === 'hourly') {
+        // Taken daily without a word, it would look like it was heard.
+        problem(['sample'], 'sample_daily', 'Samples are taken once a day: take "sample" out, or set it to "daily".');
     }
 
     const measures = def.measures ?? [];
