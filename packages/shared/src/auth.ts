@@ -148,6 +148,11 @@ export interface DeactivationImpact {
     subscriptionConnections: number;
     /** External MCP connections disconnected. */
     mcpConnections: number;
+    /**
+     * Metrics recorded each night with their access, which stop: how many, and no
+     * more, since an admin may not read what they count. Older servers leave it out.
+     */
+    metricsRecorded?: number;
     /** Rooms whose last active admin they are: handed to another member, or archived. */
     rooms: { handedOver: number; archived: number };
     /** Kept, still theirs: apps they own (CB-360 transfer of ownership). */

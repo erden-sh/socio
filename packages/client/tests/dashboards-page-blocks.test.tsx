@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import type { ExplainAsked } from '@socio/plugin-ui/blocks';
 import type { DashboardRunResponse } from '@socio/shared/dashboards/api';
 import { checkDashboardDefinition, readDashboardDefinition, readerForm } from '@socio/shared/dashboards/definition';
 import { futureBlockDashboard, salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
@@ -268,4 +269,77 @@ it('shows a share a text binds, on the definition a reader gets', () => {
     const share = { name: 'has_region', label: 'Orders have a region', at: 0, ...figures };
     const run = { ...salesRun, checks: [...salesRun.checks, share] };
     expect(block(render({ def, run }), 'summary')!.textContent).toContain('Without a region: 11.3%.');
+});
+
+it('puts a button that asks how a figure is worked out on each card over a metric', async () => {
+    const info = {
+        version: 1,
+        label: 'Net',
+        meaning: '',
+        unit: { unit: 'number' as const },
+        ownerUserId: 'u',
+        reads: true,
+    };
+    const asked: ExplainAsked[] = [];
+    const metrics = {
+        names: { net: info, orders: info, online: { version: 1, gone: true as const } },
+        // `online` isn't there any more, and `average` is worked out on the dashboard.
+        blocks: { kpis: ['net'], by_month: ['online'], by_region: ['orders', 'net'] },
+    };
+    const explain = { metrics, open: (one: ExplainAsked) => asked.push(one) };
+    const view = render({ def: sales, run: salesRun, explain });
+    const buttons = () => [...view.querySelectorAll<HTMLButtonElement>('.block-explain')];
+    const names = () => buttons().map((button) => button.getAttribute('aria-label'));
+    expect(names()).toEqual(['How it’s worked out: Net sales', 'How it’s worked out: By region']);
+    expect(buttons()[0]!.title).toBe('How it’s worked out');
+    buttons().forEach((button) => button.click());
+    // A comparison's column is its metric's.
+    expect(asked.map(({ block, metrics }) => [block, metrics])).toEqual([
+        ['kpis', ['net']],
+        ['by_region', ['orders', 'net']],
+    ]);
+    expect(asked.map(({ from }) => from)).toEqual(buttons());
+    const { violations } = await axe.run(view, { rules: { 'color-contrast': { enabled: false } } });
+    expect(violations.map((v) => v.id)).toEqual([]);
+
+    // On each kind of chart; and a column that shows an earlier period asks about its metric.
+    const { by_month, trend, by_region } = sales.blocks as Record<string, Record<string, unknown>>;
+    const charts = readDashboardDefinition({
+        ...salesDashboard,
+        layout: { rows: [{ blocks: ['by_month', 'trend'] }, { blocks: ['by_region'] }] },
+        blocks: {
+            by_month,
+            trend: { ...trend, series: [{ column: 'net', label: 'Net' }] },
+            by_region: { ...by_region, columns: [{ column: 'net:previous_year', label: 'Before' }] },
+        },
+    })!;
+    const live = {
+        names: { net: info, online: info, in_store: info },
+        blocks: { by_month: ['online', 'in_store'], trend: ['net'], by_region: ['net'] },
+    };
+    asked.length = 0;
+    const drawn = { def: charts, explain: { ...explain, metrics: live } };
+    render({ ...drawn, run: salesRun });
+    buttons().forEach((button) => button.click());
+    expect(asked.map(({ block, metrics }) => [block, metrics])).toEqual([
+        ['by_month', ['online', 'in_store']],
+        ['trend', ['net']],
+        ['by_region', ['net']],
+    ]);
+
+    // Who can't read the data may still ask what the figure means; while it loads there is nothing to ask about.
+    const refused = Object.fromEntries(
+        Object.keys(salesRun.blocks).map((name) => [name, { status: 'no_access' as const, source: 'orders' }]),
+    );
+    for (const [shown, count] of [
+        [{ def: sales, explain }, 2],
+        [drawn, 3],
+    ] as const) {
+        render({ ...shown, run: { ...salesRun, blocks: refused } });
+        expect(names()).toHaveLength(count);
+        render(shown);
+        expect(names()).toEqual([]);
+    }
+    render({ def: sales, run: salesRun });
+    expect(names()).toEqual([]);
 });

@@ -1,7 +1,8 @@
 import { animate, useMotionValue, useMotionValueEvent, useReducedMotion } from 'motion/react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
-import { bounds, CLEAR, fitCamera, ZOOM, type Item, type Rect } from './geometry';
+import { clearance } from './clearance';
+import { bounds, fitCamera, openView, ZOOM, type Item, type Rect } from './geometry';
 import { scrollerOf } from './scroller';
 
 /** The camera over the blocks: still on the page, pannable and zoomable on the canvas. */
@@ -62,16 +63,17 @@ export function useCamera(
         const now = live.current;
         const all = bounds(now.items.map((item) => now.canvasRect(item.id)));
         const box = view.current!;
-        const to = fitCamera(all, box.clientWidth, box.clientHeight);
+        const to = fitCamera(all, box.clientWidth, box.clientHeight, clearance(box));
         fly(to.x, to.y, to.z);
     }, [fly, live, view]);
     /** Brings one rect to the middle of the view, at the zoom it has, or smaller if it needs that. */
     const reveal = useCallback(
         (rect: Rect) => {
             const box = view.current!;
-            const z = Math.min(zoom.get(), fitCamera(rect, box.clientWidth, box.clientHeight).z);
-            const middle = (CLEAR.top + box.clientHeight - CLEAR.bottom) / 2;
-            fly(box.clientWidth / 2 - (rect.x + rect.w / 2) * z, middle - (rect.y + rect.h / 2) * z, z);
+            const clear = clearance(box);
+            const open = openView(box.clientWidth, box.clientHeight, clear);
+            const z = Math.min(zoom.get(), fitCamera(rect, box.clientWidth, box.clientHeight, clear).z);
+            fly(open.x + open.w / 2 - (rect.x + rect.w / 2) * z, open.y + open.h / 2 - (rect.y + rect.h / 2) * z, z);
         },
         [fly, view, zoom],
     );
@@ -152,6 +154,8 @@ export function useCamera(
         if (!canvas || event.button !== 0 || (event.target as HTMLElement).closest('[data-block], [data-nodrag]')) {
             return;
         }
+        // A drag across the canvas moves it: it selects no text.
+        event.preventDefault();
         stopPan.current?.();
         const from = { x: event.clientX - camX.get(), y: event.clientY - camY.get() };
         // Only the pointer that began it moves or ends it.

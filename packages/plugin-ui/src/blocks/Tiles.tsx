@@ -41,6 +41,8 @@ export interface TileProps {
     partialLine?: string;
     /** Instead of the figure: loading, an error, no access, or nothing in the period. */
     state?: BlockStatus;
+    /** A small button in its corner (`ExplainButton`). */
+    corner?: ReactNode;
 }
 
 /**
@@ -112,6 +114,7 @@ export function StatTile(props: TileProps) {
                 <span>{props.label}</span>
                 {marks}
             </p>
+            {state?.status !== 'loading' && props.corner}
             {state || empty ? (
                 <BlockState compact state={state ?? { status: 'empty', message: t('blocks:tile.empty') }} />
             ) : (
