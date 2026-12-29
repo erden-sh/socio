@@ -46,6 +46,7 @@ import { KeptLine } from './KeptLine';
 import { listPrefsSession, noteOpened } from './list-prefs';
 import { ParamBar } from './ParamBar';
 import { send } from './send';
+import { UnrecordedMetrics } from './UnrecordedMetrics';
 import './dashboards.css';
 
 import { Button } from '@/components/ui/button';
@@ -492,6 +493,7 @@ function OpenDashboard({ id }: { id: string }) {
         );
     }
     const { dashboard } = loaded;
+    const [first, ...others] = dashboard.metrics?.unrecorded ?? [];
     /** What shows from before the last refresh: the header says so and offers to try again, for every block. */
     const older = runError ? undefined : keptFigures(def, run);
     // The header's pill counts the checks people act on, not the informational ones.
@@ -581,6 +583,14 @@ function OpenDashboard({ id }: { id: string }) {
                 <p data-slot="dashboard-draft" className="mb-4 rounded-md border bg-muted/50 px-3 py-2 text-sm">
                     {t('dashboards:page.draft')}
                 </p>
+            )}
+            {/* It says whether the figures are up to date, so it comes with the first of them, and stays while others load. */}
+            {dashboard.metrics && first && (!!lastRun || !!runError) && (
+                <UnrecordedMetrics
+                    unrecorded={[first, ...others]}
+                    info={dashboard.metrics}
+                    run={runError || older ? undefined : run}
+                />
             )}
             {failing && <FailingChecks {...failing} />}
             <ParamBar

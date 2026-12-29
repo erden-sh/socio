@@ -535,13 +535,22 @@ export class Dashboards {
     ): Promise<DashboardResponse['dashboard']> {
         const { definition } = dashboard;
         const reading = await this.reading(userId, definition, this.answered.get(dashboard));
+        const unrecorded =
+            reading && this.hasMetrics(userId)
+                ? await this.ports.metrics!.unrecorded(
+                      userId,
+                      [...reading.used.values()].flatMap(({ standing, parts }) => [standing, ...parts]),
+                  )
+                : [];
         const shown = whole ? definition : readerForm(reading?.expanded.definition ?? definition);
         return shown === definition && !reading
             ? dashboard
             : {
                   ...dashboard,
                   definition: shown,
-                  ...(reading && this.hasMetrics(userId) ? { metrics: reading.info } : {}),
+                  ...(reading && this.hasMetrics(userId)
+                      ? { metrics: { ...reading.info, ...(unrecorded.length ? { unrecorded } : {}) } }
+                      : {}),
               };
     }
 

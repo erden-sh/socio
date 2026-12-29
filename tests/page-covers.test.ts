@@ -80,6 +80,7 @@ it('adds a nullable coverId to pages, keeping every row (pages 10)', () => {
         { module: 'pages', version: 14, name: 'page folders', action: 'apply' },
         { module: 'pages', version: 15, name: 'folder search rows without body', action: 'apply' },
         { module: 'pages', version: 16, name: 'page revision last save', action: 'apply' },
+        { module: 'pages', version: 17, name: 'page work by a person', action: 'apply' },
     ]);
     expect(upgraded.prepare('SELECT * FROM pages').all()).toEqual(
         before.map((row) => ({ ...row, coverId: null, sourceUrl: null, sourceTitle: null, folder: 0 })),
