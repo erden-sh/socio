@@ -457,8 +457,9 @@ it('gives who can’t read one of the metrics the blocks without it, and says wh
     f.goLive(id);
     const { blocks } = await run(f.bob, id);
     const refused = { status: 'no_access', source: 'refunds' };
-    expect(blocks).toMatchObject({ regions: refused, rate: refused, sales: { result: { totals: { sales: 2400 } } } });
-    expect(JSON.stringify(blocks)).not.toMatch(/260|0\.125/);
+    // Nothing beside the refusal, and of the third block its own figure alone. Not looked for as digits: the time holds any.
+    expect([blocks.regions, blocks.rate]).toEqual([refused, refused]);
+    expect((blocks.sales as { result: SpecResult }).result.totals).toEqual({ sales: 2400 });
 });
 
 /** Refunds over sales for a month whose rows are all on its second day, and why it is empty. */
