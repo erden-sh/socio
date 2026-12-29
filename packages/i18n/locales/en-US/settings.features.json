@@ -133,6 +133,10 @@
             "title": "Metrics",
             "description": "Numbers defined once for the workspace, such as net sales, with their versions, so every dashboard shows the same figure."
         },
+        "erden-projects": {
+            "title": "Erden projects",
+            "description": "Files kept in the workspace that say what its words mean, in a form other tools can read too."
+        },
         "dashboards": {
             "title": "Dashboards",
             "description": "Dashboards of tiles, charts, tables and checks over your datasets, kept for yourself or shared in a Space."

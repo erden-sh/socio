@@ -104,7 +104,7 @@ export class ErdenProjects {
             throw new ErdenProjectError(
                 'This address is taken: use one of your own.',
                 400,
-                ERDEN_PROJECT_CODES.badRequest,
+                ERDEN_PROJECT_CODES.namespaceTaken,
             );
         }
         this.sized(files);
@@ -116,7 +116,7 @@ export class ErdenProjects {
                 throw new ErdenProjectError(
                     `The workspace already has ${max} projects.`,
                     409,
-                    ERDEN_PROJECT_CODES.tooMany,
+                    ERDEN_PROJECT_CODES.projectLimit,
                     { max },
                 );
             }

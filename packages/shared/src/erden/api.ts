@@ -69,8 +69,9 @@ export const ERDEN_PROJECT_CODES = {
     conflict: 'erden.conflict',
     archived: 'erden.archived',
     invalid: 'erden.invalid',
-    tooMany: 'erden.too_many',
+    projectLimit: 'erden.project_limit',
     tooLarge: 'erden.too_large',
     busy: 'erden.busy',
+    namespaceTaken: 'erden.namespace_taken',
 } as const;
 export type ErdenProjectCode = (typeof ERDEN_PROJECT_CODES)[keyof typeof ERDEN_PROJECT_CODES];

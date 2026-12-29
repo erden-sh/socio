@@ -127,7 +127,7 @@ it('takes only so much', async () => {
     for (let i = 1; i < ERDEN_PROJECT_LIMITS.projects; i++) {
         await create('alice', { files: {} });
     }
-    expect(await refusal(create())).toBe('409 erden.too_many');
+    expect(await refusal(create())).toBe('409 erden.project_limit');
 });
 
 it.each(['erden.config.json', 'erden.lock', '../a.ttl', 'a/b.ttl', '.a.ttl', 'A.ttl', 'a.rq', 'a.ttl.sh'])(
@@ -146,7 +146,7 @@ it('takes a namespace of the workspace’s own', async () => {
         expect(createErdenProjectBody.safeParse({ name: 'P', namespace }).success, namespace).toBe(false);
     }
     for (const namespace of ['https://socio.sh/ontology/analytics#', 'https://erden.sh/o/x/']) {
-        expect(await refusal(create('alice', { namespace }))).toBe('400 erden.bad_request');
+        expect(await refusal(create('alice', { namespace }))).toBe('400 erden.namespace_taken');
     }
 });
 

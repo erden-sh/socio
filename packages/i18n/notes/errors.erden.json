@@ -1,0 +1,12 @@
+{
+    "archived": "Erden projects: an admin tried to change a project that was archived (taken out of use). Restoring it makes it usable again. A project is a named set of files that say what a workspace’s words mean.",
+    "bad_request": "Erden projects: an app sent a request in the wrong shape. Seen by integrations and developers more than people.",
+    "busy": "Erden projects: too many people are saving projects at the same time. Nothing was saved.",
+    "conflict": "Erden projects: an admin saved or archived a project that changed after they opened it. Nothing was saved.",
+    "forbidden": "Erden projects: a person who isn’t a workspace admin tried to make, change or archive a project.",
+    "invalid": "Erden projects: files that can’t be kept, so nothing was saved; each problem is listed beside it.",
+    "namespace_taken": "Erden projects: an admin gave a new project a web address, which its words are named by, that belongs to Socio or Erden. “Your own” means an address on the workspace’s or company’s own site.",
+    "not_found": "Erden projects: a person asked for a project, or an earlier save of one, that doesn’t exist.",
+    "project_limit": "Erden projects: an admin tried to make another project when the workspace has the most allowed, archived ones included. {{max}}: that number.",
+    "too_large": "Erden projects: a save would make a project too big. {{files}}: the most files. {{fileKb}}: the most kilobytes in one file. {{kb}}: the most in all its files together."
+}
