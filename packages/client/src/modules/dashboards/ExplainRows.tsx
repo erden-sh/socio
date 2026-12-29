@@ -13,11 +13,9 @@ import type {
     ExplainedRows,
 } from '@socio/shared/dashboards/explain';
 import { unitColumn } from '@socio/shared/dashboards/explain-lines';
-import { addsUp, rowAmounts } from '@socio/shared/dashboards/explain-rows';
+import { addsUp, rowAmounts, rowDay } from '@socio/shared/dashboards/explain-rows';
 import type { ParamValues } from '@socio/shared/dashboards/resolve';
 import type { FieldDisplay, ViewFile, ViewUser } from '@socio/shared/dataset-views/contract';
-import { formatCell } from '@socio/shared/dataset-views/format';
-import { activeLocale } from '@socio/shared/locale';
 
 import { useErrorText } from '../../i18n/error-text';
 import { useInlinedOrOnDemand } from '../../i18n/on-demand';
@@ -33,6 +31,8 @@ const FIRST_OF_TWO = 10;
 export interface RowsAsked {
     dashboardId: string;
     body: Pick<DashboardExplainRowsBody, 'block' | 'metric'> & { params: ParamValues };
+    /** The panel is open; while it slides away its rows stay, and nothing is asked for. */
+    open: boolean;
     /** The dashboard's version the figure is of. */
     version: number;
     /** The dashboard, or what this person may see of it, has changed since: the figure is asked for again. */
@@ -58,11 +58,14 @@ export function ExplainRows({
     const errorText = useErrorText(['dashboards', 'dataspace']);
     const [answer, setAnswer] = useState<Answer>();
     const [tries, setTries] = useState(0);
-    const { dashboardId, version } = asked;
+    const { dashboardId, open, version } = asked;
     const body = JSON.stringify({ ...asked.body, read: at });
     const stale = useRef(asked.onStale);
     stale.current = asked.onStale;
     useEffect(() => {
+        if (!open) {
+            return;
+        }
         setAnswer(undefined);
         const ended = new AbortController();
         api<DashboardExplainRowsResponse>(
@@ -83,7 +86,7 @@ export function ExplainRows({
             (failure: unknown) => !ended.signal.aborted && setAnswer({ failure }),
         );
         return () => ended.abort();
-    }, [dashboardId, body, version, tries]);
+    }, [open, dashboardId, body, version, tries]);
 
     const again = () => setTries((n) => n + 1);
     if (!answer || !ready) {
@@ -203,14 +206,7 @@ function Name({ row, answer }: { row: ExplainedRow; answer: ExplainedRows }) {
         .filter(has)
         .map((field) => text(row.values[field.field], field as FieldDisplay))
         .join(', ');
-    const date = answer.dates.find(has);
-    const day =
-        date &&
-        formatCell(
-            row.values[date.field] ?? null,
-            { ...date, settings: { ...date.settings, dateFormat: 'date' } },
-            { locale: activeLocale(), timeZone: answer.timeZone },
-        );
+    const day = rowDay(row, answer);
     return (
         <th scope="row">
             {titled || <span className="explain-key">{key || t('dashboards:explain.rows.unnamed')}</span>}

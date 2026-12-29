@@ -67,13 +67,15 @@ async function until(check: () => boolean, what: string) {
     throw new Error(`Timed out waiting for ${what}: ${host.textContent}`);
 }
 /** The list anew, as when its tab is opened. */
-const start = (read = net, ofTwo = false) => {
+const start = (read = net, ofTwo = false, open = true) => {
     const body = { block: 'total', metric: 'net', params: { region: 'north' } };
-    act(() => root.render(null));
+    if (open) {
+        act(() => root.render(null));
+    }
     act(() =>
         root.render(
             <ExplainRows
-                asked={{ dashboardId: 'db1', body, version: 3, onStale: stale }}
+                asked={{ dashboardId: 'db1', open, body, version: 3, onStale: stale }}
                 read={read}
                 at={0}
                 ofTwo={ofTwo}
@@ -120,6 +122,20 @@ it('stops reading them when they are left', async () => {
     expect(asked[0]!.signal.aborted).toBe(true);
     await act(async () => finish(listed(TWO)));
     expect(host.textContent).toBe('');
+});
+
+it('stops reading them as soon as the panel closes, while it still slides away', async () => {
+    answer = () => new Promise(() => {});
+    start();
+    await until(() => asked.length === 1, 'the request');
+    start(net, false, false);
+    expect(asked[0]!.signal.aborted).toBe(true);
+    // Rows that are there stay until it is gone.
+    answer = () => listed(TWO);
+    await show();
+    start(net, false, false);
+    expect(cells()).toHaveLength(2);
+    expect(asked).toHaveLength(2);
 });
 
 it('shows which rows have no amount, and claims a sum only of the others', async () => {

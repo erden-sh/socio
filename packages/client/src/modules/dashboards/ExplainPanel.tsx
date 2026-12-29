@@ -278,6 +278,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                     ownerUserId={words.ownerUserId}
                     asked={{
                         dashboardId,
+                        open,
                         body: { block, metric, params: props.params },
                         version: (answer as { response: DashboardExplainResponse }).response.version,
                         onStale,
