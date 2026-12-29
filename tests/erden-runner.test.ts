@@ -326,6 +326,7 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
                 ':Here # a class\n  a owl:Class .',
                 ':Here a<http://www.w3.org/2002/07/owl#Class> .',
                 `:Here <${RDFS}subClassOf> :Product .`,
+                `:Here<${RDFS}subClassOf>:Product .`,
                 `<${NS}Here> rdfs:subClassOf :Product .`,
                 `@prefix rdfs.vocab: <${RDFS}> .\n:Here rdfs.vocab:subClassOf :Product .`,
                 `@prefix a: <${RDFS}> .\n:Here a:subClassOf :Product .`,

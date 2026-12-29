@@ -438,7 +438,7 @@ function mayBeKnown(iri: string, files: ProjectFiles): boolean {
     const used = new RegExp(whole, 'u');
     // What follows a subject is a property: `a`, `<…` or `sh:path`, maybe after a comment.
     const begins = new RegExp(
-        `${whole}>?\\s+(?:#[^\\n]*\\n\\s*)*(?:a[\\s<#]|<|(?:\\p{L}[\\p{L}\\p{M}\\p{N}_.·‿⁀-]*)?:)`,
+        `${whole}>?\\s*(?:#[^\\n]*\\n\\s*)*(?:a[\\s<#]|<|(?:\\p{L}[\\p{L}\\p{M}\\p{N}_.·‿⁀-]*)?:)`,
         'u',
     );
     return Object.entries(files).some(([file, turtle]) =>
