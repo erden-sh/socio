@@ -142,6 +142,10 @@ export const DASHBOARD_RUN_CODES = {
     sourceUnavailable: 'dashboards.source_unavailable',
     /** Anything else that failed. */
     queryFailed: 'dashboards.query_failed',
+    /** What it shows isn't there any more: someone who edits the dashboard picks something else. */
+    figureGone: 'dashboards.figure_gone',
+    /** What its amounts are in has changed since it was saved, so they would be read as something else. */
+    figureChanged: 'dashboards.figure_changed',
     /** The query no longer fits its source (a field was removed or retyped since the save). */
     specProblems: 'dataspace.spec_problems',
     /** The source's table is gone. */

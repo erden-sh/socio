@@ -36,6 +36,7 @@ import {
     metricDashboardJsonSchema,
     updateMetricDashboardBody,
     usesMetrics,
+    validateMetricDashboardBody,
 } from '@socio/shared/dashboards/metric-refs';
 
 import { DashboardError, type Dashboards } from './service.js';
@@ -131,7 +132,13 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
     app.post(
         '/dashboards/validate',
         limit,
-        answer(async (c, userId) => service.validate(userId, (await body(c, validateDashboardBody)).definition)),
+        answer(async (c, userId) => {
+            if (!service.hasMetrics(userId)) {
+                return service.validate(userId, (await body(c, validateDashboardBody)).definition);
+            }
+            const { definition, dashboard } = await body(c, validateMetricDashboardBody);
+            return service.validate(userId, definition, dashboard);
+        }),
     );
     app.post(
         '/dashboards',
