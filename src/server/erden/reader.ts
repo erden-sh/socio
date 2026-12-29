@@ -52,15 +52,20 @@ export async function filesProblems(files: Record<string, string>, options: Read
     return mine;
 }
 
+/** The process, waiting for its files. `errors`: what becomes of what it prints as it fails. */
+export function startReader(errors: 'ignore' | 'pipe' = 'ignore') {
+    const path = entry();
+    return fork(path, [], {
+        execArgv: [`--max-old-space-size=${MEMORY_MB}`, ...(path.endsWith('.ts') ? ['--import', 'tsx'] : [])],
+        // Never the server's environment: it holds the platform's secrets.
+        env: {},
+        stdio: ['ignore', 'ignore', errors, 'ipc'],
+    });
+}
+
 function read(files: Record<string, string>, { readMs = READ_MS, ended }: ReadOptions): Promise<SpecProblem[]> {
     return new Promise((resolve, reject) => {
-        const path = entry();
-        const child = fork(path, [], {
-            execArgv: [`--max-old-space-size=${MEMORY_MB}`, ...(path.endsWith('.ts') ? ['--import', 'tsx'] : [])],
-            // Never the server's environment: it holds the platform's secrets.
-            env: {},
-            stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-        });
+        const child = startReader();
         let at: string | undefined;
         let slow = false;
         const stop = () => {

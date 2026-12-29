@@ -15,7 +15,7 @@ import {
 
 import { fileProblem } from '../src/server/erden/files.js';
 import { SqliteErdenProjects } from '../src/server/erden/infra/sqlite/projects.js';
-import { filesProblems } from '../src/server/erden/reader.js';
+import { filesProblems, startReader } from '../src/server/erden/reader.js';
 import { ErdenProjects } from '../src/server/erden/service.js';
 import { ANALYTICS_SHAPES, ANALYTICS_VOCABULARY } from '../src/server/erden/vocabulary.js';
 
@@ -26,10 +26,18 @@ const word = (name: string) => `@prefix : <https://example.com/words#> .\n:${nam
 function world() {
     const db = testDatabase();
     const admins = new Set(['alice', 'ada']);
+    /** Who stops being an admin right after they are next asked about. */
+    const leaving = new Set<string>();
     let now = 0;
     const service = new ErdenProjects({
         repo: new SqliteErdenProjects(sqliteData(db)),
-        isAdmin: (userId) => admins.has(userId),
+        isAdmin: (userId) => {
+            const is = admins.has(userId);
+            if (leaving.delete(userId)) {
+                admins.delete(userId);
+            }
+            return is;
+        },
         now: () => ++now,
     });
     const create = (who = 'alice', body: Partial<CreateErdenProjectBody> = {}) =>
@@ -44,7 +52,7 @@ function world() {
         );
     const save = (id: string, body: SaveErdenProjectBody, who = 'alice') =>
         service.save(who, id, saveErdenProjectBody.parse(body));
-    return { service, create, save, admins };
+    return { service, create, save, admins, leaving };
 }
 const refusal = (work: Promise<unknown>) =>
     work.then(
@@ -107,11 +115,16 @@ it('lets every admin change a project, and anyone read it', async () => {
 });
 
 it('makes and saves nothing for someone who stops being an admin while their files are read', async () => {
-    const { service, create, save, admins } = world();
+    const { service, create, save, admins, leaving } = world();
     const { id } = await create();
-    const late = [create('ada'), save(id, { baseRevision: 1, files: { 'a.ttl': word('late') } }, 'ada')].map(refusal);
-    admins.delete('ada');
-    expect(await Promise.all(late)).toEqual(['403 erden.forbidden', '403 erden.forbidden']);
+    // Each is asked about before the files are read, which goes well, and again before anything is written.
+    leaving.add('ada');
+    expect(await refusal(create('ada'))).toBe('403 erden.forbidden');
+    admins.add('ada');
+    leaving.add('ada');
+    const late = save(id, { baseRevision: 1, files: { 'a.ttl': word('late') } }, 'ada');
+    expect(await refusal(late)).toBe('403 erden.forbidden');
+    expect(leaving.size).toBe(0);
     expect(await service.list()).toMatchObject([{ id, revision: 1 }]);
 });
 
@@ -229,6 +242,15 @@ it('refuses a file that needs too much memory, and one that is too slow, each fo
     expect(await filesProblems({ 'a.ttl': up }, { readMs: 1, ended })).toMatchObject(tooComplex);
     expect(await filesProblems({ 'a.ttl': '' }, { ended })).toEqual([]);
     expect(how).toEqual(['died', 'slow', 'answered']);
+    // The same process, and what it says as it ends: its own limit stopped it, not the machine's.
+    const child = startReader('pipe');
+    expect(child.spawnargs).toContain('--max-old-space-size=256');
+    let said = '';
+    child.stderr!.on('data', (chunk) => (said = (said + chunk).slice(-20_000)));
+    child.send({ 'a.ttl': up });
+    const signal = await new Promise((resolve) => child.once('close', (_, by) => resolve(by)));
+    expect(signal).toBe('SIGABRT');
+    expect(said).toContain('JavaScript heap out of memory');
 }, 150_000);
 
 it('reads one save at a time, lets eight wait and refuses the rest', async () => {
