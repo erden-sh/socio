@@ -20,8 +20,9 @@
  * a user or a container of its own before a file from outside reaches it.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
+import { findPackageJSON } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -66,9 +67,10 @@ const MAX_PROBLEMS = 100;
 /** The installed package's program for this machine, found from `@erden-sh/cli`, whose own dependency it is. */
 export function erdenBin(): string | undefined {
     try {
-        const cli = createRequire(import.meta.url).resolve('@erden-sh/cli/package.json');
-        const platform = `@erden-sh/cli-${process.platform}-${process.arch}/package.json`;
-        return join(dirname(createRequire(cli).resolve(platform)), 'bin', 'erden');
+        // The platform's package is beside `@erden-sh/cli` itself, wherever a package manager put that.
+        const cli = realpathSync(findPackageJSON('@erden-sh/cli', import.meta.url)!);
+        const platform = findPackageJSON(`@erden-sh/cli-${process.platform}-${process.arch}`, cli);
+        return platform && join(dirname(platform), 'bin', 'erden');
     } catch {
         return undefined;
     }
