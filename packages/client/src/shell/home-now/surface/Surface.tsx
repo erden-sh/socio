@@ -24,9 +24,9 @@ export interface SurfaceHandle {
     add: (block: NewBlock) => void;
 }
 
-/** One press of Taller or Shorter, within what a block may be. */
-const heightStep = (type: string, height: number, way: -1 | 1) =>
-    Math.max(type === 'link' ? 72 : 136, Math.min(200 * HOME_STEP, height + way * 80));
+/** One press of Taller or Shorter, within what a block may be there. */
+const heightStep = (type: string, height: number, way: -1 | 1, canvas: boolean) =>
+    Math.max(type === 'link' ? 72 : 136, Math.min(canvas ? 10_000 : 200 * HOME_STEP, height + way * 80));
 
 export function Surface({
     doc,
@@ -121,7 +121,7 @@ export function Surface({
         canvas ? canvasDoc(shownDoc, items, canvasRect) : boxedDoc(shownDoc, resting.order, phone);
     live.current = { items, resting, canvas, width, phone, shownDoc, canvasRect, materialized };
 
-    const { camX, camY, zoom, percent, grid, toWorld, fit, zoomAt, pan } = useCamera(view, {
+    const { camX, camY, zoom, percent, grid, toWorld, fit, reveal, zoomAt, pan } = useCamera(view, {
         canvas,
         sized: size.width > 0,
         live,
@@ -149,7 +149,7 @@ export function Surface({
             const rect = { x: all.x + all.w + GAP, y: all.y, w, h: PLACES[block.type]!.h };
             commit(canvasDoc(next, now.items, now.canvasRect, { id, rect }), label, from, [id]);
             // Beside everything else, which may be out of view.
-            setTimeout(fit, 250);
+            reveal(rect);
             return;
         }
         commit(next, label, from, [id]);
@@ -214,7 +214,11 @@ export function Surface({
                 x: at.x + (change.x ?? 0),
                 y: at.y + (change.y ?? 0),
                 w: change.span ? change.span * 80 : at.w,
-                h: change.rows ? listHeight(change.rows) : change.taller ? heightStep(type, at.h, change.taller) : at.h,
+                h: change.rows
+                    ? listHeight(change.rows)
+                    : change.taller
+                      ? heightStep(type, at.h, change.taller, true)
+                      : at.h,
             };
             commit(canvasDoc(now.shownDoc, now.items, now.canvasRect, { id, rect }), label, from, [id]);
         } else {
@@ -226,7 +230,7 @@ export function Surface({
             item.h = change.rows
                 ? listHeight(change.rows)
                 : change.taller
-                  ? heightStep(type, item.h, change.taller)
+                  ? heightStep(type, item.h, change.taller, false)
                   : item.h;
             order.splice(index, 1);
             let to = index + (change.order ?? 0);
