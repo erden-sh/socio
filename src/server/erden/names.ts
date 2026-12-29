@@ -1,8 +1,11 @@
 /**
- * What a project's files name, and where, for what Erden doesn't say itself.
+ * The names a project's files may declare, to tell a rule about a misspelled
+ * class from one about a class that has nothing yet. Erden's own list has only
+ * what is an `owl:Class`. In doubt a name is known: a note mustn't send someone
+ * after a mistake that isn't there.
  *
- * It runs on the server's thread, so it goes over each file once, whatever is
- * looked for, and lets others in every few milliseconds. Erden read them already: they are Turtle.
+ * It runs on the server's thread, so it goes over each file once, whatever the
+ * rules, and lets others in every few milliseconds. Erden read them already: they are Turtle.
  */
 import { setImmediate } from 'node:timers/promises';
 
@@ -42,24 +45,8 @@ function localName(piece: string): string {
     return piece.slice(colon + 1, end).replace(/\\(.)/g, '$1');
 }
 
-/** Asked at each piece: something to wait for when it has gone on long enough. */
-function turns() {
-    let since = performance.now();
-    return () =>
-        performance.now() - since <= TURN_MS
-            ? undefined
-            : setImmediate().then(() => {
-                  since = performance.now();
-              });
-}
-
 /**
- * Which of the `wanted` names the files know, to tell a rule about a misspelled class
- * from one about a class that has nothing yet. Erden's own list has only what is an
- * `owl:Class`. In doubt a name is known: a note mustn't send someone after a mistake
- * that isn't there.
- *
- * Any name in the words, and among the
+ * Which of the `wanted` names the files know: any name in the words, and among the
  * rules one that something is said of, as a target always ends its phrase.
  */
 export async function knownNames(
@@ -67,7 +54,7 @@ export async function knownNames(
     wanted: ReadonlySet<string>,
 ): Promise<Set<string>> {
     const known = new Set<string>();
-    const turn = turns();
+    let since = performance.now();
     const longest = [...wanted].reduce((most, { length }) => Math.max(most, length), 0);
     for (const [file, turtle] of wanted.size ? Object.entries(files) : []) {
         if (!file.endsWith('.ttl')) {
@@ -93,9 +80,9 @@ export async function knownNames(
         let declared: string | undefined;
         let before: string | undefined;
         for (const [piece] of turtle.matchAll(PIECES)) {
-            const others = turn();
-            if (others) {
-                await others;
+            if (performance.now() - since > TURN_MS) {
+                await setImmediate();
+                since = performance.now();
             }
             if (piece.startsWith('#')) {
                 continue;
@@ -115,109 +102,4 @@ export async function knownNames(
         }
     }
     return known;
-}
-
-/** The longest base put together from others, and the longest address with `../` in it: a file can have thousands of either. */
-const MAX_JOINED = 2_000;
-
-/** What an address means where `base` holds (RFC 3986), as Erden's parser reads it. */
-function against(base: string) {
-    const whole = base.replace(/#[^]*$/, '');
-    const path = whole.replace(/\?[^]*$/, '');
-    const root = /^[^:/?#]+:(?:\/\/[^/?#]*)?/.exec(path)?.[0] ?? '';
-    const folder = path.slice(0, Math.max(path.lastIndexOf('/') + 1, root.length));
-    return (address: string): string | undefined => {
-        if (/^[a-z][a-z\d+.-]*:/i.test(address)) {
-            return address;
-        }
-        const full = address.startsWith('//')
-            ? root.slice(0, root.indexOf(':') + 1) + address
-            : address === '' || address.startsWith('#')
-              ? whole + address
-              : (address.startsWith('/') ? root : address.startsWith('?') ? path : folder) + address;
-        if (!/(?:^|\/)\.\.?(?:[/?#]|$)/.test(address)) {
-            return full;
-        }
-        return full.length <= MAX_JOINED && URL.canParse(full) ? new URL(full).href : undefined;
-    };
-}
-
-export interface Place {
-    file: string;
-    line: number;
-}
-
-/**
- * Where the files first say something of each of these addresses, or else first
- * name it. An address is read as it is written: with one of the file's prefixes, or whole.
- */
-export async function placesOf(
-    files: Readonly<Record<string, string>>,
-    addresses: ReadonlySet<string>,
-): Promise<Map<string, Place>> {
-    const said = new Map<string, Place>();
-    const named = new Map<string, Place>();
-    const turn = turns();
-    const longest = [...addresses].reduce((most, { length }) => Math.max(most, length), 0);
-    for (const [file, turtle] of addresses.size ? Object.entries(files) : []) {
-        const prefixes = new Map<string, string>();
-        let resolved = against('');
-        /** Whether a statement begins here; in a declaration, whose address comes next. */
-        let begins = true;
-        let declares: 'base' | 'prefix' | undefined;
-        let prefix: string | undefined;
-        let line = 1;
-        let counted = 0;
-        for (const { 0: piece, index } of turtle.matchAll(PIECES)) {
-            const others = turn();
-            if (others) {
-                await others;
-            }
-            if (piece.startsWith('#')) {
-                continue;
-            }
-            if (begins && /^@?(?:prefix|base)$/i.test(piece)) {
-                declares = /base$/i.test(piece) ? 'base' : 'prefix';
-                continue;
-            }
-            if (declares && !piece.startsWith('<')) {
-                prefix = piece;
-                continue;
-            }
-            if (declares) {
-                const written = addressOf(piece);
-                const declared = resolved(written) ?? '';
-                if (declares === 'base') {
-                    resolved = against(declared === written || declared.length <= MAX_JOINED ? declared : '');
-                } else {
-                    prefixes.set(prefix!, declared);
-                }
-                // The dot after `@prefix` ends nothing else.
-                [declares, begins] = [undefined, true];
-                continue;
-            }
-            const colon = piece.indexOf(':');
-            const address = piece.startsWith('<')
-                ? resolved(addressOf(piece))
-                : colon < 0 || /^["']/.test(piece)
-                  ? undefined
-                  : (prefixes.get(piece.slice(0, colon + 1)) ?? '') + localName(piece);
-            if (
-                address !== undefined &&
-                // A longer one isn't looked at: there may be many, all long.
-                address.length <= longest &&
-                addresses.has(address) &&
-                !(said.has(address) || (!begins && named.has(address)))
-            ) {
-                for (; counted < index; counted++) {
-                    const code = turtle.charCodeAt(counted);
-                    // A line ends with a line feed, a carriage return or both.
-                    line += code === 13 || (code === 10 && turtle.charCodeAt(counted - 1) !== 13) ? 1 : 0;
-                }
-                (begins ? said : named).set(address, { file, line });
-            }
-            begins = endsStatement(piece) && !/^["'<]/.test(piece);
-        }
-    }
-    return new Map([...named, ...said]);
 }

@@ -119,6 +119,16 @@ export const pageUseDays = sqliteTable(
     (table) => [primaryKey({ columns: [table.pageId, table.userId, table.day] })],
 );
 
+export const pageTouches = sqliteTable(
+    'page_touches',
+    {
+        pageId: id().notNull(),
+        userId: str().notNull(),
+        at: ms().notNull(),
+    },
+    (table) => [primaryKey({ columns: [table.userId, table.pageId] })],
+);
+
 /** Every table the pages repositories write, for the drift test. */
 export const pageTables = [
     pages,
@@ -130,4 +140,5 @@ export const pageTables = [
     pageSearch,
     pageUse,
     pageUseDays,
+    pageTouches,
 ] as const;

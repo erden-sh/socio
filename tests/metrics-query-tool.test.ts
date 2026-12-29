@@ -244,6 +244,7 @@ it('counts days in the workspace’s zone: on the first in UTC it is still the m
             new Metrics({
                 repo: f.repo,
                 samples: f.samples,
+                pinnedVersions: async () => [],
                 specs: f.specs,
                 isAdmin: () => false,
                 audit: () => {},

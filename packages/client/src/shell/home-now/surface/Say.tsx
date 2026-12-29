@@ -19,6 +19,7 @@ import { proposedOps } from '../proposal';
 import { saidIn } from './blocks';
 
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 
 /** Reads a run's events for what the socio said and the changes it proposed. */
 export function readRun(events: string) {
@@ -101,10 +102,13 @@ async function ask(thread: Conversation, text: string) {
  * with `arrange_home`. Home shows them at once; Keep saves them.
  */
 export function Say({
+    floating,
     onPropose,
     onKeep,
     onDrop,
 }: {
+    /** Over the canvas rather than after the page. */
+    floating: boolean;
     /** Shows the changes; false when they leave the page as it is. */
     onPropose: (operations: HomeOp[]) => boolean;
     onKeep: () => void;
@@ -201,7 +205,11 @@ export function Say({
         <div
             data-nodrag
             data-slot="home-say"
-            className="pointer-events-none sticky bottom-4 z-30 mt-2 flex flex-col items-center gap-2 transition-opacity [[data-home-gesture]_&]:opacity-0"
+            data-covers={floating ? 'bottom' : undefined}
+            className={cn(
+                'pointer-events-none z-30 flex flex-col items-center gap-2 transition-opacity [[data-home-gesture]_&]:opacity-0',
+                floating ? 'absolute inset-x-3 bottom-3' : 'sticky bottom-4 mt-2',
+            )}
         >
             <AnimatePresence>
                 {(busy || reply) && (
@@ -210,7 +218,11 @@ export function Say({
                         initial={{ opacity: 0, y: 12, scale: 0.96 }}
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         exit={{ opacity: 0, y: 12 }}
-                        className="pointer-events-auto flex max-w-xl items-center gap-3 rounded-2xl border bg-popover py-2 pr-2 pl-3 text-sm shadow-lg"
+                        className={cn(
+                            'pointer-events-auto flex max-w-xl items-center gap-3 rounded-2xl border bg-popover py-2 pr-2 pl-3 text-sm shadow-lg',
+                            // Over the canvas a long answer scrolls, from its beginning.
+                            floating && 'max-h-[20dvh] items-start overflow-y-auto',
+                        )}
                     >
                         <Mascot
                             identity={homeDot.id}

@@ -592,9 +592,9 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
         case 'callout': {
             const look = STATUS_COLORS[scheme][view.tone === 'success' ? 'passed' : view.tone];
             return (
+                // Not one element for a screen reader: iOS would join its sentences with commas ("yet., From …").
                 <View
                     testID={`dashboard-block-${view.name}`}
-                    accessible
                     className="gap-1 rounded-xl p-4"
                     style={{ backgroundColor: look[1], borderLeftWidth: 3, borderLeftColor: look[0] }}
                 >
@@ -603,7 +603,7 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                     </Text>
                     {view.markdown === null ? null : <MarkdownBlock markdown={view.markdown} prose="page" />}
                     {view.kept === null ? null : (
-                        <Text variant="footnote" tone="muted">
+                        <Text variant="footnote" tone="muted" testID={`dashboard-block-${view.name}-kept`}>
                             {say(view.kept)}
                         </Text>
                     )}
