@@ -30,6 +30,10 @@ const cut = (text: string, most: number) => {
 /** A unit in a word: a currency's code for money. */
 const unitWord = (unit: MetricUnit) => (unit.unit === 'money' ? unit.currency : unit.unit);
 
+/** The same, and how its column holds it: what a changed unit may differ in alone. */
+const heldAs = (unit: MetricUnit) =>
+    unit.unit === 'money' && unit.minorUnits ? `${unit.currency} in minor units` : unitWord(unit);
+
 /** What tells one metric from another: its words, what it counts by, and what it leaves out. */
 function listed(m: MetricSummary) {
     const more = (m.leavesOut?.length ?? 0) - LISTED_EXCLUSIONS;
@@ -90,9 +94,11 @@ export function metricReads(service: Pick<Metrics, 'list' | 'read'>) {
                 const all = await service.list(reader, { limit: LISTED });
                 return {
                     metrics: [],
-                    note: all.metrics.length
-                        ? 'None matches. If none of the others fits either, tell the person there is no metric for this.'
-                        : 'There are no metrics this person can read here. Tell them so.',
+                    note: !all.metrics.length
+                        ? 'There is no metric you can read for this person. Tell them you found none.'
+                        : all.next
+                          ? 'None matches. These are the first of the others: list without words for the rest. If none fits, tell the person there is no metric for this.'
+                          : 'None matches. If none of the others fits either, tell the person there is no metric for this.',
                     ...(all.metrics.length
                         ? {
                               others: all.metrics.map(({ metric, label, status }) => ({
@@ -102,7 +108,6 @@ export function metricReads(service: Pick<Metrics, 'list' | 'read'>) {
                               })),
                           }
                         : {}),
-                    ...(all.next ? { next: all.next } : {}),
                 };
             }),
         read: (reader: DataReader, { metric: name, version }: ReadMetricInput) =>
@@ -116,8 +121,11 @@ export function metricReads(service: Pick<Metrics, 'list' | 'read'>) {
                     ...(metric.archivedAt !== undefined ? { archived: true } : {}),
                     ...(metric.unitChanged
                         ? {
-                              unitChanged: metric.unitChanged.now ? unitWord(metric.unitChanged.now) : null,
-                              note: 'Its column no longer holds what this version was saved with, so its figures can’t be used until its owner publishes a new version.',
+                              unitChanged: {
+                                  was: heldAs(metric.unit),
+                                  now: metric.unitChanged.now && heldAs(metric.unitChanged.now),
+                              },
+                              note: 'What its columns hold was changed since this version was saved, so its figures can’t be used until its owner publishes a new version.',
                           }
                         : {}),
                     // Its owner's alone: what a change of it starts from.

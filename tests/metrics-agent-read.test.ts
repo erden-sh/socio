@@ -70,7 +70,7 @@ it('names what there is when nothing matches, so that none is a finding', async 
     const f = await world();
     expect(await f.list(ALICE, { words: 'sales' })).toEqual({
         metrics: [],
-        note: expect.stringMatching(/no metrics this person can read/),
+        note: expect.stringMatching(/no metric you can read for this person/),
         untrusted: METRIC_UNTRUSTED,
     });
     await published(f, refundsMetric(f.sales));
@@ -105,7 +105,10 @@ it('reads one: its definition, versions, and a revision for its owner alone', as
     expect(await f.read(BOB, 'gross_sales')).toEqual(shared);
     // Its column is said to hold euros now: the figures aren't what the version says.
     await f.declare(f.sales, 'amount_cents', { kind: 'currency', settings: { currency: 'EUR', minorUnits: true } }, 1);
-    expect(await f.read(ALICE, 'gross_sales')).toMatchObject({ unit: 'USD', unitChanged: 'EUR' });
+    expect(await f.read(ALICE, 'gross_sales')).toMatchObject({
+        unit: 'USD',
+        unitChanged: { was: 'USD in minor units', now: 'EUR in minor units' },
+    });
 });
 
 it('shows no more than the person, and through a socio no more than both', async () => {
@@ -161,6 +164,9 @@ it('keeps a list short, whatever people wrote, and marks it as theirs', async ()
     expect(first.metrics[0].leavesOut.at(-1)).toBe('and 3 more');
     expect(first.untrusted).toBe(METRIC_UNTRUSTED);
     expect(JSON.stringify(first).length).toBeLessThan(20_000);
+    const none = await f.list(ALICE, { words: 'revenue' });
+    expect(none.others).toHaveLength(LISTED);
+    expect(none.note).toMatch(/list without words for the rest/);
     const rest = await f.list(ALICE, { after: first.next });
     expect(names(rest)).toEqual(['m_20']);
     expect(rest).not.toHaveProperty('next');
