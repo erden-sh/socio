@@ -40,109 +40,90 @@ const metadataOf = (message: object) => {
         : undefined;
 };
 
-/** A stored tool result's key in `toolActors`: its own message's id, with its run. */
-export const resultActorKey = (messageId: string) => `result:${messageId}`;
+/**
+ * A stored message's key in `toolActors`: its id, whatever its role (a
+ * tool result, an approval's note, reasoning), so one id names one
+ * message's person.
+ */
+export const messageActorKey = (messageId: string) => `message:${messageId}`;
+
+/** A stored tool result's key in `toolActors` (`messageActorKey`). */
+export const resultActorKey = messageActorKey;
+
+/** An approval's note's key in `toolActors` (`messageActorKey`). */
+export const noteActorKey = messageActorKey;
+
+/** A reasoning message's key in `toolActors` (`messageActorKey`). */
+export const reasoningActorKey = messageActorKey;
 
 /**
- * A tool call id's key in `toolActors`, for a stored result no
- * `resultActorKey` names: the person of every stored result with that call
- * id, or '' (no one) when they were different people's turns.
+ * A run's word on a message (`provenanceOf`). `made`: a tool result or
+ * reasoning event it emitted, or a message of its request the runner took
+ * as new and wrote down as the run's (its trace's `messages`: a person's
+ * message, an approval's note, a tool's answer to the run's open call).
+ * `replaced`: a message its snapshot carries, which takes the place of
+ * the one stored under that id when the conversation is replayed (AG-UI's
+ * snapshot replaces; a run's input only adds a message no one holds, so
+ * what an input carries is no claim at all).
  */
-export const callActorKey = (toolCallId: string) => `call:${toolCallId}`;
-
-/** An approval's note's key in `toolActors`. */
-export const noteActorKey = (messageId: string) => `message:${messageId}`;
-
-/** A reasoning message's key in `toolActors` (its turn's person). */
-export const reasoningActorKey = (messageId: string) => `reasoning:${messageId}`;
-
-/**
- * One stored run's word on a message it holds (`provenanceOf`): a tool
- * result (`kind: 'result'`, with its call id, its message id when it has
- * one), an approval's note or a reasoning message, in any form a replay
- * rebuilds it from (an event, the run's input, a snapshot).
- */
-export interface StoredClaim {
+export interface RunClaim {
     run: string;
     /** The run's person, or '' when no person is known to have started it. */
     actor: string;
-    kind: 'result' | 'note' | 'reasoning';
-    message?: string;
-    call?: string;
-    /**
-     * `copy`: the message as a run's input or a snapshot holds it; `made`:
-     * a result or reasoning event, the run producing it.
-     */
-    form: 'made' | 'copy';
-    /** The message as it reads (`claimText`), when known. */
-    text?: string;
+    message: string;
+    form: 'made' | 'replaced';
 }
 
-/** A message's role, call id and content as one string, to tell a copy of it from another message. */
-export const claimText = (role: string, call: string | undefined, content: unknown) =>
-    JSON.stringify([role, call ?? null, content ?? null]);
-
 /**
- * Whose turn each stored message was, from every stored run's claims, in
- * the order the runs and their events were stored: a message is the person's
- * of the first run that holds it. A later run's copy of it (its input, a
- * snapshot) that reads the same (`text`) changes nothing; anything else a
- * later run holds under that id (a result or reasoning event, a copy that
- * reads otherwise) makes it no one's (''), for good. A call id names a
- * person only when every result with it, its message id known or not, is
- * that person's turn's, and no one otherwise.
+ * Whose turn each stored message was, from runs' claims (`RunClaim`): a
+ * message is the person's of the run that made it, while it reads as that
+ * person's runs left it. It is no one's (''), for good, once another run
+ * made a message under its id, in any role, or a snapshot of another
+ * person's run (or of a run no one is known to have started) replaced it;
+ * one no run made is no one's too, and has no entry unless a snapshot holds
+ * it: readers take either as no one's.
  */
-export function provenanceOf(claims: Iterable<StoredClaim>): Map<string, string> {
-    const actors = new Map<string, string>();
-    const firsts = new Map<string, { run: string; text?: string }>();
-    for (const { run, actor, kind, message, call, form, text } of claims) {
-        if (message) {
-            const key =
-                kind === 'result'
-                    ? resultActorKey(message)
-                    : kind === 'note'
-                      ? noteActorKey(message)
-                      : reasoningActorKey(message);
-            const first = firsts.get(key);
-            if (first === undefined) {
-                firsts.set(key, { run, ...(text === undefined ? {} : { text }) });
-                actors.set(key, actor);
-            } else if (first.run !== run) {
-                if (form === 'copy' && text !== undefined && text === first.text) {
-                    // The same message again, as a later run carries the conversation.
-                    continue;
-                }
-                actors.set(key, '');
+export function provenanceOf(claims: Iterable<RunClaim>): Map<string, string> {
+    const makers = new Map<string, { run: string; actor: string; again?: boolean }>();
+    const replacers = new Map<string, Set<string>>();
+    for (const { run, actor, message, form } of claims) {
+        const key = messageActorKey(message);
+        if (form === 'replaced') {
+            let by = replacers.get(key);
+            if (!by) {
+                replacers.set(key, (by = new Set()));
             }
+            by.add(actor);
+            continue;
         }
-        if (kind === 'result' && call) {
-            const key = callActorKey(call);
-            const before = actors.get(key);
-            actors.set(key, before === undefined || before === actor ? actor : '');
+        const maker = makers.get(key);
+        if (!maker) {
+            makers.set(key, { run, actor });
+        } else if (maker.run !== run) {
+            maker.again = true;
+        }
+    }
+    const actors = new Map<string, string>();
+    for (const [key, maker] of makers) {
+        const by = replacers.get(key);
+        const kept = !maker.again && maker.actor !== '' && [...(by ?? [])].every((actor) => actor === maker.actor);
+        actors.set(key, kept ? maker.actor : '');
+    }
+    for (const key of replacers.keys()) {
+        if (!actors.has(key)) {
+            actors.set(key, '');
         }
     }
     return actors;
 }
 
 /**
- * Whose turn a stored `message` was, as `actors` (`toolActors`) names it:
- * a tool result by its own message, else by its call id
- * (`callActorKey`), an approval's note and a reasoning message by their
- * own; undefined when `actors` doesn't name it, for a message no stored
- * run holds (`withToolActors` reads that as no one's).
+ * Whose turn a stored `message` was, as `actors` (`toolActors`) names it,
+ * by its own id; undefined when no run made it (`withToolActors` reads
+ * that as no one's).
  */
 export function storedActor(message: Message, actors: ReadonlyMap<string, string>): string | undefined {
-    if (message.role === 'tool') {
-        const own = typeof message.id === 'string' ? actors.get(resultActorKey(message.id)) : undefined;
-        return own ?? actors.get(callActorKey(message.toolCallId));
-    }
-    if (message.role === 'user' && isApprovalNote(message)) {
-        return actors.get(noteActorKey(message.id));
-    }
-    if (message.role === 'reasoning') {
-        return actors.get(reasoningActorKey(message.id));
-    }
-    return undefined;
+    return typeof message.id === 'string' ? actors.get(messageActorKey(message.id)) : undefined;
 }
 
 /** Whether `message` is one `withToolActors` stamps: a tool result, an approval's note or reasoning. */

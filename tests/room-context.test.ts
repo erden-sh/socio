@@ -9,7 +9,6 @@ import { from, lastValueFrom, mergeMap, Observable, of, toArray } from 'rxjs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import {
-    callActorKey,
     conversationSpeakers,
     resultActorKey,
     roomNote,
@@ -561,12 +560,9 @@ it('stamps each stored tool result with whose turn it was, and recall withholds 
         new ToolAgent({ id: 'c-nobody', name: 'job_logs', result: 'NOBODY' }),
         [...(await runner.messages('team')), said('u2', 'Logs?')],
     );
-    expect([...runner.toolActors('team')]).toEqual([
-        [resultActorKey('r-r1'), 'bob'],
-        [callActorKey('c-bob'), 'bob'],
-        [resultActorKey('r-r2'), ''],
-        [callActorKey('c-nobody'), ''],
-    ]);
+    const made = runner.toolActors('team');
+    expect(made.get(resultActorKey('r-r1'))).toBe('bob');
+    expect(made.get(resultActorKey('r-r2'))).toBe('');
     // The next turn runs on the stored conversation, stamped by the
     // runner; a stamp a message brought is taken off.
     const next = new ToolAgent();
