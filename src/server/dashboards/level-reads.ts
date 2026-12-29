@@ -32,12 +32,16 @@ export interface LevelBlock extends Omit<LevelAsked, 'splits'> {
     choices?: (value: SpecCell) => boolean;
 }
 
-/** What a block asks of its levels' past; undefined when it asks only for what they are now. */
+/**
+ * What a block asks of its levels' past; undefined when it asks only for what they
+ * are now, unless that isn't what is wanted of them (`onlyPast`).
+ */
 export function levelBlock(
     plan: MetricPlan,
     { window, timeZone }: BlockDates,
     recordedZone: string,
     at: number,
+    onlyPast = false,
 ): LevelBlock | undefined {
     if (!plan.dated) {
         return undefined;
@@ -47,7 +51,7 @@ export function levelBlock(
     const day = todayIn(recordedZone, at);
     // For some hours the two zones aren't on the same day. Dates that end today in the block's own are still "now".
     const today = containsDay(range, shown.today) && !containsDay(range, day) ? shown.today : day;
-    return plan.bucket || plan.compare || !containsDay(range, today)
+    return onlyPast || plan.bucket || plan.compare || !containsDay(range, today)
         ? {
               range,
               today,
@@ -60,7 +64,11 @@ export function levelBlock(
         : undefined;
 }
 
-/** One level of a block over its dates, or over the earlier ones it is compared with (`earlier`). `now` reads its table. */
+/**
+ * One level of a block over its dates, or over the earlier ones it is compared with
+ * (`earlier`). `now` reads its table; without it, the dates with today in them are
+ * empty like any that no sample says.
+ */
 export async function readLevel(
     source: LevelSource,
     who: string | DataReader,
@@ -68,7 +76,7 @@ export async function readLevel(
     { read, use }: { read: MetricRead; use: MetricUse },
     block: LevelBlock,
     earlier: ClosedRange | undefined,
-    now: () => Promise<{ status: 'ok'; result: SpecResult } | NotRun>,
+    now: (() => Promise<{ status: 'ok'; result: SpecResult } | NotRun>) | undefined,
 ): Promise<Answer> {
     const { choices: _, ...asked } = { ...block, range: earlier ?? block.range };
     const { splits } = plan;
@@ -84,7 +92,7 @@ export async function readLevel(
     const { isChoice, columns, whole, split } = kept;
     block.choices ??= isChoice;
     let live: ReadResult | undefined;
-    if (needsLive(asked)) {
+    if (now && needsLive(asked)) {
         const answer = await now();
         if (answer.status !== 'ok') {
             return answer;

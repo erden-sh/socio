@@ -1474,7 +1474,9 @@ export class Dashboards {
             return answered('status' in run ? run : { status: 'error', code: DASHBOARD_RUN_CODES.figureGone });
         }
         const at = this.now();
-        if (this.runs.showsPast(def, run, values, ctx, at)) {
+        const past = this.runs.pastLevels(who, def, run, values, ctx, at);
+        const figure = run.figures.find((one) => one.metric === body.metric)!;
+        if (('read' in figure ? [figure.read] : [figure.numerator, figure.denominator]).some((i) => past.has(i))) {
             // Worked out from the table it would be today's figure, not the one shown.
             return answered({ status: 'error', code: DASHBOARD_RUN_CODES.queryFailed });
         }
@@ -1484,7 +1486,7 @@ export class Dashboards {
                 this.runs,
                 this.ports.specs,
                 readerOf(who),
-                { def, values, ctx, plan: run, query: written.query, metric: body.metric, used: metric },
+                { def, values, ctx, plan: run, past, query: written.query, metric: body.metric, used: metric },
                 how,
             ),
         );

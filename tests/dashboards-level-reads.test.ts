@@ -49,9 +49,10 @@ async function world(workspaceTimeZone = 'UTC') {
             ],
         },
     });
-    const { time: _, exclude: _e, ...rest } = flowMetric(f.sales, 'open_orders', { kind: 'balance' });
+    const dimensions = ['region', 'kind'];
+    const { time: _, exclude: _e, ...rest } = flowMetric(f.sales, 'open_orders', { kind: 'balance', dimensions });
     await published(f, { ...rest, measures: [{ name: 'open', op: 'sum', field: 'amount_cents' }], value: 'open' });
-    await published(f, flowMetric(f.sales));
+    await published(f, flowMetric(f.sales, 'gross_sales', { dimensions }));
     const versionId = await f.service.versionId('alice', { metric: 'open_orders', version: 1 });
     const runs = vi.spyOn(f.specs, 'run');
     const dashboards = new Dashboards({
@@ -82,7 +83,7 @@ async function world(workspaceTimeZone = 'UTC') {
         });
     /** A dashboard everyone sees, over one block's query. */
     const make = async (query: Json, more: Json = {}, detail?: Json) => {
-        const named = (one: Json) => (one.metrics as string[] | undefined) ?? [one.metric as string];
+        const named = ({ metric, metrics }: Json) => (metrics ?? (metric ? [metric] : [])) as string[];
         const names = [...new Set([...named(query), ...(detail ? named(detail) : [])])];
         const definition = {
             schema: 1,
@@ -272,10 +273,10 @@ it.each([
     expect(got.totals).toEqual({ open_orders: 740 });
 });
 
-it('tells an agent the day in words, and doesn’t explain the past from today’s rows', async () => {
+it('tells an agent the day in words', async () => {
     const f = await world();
     await f.keep('2026-11-28', 450);
-    const id = await f.make({ ...open, window: OCTOBER_ON, bucket: 'month', filter: undefined });
+    const id = await f.make({ ...open, window: OCTOBER_ON, bucket: 'month' });
     const reads = dataReads({ specs: f.specs, dashboards: f.dashboards } as never);
     const preview = (await reads.previewDashboard({ kind: 'user', userId: 'alice' }, { id })) as unknown as {
         blocks: Json[];
@@ -286,8 +287,26 @@ it('tells an agent the day in words, and doesn’t explain the past from today�
             1: { open_orders: { recordedOn: '2026-11-28' } },
         },
     });
-    const explained = await f.dashboards.explain('alice', id, { block: 'b', metric: 'open_orders' } as never);
-    expect(explained.answer).toMatchObject({ status: 'error' });
+});
+
+it('doesn’t explain the past from today’s rows, and explains what stands beside it', async () => {
+    const f = await world();
+    await f.keep('2026-11-30', 450);
+    const explained = async (id: string, metric: string) =>
+        (await f.dashboards.explain('alice', id, { block: 'b', metric } as never)).answer;
+    const both = { metrics: ['open_orders', 'gross_sales'] };
+    const id = await f.make({ ...both, window: NOVEMBER });
+    expect(await explained(id, 'open_orders')).toMatchObject({ status: 'error' });
+    expect(await explained(id, 'gross_sales')).toMatchObject({ status: 'ok', value: 740 });
+    // No sales beside what the level was then is 0, as the block shows it.
+    const none = await f.make({ ...both, window: { between: ['2026-10-01', '2026-10-31'] } });
+    expect(await explained(none, 'gross_sales')).toMatchObject({ value: null, empty: 'no_rows' });
+    await f.keep('2026-10-31', 300);
+    expect((await f.result(none)).totals).toEqual({ open_orders: 300, gross_sales: 0 });
+    expect(await explained(none, 'gross_sales')).toMatchObject({ value: 0 });
+    // Up to today, it is the level now.
+    const now = await f.make({ ...open, window: OCTOBER_ON, bucket: 'month' });
+    expect(await explained(now, 'open_orders')).toMatchObject({ status: 'ok', value: 740 });
 });
 
 it('has nothing by two splits or a filter, and says which', async () => {
@@ -297,6 +316,17 @@ it('has nothing by two splits or a filter, and says which', async () => {
     const filtered = await f.result(await f.make({ ...open, window: NOVEMBER, filter }));
     expect(filtered.totalsRecorded).toEqual({ open_orders: { notSampled: { never: 'filtered' } } });
     expect(filtered.totals).toEqual({ open_orders: null });
+    // By two at once, the whole is still known.
+    const split = { window: NOVEMBER, groupBy: ['region', 'kind'] };
+    const several = { open_orders: { notSampled: { never: 'several_splits' } } };
+    const two = await f.result(await f.make({ ...open, ...split }));
+    expect([two.rows, two.ungrouped, two.totals]).toEqual([[], several, { open_orders: 450 }]);
+    // Each group that another metric has says why.
+    const beside = await f.result(await f.make({ metrics: ['open_orders', 'gross_sales'], ...split }));
+    expect(beside.rows).toHaveLength(3);
+    for (const { values, recorded } of beside.rows) {
+        expect([values.open_orders, recorded]).toEqual([null, several]);
+    }
 });
 
 it('stands beside a metric counted over the same dates', async () => {
@@ -330,4 +360,68 @@ it('opens a row of a past table to its own figures, and to none of a level’s p
     });
     // Today's figure isn't even read for it.
     expect(f.runs).not.toHaveBeenCalled();
+});
+
+it('opens a month of a level by the date of what it opens to', async () => {
+    const f = await world();
+    await f.keep('2026-10-31', [{ group: 'n', value: 300 }]);
+    await f.keep('2026-11-30', [{ group: 'n', value: 400 }]);
+    const monthly = { ...open, window: OCTOBER_ON, bucket: 'month', groupBy: ['region'] };
+    /** The row of a month for the region `n`, by its key: its cells in the order of the columns. */
+    const opened = async (id: string, month: string) => {
+        const { columns } = await f.result(id);
+        const cells = columns.flatMap(({ role }) => (role === 'time' ? [month] : role === 'group' ? ['n'] : []));
+        const body = { block: 'b', row: JSON.stringify(cells) };
+        const { answer } = await f.dashboards.detail('alice', id, body as never);
+        return (answer as { result: SpecResult }).result;
+    };
+    const sales = await f.make(monthly, {}, { metric: 'gross_sales', window: OCTOBER_ON });
+    expect((await opened(sales, '2026-11-01')).totals).toEqual({ gross_sales: 500 });
+    expect((await opened(sales, '2026-10-01')).totals).toEqual({ gross_sales: null });
+    // The rows of a source, by the date they are read by.
+    const rows = {
+        source: 'pay',
+        window: OCTOBER_ON,
+        time: { field: 'paid_on' },
+        measures: [{ name: 'n', op: 'count' }],
+    };
+    const sources = { pay: { dataset: f.sales, table: 'payments' } };
+    const plain = await f.make(monthly, { sources }, rows);
+    expect((await opened(plain, '2026-11-01')).rows).toMatchObject([{ values: { n: 1 } }]);
+});
+
+it('leaves a level empty in what a month opens to, and gives the figures beside it', async () => {
+    const f = await world();
+    await f.keep('2026-10-31', [{ group: 'n', value: 300 }]);
+    await f.keep('2026-11-30', [{ group: 'n', value: 400 }]);
+    const both = ['open_orders', 'gross_sales'];
+    const dated = { window: OCTOBER_ON, bucket: 'month', groupBy: ['region'] };
+    const row = async (id: string, more: Json = {}) => {
+        const { columns } = await f.result(id);
+        const cells = columns.flatMap(({ role }) => (role === 'time' ? ['2026-11-01'] : role === 'group' ? ['n'] : []));
+        const body = { block: 'b', row: JSON.stringify(cells), ...more };
+        const { answer } = await f.dashboards.detail('alice', id, body as never, undefined, true);
+        expect(answer).toMatchObject({ status: 'ok' });
+        return (answer as { result: SpecResult }).result;
+    };
+    const why = { notSampled: { never: 'filtered' } };
+    // From a table of a level alone, and from one with a metric beside it.
+    for (const table of [open, { metrics: both }, { metrics: both.toReversed() }]) {
+        for (const detail of [{ metrics: both }, { metrics: both.toReversed() }]) {
+            const id = await f.make({ ...table, ...dated }, {}, { ...detail, window: OCTOBER_ON });
+            const { totals, totalsRecorded } = await row(id);
+            expect(totals).toEqual({ open_orders: null, gross_sales: 500 });
+            expect(totalsRecorded).toEqual({ open_orders: why });
+        }
+        // What it is now isn't what it was in that month: its table isn't read for it.
+        const alone = await f.make({ ...table, ...dated }, {}, { ...open, window: OCTOBER_ON });
+        expect(await row(alone)).toMatchObject({
+            totals: { open_orders: null },
+            totalsRecorded: { open_orders: why },
+        });
+    }
+    // Compared, the sales are still held against the month before.
+    const compared = { metrics: both, window: OCTOBER_ON, compare: 'previous' };
+    const { totals } = await row(await f.make({ ...open, ...dated }, {}, compared));
+    expect(totals).toMatchObject({ open_orders: null, 'open_orders:previous': null, gross_sales: 500 });
 });
