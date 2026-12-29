@@ -38,7 +38,7 @@ import { metricName, metricPin, type MetricDefinition } from '../metrics/definit
 import { keptRows } from '../metrics/query.js';
 import type { ResolvedPart } from '../metrics/units.js';
 
-import { updateDashboardBody } from './api.js';
+import { updateDashboardBody, validateDashboardBody } from './api.js';
 import {
     barBlock,
     blockQuery,
@@ -169,6 +169,11 @@ export const updateMetricDashboardBody = updateDashboardBody.extend({
     repick: z.array(metricName).max(METRIC_REF_LIMITS.metrics).optional(),
 });
 export type UpdateMetricDashboardBody = z.infer<typeof updateMetricDashboardBody>;
+
+/** A check from someone who has metrics. `dashboard`: the one it would be saved over, whose metrics may be archived since. */
+export const validateMetricDashboardBody = validateDashboardBody.extend({
+    dashboard: z.string().min(1).max(64).optional(),
+});
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
     !!value && typeof value === 'object' && !Array.isArray(value);
