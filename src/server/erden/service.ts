@@ -26,8 +26,8 @@ import {
 
 import type { ErdenChecksShape, ErdenProblem } from './contract.js';
 import type { ErdenProjectChange, ErdenProjectRepository, StoredErdenProject } from './domain/repositories.js';
-import { lastName, placesOf } from './names.js';
-import { filesProblems, filesWords, ReaderBusy } from './reader.js';
+import { lastName } from './names.js';
+import { filesPlaces, filesProblems, filesWords, ReaderBusy } from './reader.js';
 
 /** A refused request, answered as `{ error, code, … }` with `status`; the numbers its words name are in `extra.params`. */
 export class ErdenProjectError extends Error {
@@ -83,7 +83,7 @@ const problemOf = ({ kind, message, about, path, rule, file, line, ...said }: Er
 /** The same, each where its word stands in the files when Erden doesn't say. */
 async function placed(problems: readonly ErdenProblem[], files: Readonly<Record<string, string>>) {
     const wanted = problems.flatMap(({ file, about, rule }) => (file ? [] : [about, rule]));
-    const places = await placesOf(files, new Set(wanted.filter((address) => address !== undefined)));
+    const places = await filesPlaces(files, [...new Set(wanted.filter((address) => address !== undefined))]);
     return problems.map((problem) =>
         problemOf(
             problem.file

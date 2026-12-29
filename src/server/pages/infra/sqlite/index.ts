@@ -9,6 +9,7 @@ import { SqlitePageRevisions } from './revisions.js';
 import { SqlitePageSearchIndex, SqlitePageUse } from './search.js';
 import { SqlitePageTags } from './tags.js';
 import { SqlitePageThreads } from './threads.js';
+import { SqlitePageTouches } from './touches.js';
 
 /**
  * The pages context's repositories on a migrated connection (CB-110): the
@@ -25,5 +26,6 @@ export function sqlitePageRepositories(data: SqliteData): PageRepositories {
         use: new SqlitePageUse(data),
         tags: new SqlitePageTags(data),
         links: new SqlitePageLinks(data),
+        touches: new SqlitePageTouches(data),
     };
 }

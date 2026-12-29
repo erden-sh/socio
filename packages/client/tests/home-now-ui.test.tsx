@@ -12,6 +12,8 @@ import {
 } from '@socio/shared/home/layout';
 import type { State, WorkspaceState } from '@socio/shared/types';
 
+import { isAskShortcut, OPEN_ASK } from '../src/modules/ask/ask-context';
+
 import { createTestRouter } from './helpers/app-router';
 
 // The new Home (socio-196) as the shell mounts it with `home-now` on.
@@ -509,6 +511,77 @@ it('takes nothing from an answer that was still coming at Done, even once Edit i
     ).toContain('upcoming');
 });
 
+it('leaves the browser’s full screen without dropping the canvas from under a menu', async () => {
+    chatted();
+    let native: Element | null = null;
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => native });
+    document.documentElement.requestFullscreen = async () => {
+        native = document.documentElement;
+    };
+    document.exitFullscreen = async () => {
+        native = null;
+    };
+    /** As the browser does it: the page hears no key, only that it left. */
+    const leaveNative = async () => {
+        await act(async () => {
+            native = null;
+            document.dispatchEvent(new Event('fullscreenchange'));
+        });
+    };
+    // jsdom scrolls nothing: the canvas goes back to the top of its view.
+    document.documentElement.scrollTo = () => {};
+    Object.defineProperty(document, 'scrollingElement', { configurable: true, get: () => document.documentElement });
+    await openHome();
+    await press('[role="group"] button[aria-pressed="false"]');
+    await until(() => !!find('[data-action="full-screen"]'), 'the canvas');
+    // What floats is placed against the same box as the canvas, the one with the least height.
+    const frame = find('[data-slot="home-frame"]')!;
+    expect(frame.className).toContain('min-h-[26rem]');
+    for (const part of ['[data-slot="home-bar"]', '[data-slot="home-surface"]']) {
+        expect(find(part)!.parentElement).toBe(frame);
+    }
+    await press('[data-action="full-screen"]');
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    let escaped = 0;
+    menu.addEventListener('keydown', (event) => {
+        escaped += (event as KeyboardEvent).key === 'Escape' ? 1 : 0;
+        menu.remove();
+    });
+    menu.tabIndex = -1;
+    document.body.append(menu);
+    menu.focus();
+    await leaveNative();
+    expect(escaped).toBe(1);
+    expect(find('[data-full]')).not.toBeNull();
+    await act(async () => {
+        native = document.documentElement;
+    });
+    await leaveNative();
+    expect(find('[data-full]')).toBeNull();
+    // The panel's own listener, mounted before the canvas's and taking the key.
+    const panel = (event: KeyboardEvent) => isAskShortcut(event) && event.preventDefault();
+    window.addEventListener('keydown', panel);
+    // The Ask panel is beside the view: asking for it, from the box over the canvas or by
+    // its shortcut, leaves full screen rather than opening underneath.
+    for (const ask of [
+        () => window.dispatchEvent(new CustomEvent(OPEN_ASK, { detail: {} })),
+        () => {
+            // As the browser sends it, to a panel that takes it: already listening.
+            const key = new KeyboardEvent('keydown', { key: 'j', ctrlKey: true, bubbles: true, cancelable: true });
+            document.body.dispatchEvent(key);
+        },
+    ]) {
+        await press('[data-action="full-screen"]');
+        expect(find('[data-full]')).not.toBeNull();
+        await act(async () => {
+            ask();
+        });
+        expect(find('[data-full]')).toBeNull();
+    }
+    window.removeEventListener('keydown', panel);
+});
+
 /** Types into the box that changes Home and sends it. */
 async function tell(text: string) {
     const box = find<HTMLInputElement>('[data-slot="home-say"] input')!;
@@ -562,10 +635,11 @@ it('never brings an old answer back once a new chat is started', async () => {
     said = [{ id: 'm1', role: 'assistant', content: 'From long ago.' }];
     events = answered('Done.');
     let read = () => {};
+    const before = said;
     vi.stubGlobal('fetch', (input: string, init?: RequestInit) =>
         input.includes('/transcript')
             ? new Promise<Response>((resolve) => {
-                  read = () => resolve(json({ messages: said }));
+                  read = () => resolve(json({ messages: before }));
               })
             : server(input, init),
     );

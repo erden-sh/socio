@@ -12,6 +12,7 @@ import { coded, specPath, type SpecProblem } from '@socio/shared/dataset-query/s
 import type { ErdenWords } from '@socio/shared/erden/api';
 
 import type { Asked } from './files-main.js';
+import type { Place } from './places.js';
 
 /** For all of the files: ordinary ones at the size limit take well under a second. */
 const READ_MS = 5_000;
@@ -51,9 +52,9 @@ function line() {
         return mine;
     };
 }
-// Whoever reads a project's words never keeps someone from saving.
+// Neither a check nor whoever reads a project's words keeps someone from saving.
 const saves = line();
-const words = line();
+const readings = line();
 
 /** Every problem of these files, once it is their turn. */
 export async function filesProblems(files: Record<string, string>, options: ReadOptions = {}): Promise<SpecProblem[]> {
@@ -74,8 +75,26 @@ export async function filesWords(
     locale: string,
     options: ReadOptions = {},
 ): Promise<ErdenWords | undefined> {
-    const read = await words(() => ask<ErdenWords>({ files, locale }, options));
+    const read = await readings(() => ask<ErdenWords>({ files, locale }, options));
     return 'answer' in read ? read.answer : undefined;
+}
+
+/**
+ * Where each of these addresses stands in the files. A line only helps to find
+ * what is wrong, so there is none, and no refusal, when this can't be read now.
+ */
+export async function filesPlaces(
+    files: Record<string, string>,
+    addresses: readonly string[],
+    options: ReadOptions = {},
+): Promise<ReadonlyMap<string, Place>> {
+    if (!addresses.length) {
+        return new Map();
+    }
+    const read = await readings(() => ask<[string, Place][]>({ files, addresses: [...addresses] }, options)).catch(
+        () => undefined,
+    );
+    return new Map(read && 'answer' in read ? read.answer : []);
 }
 
 /** The process, waiting for its files. `errors`: what becomes of what it prints as it fails. */
