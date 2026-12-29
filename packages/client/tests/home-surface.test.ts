@@ -113,6 +113,16 @@ it('gets smaller, never under a control, in a view with little room left', () =>
             true,
         ]);
     }
+    // As large as a stored layout or card may be, below the least zoom by hand.
+    for (const huge of [
+        { x: -10_000, y: -10_000, w: 30_000, h: 30_000 },
+        { x: 0, y: 0, w: 480, h: 10_000 },
+    ]) {
+        for (const { x, y, z } of [fitCamera(huge, 936, 312, clear), revealCamera(huge, 936, 312, clear, 1)]) {
+            expect([x + huge.x * z >= 48, x + (huge.x + huge.w) * z <= 888]).toEqual([true, true]);
+            expect([y + huge.y * z >= 80 - 1e-9, y + (huge.y + huge.h) * z <= 176 + 1e-9]).toEqual([true, true]);
+        }
+    }
     // Zoomed out already: bringing one into view zooms no closer.
     expect(revealCamera({ x: 0, y: 0, w: 100, h: 50 }, 936, 312, clear, 0.5).z).toBe(0.5);
 });

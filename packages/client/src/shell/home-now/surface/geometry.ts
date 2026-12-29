@@ -121,7 +121,7 @@ export function snap(rect: Rect, others: readonly Rect[], reach: number): { x: n
     return { x: along('x'), y: along('y'), guides };
 }
 
-/** The zoom the canvas goes between: the least shows the widest and tallest a layout can be stored. */
+/** The zoom the canvas goes between by hand. */
 export const ZOOM = { least: 0.01, most: 2 };
 
 /** How far in from each edge of the canvas its floating controls reach. */
@@ -148,7 +148,8 @@ export function openView(width: number, height: number, clear: Clear = AROUND) {
 /** The camera that shows all of `all` in the open part of a view, at full size at most. */
 export function fitCamera(all: Rect, width: number, height: number, clear: Clear = AROUND) {
     const open = openView(width, height, clear);
-    const z = Math.max(ZOOM.least, Math.min(1, open.w / all.w, open.h / all.h));
+    // No floor: the zoom by hand stops at ZOOM.least, what must all be seen does not.
+    const z = Math.min(1, open.w / all.w, open.h / all.h);
     return { x: open.x + (open.w - all.w * z) / 2 - all.x * z, y: open.y - all.y * z, z };
 }
 
