@@ -65,14 +65,18 @@ async function ask(thread: Conversation, text: string, progress: (steps: TraceSt
         throw Object.assign(new Error('run failed'), { payload });
     }
     const reader = runReader();
-    const stream = response.body!.pipeThrough(new TextDecoderStream()).getReader();
-    for (let part = await stream.read(); !part.done; part = await stream.read()) {
-        reader.push(part.value);
+    try {
+        const stream = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+        for (let part = await stream.read(); !part.done; part = await stream.read()) {
+            reader.push(part.value);
+            progress(reader.steps());
+        }
+        return reader.result();
+    } finally {
+        // A run that failed, or whose stream broke, is over too.
+        reader.finish();
         progress(reader.steps());
     }
-    const result = reader.result();
-    progress(reader.steps());
-    return result;
 }
 
 /**
@@ -99,7 +103,7 @@ export function Say({
     const [reply, setReply] = useState<{ answer: string; proposed: boolean }>();
     const [thread, setThread] = useState<Conversation>();
     const [steps, setSteps] = useState<TraceStep[]>([]);
-    const traced = useOnDemand(['chat.trace', 'chat.tools']);
+    const traced = useOnDemand(['chat', 'chat.trace', 'chat.tools']);
     /** Done takes the box away: an answer still on its way then changes nothing. */
     const here = useRef(true);
     useEffect(() => {
