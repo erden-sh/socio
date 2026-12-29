@@ -139,7 +139,9 @@ export type DiscardMetricBody = z.infer<typeof discardMetricBody>;
 export interface MetricDiscarded {
     schema: typeof METRICS_SCHEMA;
     discarded: MetricPin;
-    /** What is left of it; null when it was never published, so its name is free again. */
+    /** Whether all of it is gone, since it was never published: its name is free again. */
+    freed: boolean;
+    /** What is left of it; null when nothing is, or when it is over data the caller can't read. */
     metric: MetricResponse['metric'] | null;
     /** The person's other draft metrics that use the version discarded, by name: they need another. */
     usedBy: string[];

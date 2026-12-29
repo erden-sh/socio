@@ -106,7 +106,8 @@ export interface MetricRepository {
     publish(drafts: readonly MetricPublish[], by: string, at: number): Promise<void>;
     /**
      * A draft version deleted with its saves, and the metric with it when it
-     * was never published; false when it isn't a draft at `baseRevision`.
+     * was never published: the owner's next one of that name goes on from its
+     * revision. False when it isn't a draft at `baseRevision`.
      */
     discard(name: string, version: number, baseRevision: number): Promise<boolean>;
     /** What a version's saves came through, each once (`savedVia`). */

@@ -699,10 +699,14 @@ export class Metrics {
         const all = await this.ports.repo.draftsUsing(access.reader.userId, pin.metric, pin.version);
         const seen: string[] = [];
         for (const name of all) {
-            await this.visible(access, name).then(
-                () => seen.push(name),
-                () => {},
+            // Its draft, not only a version of it: that is what names the part.
+            const versions = await this.visible(access, name).then(
+                (metric) => metric.versions,
+                () => [],
             );
+            if (versions.some((version) => !isPublished(version))) {
+                seen.push(name);
+            }
         }
         return { any: all.length > 0, seen };
     }
@@ -832,17 +836,20 @@ export class Metrics {
     /** Taken out of use by its owner, or brought back; one that already is, is answered as it is. */
     async archive(userId: string, name: string, body: ArchiveMetricBody, archived = true): Promise<MetricResponse> {
         const reader = readerOf(userId);
-        const metric = await this.editable(reader, name);
-        if ((metric.archivedAt !== null) === archived) {
-            return this.read(reader, name);
-        }
-        if (metric.revision !== body.baseRevision) {
-            throw await this.conflict(reader, name);
-        }
-        try {
-            if (!(await this.ports.repo.archive(name, archived, userId, this.now(), body.baseRevision))) {
+        const check = async () => {
+            const metric = await this.editable(reader, name);
+            const done = (metric.archivedAt !== null) === archived;
+            if (!done && metric.revision !== body.baseRevision) {
                 throw await this.conflict(reader, name);
             }
+            return done;
+        };
+        try {
+            await this.checkedTwice(check, async (done) => {
+                if (!done && !(await this.ports.repo.archive(name, archived, userId, this.now(), body.baseRevision))) {
+                    throw await this.conflict(reader, name);
+                }
+            });
         } catch (error) {
             throw await this.refusalOf(reader, error);
         }
@@ -879,7 +886,38 @@ export class Metrics {
     async discard(who: string | DataWriter, name: string, body: DiscardMetricBody): Promise<MetricDiscarded> {
         const writer = writerOf(who);
         const reader = writerReader(writer);
-        const { versions } = await this.editable(reader, name, body.baseRevision);
+        await this.checkedTwice(
+            () => this.toDiscard(writer, name, body),
+            async () => {
+                if (!(await this.ports.repo.discard(name, body.version, body.baseRevision))) {
+                    throw await this.conflict(reader, name);
+                }
+            },
+        );
+        const access = this.access(reader);
+        const left = await access.find(name);
+        const pin = { metric: name, version: body.version };
+        return {
+            schema: METRICS_SCHEMA,
+            discarded: pin,
+            freed: !left,
+            // It is discarded whatever they still see of the rest.
+            metric: await this.read(reader, name).then(
+                ({ metric }) => metric,
+                (error: unknown) => {
+                    if (error instanceof MetricError) {
+                        return null;
+                    }
+                    throw error;
+                },
+            ),
+            usedBy: (await this.draftsOver(access, pin)).seen,
+        };
+    }
+
+    /** Refuses a discard of what isn't the person's draft now, or isn't the agent's own. */
+    private async toDiscard(writer: DataWriter, name: string, body: DiscardMetricBody) {
+        const { versions } = await this.editable(writerReader(writer), name, body.baseRevision);
         const draft = versions.find((v) => v.version === body.version);
         if (!draft) {
             throw notFound();
@@ -899,16 +937,5 @@ export class Metrics {
                 METRIC_ROUTE_CODES.notItsDraft,
             );
         }
-        const pin = { metric: name, version: draft.version };
-        if (!(await this.ports.repo.discard(name, draft.version, body.baseRevision))) {
-            throw await this.conflict(reader, name);
-        }
-        const left = await this.ports.repo.get(name);
-        return {
-            schema: METRICS_SCHEMA,
-            discarded: pin,
-            metric: left ? (await this.read(reader, name)).metric : null,
-            usedBy: (await this.draftsOver(this.access(reader), pin)).seen,
-        };
     }
 }

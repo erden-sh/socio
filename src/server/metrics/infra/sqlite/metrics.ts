@@ -11,11 +11,12 @@ import {
     type StoredMetric,
 } from '../../domain/repositories.js';
 
-import { metricRevisions, metrics, metricVersions } from './schema.js';
+import { metricFreedNames, metricRevisions, metrics, metricVersions } from './schema.js';
 
 const m = metrics;
 const v = metricVersions;
 const r = metricRevisions;
+const freed = metricFreedNames;
 /** A version reads as its newest save. */
 const newest = sql`${r.revision} = (SELECT max(newer.revision) FROM metric_revisions AS newer
     WHERE newer.metric = ${r.metric} AND newer.version = ${r.version})`;
@@ -120,14 +121,20 @@ export class SqliteMetrics implements MetricRepository {
                     return 'draft_limit' as const;
                 }
             }
+            const before = await this.db
+                .select({ revision: freed.revision })
+                .from(freed)
+                .where(and(eq(freed.name, metric.name), eq(freed.ownerUserId, metric.ownerUserId)))
+                .get();
+            const revision = (before?.revision ?? 0) + 1;
             await this.db
                 .insert(m)
-                .values({ ...metric, revision: 1, createdAt: save.savedAt, updatedAt: save.savedAt })
+                .values({ ...metric, revision, createdAt: save.savedAt, updatedAt: save.savedAt })
                 .run();
             await this.db.insert(v).values({ metric: metric.name, version: 1 }).run();
             await this.db
                 .insert(r)
-                .values({ ...save, metric: metric.name, version: 1, revision: 1 })
+                .values({ ...save, metric: metric.name, version: 1, revision })
                 .run();
             return 'made' as const;
         });
@@ -241,10 +248,18 @@ export class SqliteMetrics implements MetricRepository {
                 .run();
             await this.db.delete(v).where(at).run();
             const left = this.db.select().from(v).where(eq(v.metric, name));
-            await this.db
+            const gone = await this.db
                 .delete(m)
                 .where(and(eq(m.name, name), notExists(left)))
-                .run();
+                .returning({ ownerUserId: m.ownerUserId, revision: m.revision })
+                .all();
+            for (const { ownerUserId, revision } of gone) {
+                await this.db
+                    .insert(freed)
+                    .values({ name, ownerUserId, revision })
+                    .onConflictDoUpdate({ target: [freed.name, freed.ownerUserId], set: { revision } })
+                    .run();
+            }
             return true;
         });
     }
