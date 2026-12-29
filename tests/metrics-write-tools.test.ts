@@ -39,7 +39,7 @@ type Answer = Record<string, any>;
 
 async function world() {
     const f = await metricsWorld(cleanup, [
-        row('p1', 'charge', 100_000, '2025-11-01', { region: 'x'.repeat(300) }),
+        row('p1', 'charge', 100_000, '2025-11-01', { region: 'x'.repeat(300), raw: 50 }),
         row('p2', 'charge', 50_050, '2025-11-02'),
         row('p3', 'refund', 25_000, '2025-11-03'),
         row('p4', 'charge', 999_900, '2025-11-02', { is_test: true }),
@@ -244,6 +244,57 @@ it('tells a check that wasn’t made, or a part that couldn’t be read, from a 
     await expect(f.define(ratio)).rejects.toThrow('the database is busy');
     vi.restoreAllMocks();
     expect(await f.read('alice', 'refund_rate')).toMatchObject({ outcome: 'not_found' });
+});
+
+it('writes each part in its own unit, as its column is declared now', async () => {
+    const f = await world();
+    await f.declare(f.sales, 'raw', { kind: 'number', settings: {} });
+    const gross = flowMetric(f.sales);
+    const units = { name: 'units', op: 'sum', field: 'raw' };
+    // A plain number beside money: 50 of them, never $0.50. One that the value doesn't use is a part too.
+    const mixed = { ...gross, measures: [...gross.measures, units] };
+    expect((await f.define(mixed)).parts).toEqual({ charges: '$7.00', units: null });
+    expect((await f.tried(mixed, { range: NOVEMBER })).parts).toEqual({ charges: '$1,500.50', units: '50' });
+
+    // One measure that the value changes is worth saying; one that is the value isn't.
+    const commission = { ...gross, metric: 'commission', value: { mul: ['charges', 0.1] } };
+    expect(await f.tried(commission, { range: NOVEMBER })).toMatchObject({
+        shown: '$150.05',
+        parts: { charges: '$1,500.50' },
+    });
+    expect(await f.tried({ ...gross, metric: 'plain' }, { range: NOVEMBER })).not.toHaveProperty('parts');
+
+    // A draft's column that now holds dollars, not cents: the part is counted, and written, as dollars.
+    await make(f, refundsMetric(f.sales));
+    await f.declare(f.sales, 'amount_cents', { kind: 'currency', settings: { currency: 'USD' } }, 1);
+    const { schema: _, ...rate } = ratioMetric();
+    const ratio = { ...rate, numerator: { metric: 'refunds' }, denominator: { metric: 'gross_sales' } };
+    const tried = await f.tried(ratio, { range: NOVEMBER });
+    expect(tried.parts, JSON.stringify(tried)).toMatchObject({
+        'refunds v1': { shown: '$25,000.00' },
+        'gross_sales v1': { shown: '$150,050.00' },
+    });
+});
+
+it('answers that a draft is saved when a lookup fails after it', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    await published(f, refundsMetric(f.sales));
+    const { schema: _, ...rate } = ratioMetric();
+    const ratio = { ...rate, numerator: { metric: 'refunds' }, denominator: { metric: 'gross_sales' } };
+    const create = f.service.create.bind(f.service);
+    vi.spyOn(f.service, 'create').mockImplementation(async (...args) => {
+        const saved = await create(...args);
+        vi.spyOn(f.service, 'read').mockRejectedValue(new Error('the database is busy'));
+        return saved;
+    });
+    // What it leaves out comes with the figure: nothing is looked up once it is saved.
+    expect(await f.define(ratio)).toMatchObject({
+        version: 1,
+        revision: 1,
+        status: 'draft',
+        parts: { 'gross_sales v1': { leavesOut: ['Test orders'] } },
+    });
 });
 
 it('keeps a draft whose figure can’t be worked out, and says so', async () => {

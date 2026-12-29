@@ -11,7 +11,6 @@ import { formatCell } from '@socio/shared/dataset-views/format';
 import { METRIC_FORMAT, type DefineMetricInput, type TryMetricInput } from '@socio/shared/metrics/agent-tools';
 import { METRIC_ROUTE_CODES, type MetricSummary, type MetricTry } from '@socio/shared/metrics/api';
 import { METRICS_SCHEMA, readMetricDefinition, type MetricDefinition } from '@socio/shared/metrics/definition';
-import type { MetricUnit } from '@socio/shared/metrics/units';
 
 import { writerReader, type DataReader, type DataWriter } from '../dataspace/contract.js';
 
@@ -115,24 +114,23 @@ export function metricWrites(service: Service) {
     };
 
     /** A try as an agent shows it: the figure, what it is made of, and what it leaves out. */
-    const shown = async (reader: DataReader, tried: MetricTry, definition: Json, chosen: boolean) => {
+    const shown = (tried: MetricTry, definition: Json, chosen: boolean) => {
         const def = readMetricDefinition(definition) as MetricDefinition;
         const { unit, timeZone } = tried;
-        const measureUnit = (name: string): MetricUnit => {
-            const op = def.measures?.find((measure) => measure.name === name)?.op;
-            return op === 'count' || op === 'count_distinct' ? { unit: 'count' } : unit;
-        };
-        // A ratio leaves out what its parts do: each part says so beside its figure.
-        const parts = await Promise.all(
-            tried.parts.map(async ({ name, version, value }) => {
-                const metric = version === undefined ? undefined : await seen(reader, name, version);
-                const text = value === null ? null : written(value, metric?.unit ?? measureUnit(name), timeZone);
-                return metric ? [`${name} v${version}`, { shown: text, ...leavesOut(metric) }] : [name, text];
-            }),
-        );
+        const parts = tried.parts.map(({ name, version, value, unit: of }) => {
+            const text = value === null ? null : written(value, of, timeZone);
+            if (version === undefined) {
+                return [name, text];
+            }
+            // A ratio leaves out what its parts do: each part says so beside its figure.
+            const left = tried.partsLeaveOut?.find((part) => part.metric === name && part.version === version);
+            return [`${name} v${version}`, { shown: text, ...(left ? leavesOut(left) : {}) }];
+        });
+        // One measure that is the figure itself says nothing more.
+        const made = parts.length > 1 || typeof def.value !== 'string';
         return {
             ...figure(tried, unit, chosen),
-            ...(parts.length > 1 ? { parts: Object.fromEntries(parts) as Json } : {}),
+            ...(made ? { parts: Object.fromEntries(parts) as Json } : {}),
             ...leavesOut({ leavesOut: def.exclude?.map(({ label }) => label) }),
             ...(tried.withExcluded === undefined
                 ? {}
@@ -173,7 +171,7 @@ export function metricWrites(service: Service) {
                             : { wontSave: [{ path: '$', message: error.message }] };
                     },
                 );
-                const answer = await shown(reader, tried, definition, !!asked.range);
+                const answer = shown(tried, definition, !!asked.range);
                 return {
                     ...answer,
                     ...(tried.rows ? { rows: rowsOf(tried.rows, definition, tried.timeZone) } : {}),
@@ -212,13 +210,13 @@ export function metricWrites(service: Service) {
                     return refused(error, reader, definition);
                 }
                 const { metric } = saved;
-                // It is saved whatever comes of its figure.
-                const counted = await service.try(reader, { definition }).then(
-                    (tried) => shown(reader, tried, definition, false),
-                    (error: unknown) => ({
-                        figure: `Not worked out: ${error instanceof MetricError ? error.message : 'the query failed'} Try it with try_metric before you ask the person about it.`,
-                    }),
-                );
+                // It is saved whatever comes of its figure, or of putting it in words.
+                const counted = await service
+                    .try(reader, { definition })
+                    .then((tried) => shown(tried, definition, false))
+                    .catch((error: unknown) => ({
+                        figure: `Not worked out: ${error instanceof MetricError ? error.message : 'the query failed.'} Try it with try_metric before you ask the person about it.`,
+                    }));
                 return {
                     metric: metric.metric,
                     version: metric.version,

@@ -1378,7 +1378,7 @@ it('has the metric tools only while metrics are on for the person, and says noth
     // Named outright, it is any unknown tool, whether or not the connection may read data.
     const without = await told({ metrics: false }, 'pages:read');
     for (const [connection, name] of [off, without].flatMap((one) =>
-        METRIC_TOOLS.map((tool) => [one, tool] as const),
+        [...METRIC_TOOLS, 'define_metric'].map((tool) => [one, tool] as const),
     )) {
         const unknown = await connection.call('no_such_tool');
         const hidden = await connection.call(name);
@@ -1395,6 +1395,12 @@ it('has the metric tools only while metrics are on for the person, and says noth
     const drafts = await told({ metrics: true }, 'data:read dashboards:write');
     expect(names(drafts.tools.body).map((tool) => tool.name)).toContain('define_metric');
     expect(await on.call('define_metric')).toMatchObject({ status: 403 });
+    // Nor with that scope alone: its answer has figures, which only a connection that may read data gets.
+    const writes = await told({ metrics: true }, 'dashboards:write');
+    expect(names(writes.tools.body).map((tool) => tool.name)).not.toContain('define_metric');
+    const refused = await writes.call('define_metric', { definition: {} });
+    expect(refused).toMatchObject({ status: 403, body: expect.stringContaining('not granted data:read.') });
+    expect(names(writes.tools.body).map((tool) => tool.name)).toContain('create_dashboard');
     const grantId = expect.any(String) as string;
     await expectMetricCaller(
         drafts.call,

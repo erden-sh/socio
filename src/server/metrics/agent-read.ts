@@ -16,7 +16,7 @@ import {
 } from '@socio/shared/metrics/agent-tools';
 import { METRIC_ROUTE_CODES, type MetricFigure, type MetricSummary } from '@socio/shared/metrics/api';
 import { RANGE_EXAMPLES, rangeWindow } from '@socio/shared/metrics/range-text';
-import type { MetricUnit } from '@socio/shared/metrics/units';
+import type { AmountUnit, MetricUnit } from '@socio/shared/metrics/units';
 
 import type { DataReader } from '../dataspace/contract.js';
 
@@ -51,7 +51,7 @@ const currencyDigits = (currency: string) =>
 const amount = (value: number | null, unit: MetricUnit) =>
     value !== null && unit.unit === 'money' && unit.minorUnits ? value / 10 ** currencyDigits(unit.currency) : value;
 /** The same as a dashboard writes it. */
-export const written = (value: number, unit: MetricUnit, timeZone: string) =>
+export const written = (value: number, unit: AmountUnit, timeZone: string) =>
     formatCell(
         value,
         {

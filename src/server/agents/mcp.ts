@@ -26,7 +26,7 @@ import type {
     AgentMetricWrites,
     AgentTokenResolver,
 } from './contract.js';
-import { AGENT_TOOL_SCOPES, agentMcpServer } from './mcp-tools.js';
+import { AGENT_TOOL_SCOPES, agentMcpServer, toolScopes, type AgentToolName } from './mcp-tools.js';
 
 // One definition of the endpoint and its resource URL, shared with the
 // authorization side that binds tokens to it (oauth.ts).
@@ -77,10 +77,9 @@ function scopesMissing(
             continue;
         }
         if (builtIn.has(name)) {
-            const scope = AGENT_TOOL_SCOPES[name as keyof typeof AGENT_TOOL_SCOPES];
-            if (!granted.includes(scope)) {
-                needed.add(scope);
-            }
+            toolScopes(name as AgentToolName)
+                .filter((scope) => !granted.includes(scope))
+                .forEach((scope) => needed.add(scope));
         } else {
             const plugin = pluginTools.get(name);
             if (plugin?.length && !plugin.some((scope) => granted.includes(scope))) {
