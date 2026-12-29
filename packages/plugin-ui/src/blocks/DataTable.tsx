@@ -50,6 +50,7 @@ export interface DataTableProps {
     expanded?: readonly string[];
     onExpandedChange?: (keys: string[]) => void;
     state?: BlockStatus;
+    corner?: ReactNode;
     id?: string;
 }
 
@@ -182,6 +183,7 @@ export function DataTable(props: DataTableProps) {
             id={props.id}
             title={props.title}
             description={props.description}
+            corner={props.corner}
             state={state}
             footer={result?.truncated ? <TruncatedNote shown={result.rows.length} /> : undefined}
         >
