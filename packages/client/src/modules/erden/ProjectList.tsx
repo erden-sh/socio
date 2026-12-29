@@ -1,5 +1,6 @@
 import { Archive, ArchiveRestore, BookA, MoreHorizontal, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
 import type { CreateErdenProjectBody, ErdenProject, ErdenProjectSummary } from '@socio/shared/erden/api';
@@ -38,6 +39,7 @@ export function ProjectList() {
     const { t } = useTranslation(['erden']);
     const errorText = useErrorText(['erden']);
     const { workspace } = useShell();
+    const navigate = useNavigate();
     const admin = isAdmin(workspace.user);
     const [lists, setLists] = useState<{ current: ErdenProjectSummary[]; archived: ErdenProjectSummary[] }>();
     const [error, setError] = useState<unknown>();
@@ -68,8 +70,8 @@ export function ProjectList() {
     }, [load]);
 
     const create = async (body: CreateErdenProjectBody) => {
-        await api<ErdenProject>('/erden/projects', 'POST', body);
-        await load();
+        const { id } = await api<ErdenProject>('/erden/projects', 'POST', body);
+        await navigate(`/erden/${id}`);
     };
     const move = async (project: ErdenProjectSummary) => {
         setChanging(project.id);
@@ -94,7 +96,9 @@ export function ProjectList() {
         return (
             <li key={project.id} data-slot="erden-project" className="flex min-w-0 items-center gap-3 px-4 py-3">
                 <div className="min-w-0 flex-1">
-                    <p className="font-medium wrap-anywhere">{project.name}</p>
+                    <Link to={`/erden/${project.id}`} className="font-medium wrap-anywhere hover:underline">
+                        {project.name}
+                    </Link>
                     <p className="text-sm text-muted-foreground">
                         <Trans
                             t={t}

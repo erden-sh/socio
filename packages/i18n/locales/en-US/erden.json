@@ -29,6 +29,31 @@
         "create": "Create project",
         "failed": "The project couldn’t be made. Try again in a moment."
     },
+    "project": {
+        "back": "All projects",
+        "failed": "The project couldn’t be read. Try again in a moment.",
+        "files": "Files",
+        "no-files": "This project has no files yet.",
+        "address": "Its words are under"
+    },
+    "file": {
+        "words": "What words mean",
+        "rules": "Rules",
+        "copy": "Copy",
+        "copied": "Copied",
+        "copy-failed": "Couldn’t copy",
+        "download": "Download"
+    },
+    "saves": {
+        "title": "Saves",
+        "newest": "Newest",
+        "someone": "Someone no longer here",
+        "failed": "The saves couldn’t be read."
+    },
+    "earlier": {
+        "line": "You are reading an earlier save.",
+        "back": "Read the newest"
+    },
     "problems": {
         "check_failed": "Erden found a problem and didn’t say more.",
         "class_undeclared": "This rule is about “{{name}}”, which nothing here declares.",

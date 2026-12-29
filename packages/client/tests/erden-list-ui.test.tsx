@@ -37,6 +37,7 @@ let sent: { path: string; body: unknown }[];
 let refusal: { status: number; body: object } | undefined;
 let host: HTMLDivElement;
 let root: Root;
+let router: ReturnType<typeof createMemoryRouter>;
 
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -63,7 +64,7 @@ beforeEach(() => {
                       p.id === id ? { ...p, archivedAt: action === 'archive' ? Date.now() : null } : p,
                   )
                 : [...projects, project('p-new', body.name, { namespace: body.namespace })];
-            return Response.json({});
+            return Response.json({ id: 'p-new' });
         }
         const archived = url.endsWith('?archived=true');
         return Response.json({ projects: projects.filter((p) => (p.archivedAt !== null) === archived) });
@@ -80,7 +81,7 @@ afterEach(() => {
 
 const show = async (role: 'admin' | 'member', on: string[] = ['erden-projects']) => {
     const shell = { workspace: { user: { id: 'u-ada', name: 'Ada', role }, flags: { on } } } as unknown as Shell;
-    const router = createMemoryRouter([
+    router = createMemoryRouter([
         {
             path: '/',
             element: (
@@ -89,13 +90,12 @@ const show = async (role: 'admin' | 'member', on: string[] = ['erden-projects'])
                 </ShellContext.Provider>
             ),
         },
+        { path: '/erden/:id', element: null },
     ]);
     await act(async () => root.render(<RouterProvider router={router} />));
 };
 const names = (slot: string) =>
-    [...host.querySelectorAll(`[data-slot="${slot}"] [data-slot="erden-project"] p:first-child`)].map(
-        (p) => p.textContent,
-    );
+    [...host.querySelectorAll(`[data-slot="${slot}"] [data-slot="erden-project"] a`)].map((a) => a.textContent);
 const button = (name: string) =>
     [...document.querySelectorAll('button')].find((b) => (b.ariaLabel ?? b.textContent)?.trim() === name);
 const click = (name: string) => act(async () => button(name)!.click());
@@ -120,6 +120,7 @@ it('lists the projects by name, the archived ones apart, and says when each chan
     await show('member');
     expect(names('erden-projects')).toEqual(['Acme customers', 'Sales words']);
     expect(names('erden-archived')).toEqual(['Old words']);
+    expect(host.querySelector('a')!.getAttribute('href')).toBe('/erden/p-acme');
     expect(host.textContent).toContain('Changed Nov 5, 2026');
     expect(host.textContent).toContain('Archived Nov 9, 2026');
 });
@@ -160,7 +161,7 @@ it('starts a project with the example, under an address of its own', async () =>
     expect(Object.keys(files!)).toEqual(['customers.ttl', 'customers.shapes.ttl']);
     expect(files!['customers.ttl']).toContain('@prefix : <https://example.com/words#> .');
     expect(document.querySelector('[data-slot="erden-new-dialog"]')).toBeNull();
-    expect(names('erden-projects')).toHaveLength(2);
+    expect(router.state.location.pathname).toBe('/erden/p-new');
 });
 
 it('keeps what was written when an address can’t be used or the server refuses', async () => {
