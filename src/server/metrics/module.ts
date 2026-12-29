@@ -16,10 +16,12 @@ import { Audit, People } from '../workspace/contract.js';
 
 import { metricReads, type MetricReads } from './agent-read.js';
 import { metricWrites, type MetricWrites } from './agent-write.js';
-import { ColumnUses } from './contract.js';
+import { ColumnUses, MetricPins } from './contract.js';
 import { SqliteMetrics } from './infra/sqlite/metrics.js';
+import { SqliteMetricSamples } from './infra/sqlite/samples.js';
 import { metricsSchema } from './migrations.js';
 import { metricRoutes } from './routes.js';
+import { MetricSampler } from './sampler.js';
 import { Metrics } from './service.js';
 import { metricTools } from './socio-tools.js';
 import { ColumnUnits } from './units.js';
@@ -59,6 +61,32 @@ export function metricsService({
         built.set(db, service);
     }
     return service;
+}
+
+const samplers = new WeakMap<DatabaseSync, MetricSampler>();
+
+/** The one sampler on a workspace connection. */
+function metricSampler({ db, services, log }: Pick<ModuleContext, 'db' | 'services' | 'log'>): MetricSampler {
+    let sampler = samplers.get(db);
+    if (!sampler) {
+        const data = sqliteData(db);
+        const flags = services.get(Flags);
+        const pins = services.get(MetricPins);
+        const settings = services.get(WorkspaceSettings);
+        const { operations } = services.get(OperationsConfig);
+        sampler = new MetricSampler({
+            metrics: metricsService({ db, services }),
+            repo: new SqliteMetrics(data),
+            samples: new SqliteMetricSamples(data),
+            specs: services.get(DataSpecs),
+            pinnedVersions: () => pins.pinnedVersions(),
+            enabled: (userId) => flags.enabled('metrics', userId),
+            workspaceTimeZone: () => operationsSettingsView(settings.settings(), operations).timeZone,
+            log,
+        });
+        samplers.set(db, sampler);
+    }
+    return sampler;
 }
 
 /** The metric tools' work, for connected agents' and socios' tools alike. */
@@ -107,6 +135,13 @@ export const metricsModule: ServerModule = {
         // At start, so that a request approved then still finds what runs it.
         columnUnits(context);
         return metricRoutes(metricsService(context), context.services.get(Flags));
+    },
+    // The nightly samples, on the leader. With metrics off for everybody, a tick asks the flag and no more.
+    start: (context) => metricSampler(context).start(),
+    release: (context) => metricSampler(context).stop(),
+    tick: {
+        everyMs: 60_000,
+        run: (context) => (context.services.get(Flags).anyone('metrics') ? metricSampler(context).tick() : undefined),
     },
     dotTools: (context, turn) => (offered(context, turn.userId) ? metricTools(metricAgentTools(context), turn) : []),
     capabilities: (context) => [
