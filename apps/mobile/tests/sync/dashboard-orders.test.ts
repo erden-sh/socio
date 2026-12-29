@@ -281,9 +281,12 @@ async function story(seed: number, last: 'action' | 'refresh') {
                 timers.delete(run);
                 run();
             }
-            if (requests.length > 0) {
-                step(pick(requests));
-            }
+            // Sometimes several are heard before the phone has dealt with the first.
+            do {
+                if (requests.length > 0) {
+                    step(pick(requests));
+                }
+            } while (requests.length > 0 && chance(0.4));
             await quiet();
         }
     };
@@ -349,7 +352,11 @@ async function story(seed: number, last: 'action' | 'refresh') {
                 wrong.push(...(await differences('halfway')));
                 healthy = false;
             }
-            await quiet();
+            if (chance(0.6)) {
+                await quiet();
+            } else if (chance(0.5)) {
+                await Promise.resolve();
+            }
             if (requests.length > 0 && chance(0.6)) {
                 step(pick(requests));
                 continue;

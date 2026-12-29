@@ -397,6 +397,88 @@ describe('answers that cross', () => {
         expect(await s.copies.read(SPACE, 'db1')).not.toBeNull();
     });
 
+    it('loses no dashboard to an older list whose clearing is under way when a newer one names it', async () => {
+        const s = await setup();
+        const reader = await s.reader();
+        const { source, waiting } = lists();
+        // The clearing reads each copy before it goes: the newer list is answered during that read.
+        let clearing = () => {};
+        const begun = new Promise<void>((resolve) => (clearing = resolve));
+        const copies: DashboardCopies = {
+            ...s.copies,
+            keepListed: (listed, asked, old) => {
+                const work = s.copies.keepListed(listed, asked, old);
+                clearing();
+                return work;
+            },
+        };
+        const older = readDashboardList(source, copies, () => {}, { now });
+        const newer = readDashboardList(source, copies, () => {}, { now });
+        await expect.poll(() => waiting.length).toBe(2);
+        waiting[0]!([]);
+        await begun;
+        waiting[1]!([PUBLISHED]);
+        await Promise.all([older, newer]);
+        expect(shown(reader).version).toBe(3);
+        expect(await s.copies.read(SPACE, 'db1')).not.toBeNull();
+    });
+
+    it.each(['answered late', 'not answered'])(
+        'never goes back to the second of three lists when the first is %s',
+        async (first) => {
+            const s = await setup();
+            const answers: { ok: (version: number) => void; fail: () => void }[] = [];
+            const source = {
+                list: () =>
+                    new Promise<DashboardListResponse>((resolve, reject) => {
+                        answers.push({
+                            ok: (version) => resolve({ schema: 1, dashboards: [{ ...PUBLISHED, version }] }),
+                            fail: () => reject(OFFLINE),
+                        });
+                    }),
+            };
+            // The first reads the stored list, which the third replaces before that read is back.
+            let reading = () => {};
+            const started = new Promise<void>((resolve) => (reading = resolve));
+            let release = () => {};
+            const held = new Promise<void>((resolve) => (release = resolve));
+            let holding = false;
+            const copies: DashboardCopies = {
+                ...s.copies,
+                readList: async () => {
+                    const found = await s.copies.readList();
+                    if (holding) {
+                        holding = false;
+                        reading();
+                        await held;
+                    }
+                    return found;
+                },
+            };
+            const versions: (number | undefined)[] = [];
+            const read = () =>
+                readDashboardList(source, copies, (state) => versions.push(state.list?.dashboards[0]?.version), {
+                    now,
+                });
+            const all = [read(), read(), read()];
+            await expect.poll(() => answers.length).toBe(3);
+            answers[1]!.ok(5);
+            await all[1];
+            holding = true;
+            if (first === 'not answered') {
+                answers[0]!.fail();
+            } else {
+                answers[0]!.ok(4);
+            }
+            await started;
+            answers[2]!.ok(6);
+            await all[2];
+            release();
+            expect(await all[0]).toMatchObject({ error: null, loading: false });
+            expect(versions.filter((version) => version !== undefined)).toEqual([5, 6, 6]);
+        },
+    );
+
     it('asks again when the dashboard was read elsewhere while a read was being refused', async () => {
         const s = await setup();
         const reader = await s.reader();

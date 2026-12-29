@@ -14,7 +14,7 @@ import { readDashboardDefinition, type DashboardParam, type ReadDefinition } fro
 import { acceptParam, rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 
-import { type DashboardCopies, pairedRun, type StoredDashboard } from './dashboard-copies';
+import { type DashboardCopies, pairedRun, type StoredDashboard, type StoredDashboardList } from './dashboard-copies';
 import { type DashboardAction, type DashboardSource, DashboardSourceError } from './dashboard-source';
 
 // One dashboard while a screen shows it (CB-452), under Node:
@@ -1258,14 +1258,33 @@ export async function readDashboardList(
             set({ list: kept(stored.list), storedAt: stored.storedAt, from: 'stored', loading: true, error: null });
         }
     }
-    /** Shows another read's list: the stored one, which actions and lost Spaces have changed since. */
-    const showOther = async (other: NonNullable<ListReads['answered']>, error: DashboardSourceError | null) => {
-        const stored = await copies?.readList().catch(() => null);
-        const list = stored?.list ?? {
-            ...other.list,
-            dashboards: other.list.dashboards.filter((row) => !copies?.droppedSince(row.spaceId, other.since)),
-        };
-        set({ list, storedAt: other.storedAt, from: 'server', loading: false, error });
+    /**
+     * Shows the last answered read's list, not this one's: the stored one, which actions and lost Spaces
+     * have changed since. `failed` shows with it unless that read began after this one.
+     */
+    const showAnswered = async (failed: DashboardSourceError | null) => {
+        let answered: ListReads['answered'];
+        let stored: StoredDashboardList | null | undefined;
+        let mark: number;
+        do {
+            answered = reads.answered!;
+            mark = copies?.mark() ?? 0;
+            stored = await copies?.readList().catch(() => null);
+            // Another read answered while the stored list was read: that one shows.
+        } while (reads.answered !== answered);
+        const { list, storedAt, since: from } = answered;
+        const found = stored?.storedAt === storedAt ? stored.list : null;
+        const lostAfter = found === null ? from : mark;
+        set({
+            list: {
+                ...(found ?? list),
+                dashboards: (found ?? list).dashboards.filter((row) => !copies?.droppedSince(row.spaceId, lostAfter)),
+            },
+            storedAt,
+            from: 'server',
+            loading: false,
+            error: newer() === null ? failed : null,
+        });
         return state;
     };
     const asked = now();
@@ -1277,9 +1296,8 @@ export async function readDashboardList(
         if (superseded()) {
             return state;
         }
-        const later = newer();
-        if (later !== null) {
-            return await showOther(later, null);
+        if (newer() !== null) {
+            return await showAnswered(null);
         }
         reads.count += 1;
         reads.answered = { began, at: reads.count, since, list, storedAt: at };
@@ -1287,7 +1305,9 @@ export async function readDashboardList(
         await copies?.putList({ v: 1, kind: 'list', list, storedAt: at }, since).catch(onError);
         if (newer() === null) {
             const listed = copies?.current(answer, since).dashboards ?? [];
-            await copies?.keepListed(new Map(listed.map((row) => [row.id, row.spaceId])), asked).catch(onError);
+            await copies
+                ?.keepListed(new Map(listed.map((row) => [row.id, row.spaceId])), asked, () => newer() !== null)
+                .catch(onError);
         }
         if (copies !== null && superseded()) {
             // A refusal came while it was written: it goes again.
@@ -1312,7 +1332,7 @@ export async function readDashboardList(
         const other = reads.answered;
         if (failed.kind !== 'refused' && other !== null && other.at > began) {
             // Another read was answered meanwhile: what showed before it never comes back.
-            return await showOther(other, newer() === null ? failed : null);
+            return await showAnswered(failed);
         }
         set(
             failed.kind === 'refused'

@@ -191,9 +191,10 @@ export interface DashboardCopies {
      * The server's whole list, asked for at `asked` by the phone's clock, names only `listed`: every
      * other dashboard kept before then is no longer the person's (deleted, returned to draft, unshared),
      * so each is lost (`lose`) though the person never opens it again. One it names in another place
-     * (shared to a Space, or unshared) is still theirs: only the copy from where it was goes.
+     * (shared to a Space, or unshared) is still theirs: only the copy from where it was goes. It stops
+     * once the list is `old` (a newer one was answered), asked again before each copy goes.
      */
-    keepListed(listed: ReadonlyMap<string, string | null>, asked: number): Promise<void>;
+    keepListed(listed: ReadonlyMap<string, string | null>, asked: number, old?: () => boolean): Promise<void>;
     /** Calls `listener` with each dashboard lost, as the loss begins. */
     onLose(listener: (id: string, refused: DashboardSourceError) => void): () => void;
     /** Drops every dashboard of a Space the person lost, and its rows in the stored list. */
@@ -441,13 +442,16 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
                 await store.dropPrefix(key);
             }
         },
-        async keepListed(listed, asked) {
+        async keepListed(listed, asked, old = () => false) {
             for (const key of await keys()) {
                 const id = idOfKey(key);
                 if (id === null || (listed.has(id) && listed.get(id) === spaceOfKey(key))) {
                     continue;
                 }
                 const stored = checkDashboard(await value(key));
+                if (old()) {
+                    return;
+                }
                 // Kept since the list was asked for: made or shared meanwhile, so the list may not know it.
                 if (stored === null || stored.storedAt >= asked) {
                     continue;
