@@ -2,6 +2,8 @@
  * Saving a dashboard that names metrics: what a new reference and one saved
  * before may mean, the version each stays tied to on the server, and nothing
  * at all of it without the `metrics` flag, nor for a dashboard without metrics.
+ * And reading it back: as the plain dashboard every client draws, with what
+ * its metrics are beside it.
  */
 import { afterEach, expect, it } from 'vitest';
 
@@ -92,7 +94,14 @@ const update = (
     { dashboard: { id, version } }: DashboardResponse,
     definition: unknown,
     who: string | DataWriter = 'alice',
-) => f.dashboards.update(who, id, { baseVersion: version, definition });
+    repick?: string[],
+) => f.dashboards.update(who, id, { baseVersion: version, definition, ...(repick ? { repick } : {}) });
+/** The dashboard as a client draws it. */
+const shown = (f: World, { dashboard }: DashboardResponse, who = 'alice', whole = false) =>
+    f.dashboards.shown(who, dashboard, whole);
+/** Published to everyone through the store: publishing metrics with it comes later. */
+const goLive = (f: World, { dashboard: { id } }: DashboardResponse) =>
+    f.db.prepare("UPDATE dashboards SET status = 'published', spaceId = 'team' WHERE id = ?").run(id);
 
 it('saves a reference as it is written, and which version it means beside it', async () => {
     const f = await fixture();
@@ -299,4 +308,169 @@ it('is, for a release from before metrics, a dashboard it shows in part and neve
         sales: { type: 'unsupported', was: 'tiles', title: 'Sales' },
         count: { type: 'tiles' },
     });
+});
+
+it('takes another metric under a lost one’s name only when the person says so', async () => {
+    const f = await fixture();
+    await make(f, flow(f.sales));
+    const saved = await create(f, sales());
+    const [before] = f.ids() as Array<{ versionId: string }>;
+    const repick = (names = ['gross_sales'], who: string | DataWriter = 'alice', definition = sales()) =>
+        update(f, saved, definition, who, names);
+    const only = ['$.metrics metric_not_gone'];
+    expect(await codes(repick())).toEqual(only);
+    expect(await codes(repick(['gross_sales'], 'alice', plain(f.sales)))).toEqual(only);
+    await f.service.discard('alice', 'gross_sales', { version: 1, baseRevision: 1 });
+    // Nothing has the name now: there is nothing to choose.
+    expect(await codes(repick())).toEqual(['$.metrics.gross_sales metric_missing']);
+    await make(f, flow(f.sales, 'gross_sales', { meaning: 'Something else.' }));
+    expect(await codes(repick(['gross_sales', 'refunds']))).toEqual(only);
+    // Never an agent or a socio, whatever they send.
+    for (const who of [f.agent, f.socio]) {
+        await expect(repick(['gross_sales'], who)).rejects.toMatchObject({ code: 'dashboards.forbidden' });
+    }
+    expect(f.ids()).toEqual([before]);
+    // The definition is the same, and what it means isn't: a version of its own.
+    const again = await repick();
+    expect(again.dashboard).toMatchObject({ version: 2, definition: sales() });
+    expect((f.ids() as Array<{ versionId: string }>)[0]!.versionId).not.toBe(before!.versionId);
+    expect((await update(f, again, sales())).dashboard.version).toBe(2);
+});
+
+it('reads as the plain dashboard every client draws, and to edit as it was saved', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    await published(f, refunds(f.sales));
+    await published(f, rate());
+    const definition = dashboard(
+        {
+            sales: tiles(month, 'gross_sales'),
+            rate: tiles({ metric: 'refund_rate', window: 'this_month' }, 'refund_rate', { label: 'Refunded' }),
+            same: tiles({ block: 'sales' }, 'gross_sales'),
+            note: { type: 'text', title: 'Note', markdown: 'Hello.' },
+        },
+        { metrics: { gross_sales: { version: 1 }, refund_rate: { version: 1 } } },
+    );
+    const saved = await create(f, definition);
+    const read = await shown(f, saved);
+    // Old clients read it whole: the check a release without metrics makes finds nothing it doesn't know.
+    expect(checkDashboardDefinition(read.definition)).toMatchObject({ ok: true });
+    expect(read.definition).toMatchObject({
+        sources: { payments: { dataset: f.sales, table: 'payments' } },
+        blocks: {
+            sales: { tiles: [{ measure: 'gross_sales', label: 'Gross sales' }] },
+            rate: { tiles: [{ measure: 'refund_rate', label: 'Refunded' }] },
+        },
+    });
+    const usd = { unit: 'money', basis: 'collected', currency: 'USD', minorUnits: true };
+    const words = { label: 'Gross sales', meaning: 'Payments received.', ownerUserId: 'alice' };
+    expect(read.metrics).toEqual({
+        names: {
+            gross_sales: { version: 1, ...words, unit: usd, reads: true },
+            refund_rate: {
+                version: 1,
+                label: 'Refund rate',
+                meaning: 'Refunds as a share of gross sales.',
+                unit: { unit: 'percent' },
+                ownerUserId: 'alice',
+                reads: true,
+                parts: [
+                    expect.objectContaining({ metric: 'refunds', version: 1, label: 'Refunds', ownerUserId: 'alice' }),
+                    { metric: 'gross_sales', version: 1, ...words },
+                ],
+            },
+        },
+        blocks: { sales: ['gross_sales'], rate: ['refund_rate'], same: ['gross_sales'] },
+    });
+    const edited = await shown(f, saved, 'alice', true);
+    expect(edited).toEqual({ ...saved.dashboard, metrics: read.metrics });
+    expect(edited.definition).toEqual(definition);
+    expect(JSON.stringify([read, edited])).not.toContain((f.ids()[0] as { versionId: string }).versionId);
+
+    // What a client was shown is no definition to save: not over this one, and not as a new one.
+    const { id } = saved.dashboard;
+    const stale = f.dashboards.update('alice', id, { baseVersion: 1, definition: read.definition }, { partial: true });
+    await expect(stale).rejects.toMatchObject({ code: 'dashboards.reload_to_edit' });
+    const paths = (await refused(create(f, read.definition))).map(({ path }) => path);
+    expect(paths).toEqual(expect.arrayContaining([expect.stringMatching(/^\$\.blocks\.(sales|rate)\.query/)]));
+    // Without the flag nothing beside it, and no word of it inside.
+    f.flag.on = false;
+    const without = await shown(f, saved);
+    expect(without).toEqual({ ...saved.dashboard, definition: read.definition });
+    expect(JSON.stringify(without)).not.toMatch(/metric/i);
+});
+
+it('never lets the plain form of a level be saved as a count', async () => {
+    const f = await fixture();
+    await published(
+        f,
+        flow(f.sales, 'stock', {
+            kind: 'balance',
+            time: undefined,
+            measures: [{ name: 'held', op: 'sum', field: 'amount_cents' }],
+            value: 'held',
+        }),
+    );
+    const saved = await create(
+        f,
+        dashboard({ stock: tiles({ metric: 'stock' }, 'stock') }, { metrics: { stock: { version: 1 } } }),
+    );
+    expect((await refused(create(f, (await shown(f, saved)).definition))).length).toBeGreaterThan(0);
+});
+
+it('tells who can’t read a metric’s data which table that is, as for any block, and says what it means', async () => {
+    const f = await fixture();
+    await published(f, flow(f.ledger));
+    await published(f, refunds(f.sales));
+    await published(f, rate());
+    const saved = await create(
+        f,
+        dashboard(
+            {
+                ours: tiles({ metric: 'refunds', window: 'this_month' }, 'refunds'),
+                theirs: tiles(month, 'gross_sales'),
+                rate: tiles({ metric: 'refund_rate', window: 'this_month' }, 'refund_rate'),
+                count: tiles({ source: 'pay', measures: [{ name: 'n', op: 'count' }] }, 'n', { label: 'Payments' }),
+            },
+            {
+                sources: { pay: { dataset: f.sales, table: 'payments' } },
+                metrics: { gross_sales: { version: 1 }, refunds: { version: 1 }, refund_rate: { version: 1 } },
+            },
+        ),
+    );
+    goLive(f, saved);
+    const { id } = saved.dashboard;
+    const read = await shown(f, (await f.dashboards.read('bob', id)).answer, 'bob');
+    expect(read.metrics!.names).toMatchObject({
+        gross_sales: { meaning: 'Payments received.', reads: false },
+        refunds: { reads: true },
+        refund_rate: { reads: false },
+    });
+    // The ledger's own name among the sources, though both datasets have a table called that.
+    const { sources } = read.definition as { sources: Record<string, { dataset: string }> };
+    const [ledger] = Object.entries(sources).find(([, { dataset }]) => dataset === f.ledger)!;
+    const { blocks } = await f.dashboards.run('bob', id, {});
+    expect(blocks).toMatchObject({
+        theirs: { status: 'no_access', source: ledger },
+        rate: { status: 'no_access', source: ledger },
+        // Nothing runs a metric yet.
+        ours: { status: 'error', code: 'dashboards.query_failed' },
+        count: { status: 'ok' },
+    });
+});
+
+it('still draws the rest when a metric is gone, and says which one', async () => {
+    const f = await fixture();
+    await make(f, flow(f.sales));
+    const saved = await create(f, { ...sales(), sources: { gross_sales: { dataset: f.sales, table: 'payments' } } });
+    await f.service.discard('alice', 'gross_sales', { version: 1, baseRevision: 1 });
+    await make(f, flow(f.sales, 'gross_sales', { meaning: 'Something else.' }));
+    const read = await shown(f, saved);
+    expect(read.metrics!.names).toEqual({ gross_sales: { version: 1, gone: true } });
+    expect(read.definition).toMatchObject({
+        blocks: { sales: { title: 'Sales', tiles: [{ measure: 'gross_sales' }] } },
+    });
+    // A source that has the lost metric's name isn't read in its place.
+    expect((await f.dashboards.run('alice', saved.dashboard.id, {})).blocks.sales).toMatchObject({ status: 'error' });
+    expect((await f.dashboards.versions('alice', saved.dashboard.id)).versions).toMatchObject([{ version: 1 }]);
 });

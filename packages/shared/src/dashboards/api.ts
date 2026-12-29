@@ -32,6 +32,7 @@ import { z } from 'zod';
 import type { SpecResult } from '../dataset-query/result.js';
 import type { SpecProblem } from '../dataset-query/spec.js';
 import type { WriteVia } from '../dataspace/write-via.js';
+import type { MetricUnit } from '../metrics/units.js';
 
 import { dashboardName, DASHBOARD_LIMITS, DASHBOARDS_SCHEMA } from './definition.js';
 import type { DashboardCheckResult } from './evaluate.js';
@@ -239,10 +240,34 @@ export interface DashboardState {
     open: Record<string, string[]>;
 }
 
+/** A number defined once for the workspace, as a dashboard uses it. */
+export interface DashboardMetricInfo {
+    version: number;
+    label: string;
+    meaning: string;
+    unit: MetricUnit;
+    ownerUserId: string;
+    /** Whether the person reads its data. Without that they get no figures. */
+    reads: boolean;
+    archived?: true;
+    /** Its columns no longer say `unit`: no figures until its owner confirms a new version. */
+    unitChanged?: true;
+    /** What a ratio divides, and by what. */
+    parts?: Array<Pick<DashboardMetricInfo, 'version' | 'label' | 'meaning' | 'ownerUserId'> & { metric: string }>;
+}
+
+/** The metrics a dashboard names, sent beside its definition and only to who has metrics. */
+export interface DashboardMetricsInfo {
+    /** By name; `gone` when the version it was saved over isn't there any more. */
+    names: Record<string, DashboardMetricInfo | { version: number; gone: true }>;
+    /** Each block that shows some, and which. */
+    blocks: Record<string, string[]>;
+}
+
 export interface DashboardResponse {
     schema: typeof DASHBOARDS_SCHEMA;
     /** The stored definition; read it with `readDashboardDefinition`. */
-    dashboard: DashboardSummary & { definition: unknown };
+    dashboard: DashboardSummary & { definition: unknown; metrics?: DashboardMetricsInfo };
     state: DashboardState | null;
 }
 
