@@ -15,6 +15,7 @@ import {
     type PageTitle,
     type PageTreeItem,
     type ReviewedPage,
+    type RecentPage,
 } from '@socio/shared/pages/page-library';
 import {
     RADAR_LIMIT,
@@ -601,6 +602,32 @@ export class Pages implements PageStoreShape {
     /** Pages left `spaceId`, in the caller's transaction: what sat under them goes to `parentId`. */
     pagesGone(spaceId: string, pageIds: readonly string[], parentId: string | null) {
         this.gone(spaceId, pageIds, parentId);
+    }
+    /**
+     * The person's own trail through pages, from what is already kept: pages
+     * they created, their edits (`page_revisions`) and the days a page was
+     * useful to them (`page_use_days`: opened from a search, or read by a
+     * socio for them; day precision). Ordinary page views aren't recorded.
+     * Folders are left out.
+     */
+    touchedBy(userId: string, spaces: readonly string[], limit: number): RecentPage[] {
+        return this.db
+            .prepare(
+                `SELECT p.id, p.spaceId, p.title, MAX(t.at) AS at FROM (
+                   SELECT pageId, replacedAt AS at FROM page_revisions WHERE authorId=?
+                   UNION ALL SELECT id, createdAt FROM pages WHERE createdBy=?
+                   UNION ALL SELECT pageId, day*86400000 FROM page_use_days WHERE userId=?
+                 ) AS t JOIN pages AS p ON p.id=t.pageId
+                 WHERE p.deletedAt IS NULL AND p.folder=0 AND p.spaceId IN (SELECT value FROM json_each(?))
+                 GROUP BY p.id ORDER BY at DESC, p.title LIMIT ?`,
+            )
+            .all(userId, userId, userId, JSON.stringify(spaces), limit)
+            .map((row) => ({
+                id: String(row.id),
+                spaceId: String(row.spaceId),
+                title: String(row.title),
+                at: Number(row.at),
+            }));
     }
     /**
      * The Space's most recently edited live pages, newest first, and how
