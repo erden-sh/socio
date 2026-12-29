@@ -182,7 +182,7 @@ it('changes nothing when a finger holds a block and lets go', async () => {
 });
 
 it.each([
-    ['s', { w: 2100, h: 300 }, 'w', 2100],
+    ['s', { w: 1900, h: 300 }, 'w', 1900],
     ['e', { w: 480, h: 240 }, 'h', 240],
 ] as const)('leaves the other size alone on a canvas stretch to the %s', async (edge, size, kept, value) => {
     server();

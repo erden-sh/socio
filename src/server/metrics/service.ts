@@ -39,7 +39,7 @@
  */
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
-import { containsDay, todayIn, windowRange } from '@socio/shared/dataset-query/dates';
+import { addDays, containsDay, todayIn, windowRange } from '@socio/shared/dataset-query/dates';
 import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import {
     coded,
@@ -73,6 +73,7 @@ import {
     type QueryMetricBody,
     type SaveMetricBody,
     type TryMetricBody,
+    type UnrecordedMetric,
 } from '@socio/shared/metrics/api';
 import {
     canonicalJson,
@@ -93,7 +94,8 @@ import {
     type Figure,
 } from '@socio/shared/metrics/figure';
 import { metricQuery } from '@socio/shared/metrics/query';
-import type { SampleNote } from '@socio/shared/metrics/samples';
+import { behindFigure } from '@socio/shared/metrics/rows-behind';
+import { noteOfBoth, type MetricSampleState, type SampleNote } from '@socio/shared/metrics/samples';
 import type { VersionedMetric } from '@socio/shared/metrics/turtle';
 import {
     checkMetricUnits,
@@ -128,6 +130,7 @@ import {
 } from './domain/repositories.js';
 import { formulaKey } from './formula.js';
 import { levelHistory, recordingOf, type LevelSamples, type NotedFigure } from './level-history.js';
+import { recordedLevels } from './recorded.js';
 
 /** A refused request, answered as `{ error, code, … }` with `status`. */
 export class MetricError extends Error {
@@ -159,6 +162,8 @@ export interface MetricsPorts {
     samples: LevelSamples;
     /** Specs checked, run and described against live tables as a reader (`DataSpecs`). */
     specs: Pick<DataSpecsShape, 'validate' | 'declaredFields' | 'sources' | 'readsDataset' | 'activePeople' | 'run'>;
+    /** The version ids published dashboards use, which stay recorded. */
+    pinnedVersions: () => Promise<string[]>;
     /** Whether an active person is a workspace admin. */
     isAdmin: (userId: string) => boolean;
     /** The workspace's audit: a metric taken over from someone who left. */
@@ -246,6 +251,8 @@ const uncheckedOf = (counted: CountedRows): Pick<MetricTry, 'amountsUnchecked'> 
     amountsUnchecked(counted) ? { amountsUnchecked: true } : {};
 const isPublished = (version: Pick<StoredMetricVersion, 'publishedAt'>) => version.publishedAt !== null;
 
+/** The reasons a level isn't recorded that don't pass by themselves. */
+const LASTING: readonly unknown[] = ['owner_left', 'owner_no_access', 'unit_changed'] satisfies MetricSampleState[];
 const unitChanged = () =>
     new MetricError(
         'What a column of this metric holds was changed since this version was saved, so its figures can’t be used until its owner publishes a new version.',
@@ -290,13 +297,6 @@ interface Counted extends Pick<MetricTry, 'parts' | 'range'> {
     unchecked: Pick<MetricTry, 'amountsUnchecked'>;
     steps?: Array<NotedFigure & { from: string }>;
 }
-/** What is said of a ratio's two levels: the one that is missing, else the earlier day. */
-const noteOf = (a: SampleNote | undefined, b: SampleNote | undefined) => {
-    if (!a || !b || 'notSampled' in a) {
-        return a ?? b;
-    }
-    return 'notSampled' in b || b.sampledOn < a.sampledOn ? b : a;
-};
 
 /** What a ratio's parts leave out, by the definitions counted. */
 const leftOutOfParts = (reads: readonly Reading[]): Pick<MetricTry, 'partsLeaveOut'> => {
@@ -649,6 +649,41 @@ export class Metrics implements MetricUsesShape {
             : undefined;
     }
 
+    /** `MetricUsesShape.unrecorded`. One night that failed isn't told: the next may go well. */
+    async unrecorded(userId: string, versions: readonly MetricStanding[]): Promise<UnrecordedMetric[]> {
+        const admin = this.ports.isAdmin(userId);
+        const theirs = new Map(
+            versions.flatMap((v) => (admin || v.ownerUserId === userId ? [[v.versionId, v.metric] as const] : [])),
+        );
+        const today = todayIn(this.ports.workspaceTimeZone(), this.now());
+        const found = await Promise.all(
+            [...theirs].map(async ([versionId, name]) => {
+                const def = definitionOf(
+                    (await this.ports.repo.get(name))?.versions.find(({ id }) => id === versionId),
+                );
+                if (def?.kind !== 'balance') {
+                    return [];
+                }
+                const { stopped } = await recordingOf(this.ports.samples, versionId, today);
+                const told = stopped && (LASTING.includes(stopped.why) || stopped.since < addDays(today, -1));
+                return told ? [{ versionId, metric: name, label: def.label, ...stopped }] : [];
+            }),
+        );
+        const stopped = found.flat().sort((a, b) => a.since.localeCompare(b.since));
+        if (!stopped.length) {
+            return [];
+        }
+        const levels = recordedLevels(await this.ports.repo.all(), new Set(await this.ports.pinnedVersions()));
+        // A metric is named once, also where a dashboard has two versions of it: by the one that stopped first.
+        const first = new Map<string, UnrecordedMetric>();
+        for (const { versionId, ...metric } of stopped) {
+            if (levels.has(versionId) && !first.has(metric.metric)) {
+                first.set(metric.metric, metric);
+            }
+        }
+        return [...first.values()];
+    }
+
     private async summary(
         access: Access,
         metric: StoredMetric & { versions: StoredMetricVersion[] },
@@ -990,7 +1025,7 @@ export class Metrics implements MetricUsesShape {
             dividedFigure(a, b, first.definition.kind as Exclude<MetricKind, 'ratio'>);
         const below = new Map(bottom.steps?.map((step) => [step.from, step]));
         const none: NotedFigure = { figure: { value: null, why: 'no_rows' } };
-        const note = noteOf(top.note, bottom.note);
+        const note = noteOfBoth(top.note, bottom.note);
         return {
             ...answeredFigure(over(top.whole, bottom.whole)),
             ...(note ? { sample: note } : {}),
@@ -1015,7 +1050,7 @@ export class Metrics implements MetricUsesShape {
                       series: seriesOf(
                           top.steps.map(({ from, figure, note: mine }) => {
                               const under = below.get(from) ?? none;
-                              const note = noteOf(mine, under.note);
+                              const note = noteOfBoth(mine, under.note);
                               return { from, figure: over(figure, under.figure), ...(note ? { note } : {}) };
                           }),
                       ),
@@ -1102,28 +1137,16 @@ export class Metrics implements MetricUsesShape {
         };
     }
 
-    /** Some of the rows a metric reads, the newest first by its date, then by each date it falls back to. */
+    /** Some of the rows a metric counts, the newest first, then those without an amount. */
     private async rows(reader: DataReader, def: MetricDefinition, { window, at }: { window: QueryWindow; at: number }) {
-        const { source, filter, time } = metricQuery(def);
+        const { measures, ...query } = metricQuery(def);
         const { columns, rows } = await this.run(
             reader,
-            {
-                source,
-                ...(filter ? { filter } : {}),
-                ...(time ? { time, window } : {}),
-                ...(time
-                    ? {
-                          sort: (typeof time.field === 'string' ? [time.field] : time.field.coalesce).map((field) => ({
-                              field,
-                              dir: 'desc' as const,
-                              empty: 'last' as const,
-                          })),
-                      }
-                    : {}),
-            },
+            { ...query, measures: measures!, ...(query.time ? { window } : {}) },
             at,
+            behindFigure(def.value!, METRIC_API_LIMITS.triedRows),
         );
-        return { columns, items: rows.slice(0, METRIC_API_LIMITS.triedRows).map(({ values }) => values) };
+        return { columns, items: rows.map(({ values }) => values) };
     }
 
     private async run(reader: DataReader, spec: QuerySpec, at: number, figure?: FigureMeasures): Promise<SpecResult> {

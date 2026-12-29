@@ -100,13 +100,18 @@ export async function readMetrics(
         const own = metricQueries({ [name]: def.blocks[name] }).flatMap(({ query }) => queryMetrics(query));
         return [name, [...new Set([...metricsOf(def, name), ...own])]];
     });
+    const inDetail = shown.flatMap(([block, names]) => {
+        const own = metricsOf(def, block);
+        const only = names.filter((name) => !own.includes(name));
+        return only.length ? [[block, only] as const] : [];
+    });
     const expanded = expandMetricDashboard(def, new Map(found.map(([name, { metric }]) => [name, metric])));
     const reads = datasetsOf(specs, reader);
     /**
      * What answers a query is settled for all its metrics at once: half of
      * them beside an empty other half would read as none of it.
      */
-    const runOf = (names: readonly string[], plan: MetricPlan | MetricsMissing, detail: boolean) => {
+    const runOf = (names: readonly string[], plan: MetricPlan | MetricsMissing) => {
         if ('missing' in plan) {
             return failed(DASHBOARD_RUN_CODES.figureGone, 'What this block shows isn’t there any more.');
         }
@@ -126,13 +131,12 @@ export async function readMetrics(
                 'What this block’s amounts are in has changed, so they aren’t shown until their owner confirms it.',
             );
         }
-        // Rows a detail opens to aren't read yet.
-        return detail ? failed(DASHBOARD_RUN_CODES.queryFailed) : plan;
+        return plan;
     };
     const runs = metricQueries(def.blocks).map(({ block, path, query }) => {
         const detail = path.includes('detail', 2);
         const plan = expanded.plans.get(block)![detail ? 'detail' : 'query']!;
-        return [detail ? `${block}.detail` : block, runOf(queryMetrics(query), plan, detail)] as const;
+        return [detail ? `${block}.detail` : block, runOf(queryMetrics(query), plan)] as const;
     });
     return {
         expanded,
@@ -146,6 +150,7 @@ export async function readMetrics(
                 }),
             ),
             blocks: Object.fromEntries(shown.filter(([, names]) => names.length)),
+            ...(inDetail.length ? { details: Object.fromEntries(inDetail) } : {}),
         },
     };
 }

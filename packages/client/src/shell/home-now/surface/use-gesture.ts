@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 
+import { BLOCK_MOST } from '@socio/shared/home/collide';
 import { HOME_STEP, HOME_WIDGET_LIMIT, type HomeLayout, type HomeWidgetType } from '@socio/shared/home/layout';
 
 import { LISTS, listHeight, NATURAL, PLACES, ROW, rowsFit } from './blocks';
@@ -311,15 +312,11 @@ export function useGesture({
                 const west = edge === 'w' || edge === 'sw';
                 const south = edge === 's' || edge === 'se' || edge === 'sw';
                 // Never narrower or lower than it is just because it is already past the limit.
-                const widest = now.canvas
-                    ? Math.max(2000, s.start.w)
-                    : east
-                      ? now.width - s.start.x
-                      : s.start.x + s.start.w;
+                const widest = now.canvas ? BLOCK_MOST : east ? now.width - s.start.x : s.start.x + s.start.w;
                 const least = now.canvas ? 220 : 3 * column + 2 * GAP;
                 // A stretch changes only the sides it has hold of.
                 const w = east || west ? Math.max(least, Math.min(widest, s.start.w + (east ? dx : -dx))) : s.start.w;
-                const most = now.canvas ? 10_000 : TALLEST;
+                const most = now.canvas ? BLOCK_MOST : TALLEST;
                 const h =
                     south && !NATURAL.has(s.type)
                         ? Math.max(minHeight(s.type), Math.min(Math.max(most, s.start.h), s.start.h + dy))

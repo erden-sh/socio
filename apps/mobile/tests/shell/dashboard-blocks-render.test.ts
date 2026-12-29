@@ -6,7 +6,11 @@ import type { DashboardRunResponse } from '@socio/shared/dashboards/api';
 import { readDashboardDefinition, type ReadDefinition } from '@socio/shared/dashboards/definition';
 import { salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
 import type { result } from '@socio/shared/dashboards/fixtures';
+import type { ShownRun } from '@socio/shared/dashboards/kept';
 
+import { BUNDLED } from '../../src/i18n/bundled';
+import { createAppI18n } from '../../src/i18n/instance';
+import { say, type Words } from '../../src/i18n/words';
 import { DashboardBlock } from '../../src/screens/dashboard-blocks';
 import {
     type BlockView,
@@ -339,6 +343,28 @@ describe('a table at a phone’s width (#349)', () => {
         expect(grid.props.style.width).toBeGreaterThan(280);
     });
 
+    it('marks a period that isn’t whole with an asterisk, which a screen reader says as a word', () => {
+        const table = views().find((view) => view.name === 'by_region')!;
+        const marked =
+            table.kind === 'table'
+                ? {
+                      ...table,
+                      table: {
+                          ...table.table!,
+                          rows: table.table!.rows.map((row, i) =>
+                              i === 0 ? { ...row, label: 'Dec 2026', partial: true } : row,
+                          ),
+                      },
+                  }
+                : table;
+        const [first, second] = labels(laidOut(marked, 323), 'dashboard-row-by_region-');
+        expect(first!.props.children).toBe('Dec 2026*');
+        expect(first!.props.accessibilityLabel).toBe(
+            JSON.stringify({ key: 'app.dashboards:table.partial-row', values: { label: 'Dec 2026' } }),
+        );
+        expect(second!.props.accessibilityLabel).toBeUndefined();
+    });
+
     it('keeps a detail row’s name on one line too, its tag under it', () => {
         const base = views().find((view) => view.name === 'by_region');
         const key = base?.kind === 'table' ? base.table!.rows[1]!.key : '';
@@ -354,7 +380,13 @@ describe('a table at a phone’s width (#349)', () => {
                         status: 'ok',
                         result: {
                             ...regions,
-                            rows: regions.rows.map((row, i) => (i === 1 ? { ...row, unverified: true } : row)),
+                            rows: regions.rows.map((row, i) =>
+                                i === 1
+                                    ? { ...row, unverified: true }
+                                    : i === 2
+                                      ? { ...row, partial: true as const }
+                                      : row,
+                            ),
                         },
                     },
                 },
@@ -364,10 +396,57 @@ describe('a table at a phone’s width (#349)', () => {
         const renderer = laidOut(opened, 323);
         const found = labels(renderer, 'dashboard-detail-by_region-');
         expect(found).toHaveLength(regions.rows.length);
+        // A period that isn't whole is marked and said as in the row above it.
+        const names = found.map((label) => String(label.props.children));
+        expect(names.map((name) => name.endsWith('*'))).toEqual(names.map((_, i) => i === 2));
+        expect(found.map((label) => label.props.accessibilityLabel)).toEqual(
+            names.map((name, i) =>
+                i === 2
+                    ? JSON.stringify({ key: 'app.dashboards:table.partial-row', values: { label: name.slice(0, -1) } })
+                    : undefined,
+            ),
+        );
         for (const label of found) {
             expect(label.props.numberOfLines).toBe(1);
             expect(label.props.ellipsizeMode).toBe('tail');
             expect(hostParent(label).props.className).not.toMatch(/flex-row/);
         }
     });
+});
+
+it('shows the asterisk before a chart’s note, and leaves it out of what a screen reader says', () => {
+    const { i18n } = createAppI18n('en-US', BUNDLED);
+    const en = (line: Words) => say((key, options) => i18n.t(key, options as never) as unknown as string, line);
+    const views = dashboardBlocks({ definition, run, failed: null, open: {}, details: {}, now: Date.now() });
+    const chart = views.find((view) => view.name === 'by_month')!;
+    // The note in words, as the app says it (this file's `useSay` leaves a line as it is).
+    const noted =
+        chart.kind === 'chart' && chart.chart?.partialNote
+            ? { ...chart, chart: { ...chart.chart, partialNote: en(chart.chart.partialNote) as unknown as Words } }
+            : chart;
+    const words = 'Dec 2026 is partial (2 of 31 days)';
+    const [note] = render(noted).root.findAll(
+        (node) => (node.type as unknown) === 'Text' && node.props.children === `* ${words}`,
+    );
+    expect(note!.props.accessibilityLabel).toBe(words);
+});
+
+it('lets a screen reader read a callout’s sentences one by one, and since when its figures are', () => {
+    const at = salesRun.at;
+    const failing: ShownRun = {
+        ...salesRun,
+        checks: salesRun.checks.map((check) =>
+            check.name === 'payouts_match'
+                ? { ...check, status: 'fail', left: 10, right: 400, difference: 390 }
+                : check,
+        ),
+        kept: { blocks: {}, checks: { payouts_match: at } },
+    };
+    const views = dashboardBlocks({ definition, run: failing, failed: null, open: {}, details: {}, now: at });
+    const { root } = render(views.find((view) => view.kind === 'callout')!);
+    // Grouped, iOS joins what is inside into one label: "… yet., From 12:37 PM".
+    expect(root.findAll((node) => node.props.accessible === true)).toEqual([]);
+    const texts = root.findAll((node) => String(node.type) === 'Text');
+    expect(texts).toHaveLength(2);
+    expect(texts[1]!.props.testID).toBe('dashboard-block-gap_note-kept');
 });

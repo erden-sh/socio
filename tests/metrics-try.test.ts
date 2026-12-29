@@ -158,7 +158,7 @@ it('shows a whole number too large for JavaScript as the nearest one, not as non
     expect((await f.service.try('alice', { definition: rate(), range: NOVEMBER })).value).toBe(0.5);
 });
 
-it('samples the newest rows first by the metric’s date, then by the one it falls back to', async () => {
+it('samples the newest rows first by the day each counts on, whichever of its dates that is', async () => {
     const f = await metricsWorld(cleanup, [
         row('a_old', 'charge', 1, '2026-11-01'),
         row('b_none', 'charge', 1, '2026-11-01', { paid_on: null, made_on: '2026-11-03T12:00:00Z' }),
@@ -167,5 +167,5 @@ it('samples the newest rows first by the metric’s date, then by the one it fal
     ]);
     const definition = flow(f.sales, 'gross_sales', { time: { field: { coalesce: ['paid_on', 'made_on'] } } });
     const { rows } = await f.service.try('alice', { definition, range: NOVEMBER });
-    expect(rows!.items.map((item) => item.id)).toEqual(['z_new', 'a_old', 'c_none', 'b_none']);
+    expect(rows!.items.map((item) => item.id)).toEqual(['c_none', 'b_none', 'z_new', 'a_old']);
 });

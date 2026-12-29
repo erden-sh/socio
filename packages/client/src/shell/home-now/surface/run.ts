@@ -25,32 +25,57 @@ export function runReader() {
     const steps: TraceStep[] = [];
     const calls = new Map<string, ToolStep>();
     let thought: (ReasoningStep & { part?: string }) | undefined;
+    /** When the model began to think, ahead of its first words. */
+    let began: number | undefined;
+    /** Nothing more is coming, or it moved on: no step is left "thinking". */
+    const settle = () => {
+        if (thought) {
+            thought.streaming = false;
+        }
+    };
     const take = (event: RunEvent) => {
         const at = event.timestamp ?? Date.now();
         if (event.type === 'RUN_ERROR') {
             throw new Error('run failed');
+        }
+        if (event.type === 'REASONING_MESSAGE_START') {
+            began = at;
+            return;
+        }
+        if (event.type === 'REASONING_MESSAGE_END') {
+            // Parts in a row stay one step: it is finished until the next one.
+            settle();
+            if (thought) {
+                thought.span = { ...thought.span, end: at };
+            }
+            return;
         }
         if (event.type === 'REASONING_MESSAGE_CONTENT' || event.type === 'REASONING_MESSAGE_CHUNK') {
             if (!event.delta) {
                 return;
             }
             if (!thought) {
-                thought = { kind: 'reasoning', id: `r${steps.length}`, text: '', streaming: true, span: { start: at } };
+                thought = {
+                    kind: 'reasoning',
+                    id: `r${steps.length}`,
+                    text: '',
+                    streaming: true,
+                    span: { start: began ?? at },
+                };
                 steps.push(thought);
             } else if (thought.part !== event.messageId) {
                 thought.text += '\n\n';
             }
             thought.part = event.messageId;
+            thought.streaming = true;
             thought.text += event.delta;
             thought.span = { ...thought.span, end: at };
             return;
         }
         if (event.type === 'TEXT_MESSAGE_CONTENT' || event.type.startsWith('TOOL_CALL')) {
             // It moved on from thinking.
-            if (thought) {
-                thought.streaming = false;
-                thought = undefined;
-            }
+            settle();
+            thought = undefined;
         }
         if (event.type === 'TEXT_MESSAGE_CONTENT') {
             answer += event.delta ?? '';
@@ -96,6 +121,8 @@ export function runReader() {
                 }
             }
         },
+        /** The run is over, however it ended. */
+        finish: settle,
         /** The steps so far, as new objects: what draws them sees each change. */
         steps: (): TraceStep[] => steps.map((step) => ({ ...step })),
         result() {
@@ -103,9 +130,7 @@ export function runReader() {
                 take(JSON.parse(rest.slice(5)) as RunEvent);
                 rest = '';
             }
-            if (thought) {
-                thought.streaming = false;
-            }
+            settle();
             return { answer: answer.trim(), operations };
         },
     };

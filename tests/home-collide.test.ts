@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import { arrangeHome } from '@socio/shared/home/arrange';
-import { overlaps, pushAside, pushDirection, type Box, type PushDirection } from '@socio/shared/home/collide';
+import {
+    BLOCK_MOST,
+    overlaps,
+    pushAside,
+    pushDirection,
+    type Box,
+    type PushDirection,
+} from '@socio/shared/home/collide';
 import { defaultHomeLayout, type HomeLayout } from '@socio/shared/home/layout';
 
 const box = (x: number, y: number, w = 200, h = 100): Box => ({ x, y, w, h });
@@ -72,6 +79,22 @@ describe('pushAside', () => {
         expect(moved.get('a')!.x).toBeLessThanOrEqual(10_000);
         expect(overlaps(moved.get('a')!, box(9_850, 0))).toBe(false);
     });
+});
+
+it('always finds room: on a grid where no one way is long enough, whatever size they came in', () => {
+    const fits = (boxes: (readonly [string, Box])[], fixed?: Box) => {
+        const moved = pushAside(boxes, 'down', fixed);
+        const after = boxes.map(([id, at]) => moved.get(id) ?? at);
+        expect(none(fixed ? [fixed, ...after] : after)).toBe(true);
+        expect(after.every((at) => Math.abs(at.x) <= 10_000 && Math.abs(at.y) <= 10_000)).toBe(true);
+        expect(after.every((at) => at.w <= BLOCK_MOST && at.h <= BLOCK_MOST)).toBe(true);
+    };
+    const piled = (count: number, w: number, h: number) =>
+        Array.from({ length: count }, (_, i) => [`b${i}`, box(0, 0, w, h)] as const);
+    // A Home's most blocks, at their largest, around one more being put down.
+    fits(piled(40, BLOCK_MOST, BLOCK_MOST), box(-9_000, -9_000, BLOCK_MOST, BLOCK_MOST));
+    fits([...piled(6, 6000, 9980), ...piled(6, 6600, 7000).map(([id, at]) => [`c${id}`, at] as const)]);
+    fits(piled(28, 10_000, 10_000));
 });
 
 it('widens a block through arrange_home without laying it on its neighbor', () => {
