@@ -20,7 +20,12 @@ export type ProblemKind =
     /** A word of somebody else's, which nothing here declares. */
     | 'term_unknown'
     | 'contradiction'
-    | 'unresolved';
+    | 'unresolved'
+    /** A note: a property nothing declares, misspelled maybe. Erden passes over what is said with it. */
+    | 'property_undeclared'
+    /** Notes: a rule is about a class nothing declares, or rules are about what isn't there yet. */
+    | 'class_undeclared'
+    | 'rule_idle';
 
 export interface ErdenProblem {
     /** What kind of problem it is, where that is known. */
@@ -39,7 +44,7 @@ export type Unavailable = 'missing' | 'unconfined' | 'broken';
 
 /**
  * What a check says, and the one rule for whoever waits on it to publish:
- * - `passed`: go on.
+ * - `passed`: go on. It may still have `notes`: what Erden passed over.
  * - `failed`: refuse, with the problems. Also for a project Erden gave no answer
  *   on (too slow, too big, a crash) while it passes one known to be good: Erden
  *   works, so the files are at fault. Then it is `unfinished`: nobody can say that
@@ -51,8 +56,8 @@ export type Unavailable = 'missing' | 'unconfined' | 'broken';
  *   program must not stop a workspace. Nothing in a project can lead here.
  */
 export type ErdenAnswer =
-    | { status: 'passed' }
-    | { status: 'failed'; problems: ErdenProblem[]; unfinished?: true }
+    | { status: 'passed'; notes?: ErdenProblem[] }
+    | { status: 'failed'; problems: ErdenProblem[]; notes?: ErdenProblem[]; unfinished?: true }
     | { status: 'busy' }
     | { status: 'unavailable'; reason: Unavailable };
 

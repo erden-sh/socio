@@ -21,6 +21,7 @@ import {
     type ReadDefinition,
 } from '@socio/shared/dashboards/definition';
 import { evaluateCheck, type CheckFigures, type DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
+import { isNotNow } from '@socio/shared/dashboards/kept';
 import { comparedRange, comparedSteps } from '@socio/shared/dashboards/metric-compare';
 import type { MetricPlan } from '@socio/shared/dashboards/metric-expand';
 import { mergeMetricResults, type EarlierAnswers } from '@socio/shared/dashboards/metric-merge';
@@ -36,7 +37,7 @@ import {
     type ResolveContext,
     type SourceQuery,
 } from '@socio/shared/dashboards/resolve';
-import { bucketsOf, todayIn } from '@socio/shared/dataset-query/dates';
+import { bucketCuts, bucketsOf, todayIn } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import {
     specSegments,
@@ -140,6 +141,20 @@ export function mergeResults(main: SpecResult, comparisons: SpecResult, bucket?:
     const known = new Set(main.columns.map((c) => c.name));
     const added: SpecColumn[] = comparisons.columns.filter((c) => !known.has(c.name));
 
+    /** A window's dates by its label; the display window's columns have none. */
+    const rangeOf = (label: string | undefined) =>
+        (label === undefined ? main.window : comparisons.windows?.find((window) => window.label === label)) ?? null;
+    const cutsOf = (values: SpecRow['values']) =>
+        bucket &&
+        bucketCuts(
+            [...main.columns, ...added].flatMap(({ name, role, window }) => {
+                const start = values[name];
+                return role === 'time' && typeof start === 'string' ? [{ window, start, range: rangeOf(window) }] : [];
+            }),
+            bucket,
+            main.today,
+        );
+
     const mergeRows = (mine: SpecRow[], others: SpecRow[]): SpecRow[] => {
         const first = byPeriod ? firstDay(mine) : undefined;
         const place = (row: SpecRow): SpecCell =>
@@ -159,14 +174,21 @@ export function mergeResults(main: SpecResult, comparisons: SpecResult, bucket?:
             for (const c of added) {
                 values[c.name] = c.role === 'period' ? period : (other?.values[c.name] ?? null);
             }
-            return { ...row, values };
+            // Worked out again: a whole bucket's days are told only beside one that is cut.
+            const { cut: _, ...rest } = row;
+            const cut = cutsOf(values);
+            return { ...rest, values, ...(cut ? { cut } : {}) };
         });
         for (const other of theirs.values()) {
             const values: Record<string, SpecCell> = {};
             for (const c of [...main.columns, ...added]) {
                 values[c.name] = other.values[c.name] ?? null;
             }
-            out.push({ values, ...(other.partial ? { partial: other.partial } : {}) });
+            out.push({
+                values,
+                ...(other.partial ? { partial: other.partial } : {}),
+                ...(other.cut ? { cut: other.cut } : {}),
+            });
         }
         return out;
     };
@@ -255,13 +277,25 @@ function earlierOf(
 }
 
 /**
+ * Why figures read in several parts can't be shown: first what they can't
+ * read, then what fails, and "busy" only when nothing else is wrong. A client
+ * keeps the last figures through "busy", never through the others.
+ */
+export function refusalOf(answers: readonly Answer[]): NotRun | undefined {
+    const refused = answers.flatMap((answer) => (answer.status === 'ok' ? [] : [answer]));
+    return (
+        refused.find((answer) => answer.status === 'no_access') ??
+        refused.find((answer) => answer.status === 'error' && !isNotNow(answer.code)) ??
+        refused[0]
+    );
+}
+
+/**
  * The figures of a query over metrics from what each of its reads answered, and
  * then each again over the earlier dates; without all of them, why not.
  */
 function mergedAnswer(plan: MetricPlan, answers: readonly Answer[], earlier: Earlier | undefined): Answer {
-    const refused = answers.filter((answer) => answer.status !== 'ok');
-    // Trying again helps with what failed, never with what they can't read.
-    const why = refused.find((answer) => answer.status === 'no_access') ?? refused[0];
+    const why = refusalOf(answers);
     const results = answers.flatMap((answer) => (answer.status === 'ok' ? [answer.result] : []));
     return (
         why ?? {
@@ -658,9 +692,10 @@ export class DashboardRuns {
             const value = result.rows[0]?.values[name];
             return typeof value === 'string' && /^-?\d+$/.test(value) ? Number(value) : figure(result, name);
         };
+        const why = refusalOf(sides.map(({ answer }) => answer));
         for (const { side, answer } of sides) {
             if (answer.status !== 'ok') {
-                if (reason === undefined) {
+                if (answer === why) {
                     if (answer.status === 'no_access') {
                         reason = `You can’t read the source "${answer.source}".`;
                         reasonCode = 'no_access';
@@ -671,6 +706,9 @@ export class DashboardRuns {
                     } else if (answer.code === DASHBOARD_RUN_CODES.rateLimited) {
                         reason = 'Too many queries just now. Wait a minute, then try again.';
                         reasonCode = 'rate_limited';
+                    } else if (answer.code === DASHBOARD_RUN_CODES.analyticsBusy) {
+                        reason = 'Too much is being asked for right now. Try again in a moment.';
+                        reasonCode = 'busy';
                     } else {
                         reason = 'Its query didn’t run.';
                         reasonCode = 'query_failed';
