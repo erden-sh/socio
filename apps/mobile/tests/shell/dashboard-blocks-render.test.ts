@@ -340,6 +340,28 @@ describe('a table at a phone’s width (#349)', () => {
         expect(grid.props.style.width).toBeGreaterThan(280);
     });
 
+    it('marks a period that isn’t whole with an asterisk, which a screen reader says as a word', () => {
+        const table = views().find((view) => view.name === 'by_region')!;
+        const marked =
+            table.kind === 'table'
+                ? {
+                      ...table,
+                      table: {
+                          ...table.table!,
+                          rows: table.table!.rows.map((row, i) =>
+                              i === 0 ? { ...row, label: 'Dec 2026', partial: true } : row,
+                          ),
+                      },
+                  }
+                : table;
+        const [first, second] = labels(laidOut(marked, 323), 'dashboard-row-by_region-');
+        expect(first!.props.children).toBe('Dec 2026*');
+        expect(first!.props.accessibilityLabel).toBe(
+            JSON.stringify({ key: 'app.dashboards:table.partial-row', values: { label: 'Dec 2026' } }),
+        );
+        expect(second!.props.accessibilityLabel).toBeUndefined();
+    });
+
     it('keeps a detail row’s name on one line too, its tag under it', () => {
         const base = views().find((view) => view.name === 'by_region');
         const key = base?.kind === 'table' ? base.table!.rows[1]!.key : '';
