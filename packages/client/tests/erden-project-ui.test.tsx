@@ -22,6 +22,7 @@ let refusal: Response | undefined;
 let archivedAt: number | null;
 let now: Record<string, string>;
 let latest: number;
+let unlisted: boolean;
 let host: HTMLDivElement;
 let root: Root;
 let router: ReturnType<typeof createMemoryRouter>;
@@ -32,9 +33,13 @@ beforeEach(() => {
     archivedAt = null;
     now = NOW;
     latest = 3;
+    unlisted = false;
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
         const url = new URL(String(input), 'https://socio.example.com');
         if (url.pathname.endsWith('/saves')) {
+            if (unlisted) {
+                return Response.json({ error: 'Down.' }, { status: 503 });
+            }
             return Response.json({
                 saves: [
                     { revision: 3, savedByName: 'Ada', savedAt: Date.UTC(2026, 10, 9, 12) },
@@ -162,11 +167,13 @@ it('tries again when the project couldn’t be read', async () => {
     expect(lines()).toHaveLength(3);
 });
 
-it('takes the newest save for no earlier one, though the project was archived since', async () => {
-    latest = 4;
+it('says that a save is no longer the newest, also when the list of saves can’t be read again', async () => {
     await show('/erden/p1?save=3');
     expect(host.querySelector('[data-slot="erden-earlier"]')).toBeNull();
-    await press(/Someone no longer here/);
+    latest = 4;
+    unlisted = true;
+    await act(() => refreshShown());
+    expect(host.querySelector('[data-slot="erden-saves"]')!.textContent).toContain('Ada');
     expect(host.querySelector('[data-slot="erden-earlier"]')).not.toBeNull();
 });
 
