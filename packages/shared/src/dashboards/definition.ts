@@ -672,21 +672,22 @@ function definitionBytes(input: unknown): number {
 /** The most bytes a stored definition takes: the limit, with room for the longest `$schema` and its key. */
 export const STORED_DEFINITION_BYTES = DASHBOARD_LIMITS.bytes + 4 * SCHEMA_REF_MAX + 64;
 
-/** Whether `input` is a definition a save accepts, with every problem at once. */
-export function checkDashboardDefinition(input: unknown): DefinitionCheck {
+/** Why `input` can't be read as a definition at all: JSON no definition has (`hostileJson`), or too much of it. */
+export function unreadableDefinition(input: unknown): SpecProblem | null {
     const hostile = hostileJson(input);
     if (hostile) {
-        return { ok: false, problems: [hostile] };
+        return hostile;
     }
-    if (definitionBytes(input) > DASHBOARD_LIMITS.bytes) {
-        return {
-            ok: false,
-            problems: [
-                coded('$', 'dashboard_too_large', 'Keep a dashboard under 256 KB.', {
-                    kb: DASHBOARD_LIMITS.bytes / 1024,
-                }),
-            ],
-        };
+    return definitionBytes(input) > DASHBOARD_LIMITS.bytes
+        ? coded('$', 'dashboard_too_large', 'Keep a dashboard under 256 KB.', { kb: DASHBOARD_LIMITS.bytes / 1024 })
+        : null;
+}
+
+/** Whether `input` is a definition a save accepts, with every problem at once. */
+export function checkDashboardDefinition(input: unknown): DefinitionCheck {
+    const unreadable = unreadableDefinition(input);
+    if (unreadable) {
+        return { ok: false, problems: [unreadable] };
     }
     const parsed = dashboardDefinition.safeParse(input);
     if (!parsed.success) {
