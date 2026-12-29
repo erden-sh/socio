@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.79.1 (2026-12-29)
 
 Steps a socio couldn't complete now show in the chat as failed with the reason, and checking a dashboard too often says so instead of failing. Asking your socio to move a block on the early-access Home canvas now puts it where you asked.
 
