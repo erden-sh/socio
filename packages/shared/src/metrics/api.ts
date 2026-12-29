@@ -312,9 +312,9 @@ export interface MetricTry {
     parts: Array<{ name: string; version?: number; value: number | null; unit: AmountUnit }>;
     /** A ratio's parts that leave something out, by the versions counted: what the ratio itself leaves out. */
     partsLeaveOut?: Array<MetricPin & { leavesOut: string[] }>;
-    /** With `bucket`: the figure of every step (`metrics.too_many_steps` when they are too many), by its first day. A balance's is its value at the step's end (`sample`), and today's step its value now. */
+    /** With `bucket`: the figure of every step (`metrics.too_many_steps` when they are too many), by its first day. A definition tried has none for a balance; a saved one's (`MetricFigure`) are its values at the end of each step (`sample`), and today's step its value now. */
     series?: Array<{ from: string; value: number | null; sample?: SampleNote } & Pick<MetricTry, 'empty' | 'missing'>>;
-    /** The days counted; null for a balance. */
+    /** The days counted. Null for a balance tried, or a saved one asked only for its value now: those count no days. */
     range: MetricRange | null;
     timeZone: string;
     /** Today, in `timeZone`, when `value` has a balance's value now in it. */

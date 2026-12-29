@@ -89,6 +89,7 @@ import {
     figureMeasures,
     readFigure,
     rowCounts,
+    type CountedRows,
     type Figure,
 } from '@socio/shared/metrics/figure';
 import { metricQuery } from '@socio/shared/metrics/query';
@@ -228,6 +229,17 @@ const resolvedPart = ({
     unit,
     version: standing.version,
 });
+/** What one definition's figure is read by: its query, with the counts of the rows behind its sums. */
+function countedQuery(def: MetricDefinition) {
+    const query = metricQuery(def);
+    const measures = query.measures ?? [];
+    const names = new Set(measures.map(({ name }) => name));
+    const { counts, ...counted } = rowCounts(measures, def.value!, names, [query.filter, query.source.verified]);
+    return { query, measures, counts, counted };
+}
+/** Whether the amounts a figure lacks couldn't be counted, as an answer says it. */
+const uncheckedOf = (counted: CountedRows): Pick<MetricTry, 'amountsUnchecked'> =>
+    amountsUnchecked(counted) ? { amountsUnchecked: true } : {};
 const isPublished = (version: Pick<StoredMetricVersion, 'publishedAt'>) => version.publishedAt !== null;
 
 const unitChanged = () =>
@@ -1015,12 +1027,7 @@ export class Metrics implements MetricUsesShape {
             return this.figure(reader, def, how);
         }
         const range = windowRange(how.window, how.past);
-        let unchecked = {};
-        const now = async () => {
-            const { whole, unchecked: also } = await this.figure(reader, def, how);
-            unchecked = also;
-            return whole;
-        };
+        const now = async () => (await this.figure(reader, def, how)).whole;
         try {
             const { whole, steps } = await levelHistory(
                 this.ports.samples,
@@ -1032,7 +1039,8 @@ export class Metrics implements MetricUsesShape {
             return {
                 whole: whole.figure,
                 ...(whole.note ? { note: whole.note } : {}),
-                unchecked,
+                // A sample is read by the same query as the value now, so it has the same gaps.
+                unchecked: uncheckedOf(countedQuery(def).counted),
                 parts: [],
                 ...(steps ? { steps } : {}),
                 range: { ...range, ...partial },
@@ -1044,13 +1052,8 @@ export class Metrics implements MetricUsesShape {
 
     /** One flow, distinct count or balance: its figure, its measures and its steps, from one query. */
     private async figure(reader: DataReader, def: MetricDefinition, { window, bucket, at }: Asked): Promise<Counted> {
-        const query = metricQuery(def);
+        const { query, measures, counts, counted } = countedQuery(def);
         const stepped = !!query.time && !!bucket;
-        const measures = query.measures ?? [];
-        const { counts, ...counted } = rowCounts(measures, def.value!, new Set(measures.map(({ name }) => name)), [
-            query.filter,
-            query.source.verified,
-        ]);
         const figure = (row: SpecRow['values'] | undefined) =>
             readFigure(def.metric, def.kind as Exclude<MetricKind, 'ratio'>, counted, row);
         const result = await this.run(
@@ -1072,7 +1075,7 @@ export class Metrics implements MetricUsesShape {
         const time = result.columns.find((column) => column.role === 'time')?.name;
         return {
             whole: figure(whole),
-            unchecked: amountsUnchecked(counted) ? { amountsUnchecked: true as const } : {},
+            unchecked: uncheckedOf(counted),
             parts: (def.measures ?? []).map(({ name }) => ({
                 name,
                 value: asNumber(whole?.[name]),
