@@ -733,8 +733,10 @@ describe('catching up after no answer', () => {
         expect(reader.behind()).toBe(false);
         await vi.waitFor(() => expect(fake.calls.run).toHaveLength(1));
         expect(reader.behind()).toBe(false);
+        expect(reader.state().reading).toBe(true);
         release();
         await catching;
+        expect(reader.state().reading).toBe(false);
         fake.refuse(new DashboardSourceError('failed', 'busy', 429));
         await reader.refresh();
         expect(reader.state().error?.status).toBe(429);

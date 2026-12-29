@@ -41,6 +41,7 @@ import {
     RUN_COPY,
     runCodeLine,
     runLine,
+    staleNotice,
     sourceErrorLine,
     TABLE_FIGURE_MIN,
     TABLE_GAP,
@@ -532,6 +533,29 @@ describe('the run’s line', () => {
         expect(
             runLine({ run: { at: 1 }, error: new DashboardSourceError('failed', 'x', 500), running: false })?.key,
         ).toBe('app.dashboards:page.stale');
+    });
+
+    it('tells a screen reader once that the figures are no longer current', () => {
+        const offline = new DashboardSourceError('offline', 'x');
+        const failed = new DashboardSourceError('failed', 'x', 500);
+        const run = { at: 1 };
+        const settled = { run, error: null, running: false, reading: false };
+        expect(staleNotice(null, settled)).toBeNull();
+        const said = staleNotice(null, { ...settled, error: offline });
+        expect(said).toEqual({ at: 1, line: runLine({ run, error: offline, running: false }) });
+        // The definition is answered and the run is out, or fails again, one way or the other: nothing new.
+        for (const state of [
+            { ...settled, error: offline, reading: true },
+            { ...settled, reading: true },
+            { ...settled, running: true, reading: true },
+            { ...settled, error: failed },
+        ]) {
+            expect(staleNotice(said, state)).toBe(said);
+        }
+        // Current again: the next outage is said, though no newer run came.
+        expect(staleNotice(said, settled)).toBeNull();
+        // Lost, it leaves nothing to say.
+        expect(staleNotice(said, { ...settled, run: null, error: failed })).toBeNull();
     });
 
     it('says how long ago checks ran', () => {

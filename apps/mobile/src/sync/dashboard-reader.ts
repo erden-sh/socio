@@ -99,6 +99,8 @@ export interface DashboardReadState {
     /** The definition or run is being read. */
     readonly opening: boolean;
     readonly running: boolean;
+    /** Anything is out: a read, a run or a row's detail. */
+    readonly reading: boolean;
     /** The last read's or run's failure; what shows is the copy from before it. */
     readonly error: DashboardSourceError | null;
     /** The dashboard can't be read any more (gone, refused, the flag off): nothing shows. */
@@ -208,6 +210,7 @@ const EMPTY: DashboardReadState = {
     from: 'none',
     opening: true,
     running: false,
+    reading: false,
     error: null,
     refused: null,
     open: {},
@@ -317,6 +320,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
      */
     async function whileOut<T>(work: () => Promise<T>): Promise<T> {
         out += 1;
+        // No listener is called: nothing that shows has changed yet, and the next change carries it.
+        state = { ...state, reading: true };
         try {
             return await work();
         } finally {
@@ -325,6 +330,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 const now = lacking();
                 outages += wasLacking && !now ? 1 : 0;
                 wasLacking = now;
+                set({ reading: false });
             }
         }
     }

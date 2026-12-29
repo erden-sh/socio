@@ -13,6 +13,7 @@ import {
     datasetNewRowAction,
     datasetViewAction,
     restoreChatAction,
+    restoreDashboardAction,
     restoreSpaceAction,
     tabParamsAction,
 } from '../../src/navigation/tabs';
@@ -122,7 +123,7 @@ const Page = (props: { navigation: Navigation; route: Route }) => {
     return null;
 };
 
-const PAGE_NAMES = ['Space', 'Dataset', 'DatasetView', 'DatasetNewRow', 'Chat'];
+const PAGE_NAMES = ['Space', 'Dataset', 'DatasetView', 'DatasetNewRow', 'Chat', 'Dashboards', 'Dashboard'];
 
 /** A tab's stack: its root, then the pages the shell's tab stacks hold (tab-stack.tsx). */
 const tabStack = (tab: string, kept: (focused: boolean) => AnyAction | null) => () =>
@@ -289,6 +290,18 @@ describe('a tab’s stack after its route’s params change (socio-152)', () => 
             'DatasetView',
             'DatasetNewRow',
         ]);
+    });
+
+    it('opens a restored dashboard over its list, and keeps the list once Back leads there', () => {
+        const app = mount('en-US', (focused) => restoreDashboardAction('db1', focused));
+        expect(app.stackOf('More')).toEqual([
+            { name: 'MoreRoot', params: undefined },
+            { name: 'Dashboards', params: undefined },
+            { name: 'Dashboard', params: { id: 'db1' } },
+        ]);
+        app.dispatch('Dashboard', { type: 'GO_BACK' });
+        act(() => app.app.setLanguage('en-XA'));
+        expect(app.stackOf('More').map((page) => page.name)).toEqual(['MoreRoot', 'Dashboards']);
     });
 
     it('still opens a restored Space when the words change before the Spaces tab has mounted', () => {

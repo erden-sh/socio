@@ -62,9 +62,18 @@ vi.mock('@react-navigation/native', () => {
     const navigation = { isFocused: () => native.focused, dispatch: vi.fn() };
     return { useNavigation: () => navigation };
 });
-const bar = vi.hoisted(() => ({ right: [] as { id: string; menu?: { onAction: (name: string) => void } }[] }));
+const bar = vi.hoisted(() => ({
+    title: '',
+    right: [] as { id: string; menu?: { onAction: (name: string) => void } }[],
+}));
+const last = vi.hoisted(() => ({ screen: '' }));
+const timed = vi.hoisted(() => ({ frames: [] as [string, boolean][] }));
+vi.mock('../../src/platform/cold-start', () => ({
+    useFirstFrameWithData: (screen: string, hasData: boolean) => timed.frames.push([screen, hasData]),
+}));
 vi.mock('../../src/navigation/native-bar', () => ({
-    useNativeBar: (shown: { right?: typeof bar.right }) => {
+    useNativeBar: (shown: { title: string; right?: typeof bar.right }) => {
+        bar.title = shown.title;
         bar.right = shown.right ?? [];
     },
 }));
@@ -95,7 +104,9 @@ vi.mock('../../src/screens/shell-parts', () => ({
     ListRow: 'ListRow',
     Section: 'Section',
     StatusBanners: 'StatusBanners',
-    useRememberScreen: () => {},
+    useRememberScreen: (screen: string) => {
+        last.screen = screen;
+    },
 }));
 vi.mock('../../src/i18n/use-t', async () => {
     const { en } = await import('../helpers/words');
@@ -435,6 +446,56 @@ describe('a refused publish', () => {
     });
 });
 
+describe('a dashboard lost while it shows', () => {
+    it('leaves no title, in the bar or for a screen reader, and is no longer the last screen', async () => {
+        const kept = { dashboard: { dashboard: published }, params: {}, asked: null, run: null, open: {}, details: {} };
+        const definition = { title: published.title, blocks: {}, layout: { rows: [] } };
+        const open = { ...kept, definition, error: null, refused: null, running: false, unreadable: false };
+        const error = new DashboardSourceError('refused', 'x', 404, DASHBOARD_ROUTE_CODES.notFound);
+        const lost = { ...open, dashboard: null, definition: null, error, refused: error };
+        let state: object = { ...open, dashboard: null, definition: null };
+        const listeners = new Set<() => void>();
+        readers.set('db1', {
+            state: () => state,
+            subscribe: (listener: () => void) => {
+                listeners.add(listener);
+                return () => listeners.delete(listener);
+            },
+            open: async () => {},
+            close: () => {},
+        });
+        live.scope = {
+            fetch: vi.fn(),
+            pages: { dashboards: null },
+            scheduler: { onAnswered: () => () => {} },
+        };
+        await act(async () => {
+            renderer = create(
+                h(DashboardScreen, { route: { params: { id: 'db1' } } } as unknown as Parameters<
+                    typeof DashboardScreen
+                >[0]),
+            );
+        });
+        // A start onto it is timed by its own first frame, once its copy is drawn.
+        expect(timed.frames.at(-1)).toEqual(['Dashboard', false]);
+        act(() => {
+            state = open;
+            listeners.forEach((listener) => listener());
+        });
+        expect(timed.frames.at(-1)).toEqual(['Dashboard', true]);
+        expect(bar.title).toBe('Acme sales');
+        expect(last.screen).toBe('Dashboard/db1');
+        act(() => {
+            state = lost;
+            listeners.forEach((listener) => listener());
+        });
+        expect(byId('dashboard-refused')).toBeDefined();
+        expect(bar).toEqual({ title: 'Dashboards', right: [] });
+        expect(last.screen).toBe('Dashboards');
+        expect(JSON.stringify(renderer!.toJSON())).not.toContain('Acme sales');
+    });
+});
+
 describe('the list under the screen', () => {
     it('moves a dashboard to where an action left it', async () => {
         const list: DashboardListResponse = { schema: 1, dashboards: [published] };
@@ -551,6 +612,54 @@ describe('the list under the screen', () => {
 });
 
 describe('an open dashboard', () => {
+    it('tells a screen reader once that its figures are offline, over tries that fail again', async () => {
+        const run = { at: Date.UTC(2026, 11, 2, 15), version: 3, blocks: {}, params: {} };
+        const settled = {
+            ...{ dashboard: { dashboard: published }, params: {}, asked: null, run, open: {}, details: {} },
+            definition: { title: published.title, blocks: {}, layout: { rows: [] } },
+            ...{ error: null, refused: null, running: false, reading: false, unreadable: false },
+        };
+        let state: object = settled;
+        const listeners = new Set<() => void>();
+        readers.set('db1', {
+            state: () => state,
+            subscribe: (listener: () => void) => {
+                listeners.add(listener);
+                return () => listeners.delete(listener);
+            },
+            open: async () => {},
+            close: () => {},
+        });
+        live.scope = {
+            fetch: vi.fn(),
+            pages: { dashboards: null },
+            scheduler: { onAnswered: () => () => {} },
+        };
+        const show = (next: object) =>
+            act(() => {
+                state = { ...settled, ...next };
+                listeners.forEach((listener) => listener());
+            });
+        said.lines = [];
+        await act(async () => {
+            renderer = create(h(DashboardScreen, { route: { params: { id: 'db1' } } } as never));
+        });
+        expect(said.lines).toEqual([]);
+        const error = new DashboardSourceError('offline', 'x');
+        show({ error });
+        const line = byId('dashboard-offline')!.props.children as string;
+        expect(said.lines).toEqual([line]);
+        show({ reading: true });
+        show({ reading: true, running: true });
+        show({ error });
+        expect(said.lines).toEqual([line]);
+        // Answered, with a new time: not said. The next outage is.
+        show({ run: { ...run, at: run.at + 3_600_000 } });
+        expect(said.lines).toHaveLength(1);
+        show({ error, run: { ...run, at: run.at + 3_600_000 } });
+        expect(said.lines).toHaveLength(2);
+    });
+
     it.each([true, false])('catches up when the server answers, only if it is behind (%s)', async (behind) => {
         const listeners = new Set<() => void>();
         const state = { dashboard: null, definition: null, params: {}, asked: null, run: null, open: {}, details: {} };

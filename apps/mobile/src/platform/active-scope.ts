@@ -1,7 +1,13 @@
 import { setFileProtection } from '../../modules/socio-device';
 import { cacheSize, prepareWorkspaceFolders, type Store, workspaceLayout, type WorkspaceSummary } from '../data';
 import { rootGate, rootState } from '../navigation/root-gate';
-import { preloadKeptChat, preloadKeptIssue, preloadKeptPage, preloadKeptSpace } from '../shell/last-screen';
+import {
+    preloadKeptChat,
+    preloadKeptDashboard,
+    preloadKeptIssue,
+    preloadKeptPage,
+    preloadKeptSpace,
+} from '../shell/last-screen';
 import { createActiveScope } from '../sync/active-scope';
 import { followBackgroundGrace } from '../sync/background-grace';
 import { chatManageKinds } from '../sync/chat-manage';
@@ -204,6 +210,7 @@ export const activeScope = createActiveScope({
         await preloadKeptChat(scope, (error) => console.warn('[chat] the kept chat did not load', error));
         await preloadKeptPage(scope, (error) => console.warn('[pages] the kept page did not load', error));
         await preloadKeptSpace(scope, (error) => console.warn('[pages] the kept Space did not load', error));
+        await preloadKeptDashboard(scope, (error) => console.warn('[dashboards] the kept one did not load', error));
         await preloadKeptIssue(scope, (error) => console.warn('[issues] the kept issue did not load', error));
         return scope;
     },
