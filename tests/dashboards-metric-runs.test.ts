@@ -1037,6 +1037,11 @@ it('explains a figure over HTTP to who has metrics, and isn’t there for anyone
     expect(explain.mock.calls[0]![3]).toBeInstanceOf(AbortSignal);
     expect(await f.alice(path, { ...body, metric: 'refunds' }, 400)).toMatchObject({ code: 'dashboards.no_metric' });
     expect(await f.alice(path, { ...body, rows: 5 }, 400)).toMatchObject({ code: 'dashboards.bad_request' });
+    const rows = vi.spyOn(Dashboards.prototype, 'explainRows');
+    expect(await f.alice(`${path}/rows`, body)).toMatchObject({ answer: { status: 'ok', dates: [{ field: 'day' }] } });
+    expect(rows.mock.calls[0]![3]).toBeInstanceOf(AbortSignal);
+    expect(await f.alice(`${path}/rows`, { ...body, read: 2 }, 400)).toMatchObject({ code: 'dashboards.bad_request' });
     f.metricsOff();
     expect(await f.alice(path, body, 404)).toMatchObject({ code: 'flags.unavailable' });
+    expect(await f.alice(`${path}/rows`, body, 404)).toMatchObject({ code: 'flags.unavailable' });
 });

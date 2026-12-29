@@ -7,7 +7,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { sqliteData } from '@socio/data/open';
 import type { BlockAnswer } from '@socio/shared/dashboards/api';
-import type { ExplainedFigure } from '@socio/shared/dashboards/explain';
+import type { ExplainedFigure, ExplainedRows } from '@socio/shared/dashboards/explain';
+import { addsUp, rowAmounts } from '@socio/shared/dashboards/explain-rows';
 import type { MetricPlan } from '@socio/shared/dashboards/metric-expand';
 
 import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboards.js';
@@ -46,13 +47,17 @@ const ROWS = [
 ];
 const NOVEMBER = { between: ['2025-11-01', '2025-11-30'] };
 
-async function world() {
-    const f = await metricsWorld(cleanup, ROWS);
+async function world(stored = ROWS) {
+    const f = await metricsWorld(cleanup, stored);
     const flag = { on: true };
     const dashboards = new Dashboards({
         repo: new SqliteDashboards(sqliteData(f.db)),
         spaces: { spaces: () => [{ id: 's1' }], readsSpace: () => true, editsSpace: () => true } as never,
         specs: f.specs,
+        views: {
+            list: (...asked) => f.data.tableViews.list(...asked),
+            get: (...asked) => f.data.tableViews.get(...asked),
+        },
         metrics: { on: () => flag.on, used: (...asked) => f.service.used(...asked), unrecorded: async () => [] },
         workspaceTimeZone: () => 'UTC',
     });
@@ -74,6 +79,8 @@ async function world() {
     };
     const explain = (id: string, metric: string, who = 'alice', params?: Json) =>
         dashboards.explain(who, id, { block: 'b', metric, ...(params ? { params } : {}) } as never);
+    const rows = async (id: string, metric: string, more: Json = {}, who = 'alice') =>
+        (await dashboards.explainRows(who, id, { block: 'b', metric, ...more } as never)).answer;
     /** Its figure, which is the one its block shows. */
     const figure = async (id: string, metric: string, params?: Json) => {
         const { answer } = await explain(id, metric, 'alice', params);
@@ -89,7 +96,7 @@ async function world() {
         measures: [flowMetric(f.sales).measures[0], refundsMetric(f.sales).measures[0]],
         value: { sub: ['charges', 'refunded'] },
     });
-    return { ...f, dashboards, flag, make, explain, figure, net };
+    return { ...f, dashboards, flag, make, explain, rows, figure, net };
 }
 
 it('takes a figure apart: what it is made of, over which rows, and what it leaves out', async () => {
@@ -158,6 +165,101 @@ it('gives the rows behind a block’s figure as the person asking, in one audite
     const secret = await f.make(['secret_sales'], { metric: 'secret_sales', window: NOVEMBER });
     expect(await behind(secret)).toMatchObject({ status: 'ok' });
     expect(await behind(secret, 'bob')).toEqual({ status: 'no_access', source: 'payments' });
+});
+
+it('lists the rows behind a figure, with their names, dates and amounts and nothing else of them', async () => {
+    const f = await world();
+    await published(f, f.net);
+    const id = await f.make(['net_sales'], { metric: 'net_sales', window: NOVEMBER });
+    const reads = () => Number(f.db.prepare("SELECT count(*) AS n FROM data_audit WHERE action = 'query'").get()!.n);
+    const before = reads();
+    const listed = (await f.rows(id, 'net_sales')) as ExplainedRows;
+    expect(reads() - before).toBe(1);
+    // Its first text is `kind`, and `id` is its key.
+    expect(listed).toMatchObject({
+        title: { field: 'kind', kind: 'text' },
+        key: [{ field: 'id' }],
+        dates: [{ field: 'paid_on', kind: 'datetime' }],
+        total: { rows: 3, counted: 3 },
+        ...{ truncated: false, timeZone: 'UTC' },
+    });
+    expect(listed.rows).toEqual([
+        { values: { kind: 'refund', paid_on: '2025-11-03T00:00:00Z' }, brings: { refunded: '25000' }, counted: true },
+        { values: { kind: 'charge', paid_on: '2025-11-02T00:00:00Z' }, brings: { charges: '50050' }, counted: true },
+        { values: { kind: 'charge', paid_on: '2025-11-01T00:00:00Z' }, brings: { charges: '100000' }, counted: true },
+    ]);
+    const { reads: made } = await f.figure(id, 'net_sales');
+    expect(listed.rows.map((row) => rowAmounts(made[0]!, row)[0]!.value)).toEqual(['-25000', '50050', '100000']);
+    expect(addsUp(made[0]!, listed)).toBe(true);
+});
+
+it('names a row by the title of the view a person used last, and by its key when that is empty', async () => {
+    const f = await world([...ROWS, row('p6', 'charge', 700, '2025-11-04', { region: ' ' })]);
+    await published(f, f.net);
+    const id = await f.make(['net_sales'], { metric: 'net_sales', window: NOVEMBER });
+    const views = f.data.tableViews;
+    const { view } = views.create('alice', f.sales, 'payments', {
+        schema: 1,
+        definition: {
+            ...{ schema: 1, dataset: f.sales, table: 'payments', name: 'By region', layout: 'table' },
+            ...{ visibility: 'personal', query: {}, fields: [{ field: 'kind' }], options: { titleField: 'region' } },
+        },
+    });
+    // Opening it is what makes it the last one used.
+    await views.rows('alice', f.sales, 'payments', view.id, { schema: 1 }, 'UTC');
+    await vi.waitFor(() =>
+        expect(views.list('alice', f.sales, 'payments', 1)).toMatchObject({ lastUsedViewId: view.id }),
+    );
+    const listed = (await f.rows(id, 'net_sales')) as ExplainedRows;
+    expect(listed.title).toMatchObject({ field: 'region' });
+    expect(listed.rows.map(({ values: { paid_on: _, ...names } }) => names)).toEqual([
+        { id: 'p6' },
+        { region: 'north' },
+        { region: 'south' },
+        { region: 'north' },
+    ]);
+});
+
+it('gives a ratio’s two lists, one at a time, and neither to who can’t read both', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.ledger, 'gross_sales'));
+    await published(f, refundsMetric(f.sales));
+    await make(f, ratioMetric());
+    await publishMetric(f, 'refund_rate', 1, 1);
+    const id = await f.make(['refund_rate'], { metric: 'refund_rate', window: NOVEMBER });
+    expect(await f.rows(id, 'refund_rate')).toMatchObject({ rows: [{ brings: { refunded: '25000' } }] });
+    expect(await f.rows(id, 'refund_rate', { read: 1 })).toMatchObject({
+        rows: [{ brings: { charges: '50050' } }, { brings: { charges: '100000' } }],
+    });
+    // Bob reads the refunds, not the sales they are divided by.
+    for (const read of [0, 1]) {
+        const told = await f.rows(id, 'refund_rate', { read }, 'bob');
+        expect(told).toEqual({ status: 'no_access', source: expect.stringMatching(/^payments(_2)?$/) });
+    }
+    const alone = await f.make(['refunds'], { metric: 'refunds', window: NOVEMBER });
+    await expect(f.rows(alone, 'refunds', { read: 1 })).rejects.toMatchObject({ code: 'dashboards.no_metric' });
+    await expect(f.rows(alone, 'gross_sales')).rejects.toMatchObject({ code: 'dashboards.no_metric' });
+});
+
+it('lists no rows when access ends, or the unit changes, while they are read', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    const id = await f.make(['gross_sales'], { metric: 'gross_sales', window: NOVEMBER });
+    expect(await f.rows(id, 'gross_sales', {}, 'bob')).toMatchObject({ status: 'ok' });
+    const run = f.specs.run.bind(f.specs);
+    const meanwhile = (work: () => Promise<unknown>) =>
+        vi.spyOn(f.specs, 'run').mockImplementationOnce(async (...asked) => {
+            const result = await run(...asked);
+            await work();
+            return result;
+        });
+    meanwhile(async () => f.share(f.sales, false));
+    expect(await f.rows(id, 'gross_sales', { fresh: true }, 'bob')).toEqual({
+        status: 'no_access',
+        source: 'payments',
+    });
+    meanwhile(() => f.declare(f.sales, 'amount_cents', { kind: 'currency', settings: { currency: 'EUR' } }, 1));
+    expect(await f.rows(id, 'gross_sales', { fresh: true })).toMatchObject({ code: 'dashboards.figure_changed' });
 });
 
 it('explains a chart over all it shows, as its parameters narrow it', async () => {

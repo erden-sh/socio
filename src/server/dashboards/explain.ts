@@ -8,10 +8,12 @@
 import type { DashboardDefinition, ReadDefinition } from '@socio/shared/dashboards/definition';
 import {
     EXPLAIN_LIMITS,
+    type ExplainedField,
     type ExplainedFigure,
     type ExplainedLeftOut,
     type ExplainedMetric,
     type ExplainedRead,
+    type ExplainedRows,
 } from '@socio/shared/dashboards/explain';
 import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-expand';
 import { mergeMetricResults } from '@socio/shared/dashboards/metric-merge';
@@ -19,10 +21,15 @@ import { bothFilters, type MetricQueryForm } from '@socio/shared/dashboards/metr
 import { resolveBlockQuery, type ParamValues, type ResolveContext } from '@socio/shared/dashboards/resolve';
 import type { SpecCell, SpecColumn, SpecResult } from '@socio/shared/dataset-query/result';
 import type { BaseMeasure, FilterNode } from '@socio/shared/dataset-query/spec';
+import type { FieldDisplay } from '@socio/shared/dataset-views/contract';
+import { cellItems } from '@socio/shared/dataset-views/format';
+import { resolveTitleField } from '@socio/shared/dataset-views/presentation';
+import { DATASET_VIEWS_SCHEMA } from '@socio/shared/dataset-views/schema';
 import { fitsQuery, readFigure } from '@socio/shared/metrics/figure';
+import type { RowsBehind } from '@socio/shared/metrics/rows-behind';
 import type { AmountUnit, ResolvedPart } from '@socio/shared/metrics/units';
 
-import type { DataReader, DataSpecsShape } from '../dataspace/contract.js';
+import type { DataReader, DataSpecsShape, DataTableViewsShape } from '../dataspace/contract.js';
 import type { MetricStanding, UsedMetric } from '../metrics/contract.js';
 
 import type { NotRun } from './metric-reads.js';
@@ -88,6 +95,64 @@ function whole(read: MetricRead, measures: readonly BaseMeasure[], verified: Fil
             ...read,
             query: { ...query, measures: [...own, ...more], ...(time ? { time: { field: time.field } } : {}) },
         } as MetricRead,
+    };
+}
+
+/** The reads a figure of a block is made of: its own, or the two a ratio divides, in that order. */
+export const readsBehind = ({ figures, reads }: MetricPlan, metric: string): MetricRead[] => {
+    const figure = figures.find((one) => one.metric === metric)!;
+    return ('read' in figure ? [figure.read] : [figure.numerator, figure.denominator]).map((place) => reads[place]!);
+};
+
+/** The rows as they are shown: each by its title in the view of the table this person used last, else by its key. */
+export function explainedRows(
+    views: Pick<DataTableViewsShape, 'list' | 'get'> | undefined,
+    who: DataReader,
+    { definition }: ResolvedPart,
+    { rows, total, truncated, users, timeZone, at }: RowsBehind,
+): ExplainedRows {
+    const { dataset, table } = definition.source as { dataset: string; table: string };
+    const field = definition.time?.field;
+    const datedBy = field === undefined ? [] : typeof field === 'string' ? [field] : field.coalesce;
+    let fields: FieldDisplay[] = [];
+    let titled: string | null = null;
+    if (views) {
+        const { lastUsedViewId } = views.list(who, dataset, table, DATASET_VIEWS_SCHEMA);
+        const used = views.get(who, dataset, table, lastUsedViewId, DATASET_VIEWS_SCHEMA);
+        fields = used.fields.filter((one) => !one.missing);
+        titled = resolveTitleField(used.view, fields);
+    }
+    const shown = ({ field, label, kind, fallback, settings }: FieldDisplay): ExplainedField => ({
+        ...{ field, label, kind, fallback, settings },
+    });
+    const title = fields.find((one) => one.field === titled && !one.isKey);
+    const key = fields.filter((one) => one.isKey);
+    const blank = (value: SpecCell | undefined) => (value ?? '') === '' || (typeof value === 'string' && !value.trim());
+    const named = [...(title ? [title] : []), ...key].filter(({ kind }) => kind === 'person' || kind === 'people');
+    const people = new Set<string>();
+    const listed = rows.map(({ values, brings, counted }) => {
+        const names = title && !blank(values[title.field]) ? [title] : key;
+        const date = datedBy.find((name) => !blank(values[name]));
+        for (const { field } of named) {
+            if (names.some((one) => one.field === field)) {
+                cellItems(values[field]).forEach((id) => people.add(String(id)));
+            }
+        }
+        const columns = [...names.map((one) => one.field), ...(date === undefined ? [] : [date])];
+        return { values: Object.fromEntries(columns.map((name) => [name, values[name] ?? null])), brings, counted };
+    });
+    const known = Object.entries(users ?? {}).filter(([id]) => people.has(id));
+    return {
+        status: 'ok',
+        ...(title ? { title: shown(title) } : {}),
+        key: key.map(shown),
+        dates: datedBy.flatMap((name) => fields.filter((one) => one.field === name).map(shown)),
+        rows: listed,
+        total,
+        truncated,
+        ...(known.length ? { users: Object.fromEntries(known) } : {}),
+        timeZone,
+        at,
     };
 }
 

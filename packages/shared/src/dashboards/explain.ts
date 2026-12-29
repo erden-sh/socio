@@ -7,10 +7,12 @@
  */
 import { z } from 'zod';
 
-import type { EmptyReason, MissingAmounts, SpecCell } from '../dataset-query/result.js';
+import type { EmptyReason, MissingAmounts, SpecCell, SpecResult } from '../dataset-query/result.js';
 import type { BaseMeasure, FilterNode, MeasureExpr } from '../dataset-query/spec.js';
+import type { FieldDisplay } from '../dataset-views/contract.js';
 import type { MetricRange } from '../metrics/api.js';
 import type { MetricDefinition, MetricKind } from '../metrics/definition.js';
+import type { RowBehind, RowsBehind } from '../metrics/rows-behind.js';
 import type { AmountUnit, MetricUnit } from '../metrics/units.js';
 
 import type { BlockAnswer } from './api.js';
@@ -105,6 +107,43 @@ export interface DashboardExplainResponse {
     metric: ExplainedMetric | null;
     /** The figure, or why there is none, as the block says it. */
     answer: ExplainedFigure | Exclude<BlockAnswer, { status: 'ok' }>;
+}
+
+export const dashboardExplainRowsBody = dashboardExplainBody.extend({
+    /** Whose rows: a ratio's divisor is 1 (`ExplainedFigure.reads`). */
+    read: z.number().int().min(0).max(1).default(0),
+});
+export type DashboardExplainRowsBody = z.input<typeof dashboardExplainRowsBody>;
+
+/** A column of the table, with what it takes to show its values (`formatCell`). */
+export type ExplainedField = Pick<FieldDisplay, 'field' | 'label' | 'kind' | 'fallback' | 'settings'>;
+
+/** A row behind a figure: what names it, its date and what it brings, and none of its other columns. */
+export interface ExplainedRow extends Pick<RowBehind, 'brings' | 'counted'> {
+    /** Its title, or its key when it has none; and the date it counts on. By field. */
+    values: Record<string, SpecCell>;
+}
+
+/** The rows one read of a figure is made of (`RowsBehind`), in their order. */
+export interface ExplainedRows extends Pick<RowsBehind, 'total' | 'truncated' | 'timeZone' | 'at'> {
+    status: 'ok';
+    /** What the table's view titles a row by; absent when that is its key, or nothing. */
+    title?: ExplainedField;
+    /** What tells a row without a title apart; empty for a table without a key. */
+    key: ExplainedField[];
+    /** The dates a row may count on, of which it has the first that isn't empty; none for a level. */
+    dates: ExplainedField[];
+    rows: ExplainedRow[];
+    /** The people its titles and keys name, by id. */
+    users?: SpecResult['users'];
+}
+
+/** The answer to `POST /dashboards/:id/explain/rows`: one read, so one line of the audit, per list. */
+export interface DashboardExplainRowsResponse {
+    schema: typeof DASHBOARDS_SCHEMA;
+    /** The dashboard's version that was read. */
+    version: number;
+    answer: ExplainedRows | Exclude<BlockAnswer, { status: 'ok' }>;
 }
 
 export const EXPLAIN_LIMITS = {

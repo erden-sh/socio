@@ -47,6 +47,7 @@ export function dashboardsService({ db, services }: Pick<ModuleContext, 'db' | '
                 socioReads: (threadId, spaceId, dotId) => conversations.socioReads(threadId, spaceId, dotId),
             },
             specs: services.get(DataSpecs),
+            views: services.get(DataTableViews),
             metrics: {
                 on: (userId) => services.get(Flags).enabled('metrics', userId),
                 used: (...asked) => services.get(MetricUses).used(...asked),
