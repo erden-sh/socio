@@ -507,13 +507,7 @@ export class MetricSampler {
         return (isChoice) => {
             const known = rows.filter((row) => isChoice(row[split] ?? null));
             const others = rows.filter((row) => !isChoice(row[split] ?? null));
-            const adds = measures.every((m) => !('op' in m) || m.op === 'sum' || m.op === 'count');
-            const other = adds
-                ? addedUp(
-                      others,
-                      [...measures, ...counts].map(({ name }) => name),
-                  )
-                : undefined;
+            const other = addedUp(others, [...measures, ...counts]);
             if (others.length && !other) {
                 return none('other_values');
             }

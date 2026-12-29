@@ -8,6 +8,9 @@
  */
 import type { FieldKind } from '../dataset-query/kinds.js';
 import type { SpecCell } from '../dataset-query/result.js';
+import type { QueryMeasure } from '../dataset-query/spec.js';
+
+import { exprValue } from './figure.js';
 
 /** The bounds of a day's samples. */
 export const METRIC_SAMPLE_LIMITS = {
@@ -67,24 +70,43 @@ export function sampleSplits(
 }
 
 /**
- * Several groups' rows of a level's own query as one, each column added up;
- * undefined when that isn't exactly what the query would say of them together:
- * its numbers are too large, or come as text. Only for a level whose measures
- * are all sums and counts: its arithmetic then adds up too (`exprDegree`).
+ * Several groups' rows of a level's own query as the one row it would give for
+ * them together: each sum and count added up, then what is worked out from those.
+ * Undefined where that can't be told: a measure that is neither a sum nor a count,
+ * amounts that come as text, or whole numbers too large to add up exactly.
  */
 export function addedUp(
     rows: ReadonlyArray<Readonly<Record<string, SpecCell>>>,
-    columns: readonly string[],
+    measures: readonly QueryMeasure[],
 ): Record<string, SpecCell> | undefined {
-    const sums: Record<string, SpecCell> = {};
-    for (const column of columns) {
-        const cells = rows.map((row) => row[column] ?? null).filter((cell) => cell !== null);
-        const sum = cells.reduce<number>((total, cell) => (typeof cell === 'number' ? total + cell : NaN), 0);
-        if (Number.isNaN(sum) || Math.abs(sum) > Number.MAX_SAFE_INTEGER) {
+    const { MAX_SAFE_INTEGER } = Number;
+    const all: Record<string, SpecCell> = {};
+    const cellsOf = (name: string) => rows.map((row) => row[name] ?? null).filter((cell) => cell !== null);
+    for (const m of measures) {
+        if (!('op' in m)) {
+            continue;
+        }
+        const cells = cellsOf(m.name);
+        const numbers = cells.filter((cell) => typeof cell === 'number');
+        // By their sizes, since on the way to a small sum there may be one too large.
+        const size = numbers.reduce((sum, n) => sum + Math.abs(n), 0);
+        if ((m.op !== 'sum' && m.op !== 'count') || numbers.length < cells.length || size > MAX_SAFE_INTEGER) {
             return undefined;
         }
         // Nothing to add up isn't 0, as in the query.
-        sums[column] = cells.length ? sum : null;
+        all[m.name] = cells.length ? numbers.reduce((sum, n) => sum + n, 0) : null;
     }
-    return sums;
+    for (const m of measures) {
+        if ('running' in m) {
+            return undefined;
+        }
+        if ('expr' in m) {
+            const value = exprValue(m.expr, (name) => Number(all[name] ?? 0));
+            if (!Number.isFinite(value) || Math.abs(value) > MAX_SAFE_INTEGER) {
+                return undefined;
+            }
+            all[m.name] = cellsOf(m.name).length ? value : null;
+        }
+    }
+    return all;
 }

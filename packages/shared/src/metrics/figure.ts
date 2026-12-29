@@ -82,6 +82,17 @@ export function readFigure(
     return value === null ? { value, why: kind === 'balance' ? 'no_level' : 'no_rows' } : { value, ...missing };
 }
 
+/** What an expression comes to, from its measures' amounts, in the order a query works it out. */
+export function exprValue(expr: MeasureExpr, amountOf: (measure: string) => number): number {
+    if (typeof expr !== 'object') {
+        return typeof expr === 'string' ? amountOf(expr) : expr;
+    }
+    const [op, args] = Object.entries(expr)[0] as [string, MeasureExpr[]];
+    return args
+        .map((arg) => exprValue(arg, amountOf))
+        .reduce((a, b) => (op === 'add' ? a + b : op === 'sub' ? a - b : op === 'mul' ? a * b : a / b));
+}
+
 /** A ratio from its two parts; `kind`, the numerator's. */
 export function dividedFigure(top: Figure, bottom: Figure, kind: PartKind): Figure {
     const lacks = [...(top.missing ?? []), ...(bottom.missing ?? [])];
