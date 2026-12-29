@@ -54,6 +54,7 @@ const MOVED: Readonly<Record<string, readonly string[]>> = {
     learning: ['src/server/learning'],
     media: ['src/server/media'],
     memory: ['src/server/memory'],
+    metrics: ['src/server/metrics', 'packages/shared/src/metrics/api.ts'],
     operations: ['src/server/operations', 'packages/foundation/src/operations'],
     pages: ['src/server/pages', 'packages/foundation/src/pages'],
     bundle: ['src/server/bundle'],
