@@ -1,0 +1,19 @@
+{
+    "problems.check_failed": "A check of the project failed in a way Socio has no other words for.",
+    "problems.class_undeclared": "A note, not an error: a rule names a class the project never says anything of, most likely a misspelling. {{name}}: the class as it is written in the file.",
+    "problems.contradiction": "Two statements in the project exclude each other, such as one thing being of two kinds that never overlap. The check can’t say which two.",
+    "problems.not_turtle": "Turtle is the name of the file format: keep it. {{line}}: the line. {{file}}: the file’s name.",
+    "problems.property_incomplete": "A property (such as “price”) lacks two statements every property needs. rdfs:domain and rdfs:range are written in the file: keep them. {{name}}: the property.",
+    "problems.property_undeclared": "A note, not an error: a property is used and never declared. {{name}}: the property as it is written in the file.",
+    "problems.rule_broken": "A rule somebody wrote for the project isn’t kept. {{name}}: what breaks it. {{why}}: the rule’s own message, in the words of whoever wrote it, a sentence of its own.",
+    "problems.rule_idle": "A note, not an error, and normal for a project that only says what words mean.",
+    "problems.rule_invalid": "A rule in the project isn’t written as rules have to be. {{why}}: the reason as Erden gives it, in English.",
+    "problems.rule_untested": "Erden tries every rule on an example made to break it. {{name}}: the rule. sx:selftestFixture is written in the file: keep it.",
+    "problems.term_unknown": "A word from somewhere else is used and never declared. {{name}}: the word.",
+    "problems.turtle_outside": "A file names something that would fetch or run something. {{term}}: its address, as it is written in the file.",
+    "problems.turtle_syntax": "Turtle is the name of the file format: keep it. Shown when saving. {{line}}: the line. {{file}}: the file’s name.",
+    "problems.turtle_too_complex": "Turtle files: reading this one took too long or too much memory. Shown when saving. {{file}}: the file’s name.",
+    "problems.turtle_unreadable": "Turtle is the name of the file format: keep it. Shown when saving, when no line is known. {{file}}: the file’s name.",
+    "problems.unknown": "A problem this version has no words for. {{message}}: the server’s own words, in English.",
+    "problems.unresolved": "The check couldn’t finish its reasoning. The usual cause is a value that doesn’t fit its declared kind."
+}

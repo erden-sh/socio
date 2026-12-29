@@ -226,7 +226,7 @@ function RowLabel(props: {
     label: string;
     variant: 'subheadline' | 'footnote';
     /** Its period isn't whole: an asterisk, which a screen reader says as a word. */
-    partial?: boolean;
+    partial: boolean;
     unverified: boolean;
     testID: string;
 }) {
@@ -310,6 +310,7 @@ function Detail(props: { detail: DetailView; name: string; row: string; actions:
                         <RowLabel
                             label={row.label}
                             variant="footnote"
+                            partial={row.partial}
                             unverified={row.unverified}
                             testID={`dashboard-detail-${props.name}-${row.key}`}
                         />

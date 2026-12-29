@@ -2,9 +2,12 @@
  * Erden projects kept in the workspace: who changes them, saves and archives,
  * how much a project holds, and what a file may say.
  */
+import { readFileSync } from 'node:fs';
+
 import { expect, it, vi } from 'vitest';
 
 import { sqliteData } from '@socio/data/open';
+import words from '@socio/i18n/locales/en-US/erden.json' with { type: 'json' };
 import {
     createErdenProjectBody,
     ERDEN_PROJECT_LIMITS,
@@ -43,6 +46,7 @@ function world() {
         },
         names: () => new Map([['alice', 'Alice']]),
         check,
+        canCheck: () => true,
         now: () => (clock.now += clock.step),
     });
     const create = (who = 'alice', body: Partial<CreateErdenProjectBody> = {}) =>
@@ -182,7 +186,7 @@ it('checks a project as a save left it, and says what came of it', async () => {
                 path: '$.files["a.ttl"]',
                 code: 'property_undeclared',
                 message: 'Nothing says.',
-                params: { about: 'https://example.com/words#x', file: 'a.ttl', line: 2 },
+                params: { about: 'https://example.com/words#x', name: 'x', file: 'a.ttl', line: 2 },
             },
         ],
     });
@@ -193,6 +197,76 @@ it('checks a project as a save left it, and says what came of it', async () => {
     expect(await service.check('alice', id)).toEqual({ revision: 2, status: 'not_checked', problems: [], notes: [] });
     expect(await refusal(service.check('bob', id))).toBe('403 erden.forbidden');
     expect(await refusal(service.check('alice', id, 3))).toBe('404 erden.not_found');
+});
+
+it('says where in the files a problem’s word stands, and gives a rule’s own words', async () => {
+    const { service, create, check } = world();
+    const { id } = await create('alice', {
+        files: {
+            'a.ttl': `${word('a')}:b :madeOf :a .\n`,
+            'a.shapes.ttl': `# :a\n@prefix : <https://example.com/words#> .\n:R <https://example.com/of> :Gone .\n`,
+        },
+    });
+    const at = (name: string) => `https://example.com/words#${name}`;
+    check.mockResolvedValueOnce({
+        status: 'failed',
+        problems: [
+            { kind: 'rule_broken', about: at('a'), rule: at('R'), message: 'Say more.' },
+            { kind: 'rule_untested', rule: at('R'), message: 'No example.' },
+            { kind: 'term_unknown', about: 'https://other.example/x', message: 'Unknown.' },
+        ],
+        notes: [{ kind: 'class_undeclared', about: at('Gone'), rule: at('R'), message: 'Gone.' }],
+    });
+    const { problems, notes } = await service.check('alice', id);
+    expect(problems).toEqual([
+        {
+            path: '$.files["a.ttl"]',
+            code: 'rule_broken',
+            message: 'Say more.',
+            params: { about: at('a'), name: 'a', rule: at('R'), why: 'Say more.', file: 'a.ttl', line: 2 },
+        },
+        {
+            path: '$.files["a.shapes.ttl"]',
+            code: 'rule_untested',
+            message: 'No example.',
+            params: { name: 'R', rule: at('R'), file: 'a.shapes.ttl', line: 3 },
+        },
+        {
+            path: '$.files',
+            code: 'term_unknown',
+            message: 'Unknown.',
+            params: { about: 'https://other.example/x', name: 'x' },
+        },
+    ]);
+    expect(notes[0]!.params).toMatchObject({ name: 'Gone', file: 'a.shapes.ttl', line: 3 });
+});
+
+it('gives the reason a rule can’t be read by itself, for a sentence in any language', async () => {
+    const { service, create, check } = world();
+    const { id } = await create();
+    const problem = {
+        kind: 'rule_invalid',
+        why: 'minCount is no number.',
+        message: 'A rule can’t be read: minCount is no number.',
+    } as const;
+    check.mockResolvedValueOnce({ status: 'failed', problems: [problem] });
+    const [told] = (await service.check('alice', id)).problems;
+    expect(told).toMatchObject({ message: problem.message, params: { why: problem.why } });
+    expect(words.problems.rule_invalid.replace('{{why}}', String(told!.params!.why))).toBe(problem.message);
+});
+
+it('has words for every problem', () => {
+    const runner = readFileSync('src/server/erden/contract.ts', 'utf8');
+    const kinds = /ProblemKind =([^;]+);/
+        .exec(runner)![1]!
+        .match(/'(\w+)'/g)!
+        .map((kind) => kind.slice(1, -1));
+    const reading = ['files.ts', 'reader.ts'].flatMap((file) =>
+        [...readFileSync(`src/server/erden/${file}`, 'utf8').matchAll(/'(turtle_\w+)'/g)].map((match) => match[1]!),
+    );
+    expect(Object.keys(words.problems).sort()).toEqual(
+        [...new Set([...kinds, ...reading, 'check_failed', 'unknown'])].sort(),
+    );
 });
 
 it('checks one project at a time for each person, and a few a minute', async () => {
@@ -336,7 +410,7 @@ it('refuses a file that needs too much memory, and one that is too slow, each fo
     expect(child.spawnargs).toContain('--max-old-space-size=256');
     let said = '';
     child.stderr!.on('data', (chunk) => (said = (said + chunk).slice(-20_000)));
-    child.send({ 'a.ttl': up });
+    child.send({ files: { 'a.ttl': up } });
     const signal = await new Promise((resolve) => child.once('close', (_, by) => resolve(by)));
     expect(signal).toBe('SIGABRT');
     expect(said).toContain('JavaScript heap out of memory');

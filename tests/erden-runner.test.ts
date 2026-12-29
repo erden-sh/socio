@@ -246,7 +246,11 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
                 'a rule that isn’t one',
                 '',
                 'sh:property [ sh:path rdfs:label ; sh:minCount "x" ]',
-                { kind: 'rule_invalid', message: expect.stringContaining('minCount') },
+                {
+                    kind: 'rule_invalid',
+                    why: expect.stringMatching(/^(?!A rule).*minCount/),
+                    message: expect.stringMatching(/^A rule can’t be read: .*minCount/),
+                },
             ],
             [
                 'a property without its kind',
