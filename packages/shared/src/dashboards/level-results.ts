@@ -1,0 +1,298 @@
+/**
+ * A level's past as the answer of one of a plan's reads (`MetricPlan`), from its
+ * nightly samples: what `mergeMetricResults` takes beside the queries' answers.
+ *
+ * - A period is the level at its end: its last sampled day, if that is near
+ *   enough (`sampleAtEnd`). The one with today in it is the level now, read from
+ *   its table, never tonight's sample. Nothing is said of days still to come.
+ * - Levels are never added up over time: the total of a range is its last figure.
+ * - A sample is whole, or by one split. What it can't say, such as two splits at
+ *   once, is empty with the reason (`NeverSampled`).
+ *
+ * It knows nothing of who asks: whoever reads the samples has to check that they
+ * read the level's data now.
+ */
+import { bucketsOf, containsDay, type ClosedRange } from '../dataset-query/dates.js';
+import type { RecordedFigures, SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
+import type { DateBucket, QueryMeasure } from '../dataset-query/spec.js';
+import type { Figure } from '../metrics/figure.js';
+import {
+    addedUp,
+    sampleAtEnd,
+    type MetricSampleState,
+    type NeverSampled,
+    type SampleGroup,
+    type SampleNote,
+} from '../metrics/samples.js';
+
+import type { ReadResult, ReadRow } from './metric-merge.js';
+
+/** One night of a level, whole (`figure`) or by one split (`groups`). */
+export interface LevelSample {
+    day: string;
+    state: MetricSampleState;
+    figure: Figure | null;
+    groups: SampleGroup[] | null;
+}
+/** The samples of the dates asked for, by day, and the first day there ever was one. */
+export interface LevelSamples {
+    samples: readonly LevelSample[];
+    first?: string;
+}
+
+export interface LevelAsked {
+    range: ClosedRange;
+    bucket?: DateBucket;
+    /** The columns it is split by. */
+    splits: readonly SpecColumn[];
+    /** Today in the workspace's zone, whose days samples are taken by. */
+    today: string;
+    recordedZone: string;
+    /** The zone of the answer it is part of, and today there. */
+    shown: Pick<SpecResult, 'timeZone' | 'today'>;
+    at: number;
+}
+export interface LevelKnown {
+    whole: LevelSamples;
+    /** By the one split asked for, where it is sampled. */
+    split?: LevelSamples;
+    /** Why samples can't say what was asked; `filtered`, not even in total. */
+    never?: NeverSampled;
+    /** The level now, by the same splits and in total: needed when the range has today in it. */
+    live?: ReadResult;
+}
+
+/** The step's column. No measure or field can have the name. */
+const STEP = 'level:step';
+const missing = (note: SampleNote): ReadRow => ({ values: {}, figure: { value: null, why: 'not_sampled' }, note });
+
+/** Whether the level now is among what is asked. */
+export const needsLive = ({ range, today }: Pick<LevelAsked, 'range' | 'today'>) => containsDay(range, today);
+
+/** A level over a range of dates, by its steps and splits. */
+export function levelResult(asked: LevelAsked, { whole, split, never, live }: LevelKnown): ReadResult {
+    const { range, bucket, splits, today, recordedZone, shown, at } = asked;
+    if (live && !bucket && needsLive(asked)) {
+        return live;
+    }
+    const names = splits.map(({ name }) => name);
+    /** The sample a period stands on; its day is said only when it isn't the period's last. */
+    const sampled = ({ samples, first }: LevelSamples, period: ClosedRange) => {
+        const { sample, note } = sampleAtEnd(samples, period, first);
+        return { sample, ...('sampledOn' in note && note.sampledOn === period.to ? {} : { note }) };
+    };
+    const wholeAt = (period: ClosedRange): ReadRow => {
+        if (live && containsDay(period, today)) {
+            return live.total ?? { values: live.totals ?? {} };
+        }
+        if (period.from > today) {
+            return { values: {}, figure: { value: null, why: 'no_dates' } };
+        }
+        if (never === 'filtered') {
+            return missing({ notSampled: { never } });
+        }
+        const { sample, note } = sampled(whole, period);
+        return sample ? { values: {}, figure: sample.figure!, ...(note ? { note } : {}) } : missing(note!);
+    };
+    /** A period's groups, or what stands for each of them. */
+    const groupsAt = (period: ClosedRange): { rows: ReadRow[] } | { absent: ReadRow } => {
+        if (live && containsDay(period, today)) {
+            return { rows: live.rows };
+        }
+        if (period.from > today) {
+            return { absent: wholeAt(period) };
+        }
+        if (never || !split) {
+            return { absent: missing({ notSampled: never ? { never } : {} }) };
+        }
+        const { sample, note } = sampled(split, period);
+        return sample
+            ? {
+                  rows: sample.groups!.map(({ group, other, ...figure }) => ({
+                      values: { [names[0]!]: group },
+                      figure,
+                      ...(note ? { note } : {}),
+                      ...(other ? { other } : {}),
+                  })),
+              }
+            : { absent: missing(note!) };
+    };
+
+    // A step the range cuts short is the level at the last day asked for.
+    const periods = bucket
+        ? bucketsOf(range, bucket, today).flatMap(({ start, end, partial }) =>
+              start > today
+                  ? []
+                  : [
+                        {
+                            step: start,
+                            period: {
+                                from: start < range.from ? range.from : start,
+                                to: end > range.to ? range.to : end,
+                            },
+                            partial,
+                        },
+                    ],
+          )
+        : [{ step: '', period: range, partial: false }];
+    const placed = (row: ReadRow, { step, partial }: (typeof periods)[number]): ReadRow => ({
+        ...row,
+        values: { ...row.values, ...(bucket ? { [STEP]: step } : {}) },
+        ...(partial ? { partial: true as const } : {}),
+    });
+
+    const steps = periods.map((one) => placed(wholeAt(one.period), one));
+    let rows = steps;
+    const absent = new Map<string, ReadRow>();
+    let ungroupedNote: SampleNote | undefined;
+    if (names.length) {
+        const found = periods.map((one) => ({ one, groups: groupsAt(one.period) }));
+        const known = new Map<string, Pick<ReadRow, 'values' | 'other'>>();
+        for (const { groups } of found) {
+            for (const { values, other } of 'rows' in groups ? groups.rows : []) {
+                const cells = names.map((name): SpecCell => values[name] ?? null);
+                const at = Object.fromEntries(names.map((name, i) => [name, cells[i]!]));
+                known.set(JSON.stringify([cells, !!other]), { values: at, ...(other ? { other } : {}) });
+            }
+        }
+        rows = found.flatMap(({ one, groups }) => {
+            if ('rows' in groups) {
+                return groups.rows.map((row) => placed(row, one));
+            }
+            absent.set(one.step, groups.absent);
+            // A period that wasn't recorded is empty for every group there is at another time.
+            return [...known.values()].map((group) => placed({ ...groups.absent, ...group }, one));
+        });
+        const last = found.at(-1)?.groups;
+        ungroupedNote = known.size || !last || 'rows' in last ? undefined : last.absent.note;
+    }
+    const total = wholeAt(range);
+    const byGroup = (name: string): ReadRow[] => {
+        const groups = groupsAt(range);
+        return names.length > 1 ? (live?.subtotals?.[name] ?? []) : 'rows' in groups ? groups.rows : [];
+    };
+    const usesLive = !!live && needsLive(asked);
+    return {
+        engine: live?.engine ?? 'sqlite',
+        columns: [...splits, ...(bucket ? [{ name: STEP, kind: 'date', role: 'time' } satisfies SpecColumn] : [])],
+        rows,
+        totals: total.values,
+        total,
+        ...(absent.size ? { absent } : {}),
+        ...(ungroupedNote ? { ungroupedNote } : {}),
+        ...(names.length + (bucket ? 1 : 0) > 1
+            ? {
+                  subtotals: {
+                      ...(bucket ? { [STEP]: steps } : {}),
+                      ...Object.fromEntries(names.map((name) => [name, byGroup(name)])),
+                  },
+              }
+            : {}),
+        truncated: usesLive && live.truncated,
+        ...shown,
+        ...(recordedZone === shown.timeZone ? {} : { recordedZone }),
+        sourceRange: range,
+        ...(usesLive && live.users ? { users: live.users } : {}),
+        at: usesLive ? live.at : at,
+        cached: usesLive && live.cached,
+    };
+}
+
+/**
+ * A read's groups with those that aren't among the split's choices put together
+ * as one (`SpecRow.other`), as a sample keeps them: a period read now then has
+ * the same groups as one that was recorded, and so has what stands beside it.
+ * Where their figures don't add up, or some were left out, theirs is empty.
+ */
+export function withOthersTogether(
+    result: SpecResult,
+    measures: readonly QueryMeasure[],
+    split: string,
+    isChoice: (value: SpecCell) => boolean,
+): ReadResult {
+    const dims = result.columns.flatMap(({ name, role }) => (role === 'measure' ? [] : [name]));
+    const together = (rows: readonly ReadRow[], by: readonly string[]): ReadRow[] => {
+        const out: ReadRow[] = [];
+        const others = new Map<string, ReadRow[]>();
+        for (const row of rows) {
+            if (isChoice(row.values[split] ?? null)) {
+                out.push(row);
+            } else {
+                const key = JSON.stringify(by.map((name) => row.values[name] ?? null));
+                others.set(key, [...(others.get(key) ?? []), row]);
+            }
+        }
+        for (const some of others.values()) {
+            const [first] = some;
+            const sum = result.truncated
+                ? undefined
+                : addedUp(
+                      some.map(({ values }) => values),
+                      measures,
+                  );
+            const figure: Figure = { value: null, ...(result.truncated ? { why: 'cut_short' as const } : {}) };
+            out.push({
+                values: {
+                    ...sum,
+                    ...Object.fromEntries(by.map((name) => [name, first!.values[name] ?? null])),
+                    [split]: null,
+                },
+                ...(sum ? {} : { figure }),
+                ...(first!.partial ? { partial: first!.partial } : {}),
+                ...(some.some(({ unverified }) => unverified) ? { unverified: true as const } : {}),
+                other: true,
+            });
+        }
+        return out;
+    };
+    const { subtotals } = result;
+    return {
+        ...result,
+        rows: together(
+            result.rows,
+            dims.filter((name) => name !== split),
+        ),
+        ...(subtotals?.[split] ? { subtotals: { ...subtotals, [split]: together(subtotals[split], []) } } : {}),
+    };
+}
+
+/**
+ * An answer for a client from before levels had a past, which would show a figure
+ * of another day as if it were of the last one: those are empty. Its rows of
+ * values that aren't choices have `otherLabel`, or they would read as empty.
+ */
+export function withoutRecorded(result: SpecResult, otherLabel: string): SpecResult {
+    const { totalsRecorded, ungrouped: _, recordedZone: _zone, ...rest } = result;
+    const splits = result.columns.flatMap(({ name, role }) => (role === 'group' ? [name] : []));
+    const emptied = (values: SpecResult['rows'][number]['values'], recorded: RecordedFigures = {}) => {
+        const days = Object.keys(recorded).filter((name) => 'sampledOn' in recorded[name]! && values[name] !== null);
+        return {
+            values: { ...values, ...Object.fromEntries(days.map((name) => [name, null])) },
+            why: Object.fromEntries(days.map((name) => [name, 'not_sampled' as const])),
+        };
+    };
+    const rowsOf = (rows: readonly SpecRow[]) =>
+        rows.map(({ recorded, other, empty, ...row }): SpecRow => {
+            const { values, why } = emptied(row.values, recorded);
+            const all = { ...empty, ...why };
+            const named = other
+                ? Object.fromEntries(splits.filter((name) => name in values).map((name) => [name, otherLabel]))
+                : {};
+            return { ...row, values: { ...values, ...named }, ...(Object.keys(all).length ? { empty: all } : {}) };
+        });
+    const totals = result.totals && emptied(result.totals, totalsRecorded);
+    const totalsEmpty = { ...result.totalsEmpty, ...totals?.why };
+    return {
+        ...rest,
+        rows: rowsOf(result.rows),
+        totals: totals && totals.values,
+        ...(Object.keys(totalsEmpty).length ? { totalsEmpty } : {}),
+        ...(result.subtotals
+            ? {
+                  subtotals: Object.fromEntries(
+                      Object.entries(result.subtotals).map(([name, rows]) => [name, rowsOf(rows)]),
+                  ),
+              }
+            : {}),
+    };
+}

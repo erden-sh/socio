@@ -5,6 +5,8 @@
  */
 import { z } from 'zod';
 
+import type { SampleNote } from '../metrics/samples.js';
+
 import type { DateRange } from './dates.js';
 import type { FieldKind } from './kinds.js';
 import { filterValue, SPEC_NAME } from './spec.js';
@@ -71,6 +73,12 @@ export interface MissingAmounts {
 /** By column: the amounts each metric figure lacks. */
 export type MissingFigures = Record<string, MissingAmounts[]>;
 
+/**
+ * By column: of a level's past figure, the day it was recorded when that isn't
+ * the last of its dates, or why there is none. One of the last day needs no word.
+ */
+export type RecordedFigures = Record<string, SampleNote>;
+
 /** One row of a result. */
 export interface SpecRow {
     /** A view's row: its key (`rowKey`). */
@@ -87,6 +95,14 @@ export interface SpecRow {
     partial?: true | string[];
     /** The group holds rows that aren't verified. */
     unverified?: true;
+    /** A metric query's: what is to be said of its levels' past figures. */
+    recorded?: RecordedFigures;
+    /**
+     * All the values of its split that aren't among the field's choices,
+     * together. The split's own cell is empty, as it is for the rows without
+     * a value: look at this first, or the two are taken for one.
+     */
+    other?: true;
 }
 
 /** A window as the answer covers it: its dates in the spec's zone, and whether it contains today. */
@@ -113,6 +129,12 @@ export interface SpecResult {
     totalsMissing?: MissingFigures;
     /** A metric query's: the metrics whose missing amounts couldn't be counted, so that none are named says nothing. */
     amountsUnchecked?: string[];
+    /** A metric query's: `SpecRow.recorded` of its totals. */
+    totalsRecorded?: RecordedFigures;
+    /** A metric query's: why the groups of a level aren't among the rows, whatever its total is. */
+    ungrouped?: RecordedFigures;
+    /** The zone whose days a level is recorded by, where it isn't `timeZone`. */
+    recordedZone?: string;
     /**
      * With two groupings (the time bucket counts as one), the totals by
      * each one alone: a total column and a total row. Keyed by the

@@ -1,0 +1,252 @@
+/**
+ * A level's past from its nightly samples beside a flow's figures: which day
+ * stands for a period, what an empty one says, and which rows are one group.
+ */
+import { expect, it } from 'vitest';
+
+import {
+    levelResult,
+    needsLive,
+    withOthersTogether,
+    withoutRecorded,
+    type LevelAsked,
+    type LevelSample,
+} from '@socio/shared/dashboards/level-results';
+import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-expand';
+import { mergeMetricResults, type ReadResult } from '@socio/shared/dashboards/metric-merge';
+import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
+import type { SampleGroup } from '@socio/shared/metrics/samples';
+
+const TODAY = '2026-12-10';
+const UTC = { timeZone: 'UTC', today: TODAY };
+const REGION: SpecColumn = { name: 'region', kind: 'select', role: 'group', field: 'region' };
+const SUM = [{ name: 'open', op: 'sum' as const, field: 'amount' }];
+const read = (metric: string, kind: MetricRead['kind']): MetricRead => ({
+    metric,
+    version: 1,
+    kind,
+    query: { source: 'entries', measures: [{ name: metric, op: 'sum', field: 'amount' }] },
+    figure: {},
+    value: metric,
+    rows: {},
+});
+const plan = (more: Partial<MetricPlan> = {}): MetricPlan => ({
+    reads: [read('open', 'balance'), read('paid', 'flow')],
+    figures: [
+        { metric: 'open', unit: { unit: 'number' }, read: 0 },
+        { metric: 'paid', unit: { unit: 'number' }, read: 1 },
+        { metric: 'share', unit: { unit: 'percent' }, numerator: 1, denominator: 0 },
+    ],
+    splits: [],
+    sort: [],
+    ...more,
+});
+/** A query's answer: its rows as the step and the group they are at, if any, and the amount. */
+const answer = (metric: string, rows: SpecRow[], total: number | null, more: Partial<SpecResult> = {}): SpecResult => ({
+    engine: 'sqlite',
+    columns: [{ name: metric, kind: 'number', role: 'measure' }],
+    rows,
+    totals: { [metric]: total },
+    truncated: false,
+    ...UTC,
+    sourceRange: { from: null, to: null },
+    at: 1,
+    cached: false,
+    ...more,
+});
+const whole = (day: string, value: number | null): LevelSample =>
+    value === null
+        ? { day, state: 'failed', figure: null, groups: null }
+        : { day, state: 'taken', figure: { value }, groups: null };
+const split = (day: string, groups: SampleGroup[]): LevelSample => ({ day, state: 'taken', figure: null, groups });
+const asked = (from: string, to: string, more: Partial<LevelAsked> = {}): LevelAsked => ({
+    range: { from, to },
+    splits: [],
+    today: TODAY,
+    recordedZone: 'UTC',
+    shown: UTC,
+    at: 5,
+    ...more,
+});
+/** A level alone, merged as a block shows it. */
+const alone = (result: ReadResult, more: Partial<MetricPlan> = {}) => {
+    const { reads, figures } = plan();
+    return mergeMetricResults({ ...plan(more), reads: [reads[0]!], figures: [figures[0]!] }, [result]);
+};
+const NIGHTS = {
+    first: '2026-10-25',
+    samples: [whole('2026-10-25', 70), whole('2026-10-31', 80), whole('2026-11-28', 100), whole('2026-11-30', null)],
+};
+
+it('draws each month at its end, says a day that isn’t its last, and today’s from the table', () => {
+    const months = asked('2026-09-01', '2026-12-31', { bucket: 'month' });
+    expect(needsLive(months)).toBe(true);
+    const live = answer('open', [{ values: { open: 700 } }], 700);
+    const result = alone(levelResult(months, { whole: NIGHTS, live }), { bucket: 'month' });
+    expect(result.rows).toEqual([
+        {
+            values: { time: '2026-09-01', open: null },
+            empty: { open: 'not_sampled' },
+            recorded: { open: { notSampled: { since: '2026-10-25' } } },
+        },
+        { values: { time: '2026-10-01', open: 80 } },
+        { values: { time: '2026-11-01', open: 100 }, recorded: { open: { sampledOn: '2026-11-28' } } },
+        { values: { time: '2026-12-01', open: 700 }, partial: true },
+    ]);
+    // Never added up: the whole is the level at the end.
+    expect(result.totals).toEqual({ open: 700 });
+    const past = alone(levelResult(asked('2026-10-01', '2026-11-29'), { whole: NIGHTS }));
+    expect([past.rows, past.totals, past.totalsRecorded]).toEqual([
+        [{ values: { open: 100 }, recorded: { open: { sampledOn: '2026-11-28' } } }],
+        { open: 100 },
+        { open: { sampledOn: '2026-11-28' } },
+    ]);
+    // Days still to come aren't drawn.
+    const days = levelResult(asked('2026-12-09', '2026-12-12', { bucket: 'day' }), { whole: NIGHTS, live });
+    expect(alone(days, { bucket: 'day' }).rows.map(({ values }) => values.time)).toEqual(['2026-12-09', '2026-12-10']);
+});
+
+it('stands beside a flow, and is what a ratio divides by, with the day it is from', () => {
+    const paid = (time: string, amount: number): SpecRow => ({ values: { paid_on: time, paid: amount } });
+    const flow = answer('paid', [paid('2026-10-01', 40), paid('2026-11-01', 25)], 65, {
+        columns: [
+            { name: 'paid_on', kind: 'date', role: 'time' },
+            { name: 'paid', kind: 'number', role: 'measure' },
+        ],
+    });
+    const level = levelResult(asked('2026-09-01', '2026-11-30', { bucket: 'month' }), { whole: NIGHTS });
+    const result = mergeMetricResults(plan({ bucket: 'month' }), [level, flow]);
+    expect(result.rows.map(({ values: { open, paid, share } }) => [open, paid, share])).toEqual([
+        [null, null, null],
+        [80, 40, 0.5],
+        [100, 25, 0.25],
+    ]);
+    const on = { sampledOn: '2026-11-28' };
+    expect(result.rows[2]!.recorded).toEqual({ open: on, share: on });
+    expect(result.rows[0]!.recorded!.share).toEqual({ notSampled: { since: '2026-10-25' } });
+    expect(result.totalsRecorded).toEqual({ open: on, share: on });
+});
+
+it('compares with what was recorded at the end of the earlier dates, each side with its own day', () => {
+    const compared = plan({ compare: 'previous', bucket: 'month' });
+    const level = { ...compared, reads: [compared.reads[0]!], figures: [compared.figures[0]!] };
+    const now = levelResult(asked('2026-11-01', '2026-11-30', { bucket: 'month' }), { whole: NIGHTS });
+    const earlierRange = { from: '2026-09-01', to: '2026-09-30' };
+    const then = levelResult(asked(earlierRange.from, earlierRange.to, { bucket: 'month' }), { whole: NIGHTS });
+    const steps = new Map([['2026-11-01', '2026-09-01']]);
+    expect(mergeMetricResults(level, [now], { range: earlierRange, steps, results: [then] }).rows).toEqual([
+        {
+            values: { time: '2026-11-01', open: 100, 'open:previous': null },
+            empty: { 'open:previous': 'not_sampled' },
+            recorded: {
+                open: { sampledOn: '2026-11-28' },
+                'open:previous': { notSampled: { since: '2026-10-25' } },
+            },
+        },
+    ]);
+});
+
+it('keeps “other values” apart from the rows without one, last, also as it is now', () => {
+    const north = { group: 'north', value: 5 };
+    const other = { group: null, value: 2, other: true as const };
+    const groups = { samples: [split('2026-11-30', [other, north, { group: null, value: 1 }])], first: '2026-11-30' };
+    const months = asked('2026-10-01', '2026-12-31', { bucket: 'month', splits: [REGION] });
+    const now = answer(
+        'open',
+        [
+            { values: { region: 'north', open: 7 } },
+            { values: { region: null, open: 3 } },
+            { values: { region: 'ada@example.com', open: 10 } },
+            { values: { region: 'gone', open: 4 } },
+        ],
+        24,
+        { columns: [REGION, { name: 'open', kind: 'number', role: 'measure' }] },
+    );
+    const live = withOthersTogether(now, SUM, 'region', (v) => v === null || v === 'north');
+    const level = levelResult(months, { whole: { samples: [] }, split: groups, live });
+    const result = alone(level, { bucket: 'month', splits: ['region'] });
+    const seen = result.rows.map(({ values: { time, region, open }, other }) => [
+        String(time).slice(5, 7),
+        other ? 'other' : region,
+        open,
+    ]);
+    // October wasn't recorded: empty for each group there is, with why.
+    expect(seen).toEqual([
+        ['10', 'north', null],
+        ['10', null, null],
+        ['10', 'other', null],
+        ['11', 'north', 5],
+        ['11', null, 1],
+        ['11', 'other', 2],
+        ['12', 'north', 7],
+        ['12', null, 3],
+        ['12', 'other', 14],
+    ]);
+    expect(result.rows[2]!.recorded).toEqual({ open: { notSampled: { since: '2026-11-30' } } });
+    expect(JSON.stringify(result)).not.toMatch(/ada@|gone/);
+    expect(result.subtotals!.region!.map(({ values }) => values.open)).toEqual([7, 3, 14]);
+    expect(result.subtotals!.time!.map(({ values }) => values.open)).toEqual([null, null, 24]);
+    // A figure that doesn't add up, or that lacks groups, is empty.
+    const average = withOthersTogether(now, [{ name: 'open', op: 'avg', field: 'amount' }], 'region', () => false);
+    expect(average.rows).toEqual([{ values: { region: null }, figure: { value: null }, other: true }]);
+    const cut = withOthersTogether({ ...now, truncated: true }, SUM, 'region', () => false);
+    expect(cut.rows[0]!.figure).toEqual({ value: null, why: 'cut_short' });
+});
+
+it('says why a group another figure has is empty, and why there are no groups', () => {
+    const gone: LevelSample = { day: '2026-11-30', state: 'too_many_groups', figure: null, groups: null };
+    const ask = asked('2026-11-01', '2026-11-30', { splits: [REGION] });
+    const level = levelResult(ask, { whole: NIGHTS, split: { samples: [gone] } });
+    const why = { notSampled: { why: 'too_many_groups' } };
+    const only = alone(level, { splits: ['region'] });
+    expect([only.rows, only.ungrouped, only.totals]).toEqual([[], { open: why }, { open: 100 }]);
+    const paid = answer('paid', [{ values: { region: 'north', paid: 9 } }], 9, {
+        columns: [REGION, { name: 'paid', kind: 'number', role: 'measure' }],
+    });
+    const both = mergeMetricResults(plan({ splits: ['region'] }), [level, paid]);
+    expect(both.rows).toEqual([
+        {
+            values: { region: 'north', open: null, paid: 9, share: null },
+            empty: { open: 'not_sampled', share: 'not_sampled' },
+            recorded: { open: why, share: why },
+        },
+    ]);
+    // What no sample says: over some rows, not even the total.
+    const never = (reason: 'filtered' | 'several_splits') =>
+        alone(levelResult(ask, { whole: NIGHTS, never: reason }), { splits: ['region'] });
+    expect(never('filtered').totalsRecorded).toEqual({ open: { notSampled: { never: 'filtered' } } });
+    expect(never('several_splits')).toMatchObject({
+        totals: { open: 100 },
+        ungrouped: { open: { notSampled: { never: 'several_splits' } } },
+    });
+});
+
+it('says whose days they are where the dashboard has others', () => {
+    const shown = { timeZone: 'Asia/Tokyo', today: '2026-12-11' };
+    const ask = asked('2026-11-01', '2026-11-30', { recordedZone: 'America/New_York', shown });
+    expect(alone(levelResult(ask, { whole: NIGHTS }))).toMatchObject({ ...shown, recordedZone: 'America/New_York' });
+    expect(alone(levelResult(asked('2026-11-01', '2026-11-30'), { whole: NIGHTS }))).not.toHaveProperty('recordedZone');
+});
+
+it('gives a client from before no figure of another day, and a name for the other values', () => {
+    const cells = (values: Record<string, SpecCell>, more: Partial<SpecRow> = {}): SpecRow => ({ values, ...more });
+    const late = { recorded: { open: { sampledOn: '2026-11-28' } } };
+    const result = answer(
+        'open',
+        [cells({ region: null, open: 5 }, { other: true }), cells({ region: 'a', open: 6 }, late)],
+        11,
+        {
+            columns: [REGION, { name: 'open', kind: 'number', role: 'measure' }],
+            totalsRecorded: late.recorded,
+            subtotals: { region: [cells({ region: null, open: 5 }, { other: true })] },
+        },
+    );
+    const old = withoutRecorded(result, 'Other values');
+    expect(old.rows).toEqual([
+        { values: { region: 'Other values', open: 5 } },
+        { values: { region: 'a', open: null }, empty: { open: 'not_sampled' } },
+    ]);
+    expect([old.totals, old.totalsEmpty]).toEqual([{ open: null }, { open: 'not_sampled' }]);
+    expect(old.subtotals!.region![0]!.values.region).toBe('Other values');
+    expect(JSON.stringify(old)).not.toMatch(/recorded|sampledOn/i);
+});
