@@ -42,11 +42,12 @@ export type SpecCell = string | number | boolean | null;
  * - `no_amounts`: there are rows, and none holds an amount.
  * - `cut_short`: the answer left rows out, and this figure's may be among them.
  * - `no_divisor`: a ratio with nothing to divide by.
+ * - `no_dates`: a comparison with no dates to compare with, such as a February 29 a year earlier or a day still to come.
  * - `no_level`: a balance, or a ratio over one, with no row that says what it was.
  *
  * An empty figure without one is empty for a reason the server can't tell.
  */
-export const EMPTY_REASONS = ['no_rows', 'no_amounts', 'cut_short', 'no_divisor', 'no_level'] as const;
+export const EMPTY_REASONS = ['no_rows', 'no_amounts', 'cut_short', 'no_divisor', 'no_level', 'no_dates'] as const;
 export type EmptyReason = (typeof EMPTY_REASONS)[number];
 /** By column: why each empty metric figure is. */
 export type EmptyFigures = Record<string, EmptyReason>;
