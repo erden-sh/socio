@@ -436,8 +436,15 @@ function runtimeBody(card: CodingRuntimeCard): ApprovalBody {
     };
 }
 
-/** The card's body: the structured card's, else the summary and its detail lines. */
+/** The card's body, with what the request would change, whichever kind of card it has. */
 export function approvalBody(view: ApprovalView): ApprovalBody {
+    const body = ownBody(view);
+    const lines = [...body.lines, ...affectsLines(view.affects)];
+    return { ...body, lines, link: view.affects?.link ?? null };
+}
+
+/** The structured card's, else the summary and its detail lines. */
+function ownBody(view: ApprovalView): ApprovalBody {
     const card = view.card;
     if (card?.kind === 'app_access') {
         return accessBody(card);
@@ -455,11 +462,7 @@ export function approvalBody(view: ApprovalView): ApprovalBody {
     return {
         ...EMPTY_BODY,
         lead: summary === '' || /[.!?…]$/.test(summary) ? summary : `${summary}.`,
-        lines: [
-            ...view.details.map((line): BodyLine => ({ text: inert(line, 2000), tone: 'muted' })),
-            ...affectsLines(view.affects),
-        ],
-        link: view.affects?.link ?? null,
+        lines: view.details.map((line) => ({ text: inert(line, 2000), tone: 'muted' })),
     };
 }
 

@@ -140,8 +140,12 @@ const outcomeTone = (view: ApprovalView) =>
           : 'text-muted-foreground';
 
 /** The dashboards a waiting request changes, as its person sees them now, and where to look at it. */
-function Affects({ affects: { link, dashboards, more } }: { affects: NonNullable<ApprovalView['affects']> }) {
+function Affects({ affects }: Pick<ApprovalView, 'affects'>) {
     const { t } = useTranslation(['approvals.card']);
+    if (!affects) {
+        return affects === null ? <p data-slot="approval-affects">{t('approvals.card:affects.unknown')}</p> : null;
+    }
+    const { link, dashboards, more } = affects;
     const titles = dashboards.join(', ');
     return (
         <>
@@ -342,7 +346,12 @@ function WordedApprovalCard({
             </header>
             {view?.card && (
                 // A structured card (CB-232): facts first, their words last.
-                <SocioAccessCardBody id={id} view={view} onOpened={reload} />
+                <>
+                    <SocioAccessCardBody id={id} view={view} onOpened={reload} />
+                    <div className="grid gap-1 text-sm empty:hidden">
+                        <Affects affects={view.affects} />
+                    </div>
+                </>
             )}
             {view && view.card && view.outcome && <p className={cn('text-sm', outcomeTone(view))}>{view.outcome}</p>}
             {view && !view.card && (
@@ -353,8 +362,7 @@ function WordedApprovalCard({
                             {line}
                         </p>
                     ))}
-                    {view.affects === null && <p>{t('approvals.card:affects.unknown')}</p>}
-                    {view.affects && <Affects affects={view.affects} />}
+                    <Affects affects={view.affects} />
                     {view.outcome && <p className={outcomeTone(view)}>{view.outcome}</p>}
                     <AutoReview view={view} />
                 </div>
