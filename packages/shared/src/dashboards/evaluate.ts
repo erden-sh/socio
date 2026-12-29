@@ -26,6 +26,7 @@ import {
     type BlockCondition,
     type DashboardBlock,
     type DashboardCheck,
+    type UnsupportedBlock,
 } from './definition.js';
 
 /** A check's result as a run answers it: the block's `CheckResult`, with what formats its figures. */
@@ -263,6 +264,10 @@ export function conditionHolds(condition: BlockCondition, answers: DashboardFigu
     ];
     return tests.every(([n, test]) => n === undefined || test(n));
 }
+
+/** Whether a block takes its place in a run's answers: a callout only while its condition holds. */
+export const blockShown = (block: DashboardBlock | UnsupportedBlock, answers: DashboardFigures): boolean =>
+    block.type !== 'callout' || !block.visibleWhen || conditionHolds(block.visibleWhen, answers);
 
 /** Whether a block's figures are unverified: one of its `unverifiedWhen` checks isn't passing. */
 export function blockUnverified(
