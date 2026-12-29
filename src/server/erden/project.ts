@@ -5,12 +5,43 @@
  * anyone. It names no dependency, so `erden install --offline` makes the lock a
  * check needs without asking anything of a registry.
  */
+import { ERDEN_SHAPES_SUFFIX } from '@socio/shared/erden/api';
 import { metricsTurtle, type MetricNamespaces, type VersionedMetric } from '@socio/shared/metrics/turtle';
 
 import { ANALYTICS_NAMESPACE, ANALYTICS_SHAPES, ANALYTICS_VOCABULARY } from './vocabulary.js';
 
 /** Each file's text by its name: all in one folder. */
 export type ProjectFiles = Record<string, string>;
+
+/**
+ * The project of files a person wrote, whose words are in `namespace`. The manifest
+ * is Socio's, as is the project's own address: a namespace needn't be one that can have it.
+ */
+export function writtenProject(files: Readonly<Record<string, string>>, namespace: string): ProjectFiles {
+    const iri = 'https://workspace.invalid/project';
+    const names = Object.keys(files).sort();
+    const rules = names.filter((name) => name.endsWith(ERDEN_SHAPES_SUFFIX));
+    const manifest = {
+        schemaVersion: 1,
+        canonicalIri: iri,
+        alias: '@workspace/project',
+        ownedIriPrefixes: [namespace],
+        title: 'Project',
+        description: 'A project the workspace keeps.',
+        sources: {
+            ontology: [HEADER, ...names.filter((name) => !rules.includes(name))],
+            shapes: rules,
+            competencyQuestions: [],
+        },
+    };
+    return {
+        ...files,
+        [HEADER]: `<${iri}> a <http://www.w3.org/2002/07/owl#Ontology> .\n`,
+        'erden.config.json': `${JSON.stringify(manifest, null, 4)}\n`,
+    };
+}
+/** No file a person names can have this name (`createErdenProjectBody`). */
+const HEADER = 'socio.project.ttl';
 
 const ALIAS = '@workspace/metrics';
 
