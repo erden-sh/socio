@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import { expect, it } from 'vitest';
 
+import { withheldResult } from '@socio/foundation/context/room-context';
 import { createI18n } from '@socio/i18n';
 import type { Dictionary } from '@socio/i18n/keys';
 import { pseudoDictionary } from '@socio/i18n/pseudo';
@@ -19,7 +20,14 @@ import {
     type ToolTranslate,
 } from '@socio/shared/runs/tool-labels';
 import { TOOL_OUTCOMES, type ToolOutcome } from '@socio/shared/runs/tool-outcomes';
-import { callResults, formatDuration, toolOutcome, turnSteps } from '@socio/shared/runs/turn-steps';
+import {
+    callResults,
+    formatDuration,
+    toolOutcome,
+    turnSteps,
+    turnTrouble,
+    type ToolStep,
+} from '@socio/shared/runs/turn-steps';
 
 // A turn's trace as the web and the app show it (CB-72): how a
 // tool step ended, its label in plain words and the icon it names. The
@@ -55,6 +63,54 @@ const en = ({ verb, detail, ...rest }: ToolLabelText) => ({
 
 const words = Object.keys(TOOL_OUTCOMES) as ToolOutcome[];
 const REFUSALS = words.filter((word) => TOOL_OUTCOMES[word] === 'refused');
+
+it('counts a turn’s failed steps and the files its uploads left out, for the folded line', () => {
+    const step = (name: string, args: unknown, result?: unknown): ToolStep => ({
+        kind: 'tool',
+        id: name,
+        call: { id: name, type: 'function', function: { name, arguments: JSON.stringify(args) } },
+        ...(result === undefined ? {} : { result: typeof result === 'string' ? result : JSON.stringify(result) }),
+        span: {},
+    });
+    const upload = (files: string[], missing: string[], extra: object = {}, spaceId = 's1') =>
+        step(
+            'space_media_upload',
+            { spaceId, files: files.map((path) => ({ path })) },
+            {
+                uploaded: files.length - missing.length,
+                reused: 0,
+                failed: missing.length,
+                ...(missing.length ? { missing: missing.map((path) => ({ path, error: 'PRIVATE why' })) } : {}),
+                ...extra,
+            },
+        );
+    const partly = upload(['a', 'b', 'c'], ['b', 'c']);
+    expect(turnTrouble([partly], false)).toEqual({ failed: 0, filesMissing: 2 });
+    // While the turn runs, the socio may still upload them.
+    expect(turnTrouble([partly], true)).toEqual({ failed: 0, filesMissing: 0 });
+    // Stored by a later upload of the turn, or not; the same path in another Space is another file.
+    expect(turnTrouble([partly, upload(['b', 'c'], [])], false).filesMissing).toBe(0);
+    expect(turnTrouble([partly, upload(['b', 'c'], ['c'])], false).filesMissing).toBe(1);
+    expect(turnTrouble([partly, upload(['b', 'c'], [], {}, 's2')], false).filesMissing).toBe(2);
+    // A step that stored nothing failed: it counts once, as that, and takes nothing back.
+    const none = upload(['b', 'c'], ['b', 'c'], { status: 'failed', message: 'None of the 2 files were uploaded.' });
+    expect(turnTrouble([none], false)).toEqual({ failed: 1, filesMissing: 0 });
+    expect(turnTrouble([partly, none], false)).toEqual({ failed: 1, filesMissing: 2 });
+    // Files that wait on their approval card aren't missing, nor stored yet.
+    const waits = upload(['b', 'c'], [], { status: 'pending_approval', uploaded: 0, failed: 2 });
+    expect(turnTrouble([waits], false)).toEqual({ failed: 0, filesMissing: 0 });
+    expect(turnTrouble([partly, waits], false).filesMissing).toBe(2);
+    // Other tools' `missing` is their own.
+    expect(turnTrouble([step('data_query', {}, { missing: [{ path: 'a' }] })], false).filesMissing).toBe(0);
+
+    // A stored chat's preview keeps which files, never why; another person in a room is told neither.
+    const light = lightToolResult(partly.result!);
+    expect(light).not.toContain('PRIVATE');
+    expect(turnTrouble([{ ...partly, result: light }], false)).toEqual({ failed: 0, filesMissing: 2 });
+    const withheld = (one: ToolStep) => ({ ...one, result: withheldResult('space_media_upload', one.result) });
+    expect(turnTrouble([withheld(partly)], false)).toEqual({ failed: 0, filesMissing: 0 });
+    expect(turnTrouble([withheld(none)], false)).toEqual({ failed: 1, filesMissing: 0 });
+});
 
 it('tells how a tool step ended from its result', () => {
     expect(toolOutcome(undefined, true)).toEqual({ state: 'running' });

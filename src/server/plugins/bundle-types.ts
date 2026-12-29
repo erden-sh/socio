@@ -64,13 +64,13 @@ export interface PluginToolAnswer {
     [field: string]: unknown;
 }
 
+declare const checked: unique symbol;
+
 /**
  * One tool a bundled plugin gives connected agents (`/mcp`) and in-app
  * socios alike. `permission` is one of the manifest's `permissions`; the
  * install grants it, and a connected agent also needs the matching scope.
  */
-declare const checked: unique symbol;
-
 export interface PluginToolDefinition {
     /** Made by `pluginTool`, so its answers are ones the chat's list of steps can read. */
     readonly [checked]: true;

@@ -7,7 +7,15 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { chatSource } from '../chat/chat-source';
 import { loadRunTrace } from '../chat/run-trace';
 import { prettyResult, resultEntries, RESULT, type ValueEntry } from '../chat/trace-values';
-import { chatTurns, INPUT, type RunDetail, type RunSection, type StepView, traceSheet } from '../chat/turn-trace';
+import {
+    chatTurns,
+    INPUT,
+    type RunDetail,
+    type RunSection,
+    type StepView,
+    traceSheet,
+    troubleLines,
+} from '../chat/turn-trace';
 import { useSay } from '../i18n/use-t';
 import { chat as line, type Line, type Words } from '../i18n/words';
 import { useHasWorkspaceScope, useWorkspaceScope } from '../live';
@@ -82,9 +90,11 @@ function TurnTrace({ chat, turn: turnId, step: opened }: { chat: string; turn: s
                 <Text accessibilityRole="header" variant="headline" className="flex-1">
                     {say(sheet.summary.label)}
                 </Text>
-                {sheet.summary.failed > 0 ? (
-                    <Text tone="destructive">{say(line('trace.failed-count', { count: sheet.summary.failed }))}</Text>
-                ) : null}
+                {troubleLines(sheet.summary).map(({ words, tone }) => (
+                    <Text key={words.key} tone={tone}>
+                        {say(words)}
+                    </Text>
+                ))}
             </View>
             <View className="gap-1">
                 {sheet.steps.map((step) => (

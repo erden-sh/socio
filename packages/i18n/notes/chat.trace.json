@@ -3,6 +3,7 @@
     "worked-through": "Summary line of a finished turn whose duration is unknown; count is how many steps.",
     "worked-for": "Summary line of a finished turn; {{duration}} is how long it worked, already formatted (\"34s\", \"2m 5s\"); count is how many steps.",
     "failed-count": "After the summary line: how many steps failed.",
+    "files-missing": "After the summary line, and after how many steps failed if any did: how many files the socio couldn't upload to a Space, though it uploaded others. Start with a number or in lowercase.",
     "thinking": "The model is reasoning right now.",
     "thought": "The model reasoned (time unknown).",
     "thought-for": "{{duration}} is how long the model reasoned, already formatted (\"12s\").",
