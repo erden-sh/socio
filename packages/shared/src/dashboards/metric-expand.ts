@@ -16,8 +16,8 @@
 import {
     QUERY_SPEC_LIMITS,
     SPEC_NAME,
+    type BaseMeasure,
     type DateBucket,
-    type FilterNode,
     type MeasureExpr,
     type QueryMeasure,
     type QuerySort,
@@ -53,7 +53,7 @@ export interface MetricRead {
     zeroFilled: string[];
     /** The figure as its measures make it. */
     value: MeasureExpr;
-    /** Measures of the query that count the rows its sums add up, so that no rows and no amounts can be told apart. */
+    /** Measures of the query that count the rows its sums add up: with any, an empty figure isn't known; with none, there was nothing. */
     rows: string[];
 }
 
@@ -115,22 +115,61 @@ function sourceNames(sources: Record<string, DashboardSource>) {
     };
 }
 
-/** A count of the rows behind each sum of a figure: a sum over none is empty, as one over rows without amounts is. */
-function rowCounts(measures: readonly QueryMeasure[], value: MeasureExpr, taken: ReadonlySet<string>) {
+/** The conditions and values of every filter in `parts`, as a query's limits count them. */
+function filterCost(parts: unknown): { conditions: number; values: number } {
+    let [conditions, values] = [0, 0];
+    const walk = (node: unknown) => {
+        if (!node || typeof node !== 'object') {
+            return;
+        }
+        if ('field' in node && 'op' in node && !('name' in node)) {
+            const value = 'value' in node ? node.value : undefined;
+            conditions += 1;
+            // A parameter holds two dates at most.
+            values += Array.isArray(value) ? 2 * value.length : 2;
+        } else {
+            Object.values(node).forEach(walk);
+        }
+    };
+    walk(parts);
+    return { conditions, values };
+}
+
+/**
+ * Counts of the rows behind a figure's sums, since a sum over none is empty as
+ * one over rows without amounts is. Where counting each sum's own rows would
+ * take the query past its limits, one count of all it reads: with some, an
+ * empty figure is then taken for unknown, never for 0.
+ */
+function rowCounts(
+    measures: readonly QueryMeasure[],
+    value: MeasureExpr,
+    taken: ReadonlySet<string>,
+    filters: unknown,
+) {
     const used = new Set(exprMeasures(value).map(({ name }) => name));
-    const counts = new Map<string, { name: string; op: 'count'; where?: FilterNode }>();
+    const nameOf = (n: number) => {
+        let name = `rows_${n}`;
+        while (taken.has(name)) {
+            name += '_';
+        }
+        return name;
+    };
+    const counts = new Map<string, BaseMeasure>();
     for (const m of measures) {
         if ('op' in m && used.has(m.name) && m.op !== 'count' && m.op !== 'count_distinct') {
-            const key = canonicalJson(m.where ?? null);
-            let name = `rows_${counts.size + 1}`;
-            while (taken.has(name)) {
-                name += '_';
-            }
-            counts.set(key, counts.get(key) ?? { name, op: 'count', ...(m.where ? { where: m.where } : {}) });
+            const of = { ...(m.where ? { where: m.where } : {}), ...(m.verified ? { verified: m.verified } : {}) };
+            const key = canonicalJson(of);
+            counts.set(key, counts.get(key) ?? { name: nameOf(counts.size + 1), op: 'count', ...of });
         }
     }
-    // Ten sums, each over rows of its own, leave no room for the last count.
-    return [...counts.values()].slice(0, QUERY_SPEC_LIMITS.measures - measures.length);
+    const each = [...counts.values()];
+    const { conditions, values } = filterCost([measures, each, filters]);
+    const fits =
+        measures.length + each.length <= QUERY_SPEC_LIMITS.measures &&
+        conditions <= QUERY_SPEC_LIMITS.specConditions &&
+        values <= QUERY_SPEC_LIMITS.specValues;
+    return fits ? each : [{ name: nameOf(1), op: 'count' } satisfies BaseMeasure];
 }
 
 /** A metric's own query with what the block chose. */
@@ -142,7 +181,10 @@ function readOf(
     const { source, time, measures = [] } = metricQuery(definition);
     const kept = metricFilter(definition, filter).filter;
     const value = definition.value!;
-    const counts = rowCounts(measures, value, new Set([...measures.map((m) => m.name), ...groupBy]));
+    const counts = rowCounts(measures, value, new Set([...measures.map((m) => m.name), ...groupBy]), [
+        kept,
+        source.verified,
+    ]);
     return {
         metric: definition.metric,
         version,

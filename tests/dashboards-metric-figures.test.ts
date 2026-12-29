@@ -275,6 +275,36 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
         expect((await run({ metrics: ['sales', 'gifts'], ...third })).totals).toEqual({ sales: 600, gifts: null });
     });
 
+    it('never takes an unknown figure for a 0 where a metric leaves no room to count each sum’s rows', async () => {
+        const is = (field: string, value: string) => ({ field, op: 'is', value });
+        const nobody = Array.from({ length: 44 }, (_, i) => is('customer', `x${i}`));
+        const summed = (name: string, any: Json[]) => ({ name, op: 'sum', field: 'amount', where: { any } });
+        const gifts = metrics.get('gifts')!;
+        const names = (count: number) => Array.from({ length: count }, (_, i) => `m${i}`);
+        // Ten sums, each over rows of its own; then six of 45 conditions each, which can't be asked twice.
+        for (const measures of [
+            names(10).map((name, i) => summed(name, [is('customer', i === 9 ? 'c1' : `x${i}`)])),
+            names(6).map((name, i) => summed(name, [is('customer', i === 5 ? 'c1' : `y${i}`), ...nobody])),
+        ]) {
+            const value = { add: measures.map(({ name }) => name) };
+            const definition = passing(() => ({ ...gifts.definition, measures, value }));
+            const before = metrics;
+            metrics = new Map([...before, ['gifts', { ...gifts, definition }]]);
+            try {
+                const { totals, rows } = await run({ metrics: ['sales', 'gifts'], ...november, groupBy: ['region'] });
+                expect(totals).toEqual({ sales: 2400, gifts: null });
+                // The East has no gifts at all, so it still has none; the West has one of an amount nobody knows.
+                expect(rows.map(({ values }) => [values.region, values.gifts])).toEqual([
+                    ['East', 0],
+                    ['North', null],
+                    ['West', null],
+                ]);
+            } finally {
+                metrics = before;
+            }
+        }
+    });
+
     it('tells what was left out of a figure as unverified, through its arithmetic', async () => {
         const result = await run({ metrics: ['sales', 'checked'], ...november, groupBy: ['region'] });
         expect(result.excluded).toEqual({ rows: 1, value: { sales: null, checked: 50 } });
