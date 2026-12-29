@@ -495,6 +495,7 @@ export const REFERENCES: Reference[] = [
     history('metrics', 'archivedBy', 'users'),
     history('metric_versions', 'publishedBy', 'users'),
     history('metric_revisions', 'savedBy', 'users'),
+    owns('metric_freed_names', 'ownerUserId', 'users'),
     // A dataset's attachment namespace (CB-451) goes with its dataset; who
     // uploaded each file is history (the file itself is its owner's).
     owns('data_dataset_files', 'datasetId', 'datasets'),

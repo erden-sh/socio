@@ -75,9 +75,20 @@ function memoryCopies() {
             if (holdPut !== null) {
                 await holdPut;
             }
+            for (const k of [...rows.keys()]) {
+                // One copy of it: it moved.
+                if (k.endsWith(`/${id}`)) {
+                    rows.delete(k);
+                }
+            }
             rows.set(key(spaceId, id), stored);
             return true;
         },
+        replace: async () => {},
+        onReplace: () => () => {},
+        current: (read) => read,
+        newest: () => 0,
+        replacedSince: () => false,
         readList: async () => list,
         putList: async (stored) => {
             list = stored;
@@ -234,6 +245,8 @@ function fakeSource(options: { version?: number } = {}) {
                 await holdSave;
             }
         },
+        audience: () => Promise.reject(new Error('Not asked here.')),
+        act: () => Promise.reject(new Error('Not asked here.')),
     };
     return {
         source,

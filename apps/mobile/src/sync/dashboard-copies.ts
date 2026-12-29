@@ -1,5 +1,6 @@
 import {
     DASHBOARD_ROUTE_CODES,
+    type DashboardListItem,
     type DashboardListResponse,
     type DashboardResponse,
     type DashboardRunResponse,
@@ -32,6 +33,10 @@ import { DashboardSourceError } from './dashboard-source';
 //   before its Space was dropped is neither kept (`put`, `putList` with the
 //   read's mark) nor shown (the reader checks), and open readers hear each
 //   drop at once (`onDropSpace`).
+// - An action on a dashboard (published, returned to draft, unshared) is
+//   counted too (`replace`): its row in the stored list changes with its copy,
+//   open screens hear it (`onReplace`), and nothing read before it is kept over
+//   it (`put` and `putList` with the read's mark, `current`).
 // - A copy over 4 MB never reaches disk (the bounded kind's item limit).
 // No React Native: tests/sync runs it under Node.
 
@@ -129,9 +134,24 @@ export interface DashboardCopies {
     read(spaceId: string | null, id: string): Promise<StoredDashboard | null>;
     /**
      * Keeps a dashboard's copy; a copy kept under another Space (it moved) goes. With `since` (the
-     * read's `mark()`), a copy of a Space dropped after it is not kept: false.
+     * read's `mark()`), a copy of a Space dropped after it is not kept: false. One an action replaced
+     * after it stays as the action left it, unless this one is a newer version.
      */
     put(spaceId: string | null, id: string, stored: StoredDashboard, since?: number): Promise<boolean>;
+    /**
+     * Keeps a dashboard as an action left it, and its row in the stored list. Counted, so a copy or a
+     * list read before it never lands over it. `by` is told back to the listeners. One older than the
+     * version kept changes nothing.
+     */
+    replace(stored: StoredDashboard, by?: object): Promise<void>;
+    /** Calls `listener` with each dashboard an action changed, and who changed it, as the change begins. */
+    onReplace(listener: (stored: StoredDashboard, by: object | undefined) => void): () => void;
+    /** A list read since `since` with every dashboard an action changed after it as that action left it. */
+    current(list: DashboardListResponse, since: number): DashboardListResponse;
+    /** The newest version of a dashboard kept since the app started; 0 for none. */
+    newest(id: string): number;
+    /** Whether an action replaced a dashboard after `since`. */
+    replacedSince(id: string, since: number): boolean;
     /**
      * Where a copy of the dashboard is kept, on disk or in memory, read from the keys alone: its Space,
      * null for a personal one; undefined with none. A link that names no Space finds its copy here.
@@ -140,7 +160,7 @@ export interface DashboardCopies {
     readList(): Promise<StoredDashboardList | null>;
     /** Keeps the list; with `since`, without the rows of Spaces dropped after it. */
     putList(stored: StoredDashboardList, since?: number): Promise<void>;
-    /** The drops so far, counted: taken as a read begins. */
+    /** The drops and replacements so far, counted: taken as a read begins. */
     mark(): number;
     /**
      * Whether `spaceId`'s dashboards were dropped after `mark` (never for a personal one), every
@@ -179,6 +199,24 @@ export interface DashboardCopies {
     flush(): Promise<void>;
     close(): Promise<void>;
 }
+
+/**
+ * A dashboard's row in the list, from the dashboard itself. The outline and datasets, which only the
+ * server's list has and the app doesn't show, wait for the next one.
+ */
+function rowOf({ definition, ...summary }: DashboardResponse['dashboard']): DashboardListItem {
+    const description = (definition as { description?: unknown } | null)?.description;
+    return typeof description === 'string' ? { ...summary, description } : summary;
+}
+
+/** The list with a dashboard's row as an action left it, unless the list has a newer version of it. */
+const withRow = (list: DashboardListResponse, changed: DashboardListItem): DashboardListResponse => ({
+    ...list,
+    dashboards: list.dashboards.map((row) => (row.id === changed.id && row.version <= changed.version ? changed : row)),
+});
+
+export const withReplaced = (list: DashboardListResponse, dashboard: DashboardResponse['dashboard']) =>
+    withRow(list, rowOf(dashboard));
 
 export interface DashboardCopiesOptions {
     readonly db: SqlConnection;
@@ -223,6 +261,11 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
     let droppedAllAt = 0;
     /** The count at each dashboard's last loss. */
     const lostAt = new Map<string, number>();
+    /** The rows of the dashboards actions changed, each as the last one left it, with the count then. */
+    const replaced = new Map<string, { at: number; row: DashboardListItem }>();
+    /** The newest version kept of each dashboard. */
+    const versions = new Map<string, number>();
+    const replaceListeners = new Set<(stored: StoredDashboard, by: object | undefined) => void>();
     const dropListeners = new Set<(spaceId: string | null) => void>();
     const loseListeners = new Set<(id: string, refused: DashboardSourceError) => void>();
     const droppedSince = (spaceId: string | null, mark: number, id?: string) =>
@@ -256,20 +299,60 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
             if (since !== undefined && droppedSince(spaceId, since, id)) {
                 return false;
             }
+            if (
+                since !== undefined &&
+                copies.replacedSince(id, since) &&
+                stored.dashboard.dashboard.version <= (versions.get(id) ?? 0)
+            ) {
+                return true;
+            }
             const key = dashboardCopyKey(spaceId, id);
             const before = placed.get(id);
             placed.set(id, key);
-            await store.put(key, stored);
-            if (before !== key) {
-                // It moved, or this store hasn't kept it yet: a copy from where it was, before a restart too, goes.
-                for (const other of await copiesOf(id)) {
-                    if (placed.has(id) && other !== placed.get(id)) {
-                        await store.dropPrefix(other);
+            versions.set(id, Math.max(versions.get(id) ?? 0, stored.dashboard.dashboard.version));
+            try {
+                await store.put(key, stored);
+            } finally {
+                if (before !== key) {
+                    // It moved, or this store hasn't kept it yet: a copy from where it was, before a restart
+                    // too, goes, even when this one couldn't be written (a full disk).
+                    for (const other of await copiesOf(id)) {
+                        if (placed.has(id) && other !== placed.get(id)) {
+                            await store.dropPrefix(other);
+                        }
                     }
                 }
             }
             return true;
         },
+        async replace(stored, by) {
+            const { dashboard } = stored.dashboard;
+            if ((versions.get(dashboard.id) ?? 0) > dashboard.version) {
+                return;
+            }
+            drops += 1;
+            replaced.set(dashboard.id, { at: drops, row: rowOf(dashboard) });
+            for (const listener of [...replaceListeners]) {
+                listener(stored, by);
+            }
+            await copies.put(dashboard.spaceId, dashboard.id, stored, drops);
+            const list = checkList(store.peek(LIST_KEY)?.state.value ?? (await value(LIST_KEY)));
+            if (list !== null) {
+                await store.put(LIST_KEY, { ...list, list: withReplaced(list.list, dashboard) });
+            }
+        },
+        onReplace(listener) {
+            replaceListeners.add(listener);
+            return () => {
+                replaceListeners.delete(listener);
+            };
+        },
+        current: (list, since) =>
+            [...replaced.values()]
+                .filter((change) => change.at > since)
+                .reduce((shown, change) => withRow(shown, change.row), list),
+        newest: (id) => versions.get(id) ?? 0,
+        replacedSince: (id, since) => (replaced.get(id)?.at ?? 0) > since,
         async locate(id) {
             const at = placed.get(id);
             if (at !== undefined) {
@@ -292,7 +375,9 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
                           ...stored,
                           list: {
                               ...stored.list,
-                              dashboards: stored.list.dashboards.filter((row) => !droppedSince(row.spaceId, since)),
+                              dashboards: copies
+                                  .current(stored.list, since)
+                                  .dashboards.filter((row) => !droppedSince(row.spaceId, since)),
                           },
                       };
             return store.put(LIST_KEY, kept);
@@ -313,6 +398,8 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
                     listener(null);
                 }
                 placed.clear();
+                replaced.clear();
+                versions.clear();
                 await store.dropPrefix('');
                 return;
             }
@@ -337,6 +424,8 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
                 gone.add(dashboardCopyKey(spaceId, id));
             }
             placed.delete(id);
+            replaced.delete(id);
+            versions.delete(id);
             for (const key of gone) {
                 await store.dropPrefix(key);
             }

@@ -10,8 +10,9 @@ const PUBLISHED = 'name IN (SELECT metric FROM metric_versions WHERE publishedAt
  * Only a metric's owner changes it, so a published one goes to whoever takes
  * over the person's data, with the draft of its next version if there is one:
  * left behind, that draft would stand in the new owner's way unseen. A metric
- * never published stays the person's. The revision moves on, so a change made
- * from before the transfer conflicts.
+ * never published stays the person's. The revision moves on, past where
+ * a metric of this name that the new owner discarded ended too, so a change made
+ * from before the transfer, or for that one, conflicts.
  */
 export function metricOwnership(db: DatabaseSync): MetricOwnershipShape {
     return {
@@ -30,9 +31,11 @@ export function metricOwnership(db: DatabaseSync): MetricOwnershipShape {
             return transactionSync(db, 'transfer metrics', () => {
                 const { changes } = db
                     .prepare(
-                        `UPDATE metrics SET ownerUserId=?, revision=revision+1, updatedAt=? WHERE ownerUserId=? AND ${PUBLISHED}`,
+                        `UPDATE metrics SET ownerUserId=?, updatedAt=?, revision=1+max(revision, coalesce((SELECT freed.revision
+                        FROM metric_freed_names AS freed WHERE freed.name=metrics.name AND freed.ownerUserId=?), 0))
+                        WHERE ownerUserId=? AND ${PUBLISHED}`,
                     )
-                    .run(to, Date.now(), from);
+                    .run(to, Date.now(), to, from);
                 const moved: Record<string, number> = Number(changes) ? { metrics: Number(changes) } : {};
                 return { moved, notes: [] };
             });
