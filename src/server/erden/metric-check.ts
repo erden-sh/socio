@@ -9,9 +9,9 @@ import { coded } from '@socio/shared/dataset-query/spec';
 import type { MetricProblem } from '@socio/shared/metrics/api';
 import type { VersionedMetric } from '@socio/shared/metrics/turtle';
 
-import type { MetricsAnswer } from './contract.js';
+import type { ErdenProblem, MetricsAnswer } from './contract.js';
 import { metricsProject } from './project.js';
-import type { ErdenProblem, ErdenRunner } from './runner.js';
+import type { ErdenRunner } from './runner.js';
 
 /** Only a check ever reads these files, so their address is nobody's. */
 const NAMESPACE = 'https://workspace.invalid/metrics#';

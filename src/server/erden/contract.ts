@@ -8,6 +8,54 @@ import type { VersionedMetric } from '@socio/shared/metrics/turtle';
 export const ERDEN_CREATE_PATH = /^\/api\/erden\/projects$/;
 export const ERDEN_SAVE_PATH = /^\/api\/erden\/projects\/[^/]+$/;
 
+export type ProblemKind =
+    /** Something breaks a rule, or Erden found no example that shows the rule works. */
+    | 'rule_broken'
+    | 'rule_untested'
+    /** A rule, or a file, isn't one Erden can read. */
+    | 'rule_invalid'
+    | 'not_turtle'
+    /** A property doesn't say what it is said of, or what it holds. */
+    | 'property_incomplete'
+    /** A word of somebody else's, which nothing here declares. */
+    | 'term_unknown'
+    | 'contradiction'
+    | 'unresolved';
+
+export interface ErdenProblem {
+    /** What kind of problem it is, where that is known. */
+    kind?: ProblemKind;
+    /** What it is about, as an IRI; absent when it is the whole project. */
+    about?: string;
+    /** The property it is about, and the rule it breaks, as IRIs. */
+    path?: string;
+    rule?: string;
+    /** The file that couldn't be read, and where. */
+    file?: string;
+    line?: number;
+    message: string;
+}
+export type Unavailable = 'missing' | 'unconfined' | 'broken';
+
+/**
+ * What a check says, and the one rule for whoever waits on it to publish:
+ * - `passed`: go on.
+ * - `failed`: refuse, with the problems. Also for a project Erden gave no answer
+ *   on (too slow, too big, a crash) while it passes one known to be good: Erden
+ *   works, so the files are at fault. Then it is `unfinished`: nobody can say that
+ *   anything in the files is wrong, and whoever tells a person has to say so.
+ * - `busy`: too many wait, or the server is stopping. Refuse, and ask the person
+ *   to try again: anyone can fill a queue.
+ * - `unavailable`: Erden isn't here, can't be shut in, or fails the known good
+ *   project too. Go on without it: Socio's own checks stand, and a broken extra
+ *   program must not stop a workspace. Nothing in a project can lead here.
+ */
+export type ErdenAnswer =
+    | { status: 'passed' }
+    | { status: 'failed'; problems: ErdenProblem[]; unfinished?: true }
+    | { status: 'busy' }
+    | { status: 'unavailable'; reason: Unavailable };
+
 /** What Erden says of drafts about to go live. Only `failed` and `busy` keep them from it (`ErdenAnswer`). */
 export type MetricsAnswer =
     | { status: 'passed' | 'busy' | 'unavailable' }
@@ -21,6 +69,8 @@ export interface ErdenChecksShape {
      * not held against them. Takes seconds: never call it in a unit of work.
      */
     metrics(drafts: readonly VersionedMetric[], parts: readonly VersionedMetric[]): Promise<MetricsAnswer>;
+    /** A project's files as people wrote them, with their words in `namespace`. Takes seconds too. */
+    project(files: Readonly<Record<string, string>>, namespace: string): Promise<ErdenAnswer>;
 }
 
 export class ErdenChecks extends Context.Service<ErdenChecks, ErdenChecksShape>()('socio/erden/ErdenChecks') {}

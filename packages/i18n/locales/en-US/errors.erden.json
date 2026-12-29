@@ -2,6 +2,8 @@
     "archived": "This project is archived. Restore it first.",
     "bad_request": "This request isn’t in the shape this route takes.",
     "busy": "Other projects are being saved. Try again in a moment.",
+    "check_busy": "Other checks are running. Try again in a moment.",
+    "check_limit": "Too many checks: at most {{max, number}} a minute. Wait a minute, then try again.",
     "conflict": "Someone changed this project since you opened it. Read it again, then make your change.",
     "forbidden": "Only an admin can change projects.",
     "invalid": "This project has problems.",
