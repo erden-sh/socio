@@ -73,8 +73,14 @@ it('keeps the newest read when an older one answers late', async () => {
     await last('/issues').answer({ issues: [{ number: 1, status: 'done' }] });
     await older.answer({ issues: [{ number: 1, status: 'open' }] });
     expect(data.value.issues).toEqual([{ number: 1, status: 'done' }]);
-    await older.answer({ error: 'x' }, 500);
-    expect(data.value.failed(['issues'])).toBe(false);
+
+    // Nor does an older one that fails late, after a newer one worked.
+    act(() => void window.dispatchEvent(new Event('focus')));
+    const slow = last('/issues');
+    act(() => void window.dispatchEvent(new Event('focus')));
+    await last('/issues').answer({ issues: [{ number: 2 }] });
+    await slow.answer({ error: 'x' }, 500);
+    expect([data.value.issues, data.value.failed(['issues'])]).toEqual([[{ number: 2 }], false]);
 });
 
 it('doesn’t call invitations read after Rooms are turned off and on again', async () => {

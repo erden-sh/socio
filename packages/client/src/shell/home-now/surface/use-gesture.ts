@@ -127,6 +127,8 @@ export function useGesture({
         let last = origin;
         let session: ReturnType<typeof begin>;
         let frame = 0;
+        /** Cleaned up: a frame or timer already running schedules nothing more. */
+        let over = false;
 
         function begin() {
             const now = live.current;
@@ -294,7 +296,9 @@ export function useGesture({
                     }
                 }
             }
-            frame = requestAnimationFrame(scroll);
+            if (!over) {
+                frame = requestAnimationFrame(scroll);
+            }
         };
 
         const start = () => {
@@ -309,7 +313,9 @@ export function useGesture({
                 setSelected(session.id);
             }
             update();
-            frame = requestAnimationFrame(scroll);
+            if (!over) {
+                frame = requestAnimationFrame(scroll);
+            }
         };
         const hold = touch && !edge && !incoming ? window.setTimeout(start, HOLD_MS) : 0;
 
@@ -330,6 +336,7 @@ export function useGesture({
             }
         };
         const cleanup = () => {
+            over = true;
             clearTimeout(hold);
             clearTimeout(session?.dwell);
             target.removeEventListener('touchmove', keep);

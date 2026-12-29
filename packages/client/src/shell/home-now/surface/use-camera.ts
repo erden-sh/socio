@@ -66,6 +66,16 @@ export function useCamera(
         const to = fitCamera(all, box.clientWidth, height);
         fly(to.x, to.y, to.z);
     }, [fly, live, view]);
+    /** Brings one rect to the middle of the view, at the zoom it has, or smaller if it needs that. */
+    const reveal = useCallback(
+        (rect: Rect) => {
+            const box = view.current!;
+            const height = window.innerHeight - box.getBoundingClientRect().top - 12;
+            const z = Math.min(zoom.get(), fitCamera(rect, box.clientWidth, height).z);
+            fly(box.clientWidth / 2 - (rect.x + rect.w / 2) * z, height / 2 - (rect.y + rect.h / 2) * z, z);
+        },
+        [fly, view, zoom],
+    );
     const zoomAt = useCallback(
         (factor: number, px: number, py: number) => {
             const z = Math.max(ZOOM.least, Math.min(ZOOM.most, zoom.get() * factor));
@@ -171,5 +181,5 @@ export function useCamera(
         window.addEventListener('pointercancel', up);
     };
 
-    return { camX, camY, zoom, percent, grid, toWorld, fit, zoomAt, pan };
+    return { reveal, camX, camY, zoom, percent, grid, toWorld, fit, zoomAt, pan };
 }

@@ -12,5 +12,6 @@
     "not_its_draft": "Metrics: a connected agent or a socio tried to throw away a draft that the person, or another agent, also worked on. Usually read by the agent.",
     "not_yours": "Metrics: a person tried to become the owner of someone else's metric. Only an admin who can read the dataset behind the metric can do that, and only after the owner's account is deactivated or removed, or the owner lost access to that dataset.",
     "published": "Metrics: someone tried to throw away a version that is already published. Published versions stay; archiving takes the whole metric out of use.",
-    "too_large": "Metrics: a metric's definition over the size limit (64 KB) was sent; usually made by an agent or an app."
+    "too_large": "Metrics: a metric's definition over the size limit (64 KB) was sent; usually made by an agent or an app.",
+    "too_many_steps": "Metrics: a person tried a definition over a long range split into steps (days, weeks, months), and there are more steps than one answer can hold. Longer steps means, for example, months in place of days."
 }

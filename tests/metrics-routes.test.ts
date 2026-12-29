@@ -59,6 +59,7 @@ const everyRoute = (id: string) => {
         ['/metrics', 'GET'],
         ['/metrics', 'POST', { definition }],
         ['/metrics/validate', 'POST', { definition }],
+        ['/metrics/try', 'POST', { definition }],
         [at, 'GET'],
         [at, 'PUT', { version: 1, baseRevision: 3, definition }],
         [`${at}/publish`, 'POST', { version: 2, baseRevision: 3 }],
@@ -147,6 +148,7 @@ it('says to someone without its data what it says of a metric that isn’t there
         'GET /metrics': '200 ok',
         'POST /metrics': '400 metrics.invalid',
         'POST /metrics/validate': '200 ok',
+        'POST /metrics/try': '200 ok',
         'GET /metrics/gross_sales': '200 ok',
         'PUT /metrics/gross_sales': '403 metrics.forbidden',
         // Not even that there is a draft to publish.
@@ -158,7 +160,7 @@ it('says to someone without its data what it says of a metric that isn’t there
     });
     await w.share(w.id, null);
     expect((await w.list('', w.bob)).names).toEqual([]);
-    for (const [path, method, body] of everyRoute(w.id).slice(3)) {
+    for (const [path, method, body] of everyRoute(w.id).filter(([path]) => path.startsWith('/metrics/gross_sales'))) {
         const hidden = await w.bob(path, method, body);
         const absent = await w.bob(path.replace('gross_sales', 'nothing_here'), method, body);
         expect(hidden.status, `${method} ${path}`).toBe(404);

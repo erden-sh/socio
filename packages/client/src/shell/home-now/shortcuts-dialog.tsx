@@ -104,7 +104,11 @@ export function ShortcutsDialog({
                         const name = nameOf(item);
                         const Icon = item.entry?.icon ?? CircleSlash;
                         return (
-                            <li key={item.ref.id} data-module={item.ref.id} className="flex items-center gap-1">
+                            <li // An app deleted and made again under one name is two entries.
+                                key={`${item.ref.id} ${'createdAt' in item.ref ? item.ref.createdAt : ''}`}
+                                data-module={item.ref.id}
+                                className="flex items-center gap-1"
+                            >
                                 <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                                 <span
                                     className={cn(
