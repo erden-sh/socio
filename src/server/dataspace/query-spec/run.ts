@@ -25,6 +25,7 @@ import { rowidKey, rowKey, type KeyValue } from '@socio/shared/dataset-views/sch
 import type { DataQueryOutcome, DataQueryRun } from '@socio/shared/operations/operations-data-sources';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
+import type { Turn } from '../analytics/line.js';
 import { readerOf, type DataReader } from '../contract.js';
 
 import { checkSpec, parseSpec, specFields } from './check.js';
@@ -99,6 +100,8 @@ export interface SpecRunSources {
         plugin?: string,
         /** Socio's own, on a schedule: named in the audit too. */
         scheduled?: true,
+        /** Its place in the engine's line. */
+        turn?: Turn,
     ): Promise<QueryResult & { datasetId: string }>;
 }
 
@@ -280,9 +283,26 @@ export function sharedQueryBudget(space: object): QueryBudget {
     return budget;
 }
 
+/** A query being run, shared by whoever asks for it meanwhile. */
+interface Shared {
+    run: Promise<Entry>;
+    abort: AbortController;
+    waiters: number;
+    /** The analytics process has it. */
+    begun: boolean;
+    /** Takes it off the list: whoever asks from now on starts another. */
+    forget(): void;
+}
+
+/** Why a caller's read stopped: the reason it gave, or that it was abandoned. */
+const stopped = ({ reason }: AbortSignal) =>
+    reason instanceof DataError
+        ? reason
+        : new DataError('The request was canceled, so its query was stopped.', 409, 'dataspace.query_canceled');
+
 export class SpecRunner {
     private cache = new Map<string, Entry>();
-    private running = new Map<string, { run: Promise<Entry>; abort: AbortController; waiters: number }>();
+    private running = new Map<string, Shared>();
     private budget: QueryBudget;
     private bytes = 0;
     private ttl: number;
@@ -334,7 +354,7 @@ export class SpecRunner {
         figure?: FigureMeasures,
     ): Promise<SpecResult | SpecRunRefusal> {
         if (signal?.aborted) {
-            throw new DataError('The request was canceled, so its query was stopped.', 409, 'dataspace.query_canceled');
+            throw stopped(signal);
         }
         const started = this.now();
         const reader = readerOf(who);
@@ -481,7 +501,13 @@ export class SpecRunner {
             );
             return reused(hit.result, 'cached spec');
         }
-        const pending = this.running.get(key);
+        const byAgent = asker === 'socio' || (reader.kind === 'user' && reader.agent);
+        // Each kind has a place of its own in the engine's line: one joins another's read only once it has begun.
+        const placeOf = (kind: string) => `${kind} ${key}`;
+        const place = placeOf(engine !== 'duckdb' ? '' : byAgent ? 'agent' : 'person');
+        const pending =
+            this.running.get(place) ??
+            ['person', 'agent'].map((kind) => this.running.get(placeOf(kind))).find((one) => one?.begun);
         if (pending) {
             const entry = await this.join(pending, signal);
             timing(
@@ -504,6 +530,28 @@ export class SpecRunner {
         }
         // One query, shared by whoever asks for it meanwhile: it stops when every one of them has gone.
         const abort = new AbortController();
+        const shared: Shared = {
+            run: undefined!,
+            abort,
+            waiters: 0,
+            begun: false,
+            forget: () => {
+                if (this.running.get(place) === shared) {
+                    this.running.delete(place);
+                }
+            },
+        };
+        const turn: Turn = {
+            ...(scheduled
+                ? { of: 'schedule', asks: 'schedule' }
+                : byAgent
+                  ? { of: `agents of ${userId}`, asks: 'agent' }
+                  : { of: userId, asks: 'person' }),
+            signal: abort.signal,
+            onStart: () => {
+                shared.begun = true;
+            },
+        };
         const read =
             engine === 'duckdb'
                 ? analyticsQuery!(
@@ -512,7 +560,8 @@ export class SpecRunner {
                       compiled.sql,
                       compiled.params,
                       plugin,
-                      ...(scheduled ? ([scheduled] as const) : []),
+                      scheduled || undefined,
+                      turn,
                   )
                 : this.sources.query(
                       reader.kind === 'dot'
@@ -529,7 +578,7 @@ export class SpecRunner {
                       undefined,
                       abort.signal,
                   );
-        const run = read
+        shared.run = read
             .then((raw): Entry => {
                 const result = shapeResult(compiled, raw, people, this.now());
                 const entry: Entry = { at: this.now(), bytes: JSON.stringify(raw.rows).length, result };
@@ -540,6 +589,10 @@ export class SpecRunner {
                 return entry;
             })
             .catch((error: unknown) => {
+                if (error instanceof DataError && error.code === 'dataspace.query_canceled') {
+                    // Nobody waited for it: no failure to look into.
+                    throw error;
+                }
                 const status = error instanceof DataError ? error.status : 500;
                 const outcome: SpecQueryTiming['outcome'] =
                     status === 504
@@ -553,31 +606,36 @@ export class SpecRunner {
                 timing({ readMs: 0, rows: 0, bytes: 0, truncated: false }, false, outcome, code);
                 throw error;
             })
-            .finally(() => this.running.delete(key));
-        const shared = { run, abort, waiters: 0 };
-        this.running.set(key, shared);
+            .finally(shared.forget);
+        this.running.set(place, shared);
         const entry = await this.join(shared, signal);
         return { ...entry.result, cached: false };
     }
 
+    /**
+     * Nobody waits for a run any more: it stops. One the analytics process has
+     * can't be stopped: asked again meanwhile, it is joined.
+     */
+    private abandon(shared: Shared, reason: DataError) {
+        if (!shared.begun) {
+            shared.abort.abort(reason);
+            shared.forget();
+        }
+    }
+
     /** Waits for a shared run; a caller that is abandoned leaves it, and the last one to leave stops it. */
-    private join(shared: { run: Promise<Entry>; abort: AbortController; waiters: number }, signal?: AbortSignal) {
+    private join(shared: Shared, signal?: AbortSignal) {
         shared.waiters++;
         if (!signal) {
             return shared.run;
         }
         return new Promise<Entry>((resolve, reject) => {
             const leave = () => {
+                const reason = stopped(signal);
                 if (--shared.waiters <= 0) {
-                    shared.abort.abort();
+                    this.abandon(shared, reason);
                 }
-                reject(
-                    new DataError(
-                        'The request was canceled, so its query was stopped.',
-                        409,
-                        'dataspace.query_canceled',
-                    ),
-                );
+                reject(reason);
             };
             if (signal.aborted) {
                 leave();
