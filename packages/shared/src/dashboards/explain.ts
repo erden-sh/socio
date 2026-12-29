@@ -125,8 +125,10 @@ export interface ExplainedRow extends Pick<RowBehind, 'brings' | 'counted'> {
 }
 
 /** The rows one read of a figure is made of (`RowsBehind`), in their order. */
-export interface ExplainedRows extends Pick<RowsBehind, 'total' | 'truncated' | 'timeZone' | 'at'> {
+export interface ExplainedRows extends Pick<RowsBehind, 'truncated' | 'timeZone' | 'at'> {
     status: 'ok';
+    /** All there are; absent when `rows` isn't all of them and counting the others takes too long. */
+    total?: RowsBehind['total'];
     /** What the table's view titles a row by; absent when that is its key, or nothing. */
     title?: ExplainedField;
     /** What tells a row without a title apart; empty for a table without a key. */

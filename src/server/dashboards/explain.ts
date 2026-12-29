@@ -155,7 +155,7 @@ export function explainedRows(
         key: key.map(shown),
         dates: dates.map(shown),
         rows: listed,
-        total,
+        ...(total ? { total } : {}),
         truncated,
         ...(known.length ? { users: Object.fromEntries(known) } : {}),
         ...(files.size ? { files: views!.fileNames(who, dataset, table, [...files]) } : {}),
