@@ -413,6 +413,20 @@ it('leaves a level empty in what a month opens to, and gives the figures beside 
             expect(totals).toEqual({ open_orders: null, gross_sales: 500 });
             expect(totalsRecorded).toEqual({ open_orders: why });
         }
+        // By month itself, it lists the month that was opened, not the ones around it.
+        for (const detail of [open, { metrics: both }, { metrics: both.toReversed() }]) {
+            const byMonth = { ...detail, window: OCTOBER_ON, bucket: 'month' };
+            for (const compare of [undefined, 'previous']) {
+                const id = await f.make({ ...table, ...dated }, {}, { ...byMonth, ...(compare ? { compare } : {}) });
+                const { rows, window } = await row(id);
+                expect(rows).toHaveLength(1);
+                expect(rows[0]).toMatchObject({
+                    values: { time: '2026-11-01', open_orders: null, ...(detail === open ? {} : { gross_sales: 500 }) },
+                    recorded: { open_orders: why },
+                });
+                expect(window).toMatchObject({ from: '2026-10-01', to: '2026-12-31' });
+            }
+        }
         // What it is now isn't what it was in that month: its table isn't read for it.
         const alone = await f.make({ ...table, ...dated }, {}, { ...open, window: OCTOBER_ON });
         expect(await row(alone)).toMatchObject({
@@ -420,6 +434,16 @@ it('leaves a level empty in what a month opens to, and gives the figures beside 
             totalsRecorded: { open_orders: why },
         });
     }
+    // Sales alone list that month alone too, and by region as well; weeks are those with a day in it.
+    const sales = { metric: 'gross_sales', window: OCTOBER_ON };
+    const steps = async (detail: Json) =>
+        (await row(await f.make({ metric: 'gross_sales', ...dated }, {}, detail))).rows.map(
+            ({ values }) => values.time,
+        );
+    expect(await steps({ ...sales, bucket: 'month' })).toEqual(['2026-11-01']);
+    expect(await steps({ ...sales, bucket: 'month', groupBy: ['kind'] })).toEqual(['2026-11-01']);
+    const weeks = await steps({ ...sales, bucket: 'week' });
+    expect([weeks[0], weeks.at(-1)]).toEqual(['2026-10-26', '2026-11-30']);
     // Compared, the sales are still held against the month before.
     const compared = { metrics: both, window: OCTOBER_ON, compare: 'previous' };
     const { totals } = await row(await f.make({ ...open, ...dated }, {}, compared));
