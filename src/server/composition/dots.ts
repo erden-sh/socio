@@ -9,6 +9,7 @@ import '@socio/foundation/no-vendor-telemetry';
 import { CopilotRuntime, createCopilotHonoHandler, type CopilotHonoApp } from '@copilotkit/runtime/v2';
 import { Context, Effect, Layer } from 'effect';
 
+import type { StoredHomeLayout } from '@socio/shared/home/layout';
 import { ianaTimeZone, TIME_ZONE_HEADER } from '@socio/shared/time-zone';
 
 import { Approvals, type ApprovalsShape } from '../approvals/contract.js';
@@ -32,6 +33,7 @@ import type { ModuleContext, ServerModule } from '../modules/contract.js';
 import { moduleNews, modulePageContext, moduleTurnNote, type ModuleEffectRunner } from '../modules/lifecycle.js';
 import type { LocalAgentRunner } from '../turns/local-runner.js';
 import type { WebReaderShape } from '../web/contract.js';
+import { arrangeHomeTool } from '../workspace/home-tool.js';
 
 import { AppDotTurnServices, appDotTurnsLayers } from './app/dot-turns.js';
 import { LegacyConfig, LegacyRunner, LegacyStore, LegacyWorkspace, ModuleHost } from './base.js';
@@ -55,6 +57,11 @@ export function dotTurnHooks(deps: {
     run: ModuleEffectRunner;
     capabilities: CapabilityRegistry;
     approvals: ApprovalsShape;
+    /** For `arrange_home`: the person's saved Home, and whether a chat is a Room. */
+    home?: {
+        read: (userId: string) => StoredHomeLayout | undefined;
+        room: (threadId: string) => boolean;
+    };
     /** The flags, read at each turn. */
     flags: () => Pick<FlagsShape, 'toolsOff' | 'enabled'>;
 }): DotTurnHooksShape {
@@ -62,7 +69,15 @@ export function dotTurnHooks(deps: {
     return {
         tools: (turn) => {
             const tools = modules.flatMap((module) => module.dotTools?.(context, turn) ?? []);
-            return [capabilitiesTool(capabilities, approvals, turn, () => [...turn.toolNames()]), ...tools];
+            // Only where the proposal can be shown to the one person it is for: their own chat turn.
+            const home =
+                deps.home &&
+                turn.said !== undefined &&
+                !turn.channel &&
+                deps.flags().enabled('home-now', turn.userId) &&
+                !deps.home.room(turn.threadId);
+            const own = home ? [arrangeHomeTool(deps.home!.read, turn)] : [];
+            return [capabilitiesTool(capabilities, approvals, turn, () => [...turn.toolNames()]), ...own, ...tools];
         },
         toolsOff: (turn) => deps.flags().toolsOff(turn.userId),
         flagOn: (key, userId) => deps.flags().enabled(key, userId),
@@ -187,8 +202,13 @@ const DotTurnHooksLive = Layer.effect(
         const flags = yield* Flags;
         const capabilities = yield* LegacyCapabilities;
         const approvals = yield* Approvals;
+        const workspace = yield* LegacyWorkspace;
+        const home = {
+            read: (userId: string) => workspace.preferences(userId).home,
+            room: (threadId: string) => workspace.requireThread(threadId).kind === 'room',
+        };
         return (yield* ModuleHost).use((modules, context, run) =>
-            dotTurnHooks({ modules, context, run, capabilities, approvals, flags: () => flags }),
+            dotTurnHooks({ modules, context, run, capabilities, approvals, home, flags: () => flags }),
         );
     }),
 );

@@ -5,7 +5,7 @@ import type { AnyTextAdapter, ModelMessage, TextOptions } from '@tanstack/ai';
 import { lastValueFrom, toArray } from 'rxjs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { withPrivateResultsWithheld, withToolActors } from '@socio/foundation/context/room-context';
+import { resultActorKey, withPrivateResultsWithheld, withToolActors } from '@socio/foundation/context/room-context';
 import { teamOwner } from '@socio/foundation/telegram/team-owner';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import { TURN_MEMORY_CHARS } from '@socio/shared/context-settings';
@@ -523,8 +523,8 @@ it('withholds an episode search’s result in a shared chat from everyone, its o
             },
         ] as Message[],
         new Map([
-            ['c-episodes', 'alice'],
-            ['c-files', 'alice'],
+            [resultActorKey('t1'), 'alice'],
+            [resultActorKey('t2'), 'alice'],
         ]),
     );
     expect((messages[1] as { metadata?: Record<string, unknown> }).metadata?.[TOOL_ACTOR_METADATA]).toBe('alice');

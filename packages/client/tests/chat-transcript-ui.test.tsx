@@ -251,3 +251,24 @@ it('renders a tool call as a trace step, with its time (CB-283)', () => {
     // A tool step shows, named for the tool.
     expect(trace.querySelector('[data-tool="calendar_read"]')).not.toBeNull();
 });
+
+it('shows each turn its own result when a later turn uses the call id again', () => {
+    const turn = (n: number, result: string): Message[] => [
+        { id: `u${n}`, role: 'user', content: 'What is on today?' },
+        {
+            id: `a${n}`,
+            role: 'assistant',
+            content: 'Here is the plan.',
+            toolCalls: [{ id: 'c1', type: 'function', function: { name: 'calendar_read', arguments: '{}' } }],
+        },
+        { id: `r${n}`, role: 'tool', toolCallId: 'c1', content: result },
+    ];
+    const view = render([...turn(1, '{"error":"The calendar is closed."}'), ...turn(2, '{"ok":true}')]);
+    for (const trace of view.querySelectorAll<HTMLDetailsElement>('[data-slot="turn-trace"]')) {
+        toggle(trace);
+    }
+    const steps = [...view.querySelectorAll('[data-tool="calendar_read"]')].map((step) =>
+        step.getAttribute('data-state'),
+    );
+    expect(steps).toEqual(['failed', 'done']);
+});
