@@ -10,6 +10,7 @@ import { requireFlag, type FlagGate } from '@socio/foundation/flags/guard';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import {
     archiveErdenProjectBody,
+    checkErdenProjectBody,
     createErdenProjectBody,
     ERDEN_PROJECT_CODES,
     ERDEN_PROJECT_LIMITS,
@@ -87,6 +88,13 @@ export function erdenRoutes(service: ErdenProjects, flags: FlagGate) {
     app.get(
         `${AT}/:id/saves`,
         answer(async (c) => ({ saves: await service.saves(c.req.param('id')!) })),
+    );
+    app.post(
+        `${AT}/:id/check`,
+        answer(async (c, userId) => {
+            const { revision } = await body(c, checkErdenProjectBody);
+            return service.check(userId, c.req.param('id')!, revision);
+        }),
     );
     for (const [path, archived] of [
         ['archive', true],

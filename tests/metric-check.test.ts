@@ -9,10 +9,10 @@ import type { MetricDefinition } from '@socio/shared/metrics/definition';
 import type { VersionedMetric } from '@socio/shared/metrics/turtle';
 import type { MetricUnit } from '@socio/shared/metrics/units';
 
-import { ErdenChecks } from '../src/server/erden/contract.js';
+import { ErdenChecks, type ErdenAnswer } from '../src/server/erden/contract.js';
 import { checkMetrics } from '../src/server/erden/metric-check.js';
 import { metricsProject, type ProjectFiles } from '../src/server/erden/project.js';
-import { ErdenRunner, type ErdenAnswer } from '../src/server/erden/runner.js';
+import { ErdenRunner } from '../src/server/erden/runner.js';
 
 import { erdenCheck, NO_ERDEN } from './helpers/erden.js';
 import { buyers, netSales, openOrders, passing, refundRate } from './helpers/metric-fixtures.js';
@@ -165,7 +165,7 @@ describe.skipIf(process.platform !== 'linux')('a check of drafts', () => {
 describe('an answer that doesn’t say where', () => {
     const part = sales('sales');
     const draft = rate('share', 'sales', 'sales');
-    const slow: ErdenAnswer = { status: 'failed', problems: [{ message: 'Erden couldn’t read this project.' }] };
+    const slow: ErdenAnswer = { status: 'failed', unfinished: true, problems: [{ message: 'It took too long.' }] };
     const run = async (...answers: ErdenAnswer[]) => {
         const lines: string[] = [];
         const check = vi.fn(async () => answers.shift()!);
