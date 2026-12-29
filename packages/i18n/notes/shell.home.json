@@ -168,5 +168,6 @@
     "now.say.still": "Shown in the Home box when the socio’s previous answer is still being written.",
     "now.say.open": "Button beside the Home box: show the whole conversation in a side panel.",
     "now.say.fresh": "Button beside the Home box: forget this conversation and begin another.",
-    "now.no-room": "Announced to screen readers when a block can’t be put down or resized because the others have nowhere to go."
+    "now.no-room": "Announced to screen readers when a block can’t be put down or resized because the others have nowhere to go.",
+    "now.stuck": "Shown over the Home canvas in the rare case that its blocks can’t all be placed without overlapping."
 }

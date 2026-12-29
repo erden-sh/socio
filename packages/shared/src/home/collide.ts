@@ -69,39 +69,58 @@ function push<T extends Box>(boxes: readonly (readonly [string, T])[], way: Push
 
 const within = (box: Box) => Math.abs(box.x) <= LIMIT && Math.abs(box.y) <= LIMIT;
 
+/** The free place for `box` that `cost` likes best, against the edges of what is placed. */
+function nearest(box: Box, placed: readonly Box[], cost: (x: number, y: number) => number) {
+    const xs = [box.x, -LIMIT, ...placed.flatMap((o) => [o.x + o.w + PUSH_GAP, o.x - box.w - PUSH_GAP])];
+    const ys = [box.y, -LIMIT, ...placed.flatMap((o) => [o.y + o.h + PUSH_GAP, o.y - box.h - PUSH_GAP])];
+    let best: { at: Box; cost: number } | undefined;
+    for (const x of xs) {
+        for (const y of ys) {
+            const at = { ...box, x, y };
+            const its = cost(x, y);
+            if ((!best || its < best.cost) && within(at) && !placed.some((other) => overlaps(other, at))) {
+                best = { at, cost: its };
+            }
+        }
+    }
+    return best?.at;
+}
+
 /**
  * Where no one way is long enough: each box that lies on another goes to the
- * nearest free place beside those already there. Undefined: one has none.
+ * nearest free place beside those already there. Where that leaves one with
+ * none, all of them are packed afresh from the far corner, the tallest first.
+ * Undefined: they don't fit so either.
  */
 function settle<T extends Box>(boxes: readonly (readonly [string, T])[], fixed?: Box) {
-    const placed: Box[] = fixed ? [fixed] : [];
-    const moved = new Map<string, T>();
-    for (const [id, box] of [...boxes].sort(
-        ([a, one], [b, two]) => one.y - two.y || one.x - two.x || (a < b ? -1 : 1),
-    )) {
-        const free = (at: Box) => within(at) && !placed.some((other) => overlaps(other, at));
-        let at: Box = box;
-        if (!free(at)) {
-            const xs = [box.x, -LIMIT, ...placed.flatMap((o) => [o.x + o.w + PUSH_GAP, o.x - box.w - PUSH_GAP])];
-            const ys = [box.y, -LIMIT, ...placed.flatMap((o) => [o.y + o.h + PUSH_GAP, o.y - box.h - PUSH_GAP])];
-            let best: { at: Box; far: number } | undefined;
-            for (const x of xs) {
-                for (const y of ys) {
-                    const far = Math.abs(x - box.x) + Math.abs(y - box.y);
-                    if ((!best || far < best.far) && free({ ...box, x, y })) {
-                        best = { at: { ...box, x, y }, far };
-                    }
-                }
+    const byPlace = [...boxes].sort(([a, one], [b, two]) => one.y - two.y || one.x - two.x || (a < b ? -1 : 1));
+    const bySize = [...byPlace].sort(([, one], [, two]) => two.h - one.h || two.w - one.w);
+    for (const packing of [false, true]) {
+        const placed: Box[] = fixed ? [fixed] : [];
+        const moved = new Map<string, T>();
+        const done = (packing ? bySize : byPlace).every(([id, box]) => {
+            const stays = !packing && within(box) && !placed.some((other) => overlaps(other, box));
+            const at = stays
+                ? box
+                : nearest(
+                      box,
+                      placed,
+                      packing ? (x, y) => y * 4 * LIMIT + x : (x, y) => Math.abs(x - box.x) + Math.abs(y - box.y),
+                  );
+            if (!at) {
+                return false;
             }
-            if (!best) {
-                return undefined;
+            placed.push(at);
+            if (at.x !== box.x || at.y !== box.y) {
+                moved.set(id, at as T);
             }
-            at = best.at;
-            moved.set(id, at as T);
+            return true;
+        });
+        if (done) {
+            return moved;
         }
-        placed.push(at);
     }
-    return moved;
+    return undefined;
 }
 
 /**

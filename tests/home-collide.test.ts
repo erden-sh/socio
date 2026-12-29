@@ -81,6 +81,12 @@ it('finds room in two directions when no single one is long enough, and says whe
     const after = piled.map(([id, at]) => moved.get(id) ?? at);
     expect(none(after)).toBe(true);
     expect(after.every((at) => Math.abs(at.x) <= 10_000 && Math.abs(at.y) <= 10_000)).toBe(true);
+    // Where nearest places leave some with none, they are packed afresh.
+    const tall = Array.from({ length: 28 }, (_, i) => [`t${i}`, box(0, 0, 2000, 5000)] as const);
+    const packed = pushAside(tall, 'down')!;
+    const rects = tall.map(([id, at]) => packed.get(id) ?? at);
+    expect(none(rects)).toBe(true);
+    expect(rects.every((at) => Math.abs(at.x) <= 10_000 && Math.abs(at.y) <= 10_000)).toBe(true);
     const huge = Array.from({ length: 12 }, (_, i) => [`h${i}`, box(0, 0, 10_000, 10_000)] as const);
     expect(pushAside(huge, 'down')).toBeUndefined();
 });

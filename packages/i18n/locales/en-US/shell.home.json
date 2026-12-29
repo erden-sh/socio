@@ -230,6 +230,7 @@
         "did-not-fit": "Your Home is full, so that wasn’t added.",
         "edit": "Edit",
         "done": "Done",
-        "no-room": "There’s no room there for the blocks in the way."
+        "no-room": "There’s no room there for the blocks in the way.",
+        "stuck": "Some blocks lie on each other and are too large to move apart. Make some smaller."
     }
 }
