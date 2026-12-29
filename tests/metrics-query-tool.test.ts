@@ -8,6 +8,7 @@ import { METRIC_UNTRUSTED, type QueryMetricInput } from '@socio/shared/metrics/a
 
 import type { DataReader } from '../src/server/dataspace/contract.js';
 import { metricReads } from '../src/server/metrics/agent-read.js';
+import { Metrics } from '../src/server/metrics/service.js';
 
 import {
     flowMetric,
@@ -38,16 +39,18 @@ const row = (id: string, kind: string, amount_cents: number, day: string, extra:
     is_test: false,
     ...extra,
 });
-const NOVEMBER = { between: ['2025-11-01', '2025-11-30'] as [string, string] };
+const NOVEMBER = '2025-11-01..2025-11-30';
 
-async function world() {
-    const f = await metricsWorld(cleanup, [
-        row('p1', 'charge', 1_200_050, '2025-11-01'),
-        row('p2', 'charge', 300_000, '2025-11-03'),
-        row('p3', 'refund', 66_000, '2025-11-03'),
-        row('p4', 'charge', 9_999, '2025-11-03', { is_test: true }),
-        row('p5', 'charge', 700, today()),
-    ]);
+const ROWS = () => [
+    row('p1', 'charge', 1_200_050, '2025-11-01'),
+    row('p2', 'charge', 300_000, '2025-11-03'),
+    row('p3', 'refund', 66_000, '2025-11-03'),
+    row('p4', 'charge', 9_999, '2025-11-03', { is_test: true }),
+    row('p5', 'charge', 700, today()),
+];
+
+async function world(rows: Array<Record<string, unknown>> = ROWS()) {
+    const f = await metricsWorld(cleanup, rows);
     const reads = metricReads(f.service);
     const query = async (who: DataReader, metric: string, input: Omit<QueryMetricInput, 'metric'> = {}) =>
         // oxlint-disable-next-line typescript/no-explicit-any -- a tool's JSON answer, read field by field
@@ -101,7 +104,7 @@ it('says when it chose the dates, when they aren’t over, and when there is not
     const chosen = await f.query(ALICE, 'gross_sales', { range: 'this_month' });
     expect(chosen).toMatchObject({ partial: true });
     expect(chosen).not.toHaveProperty('defaultRange');
-    const none = await f.query(ALICE, 'gross_sales', { range: { between: ['2024-01-01', '2024-01-31'] } });
+    const none = await f.query(ALICE, 'gross_sales', { range: '2024-01-01..2024-01-31' });
     expect(none).toMatchObject({ value: null, note: expect.stringMatching(/not zero/) });
     expect(none).not.toHaveProperty('shown');
 });
@@ -137,7 +140,7 @@ it('gives a level only as it is now, never as it was', async () => {
     expect(now).not.toHaveProperty('defaultRange');
     expect(await f.query(ALICE, 'open_orders', { range: 'this_month' })).toMatchObject({ asOf: today() });
     for (const metric of ['open_orders', 'turnover']) {
-        for (const past of [{ range: NOVEMBER }, { range: 'previous_month' as const }, { by: 'day' as const }]) {
+        for (const past of [{ range: NOVEMBER }, { range: 'previous_month' }, { by: 'day' as const }]) {
             const refused = await f.query(ALICE, metric, past);
             expect(refused).toMatchObject({ outcome: 'error', code: 'metrics.no_past' });
             expect(refused).not.toHaveProperty('value');
@@ -171,14 +174,54 @@ it('gives no figure in a unit that changed, or over data the person or the socio
     expect(changed).not.toHaveProperty('value');
 });
 
-it('says what is wrong with a range, and refuses more steps than an agent can use', async () => {
+it('refuses a range it can’t read with examples, and more steps than an agent can use', async () => {
     const f = await world();
     await published(f, flowMetric(f.sales));
-    const backwards = await f.query(ALICE, 'gross_sales', { range: { between: ['2025-11-30', '2025-11-01'] } });
-    expect(backwards).toMatchObject({ outcome: 'error', problems: [{ path: expect.stringContaining('window') }] });
-    const range = { between: ['2023-01-01', '2024-12-31'] as [string, string] };
+    for (const range of ['2025-11-30..2025-11-01', '2026-02-30..2026-03-01', 'last_0_days', 'the last six weeks', '']) {
+        const refused = await f.query(ALICE, 'gross_sales', { range });
+        expect(refused, range).toMatchObject({ outcome: 'error', code: 'metrics.bad_request' });
+        expect(refused.message, range).toContain('last_month, last_6_weeks or 2026-10-01..2026-12-31');
+        expect(refused, range).not.toHaveProperty('value');
+    }
+    const range = '2023-01-01..2024-12-31';
     const long = await f.query(ALICE, 'gross_sales', { range, by: 'day' });
     expect(long).toMatchObject({ outcome: 'error', code: 'metrics.too_many_steps' });
     expect(long).not.toHaveProperty('steps');
     expect((await f.query(ALICE, 'gross_sales', { range, by: 'month' })).steps).toHaveLength(24);
+});
+
+it('counts days in the workspace’s zone: on the first in UTC it is still the month before in New York', async () => {
+    const f = await world([
+        row('october', 'charge', 100, '2025-10-31'),
+        // 11 PM on October 31 in New York, and 9 PM on November 30.
+        { ...row('halloween', 'charge', 1_000, ''), paid_on: '2025-11-01T03:00:00Z' },
+        { ...row('november', 'charge', 20_000, ''), paid_on: '2025-12-01T02:00:00Z' },
+    ]);
+    await published(f, flowMetric(f.sales));
+    const at = Date.parse('2025-12-01T03:00:00Z');
+    const inZone = (timeZone: string) =>
+        metricReads(
+            new Metrics({
+                repo: f.repo,
+                specs: f.specs,
+                isAdmin: () => false,
+                audit: () => {},
+                workspaceTimeZone: () => timeZone,
+                now: () => at,
+            }),
+        );
+    const ask = (timeZone: string, range: string) => inZone(timeZone).query(ALICE, { metric: 'gross_sales', range });
+    const newYork = (range: string) => ask('America/New_York', range);
+    expect(await newYork('this_month')).toMatchObject({
+        value: 200,
+        from: '2025-11-01',
+        to: '2025-11-30',
+        partial: true,
+        timeZone: 'America/New_York',
+    });
+    expect(await newYork('last_month')).toMatchObject({ value: 11, from: '2025-10-01', to: '2025-10-31' });
+    expect(await newYork('last_1_day')).toMatchObject({ value: 200, from: '2025-11-30', to: '2025-11-30' });
+    expect(await newYork('2025-11-01..2025-11-30')).toMatchObject({ value: 200, to: '2025-11-30' });
+    expect(await ask('UTC', 'this_month')).toMatchObject({ value: 200, from: '2025-12-01', to: '2025-12-01' });
+    expect(await ask('UTC', 'last_month')).toMatchObject({ value: 10, from: '2025-11-01', to: '2025-11-30' });
 });

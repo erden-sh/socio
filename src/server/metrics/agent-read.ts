@@ -5,7 +5,6 @@
  * cut, and nothing a person's screen needs is in them.
  */
 import { DataError } from '@socio/foundation/dataspace/data-error';
-import type { SpecProblem } from '@socio/shared/dataset-query/spec';
 import { formatCell } from '@socio/shared/dataset-views/format';
 import { APP_LOCALE } from '@socio/shared/locale';
 import {
@@ -15,6 +14,7 @@ import {
     type ReadMetricInput,
 } from '@socio/shared/metrics/agent-tools';
 import { METRIC_ROUTE_CODES, type MetricSummary } from '@socio/shared/metrics/api';
+import { RANGE_EXAMPLES, rangeWindow } from '@socio/shared/metrics/range-text';
 import type { MetricUnit } from '@socio/shared/metrics/units';
 
 import type { DataReader } from '../dataspace/contract.js';
@@ -30,8 +30,6 @@ const LISTED_LABEL = 80;
 const LISTED_EXCLUSIONS = 5;
 /** The most steps one answer has: a year of days. */
 export const STEPS = 366;
-/** The most problems of a request an answer lists. */
-const PROBLEMS = 10;
 
 const cut = (text: string, most: number) => {
     const letters = [...text];
@@ -98,18 +96,6 @@ function listed(m: MetricSummary) {
     };
 }
 
-/** What is wrong with what was asked, by its place. */
-function problemsOf(error: MetricError | DataError) {
-    const { problems } = (error instanceof MetricError ? error.extra : {}) as { problems?: SpecProblem[] };
-    return problems
-        ? {
-              problems: problems
-                  .slice(0, PROBLEMS)
-                  .map(({ path, message }) => ({ path, message: cut(message, LISTED_TEXT) })),
-          }
-        : {};
-}
-
 const REFUSED = [400, 403, 404, 409, 413, 429];
 
 /** The work's answer, or a refusal the agent can act on; anything else is the tool's own failure. */
@@ -124,7 +110,6 @@ async function answered(work: () => Promise<object>) {
             outcome: error.status === 404 ? 'not_found' : error.status === 409 ? 'conflict' : 'error',
             ...(error.code ? { code: error.code } : {}),
             message: error.message,
-            ...problemsOf(error),
             untrusted: METRIC_UNTRUSTED,
         };
     }
@@ -192,9 +177,17 @@ export function metricReads(service: Pick<Metrics, 'list' | 'read' | 'query'>) {
             }),
         query: (reader: DataReader, { metric: name, version, range, by }: QueryMetricInput) =>
             answered(async () => {
+                const window = range === undefined ? undefined : rangeWindow(range);
+                if (range !== undefined && !window) {
+                    return {
+                        outcome: 'error',
+                        code: METRIC_ROUTE_CODES.badRequest,
+                        message: `“${cut(range, 40)}” isn’t a range of days. Write one such as ${RANGE_EXAMPLES}, with days that exist and the first day first.`,
+                    };
+                }
                 const body = {
                     ...(version ? { version } : {}),
-                    ...(range ? { range } : {}),
+                    ...(window ? { range: window } : {}),
                     ...(by ? { bucket: by } : {}),
                 };
                 const { metric, value, series, range: days, timeZone, asOf } = await service.query(reader, name, body);
@@ -220,7 +213,7 @@ export function metricReads(service: Pick<Metrics, 'list' | 'read' | 'query'>) {
                     ...(value === null
                         ? { note: 'No value: there is nothing to count here, or to divide by. That is not zero.' }
                         : { shown: written(value, unit, timeZone) }),
-                    ...(days && !range ? { defaultRange: true } : {}),
+                    ...(days && !window ? { defaultRange: true } : {}),
                     ...days,
                     ...(asOf ? { asOf } : {}),
                     timeZone,

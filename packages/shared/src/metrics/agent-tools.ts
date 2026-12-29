@@ -9,11 +9,12 @@
  */
 import { z } from 'zod';
 
-import { DATE_BUCKETS, queryWindow } from '../dataset-query/spec.js';
+import { DATE_BUCKETS } from '../dataset-query/spec.js';
 import type { FlagKey } from '../flags.js';
 
 import { METRIC_API_LIMITS } from './api.js';
 import { METRIC_KINDS, metricName, MONEY_BASES } from './definition.js';
+import { RANGE_EXAMPLES } from './range-text.js';
 
 /** Dashboards too: metrics are found and tried with the data tools, which that flag brings. */
 export const METRIC_TOOL_FLAGS = ['metrics', 'dashboards'] as const satisfies readonly FlagKey[];
@@ -63,7 +64,7 @@ export const METRIC_TOOLS = {
         input: {
             metric: metricName.describe('Its name, from list_metrics.'),
             version: z.number().int().min(1).optional().describe('The published one when absent.'),
-            range: queryWindow.optional().describe('between: first and last day. The last 90 days when absent.'),
+            range: z.string().optional().describe(`Such as ${RANGE_EXAMPLES}. The last 90 days when absent.`),
             by: z.enum(DATE_BUCKETS).optional().describe('Its figure for each step too.'),
         },
     },
