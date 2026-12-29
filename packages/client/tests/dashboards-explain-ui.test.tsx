@@ -214,7 +214,7 @@ async function page() {
     );
     await until(() => !!host.querySelector('[data-block="regions"] tbody tr'), 'the figures');
 }
-const buttons = () => [...host.querySelectorAll<HTMLButtonElement>('.block-explain')];
+const buttons = () => [...host.querySelectorAll<HTMLButtonElement>('.block-explain:not(.row-explain *)')];
 const panel = () => document.querySelector<HTMLElement>('[data-slot="explain-panel"]');
 const explains = () => asked.filter(({ path }) => path.endsWith('/explain'));
 const open = async (at = 0) => {

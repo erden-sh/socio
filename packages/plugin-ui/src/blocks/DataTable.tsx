@@ -18,6 +18,7 @@ import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { numberFormat } from '@socio/shared/locale';
 
 import { BlockCard, BlockState, Mark, TruncatedNote, useBlockWords, type BlockStatus } from './Block';
+import { explainable, ExplainCell, ExplainHead, type ExplainRow } from './ExplainButton';
 
 export interface TableColumn {
     /** The result's column. */
@@ -51,6 +52,8 @@ export interface DataTableProps {
     onExpandedChange?: (keys: string[]) => void;
     state?: BlockStatus;
     corner?: ReactNode;
+    /** Asks how a row's figures are worked out: a button at the end of each. */
+    onExplainRow?: ExplainRow;
     id?: string;
 }
 
@@ -68,7 +71,7 @@ export function DataTable(props: DataTableProps) {
     const [details, setDetails] = useState<Record<string, Detail>>({});
     const regionId = useId();
     const words = useBlockWords();
-    const { result, label, columns, loadDetail } = props;
+    const { result, label, columns, loadDetail, onExplainRow } = props;
     const expanded = props.expanded ?? own;
     // The latest request for each open row; an answer to an older one is dropped.
     const requests = useRef(new Map<string, number>());
@@ -177,6 +180,12 @@ export function DataTable(props: DataTableProps) {
     };
     const labelOf = (row: SpecRow, column: TableColumn & { bucket?: Bucket }) =>
         bucketLabel(row.values[column.column] ?? null, column.bucket, 'full');
+    /** A row's name with whatever else places it: "Nov 2026, North". */
+    const titleOf = (row: SpecRow) => {
+        const others = (result?.columns ?? []).filter(({ name, role }) => role !== 'measure' && name !== label.column);
+        const names = others.map(({ name }) => bucketLabel(row.values[name] ?? null, undefined, 'full'));
+        return [labelOf(row, label), ...names].join(', ');
+    };
 
     return (
         <BlockCard
@@ -203,6 +212,7 @@ export function DataTable(props: DataTableProps) {
                                         {column.label}
                                     </th>
                                 ))}
+                                {onExplainRow && <ExplainHead />}
                             </tr>
                         </thead>
                         <tbody>
@@ -247,6 +257,16 @@ export function DataTable(props: DataTableProps) {
                                                     {cell(result, row, column)}
                                                 </td>
                                             ))}
+                                            {onExplainRow && (
+                                                <ExplainCell
+                                                    {...(explainable(row)
+                                                        ? {
+                                                              label: titleOf(row),
+                                                              onOpen: (from) => onExplainRow(row, titleOf(row), from),
+                                                          }
+                                                        : {})}
+                                                />
+                                            )}
                                         </tr>
                                         {open && detail && (
                                             <DetailRows
@@ -256,7 +276,8 @@ export function DataTable(props: DataTableProps) {
                                                 label={props.detailLabel}
                                                 parentLabel={label}
                                                 cell={cell}
-                                                span={columns.length + 1}
+                                                explained={!!onExplainRow}
+                                                span={columns.length + (onExplainRow ? 2 : 1)}
                                                 onRetry={() => load(row, key)}
                                             />
                                         )}
@@ -273,6 +294,7 @@ export function DataTable(props: DataTableProps) {
                                                 : cell(result, { values: result.totals! }, column)}
                                         </td>
                                     ))}
+                                    {onExplainRow && <ExplainCell />}
                                 </tr>
                             )}
                             {result.excluded && result.excluded.rows > 0 && (
@@ -292,6 +314,7 @@ export function DataTable(props: DataTableProps) {
                                             </td>
                                         );
                                     })}
+                                    {onExplainRow && <ExplainCell />}
                                 </tr>
                             )}
                         </tbody>
@@ -309,6 +332,7 @@ function DetailRows({
     label,
     parentLabel,
     cell,
+    explained,
     span,
     onRetry,
 }: {
@@ -318,6 +342,8 @@ function DetailRows({
     label: (TableColumn & { bucket?: Bucket }) | undefined;
     parentLabel: TableColumn & { bucket?: Bucket };
     cell: (source: TableResult, row: Pick<SpecRow, 'values'>, column: TableColumn) => ReactNode;
+    /** The table's rows have a button at their end; these have none. */
+    explained: boolean;
     span: number;
     onRetry: () => void;
 }) {
@@ -367,6 +393,7 @@ function DetailRows({
                             {column.show === 'share' ? '' : cell(detail.result, row, column)}
                         </td>
                     ))}
+                    {explained && <ExplainCell />}
                 </tr>
             ))}
             {truncated && (
