@@ -15,19 +15,22 @@ import {
     expandMetricDashboard,
     type ExpandedDashboard,
     type MetricPlan,
+    type MetricRead,
     type MetricsMissing,
 } from '@socio/shared/dashboards/metric-expand';
 import { metricDashboard, metricQueries, metricsOf, queryMetrics } from '@socio/shared/dashboards/metric-refs';
 
 import type { DataReader, DataSpecsShape } from '../dataspace/contract.js';
-import type { UsedMetric } from '../metrics/contract.js';
+import type { MetricUse, UsedMetric } from '../metrics/contract.js';
 
 import type { StoredDashboard } from './domain/repositories.js';
 import { savedMetrics, type DashboardMetrics } from './metric-saves.js';
 
 /** Why a query over metrics doesn't run. */
 export type NotRun = Exclude<BlockAnswer, { status: 'ok' }>;
-export type MetricRuns = ReadonlyMap<string, MetricPlan | NotRun>;
+/** A plan, and the version each of its reads is of, in their order: a level's past is kept by it. */
+export type MetricRun = MetricPlan & { uses: MetricUse[] };
+export type MetricRuns = ReadonlyMap<string, MetricRun | NotRun>;
 
 export interface MetricReading {
     expanded: ExpandedDashboard;
@@ -132,7 +135,13 @@ export async function readMetrics(
             );
         }
         // Rows a detail opens to aren't read yet.
-        return detail ? failed(DASHBOARD_RUN_CODES.queryFailed) : plan;
+        if (detail) {
+            return failed(DASHBOARD_RUN_CODES.queryFailed);
+        }
+        const standings = uses.flatMap(({ standing, parts }) => [standing, ...parts]);
+        const useOf = ({ metric, version }: MetricRead) =>
+            standings.find((one) => one.metric === metric && one.version === version)!;
+        return { ...plan, uses: plan.reads.map(useOf) };
     };
     const runs = metricQueries(def.blocks).map(({ block, path, query }) => {
         const detail = path.includes('detail', 2);

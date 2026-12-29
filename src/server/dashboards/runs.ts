@@ -22,9 +22,11 @@ import {
 } from '@socio/shared/dashboards/definition';
 import { evaluateCheck, type CheckFigures, type DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
 import { isNotNow } from '@socio/shared/dashboards/kept';
+import { withOthersTogether } from '@socio/shared/dashboards/level-results';
 import { comparedRange, comparedSteps } from '@socio/shared/dashboards/metric-compare';
 import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-expand';
 import { mergeMetricResults, type EarlierAnswers } from '@socio/shared/dashboards/metric-merge';
+import { METRIC_TIME_COLUMN } from '@socio/shared/dashboards/metric-refs';
 import {
     blockSource,
     checkQuery,
@@ -45,12 +47,14 @@ import {
     type ExactGroup,
     type QuerySpec,
     type FigureMeasures,
+    type QueryMeasure,
 } from '@socio/shared/dataset-query/spec';
 import { behindFigure, ROWS_BEHIND_LIMIT, rowsBehind, type RowsBehind } from '@socio/shared/metrics/rows-behind';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
 import { engineBusy, type DataReader, type DataSpecsShape } from '../dataspace/contract.js';
 
+import { levelBlock, readLevel, type BlockDates, type LevelBlock, type LevelSource } from './level-reads.js';
 import type { MetricRuns, NotRun } from './metric-reads.js';
 
 /**
@@ -77,6 +81,8 @@ export interface RunHow {
 
 export interface RunPorts {
     specs: Pick<DataSpecsShape, 'run'> & Partial<Pick<DataSpecsShape, 'readLimitMs'>>;
+    /** Where levels' past is kept. */
+    levels?: LevelSource | undefined;
 }
 
 /**
@@ -256,22 +262,34 @@ interface Earlier {
     steps: () => EarlierAnswers['steps'];
 }
 
-/** What `plan` is compared with, its window's `$param` filled in; undefined for nothing, or for dates that haven't started. */
-function earlierOf(
+/** The dates of a block over metrics, its window's `$param` filled in; undefined without any, or when they don't resolve. */
+function datesOf(
     def: ReadDefinition,
-    plan: MetricPlan,
+    { reads, dated }: MetricPlan,
     values: ParamValues,
     ctx: ResolveContext,
-    at: number,
-): Earlier | undefined {
-    const resolved = plan.compare && resolveBlockQuery(def as DashboardDefinition, plan.reads[0]!.query, values, ctx);
+): BlockDates | undefined {
+    // A level's own query has no dates.
+    const query = dated
+        ? { ...reads[0]!.query, window: dated.window, time: { field: METRIC_TIME_COLUMN } }
+        : reads[0]!.query;
+    const resolved = resolveBlockQuery(def as DashboardDefinition, query as SourceQuery, values, ctx);
     // One that doesn't resolve says why when it is read.
-    if (!resolved || !resolved.ok || resolved.spec.window === undefined) {
+    if (!resolved.ok || resolved.spec.window === undefined) {
         return undefined;
     }
     const { window, timeZone } = resolved.spec;
-    const today = todayIn((timeZone && ianaTimeZone(timeZone)) || 'UTC', at);
-    const range = comparedRange(window, plan.compare!, today);
+    return { window, timeZone: (timeZone && ianaTimeZone(timeZone)) || 'UTC' };
+}
+
+/** What `plan` is compared with; undefined for nothing, or for dates that haven't started. */
+function earlierOf(plan: MetricPlan, dates: BlockDates | undefined, at: number): Earlier | undefined {
+    if (!plan.compare || !dates) {
+        return undefined;
+    }
+    const { window, timeZone } = dates;
+    const today = todayIn(timeZone, at);
+    const range = comparedRange(window, plan.compare, today);
     return range
         ? { range, steps: () => (plan.bucket ? comparedSteps(window, plan.compare!, plan.bucket, today) : new Map()) }
         : undefined;
@@ -295,9 +313,25 @@ export function refusalOf(answers: readonly Answer[]): NotRun | undefined {
  * The figures of a query over metrics from what each of its reads answered, and
  * then each again over the earlier dates; without all of them, why not.
  */
-function mergedAnswer(plan: MetricPlan, answers: readonly Answer[], earlier: Earlier | undefined): Answer {
+function mergedAnswer(
+    plan: MetricPlan,
+    answers: readonly Answer[],
+    earlier: Earlier | undefined,
+    choices: LevelBlock['choices'],
+): Answer {
     const why = refusalOf(answers);
-    const results = answers.flatMap((answer) => (answer.status === 'ok' ? [answer.result] : []));
+    const results = answers.flatMap((answer, i) => {
+        if (answer.status !== 'ok') {
+            return [];
+        }
+        // Beside a level kept by its choices alone, the others have the same groups.
+        const { kind, query } = plan.reads[i % plan.reads.length]!;
+        return [
+            choices && kind !== 'balance'
+                ? withOthersTogether(answer.result, query.measures as QueryMeasure[], plan.splits[0]!, choices)
+                : answer.result,
+        ];
+    });
     return (
         why ?? {
             status: 'ok',
@@ -587,6 +621,12 @@ export class DashboardRuns {
         return this.within(options, (how) => this.runAll(who, def, values, ctx, how));
     }
 
+    /** Whether a block shows a level's past, which no query of its table can work out again. */
+    showsPast(def: ReadDefinition, plan: MetricPlan, values: ParamValues, ctx: ResolveContext, at: number): boolean {
+        const dates = plan.dated && datesOf(def, plan, values, ctx);
+        return !!dates && !!levelBlock(plan, dates, ctx.workspaceTimeZone, at);
+    }
+
     /** Does `work` in `RUN_MS`: past it, its queries answer that the engine is busy. */
     async within<How extends RunHow, T>(how: How, work: (how: How) => Promise<T>): Promise<T> {
         const late = new AbortController();
@@ -625,27 +665,46 @@ export class DashboardRuns {
         const sides = checks.flatMap((check) => checkSideNames(check).map((side) => ({ check, side })));
         // A block's queries: its own, or one per table its metrics read. All go to the runner alike, so a block
         // over many metrics waits its turn like any other, and one that fails leaves the others' answers alone.
-        const queries = [...runs].map(([block, r]) => {
-            const metric = options.metrics?.get(block);
+        const queries = [...runs].map(([name, r]) => {
+            const metric = options.metrics?.get(name);
             const plan = metric && 'reads' in metric ? metric : undefined;
-            const earlier = plan && earlierOf(def, plan, values, ctx, options.at);
-            const over = (window?: { between: [string, string] }) =>
-                (plan?.reads ?? []).map(({ query, figure }) => ({
-                    query: window ? { ...query, window } : query,
-                    scope: { figure },
-                }));
-            const reads = metric
-                ? [...over(), ...(earlier ? over({ between: [earlier.range.from, earlier.range.to] }) : [])]
-                : [{ query: r.query, scope: {} }];
-            return { for: r.for, reads, plan, earlier, notRun: plan ? undefined : (metric as NotRun | undefined) };
+            const dates = plan && datesOf(def, plan, values, ctx);
+            const earlier = plan && earlierOf(plan, dates, options.at);
+            const { levels } = this.ports;
+            const block =
+                plan && dates && levels ? levelBlock(plan, dates, ctx.workspaceTimeZone, options.at) : undefined;
+            type Read = (free: () => void) => Promise<Answer>;
+            const over = (range?: Earlier['range']) =>
+                (plan?.reads ?? []).map(({ query, figure }, i): Read => {
+                    const read = plan!.reads[i]!;
+                    const now = (dated: SourceQuery) => (free: () => void) =>
+                        this.query(who, def, dated, values, ctx, options, { figure }, free);
+                    if (plan!.dated && read.kind === 'balance') {
+                        if (!dates) {
+                            return async () => ({ status: 'error', code: DASHBOARD_RUN_CODES.specProblems });
+                        }
+                        if (block) {
+                            const one = { read, use: plan!.uses[i]! };
+                            return (free) => readLevel(levels!, who, plan!, one, block, range, () => now(query)(free));
+                        }
+                    }
+                    return now(range ? { ...query, window: { between: [range.from, range.to] } } : query);
+                });
+            const reads: Read[] = metric
+                ? [...over(), ...(earlier ? over(earlier.range) : [])]
+                : [(free) => this.query(who, def, r.query, values, ctx, options, {}, free)];
+            return {
+                for: r.for,
+                reads,
+                plan,
+                earlier,
+                block,
+                notRun: plan ? undefined : (metric as NotRun | undefined),
+            };
         });
         const read = queries.flatMap(({ reads }) => reads);
         const jobs = [
-            ...read.map(
-                ({ query, scope }) =>
-                    (free: () => void) =>
-                        this.query(who, def, query, values, ctx, options, scope, free),
-            ),
+            ...read,
             ...sides.map(
                 ({ check, side }) =>
                     (free: () => void) =>
@@ -656,9 +715,9 @@ export class DashboardRuns {
 
         const blocks: Record<string, BlockAnswer> = {};
         let next = 0;
-        for (const { for: names, reads, plan, earlier, notRun } of queries) {
+        for (const { for: names, reads, plan, earlier, block, notRun } of queries) {
             const mine = answers.slice(next, (next += reads.length));
-            const answer = notRun ?? (plan ? mergedAnswer(plan, mine, earlier) : mine[0]!);
+            const answer = notRun ?? (plan ? mergedAnswer(plan, mine, earlier, block?.choices) : mine[0]!);
             for (const name of names) {
                 blocks[name] = answer;
             }

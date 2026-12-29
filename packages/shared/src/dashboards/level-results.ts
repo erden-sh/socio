@@ -50,6 +50,8 @@ export interface LevelAsked {
     recordedZone: string;
     /** The zone of the answer it is part of, and today there. */
     shown: Pick<SpecResult, 'timeZone' | 'today'>;
+    /** What the dates are called (`SpecWindow.label`). */
+    label?: string;
     at: number;
 }
 export interface LevelKnown {
@@ -74,7 +76,7 @@ export const needsLive = ({ range, today }: Pick<LevelAsked, 'range' | 'today'>)
 
 /** A level over a range of dates, by its steps and splits. */
 export function levelResult(asked: LevelAsked, { whole, split, never, live }: LevelKnown): ReadResult {
-    const { range, bucket, splits, today, recordedZone, shown, at } = asked;
+    const { range, bucket, splits, today, recordedZone, shown, label, at } = asked;
     if (live && !bucket && needsLive(asked)) {
         return live;
     }
@@ -210,6 +212,7 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         truncated: usesLive && live.truncated,
         ...shown,
         ...(recordedZone === shown.timeZone ? {} : { recordedZone }),
+        ...(label === undefined ? {} : { window: { label, ...range, partial: needsLive(asked) } }),
         sourceRange: range,
         ...(usesLive && live.users ? { users: live.users } : {}),
         at: usesLive ? live.at : at,

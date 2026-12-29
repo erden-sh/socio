@@ -62,6 +62,7 @@ import {
     type ReadDefinition,
 } from '@socio/shared/dashboards/definition';
 import type { DashboardExplainBody, DashboardExplainResponse } from '@socio/shared/dashboards/explain';
+import { withoutRecorded } from '@socio/shared/dashboards/level-results';
 import {
     planColumns,
     type ExpandedDashboard,
@@ -127,6 +128,9 @@ import {
     type DashboardMetrics,
 } from './metric-saves.js';
 import { DashboardRuns, detailProbes, detailProblems } from './runs.js';
+
+/** The other values' name for clients from before they had one of their own. */
+const OTHER_VALUES = 'Other values';
 
 /** A refused request, answered as `{ error, code, … }` with `status`. */
 export class DashboardError extends Error {
@@ -297,7 +301,7 @@ export class Dashboards {
 
     constructor(private ports: DashboardsPorts) {
         this.now = ports.now ?? (() => Date.now());
-        this.runs = new DashboardRuns({ specs: ports.specs });
+        this.runs = new DashboardRuns({ specs: ports.specs, levels: ports.metrics });
     }
 
     /** Whether a person may name metrics in a dashboard (`DashboardMetrics.on`). */
@@ -1298,6 +1302,8 @@ export class Dashboards {
         body: DashboardRunBody,
         /** The request: when it is abandoned, its queries stop. */
         signal?: AbortSignal,
+        /** Who asks can say which day a level's figure is from: nobody yet, so they get none of another day. */
+        dated = false,
     ): Promise<DashboardRunResponse> {
         const { d, def, metrics, values, ctx } = await this.runnable(who, id, body.params);
         const unknown = (body.blocks ?? []).find((name) => !Object.hasOwn(def.blocks, name));
@@ -1324,6 +1330,11 @@ export class Dashboards {
                 const now = after?.get(blockSource(def as DashboardDefinition, name)!.block);
                 if (now && 'status' in now) {
                     blocks[name] = now;
+                }
+                const answer = blocks[name]!;
+                if (!dated && answer.status === 'ok') {
+                    // Only what is sent is shortened: the query's own answers stay whole for whoever shares them.
+                    blocks[name] = { status: 'ok', result: withoutRecorded(answer.result, OTHER_VALUES) };
                 }
             }
         }
@@ -1450,8 +1461,13 @@ export class Dashboards {
         if ('status' in run || !metric) {
             return answered('status' in run ? run : { status: 'error', code: DASHBOARD_RUN_CODES.figureGone });
         }
+        const at = this.now();
+        if (this.runs.showsPast(def, run, values, ctx, at)) {
+            // Worked out from the table it would be today's figure, not the one shown.
+            return answered({ status: 'error', code: DASHBOARD_RUN_CODES.queryFailed });
+        }
         // All its reads in the time of one run, and no longer than the panel is open.
-        const answer = await this.runs.within({ fresh: body.fresh ?? false, at: this.now(), signal }, (how) =>
+        const answer = await this.runs.within({ fresh: body.fresh ?? false, at, signal }, (how) =>
             explainFigure(
                 this.runs,
                 this.ports.specs,
