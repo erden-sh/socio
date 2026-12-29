@@ -23,7 +23,7 @@ import {
 import type { ErdenProjectChange, ErdenProjectRepository, StoredErdenProject } from './domain/repositories.js';
 import { filesProblems, ReaderBusy } from './reader.js';
 
-/** A refused request, answered as `{ error, code, … }` with `status`. */
+/** A refused request, answered as `{ error, code, … }` with `status`; the numbers its words name are in `extra.params`. */
 export class ErdenProjectError extends Error {
     constructor(
         message: string,
@@ -59,7 +59,7 @@ export function tooLarge() {
         `A project has up to ${files} files, each up to ${fileBytes / 1024} KB and ${bytes / 1024} KB together.`,
         413,
         ERDEN_PROJECT_CODES.tooLarge,
-        { files, fileKb: fileBytes / 1024, kb: bytes / 1024 },
+        { params: { files, fileKb: fileBytes / 1024, kb: bytes / 1024 } },
     );
 }
 
@@ -142,7 +142,7 @@ export class ErdenProjects {
                     `The workspace already has ${max} projects.`,
                     409,
                     ERDEN_PROJECT_CODES.projectLimit,
-                    { max },
+                    { params: { max } },
                 );
             }
             await this.ports.repo.insert({ id, name, namespace, files }, userId, this.now());
@@ -227,7 +227,7 @@ export class ErdenProjects {
                 `Too many saves: at most ${max} a minute. Wait a minute, then try again.`,
                 429,
                 ERDEN_PROJECT_CODES.saveLimit,
-                { max },
+                { params: { max } },
             );
         }
     }

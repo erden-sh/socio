@@ -1,6 +1,7 @@
 /** `/api/erden/projects` behind the `erden-projects` flag: who may call what, and the refusals' shapes. */
 import { afterEach, expect, it } from 'vitest';
 
+import { readApiErrorBody } from '@socio/shared/api-error';
 import { ERDEN_PROJECT_LIMITS, type ErdenProject } from '@socio/shared/erden/api';
 import { SERVICE_SCOPES } from '@socio/shared/service-accounts';
 
@@ -178,7 +179,10 @@ it('takes a full project however its JSON is escaped, and stops reading a bigger
             body,
             duplex: 'half',
         } as RequestInit);
-        expect(await json(response, 413)).toMatchObject({ code: 'erden.too_large', kb: 1024 });
+        expect(readApiErrorBody(await json(response, 413))).toMatchObject({
+            code: 'erden.too_large',
+            params: { files: 50, fileKb: 256, kb: 1024 },
+        });
         return sent;
     };
     expect(await endless(AT, 'POST')).toBeLessThan(7 * bytes);
@@ -188,4 +192,21 @@ it('takes a full project however its JSON is escaped, and stops reading a bigger
     expect(await json(w.alice(`${AT}/${made.id}/archive`, 'POST', big), 413)).toMatchObject({
         code: 'http.too_large',
     });
+});
+
+it('says the numbers of a limit where the app’s reader looks for them', async () => {
+    const w = await world();
+    const { savesPerMinute, projects } = ERDEN_PROJECT_LIMITS;
+    const insert = w.workspace.db.prepare(
+        `INSERT INTO erden_projects (id, name, namespace, revision, createdBy, createdAt, updatedAt)
+         VALUES (?, 'P', 'https://example.com/words#', 1, 'alice', 1, 1)`,
+    );
+    for (let n = 0; n < projects; n++) {
+        insert.run(`p${n}`);
+    }
+    const refused = async (status: number) => readApiErrorBody(await json(w.alice(AT, 'POST', NEW), status));
+    for (let n = 0; n < savesPerMinute; n++) {
+        expect(await refused(409)).toMatchObject({ code: 'erden.project_limit', params: { max: projects } });
+    }
+    expect(await refused(429)).toMatchObject({ code: 'erden.save_limit', params: { max: savesPerMinute } });
 });
