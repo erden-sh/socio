@@ -1049,6 +1049,8 @@ describe('a share check', () => {
         expect(problemsOf({ of: { op: 'avg', field: 'amount' } })).toEqual(['$.checks[3].share.of.op']);
         expect(problemsOf({ where: undefined })).toEqual(['$.checks[3].share.where']);
         expect(problemsOf({ source: 'nope' })).toEqual(['$.checks[3].share.source']);
+        expect(problemsOf({ max: 0.0123456789 })).toEqual([]);
+        expect(problemsOf({ max: 0.02000000000000006 })).toEqual(['$.checks[3].share.max']);
         // A percentage written as a whole number, 1 included, would never fail.
         expect(checkDashboardDefinition(withCheck(check({ max: 1 }))).problems[0]).toMatchObject({
             path: '$.checks[3].share.max',
