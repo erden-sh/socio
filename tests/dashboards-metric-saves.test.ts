@@ -265,15 +265,102 @@ describe('an unsaved dashboard, tried', () => {
         expect(await tried('refund_rate')).toEqual(missing('refund_rate'));
     });
 
-    it('is refused a metric as any unknown field without the flag, and on a plugin’s page', async () => {
+    describe('on a plugin’s page', () => {
+        const onPage = { unreadable: 'blocks' } as const;
+        const table = (metric: string, detail = metric) => ({
+            type: 'table',
+            title: 'Regions',
+            query: { metric, window, groupBy: ['region'] },
+            label: { column: 'region', label: 'Region' },
+            columns: [{ column: metric }],
+            detail: { query: { metric: detail, window, bucket: 'month' } },
+        });
+        const page = (blocks: Json, metrics: string[]) =>
+            dashboard(blocks, { metrics: Object.fromEntries(metrics.map((name) => [name, { version: 1 }])) });
+
+        it('stops only the blocks whose metric the person can’t use, whether it is there or not', async () => {
+            const f = await fixture(paid);
+            await published(f, flow(f.sales));
+            // One Bob can't read, a draft of Alice's over data he reads, and none.
+            await published(f, flow(f.ledger, 'fees', { value: 'charges', dimensions: ['region', 'kind'] }));
+            await make(f, refunds(f.sales));
+            const hidden = ['fees', 'refunds', 'nothing'];
+            const blocks = {
+                sales: tiles({ metric: 'gross_sales', window }, 'gross_sales'),
+                ...Object.fromEntries(hidden.map((name) => [name, tiles({ metric: name, window }, name)])),
+                same: { ...tiles({}, 'refunds'), query: { block: 'refunds' } },
+                both: tiles({ metrics: ['gross_sales', 'nothing'], window }, 'gross_sales'),
+            };
+            const definition = page(blocks, ['gross_sales', ...hidden]);
+            const bobs = await f.dashboards.preview('bob', definition, undefined, onPage);
+            expect(bobs.blocks.sales).toMatchObject({ result: { totals: { gross_sales: 1000 } } });
+            const stopped = (source: string) => ({ status: 'no_access', source });
+            expect(bobs.blocks).toMatchObject({
+                fees: stopped('fees'),
+                refunds: stopped('refunds'),
+                nothing: stopped('nothing'),
+                same: stopped('refunds'),
+                both: stopped('nothing'),
+            });
+            // Nothing of the hidden ones but the names the page wrote.
+            const told = JSON.stringify(bobs);
+            expect(told).toContain('Gross sales');
+            for (const words of ['Refunds', f.ledger, 'draftMetrics']) {
+                expect(told).not.toContain(words);
+            }
+            // The page draws the metrics filled in, as any dashboard's are.
+            expect(readDashboardDefinition(bobs.definition)).toEqual(bobs.definition);
+            const alices = await f.dashboards.preview('alice', definition, undefined, onPage);
+            expect(alices.blocks.refunds).toMatchObject({ result: { totals: { refunds: 200 } } });
+            expect(alices.draftMetrics).toEqual(['refunds']);
+        });
+
+        it('opens a row, unless its table or its detail has one they can’t use', async () => {
+            const f = await fixture(paid);
+            await published(f, flow(f.sales));
+            const blocks = {
+                a: table('gross_sales'),
+                b: table('gross_sales', 'nothing'),
+                c: table('nothing', 'gross_sales'),
+            };
+            const definition = page(blocks, ['gross_sales', 'nothing']);
+            const run = await f.dashboards.preview('bob', definition, undefined, onPage);
+            expect(run.blocks).toMatchObject({ a: { status: 'ok' }, b: { status: 'ok' }, c: { status: 'no_access' } });
+            const opened = async (block: string, row = '["West"]') =>
+                (await f.dashboards.previewDetail('bob', definition, { block, row }, 'blocks')).answer;
+            expect(await opened('a')).toMatchObject({ result: { totals: { gross_sales: 1000 } } });
+            for (const block of ['b', 'c']) {
+                expect(await opened(block)).toEqual({ status: 'no_access', source: 'nothing' });
+            }
+            await expect(opened('a', '["Nowhere"]')).rejects.toMatchObject({ status: 404 });
+        });
+
+        it('still refuses what is wrong for everyone, and goes on with an archived metric', async () => {
+            const f = await fixture(paid);
+            await published(f, flow(f.sales));
+            const tried = (definition: unknown) => f.dashboards.preview('bob', definition, undefined, onPage);
+            const split = { ...table('gross_sales'), query: { metric: 'gross_sales', window, groupBy: ['raw'] } };
+            const wrong = page({ one: split, two: tiles({ metric: 'nothing', window }, 'nothing') }, [
+                'gross_sales',
+                'nothing',
+            ]);
+            const problems = await refused(tried(wrong));
+            expect(problems.length).toBeGreaterThan(0);
+            expect(problems.every(({ path }) => path.startsWith('$.blocks.one'))).toBe(true);
+            await f.service.archive('alice', 'gross_sales', { baseRevision: 2 });
+            expect(totals(await tried(naming('gross_sales')))).toEqual({ gross_sales: 1000 });
+        });
+    });
+
+    it('is refused a metric as any unknown field without the flag', async () => {
         const f = await fixture(paid);
         await published(f, flow(f.sales));
-        const onPage = await codes(
-            f.dashboards.preview('alice', naming('gross_sales'), undefined, { unreadable: 'blocks' }),
-        );
         f.flag.on = false;
-        expect(await codes(f.dashboards.preview('alice', naming('gross_sales')))).toEqual(onPage);
-        expect(onPage.join()).not.toContain('metric_missing');
+        const saved = await codes(create(f, naming('gross_sales')));
+        for (const how of [undefined, { unreadable: 'blocks' } as const]) {
+            expect(await codes(f.dashboards.preview('alice', naming('gross_sales'), undefined, how))).toEqual(saved);
+        }
+        expect(saved.join()).not.toContain('metric_missing');
     });
 
     it('gives no figure to who loses metrics while it is read, saved or not', async () => {
@@ -317,10 +404,17 @@ describe('an unsaved dashboard, tried', () => {
         expect(await during(explained)).toMatchObject(gone);
         const listed = () => f.dashboards.explainRows('alice', id, { block: 'one', metric: 'gross_sales' });
         expect(await during(listed)).toMatchObject(gone);
-        const unsaved = () => f.dashboards.preview('alice', naming('gross_sales'));
-        const refusedNow = await during(unsaved);
-        expect(refusedNow).toMatchObject({ code: 'dashboards.invalid' });
-        expect(refusedNow).toEqual(await unsaved().catch((e: unknown) => e));
+        const definition = dashboard({ one: table }, { metrics: { gross_sales: { version: 1 } } });
+        const row = { block: 'one', row: '["West"]' };
+        for (const unsaved of [
+            () => f.dashboards.preview('alice', definition),
+            () => f.dashboards.preview('alice', definition, undefined, { unreadable: 'blocks' }),
+            () => f.dashboards.previewDetail('alice', definition, row, 'blocks'),
+        ]) {
+            const refusedNow = await during(unsaved);
+            expect(refusedNow).toMatchObject({ code: 'dashboards.invalid' });
+            expect(refusedNow).toEqual(await unsaved().catch((e: unknown) => e));
+        }
     });
 });
 

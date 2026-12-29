@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import type { DashboardDetailResponse } from '@socio/shared/dashboards/api';
+import type { DashboardDetailResponse, UnsavedRunResponse } from '@socio/shared/dashboards/api';
 import { tableRowKey } from '@socio/shared/dashboards/blocks';
 import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
+import { usesMetrics } from '@socio/shared/dashboards/metric-refs';
 import type { ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 
@@ -27,7 +28,10 @@ export interface DashboardDetailRequest {
  * (`queryHostRunner`, the default).
  */
 export interface DashboardRunner {
-    run: (request: { params?: ParamValues; fresh?: boolean }) => Promise<DashboardAnswer>;
+    run: (request: {
+        params?: ParamValues;
+        fresh?: boolean;
+    }) => Promise<DashboardAnswer & Pick<UnsavedRunResponse, 'definition'>>;
     detail: (request: DashboardDetailRequest) => Promise<Omit<DashboardDetailResponse, 'version'>>;
 }
 
@@ -44,7 +48,7 @@ export function queryHostRunner(definition: unknown): DashboardRunner {
                 definition,
                 ...(params ? { params } : {}),
                 ...(fresh ? { fresh } : {}),
-            })) as DashboardAnswer,
+            })) as UnsavedRunResponse,
         detail: async ({ block, row, params }) =>
             (await queryHost({ kind: 'detail', definition, block, row, params })) as Omit<
                 DashboardDetailResponse,
@@ -86,14 +90,19 @@ export function Dashboard({ definition, params, run, blockErrorText }: Dashboard
         }),
         [definitionKey, paramsKey],
     );
-    const def = useMemo(() => readDashboardDefinition(current.definition), [current.definition]);
+    // One that names metrics is drawn from the server's answer, which has them filled in.
+    const byServer = useMemo(() => usesMetrics(current.definition), [current.definition]);
+    const [filled, setFilled] = useState<{ of: string; definition: unknown }>();
+    const drawn = !byServer ? current.definition : filled?.of === definitionKey ? filled.definition : undefined;
+    const def = useMemo(() => (drawn === undefined ? null : readDashboardDefinition(drawn)), [drawn]);
+    const runs = byServer || !!def;
     const runner = useMemo(() => run ?? queryHostRunner(current.definition), [run, current.definition]);
     const [answer, setAnswer] = useState<{ asked: string; run: DashboardAnswer }>();
     const [failed, setFailed] = useState<{ asked: string; message: string }>();
     const [open, setOpen] = useState<Record<string, string[]>>({});
     const latest = useRef(0);
     const runNow = useCallback(() => {
-        if (!def) {
+        if (!runs) {
             return;
         }
         const n = ++latest.current;
@@ -113,6 +122,7 @@ export function Dashboard({ definition, params, run, blockErrorText }: Dashboard
                     setFailed({ asked, message: t('dashboards:page.settings-refused', { names: refused.join(', ') }) });
                     return;
                 }
+                setFilled({ of: definitionKey, definition: next.definition ?? null });
                 setAnswer({ asked, run: next });
             },
             (error: unknown) => {
@@ -124,7 +134,7 @@ export function Dashboard({ definition, params, run, blockErrorText }: Dashboard
                 }
             },
         );
-    }, [asked, current.params, def, runner, t]);
+    }, [asked, current.params, definitionKey, runs, runner, t]);
     useEffect(runNow, [runNow]);
     useEffect(() => () => void (latest.current += 1), []);
     // Only a run of the definition and settings shown is drawn.
@@ -154,10 +164,15 @@ export function Dashboard({ definition, params, run, blockErrorText }: Dashboard
     if (!worded) {
         return null;
     }
-    if (!def) {
-        return <BlockState state={{ status: 'error', message: t('dashboards:page.unreadable') }} />;
-    }
     const failure = failed?.asked === asked ? { message: failed.message, retry: runNow } : undefined;
+    if (!def) {
+        const state = failure
+            ? { status: 'error' as const, message: failure.message, onRetry: failure.retry }
+            : byServer && !shown
+              ? { status: 'loading' as const }
+              : { status: 'error' as const, message: t('dashboards:page.unreadable') };
+        return <BlockState state={state} />;
+    }
     return (
         <>
             {/* Every layout shows a failed run once, text-only ones too, with its retry. */}

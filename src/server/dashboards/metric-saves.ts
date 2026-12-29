@@ -17,7 +17,7 @@ import {
     usesMetrics,
     type MetricDashboard,
 } from '@socio/shared/dashboards/metric-refs';
-import { uniqueProblems } from '@socio/shared/dashboards/resolve';
+import { blockSource, uniqueProblems } from '@socio/shared/dashboards/resolve';
 import { coded, type SpecProblem } from '@socio/shared/dataset-query/spec';
 
 import type { DataReader } from '../dataspace/contract.js';
@@ -154,12 +154,59 @@ export async function checkMetricSave(
     if (!whole.ok) {
         return { ok: false, problems: authored(expanded, whole.problems) };
     }
-    const pins = [...found.values()].map(({ standing: { metric, version, versionId } }) => ({
-        metric,
-        version,
-        versionId,
-    }));
-    return { ok: true, definition: def, metrics: pins, expanded };
+    return { ok: true, definition: def, metrics: pinsOf(found.values()), expanded };
+}
+
+const pinsOf = (found: Iterable<UsedMetric>): SavedMetric[] =>
+    [...found].map(({ standing: { metric, version, versionId } }) => ({ metric, version, versionId }));
+
+/**
+ * `input`, which uses metrics, as a plugin's page has it: written once for
+ * everyone who opens the page, so a metric one of them can't use is no problem
+ * of the definition. Its blocks are left unchecked and answer for themselves,
+ * in the same way whether it is there or not; the rest is held to what a save
+ * holds it to. One that is archived goes on, as where it was saved.
+ */
+export async function checkMetricPage(
+    { used }: Pick<DashboardMetrics, 'used'>,
+    reader: DataReader,
+    input: unknown,
+): Promise<MetricSave> {
+    const form = checkMetricDashboard(input);
+    if (!form.ok) {
+        return form;
+    }
+    const def = withoutSchemaRef(form.definition);
+    const uses = Object.entries(def.metrics).map(([metric, { version }]) => ({ metric, version }));
+    const found = (await used(reader, uses, 'data')).flatMap((is) => (is ? [is] : []));
+    const metrics = new Map(found.map(({ standing, metric }) => [standing.metric, metric]));
+    const expanded = expandMetricDashboard(def, metrics);
+    const whole = checkDashboardDefinition(expanded.definition);
+    const left = withoutMetrics(expanded);
+    const problems = [
+        ...metricUseProblems(def, metrics),
+        ...(whole.ok
+            ? []
+            : authored(
+                  expanded,
+                  whole.problems.filter(({ path }) => !left(path)),
+              )),
+    ];
+    return problems.length ? { ok: false, problems } : { ok: true, definition: def, metrics: pinsOf(found), expanded };
+}
+
+/** Whether a path is in a block, or a table's detail, that lacks one of its metrics. */
+function withoutMetrics({ definition, plans }: ExpandedDashboard): (path: string) => boolean {
+    const lacks = (plan: object | undefined) => !!plan && 'missing' in plan;
+    const places = Object.keys(definition.blocks).flatMap((name) => {
+        const source = blockSource(definition, name)?.block ?? name;
+        return lacks(plans.get(source)?.query)
+            ? [`$.blocks.${name}`]
+            : lacks(plans.get(name)?.detail)
+              ? [`$.blocks.${name}.detail`]
+              : [];
+    });
+    return (path) => places.some((place) => path === place || path.startsWith(`${place}.`));
 }
 
 /** The expanded definition's problems where the author wrote what has them. */
