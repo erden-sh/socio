@@ -34,7 +34,7 @@ import {
     type MetricKind,
     type MoneyBasis,
 } from './definition.js';
-import type { MetricUnit, UnitCheck } from './units.js';
+import type { AmountUnit, MetricUnit, UnitCheck } from './units.js';
 
 export type MetricPin = z.infer<typeof metricPin>;
 
@@ -86,6 +86,12 @@ export const METRIC_ROUTE_CODES = {
     draftLimit: 'metrics.draft_limit',
     /** 400: a definition tried over a range with more steps than one answer holds. */
     tooManySteps: 'metrics.too_many_steps',
+    /** 403: the person sees what it means, on a dashboard, but can't read the data it counts. */
+    noData: 'metrics.no_data',
+    /** 409: a column's unit changed since the version was saved: its figures would be in something else. */
+    unitChanged: 'metrics.unit_changed',
+    /** 400: a balance asked for a range before today, or for steps: only its value now is known. */
+    noPast: 'metrics.no_past',
     /** 429: more than `max` definitions checked in a minute. */
     checkLimit: 'metrics.check_limit',
 } as const;
@@ -246,6 +252,24 @@ export const tryMetricBody = z
     .strict();
 export type TryMetricBody = z.infer<typeof tryMetricBody>;
 
+/** The days a figure counts, both ends too. `partial`: today is one of them, and isn't over. */
+export interface MetricRange {
+    from: string;
+    to: string;
+    partial?: true;
+}
+
+/** What a saved metric is asked for, as `TryMetricBody` asks it of a definition. */
+export type QueryMetricBody = Pick<TryMetricBody, 'range' | 'bucket'> & { version?: number };
+
+/** A saved metric's figure, with what a person needs to know what it is. */
+export interface MetricFigure extends Pick<
+    MetricTry,
+    'value' | 'partsLeaveOut' | 'series' | 'range' | 'timeZone' | 'asOf' | 'at'
+> {
+    metric: MetricSummary;
+}
+
 /**
  * A definition run as the person asking. Null figures: nothing to add up, or
  * nothing to divide by. A whole number past 2^53 is the nearest one a number holds.
@@ -254,13 +278,19 @@ export interface MetricTry {
     schema: typeof METRICS_SCHEMA;
     unit: MetricUnit;
     value: number | null;
+    /** The value if nothing were left out, for a definition with exclusions: what they change. */
+    withExcluded?: number | null;
     /** What the value is made of: its measures by name, or a ratio's two metrics. */
-    parts: Array<{ name: string; version?: number; value: number | null }>;
+    parts: Array<{ name: string; version?: number; value: number | null; unit: AmountUnit }>;
+    /** A ratio's parts that leave something out, by the versions counted: what the ratio itself leaves out. */
+    partsLeaveOut?: Array<MetricPin & { leavesOut: string[] }>;
     /** With `bucket`: the figure of every step (`metrics.too_many_steps` when they are too many), by its first day. Not for a balance, or a ratio over one: they have no past. */
     series?: Array<{ from: string; value: number | null }>;
     /** The days counted; null for a balance. */
-    range: { from: string; to: string } | null;
+    range: MetricRange | null;
     timeZone: string;
+    /** Today, in `timeZone`: when the value of a balance in it is from. */
+    asOf?: string;
     /**
      * Some of the rows it reads, exclusions left out; null for a ratio, whose two
      * metrics have their own. The newest first by its date; where that has others

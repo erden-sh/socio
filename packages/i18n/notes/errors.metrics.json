@@ -8,10 +8,13 @@
     "drafts_only": "Metrics: a connected agent or a socio tried to change the label or description of a published metric, which has no draft step. Usually read by the agent.",
     "forbidden": "Metrics: a person tried to change, publish or archive a metric someone else owns.",
     "invalid": "Metrics: a metric's definition has problems, so it wasn't saved or published; each problem is listed beside it (in English, with where it is).",
+    "no_data": "Metrics: a person asked for the figure of a metric they know from a dashboard, but its dataset isn't shared with them.",
+    "no_past": "Metrics: someone asked what a level (an amount at one moment, such as open orders or stock) was in the past, or how it changed day by day. Only its value now can be worked out. Steps means days, weeks or months. Usually read by an agent.",
     "not_found": "Metrics: a person asked for a metric or a version of one that doesn't exist or that they can't see. A metric is a number defined once for the workspace, such as net sales.",
     "not_its_draft": "Metrics: a connected agent or a socio tried to throw away a draft that the person, or another agent, also worked on. Usually read by the agent.",
     "not_yours": "Metrics: a person tried to become the owner of someone else's metric. Only an admin who can read the dataset behind the metric can do that, and only after the owner's account is deactivated or removed, or the owner lost access to that dataset.",
     "published": "Metrics: someone tried to throw away a version that is already published. Published versions stay; archiving takes the whole metric out of use.",
     "too_large": "Metrics: a metric's definition over the size limit (64 KB) was sent; usually made by an agent or an app.",
-    "too_many_steps": "Metrics: a person tried a definition over a long range split into steps (days, weeks, months), and there are more steps than one answer can hold. Longer steps means, for example, months in place of days."
+    "too_many_steps": "Metrics: a person tried a definition over a long range split into steps (days, weeks, months), and there are more steps than one answer can hold. Longer steps means, for example, months in place of days.",
+    "unit_changed": "Metrics: a person asked for a metric's figure, but someone has since changed what one of its columns is said to hold, for example euros in place of dollars. The metric's owner has to publish a new version of it."
 }
