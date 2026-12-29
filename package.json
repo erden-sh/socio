@@ -140,6 +140,7 @@
         "i18next-http-backend": "^4.1.2",
         "input-otp": "1.5.0",
         "lucide-react": "^1.80.0",
+        "motion": "14.14.0",
         "next-themes": "^0.4.6",
         "nodemailer": "10.6.1",
         "playwright": "^1.65.1",
@@ -166,7 +167,7 @@
     },
     "devDependencies": {
         "@anthropic-ai/claude-agent-sdk": "0.3.332",
-        "@erden-sh/cli": "0.2.2",
+        "@erden-sh/cli": "0.4.0",
         "@openai/codex": "0.172.0",
         "@react-router/dev": "8.5.5",
         "@tailwindcss/vite": "^4.3.5",
