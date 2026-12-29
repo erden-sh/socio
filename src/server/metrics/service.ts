@@ -66,6 +66,8 @@ import {
 
 import { liveProblems } from './checks.js';
 import {
+    type MetricBasis,
+    MetricMoved,
     type MetricRepository,
     type StoredMetric,
     type StoredMetricVersion,
@@ -347,7 +349,7 @@ export class Metrics {
         reader: DataReader,
         def: MetricDefinition,
         how: CheckFor,
-    ): Promise<{ problems: SpecProblem[]; unit?: MetricUnit }> {
+    ): Promise<{ problems: SpecProblem[]; unit?: MetricUnit; basis: MetricBasis }> {
         const access = this.access(reader);
         const problems: SpecProblem[] = [];
         if (how.of === undefined ? await this.ports.repo.taken(def.metric) : def.metric !== how.of) {
@@ -360,11 +362,21 @@ export class Metrics {
         const fits =
             def.kind === 'ratio' ? await this.checkRatio(access, def) : liveProblems(this.ports.specs, reader, def);
         problems.push(...fits.problems);
-        const same = await this.sameFormula(access, def, how.of ?? def.metric);
-        if (same) {
-            problems.push(this.formulaTaken(same));
+        const except = how.of ?? def.metric;
+        const key = formulaKey(def);
+        const same = await this.ports.repo.withFormula(key, except);
+        const seen = await this.firstSeen(access, same);
+        if (seen) {
+            problems.push(this.formulaTaken(seen));
         }
-        return { ...fits, problems };
+        const parts: MetricBasis['parts'] = [];
+        for (const pin of def.kind === 'ratio' ? [def.numerator!, def.denominator!] : []) {
+            const part = await access.find(pin.metric);
+            if (part) {
+                parts.push({ name: part.name, revision: part.revision });
+            }
+        }
+        return { ...fits, problems, basis: { formula: { key, except, same }, parts } };
     }
 
     /** The same words whoever has it, seen or not: a name is the one thing the workspace shares. */
@@ -376,9 +388,9 @@ export class Metrics {
         return coded('$', 'same_formula', `This is the same as "${name}". Use that one.`, { name });
     }
 
-    /** A live metric the reader sees that counts the same; one they can't see is never named. */
-    private async sameFormula(access: Access, def: MetricDefinition, except: string) {
-        for (const same of await this.ports.repo.withFormula(formulaKey(def), except)) {
+    /** The first of the metrics with a formula that the reader sees; one they can't see is never named, nor told of. */
+    private async firstSeen(access: Access, all: MetricBasis['formula']['same']) {
+        for (const same of all) {
             const metric = await access.find(same.metric);
             const version = metric?.versions.find((v) => v.version === same.version);
             if (version && (await this.sees(access, metric!, version))) {
@@ -433,18 +445,20 @@ export class Metrics {
         if (!checked.ok) {
             throw invalid(checked.problems);
         }
-        const { problems, unit } = await this.check(reader, checked.definition, {});
-        if (problems.length || !unit) {
-            throw invalid(problems);
-        }
         const name = checked.definition.metric;
         const agent = draftsOnly(writer);
         const max = METRIC_API_LIMITS.agentDrafts;
-        const made = await this.ports.repo.insert(
-            { name, ownerUserId: writer.userId, createdFor: agent ? writer.userId : null },
-            this.saved(writer, checked.definition, unit),
-            agent ? { agentDraftLimit: max } : {},
-        );
+        const made = await this.whileItHolds(async () => {
+            const { problems, unit, basis } = await this.check(reader, checked.definition, {});
+            if (problems.length || !unit) {
+                throw invalid(problems);
+            }
+            return this.ports.repo.insert(
+                { name, ownerUserId: writer.userId, createdFor: agent ? writer.userId : null },
+                this.saved(writer, checked.definition, unit),
+                { basis, ...(agent ? { agentDraftLimit: max } : {}) },
+            );
+        });
         if (made === 'taken') {
             throw invalid([this.nameTaken()]);
         }
@@ -457,6 +471,26 @@ export class Metrics {
             );
         }
         return this.read(reader, name);
+    }
+
+    /** A check and the write that relies on it, both again when something moved in between: the answer is then its new problems. */
+    private async whileItHolds<T>(checkAndWrite: () => Promise<T>): Promise<T> {
+        for (let tries = 1; ; tries++) {
+            try {
+                return await checkAndWrite();
+            } catch (error) {
+                if (!(error instanceof MetricMoved && error.why === 'basis')) {
+                    throw error;
+                }
+                if (tries === 5) {
+                    throw new MetricError(
+                        'Someone changed this metric since you opened it. Read it again, then make your change.',
+                        409,
+                        METRIC_ROUTE_CODES.conflict,
+                    );
+                }
+            }
+        }
     }
 
     private saved(writer: DataWriter, definition: MetricDefinition, unit: MetricUnit) {

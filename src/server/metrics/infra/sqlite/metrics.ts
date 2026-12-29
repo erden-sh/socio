@@ -4,6 +4,7 @@ import type { SqliteData } from '@socio/data/open';
 import { canonicalJson } from '@socio/shared/metrics/definition';
 
 import {
+    type MetricBasis,
     MetricMoved,
     type MetricPublish,
     type MetricRepository,
@@ -96,9 +97,12 @@ export class SqliteMetrics implements MetricRepository {
     insert(
         metric: Pick<StoredMetric, 'name' | 'ownerUserId' | 'createdFor'>,
         save: MetricSave,
-        { agentDraftLimit }: { agentDraftLimit?: number } = {},
+        { basis, agentDraftLimit }: { basis?: MetricBasis; agentDraftLimit?: number } = {},
     ) {
         return this.write('insert metric', async () => {
+            if (basis) {
+                await this.stillHolds(metric.name, basis);
+            }
             if (await this.taken(metric.name)) {
                 return 'taken' as const;
             }
@@ -127,6 +131,18 @@ export class SqliteMetrics implements MetricRepository {
                 .run();
             return 'made' as const;
         });
+    }
+
+    /** Throws when a check's findings are out of date: read in the write's transaction, where nothing moves them. */
+    private async stillHolds(name: string, { formula: { key, except, same }, parts }: MetricBasis) {
+        let holds = canonicalJson(await this.withFormula(key, except)) === canonicalJson(same);
+        for (const part of parts) {
+            const now = await this.db.select({ revision: m.revision }).from(m).where(named(part.name)).get();
+            holds &&= now?.revision === part.revision;
+        }
+        if (!holds) {
+            throw new MetricMoved('basis', name);
+        }
     }
 
     private version(name: string, version: number) {

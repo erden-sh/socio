@@ -83,6 +83,46 @@ it('refuses a second metric with the same formula, naming only one the person se
     ]);
 });
 
+it('saves one of two metrics with the same formula made at the same moment', async () => {
+    const f = await fixture();
+    const twins = ['gross_sales', 'money_in', 'takings'].map((name) => flow(f.sales, name));
+    const done = await Promise.allSettled(twins.map((twin) => make(f, twin)));
+    expect(done.filter((one) => one.status === 'fulfilled')).toHaveLength(1);
+    for (const one of done) {
+        if (one.status === 'rejected') {
+            expect(one.reason).toMatchObject({
+                code: 'metrics.invalid',
+                extra: { problems: [{ code: 'same_formula' }] },
+            });
+        }
+    }
+});
+
+it('checks a ratio again when a part changes between its check and its save', async () => {
+    const f = await fixture();
+    await make(f, flow(f.sales));
+    await make(f, refunds(f.sales));
+    /** Once, just before the store takes a new metric. */
+    const justBefore = (change: () => Promise<unknown>) => {
+        const insert = f.repo.insert.bind(f.repo);
+        f.repo.insert = async (...args) => {
+            f.repo.insert = insert;
+            await change();
+            return insert(...args);
+        };
+    };
+    justBefore(() => f.repo.archive('refunds', true, 'alice', 2, 1));
+    expect(await problems(make(f, rate()))).toEqual(['$.numerator part_archived']);
+    expect(await f.repo.get('refund_rate')).toBeUndefined();
+    // A change that leaves the part fit is no reason to refuse.
+    await f.repo.archive('refunds', false, 'alice', 3, 2);
+    justBefore(async () => {
+        const { revision, versions } = (await f.repo.get('refunds'))!;
+        await f.repo.save('refunds', 1, { ...versions[0]!, savedAt: 4 }, revision);
+    });
+    expect(await make(f, rate())).toMatchObject({ metric: 'refund_rate', unit: { unit: 'percent' } });
+});
+
 it('refuses a taken name in the same words, whether or not the person sees who has it', async () => {
     const f = await fixture();
     await make(f, flow(f.sales));
