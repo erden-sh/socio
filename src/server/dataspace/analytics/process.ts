@@ -83,9 +83,10 @@ export class DatasetAnalytics {
     /**
      * Runs one job: waits for one of `concurrency` slots (at most
      * `QUEUE_MAX` wait; past that, 429), then sends it. Past `timeoutMs`
-     * the process is killed and the job fails with 504.
+     * the process is killed and the job fails with 504. With `wait: false` a
+     * job runs at once or fails with the 429, so `timeoutMs` bounds all of it.
      */
-    async run<T>(job: WorkerJob, options: { timeoutMs: number; concurrency: number }): Promise<T> {
+    async run<T>(job: WorkerJob, options: { timeoutMs: number; concurrency: number; wait?: boolean }): Promise<T> {
         if (this.mode === 'off') {
             throw new DataError(
                 'Analytical tables are off on this server (DATA_ANALYTICS_MODE=off).',
@@ -97,7 +98,7 @@ export class DatasetAnalytics {
             throw new DataError('The data space is shutting down.', 409, 'dataspace.shutting_down');
         }
         if (this.active >= options.concurrency) {
-            if (this.waiting.length >= QUEUE_MAX) {
+            if (options.wait === false || this.waiting.length >= QUEUE_MAX) {
                 throw new DataError(
                     'Too many analytical jobs at once; try again in a few seconds.',
                     429,

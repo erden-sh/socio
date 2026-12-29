@@ -5,7 +5,7 @@
  * person and its own reach allow (`readerDetail`).
  */
 import type { DatasetView } from '@socio/shared/data-types';
-import { kindFitsColumn, type FieldSetting } from '@socio/shared/dataset-query/kinds';
+import { kindFitsColumn, type FieldKind, type FieldSetting } from '@socio/shared/dataset-query/kinds';
 
 import type { DataReader, DataSourceDescription, DataSourceSummary } from '../contract.js';
 
@@ -117,6 +117,19 @@ export function describeSource(sources: ReaderSources, reader: DataReader, datas
             };
         }),
     };
+}
+
+/** What each of a table's fields holds, as a query takes it: as it is set, else by its column's type. */
+export function fieldKinds(
+    sources: Pick<ReaderSources, 'detailFor' | 'socioReach' | 'pluginReach' | 'fieldSettings'>,
+    reader: DataReader,
+    datasetId: string,
+    tableName: string,
+): Map<string, FieldKind> {
+    const detail = readerDetail(sources, reader, datasetId);
+    const columns = detail.tables.find((t) => t.name === tableName)?.columns ?? [];
+    const fields = specFields(columns, sources.fieldSettings(detail.dataset.id, tableName));
+    return new Map([...fields.values()].map(({ name, kind }) => [name, kind]));
 }
 
 /** The settings people gave a table's fields that still fit their columns; none for a table that isn't there. */
