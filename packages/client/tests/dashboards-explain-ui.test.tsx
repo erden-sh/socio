@@ -698,6 +698,8 @@ it('keeps the note and the row count of a ratio’s part that is one sum and a f
     const twice = (metric: string) => ({
         ...{ ...net!, metric, label: `Twice ${metric}`, value: 1_000, arithmetic: { mul: ['charges', 2] } },
         measures: [{ name: 'charges', op: 'sum' as const, value: 500, unit: usd, rows: 3 }],
+        // Said of the part and of the whole figure, as the server does.
+        missing: [{ metric, measure: 'charges', rows: 1 }],
     });
     const missing = ['a', 'b'].map((metric) => ({ metric, measure: 'charges', rows: 1 }));
     const reads = [twice('a'), twice('b')] as ExplainedFigure['reads'];
