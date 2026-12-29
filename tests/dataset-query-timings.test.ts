@@ -106,7 +106,8 @@ describe('recording dataset queries', () => {
     });
 
     it('never keeps the spec, its values, its rows or who asked', () => {
-        const text = JSON.stringify(store.written);
+        // The table's id is random and the times are measured: they may hold any digits.
+        const text = JSON.stringify(store.written.map(({ sourceRef: _, readMs: _r, totalMs: _t, ...row }) => row));
         expect(text).not.toMatch(/u_ana|u_ben|gross|amount|9041/);
     });
 
