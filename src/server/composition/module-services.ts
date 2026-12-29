@@ -61,7 +61,7 @@ import type {
     MemoryTelegram,
 } from '../memory/contract.js';
 import type { ColumnUses, MetricPins, MetricUses } from '../metrics/contract.js';
-import type { NotificationChannels, NotificationGoals } from '../notifications/contract.js';
+import type { NotificationChannels, NotificationGoals, Notifier } from '../notifications/contract.js';
 import type { NotificationsService } from '../notifications/tags.js';
 import type { AccessAudit, OperationsBackups, OperationsConfig, RunSource } from '../operations/contract.js';
 import type { CoverageModules } from '../operations/queries/coverage.js';
@@ -172,6 +172,7 @@ export type ModuleHookServices =
     | MetricPins
     | MetricUses
     | NotificationGoals
+    | Notifier
     | RoomsAccessAudit
     | RoomPinRoutes
     | Approvals

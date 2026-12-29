@@ -36,6 +36,7 @@
     "deactivate.outcomes.stopped": "Outcome beside the job runs line: running jobs are stopped at once. Lowercase.",
     "deactivate.ends.metricsRecorded": "Line of the \"Also ends\" list: metrics (named figures, such as open orders) whose value Socio saves every night by reading data as this person. Only how many, never which: the admin may not be allowed to read them.",
     "deactivate.outcomes.notRecorded": "Outcome beside the recorded metrics line: their nightly values stop being saved until another person becomes the metrics' owner. Lowercase.",
+    "deactivate.outcomes.recordedAs": "The same line once a new owner is chosen in the window: they are recorded as that person from then on, if the admin uses the button that hands everything over. {{name}} is the new owner's first name. Lowercase.",
     "deactivate.outcomes.handedOver": "Outcome beside the Rooms line: each Room (group chat) goes to the member who joined it first. Lowercase.",
     "deactivate.outcomes.archived": "Outcome beside the Rooms line with no one left to run them: they are archived. Lowercase.",
     "deactivate.stays": "Heading of the list of what the person owns, which stays theirs unless transferred. {{first}} is their first name.",

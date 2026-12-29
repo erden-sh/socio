@@ -151,5 +151,17 @@ export const metricsSchema: SchemaSet = {
       );
       CREATE INDEX metric_samples_day ON metric_samples(day);`,
         },
+        {
+            // Who was told that a metric of theirs isn't recorded any more, as they
+            // can't read its data: once, until it is recorded again. Expand only.
+            version: 5,
+            name: 'who was told of a metric they lost',
+            up: `CREATE TABLE metric_lost_access(
+        metric TEXT NOT NULL,
+        ownerUserId TEXT NOT NULL,
+        toldAt INTEGER NOT NULL,
+        PRIMARY KEY(metric, ownerUserId)
+      );`,
+        },
     ],
 };

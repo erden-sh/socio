@@ -388,7 +388,8 @@ export function useAssetWords() {
 /** The deactivate preview's words for what else ends (`settings.person-dialogs`). */
 export function useImpactWords() {
     const { t } = useTranslation(['settings.person-dialogs']);
-    const alsoEnds = (impact: DeactivationImpact, first: string): ImpactLine[] => {
+    /** `next`: the first name of who everything is handed to, once chosen. */
+    const alsoEnds = (impact: DeactivationImpact, first: string, next?: string): ImpactLine[] => {
         const lines: (ImpactLine | false)[] = [
             impact.sessions > 0 && {
                 what: t('settings.person-dialogs:deactivate.ends.sessions', { count: impact.sessions }),
@@ -430,7 +431,9 @@ export function useImpactWords() {
             },
             !!impact.metricsRecorded && {
                 what: t('settings.person-dialogs:deactivate.ends.metricsRecorded', { count: impact.metricsRecorded }),
-                outcome: t('settings.person-dialogs:deactivate.outcomes.notRecorded'),
+                outcome: next
+                    ? t('settings.person-dialogs:deactivate.outcomes.recordedAs', { name: next })
+                    : t('settings.person-dialogs:deactivate.outcomes.notRecorded'),
             },
             impact.rooms.handedOver > 0 && {
                 what: t('settings.person-dialogs:deactivate.ends.roomsHandedOver', {

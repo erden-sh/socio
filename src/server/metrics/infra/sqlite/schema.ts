@@ -80,4 +80,17 @@ export const metricSamples = sqliteTable(
     (table) => [primaryKey({ columns: [table.versionId, table.day, table.split] })],
 );
 
-export const metricTables = [metrics, metricVersions, metricRevisions, metricFreedNames, metricSamples] as const;
+export const metricLostAccess = sqliteTable(
+    'metric_lost_access',
+    { metric: str().notNull(), ownerUserId: str().notNull(), toldAt: ms().notNull() },
+    (table) => [primaryKey({ columns: [table.metric, table.ownerUserId] })],
+);
+
+export const metricTables = [
+    metrics,
+    metricVersions,
+    metricRevisions,
+    metricFreedNames,
+    metricSamples,
+    metricLostAccess,
+] as const;

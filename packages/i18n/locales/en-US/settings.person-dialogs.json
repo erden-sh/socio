@@ -55,6 +55,7 @@
             "stopped": "stopped now",
             "handedOver": "handed to its earliest member",
             "notRecorded": "stop until someone takes them over",
+            "recordedAs": "go on with {{name}}’s access, if everything is handed over",
             "archived": "stays archived"
         },
         "stays": "Stays {{first}}’s",
