@@ -488,6 +488,10 @@ it('takes nothing from an answer that was still coming at Done, even once Edit i
         answer();
         await new Promise((done) => setTimeout(done, 50));
     });
-    expect(blocks()).toContain('upcoming');
-    expect(saves).toEqual([]);
+    // Another change saves what Home holds, with whatever proposal is up.
+    await press('[data-block="waiting"] [aria-label="Remove Waiting on you"]');
+    await until(() => saves.length === 1, 'the removal saved');
+    expect(
+        (saves[0] as { layout: { widgets: { type: string }[] } }).layout.widgets.map((widget) => widget.type),
+    ).toContain('upcoming');
 });
