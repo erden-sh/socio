@@ -18,7 +18,7 @@ import {
     type ToolLine,
     type ToolTranslate,
 } from '@socio/shared/runs/tool-labels';
-import { formatDuration, toolOutcome } from '@socio/shared/runs/turn-steps';
+import { callResults, formatDuration, toolOutcome, turnSteps } from '@socio/shared/runs/turn-steps';
 
 // A turn's trace as the web and the app show it (CB-72): how a
 // tool step ended, its label in plain words and the icon it names. The
@@ -318,4 +318,29 @@ it('says the labels in the reader’s language, en-US where a locale lacks a key
     expect(sayToolLine(pseudo, toolLabel('search_web', { search_queries: ['otters'] }, {}, true).detail!)).toContain(
         'otters',
     );
+});
+
+it('pairs each result with the nearest call before it with its call id, and a step with its own result', () => {
+    const calendar = { id: 'c1', type: 'function' as const, function: { name: 'calendar_read', arguments: '{}' } };
+    const messages = [
+        { id: 'u1', role: 'user' as const, content: 'One' },
+        { id: 'a1', role: 'assistant' as const, content: '', toolCalls: [calendar] },
+        { id: 't1', role: 'tool' as const, toolCallId: 'c1', content: 'FIRST' },
+        { id: 'u2', role: 'user' as const, content: 'Two' },
+        { id: 'a2', role: 'assistant' as const, content: '', toolCalls: [calendar] },
+        { id: 't2', role: 'tool' as const, toolCallId: 'c1', content: 'SECOND' },
+        { id: 'a3', role: 'assistant' as const, content: '', toolCalls: [calendar] },
+    ];
+    const answers = callResults(messages);
+    expect(answers.get('a1')?.get('c1')).toEqual({ id: 't1', content: 'FIRST' });
+    expect(answers.get('a2')?.get('c1')).toEqual({ id: 't2', content: 'SECOND' });
+    expect(answers.has('a3')).toBe(false);
+    const byCall = new Map([['c1', 'SECOND']]);
+    expect(turnSteps(messages.slice(0, 3), { results: byCall })).toMatchObject([
+        { kind: 'tool', result: 'FIRST', resultId: 't1' },
+    ]);
+    // A call still waiting gets no other call's result.
+    const waiting = turnSteps(messages.slice(6), { results: new Map(), answers });
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0]).not.toHaveProperty('result', 'SECOND');
 });

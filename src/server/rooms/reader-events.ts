@@ -2,10 +2,11 @@ import { EventType, type BaseEvent, type Message } from '@ag-ui/client';
 
 import {
     OWN_CHATS_TOOLS,
-    noteActorKey,
-    reasoningActorKey,
+    messageActorKey,
+    provenanceOf,
     withPrivateResultsWithheld,
     withheldResult,
+    type RunClaim,
 } from '@socio/foundation/context/room-context';
 import { isApprovalNote } from '@socio/shared/approvals';
 import { LEGACY_THINKING_EVENT } from '@socio/shared/runs/event-types';
@@ -50,15 +51,58 @@ const bare = (event: BaseEvent): BaseEvent => {
  * the model's reasoning: anyone else gets only that it thought (`bare`
  * starts and ends, a reasoning message brought whole is emptied). Everything
  * else (people's messages, the socio's answers and its tool calls) is the
- * room's. A run nobody is known to have started counts as no one's, so
- * its results are withheld from all: the filter fails closed.
+ * room's.
+ *
+ * Whose a message is comes from one rule, `provenanceOf`, over the stored
+ * runs as they are when it is asked (`toolActors`, never kept) and what the
+ * run in hand has named so far: every event that names a message (its
+ * start, a part, an encrypted value, a tool call under it) is its run's
+ * claim on it. A result or reasoning event goes out whole only when its
+ * message is the reader's by that rule, and so does each message of a
+ * run's input or a snapshot: an input never makes a message anyone's, and
+ * its copy of one only other runs made is left out (`messageMakers`: what
+ * shows under that id is the maker's alone, as in a replay), and a
+ * snapshot in a run whose trigger differs from the maker's makes what it
+ * carries no one's. A run nobody is known to have started counts as no
+ * one's, so the filter fails closed.
  */
 export function readerFilter(reader: string, source: ReaderEventSource) {
+    let run = '';
     let actor = '';
     const names = new Map<string, string>();
-    let stored: ReadonlyMap<string, string> | undefined;
+    // What the run in hand has made so far, by message id.
+    let made: RunClaim[] = [];
     const theirs = () => actor !== '' && actor === reader;
-    /** Messages a run brought (its input, a snapshot): each by whose it was. */
+    /** Whose each message is: the stored runs' rule, with what the run in hand made or replaced. */
+    const owners = () => {
+        const stored = source.toolActors();
+        if (!made.length) {
+            return stored;
+        }
+        const all = new Map(stored);
+        for (const [key, owner] of provenanceOf(made.filter((claim) => claim.form === 'made'))) {
+            const before = stored.get(key);
+            // Made by a stored run too: still its maker's only when that is
+            // this run itself, finished since (the same person), else no one's.
+            all.set(key, before === undefined || before === owner ? owner : '');
+        }
+        for (const claim of made) {
+            if (claim.form === 'replaced') {
+                const key = messageActorKey(claim.message);
+                const now = all.get(key);
+                all.set(key, now !== undefined && now !== '' && now === claim.actor ? now : '');
+            }
+        }
+        return all;
+    };
+    const ownerOf = (messageId: unknown) =>
+        typeof messageId === 'string' ? (owners().get(messageActorKey(messageId)) ?? '') : '';
+    const make = (messageId: unknown, form: RunClaim['form'] = 'made') => {
+        if (typeof messageId === 'string' && messageId && run) {
+            made.push({ run, actor, message: messageId, form });
+        }
+    };
+    /** A run's input or a snapshot: each message by whose it is, the list never making one anyone's. */
     const messages = (list: readonly Message[]) => {
         for (const message of list) {
             if (message.role === 'assistant') {
@@ -67,23 +111,18 @@ export function readerFilter(reader: string, source: ReaderEventSource) {
                 }
             }
         }
+        let known: ReadonlyMap<string, string> | undefined;
         const stamped = list.map((message) => {
             const note = message.role === 'user' && isApprovalNote(message);
             if (message.role !== 'tool' && message.role !== 'reasoning' && !note) {
                 return message;
             }
-            stored ??= source.toolActors();
-            const key =
-                message.role === 'tool'
-                    ? message.toolCallId
-                    : message.role === 'reasoning'
-                      ? reasoningActorKey(message.id)
-                      : noteActorKey(message.id);
+            known ??= owners();
             return {
                 ...message,
                 metadata: {
                     ...metadataOf(message),
-                    [TOOL_ACTOR_METADATA]: stored.get(key) ?? actor,
+                    [TOOL_ACTOR_METADATA]: known.get(messageActorKey(message.id)) ?? '',
                 },
             } as Message;
         });
@@ -102,25 +141,71 @@ export function readerFilter(reader: string, source: ReaderEventSource) {
             return next as Message;
         });
     };
+    // Each reasoning message's answer in the run in hand, asked once at its
+    // first event, not again for every part.
+    let thoughts = new Map<string, boolean>();
+    /** Whether a reasoning event goes out whole: its message is the reader's, or, with no message, its run. */
+    const ownThought = (event: BaseEvent) => {
+        const { messageId } = event as { messageId?: unknown };
+        if (typeof messageId !== 'string') {
+            return theirs();
+        }
+        let own = thoughts.get(messageId);
+        if (own === undefined) {
+            own = reader !== '' && ownerOf(messageId) === reader;
+            thoughts.set(messageId, own);
+        }
+        return own;
+    };
     return (event: BaseEvent): BaseEvent | undefined => {
+        if (event.type !== EventType.RUN_STARTED && event.type !== EventType.MESSAGES_SNAPSHOT) {
+            // Each message it names is its run's: a part or an encrypted
+            // value of one changes it as much as its start does.
+            const { messageId, parentMessageId, subtype, entityId } = event as {
+                messageId?: unknown;
+                parentMessageId?: unknown;
+                subtype?: unknown;
+                entityId?: unknown;
+            };
+            make(messageId);
+            make(parentMessageId);
+            if (event.type === EventType.REASONING_ENCRYPTED_VALUE && subtype === 'message') {
+                make(entityId);
+            }
+        }
         switch (event.type as string) {
             case EventType.RUN_STARTED: {
                 const { runId, input } = event as {
                     runId?: unknown;
                     input?: { messages?: Message[] };
                 };
-                actor = typeof runId === 'string' ? source.runActor(runId) : '';
+                run = typeof runId === 'string' ? runId : '';
+                actor = run ? source.runActor(run) : '';
+                made = [];
+                thoughts = new Map();
                 if (!input?.messages?.length) {
                     return event;
                 }
+                const makers = source.messageMakers();
+                const kept = input.messages.filter((message) => {
+                    const by = makers.get(messageActorKey(message.id));
+                    return !by || by.has(run);
+                });
                 return {
                     ...event,
-                    input: { ...input, messages: messages(input.messages) },
+                    input: { ...input, messages: messages(kept) },
                 } as BaseEvent;
             }
             case EventType.MESSAGES_SNAPSHOT: {
                 const list = (event as { messages?: Message[] }).messages;
-                return list ? ({ ...event, messages: messages(list) } as BaseEvent) : event;
+                if (!list) {
+                    return event;
+                }
+                // What it carries takes the place of what is held under those ids.
+                for (const message of list) {
+                    make(message.id, 'replaced');
+                }
+                return { ...event, messages: messages(list) } as BaseEvent;
             }
             case EventType.TOOL_CALL_START: {
                 const { toolCallId, toolCallName } = event as {
@@ -133,12 +218,16 @@ export function readerFilter(reader: string, source: ReaderEventSource) {
                 return event;
             }
             case EventType.TOOL_CALL_RESULT: {
-                const { toolCallId, content } = event as {
+                const { messageId, toolCallId, content } = event as {
+                    messageId?: unknown;
                     toolCallId?: unknown;
                     content?: unknown;
                 };
                 const name = typeof toolCallId === 'string' ? names.get(toolCallId) : undefined;
-                if (theirs() && !OWN_CHATS_TOOLS.has(name ?? '')) {
+                // By its message, as the rule names it; one with none (only a
+                // run in progress sends one: a replay gives each its id) by its run.
+                const own = typeof messageId === 'string' ? ownerOf(messageId) === reader : theirs();
+                if (own && reader !== '' && !OWN_CHATS_TOOLS.has(name ?? '')) {
                     return event;
                 }
                 return {
@@ -150,19 +239,27 @@ export function readerFilter(reader: string, source: ReaderEventSource) {
             // that it thinks, never what, which can retell their private
             // results. Its start and end go out bare (the reader's "thinking…");
             // its text, and any encrypted form, not at all.
-            case EventType.REASONING_START:
             case EventType.REASONING_MESSAGE_START:
+                return ownThought(event) ? event : bare(event);
             case EventType.REASONING_MESSAGE_END:
+                return ownThought(event) ? event : bare(event);
+            case EventType.REASONING_START:
             case EventType.REASONING_END:
-            // The names runs stored before AG-UI 1.0 may hold.
+            // The names runs in progress before AG-UI 1.0 may send.
             case LEGACY_THINKING_EVENT.THINKING_START:
             case LEGACY_THINKING_EVENT.THINKING_END:
             case LEGACY_THINKING_EVENT.THINKING_TEXT_MESSAGE_START:
             case LEGACY_THINKING_EVENT.THINKING_TEXT_MESSAGE_END:
                 return theirs() ? event : bare(event);
-            case EventType.REASONING_MESSAGE_CONTENT:
             case EventType.REASONING_MESSAGE_CHUNK:
-            case EventType.REASONING_ENCRYPTED_VALUE:
+                return ownThought(event) ? event : undefined;
+            case EventType.REASONING_MESSAGE_CONTENT:
+                return ownThought(event) ? event : undefined;
+            case EventType.REASONING_ENCRYPTED_VALUE: {
+                const { subtype, entityId } = event as { subtype?: unknown; entityId?: unknown };
+                const own = subtype === 'message' ? ownerOf(entityId) === reader : theirs();
+                return own && reader !== '' ? event : undefined;
+            }
             case LEGACY_THINKING_EVENT.THINKING_TEXT_MESSAGE_CONTENT:
                 return theirs() ? event : undefined;
             case EventType.CUSTOM:

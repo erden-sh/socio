@@ -1,11 +1,14 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
+import type { LightResult } from '@socio/shared/chat/history-chain';
+
 /**
  * Long tool results of older turns come as a preview (CB-136): the chat
  * that shows them registers each with the way to fetch the whole result
  * (`useFullResults`), and a step fetches it when it is opened
- * (`useFullResult`). Tool call ids are unique, so one registry serves
- * every chat in the tab.
+ * (`useFullResult`). Each is registered by its result's own message id,
+ * which no other result has, so one
+ * registry serves every chat in the tab.
  */
 interface Preview {
     /** The whole result's length. */
@@ -25,24 +28,24 @@ const subscribe = (listener: () => void) => {
 };
 
 /**
- * Registers a chat's previews (call id to whole length) while it shows
- * them, with `load` to fetch one whole.
+ * Registers a chat's previews (`mergeHistory`'s, by result message id)
+ * while it shows them, with `load` to fetch one whole.
  */
 export function useFullResults(
-    light: ReadonlyMap<string, number>,
-    load: ((toolCallId: string) => Promise<string>) | undefined,
+    light: ReadonlyMap<string, LightResult>,
+    load: ((toolCallId: string, messageId: string) => Promise<string>) | undefined,
 ) {
     // The same previews keep their entries as the chat re-renders.
-    const key = [...light].map(([id, size]) => `${id}:${size}`).join('\n');
+    const key = JSON.stringify([...light].map(([id, { toolCallId, size }]) => [id, toolCallId, size]));
     useEffect(() => {
-        if (!load || !key) {
+        const entries = JSON.parse(key) as [string, string, number][];
+        if (!load || !entries.length) {
             return;
         }
-        const added = key.split('\n').map((entry): [string, Preview] => {
-            const at = entry.lastIndexOf(':');
-            const id = entry.slice(0, at);
-            return [id, { size: Number(entry.slice(at + 1)), load: () => load(id) }];
-        });
+        const added = entries.map(([id, toolCallId, size]): [string, Preview] => [
+            id,
+            { size, load: () => load(toolCallId, id) },
+        ]);
         for (const [id, preview] of added) {
             previews.set(id, preview);
         }
@@ -62,10 +65,10 @@ export function useFullResults(
  * A step's result to show: the whole one once it came, the preview until
  * then. `loading` while it comes; `failed` if it couldn't, with `retry`.
  */
-export function useFullResult(toolCallId: string, preview?: string) {
+export function useFullResult(resultId: string | undefined, preview?: string) {
     const found = useSyncExternalStore(
         subscribe,
-        () => previews.get(toolCallId),
+        () => (resultId === undefined ? undefined : previews.get(resultId)),
         () => undefined,
     );
     const [full, setFull] = useState<string>();

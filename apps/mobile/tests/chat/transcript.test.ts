@@ -217,3 +217,29 @@ describe('the socio a reply names (CB-382)', () => {
         expect(rows[1]).not.toHaveProperty('socioId');
     });
 });
+
+describe('cards for a call id two turns use', () => {
+    it('gives each message its own result, and only the last screenshot a card', () => {
+        const shot = (id: string) =>
+            ({
+                id,
+                role: 'assistant',
+                content: '',
+                toolCalls: [{ id: 'c1', type: 'function', function: { name: 'computer_screenshot', arguments: '{}' } }],
+            }) as Message;
+        const result = (id: string, page: string) =>
+            ({ id, role: 'tool', toolCallId: 'c1', content: JSON.stringify({ url: page }) }) as Message;
+        const rows = transcriptRows(
+            [
+                run(1, [user('u1'), shot('a1'), result('t1', 'https://example.test/first')]),
+                run(2, [user('u2'), shot('a2'), result('t2', 'https://example.test/second')]),
+            ],
+            NO_LIVE_TURN,
+        );
+        const shown = rows.filter((row) => row.kind === 'card');
+        expect(shown).toHaveLength(1);
+        const cards = JSON.stringify(shown);
+        expect(cards).toContain('https://example.test/second');
+        expect(cards).not.toContain('https://example.test/first');
+    });
+});

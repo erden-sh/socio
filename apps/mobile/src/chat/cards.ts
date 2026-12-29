@@ -304,16 +304,26 @@ export function pageReviewCard(call: ToolCall, result: string | undefined): Card
     };
 }
 
-/** The chat's last finished `computer_screenshot` call, the only one shown as a card. */
-export function lastScreenshotCall(messages: readonly Message[], results: ReadonlyMap<string, string>): string | null {
+/** A call as `lastScreenshotCall` names it: its message's id and its own */
+export const callKey = (messageId: string, callId: string) => `${messageId}\n${callId}`;
+
+/**
+ * The chat's last finished `computer_screenshot` call, the only one shown as
+ * a card, as `callKey` names it. `answers` are each assistant message's
+ * results by call id (`callResults`).
+ */
+export function lastScreenshotCall(
+    messages: readonly Message[],
+    answers: ReadonlyMap<string, ReadonlyMap<string, unknown>>,
+): string | null {
     let last: string | null = null;
     for (const message of messages) {
         if (message.role !== 'assistant') {
             continue;
         }
         for (const call of message.toolCalls ?? []) {
-            if (call.function.name === SCREENSHOT_TOOL && results.has(call.id)) {
-                last = call.id;
+            if (call.function.name === SCREENSHOT_TOOL && answers.get(message.id)?.has(call.id)) {
+                last = callKey(message.id, call.id);
             }
         }
     }
@@ -321,8 +331,10 @@ export function lastScreenshotCall(messages: readonly Message[], results: Readon
 }
 
 /**
- * The cards an assistant message's calls show, in order: `results` by call id (absent while a call runs).
- * Only `screenshot`'s call (the chat's last, `lastScreenshotCall`) shows its card; without it, every one.
+ * The cards an assistant message's calls show, in order: `results` are
+ * this message's, by call id (absent while a call runs). Only `screenshot`'s
+ * call (the chat's last, `lastScreenshotCall`) shows its card; without it,
+ * every one.
  */
 export function cardsOf(
     message: Message,
@@ -346,7 +358,7 @@ export function cardsOf(
                 ? codingCard(result)
                 : call.function.name === SCREENSHOT_TOOL &&
                     result !== undefined &&
-                    (screenshot === undefined || screenshot === call.id)
+                    (screenshot === undefined || screenshot === callKey(message.id, call.id))
                   ? screenshotCard(result, socio)
                   : null);
         if (card !== null) {
