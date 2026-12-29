@@ -270,6 +270,8 @@ it('labels a detail’s rows as the query answers them: never by a binary key', 
         { name: 'amount', type: 'INTEGER' as const },
         { name: 'kind', type: 'TEXT' as const },
     ];
+    // Shared, a socio's change to it would wait for approval.
+    await f.data.updateDataset('alice', f.dataset, { sharedSpaceId: null });
     await f.data.write(f.writer, f.dataset, { op: 'create_table', input: { table: 'scans', columns } });
     const query = { source: 's', groupBy: [{ field: 'kind' }], measures: [{ name: 'n', op: 'count' }] };
     const block = {
