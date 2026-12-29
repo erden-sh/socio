@@ -264,6 +264,68 @@ it('says why a group another figure has is empty, and why there are no groups', 
     });
 });
 
+it('says why a group’s total is empty, of these dates, the earlier ones and by two splits', () => {
+    const failed: LevelSample = { day: '2026-11-30', state: 'too_many_groups', figure: null, groups: null };
+    const by = { first: '2026-10-25', samples: [split('2026-10-31', [{ group: 'n', value: 80 }]), failed] };
+    const november = { notSampled: { why: 'too_many_groups' } };
+    const note = { notSampled: { why: 'too_many_groups', last: '2026-10-31' } };
+    const unknown = { values: { region: 'n', open: null }, empty: { open: 'not_sampled' }, recorded: { open: note } };
+    const months = asked('2026-10-01', '2026-11-30', { bucket: 'month', splits: [REGION] });
+    const level = levelResult(months, { whole: NIGHTS, split: by });
+    const flags = { splits: ['region'], bucket: 'month' as const };
+    expect(alone(level, flags).subtotals!.region).toEqual([unknown]);
+    // Beside a flow, also for a group only the flow has.
+    const DAY: SpecColumn = { name: 'day', kind: 'date', role: 'time' };
+    const flow = answer('paid', [{ values: { day: '2026-11-01', region: 's', paid: 5 } }], 5, {
+        columns: [DAY, REGION, { name: 'paid', kind: 'number', role: 'measure' }],
+        subtotals: {
+            day: [{ values: { day: '2026-11-01', paid: 5 } }],
+            region: [{ values: { region: 's', paid: 5 } }],
+        },
+    });
+    const both = mergeMetricResults(plan(flags), [level, flow]).subtotals!.region!;
+    expect(both.map(({ values, empty, recorded }) => [values.region, empty?.open, recorded?.open])).toEqual([
+        ['n', 'not_sampled', note],
+        ['s', 'not_sampled', note],
+    ]);
+    const { reads, figures } = plan();
+    const now = levelResult(asked('2026-10-31', '2026-10-31', { splits: [REGION] }), { whole: NIGHTS, split: by });
+    const compared = mergeMetricResults(
+        { ...plan({ splits: ['region'], compare: 'previous' }), reads: [reads[0]!], figures: [figures[0]!] },
+        [now],
+        {
+            range: { from: '2026-11-01', to: '2026-11-30' },
+            steps: new Map(),
+            results: [
+                levelResult(asked('2026-11-01', '2026-11-30', { splits: [REGION] }), { whole: NIGHTS, split: by }),
+            ],
+        },
+    );
+    expect(compared.rows).toMatchObject([
+        { values: { open: 80, 'open:previous': null }, recorded: { 'open:previous': november } },
+    ]);
+    const KIND: SpecColumn = { ...REGION, name: 'kind', field: 'kind' };
+    const two = levelResult(asked('2026-11-01', '2026-11-30', { splits: [REGION, KIND] }), {
+        whole: NIGHTS,
+        never: 'several_splits',
+    });
+    const paid = answer('paid', [{ values: { region: 's', kind: 'a', paid: 5 } }], 5, {
+        columns: [REGION, KIND, { name: 'paid', kind: 'number', role: 'measure' }],
+        subtotals: { region: [{ values: { region: 's', paid: 5 } }], kind: [{ values: { kind: 'a', paid: 5 } }] },
+    });
+    const { subtotals } = mergeMetricResults(plan({ splits: ['region', 'kind'] }), [two, paid]);
+    const never = { recorded: { open: { notSampled: { never: 'several_splits' } } } };
+    expect(subtotals).toMatchObject({ region: [never], kind: [never] });
+});
+
+it('has no step for dates that are all still to come, also in a month that has begun', () => {
+    for (const bucket of ['day', 'month'] as const) {
+        const later = levelResult(asked('2026-12-20', '2026-12-31', { bucket }), { whole: NIGHTS });
+        expect(later.rows).toEqual([]);
+        expect(alone(later, { bucket }).totalsEmpty).toEqual({ open: 'no_dates' });
+    }
+});
+
 it('says whose days they are where the dashboard has others', () => {
     const shown = { timeZone: 'Asia/Tokyo', today: '2026-12-11' };
     const ask = asked('2026-11-01', '2026-11-30', { recordedZone: 'America/New_York', shown });

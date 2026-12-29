@@ -128,7 +128,7 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
     // A step the range cuts short is the level at the last day asked for.
     const periods = bucket
         ? bucketsOf(range, bucket, today).flatMap(({ start, end, partial }) =>
-              start > today
+              (start < range.from ? range.from : start) > today
                   ? []
                   : [
                         {
@@ -153,9 +153,14 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
     let rows = steps;
     const absent = new Map<string, ReadRow>();
     let ungroupedNote: SampleNote | undefined;
+    const known = new Map<string, Pick<ReadRow, 'values' | 'other'>>();
+    /** Of all the dates together. */
+    const groups = names.length ? groupsAt(all) : { rows: [] };
+    if ('absent' in groups) {
+        absent.set('', groups.absent);
+    }
     if (names.length) {
         const found = periods.map((one) => ({ one, groups: groupsAt(one.period) }));
-        const known = new Map<string, Pick<ReadRow, 'values' | 'other'>>();
         for (const { groups } of found) {
             for (const { values, other } of 'rows' in groups ? groups.rows : []) {
                 const cells = names.map((name): SpecCell => values[name] ?? null);
@@ -176,8 +181,14 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
     }
     const total = wholeAt(all);
     const byGroup = (name: string): ReadRow[] => {
-        const groups = groupsAt(all);
-        return names.length > 1 ? (live?.subtotals?.[name] ?? []) : 'rows' in groups ? groups.rows : [];
+        if ('rows' in groups) {
+            return names.length > 1 ? (live?.subtotals?.[name] ?? []) : groups.rows;
+        }
+        // Not recorded at their end: empty for every group there is at another time, as its rows are.
+        const values = new Map(
+            [...known.values()].map((group) => [JSON.stringify([group.values[name], !!group.other]), group]),
+        );
+        return [...values.values()].map((group) => ({ ...groups.absent, ...group }));
     };
     const usesLive = !!live && needsLive(asked);
     return {
