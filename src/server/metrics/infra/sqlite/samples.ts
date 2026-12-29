@@ -56,6 +56,28 @@ export class SqliteMetricSamples implements SampleRepository {
         return rows.map(({ state }) => state);
     }
 
+    async span({ versionId, split }: Pick<SampleKey, 'versionId' | 'split'>) {
+        const of = and(eq(s.versionId, versionId), eq(s.split, split));
+        const end = (order: typeof asc | typeof desc, kept?: 'taken') =>
+            this.db
+                .select({ day: s.day, state: s.state })
+                .from(s)
+                .where(kept ? and(of, eq(s.state, kept)) : of)
+                .orderBy(order(s.day))
+                .limit(1)
+                .get();
+        const [first, taken, from, latest] = [
+            await end(asc, 'taken'),
+            await end(desc, 'taken'),
+            await end(asc),
+            await end(desc),
+        ];
+        return {
+            ...(first && taken ? { first: first.day, taken: taken.day } : {}),
+            ...(from && latest ? { latest: { from: from.day, ...latest } } : {}),
+        };
+    }
+
     async between({ versionId, split }: Pick<SampleKey, 'versionId' | 'split'>, from: string, to: string) {
         const rows = await this.db
             .select()

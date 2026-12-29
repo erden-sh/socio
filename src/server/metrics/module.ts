@@ -48,6 +48,7 @@ export function metricsService({
         const audit = services.get(Audit);
         service = new Metrics({
             repo: new SqliteMetrics(sqliteData(db)),
+            samples: new SqliteMetricSamples(sqliteData(db)),
             specs: services.get(DataSpecs),
             isAdmin: (userId) =>
                 !people.isDeactivated(userId) &&

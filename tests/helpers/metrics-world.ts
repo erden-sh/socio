@@ -20,6 +20,7 @@ import { liveProblems } from '../../src/server/metrics/checks.js';
 import { MetricUses, type PublishPin } from '../../src/server/metrics/contract.js';
 import { formulaKey } from '../../src/server/metrics/formula.js';
 import { SqliteMetrics } from '../../src/server/metrics/infra/sqlite/metrics.js';
+import { SqliteMetricSamples } from '../../src/server/metrics/infra/sqlite/samples.js';
 import { Metrics } from '../../src/server/metrics/service.js';
 
 import { makeTestRuntime } from './test-runtime.js';
@@ -102,10 +103,12 @@ export async function metricsWorld(
     const admins = new Set<string>();
     const audited: unknown[] = [];
     const specs = { ...live, activePeople: () => live.activePeople().filter((id) => !left.has(id)) };
+    const samples = new SqliteMetricSamples(sqliteData(workspace.db));
     /** Erden's check, off until a test sets one; `during` is what happens meanwhile, whoever checks. */
     const erden: { metrics?: ErdenChecksShape['metrics']; during?: () => Promise<unknown> } = {};
     const service = new Metrics({
         repo,
+        samples,
         specs,
         isAdmin: (userId) => admins.has(userId),
         audit: (entry) => audited.push(entry),
@@ -129,6 +132,7 @@ export async function metricsWorld(
         uses: Context.get(edge.services, MetricUses),
         specs,
         repo,
+        samples,
         sales,
         ledger,
         share,
