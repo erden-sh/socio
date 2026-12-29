@@ -892,6 +892,24 @@ describe('metrics whose nightly history stopped', () => {
         expect(notice()!.textContent).toContain('The nightly history of 2 metrics has stopped.');
     });
 
+    it('doesn’t say it of a figure kept from before, when the data is busy', async () => {
+        await opened([ORDERS]);
+        expect(notice()!.textContent).toContain('Open orders is up to date');
+        const press = async () => {
+            const before = runs().length;
+            const refresh = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Refresh')!;
+            act(() => refresh.click());
+            await until(() => runs().length > before && !refresh.disabled, 'the refresh');
+        };
+        server.run = without('kpis', { status: 'error', code: DASHBOARD_RUN_CODES.analyticsBusy });
+        await press();
+        expect(notice()!.textContent).toMatch(/^The nightly history of Open orders stopped on/);
+        // Read again, it is.
+        server.run = () => salesRun;
+        await press();
+        expect(notice()!.textContent).toContain('Open orders is up to date');
+    });
+
     it('lists several, those that stopped together on one line', async () => {
         await opened([ORDERS, STOCK, QUOTES], ['open_orders', 'open_quotes']);
         expect(notice()!.querySelector('p')!.textContent!.trim()).toBe(

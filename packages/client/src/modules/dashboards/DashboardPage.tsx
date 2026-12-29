@@ -486,6 +486,7 @@ function OpenDashboard({ id }: { id: string }) {
                 <UnrecordedMetrics
                     unrecorded={[first, ...others]}
                     info={dashboard.metrics}
+                    def={def}
                     run={runError ? undefined : lastRun?.answer}
                 />
             )}

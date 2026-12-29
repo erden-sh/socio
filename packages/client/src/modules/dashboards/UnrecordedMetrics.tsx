@@ -1,7 +1,9 @@
 import { useId, useState } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import type { DashboardMetricsInfo, DashboardRunResponse } from '@socio/shared/dashboards/api';
+import type { DashboardMetricsInfo } from '@socio/shared/dashboards/api';
+import type { ReadDefinition } from '@socio/shared/dashboards/definition';
+import { keptSince, type ShownRun } from '@socio/shared/dashboards/kept';
 import { dateTimeFormat } from '@socio/shared/locale';
 import type { UnrecordedMetric } from '@socio/shared/metrics/api';
 
@@ -10,17 +12,26 @@ import { Button } from '@/components/ui/button';
 /** The lines shown without asking: more would push the figures down for people who see them every day. */
 const LINES = 2;
 
-/** Whether every block that shows a metric, or a ratio that divides it, got its figures; without a run, none did. */
-function isRead(metric: string, { names, blocks }: DashboardMetricsInfo, run: DashboardRunResponse | undefined) {
+/**
+ * Whether every block that shows a metric, or a ratio that divides it, got its
+ * figures in this run: one that keeps those of an earlier run didn't.
+ */
+function isRead(
+    metric: string,
+    { names, blocks }: DashboardMetricsInfo,
+    def: ReadDefinition,
+    run: ShownRun | undefined,
+) {
     const shows = (name: string) => {
         const info = names[name];
         return name === metric || (!!info && 'parts' in info && !!info.parts?.some((part) => part.metric === metric));
     };
     const answers = Object.entries(blocks).flatMap(([block, shown]) => {
         const answer = shown.some(shows) ? run?.blocks[block] : undefined;
-        return answer ? [answer.status] : [];
+        const drawn = def.blocks[block];
+        return answer ? [answer.status === 'ok' && !(drawn && keptSince(block, drawn, run))] : [];
     });
-    return answers.length > 0 && answers.every((status) => status === 'ok');
+    return answers.length > 0 && answers.every(Boolean);
 }
 
 /**
@@ -31,16 +42,18 @@ function isRead(metric: string, { names, blocks }: DashboardMetricsInfo, run: Da
 export function UnrecordedMetrics({
     unrecorded,
     info,
+    def,
     run,
 }: {
     unrecorded: readonly [UnrecordedMetric, ...UnrecordedMetric[]];
     info: DashboardMetricsInfo;
-    run: DashboardRunResponse | undefined;
+    def: ReadDefinition;
+    run: ShownRun | undefined;
 }) {
     const { t } = useTranslation(['dashboards']);
     const [open, setOpen] = useState(false);
     const list = useId();
-    const read = unrecorded.every(({ metric }) => isRead(metric, info, run));
+    const read = unrecorded.every(({ metric }) => isRead(metric, info, def, run));
     const dayOf = ({ since }: UnrecordedMetric) =>
         dateTimeFormat({
             month: 'long',
