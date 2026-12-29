@@ -11,6 +11,10 @@
  *   A value counts for the day it was read on, from start to end, so a day that
  *   wasn't sampled stays without one: no later value ever takes its place.
  *
+ * A read of an analytical table that runs out of time may end the process that
+ * everyone's analytical queries share. So one that did waits for the next night,
+ * and a split that did several nights in a row isn't read again.
+ *
  * It runs on the leader alone, one read at a time. What one tick doesn't get to,
  * the next does, until the day ends.
  */
@@ -26,7 +30,7 @@ import type { DataReader, DataSpecsShape } from '../dataspace/contract.js';
 
 import type { MetricUsesShape } from './contract.js';
 import type { MetricRepository, StoredMetricVersion } from './domain/repositories.js';
-import type { SampleOutcome, SampleRepository, StoredSample } from './domain/samples.js';
+import type { SampleKey, SampleOutcome, SampleRepository, StoredSample } from './domain/samples.js';
 
 /** How long before the day ends its samples are taken. */
 export const SAMPLE_WINDOW_MS = 60 * 60_000;
@@ -36,7 +40,7 @@ export const SAMPLE_RETRY_MS = 10 * 60_000;
 export interface SamplerPorts {
     metrics: Pick<MetricUsesShape, 'used'>;
     repo: Pick<MetricRepository, 'all' | 'get' | 'together'>;
-    samples: Pick<SampleRepository, 'record' | 'ofDay'>;
+    samples: Pick<SampleRepository, 'record' | 'ofDay' | 'statesBefore'>;
     specs: Pick<DataSpecsShape, 'run' | 'fieldKinds' | 'activePeople' | 'longestReadMs'>;
     /** The version ids published dashboards use. */
     pinnedVersions: () => Promise<string[]>;
@@ -68,7 +72,9 @@ type Took = 'settled' | 'again' | 'stop';
 
 const none = (state: Exclude<MetricSampleState, 'taken'>): SampleOutcome => ({ state, figure: null, groups: null });
 const isPublished = ({ publishedAt }: Pick<StoredMetricVersion, 'publishedAt'>) => publishedAt !== null;
-const isSettled = ({ state }: Pick<StoredSample, 'state'>) => state === 'taken' || state === 'too_many_groups';
+/** The states that aren't tried again the same night: the others may pass. */
+const SETTLED: readonly MetricSampleState[] = ['taken', 'too_many_groups', 'timed_out', 'too_slow'];
+const isSettled = ({ state }: Pick<StoredSample, 'state'>) => SETTLED.includes(state);
 /** Where a stored definition reads; nothing for a ratio. */
 const sourceOf = (definition: unknown) => (definition as { source?: { dataset?: string } } | null)?.source ?? {};
 
@@ -176,8 +182,14 @@ export class MetricSampler {
                 return;
             }
         }
+        const slow = new Set(
+            (await this.ports.samples.ofDay(night.day)).flatMap(({ versionId, split, state }) =>
+                split === '' && state === 'timed_out' ? [versionId] : [],
+            ),
+        );
         for (const target of targets.filter(({ versionId }) => !open.has(versionId))) {
-            for (const split of await this.splits(target)) {
+            // Where the whole ran out of time, its splits would too.
+            for (const split of slow.has(target.versionId) ? [] : await this.splits(target)) {
                 if ((await settle(target, split)) === 'stop') {
                     return;
                 }
@@ -265,10 +277,12 @@ export class MetricSampler {
         const outcome =
             'why' in before
                 ? none(before.why)
-                : // One that can't even be asked for holds up no other.
-                  await this.read(before.reader, before.definition, split, night.timeZone, takenAt).catch(() =>
-                      none('failed'),
-                  );
+                : (await this.tooSlow({ versionId: target.versionId, day: night.day, split }))
+                  ? none('too_slow')
+                  : // One that can't even be asked for holds up no other.
+                    await this.read(before.reader, before.definition, split, night.timeZone, takenAt).catch(() =>
+                        none('failed'),
+                    );
         // A value read past the day's end, or in another zone's day, is no value of this one.
         if (!outcome || !this.still(night)) {
             return 'stop';
@@ -291,6 +305,16 @@ export class MetricSampler {
             await this.ports.samples.record(kept);
             return isSettled(kept) ? 'settled' : 'again';
         });
+    }
+
+    /** Whether a split ran out of time on enough nights in a row not to be read again; a night nobody tried doesn't count. */
+    private async tooSlow(of: SampleKey): Promise<boolean> {
+        const states = of.split ? await this.ports.samples.statesBefore(of) : [];
+        const last = states.slice(0, METRIC_SAMPLE_LIMITS.slowNights);
+        return (
+            states.includes('too_slow') ||
+            (last.length === METRIC_SAMPLE_LIMITS.slowNights && last.every((state) => state === 'timed_out'))
+        );
     }
 
     /** A level's figure now, whole or for each group of a split; undefined when it was stopped, or has to wait its turn. */
@@ -327,7 +351,8 @@ export class MetricSampler {
                 this.busyUntil = this.now() + this.ports.specs.longestReadMs();
                 return undefined;
             }
-            return error instanceof DataError && error.status === 429 ? undefined : none('failed');
+            const status = error instanceof DataError ? error.status : 500;
+            return status === 429 ? undefined : none(status === 504 ? 'timed_out' : 'failed');
         }
         const figure = (values: SpecResult['rows'][number]['values'] | undefined) =>
             readFigure(def.metric, 'balance', counted, values);

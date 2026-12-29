@@ -6,6 +6,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { sqliteData } from '@socio/data/open';
+import { DataError } from '@socio/foundation/dataspace/data-error';
 
 import { SqliteMetricSamples } from '../src/server/metrics/infra/sqlite/samples.js';
 import { metricsModule } from '../src/server/metrics/module.js';
@@ -202,6 +203,44 @@ it('samples by choice fields alone, and says when one has too many groups', asyn
         ['is_test', [[false, 51]]],
         ['region', 'too_many_groups'],
     ]);
+});
+
+it('tries what ran out of time once a night, and gives a split up after three nights until its version changes', async () => {
+    const f = await world();
+    await published(f, f.level({ dimensions: ['is_test'] }));
+    const sampler = f.sampler();
+    const slow = { whole: false, split: true };
+    f.run.mockImplementation(async (...asked) => {
+        if ((asked[1].spec as { groupBy?: unknown }).groupBy ? slow.split : slow.whole) {
+            throw new DataError('Too long.', 504, 'dataspace.analytics_job_timeout');
+        }
+        return f.specs.run(...asked);
+    });
+    /** A night's hour, a tick a minute; what is kept, and how many reads it took. */
+    const night = async (day: string) => {
+        f.run.mockClear();
+        for (let minute = 1; minute < 40; minute++) {
+            f.clock.now = at(`${day}T23:00:00Z`) + minute * MINUTE;
+            await sampler.tick();
+        }
+        return [...(await f.day(day)), f.run.mock.calls.length];
+    };
+    expect(await night('2026-11-30')).toEqual([['', 700], ['is_test', 'timed_out'], 2]);
+    // Where the whole figure does, its splits aren't tried: that night isn't one of theirs.
+    slow.whole = true;
+    expect(await night('2026-12-01')).toEqual([['', 'timed_out'], 1]);
+    slow.whole = false;
+    expect(await night('2026-12-02')).toEqual([['', 700], ['is_test', 'timed_out'], 2]);
+    expect(await night('2026-12-04')).toEqual([['', 700], ['is_test', 'timed_out'], 2]);
+    // Given up, fast or not, while the whole figure goes on.
+    slow.split = false;
+    for (const day of ['2026-12-05', '2026-12-06']) {
+        expect(await night(day)).toEqual([['', 700], ['is_test', 'too_slow'], 1]);
+    }
+    const next = f.level({ dimensions: ['is_test'], value: { mul: ['open', 2] } });
+    await f.service.save('alice', 'open_orders', { version: 1, baseRevision: 2, definition: next });
+    await f.service.publish('alice', 'open_orders', { version: 2, baseRevision: 3 });
+    expect(await night('2026-12-07')).toEqual([['', 1400], ['is_test', [[false, 1400]]], 2]);
 });
 
 it('samples what is published and in use: the newest version, what dashboards pin, and a ratio’s levels', async () => {

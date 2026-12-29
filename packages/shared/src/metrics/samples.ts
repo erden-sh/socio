@@ -14,6 +14,8 @@ export const METRIC_SAMPLE_LIMITS = {
     groups: 50,
     /** The splits a version is sampled by: the first of its dimensions that can be. */
     splits: 5,
+    /** After this many nights in a row in which a split's read ran out of time, it isn't tried again. */
+    slowNights: 3,
 } as const;
 
 /**
@@ -22,7 +24,9 @@ export const METRIC_SAMPLE_LIMITS = {
  * - `unit_changed`: what its columns hold changed since the version was published.
  * - `owner_left`: it is read as its owner, who is no longer an active person.
  * - `owner_no_access`: its owner can't read its data any more.
- * - `failed`: its query didn't run or didn't finish.
+ * - `timed_out`: its query ran out of time; it isn't tried again that night, nor are the splits of a whole figure that did.
+ * - `too_slow`: a split that timed out `METRIC_SAMPLE_LIMITS.slowNights` nights in a row. It isn't read any more: only a new version is.
+ * - `failed`: its query didn't run, or ended for another reason.
  */
 export const METRIC_SAMPLE_STATES = [
     'taken',
@@ -30,6 +34,8 @@ export const METRIC_SAMPLE_STATES = [
     'unit_changed',
     'owner_left',
     'owner_no_access',
+    'timed_out',
+    'too_slow',
     'failed',
 ] as const;
 export type MetricSampleState = (typeof METRIC_SAMPLE_STATES)[number];
