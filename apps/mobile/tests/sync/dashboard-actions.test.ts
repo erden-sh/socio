@@ -61,6 +61,8 @@ function server(start: DashboardSummary = PUBLISHED) {
     let loseAnswer = false;
     let description = 'By month.';
     let people = 4;
+    /** How many can't read the data, but the person asking: the server never counts them there. */
+    let lacking = 1;
     const response = (): DashboardResponse => ({
         schema: 1,
         dashboard: { ...now, definition: { ...salesDashboard, description } },
@@ -108,8 +110,7 @@ function server(start: DashboardSummary = PUBLISHED) {
             answer(as === undefined ? 'audience' : `audience ${as === 'published' ? as : as.space}`, () => ({
                 schema: 1 as const,
                 people,
-                // Of the others, as the server counts them: never the person asking.
-                withoutData: Math.min(1, people - 1),
+                withoutData: Math.min(lacking, people - 1),
             })),
         async act(_id, action, baseVersion, to) {
             const name = `${action} ${baseVersion}`;
@@ -154,6 +155,9 @@ function server(start: DashboardSummary = PUBLISHED) {
         change: (next: Partial<DashboardSummary>, described = description) => {
             now = { ...now, ...next };
             description = described;
+        },
+        lacks(next: number) {
+            lacking = next;
         },
         count: (next: number) => {
             people = next;
@@ -264,6 +268,21 @@ describe('asking', () => {
         expect(await reader.gain('sales')).toEqual({ others: 3, withoutData: 1 });
         s.fail('audience sales', OFFLINE);
         expect(await reader.gain('sales')).toBeNull();
+    });
+
+    it('says nobody else lacks the data when only the person asking does', async () => {
+        const draft = await setup(DRAFT);
+        draft.lacks(0);
+        draft.count(2);
+        expect(await (await draft.reader()).ask('publish')).toMatchObject({
+            status: 'ready',
+            others: 1,
+            withoutData: 0,
+        });
+        const live = await setup({ ...PUBLISHED, spaceId: null, canUnshare: undefined, canShare: true });
+        live.lacks(0);
+        live.count(2);
+        expect(await (await live.reader()).gain('sales')).toEqual({ others: 1, withoutData: 0 });
     });
 
     it('says it is offline, and sends nothing', async () => {
