@@ -139,7 +139,7 @@
         "dataAnalyticsQueryTimeoutSeconds": {
             "label": "Longest analytical query",
             "unit": "seconds",
-            "help": "An analytical query that runs longer is stopped."
+            "help": "An analytical query that runs longer is stopped. Keep it at 50 seconds or less for dashboards: proxies, iPhones and Safari may give up on a page’s request after 60 seconds."
         },
         "dataAnalyticsQueryMaxRows": {
             "label": "Rows per analytical query",
@@ -159,7 +159,7 @@
         "dataAnalyticsQueryConcurrency": {
             "label": "Analytical queries at once",
             "unit": "queries",
-            "help": "More wait their turn, up to 16; past that a query is refused until one finishes."
+            "help": "The rest wait. A query waits up to 30 seconds, and at most 16 of people’s and 16 of agents’ do. A dashboard someone opened always gets a place, and its figures have 30 seconds together, or as long as one analytical query may run if that is longer."
         },
         "dataAnalyticsRetainDays": {
             "label": "Keep analytical partitions for",

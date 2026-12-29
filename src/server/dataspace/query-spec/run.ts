@@ -26,7 +26,7 @@ import type { DataQueryOutcome, DataQueryRun } from '@socio/shared/operations/op
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
 import type { Turn } from '../analytics/line.js';
-import { readerOf, type DataReader, type ScheduledReads } from '../contract.js';
+import { readerOf, type DataReader, type PatientRead, type ScheduledReads } from '../contract.js';
 
 import { checkSpec, parseSpec, specFields } from './check.js';
 import {
@@ -228,8 +228,10 @@ export class QueryBudget {
          * A dashboard run asks one query per block and check, so its live
          * queries have a minute of their own: a few parameter changes on a
          * big dashboard can't spend what views, plugin pages and agents
-         * need. Analytical (DuckDB) queries of a dashboard still spend the
-         * one analytical minute, shared with every other surface.
+         * need. On analytical tables (DuckDB) a person's dashboards spend
+         * this one too: what keeps them from holding up everything else is
+         * the engine's line (`../analytics/line.ts`), where a person's views
+         * come before their dashboards and people take turns.
          */
         readonly dashboardPerMinute = 600,
         /**
@@ -240,21 +242,22 @@ export class QueryBudget {
         /** Of those, on analytical tables. */
         readonly scheduledAnalyticalPerMinute = 10,
     ) {}
+    /** Each spends one of `userId`'s queries this minute, or throws the 429; what it returns gives that one back. */
     chargeScheduled(analytical: boolean, now: number = Date.now()) {
-        this.limit(this.scheduledRate, this.scheduledPerMinute, 'all', now);
+        const spent = [this.limit(this.scheduledRate, this.scheduledPerMinute, 'all', now)];
         if (analytical) {
-            this.limit(this.scheduledRate, this.scheduledAnalyticalPerMinute, 'analytical', now);
+            spent.push(this.limit(this.scheduledRate, this.scheduledAnalyticalPerMinute, 'analytical', now));
         }
+        return () => spent.forEach((giveBack) => giveBack());
     }
     chargeDashboard(userId: string, now: number = Date.now()) {
-        this.limit(this.dashboardRate, this.dashboardPerMinute, userId, now);
+        return this.limit(this.dashboardRate, this.dashboardPerMinute, userId, now);
     }
-    /** Spends one of `userId`'s queries this minute, or throws the 429. */
     charge(userId: string, now: number = Date.now()) {
-        this.limit(this.rate, this.perMinute, userId, now);
+        return this.limit(this.rate, this.perMinute, userId, now);
     }
     chargeAnalytical(userId: string, now: number = Date.now()) {
-        this.limit(this.analyticalRate, this.analyticalPerMinute, userId, now);
+        return this.limit(this.analyticalRate, this.analyticalPerMinute, userId, now);
     }
     private limit(rate: Map<string, number[]>, max: number, viewer: string, now: number) {
         const recent = (rate.get(viewer) ?? []).filter((at) => at > now - 60_000);
@@ -269,6 +272,13 @@ export class QueryBudget {
         }
         recent.push(now);
         rate.set(viewer, recent);
+        return () => {
+            const spent = rate.get(viewer) ?? [];
+            const at = spent.lastIndexOf(now);
+            if (at >= 0) {
+                spent.splice(at, 1);
+            }
+        };
     }
 }
 
@@ -283,13 +293,22 @@ export function sharedQueryBudget(space: object): QueryBudget {
     return budget;
 }
 
+/** How long a query nobody waits for goes on in the analytics process. */
+const ABANDONED_MS = 2_000;
+
 /** A query being run, shared by whoever asks for it meanwhile. */
 interface Shared {
     run: Promise<Entry>;
     abort: AbortController;
     waiters: number;
+    /** Stops it, since everyone left; whoever joins calls that off. */
+    stopping?: NodeJS.Timeout;
     /** The analytics process has it. */
     begun: boolean;
+    /** It waits in the engine's line, or did. */
+    queued: boolean;
+    /** Who to tell when it does: every dashboard that asked for it. */
+    onWait: Array<() => void>;
     /** Takes it off the list: whoever asks from now on starts another. */
     forget(): void;
 }
@@ -354,6 +373,8 @@ export class SpecRunner {
         signal?: AbortSignal,
         /** What the caller says of a metric's measures. */
         figure?: FigureMeasures,
+        /** One of many a person asked for by opening a dashboard. */
+        patient?: PatientRead,
     ): Promise<SpecResult | SpecRunRefusal> {
         if (signal?.aborted) {
             throw stopped(signal);
@@ -504,14 +525,23 @@ export class SpecRunner {
             );
             return reused(hit.result, 'cached spec');
         }
+        // A person's dashboard alone: an agent, a socio or a plugin's page has another surface.
+        const waits = surface === 'dashboard' && !scheduled ? patient : undefined;
         const byAgent = asker === 'socio' || (reader.kind === 'user' && reader.agent);
         // Each kind has a place of its own in the engine's line: one joins another's read only once it has begun.
         const placeOf = (kind: string) => `${kind} ${key}`;
-        const place = placeOf(engine !== 'duckdb' ? '' : byAgent ? 'agent' : 'person');
+        const place = placeOf(engine !== 'duckdb' ? '' : byAgent ? 'agent' : waits ? 'dashboard' : 'person');
         const pending =
             this.running.get(place) ??
-            ['person', 'agent'].map((kind) => this.running.get(placeOf(kind))).find((one) => one?.begun);
+            ['person', 'dashboard', 'agent'].map((kind) => this.running.get(placeOf(kind))).find((one) => one?.begun);
         if (pending) {
+            if (waits?.onWait) {
+                if (pending.queued) {
+                    waits.onWait();
+                } else {
+                    pending.onWait.push(waits.onWait);
+                }
+            }
             const entry = await this.join(pending, signal);
             timing(
                 { readMs: 0, rows: entry.result.rows.length, bytes: entry.bytes, truncated: entry.result.truncated },
@@ -519,17 +549,15 @@ export class SpecRunner {
             );
             return reused(entry.result, 'shared spec run');
         }
-        if (scheduled) {
-            this.budget.chargeScheduled(engine === 'duckdb', started);
-        } else {
-            if (surface === 'dashboard') {
-                this.budget.chargeDashboard(userId, started);
-            } else {
-                this.budget.charge(userId, started);
-            }
-            if (engine === 'duckdb') {
-                this.budget.chargeAnalytical(userId, started);
-            }
+        const spent = scheduled
+            ? [this.budget.chargeScheduled(engine === 'duckdb', started)]
+            : [
+                  surface === 'dashboard'
+                      ? this.budget.chargeDashboard(userId, started)
+                      : this.budget.charge(userId, started),
+              ];
+        if (engine === 'duckdb' && !scheduled && !waits) {
+            spent.push(this.budget.chargeAnalytical(userId, started));
         }
         // One query, shared by whoever asks for it meanwhile: it stops when every one of them has gone.
         const abort = new AbortController();
@@ -538,6 +566,8 @@ export class SpecRunner {
             abort,
             waiters: 0,
             begun: false,
+            queued: false,
+            onWait: waits?.onWait ? [waits.onWait] : [],
             forget: () => {
                 if (this.running.get(place) === shared) {
                     this.running.delete(place);
@@ -554,6 +584,11 @@ export class SpecRunner {
             onStart: () => {
                 shared.begun = true;
             },
+            onWait: () => {
+                shared.queued = true;
+                shared.onWait.forEach((tell) => tell());
+            },
+            ...(waits ? { patient: true } : {}),
         };
         const read =
             engine === 'duckdb'
@@ -592,6 +627,10 @@ export class SpecRunner {
                 return entry;
             })
             .catch((error: unknown) => {
+                if (engine === 'duckdb' && !shared.begun) {
+                    // The engine never saw it, so it costs nothing.
+                    spent.forEach((giveBack) => giveBack());
+                }
                 if (error instanceof DataError && error.code === 'dataspace.query_canceled') {
                     // Nobody waited for it: no failure to look into.
                     throw error;
@@ -617,18 +656,26 @@ export class SpecRunner {
 
     /**
      * Nobody waits for a run any more: it stops. One the analytics process has
-     * can't be stopped: asked again meanwhile, it is joined.
+     * goes on for `ABANDONED_MS`, for whoever reloads the page or refreshes it
+     * again to join. When it was the asker's time that ran out it is left to
+     * finish, since they are still there: asked again, it is ready.
      */
     private abandon(shared: Shared, reason: DataError) {
-        if (!shared.begun) {
+        const stop = () => {
             shared.abort.abort(reason);
             shared.forget();
+        };
+        if (!shared.begun) {
+            stop();
+        } else if (reason.code !== 'dataspace.analytics_busy') {
+            shared.stopping = setTimeout(stop, ABANDONED_MS).unref();
         }
     }
 
     /** Waits for a shared run; a caller that is abandoned leaves it, and the last one to leave stops it. */
     private join(shared: Shared, signal?: AbortSignal) {
         shared.waiters++;
+        clearTimeout(shared.stopping);
         if (!signal) {
             return shared.run;
         }

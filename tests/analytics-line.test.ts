@@ -261,6 +261,31 @@ process.on('disconnect', () => process.exit(0));`,
         ]);
         expect(order).toEqual(['write1', 'bob', 'write2', 'write3']);
     });
+
+    it('stops a query under way that nobody waits for, and gives its place to the next', async () => {
+        const process = analytics();
+        const leaves = new AbortController();
+        const turn: Turn = { of: 'ada', asks: 'person', signal: leaves.signal };
+        await process.run(query('0'), { timeoutMs: 5_000, concurrency: 1 });
+        const left = process.run(query('4000'), { timeoutMs: 5_000, concurrency: 1, turn });
+        const next = process.run(query('0'), { timeoutMs: 5_000, concurrency: 1 });
+        const from = Date.now();
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        leaves.abort();
+        await expect(left).rejects.toMatchObject({ code: 'dataspace.query_canceled' });
+        await next;
+        expect(Date.now() - from).toBeLessThan(2_000);
+        // One who leaves just as their turn comes is sent nowhere.
+        const early = new AbortController();
+        const sent = process.run(query('4000'), {
+            timeoutMs: 5_000,
+            concurrency: 1,
+            turn: { ...turn, signal: early.signal },
+        });
+        early.abort(new Error('They left.'));
+        await expect(sent).rejects.toThrow('They left.');
+        expect(process.status()).toMatchObject({ running: 0, queued: 0 });
+    });
 });
 
 it('takes each read’s turn from who asks, and lets no person wait in their agent’s place', async () => {

@@ -188,14 +188,30 @@ export function DashboardPage({ id }: { id: string }) {
             ? lastRun.answer
             : undefined;
 
+    /** The run being asked for: a newer one, or leaving the page, cancels it, so the server stops reading for it. */
+    const asking = useRef<AbortController>(undefined);
+    /** Until the page is left: what its rows' details are read for. */
+    const here = useRef<AbortController>(undefined);
+    useEffect(() => {
+        const page = (here.current = new AbortController());
+        return () => {
+            asking.current?.abort();
+            page.abort();
+        };
+    }, [id]);
+
     const runNow = useCallback(
         (fresh: boolean) => {
             const n = ++latest.current;
+            asking.current?.abort();
+            const { signal } = (asking.current = new AbortController());
             setRunning(true);
-            api<DashboardRunResponse>(`/dashboards/${encodeURIComponent(id)}/run`, 'POST', {
-                params: JSON.parse(paramsKey) as ParamValues,
-                ...(fresh ? { fresh: true } : {}),
-            }).then(
+            api<DashboardRunResponse>(
+                `/dashboards/${encodeURIComponent(id)}/run`,
+                'POST',
+                { params: JSON.parse(paramsKey) as ParamValues, ...(fresh ? { fresh: true } : {}) },
+                signal,
+            ).then(
                 (answer) => {
                     if (n !== latest.current) {
                         return;
@@ -234,7 +250,7 @@ export function DashboardPage({ id }: { id: string }) {
                     setRunning(false);
                 },
                 (error: unknown) => {
-                    if (n === latest.current) {
+                    if (n === latest.current && !signal.aborted) {
                         setRunError(error);
                         setRunning(false);
                     }
@@ -299,12 +315,17 @@ export function DashboardPage({ id }: { id: string }) {
         if (!run || parent?.status !== 'ok') {
             throw new Error(t('dashboards:page.run-error'));
         }
-        const answer = await api<DashboardDetailResponse>(`/dashboards/${encodeURIComponent(id)}/detail`, 'POST', {
-            block,
-            row: tableRowKey(parent.result, row, label),
-            // The settings the shown totals were run with, remembered ones included.
-            params: run.params,
-        });
+        const answer = await api<DashboardDetailResponse>(
+            `/dashboards/${encodeURIComponent(id)}/detail`,
+            'POST',
+            {
+                block,
+                row: tableRowKey(parent.result, row, label),
+                // The settings the shown totals were run with, remembered ones included.
+                params: run.params,
+            },
+            here.current?.signal,
+        );
         if (answer.version !== run.version) {
             // Someone saved the dashboard since its totals ran: load it again (which runs it
             // again) rather than show another version's rows under them.

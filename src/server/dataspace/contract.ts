@@ -1004,6 +1004,17 @@ export const engineBusy = () =>
     new DataError('Too many analytical jobs at once; try again in a few seconds.', 429, 'dataspace.analytics_busy');
 
 /**
+ * A read of a dashboard a person opened. On an analytical table it waits its
+ * turn, until the run's `signal`, where another is refused when many wait, and
+ * it spends none of their analytical queries a minute. An agent's, a socio's or
+ * a plugin page's read is held to those as ever.
+ */
+export interface PatientRead {
+    /** Told that it waits, so the run asks for its other reads meanwhile. */
+    onWait?(): void;
+}
+
+/**
  * Query specs checked as a reader (CB-452), for the features above the
  * data space that keep specs of their own (dashboards): the same check as
  * `POST /api/data/specs/validate`, against the live table of a dataset
@@ -1026,10 +1037,12 @@ export interface DataSpecsShape {
     activePeople(): string[];
     /**
      * The longest a spec's query may go on before it is surely stopped,
-     * whichever kind of table it reads, any wait aside (ms). A scheduled one
-     * never waits: while analytical queries are at their limit, it is a 429.
+     * whichever kind of table it reads and any wait aside (ms). On an analytical one a
+     * scheduled query never waits for others: while they are at their limit, it is a 429.
      */
     longestReadMs(): number;
+    /** The time limit of one read, of whichever kind of table may take longer, as the workspace set it (ms). */
+    readLimitMs(): number;
     /** One dataset's tables and fields as the reader reads them, no rows; throws the data space's 404. */
     describe(reader: DataReader, datasetId: string): DataSourceDescription;
     /**
@@ -1050,8 +1063,8 @@ export interface DataSpecsShape {
      * rows whose grouping value of each field is exactly `value` (a
      * table row's detail). `figure`: what the server says of a metric's
      * measures. `signal`: aborted, it answers with the signal's reason and
-     * its query stops once nobody else waits for it, unless it has
-     * begun on an analytical table.
+     * its query stops once nobody else waits for it.
+     * `patient`: one of many a person asked for by opening a dashboard.
      */
     run(
         reader: string | DataReader,
@@ -1061,6 +1074,7 @@ export interface DataSpecsShape {
         exact?: ReadonlyArray<ExactGroup>,
         figure?: FigureMeasures,
         signal?: AbortSignal,
+        patient?: PatientRead,
     ): Promise<SpecResult | { ok: false; problems: SpecProblem[] }>;
     /**
      * Leave to read a dataset on a schedule with a person's access, for a

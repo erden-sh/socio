@@ -47,9 +47,16 @@ import {
 } from '@socio/shared/dataset-query/spec';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
-import type { DataReader, DataSpecsShape } from '../dataspace/contract.js';
+import { engineBusy, type DataReader, type DataSpecsShape } from '../dataspace/contract.js';
 
 import type { MetricRuns, NotRun } from './metric-reads.js';
+
+/**
+ * How long a run takes at most, all its queries together: what isn't read by
+ * then answers `analytics_busy`. The page waits for one answer, and proxies
+ * give up on one after a minute. More when the workspace lets a query run longer.
+ */
+export const RUN_MS = 30_000;
 
 /** How many of one run's queries go to the runner at once. */
 const PARALLEL = 4;
@@ -62,23 +69,37 @@ type Answer = Answered | NotRun;
 export interface RunHow {
     fresh: boolean;
     at: number;
+    /** The request: when it is abandoned, its queries stop. */
+    signal?: AbortSignal | undefined;
 }
 
 export interface RunPorts {
-    specs: Pick<DataSpecsShape, 'run'>;
+    specs: Pick<DataSpecsShape, 'run'> & Partial<Pick<DataSpecsShape, 'readLimitMs'>>;
 }
 
-/** Runs `work` over `items`, `PARALLEL` at a time, answers in order. */
-async function pooled<T, R>(items: readonly T[], work: (item: T) => Promise<R>): Promise<R[]> {
+/**
+ * Runs `work` over `items`, `PARALLEL` at a time, answers in order. One that
+ * waits in the engine's line says so (`free`) and lets the next start, so
+ * blocks over other tables don't wait with it.
+ */
+async function pooled<T, R>(items: readonly T[], work: (item: T, free: () => void) => Promise<R>): Promise<R[]> {
     const out: R[] = [];
+    const started: Array<Promise<void>> = [];
     let next = 0;
     const lane = async () => {
         while (next < items.length) {
             const i = next++;
-            out[i] = await work(items[i]!);
+            await new Promise<void>((free, failed) => {
+                const one = work(items[i]!, free).then((answer) => {
+                    out[i] = answer;
+                });
+                started.push(one);
+                one.then(free, failed);
+            });
         }
     };
     await Promise.all(Array.from({ length: Math.min(PARALLEL, items.length) }, lane));
+    await Promise.all(started);
     return out;
 }
 
@@ -457,6 +478,8 @@ export class DashboardRuns {
             /** What the server says of a metric's measures. */
             figure?: FigureMeasures;
         } = {},
+        /** Told when the query waits in the engine's line. */
+        onWait?: () => void,
     ): Promise<Answer> {
         const source = Object.hasOwn(def.sources, query.source) ? def.sources[query.source] : undefined;
         if (!source || typeof source !== 'object' || !('dataset' in source)) {
@@ -481,6 +504,8 @@ export class DashboardRuns {
                     how.at,
                     scope.exact,
                     scope.figure,
+                    how.signal,
+                    onWait ? { onWait } : {},
                 );
                 if ('ok' in answer) {
                     return {
@@ -524,6 +549,31 @@ export class DashboardRuns {
             metrics?: MetricRuns | undefined;
         },
     ): Promise<{ blocks: Record<string, BlockAnswer>; checks: DashboardCheckResult[] }> {
+        return this.within(options, (how) => this.runAll(who, def, values, ctx, how));
+    }
+
+    /** Does `work` in `RUN_MS`: past it, its queries answer that the engine is busy. */
+    private async within<How extends RunHow, T>(how: How, work: (how: How) => Promise<T>): Promise<T> {
+        const late = new AbortController();
+        const timer = setTimeout(
+            () => late.abort(engineBusy()),
+            Math.max(RUN_MS, this.ports.specs.readLimitMs?.() ?? 0),
+        );
+        const signal = how.signal ? AbortSignal.any([how.signal, late.signal]) : late.signal;
+        try {
+            return await work({ ...how, signal });
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    private async runAll(
+        who: string | DataReader,
+        def: ReadDefinition,
+        values: ParamValues,
+        ctx: ResolveContext,
+        options: RunHow & { only?: readonly string[]; metrics?: MetricRuns | undefined },
+    ): Promise<{ blocks: Record<string, BlockAnswer>; checks: DashboardCheckResult[] }> {
         const want = options.only
             ? needed(def, options.only)
             : { blocks: new Set(Object.keys(def.blocks)), checks: new Set((def.checks ?? []).map((c) => c.name)) };
@@ -558,16 +608,16 @@ export class DashboardRuns {
         const jobs = [
             ...read.map(
                 ({ query, scope }) =>
-                    () =>
-                        this.query(who, def, query, values, ctx, options, scope),
+                    (free: () => void) =>
+                        this.query(who, def, query, values, ctx, options, scope, free),
             ),
             ...sides.map(
                 ({ check, side }) =>
-                    () =>
-                        this.query(who, def, checkQuery(check, side), values, ctx, options, { whole: true }),
+                    (free: () => void) =>
+                        this.query(who, def, checkQuery(check, side), values, ctx, options, { whole: true }, free),
             ),
         ];
-        const answers = await pooled(jobs, (job) => job());
+        const answers = await pooled(jobs, (job, free) => job(free));
 
         const blocks: Record<string, BlockAnswer> = {};
         let next = 0;
@@ -663,6 +713,18 @@ export class DashboardRuns {
      * `no_detail` when the row has no one field per group to narrow by.
      */
     async detail(
+        who: string | DataReader,
+        def: ReadDefinition,
+        block: { name: string; query: SourceQuery; detail: SourceQuery; label: string },
+        row: string,
+        values: ParamValues,
+        ctx: ResolveContext,
+        how: RunHow,
+    ): Promise<BlockAnswer | 'row_not_found' | 'no_detail'> {
+        return this.within(how, (within) => this.rowDetail(who, def, block, row, values, ctx, within));
+    }
+
+    private async rowDetail(
         who: string | DataReader,
         def: ReadDefinition,
         block: { name: string; query: SourceQuery; detail: SourceQuery; label: string },
