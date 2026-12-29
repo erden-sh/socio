@@ -18,7 +18,9 @@ const INPUTS: Record<(typeof METRIC_TOOL_NAMES)[number], object> = {
  */
 export async function expectMetricCaller(call: (tool: string, input: object) => Promise<unknown>, caller: object) {
     const taking = ['list', 'read', 'try', 'create', 'save', 'validate', 'discard'] as const;
-    const personal = ['publish', 'preparePublish', 'archive', 'takeOver', 'versionId'] as const;
+    // `used` believes its caller that the reader may see a dashboard (`through: 'dashboard'`), and shows
+    // what it says of a metric without the data: only the dashboard's own code, which checked, may ask it.
+    const personal = ['publish', 'preparePublish', 'archive', 'takeOver', 'versionId', 'used'] as const;
     // The type has them all, so a method added to the service is put on one side or the other.
     type Known = (typeof taking)[number] | (typeof personal)[number];
     const all: Record<Exclude<keyof Metrics, Known>, never> = {};
