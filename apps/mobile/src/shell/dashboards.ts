@@ -83,6 +83,7 @@ export const ROUTE_COPY: Readonly<Record<DashboardRouteCode, Words>> = {
     [DASHBOARD_ROUTE_CODES.conflict]: dashboards('route.conflict'),
     [DASHBOARD_ROUTE_CODES.checksFailing]: dashboards('route.checks-failing'),
     [DASHBOARD_ROUTE_CODES.reloadToEdit]: dashboards('route.reload-to-edit'),
+    [DASHBOARD_ROUTE_CODES.inAnotherSpace]: dashboards('route.in-another-space'),
     [DASHBOARD_ROUTE_CODES.tooLarge]: dashboards('route.too-large'),
     [DASHBOARD_ROUTE_CODES.unknownBlock]: dashboards('route.unknown-block'),
     [DASHBOARD_ROUTE_CODES.noDetail]: dashboards('route.no-detail'),

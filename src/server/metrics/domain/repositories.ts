@@ -69,6 +69,12 @@ export class MetricMoved extends Error {
 
 /** Metrics' storage. Each write is a unit of work, or part of the caller's. */
 export interface MetricRepository {
+    /**
+     * Everything `work` reads and writes, in one unit of work: what it reads,
+     * here or of the data space, can't change before it writes. It awaits
+     * nothing but the database.
+     */
+    together<T>(work: () => Promise<T>): Promise<T>;
     /** A metric by its exact name, archived or not. */
     get(name: string): Promise<StoredMetricWithVersions | undefined>;
     /** Whether a name is used, in any case. */
