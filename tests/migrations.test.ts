@@ -588,6 +588,10 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         ['dot_request_notices', 0],
         ['dot_request_requesters', 0],
         ['dot_requests', 0],
+        // Erden projects, their files and every save (erden 1).
+        ['erden_project_files', 0],
+        ['erden_project_saves', 0],
+        ['erden_projects', 0],
         // CB-169, CB-182: feature flag rules, people's choices and plans
         // (flags 1), set in Settings; flags 2 retired the choices (CB-503).
         ['flag_choices', 0],

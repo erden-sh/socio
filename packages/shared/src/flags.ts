@@ -194,9 +194,11 @@ export const FLAGS = [
         issue: 'CB-452',
     },
     {
-        // The metrics routes under `/api/metrics`. No screen yet. A
-        // dashboard's draft can be saved with a metric; it doesn't show its
-        // figures or go live yet. Off: the routes answer 404, as if they
+        // The metrics routes under `/api/metrics`, and the tools of socios
+        // and connected agents (`metrics/agent-tools.ts`), which also need
+        // `dashboards`. No screen yet. A dashboard's draft can be saved with
+        // a metric; it doesn't show its figures or go live yet. Off: the
+        // routes answer 404 and no agent hears of the tools, as if they
         // weren't there, and a dashboard that names a metric is refused as
         // one with an unknown field.
         key: 'metrics',

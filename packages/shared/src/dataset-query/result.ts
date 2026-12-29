@@ -36,11 +36,28 @@ export interface SpecColumn {
 
 export type SpecCell = string | number | boolean | null;
 
+/**
+ * Why a metric's figure is empty, for a client to say so rather than show a bare dash:
+ * - `no_rows`: nothing was counted in these dates. The data may have none, or may have stopped coming.
+ * - `no_amounts`: there are rows, and none holds an amount.
+ * - `cut_short`: the answer left rows out, and this figure's may be among them.
+ * - `no_divisor`: a ratio with nothing to divide by.
+ * - `no_level`: a balance, or a ratio over one, with no row that says what it was.
+ *
+ * An empty figure without one is empty for a reason the server can't tell.
+ */
+export const EMPTY_REASONS = ['no_rows', 'no_amounts', 'cut_short', 'no_divisor', 'no_level'] as const;
+export type EmptyReason = (typeof EMPTY_REASONS)[number];
+/** By column: why each empty metric figure is. */
+export type EmptyFigures = Record<string, EmptyReason>;
+
 /** One row of a result. */
 export interface SpecRow {
     /** A view's row: its key (`rowKey`). */
     key?: string;
     values: Record<string, SpecCell>;
+    /** A metric query's: why its empty figures are. */
+    empty?: EmptyFigures;
     /**
      * The row's bucket contains today. For windows with a bucket,
      * the labels of the windows whose bucket in this row does.
@@ -68,6 +85,8 @@ export interface SpecResult {
      * short. For a view, `{ count }`. Running values have none.
      */
     totals: Record<string, SpecCell> | null;
+    /** A metric query's: why its empty totals are. */
+    totalsEmpty?: EmptyFigures;
     /**
      * With two groupings (the time bucket counts as one), the totals by
      * each one alone: a total column and a total row. Keyed by the
