@@ -44,6 +44,8 @@ const row = (id: string, version: number, spaceId: string | null) =>
 /** What a person has: each dashboard's row, and the list's rows (null before any, or refused). */
 interface Held {
     readonly dashboards: Map<string, DashboardListItem>;
+    /** Each as it was last held: a run of one that answers says it is still theirs. */
+    readonly seen: Map<string, DashboardListItem>;
     list: DashboardListItem[] | null;
 }
 
@@ -57,12 +59,19 @@ function replay(held: Held, answer: DashboardAnswer) {
         }
         held.list = held.list?.filter((item) => !gone(item)) ?? null;
     };
+    const put = (item: DashboardListItem) => {
+        held.dashboards.set(item.id, item);
+        held.list = held.list && [...held.list.filter((other) => other.id !== item.id), item];
+    };
     switch (answer.kind) {
         case 'dashboard':
-            held.dashboards.set(answer.row.id, answer.row);
-            held.list = held.list && [...held.list.filter((item) => item.id !== answer.row.id), answer.row];
+            put(answer.row);
             break;
         case 'answered':
+            if (!held.dashboards.has(answer.id)) {
+                put(held.seen.get(answer.id)!);
+            }
+            break;
         case 'stored':
         case 'stored-list':
             break;
@@ -87,6 +96,10 @@ function replay(held: Held, answer: DashboardAnswer) {
             break;
     }
 }
+
+/** The rows an answer carries. */
+const rowsIn = (answer: DashboardAnswer) =>
+    answer.kind === 'dashboard' ? [answer.row] : answer.kind === 'list' ? answer.rows : [];
 
 /** The disk: what `decide` says goes, then what stands is kept. */
 function write(disk: Map<string, DashboardListItem>, { remove, stands }: Decision, answer: DashboardAnswer) {
@@ -193,7 +206,13 @@ function play(story: readonly Step[], prompt: boolean) {
               ? { kind: 'dashboard', row: item }
               : { kind: 'answered', id };
     };
+    /** The newest version of each that an answer settled since the app started, whether that answer stood or not. */
+    const newest = new Map<string, number>();
     const request = (about: string) => {
+        // Only one that shows is run.
+        if (about.startsWith('run') && !known.dashboards.has(about.slice(4))) {
+            return;
+        }
         known = asking(known);
         waiting.push({ about, asked: known.now, answer: prompt ? serve(about) : null });
         trace.push(`${known.now}: asked ${about}`);
@@ -210,11 +229,27 @@ function play(story: readonly Step[], prompt: boolean) {
         trace.push(
             `${known.now}: heard ${JSON.stringify(answer)} of ${asked}${decision.stands ? '' : ', not taken'}${decision.again ? ', again' : ''}`,
         );
-        for (const [id, item] of known.dashboards) {
-            const was = before.dashboards.get(id);
-            if (was !== undefined && item.row.version < was.row.version) {
-                wrong.push(`${id} went back to an older version at ${known.now}`);
+        for (const { id, version, spaceId } of rowsIn(answer)) {
+            // One that crossed a refusal settles nothing, so its version counts for nothing until it is read
+            // again; but a Space lost since does settle it.
+            const spaceLost = spaceId !== null && (known.lostSpaces.get(spaceId) ?? 0) > asked;
+            if (known.dashboards.has(id) || spaceLost) {
+                newest.set(id, Math.max(version, newest.get(id) ?? 0));
             }
+        }
+        for (const [id, { row: item, heard }] of known.dashboards) {
+            if (heard > 0 && item.version < (newest.get(id) ?? 0)) {
+                wrong.push(`${id} shows an older version than one heard, at ${known.now}`);
+            }
+            // A stored list may be ahead of a stored copy a run answered for: that says whose it is, not its version.
+            const listed = known.list?.rows?.find((other) => other.id === id)?.version ?? 0;
+            if (heard > 0 && known.list?.rows && listed < item.version) {
+                wrong.push(`the list hasn't ${id} as it is known, at ${known.now}`);
+            }
+        }
+        const { list } = known;
+        if (list?.rows && list.heard > 0 && list.rows.some((item) => !known.dashboards.has(item.id))) {
+            wrong.push(`the list has one that isn't theirs, at ${known.now}`);
         }
         if (decision.stands && answer.kind === 'dashboard') {
             unseen.delete(`${answer.row.spaceId}/${answer.row.id}`);
@@ -269,6 +304,7 @@ function play(story: readonly Step[], prompt: boolean) {
                 break;
             case 'restart':
                 known = NOTHING_KNOWN;
+                newest.clear();
                 unseen = new Set(disk.keys());
                 waiting.length = 0;
                 trace.push('restarted');
@@ -321,10 +357,13 @@ function play(story: readonly Step[], prompt: boolean) {
         IDS.forEach((each) => request(`read ${each}`));
         drain();
     }
-    const model: Held = { dashboards: new Map(), list: null };
+    const model: Held = { dashboards: new Map(), seen: new Map(), list: null };
     if (prompt) {
         for (const { answer } of history.sort((a, b) => a.asked - b.asked)) {
             replay(model, answer);
+            for (const item of model.dashboards.values()) {
+                model.seen.set(item.id, item);
+            }
         }
     } else {
         replay(model, serve('list'));
@@ -419,6 +458,13 @@ describe('answers that cross a loss', () => {
         expect(lost).toEqual([]);
     });
 
+    it('takes one that crossed a refusal once it is back, when it is newer than what brought it back', () => {
+        const { known, stands, again } = after([refused], [read(1, null)], [read(2, null), 0]);
+        expect({ stands, again }).toEqual({ stands: true, again: false });
+        expect(known.dashboards.get('a')?.row.version).toBe(2);
+        expect(after([refused], [read(1, null)], [read(1, null), 0])).toMatchObject({ stands: false, again: true });
+    });
+
     it('never brings one back from a copy whose reading began before it was lost', () => {
         for (const loss of [lostSpace, refused, list(), { kind: 'list-refused', all: true } as const]) {
             const { known, stands } = after([loss], [stored('sales'), 0]);
@@ -439,13 +485,45 @@ describe('answers that cross a loss', () => {
         expect(rows(after([refused], [kept, 0]))).toEqual(['b 1']);
         expect(rows(after([read(2, 'sales')], [kept, 0]))).toEqual(['a 2', 'b 1']);
         expect(rows(after([list()], [kept, 0]))).toEqual([]);
+        // Whenever its reading began: all that was heard since the start is newer.
+        expect(rows(after([read(2, 'sales')], [kept]))).toEqual(['a 2', 'b 1']);
+        expect(rows(after([read(2, 'sales')], [{ ...kept, rows: [] }]))).toEqual(['a 2']);
+        expect(rows(after([refused], [kept]))).toEqual(['b 1']);
+        // A run of a stored copy says whose it is, not that the copy is the newest.
+        const ran = after([stored(null)], [answered], [{ ...kept, rows: [row('a', 2, null)] }]);
+        expect(rows(ran)).toEqual(['a 2']);
         // It leaves no dashboard out: one read since is still the person's.
         expect(after([{ ...kept, rows: [] }], [read(1, null), 0])).toMatchObject({ stands: true, again: false });
+    });
+
+    it('goes by a list that places one in a lost Space, whichever of two lists is heard first', () => {
+        // The one asked for last was served first: the dashboard moved to the Space after it.
+        const [last, first] = [list(row('a', 1, null)), list(row('a', 2, 'sales'))];
+        const one = after([lostSpace], [first, 0], [last, 1]);
+        expect(one.known.dashboards.size).toBe(0);
+        expect(one.known.list?.rows).toEqual([]);
+        expect(one.again).toBe(true);
+        const other = after([lostSpace], [last, 1], [first, 0]);
+        expect(other.known.dashboards.size).toBe(0);
+        expect(other.known.list?.rows).toEqual([]);
+        expect(other).toMatchObject({ lost: ['a'], remove: [{ kind: 'dashboard', id: 'a' }], listChanged: true });
+        // Heard in the Space again since, as new: neither takes it away.
+        const back = after([lostSpace], [read(2, 'sales')], [first, 0]);
+        expect(back.known.dashboards.get('a')?.row.spaceId).toBe('sales');
+        expect(back.lost).toEqual([]);
+    });
+
+    it('keeps one answered for in the list that leaves it out, until that is read again', () => {
+        const { known, again } = after([list(row('a', 1, null))], [read(1, null)], [list(), 3]);
+        expect(known.list?.rows).toMatchObject([{ id: 'a' }]);
+        expect(again).toBe(true);
     });
 
     it('takes no run asked for before a loss, though the dashboard is back', () => {
         expect(after([lostSpace], [read(1, 'sales')], [answered, 0]).stands).toBe(false);
         expect(after([refused], [read(1, null)], [answered, 0]).stands).toBe(false);
         expect(after([read(1, null)], [answered]).stands).toBe(true);
+        // Nor when it isn't back yet: the dashboard is read again.
+        expect(after([read(1, null)], [refused], [answered, 0])).toMatchObject({ stands: false, again: true });
     });
 });

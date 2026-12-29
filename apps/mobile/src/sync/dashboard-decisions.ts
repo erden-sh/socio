@@ -9,6 +9,8 @@ import type { DashboardListItem } from '@socio/shared/dashboards/api';
 //    person's settle nothing: what shows stays, and the list or the dashboard
 //    is read again.
 // 3. What the shell says is lost (a Space) is lost for everything asked before.
+//    So is a dashboard that any such answer places there, a list's included,
+//    even a list that another stands over.
 // 4. Each answer is judged once, as it is heard: what shows and what memory
 //    holds change in that same step. The disk follows in the same order, and a
 //    finished write changes nothing.
@@ -128,6 +130,8 @@ function withRow(list: KnownList | null, row: DashboardListItem) {
         : { ...list, rows: [...list.rows, row] };
 }
 
+const elsewhere = ({ id, spaceId }: DashboardListItem) => ({ kind: 'elsewhere', id, spaceId }) as const;
+
 export function decide(before: Known, answer: DashboardAnswer, asked: number): Decision {
     const known: Known = { ...before, now: before.now + 1 };
     const { now } = known;
@@ -144,6 +148,11 @@ export function decide(before: Known, answer: DashboardAnswer, asked: number): D
         !known.list.rows.some((row) => row.id === id);
     /** Whether the server answered for the dashboard while this was out. */
     const crossedAnswer = (id: string) => (known.dashboards.get(id)?.heard ?? 0) > asked;
+    /** Whether the server said the dashboard is the person's again since a loss, and this is newer than that. */
+    const pastLoss = (row: DashboardListItem) => {
+        const back = known.dashboards.get(row.id);
+        return back !== undefined && back.heard > 0 && row.version > back.row.version;
+    };
     /** The row to go by: a newer version heard while this was out, else this one's. */
     const newest = (row: DashboardListItem) => {
         const other = known.dashboards.get(row.id)?.row;
@@ -162,6 +171,13 @@ export function decide(before: Known, answer: DashboardAnswer, asked: number): D
         };
     };
 
+    /**
+     * Whether an answer places the dashboard in a Space lost since, so it is lost wherever an older answer,
+     * here or still out, says it is; unless one heard meanwhile is as new: the Space is the person's again.
+     */
+    const lostThere = (row: DashboardListItem) =>
+        spaceLost(row) && !(crossedAnswer(row.id) && known.dashboards.get(row.id)!.row.version >= row.version);
+
     const losing = (id: string): Decision => {
         const next = lose([id], known);
         return {
@@ -177,12 +193,9 @@ export function decide(before: Known, answer: DashboardAnswer, asked: number): D
         case 'dashboard': {
             const { row } = answer;
             if (spaceLost(row)) {
-                // It is in a Space lost since, wherever an older answer, here or still out, says it is; unless
-                // one heard meanwhile is as new, and the Space is the person's again.
-                const other = known.dashboards.get(row.id)?.row;
-                return crossedAnswer(row.id) && other!.version >= row.version ? nothing : losing(row.id);
+                return lostThere(row) ? losing(row.id) : nothing;
             }
-            if (crossedLoss(row.id) || leftOut(row.id)) {
+            if ((crossedLoss(row.id) || leftOut(row.id)) && !pastLoss(row)) {
                 return { ...nothing, again: true };
             }
             const stands = newest(row) === row;
@@ -192,7 +205,7 @@ export function decide(before: Known, answer: DashboardAnswer, asked: number): D
                 ...nothing,
                 known: { ...known, dashboards: new Map(known.dashboards).set(row.id, heard), list },
                 stands,
-                remove: stands ? [{ kind: 'elsewhere', id: row.id, spaceId: row.spaceId }] : [],
+                remove: stands ? [elsewhere(row)] : [],
                 listChanged: list !== known.list,
             };
         }
@@ -211,16 +224,32 @@ export function decide(before: Known, answer: DashboardAnswer, asked: number): D
             if (known.list !== null) {
                 return nothing;
             }
-            const rows = answer.rows
-                .filter((row) => !spaceLost(row) && !crossedLoss(row.id))
-                .map((row) => (crossedAnswer(row.id) ? known.dashboards.get(row.id)!.row : row));
+            // What was lost since the app started is gone from it, whenever this was asked for, and what was
+            // heard is in it; of two rows for one, the higher version (a run says whose it is, not its version).
+            const rows = new Map(
+                answer.rows
+                    .filter(({ id, spaceId }) => {
+                        const spaceGone = spaceId !== null && known.lostSpaces.has(spaceId);
+                        return known.lostAll === 0 && !known.lostDashboards.has(id) && !spaceGone;
+                    })
+                    .map((row) => [row.id, row]),
+            );
+            for (const { row, heard } of known.dashboards.values()) {
+                if (heard > 0 && row.version >= (rows.get(row.id)?.version ?? 0)) {
+                    rows.set(row.id, row);
+                }
+            }
             // Heard at 0: it says what was the person's, never what isn't now (`leftOut`).
-            const list = { asked: 0, heard: 0, rows, readAt: answer.readAt };
+            const list = { asked: 0, heard: 0, rows: [...rows.values()], readAt: answer.readAt };
             return { ...nothing, known: { ...known, list }, stands: true, listChanged: true };
         }
         case 'answered': {
             const was = known.dashboards.get(answer.id);
-            if (was === undefined || spaceLost(was.row) || crossedLoss(answer.id)) {
+            if (was === undefined) {
+                // Lost while this was out, yet the server answered for it: the dashboard itself says.
+                return { ...nothing, again: crossedLoss(answer.id) };
+            }
+            if (spaceLost(was.row) || crossedLoss(answer.id)) {
                 return nothing;
             }
             const dashboards = new Map(known.dashboards).set(answer.id, { ...was, heard: now });
@@ -234,28 +263,47 @@ export function decide(before: Known, answer: DashboardAnswer, asked: number): D
             return { ...losing(id), stands: true };
         }
         case 'list': {
+            const placed = answer.rows.filter(lostThere).map((row) => row.id);
             if (known.list !== null && known.list.asked > asked) {
-                return nothing;
+                // Another list stands. This one still says which are in a Space lost since, and a newer version.
+                const newer = answer.rows.filter(
+                    (row) => !spaceLost(row) && row.version > (known.dashboards.get(row.id)?.row.version ?? Infinity),
+                );
+                const next = lose(placed, known);
+                const dashboards = new Map(next.dashboards);
+                let { list } = next;
+                for (const row of newer) {
+                    dashboards.set(row.id, { row, heard: now });
+                    list = withRow(list, row);
+                }
+                return {
+                    ...nothing,
+                    known: { ...next, dashboards, list },
+                    lost: placed,
+                    remove: [...placed.map((id) => ({ kind: 'dashboard' as const, id })), ...newer.map(elsewhere)],
+                    listChanged: list !== known.list,
+                };
             }
             const theirs = answer.rows.filter((row) => !spaceLost(row));
-            const rows = theirs.filter((row) => !crossedLoss(row.id)).map(newest);
+            const rows = theirs.filter((row) => !crossedLoss(row.id) || pastLoss(row)).map(newest);
             const named = new Set(rows.map((row) => row.id));
-            const others = [...known.dashboards.keys()].filter((id) => !named.has(id));
-            const lost = others.filter((id) => !crossedAnswer(id));
+            const others = [...known.dashboards.keys()].filter((id) => !named.has(id) && !placed.includes(id));
+            const unnamed = others.filter((id) => !crossedAnswer(id));
+            const lost = [...placed, ...unnamed];
             const next = lose(lost, known);
+            // Those left are the ones answered for meanwhile: they stay in the list too, until it is read again.
+            const kept = [...next.dashboards.values()].map(({ row }) => row).filter((row) => !named.has(row.id));
             const dashboards = new Map(next.dashboards);
             for (const row of rows) {
                 dashboards.set(row.id, { row, heard: now });
             }
+            const list = { asked, heard: now, rows: [...rows, ...kept], readAt: answer.readAt };
             return {
-                known: { ...next, dashboards, list: { asked, heard: now, rows, readAt: answer.readAt } },
+                known: { ...next, dashboards, list },
                 stands: true,
-                again: rows.length < theirs.length || lost.length < others.length,
+                again: rows.length < theirs.length || kept.length > 0,
                 lost,
-                remove: [
-                    { kind: 'unlisted', keep: new Set(dashboards.keys()) },
-                    ...rows.map(({ id, spaceId }) => ({ kind: 'elsewhere' as const, id, spaceId })),
-                ],
+                remove: [{ kind: 'unlisted', keep: new Set(dashboards.keys()) }, ...rows.map(elsewhere)],
                 listChanged: true,
             };
         }
