@@ -20,6 +20,7 @@ import type { ToneName } from '../theme/theme';
 /** A lucide icon, by its export's name (`ListTodo`). */
 export type ModuleIconName =
     | 'AppWindow'
+    | 'BookA'
     | 'BookOpen'
     | 'Bot'
     | 'CalendarClock'
@@ -69,6 +70,7 @@ export const MODULES: readonly ModuleEntry[] = [
     { id: MODULE_IDS.memories, titleLine: title('memories'), icon: 'BookOpen', tone: 'violet' },
     { id: MODULE_IDS.data, titleLine: title('data'), icon: 'Database', tone: 'emerald' },
     { id: MODULE_IDS.dashboards, titleLine: title('dashboards'), icon: 'LayoutDashboard', tone: 'sky' },
+    { id: MODULE_IDS.erden, titleLine: title('erden'), icon: 'BookA', tone: 'emerald' },
     { id: MODULE_IDS.approvals, titleLine: title('approvals'), icon: 'ShieldCheck', tone: 'amber' },
     { id: MODULE_IDS.media, titleLine: title('media'), icon: 'Images', tone: 'sky' },
     { id: MODULE_IDS.apps, titleLine: title('apps'), icon: 'AppWindow', tone: 'violet' },
