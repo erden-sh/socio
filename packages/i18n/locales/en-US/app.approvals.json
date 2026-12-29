@@ -9,10 +9,11 @@
         "denied_auto": "Denied automatically",
         "expired": "Expired",
         "failed": "Failed",
+        "unknown": "Result unknown",
         "undone": "Undone"
     },
     "decided": {
-        "failed": "Approved, but it didn’t run.",
+        "failed": "Approved, but it failed.",
         "done": "Approved. The socio carried on in the chat.",
         "done_denied": "Denied. The socio carried on in the chat.",
         "not-carried-on": "Approved. The socio couldn’t carry on.",

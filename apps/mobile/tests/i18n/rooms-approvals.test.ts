@@ -493,6 +493,7 @@ const REQUESTS: readonly ApprovalView[] = [
     approval('denied', { status: 'denied', decidedVia: 'user' }),
     // A session on the person's own Claude plan: no token budget to show.
     approval('subscription', { card: coding({ budgetTokens: null }) }),
+    approval('unknown', { status: 'approved', decidedVia: 'user', outcome: 'Not known', outcomeUnknown: true }),
 ];
 
 const OUTCOMES = [
@@ -989,7 +990,15 @@ describe('codes map to keys, never the server’s text', () => {
         }
         // The decision's outcome and the auto review's reason are the server's, shown as they are, never a key.
         const failed = approvalCardView(REQUESTS[18]!, idle);
-        expect(failed.outcome).toEqual({ text: 'It broke', failed: true });
+        expect(failed.outcome).toEqual({ text: 'It broke', tone: 'failed' });
+        // Sent, and nobody knows whether it worked: never said to have failed, or as if it were done.
+        const unknown = approvalCardView(
+            approval('unknown', { status: 'approved', decidedVia: 'user', outcome: 'Not known', outcomeUnknown: true }),
+            idle,
+        );
+        expect(unknown.badge).toEqual({ text: approvals('status.unknown'), tone: 'other' });
+        expect(unknown.outcome).toEqual({ text: 'Not known', tone: 'unknown' });
+        expect(unknown.line).toEqual({ key: `${APPROVAL_CARD}:decided.plain` });
         expect(approvalCardView(REQUESTS[13]!, idle).auto?.reason).toBe('Looks routine. (risk low)');
         expect(offenders).toEqual([]);
     });

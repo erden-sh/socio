@@ -16,7 +16,7 @@ import { approvalAutoDecisions, approvalRequests } from './schema.js';
 type Row = typeof approvalRequests.$inferSelect;
 
 /** A stored row as the domain reads it: its JSON fields parsed. */
-const request = ({ payload, undoData, words, ...row }: Row): ApprovalRequest => {
+const request = ({ payload, undoData, words, outcomeUnknown, ...row }: Row): ApprovalRequest => {
     // Words this build can't read (a newer build's, a damaged value) are left out: the text is shown.
     const read = parseApprovalWords(words);
     return {
@@ -24,6 +24,7 @@ const request = ({ payload, undoData, words, ...row }: Row): ApprovalRequest => 
         payload: JSON.parse(payload) as unknown,
         undoData: undoData ? (JSON.parse(undoData) as unknown) : null,
         ...(read ? { words: read } : {}),
+        ...(outcomeUnknown ? { outcomeUnknown: true } : {}),
     };
 };
 
@@ -263,13 +264,14 @@ export class SqliteRequests extends SqliteRepository implements ApprovalRequestR
         });
     }
 
-    recordExecution(id: string, outcome: string, undoData: unknown) {
+    recordExecution(id: string, outcome: string, undoData: unknown, unknown = false) {
         return this.write('record approval outcome', async () => {
             await this.db
                 .update(approvalRequests)
                 .set({
                     outcome,
                     undoData: undoData === undefined ? null : JSON.stringify(undoData),
+                    outcomeUnknown: unknown ? 1 : null,
                 })
                 .where(eq(approvalRequests.id, id));
         });
@@ -285,7 +287,7 @@ export class SqliteRequests extends SqliteRepository implements ApprovalRequestR
         return this.write('record approval failure', async () => {
             await this.db
                 .update(approvalRequests)
-                .set({ status: 'failed', outcome })
+                .set({ status: 'failed', outcome, outcomeUnknown: null })
                 .where(eq(approvalRequests.id, id));
         });
     }
@@ -308,6 +310,20 @@ export class SqliteRequests extends SqliteRepository implements ApprovalRequestR
                 })
                 .where(inArray(approvalRequests.id, [...ids]));
         });
+    }
+
+    async interrupted() {
+        const rows = await this.db
+            .select()
+            .from(approvalRequests)
+            .where(
+                and(
+                    eq(approvalRequests.continuation, 'deciding'),
+                    eq(approvalRequests.status, 'approved'),
+                    isNull(approvalRequests.outcome),
+                ),
+            );
+        return rows.map(request);
     }
 
     endRunning(detail: string) {

@@ -325,8 +325,22 @@ const labels: Record<string, ToolLabel> = {
     },
     space_media_upload: {
         icon: 'file-up',
-        detail: (args, _result, own) =>
-            Array.isArray(args.files) ? own('files', { count: args.files.length }) : own('none'),
+        detail: (args, result, own) => {
+            const { uploaded, reused, failed, status } = result;
+            // Counted once it ended: files that wait on their approval card aren't missing.
+            if (
+                typeof uploaded === 'number' &&
+                typeof reused === 'number' &&
+                typeof failed === 'number' &&
+                failed > 0 &&
+                status !== 'pending_approval' &&
+                status !== 'waiting_for_approval'
+            ) {
+                const stored = uploaded + reused;
+                return own('some', { stored, count: stored + failed });
+            }
+            return Array.isArray(args.files) ? own('files', { count: args.files.length }) : own('none');
+        },
     },
     files_copy: {
         icon: 'copy',
