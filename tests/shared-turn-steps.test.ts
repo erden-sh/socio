@@ -180,6 +180,7 @@ const FULL_ARGS: Args = {
     prefix: 'notes/',
     search_queries: ['otters'],
     objective: 'otters',
+    words: 'otters',
     url: 'https://example.com/a',
     skill_name: 'charts',
     app: 'crm',
