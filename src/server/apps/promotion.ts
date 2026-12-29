@@ -1703,6 +1703,7 @@ export class AppPromotions {
                 dotName: this.options.workspace.dot(app.dotId)?.name ?? 'A deleted socio',
                 sharedSpaceName: this.apps.sharedSpaceName(app, userId),
                 owner: app.ownerUserId === userId,
+                createdAt: app.createdAt,
             }));
     }
     /**

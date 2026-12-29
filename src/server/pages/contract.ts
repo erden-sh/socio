@@ -28,6 +28,7 @@ import type {
     PageTitle,
     PageTreeItem,
     ReviewedPage,
+    RecentPage,
 } from '@socio/shared/pages/page-library';
 import type { SpaceRadar } from '@socio/shared/pages/page-radar';
 import type { PageReviewDraft } from '@socio/shared/pages/page-review';
@@ -212,6 +213,11 @@ export interface PageStoreShape {
     readonly items: (spaceId: string) => SpacePageItem[];
     /** The latest edited pages of a Space, and how many it has. */
     readonly recent: (spaceId: string, limit: number) => { pages: Page[]; total: number };
+    /**
+     * Of the live pages in `spaces`, those `userId` created, edited or
+     * opened from a search, the latest first (Home, socio-196).
+     */
+    readonly touchedBy: (userId: string, spaces: readonly string[], limit: number) => RecentPage[];
     /** Whether any live page of a Space shows a cover. */
     readonly hasCovers: (spaceId: string) => boolean;
     /**
@@ -432,6 +438,8 @@ export interface PageSearchQuery {
  * `PageError` or `SpaceAccessError` (404) when not.
  */
 export interface PagesViewsShape {
+    /** `GET /api/pages/recent`: the pages the viewer last worked with. */
+    readonly recentPagesView: (viewer: string) => RecentPage[];
     /** `GET /api/spaces/:id/pages`: every live page of the Space, with excerpts. */
     readonly spacePagesView: (viewer: string, spaceId: string) => PageSummary[];
     /** `GET /api/spaces/:id/pages?bodies=false`: the library's first screen. */

@@ -137,6 +137,7 @@ it('keeps revisions and finds the latest by when it was replaced', async () => {
     await repos.revisions.insert({ ...revision, authorId: null, replacedAt: 15 });
     // The same time: the later one.
     expect(await repos.revisions.latest('p1')).toEqual({
+        id: 2,
         authorId: 'bob',
         replacedAt: 20,
     });

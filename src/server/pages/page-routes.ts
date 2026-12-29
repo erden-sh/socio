@@ -125,6 +125,8 @@ export function pageRoutes(platform: PageRouteServices) {
                 : null,
         );
     });
+    // Home's "Pick up where you left off" (socio-196).
+    app.get('/pages/recent', (c) => c.json(views.recentPagesView(c.get('user').id)));
     // The ⌘K palette's page search: every readable live page's title.
     app.get('/pages/titles', (c) => c.json(views.pageTitlesView(c.get('user').id)));
     // Page search: titles and text of live pages, every Space or `space`;
