@@ -47,6 +47,6 @@ it('holds the server for a moment only, on the biggest project there is', async 
     await knownNames(files);
     await new Promise((resolve) => setTimeout(resolve, 5));
     clearInterval(timer);
-    // About 20 ms: enough room for a busy machine, and none for a pass over the files for each rule.
-    expect(longest).toBeLessThan(300);
+    // About 10 ms, with room for a busy machine.
+    expect(longest).toBeLessThan(50);
 });
