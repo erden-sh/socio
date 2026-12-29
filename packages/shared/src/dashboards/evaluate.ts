@@ -188,7 +188,9 @@ function zonedTime(at: number, timeZone: string) {
 /**
  * Whether the newest value is within the limit, in the dashboard's zone. A
  * day is compared by the calendar: within 1 day is today or yesterday. A
- * date and time is compared with the clock time now, that many units back.
+ * date and time is compared with the clock time now, that many units back,
+ * from the start of that minute: people read both to the minute, so one that
+ * fails always reads as earlier than the limit.
  */
 function freshResult(
     { count, unit }: Extract<DashboardCheck, { fresh: unknown }>['fresh']['within'],
@@ -198,7 +200,7 @@ function freshResult(
 ): Pick<DashboardCheckResult, 'status'> & Partial<DashboardCheckResult> {
     const day = addUnits(todayIn(timeZone, at), unit, -count);
     const oldest =
-        typeof newest === 'number' ? wallInstant(`${day}T${zonedTime(at, timeZone).slice(11, 19)}`, timeZone)! : day;
+        typeof newest === 'number' ? wallInstant(`${day}T${zonedTime(at, timeZone).slice(11, 16)}`, timeZone)! : day;
     const pass = newest >= oldest;
     // A number stored as a date can be any year: one before the calendar's text begins reads as its first.
     const text = (value: string | number) =>

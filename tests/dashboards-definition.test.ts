@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { dashboardDetailBody, dashboardRunBody, dashboardStateBody } from '@socio/shared/dashboards/api';
-import { formatLimit, formatShare } from '@socio/shared/dashboards/blocks';
+import { formatLimit, formatMoment, formatShare } from '@socio/shared/dashboards/blocks';
 import {
     DASHBOARD_SCHEMA_PATH,
     dashboardDefinitionJsonSchema,
@@ -1223,6 +1223,18 @@ describe('a fresh check', () => {
         });
         expect(run(day, Date.parse('2026-12-27T14:59:59Z'), at).status).toBe('fail');
         expect(run(day, -8.64e15, at)).toMatchObject({ status: 'fail', newest: expect.stringMatching(/^0100-01-01T/) });
+        // The limit is a whole minute, as people read it: what fails always reads as earlier.
+        const late = '2026-12-28T15:00:30.900Z';
+        expect(run(day, Date.parse('2026-12-27T15:00:00Z'), late)).toMatchObject({
+            status: 'pass',
+            limit: '2026-12-27T10:00:00-05:00',
+        });
+        const missed = run(day, Date.parse('2026-12-27T14:59:59.999Z'), late);
+        expect(missed.status).toBe('fail');
+        expect([missed.newest!, missed.limit!].map((time) => formatMoment(time).replace(/\u202f/g, ' '))).toEqual([
+            'Dec 27, 2026, 9:59 AM',
+            'Dec 27, 2026, 10:00 AM',
+        ]);
         // 10:00 on March 8, 2026 is 23 hours after 10:00 on the 7th.
         expect(run(day, 0, '2026-03-08T14:00:00Z').limit).toBe('2026-03-07T10:00:00-05:00');
         expect(run(day, 0, at, 'Asia/Kolkata').limit).toBe('2026-12-27T20:30:00+05:30');
