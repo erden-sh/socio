@@ -26,5 +26,6 @@
     "placeholder-about": "Placeholder in the Ask a socio panel's question box. The _page, _issue, _dataset and _schedule forms name the item's kind; the base form is a screen.",
     "paused": "Under the question box when every socio is paused (by an admin): questions can't be sent now.",
     "send": "Accessible name of the send button before a socio is picked.",
-    "send-named": "Accessible name of the send button. {{name}} is the socio's name."
+    "send-named": "Accessible name of the send button. {{name}} is the socio's name.",
+    "about-home": "At the top of the Ask a socio panel when it shows the chat behind the box on Home that changes Home."
 }
