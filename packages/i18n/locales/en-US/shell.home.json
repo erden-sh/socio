@@ -222,6 +222,8 @@
             "moved": "{{name}} is now {{position, number}} of {{total, number}}.",
             "unavailable": "Not available to you now"
         },
-        "did-not-fit": "Your Home is full, so that wasn’t added."
+        "did-not-fit": "Your Home is full, so that wasn’t added.",
+        "edit": "Edit",
+        "done": "Done"
     }
 }

@@ -195,18 +195,19 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
 
     describe('of a project people wrote', () => {
         const NS = 'https://example.com/words#';
-        const words = `@prefix : <${NS}> .
+        const PREFIXES = `@prefix : <${NS}> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix sh: <http://www.w3.org/ns/shacl#> .
-:Product a owl:Class .
+`;
+        const words = `${PREFIXES}:Product a owl:Class .
 :Service a owl:Class ; owl:disjointWith :Product .
 :price a owl:DatatypeProperty ; rdfs:domain :Product ; rdfs:range <http://www.w3.org/2001/XMLSchema#decimal> .
 :pen a :Product ; rdfs:label "Pen" .
 `;
         const rule = (more: string) => `${words}:Rule a sh:NodeShape ; sh:targetClass :Product ; ${more} .\n`;
         const check = (files: Record<string, string>, namespace = NS) =>
-            runner().check(writtenProject(files, namespace));
+            runner().check(writtenProject(files, namespace), { notes: true });
 
         it.each([
             ['nothing', {}],
@@ -271,6 +272,82 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
             const files = { 'w.ttl': words + more, ...(shape ? { 'w.shapes.ttl': rule(shape) } : {}) };
             expect(await check(files)).toEqual({ status: 'failed', problems: [expect.objectContaining(problem)] });
         });
+
+        it('passes a property nothing declares with a note of where it is, and notes no problem twice', async () => {
+            const note = { kind: 'property_undeclared', about: `${NS}prise`, file: 'w.ttl', line: 9 };
+            expect(await check({ 'w.ttl': `${words}:pen :prise 2 .` })).toEqual({
+                status: 'passed',
+                notes: [{ ...note, message: expect.stringContaining('misspelled') }],
+            });
+            expect(await check({ 'w.ttl': `${words}:pen :prise 2 ; <https://other.example/x#p> 3 .` })).toEqual({
+                status: 'failed',
+                problems: [expect.objectContaining({ kind: 'term_unknown', about: 'https://other.example/x#p' })],
+                notes: [expect.objectContaining(note)],
+            });
+        });
+
+        it('notes a rule about a class nothing declares, and all the others with nothing to check in one line', async () => {
+            const about = (...targets: string[]) =>
+                targets
+                    .map(
+                        (target, i) =>
+                            `:R${i} a sh:NodeShape ; ${target} ; sh:property [ sh:path rdfs:label ; sh:minCount 1 ] .\n`,
+                    )
+                    .join('');
+            const notes = async (words: string, ...targets: string[]) => {
+                const answer = await check({ 'w.ttl': words, 'w.shapes.ttl': `${PREFIXES}${about(...targets)}` });
+                expect(answer).toMatchObject({ status: 'passed' });
+                return ((answer as { notes?: object[] }).notes ?? []) as Array<{ kind: string; about?: string }>;
+            };
+            expect(await notes(words, 'sh:targetClass :Produkt', 'sh:targetClass :Product')).toEqual([
+                {
+                    kind: 'class_undeclared',
+                    about: `${NS}Produkt`,
+                    rule: `${NS}R0`,
+                    message: 'This rule is about “Produkt”, which nothing here declares.',
+                },
+            ]);
+            // However the rule is laid out, its target isn't a declaration.
+            for (const space of ['  ', '\n        ', ' # which one?\n    ', '\n# a note: it\n']) {
+                expect(await notes(words, `sh:targetClass :Produkt${space}`)).toMatchObject([
+                    { kind: 'class_undeclared', about: `${NS}Produkt` },
+                ]);
+            }
+            // Declared one way or another, or not a class: nothing says that it is a mistake.
+            const more = ':Old a rdfs:Class .\n:Pen rdfs:subClassOf :Product .\n';
+            const idle = ['Service', 'Old', 'Pen'].map((name) => `sh:targetClass :${name}`);
+            idle.push('sh:targetSubjectsOf :colr', 'sh:targetClass owl:Restriction');
+            expect(await notes(words + more, ...idle)).toEqual([
+                { kind: 'rule_idle', message: expect.stringContaining('none of yet') },
+            ]);
+            // Declared among the rules, in any way Turtle has to begin a statement.
+            const RDFS = 'http://www.w3.org/2000/01/rdf-schema#';
+            for (const declared of [
+                ':Here # a class\n  a owl:Class .',
+                ':Here a<http://www.w3.org/2002/07/owl#Class> .',
+                `:Here <${RDFS}subClassOf> :Product .`,
+                `:Here<${RDFS}subClassOf>:Product .`,
+                `<${NS}Here> rdfs:subClassOf :Product .`,
+                `@prefix rdfs.vocab: <${RDFS}> .\n:Here rdfs.vocab:subClassOf :Product .`,
+                `@prefix a: <${RDFS}> .\n:Here a:subClassOf :Product .`,
+                `@prefix : <${RDFS}> .\n<${NS}Here> :subClassOf <${NS}Product> .`,
+            ]) {
+                const among = { 'w.shapes.ttl': `${PREFIXES}${about('sh:targetClass :Here')}${declared}\n` };
+                expect(await check({ 'w.ttl': words, ...among }), declared).toEqual({
+                    status: 'passed',
+                    notes: [expect.objectContaining({ kind: 'rule_idle' })],
+                });
+            }
+            // A rule about one node is checked, whether anything else names that node or not.
+            const node = { 'w.shapes.ttl': `${PREFIXES}${about('sh:targetNode :nobody')}` };
+            expect(await check({ 'w.ttl': words, ...node })).toEqual({
+                status: 'failed',
+                problems: [
+                    expect.objectContaining({ kind: 'rule_broken', about: `${NS}nobody` }),
+                    expect.objectContaining({ kind: 'rule_untested', rule: `${NS}R0` }),
+                ],
+            });
+        }, 30_000);
 
         it('doesn’t call one wrong that is only too much to check', async () => {
             const chain = Array.from({ length: 1000 }, (_, i) => `:C${i + 1} a owl:Class ; rdfs:subClassOf :C${i} .\n`);
@@ -363,6 +440,7 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
         const one = runner({
             bin: program(`echo start >> ${at}; sleep 0.3; echo end >> ${at}; ${PASS}`),
             maxWaiting: 1,
+            keptForUrgent: 0,
         });
         const answers = await Promise.all([1, 2, 3].map(() => one.check(good())));
         expect(answers.map((answer) => answer.status)).toEqual(['passed', 'passed', 'busy']);
@@ -370,6 +448,33 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
         const slow = runner({ bin: program(`sleep 1; ${PASS}`), waitMs: 100 });
         const [first, second] = await Promise.all([slow.check(good()), slow.check(good())]);
         expect([first!.status, second!.status]).toEqual(['passed', 'busy']);
+    });
+
+    it('lets urgent ones go first, and always finds them room', async () => {
+        const order: string[] = [];
+        const bin = program(`sleep 0.1; ${PASS}`);
+        const one = runner({ bin, maxWaiting: 4, keptForUrgent: 2 });
+        const ask = (name: string, urgent: boolean) =>
+            one.check(good(), { urgent }).then(({ status }) => void order.push(`${name} ${status}`));
+        const all = [ask('running', false), ask('check 1', false), ask('check 2', false), ask('check 3', false)];
+        all.push(ask('publish 1', true), ask('publish 2', true));
+        // All four places are taken: the last check gives up its own, then the other one.
+        all.push(ask('publish 3', true), ask('publish 4', true), ask('publish 5', true));
+        await Promise.all(all);
+        expect(order).toEqual([
+            'check 3 busy',
+            'check 2 busy',
+            'check 1 busy',
+            'publish 5 busy',
+            'running passed',
+            'publish 1 passed',
+            'publish 2 passed',
+            'publish 3 passed',
+            'publish 4 passed',
+        ]);
+        // With nobody urgent, a check has its turn.
+        await Promise.all([ask('running', false), ask('check', false), ask('publish', true)]);
+        expect(order.slice(-3)).toEqual(['running passed', 'publish passed', 'check passed']);
     });
 
     it('stops with the server', async () => {

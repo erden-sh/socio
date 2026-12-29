@@ -231,13 +231,17 @@ export class ErdenProjects {
             if (answer.status === 'busy') {
                 throw this.checkBusy();
             }
-            if (answer.status !== 'failed') {
-                const status = answer.status === 'passed' ? 'passed' : 'not_checked';
-                return { revision: checked, status, problems: [] };
+            const nothing = { revision: checked, problems: [], notes: [] };
+            if (answer.status === 'unavailable') {
+                return { ...nothing, status: 'not_checked' };
+            }
+            const notes = (answer.notes ?? []).map(problemOf);
+            if (answer.status === 'passed') {
+                return { ...nothing, status: 'passed', notes };
             }
             return answer.unfinished
-                ? { revision: checked, status: 'unfinished', problems: [] }
-                : { revision: checked, status: 'failed', problems: answer.problems.map(problemOf) };
+                ? { ...nothing, status: 'unfinished' }
+                : { ...nothing, status: 'failed', problems: answer.problems.map(problemOf), notes };
         } finally {
             this.checking.delete(userId);
         }

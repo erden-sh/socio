@@ -807,6 +807,10 @@ it('says how many days count of each step the dates cut, and of the one before i
         ['2025-11-03', [{ days: 7, of: 7 }, before(2)]],
         ['2025-11-10', [{ days: 2, of: 7 }, before(7)]],
     ]);
+    for (const call of [f.socio, f.agent]) {
+        const { blocks } = await call('preview_dashboard', { id });
+        expect(blocks).toMatchObject([{ partialRows: [0, 1], partialDays: { 0: [{ days: 7 }, before(2)] } }]);
+    }
 });
 
 it('takes months of other lengths for whole: November against October, February against a leap year’s', async () => {

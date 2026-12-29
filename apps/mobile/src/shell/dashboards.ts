@@ -45,6 +45,7 @@ import {
     type DashboardCheckResult,
     type DashboardFigures,
 } from '@socio/shared/dashboards/evaluate';
+import { keptSince, type ShownRun } from '@socio/shared/dashboards/kept';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { NAMED_WINDOWS, type QueryWindow, RELATIVE_UNITS, type RelativeUnit } from '@socio/shared/dataset-query/spec';
@@ -484,6 +485,8 @@ interface Base {
     readonly name: string;
     readonly title: string;
     readonly description: string | null;
+    /** Its figures are from before a refresh that couldn't read them. */
+    readonly kept: Words | null;
 }
 
 export type BlockView =
@@ -834,7 +837,7 @@ function shown(block: DashboardBlock | UnsupportedBlock, run: DashboardRunRespon
 
 export interface BlocksInput {
     readonly definition: ReadDefinition;
-    readonly run: DashboardRunResponse | null;
+    readonly run: ShownRun | null;
     /** The run failed as a whole and none shows: every block says so. */
     readonly failed: Words | null;
     readonly open: Readonly<Record<string, readonly string[]>>;
@@ -878,10 +881,12 @@ function blockView(
     ran: boolean,
 ): BlockView | null {
     const { run } = input;
+    const since = keptSince(name, block, run);
     const base = {
         name,
         title: block.title,
         description: 'description' in block && typeof block.description === 'string' ? block.description : null,
+        kept: since === undefined ? null : dashboards('block.kept', { time: since }),
     };
     const answer = run !== null && Object.hasOwn(run.blocks, name) ? run.blocks[name] : undefined;
     const failed: BlockState | null = input.failed !== null && !ran ? { kind: 'error', line: input.failed } : null;

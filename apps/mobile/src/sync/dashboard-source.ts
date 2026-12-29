@@ -169,8 +169,9 @@ export interface DashboardSource {
     list(): Promise<DashboardListResponse>;
     /** One dashboard; with `tag`, its If-None-Match. */
     read(id: string, tag: string | null): Promise<DashboardRead>;
-    run(id: string, body: DashboardRunBody): Promise<DashboardRunResponse>;
-    detail(id: string, body: DashboardDetailBody): Promise<DashboardDetailResponse>;
+    /** Runs it; `signal` cancels the request, and with it what the server still reads for it. */
+    run(id: string, body: DashboardRunBody, signal?: AbortSignal): Promise<DashboardRunResponse>;
+    detail(id: string, body: DashboardDetailBody, signal?: AbortSignal): Promise<DashboardDetailResponse>;
     /** Saves the person's remembered parameters and open rows; resolves once the server took them. */
     saveState(id: string, body: DashboardStateBody): Promise<void>;
     /**
@@ -221,12 +222,23 @@ export function createLiveDashboardSource({ fetch, signal }: LiveDashboardSource
                 return failure(error);
             }
         },
-        run: async (id, body) =>
-            checkRun(DASHBOARD_PATHS.run(id), await request(DASHBOARD_PATHS.run(id), { method: 'POST', json: body })),
-        detail: async (id, body) =>
+        run: async (id, body, canceled) =>
+            checkRun(
+                DASHBOARD_PATHS.run(id),
+                await request(DASHBOARD_PATHS.run(id), {
+                    method: 'POST',
+                    json: body,
+                    ...(canceled ? { signal: canceled } : {}),
+                }),
+            ),
+        detail: async (id, body, canceled) =>
             checkDetail(
                 DASHBOARD_PATHS.detail(id),
-                await request(DASHBOARD_PATHS.detail(id), { method: 'POST', json: body }),
+                await request(DASHBOARD_PATHS.detail(id), {
+                    method: 'POST',
+                    json: body,
+                    ...(canceled ? { signal: canceled } : {}),
+                }),
             ),
         async saveState(id, body) {
             await request(DASHBOARD_PATHS.state(id), { method: 'PUT', json: body });

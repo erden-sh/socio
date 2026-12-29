@@ -129,7 +129,9 @@ export interface WindowBucket {
 
 /**
  * How many days count of each window's bucket in a row: those in the window, up to and including
- * today. Undefined when the dates and today cut none of them, and for days, which nothing cuts.
+ * today. Undefined when the dates and today cut none of them, and for days, which nothing cuts. A
+ * bucket that hasn't begun has no days yet and is left out, so at most two of a range are cut: the
+ * first, and the last or today's.
  */
 export function bucketCuts(
     buckets: readonly WindowBucket[],
@@ -138,7 +140,8 @@ export function bucketCuts(
 ): BucketCut[] | undefined {
     const count = (from: string, to: string) =>
         Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1);
-    const cuts = buckets.map(({ window, start, range }) => {
+    const begun = buckets.filter(({ start }) => start <= today);
+    const cuts = begun.map(({ window, start, range }) => {
         const end = bucketEnd(start, bucket);
         const from = range && range.from > start ? range.from : start;
         const to = [end, today, range?.to ?? end].sort()[0]!;

@@ -307,11 +307,17 @@ const runsNow = ({ partial }: SpecRow, window: string | undefined) =>
     (Array.isArray(partial) && (window === undefined ? partial.length > 0 : partial.includes(window)));
 
 /**
- * Whether a row's period is cut short: the display window's, or without one any of them. An answer
+ * Whether any of a row's periods is cut short, the earlier one it is compared with too, unless that
+ * counts as many days as the row's own (February's 28 against 28 of a leap year's 29). An answer
  * from before `cut` says it only of today.
  */
-export const rowPartial = (row: SpecRow) =>
-    runsNow(row, undefined) || (rowCut(row, undefined) ? [rowCut(row, undefined)] : (row.cut ?? [])).some(isShort);
+export const rowPartial = (row: SpecRow) => {
+    const own = rowCut(row, undefined);
+    return (
+        runsNow(row, undefined) ||
+        !!row.cut?.some((cut) => isShort(cut) && (own === undefined || cut === own || cut.days !== own.days))
+    );
+};
 
 /** The series, labels and markers a chart draws from `result`. */
 export function chartModel(result: Pick<SpecResult, 'columns' | 'rows'>, input: ChartInput): ChartModel {
@@ -460,6 +466,7 @@ export interface CheckResult {
         | 'no_access'
         | 'source_unavailable'
         | 'rate_limited'
+        | 'busy'
         | 'query_failed'
         | 'nothing_to_check'
         | 'mixed_signs'

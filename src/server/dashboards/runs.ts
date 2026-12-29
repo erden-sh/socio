@@ -21,6 +21,7 @@ import {
     type ReadDefinition,
 } from '@socio/shared/dashboards/definition';
 import { evaluateCheck, type CheckFigures, type DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
+import { isNotNow } from '@socio/shared/dashboards/kept';
 import { comparedRange, comparedSteps } from '@socio/shared/dashboards/metric-compare';
 import type { MetricPlan } from '@socio/shared/dashboards/metric-expand';
 import { mergeMetricResults, type EarlierAnswers } from '@socio/shared/dashboards/metric-merge';
@@ -47,9 +48,16 @@ import {
 } from '@socio/shared/dataset-query/spec';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
-import type { DataReader, DataSpecsShape } from '../dataspace/contract.js';
+import { engineBusy, type DataReader, type DataSpecsShape } from '../dataspace/contract.js';
 
 import type { MetricRuns, NotRun } from './metric-reads.js';
+
+/**
+ * How long a run takes at most, all its queries together: what isn't read by
+ * then answers `analytics_busy`. The page waits for one answer, and proxies
+ * give up on one after a minute. More when the workspace lets a query run longer.
+ */
+export const RUN_MS = 30_000;
 
 /** How many of one run's queries go to the runner at once. */
 const PARALLEL = 4;
@@ -62,23 +70,37 @@ type Answer = Answered | NotRun;
 export interface RunHow {
     fresh: boolean;
     at: number;
+    /** The request: when it is abandoned, its queries stop. */
+    signal?: AbortSignal | undefined;
 }
 
 export interface RunPorts {
-    specs: Pick<DataSpecsShape, 'run'>;
+    specs: Pick<DataSpecsShape, 'run'> & Partial<Pick<DataSpecsShape, 'readLimitMs'>>;
 }
 
-/** Runs `work` over `items`, `PARALLEL` at a time, answers in order. */
-async function pooled<T, R>(items: readonly T[], work: (item: T) => Promise<R>): Promise<R[]> {
+/**
+ * Runs `work` over `items`, `PARALLEL` at a time, answers in order. One that
+ * waits in the engine's line says so (`free`) and lets the next start, so
+ * blocks over other tables don't wait with it.
+ */
+async function pooled<T, R>(items: readonly T[], work: (item: T, free: () => void) => Promise<R>): Promise<R[]> {
     const out: R[] = [];
+    const started: Array<Promise<void>> = [];
     let next = 0;
     const lane = async () => {
         while (next < items.length) {
             const i = next++;
-            out[i] = await work(items[i]!);
+            await new Promise<void>((free, failed) => {
+                const one = work(items[i]!, free).then((answer) => {
+                    out[i] = answer;
+                });
+                started.push(one);
+                one.then(free, failed);
+            });
         }
     };
     await Promise.all(Array.from({ length: Math.min(PARALLEL, items.length) }, lane));
+    await Promise.all(started);
     return out;
 }
 
@@ -255,13 +277,25 @@ function earlierOf(
 }
 
 /**
+ * Why figures read in several parts can't be shown: first what they can't
+ * read, then what fails, and "busy" only when nothing else is wrong. A client
+ * keeps the last figures through "busy", never through the others.
+ */
+export function refusalOf(answers: readonly Answer[]): NotRun | undefined {
+    const refused = answers.flatMap((answer) => (answer.status === 'ok' ? [] : [answer]));
+    return (
+        refused.find((answer) => answer.status === 'no_access') ??
+        refused.find((answer) => answer.status === 'error' && !isNotNow(answer.code)) ??
+        refused[0]
+    );
+}
+
+/**
  * The figures of a query over metrics from what each of its reads answered, and
  * then each again over the earlier dates; without all of them, why not.
  */
 function mergedAnswer(plan: MetricPlan, answers: readonly Answer[], earlier: Earlier | undefined): Answer {
-    const refused = answers.filter((answer) => answer.status !== 'ok');
-    // Trying again helps with what failed, never with what they can't read.
-    const why = refused.find((answer) => answer.status === 'no_access') ?? refused[0];
+    const why = refusalOf(answers);
     const results = answers.flatMap((answer) => (answer.status === 'ok' ? [answer.result] : []));
     return (
         why ?? {
@@ -478,6 +512,8 @@ export class DashboardRuns {
             /** What the server says of a metric's measures. */
             figure?: FigureMeasures;
         } = {},
+        /** Told when the query waits in the engine's line. */
+        onWait?: () => void,
     ): Promise<Answer> {
         const source = Object.hasOwn(def.sources, query.source) ? def.sources[query.source] : undefined;
         if (!source || typeof source !== 'object' || !('dataset' in source)) {
@@ -502,6 +538,8 @@ export class DashboardRuns {
                     how.at,
                     scope.exact,
                     scope.figure,
+                    how.signal,
+                    onWait ? { onWait } : {},
                 );
                 if ('ok' in answer) {
                     return {
@@ -545,6 +583,31 @@ export class DashboardRuns {
             metrics?: MetricRuns | undefined;
         },
     ): Promise<{ blocks: Record<string, BlockAnswer>; checks: DashboardCheckResult[] }> {
+        return this.within(options, (how) => this.runAll(who, def, values, ctx, how));
+    }
+
+    /** Does `work` in `RUN_MS`: past it, its queries answer that the engine is busy. */
+    private async within<How extends RunHow, T>(how: How, work: (how: How) => Promise<T>): Promise<T> {
+        const late = new AbortController();
+        const timer = setTimeout(
+            () => late.abort(engineBusy()),
+            Math.max(RUN_MS, this.ports.specs.readLimitMs?.() ?? 0),
+        );
+        const signal = how.signal ? AbortSignal.any([how.signal, late.signal]) : late.signal;
+        try {
+            return await work({ ...how, signal });
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    private async runAll(
+        who: string | DataReader,
+        def: ReadDefinition,
+        values: ParamValues,
+        ctx: ResolveContext,
+        options: RunHow & { only?: readonly string[]; metrics?: MetricRuns | undefined },
+    ): Promise<{ blocks: Record<string, BlockAnswer>; checks: DashboardCheckResult[] }> {
         const want = options.only
             ? needed(def, options.only)
             : { blocks: new Set(Object.keys(def.blocks)), checks: new Set((def.checks ?? []).map((c) => c.name)) };
@@ -579,16 +642,16 @@ export class DashboardRuns {
         const jobs = [
             ...read.map(
                 ({ query, scope }) =>
-                    () =>
-                        this.query(who, def, query, values, ctx, options, scope),
+                    (free: () => void) =>
+                        this.query(who, def, query, values, ctx, options, scope, free),
             ),
             ...sides.map(
                 ({ check, side }) =>
-                    () =>
-                        this.query(who, def, checkQuery(check, side), values, ctx, options, { whole: true }),
+                    (free: () => void) =>
+                        this.query(who, def, checkQuery(check, side), values, ctx, options, { whole: true }, free),
             ),
         ];
-        const answers = await pooled(jobs, (job) => job());
+        const answers = await pooled(jobs, (job, free) => job(free));
 
         const blocks: Record<string, BlockAnswer> = {};
         let next = 0;
@@ -629,9 +692,10 @@ export class DashboardRuns {
             const value = result.rows[0]?.values[name];
             return typeof value === 'string' && /^-?\d+$/.test(value) ? Number(value) : figure(result, name);
         };
+        const why = refusalOf(sides.map(({ answer }) => answer));
         for (const { side, answer } of sides) {
             if (answer.status !== 'ok') {
-                if (reason === undefined) {
+                if (answer === why) {
                     if (answer.status === 'no_access') {
                         reason = `You can’t read the source "${answer.source}".`;
                         reasonCode = 'no_access';
@@ -642,6 +706,9 @@ export class DashboardRuns {
                     } else if (answer.code === DASHBOARD_RUN_CODES.rateLimited) {
                         reason = 'Too many queries just now. Wait a minute, then try again.';
                         reasonCode = 'rate_limited';
+                    } else if (answer.code === DASHBOARD_RUN_CODES.analyticsBusy) {
+                        reason = 'Too much is being asked for right now. Try again in a moment.';
+                        reasonCode = 'busy';
                     } else {
                         reason = 'Its query didn’t run.';
                         reasonCode = 'query_failed';
@@ -684,6 +751,18 @@ export class DashboardRuns {
      * `no_detail` when the row has no one field per group to narrow by.
      */
     async detail(
+        who: string | DataReader,
+        def: ReadDefinition,
+        block: { name: string; query: SourceQuery; detail: SourceQuery; label: string },
+        row: string,
+        values: ParamValues,
+        ctx: ResolveContext,
+        how: RunHow,
+    ): Promise<BlockAnswer | 'row_not_found' | 'no_detail'> {
+        return this.within(how, (within) => this.rowDetail(who, def, block, row, values, ctx, within));
+    }
+
+    private async rowDetail(
         who: string | DataReader,
         def: ReadDefinition,
         block: { name: string; query: SourceQuery; detail: SourceQuery; label: string },
