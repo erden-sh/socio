@@ -993,6 +993,13 @@ export interface DataConfigShape {
 
 export class DataConfig extends Context.Service<DataConfig, DataConfigShape>()('socio/dataspace/DataConfig') {}
 
+/** How long after an analytical query's limit its process is killed, when interrupting it didn't stop it. */
+export const ANALYTICS_KILL_MS = 5_000;
+
+/** The analytics process has too much to do now: asked again in a few seconds, it may answer. */
+export const engineBusy = () =>
+    new DataError('Too many analytical jobs at once; try again in a few seconds.', 429, 'dataspace.analytics_busy');
+
 /**
  * Query specs checked as a reader (CB-452), for the features above the
  * data space that keep specs of their own (dashboards): the same check as
@@ -1001,13 +1008,6 @@ export class DataConfig extends Context.Service<DataConfig, DataConfigShape>()('
  * (`dataspace.dataset_not_found`) for a dataset they can't read. A
  * person's id reads as that person.
  */
-/** How long after an analytical query's limit its process is killed, when interrupting it didn't stop it. */
-export const ANALYTICS_KILL_MS = 5_000;
-
-/** The analytics process has too much to do now: asked again in a few seconds, it may answer. */
-export const engineBusy = () =>
-    new DataError('Too many analytical jobs at once; try again in a few seconds.', 429, 'dataspace.analytics_busy');
-
 export interface DataSpecsShape {
     validate(reader: string | DataReader, body: SpecValidateBody): SpecValidation;
     /** The datasets the reader may query, by name (an agent's `list_data_sources`). */

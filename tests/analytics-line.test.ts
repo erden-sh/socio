@@ -103,6 +103,25 @@ describe('the line', () => {
         await expect(ask('view', { of: 'bob', asks: 'person' })).rejects.toMatchObject(BUSY);
     });
 
+    it('lets writes wait as long as it takes, however many people wait, up to a cap of their own', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        cleanup.push(() => vi.useRealTimers());
+        const { line, ask, all } = await world();
+        const write: Turn = { of: 'writes', asks: 'write' };
+        for (let i = 0; i < LINE_MAX; i++) {
+            void ask('view', { of: `p${i}`, asks: 'person' });
+        }
+        await expect(ask('view', { of: 'late', asks: 'person' })).rejects.toMatchObject(BUSY);
+        for (let i = 0; i < LINE_MAX; i++) {
+            void ask('write', write);
+        }
+        await expect(ask('write', write)).rejects.toMatchObject(BUSY);
+        vi.advanceTimersByTime(10 * WAIT_MS);
+        // The views were told to try again; no write was.
+        expect(line.queued).toBe(LINE_MAX);
+        expect(await all()).toBe(Array(LINE_MAX).fill('write').join(' '));
+    });
+
     it('gives the schedule a free place, and never one in the line', async () => {
         const { line, ask } = await world();
         const nightly: Turn = { of: 'schedule', asks: 'schedule' };
@@ -180,6 +199,17 @@ process.on('disconnect', () => process.exit(0));`,
         const [again, after] = [await beside, await waited];
         expect(again).not.toBe(first);
         expect(after).toBe(again);
+    });
+
+    it('refuses none of three appends behind two long queries', async () => {
+        const process = analytics();
+        const options = { timeoutMs: 5_000, concurrency: 2 };
+        const long = [query('600'), query('600')].map((job) =>
+            process.run(job, { ...options, turn: { of: 'ada', asks: 'person' } }),
+        );
+        const appends = [1, 2, 3].map(() => process.run({ kind: 'stage', sql: '20' } as never, options));
+        await vi.waitFor(() => expect(process.status()).toMatchObject({ running: 2, queued: 3 }));
+        expect(await Promise.all([...long, ...appends])).toHaveLength(5);
     });
 
     it('starts nothing once it closes, not even a job whose turn had just come', async () => {

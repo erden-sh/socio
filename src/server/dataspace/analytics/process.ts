@@ -106,7 +106,7 @@ export class DatasetAnalytics {
         if (this.closed) {
             throw shuttingDown();
         }
-        await this.line.enter(options.turn ?? { of: 'writes', asks: 'person' }, options.concurrency);
+        await this.line.enter(options.turn ?? { of: 'writes', asks: 'write' }, options.concurrency);
         try {
             // Closed, or left, between its turn and here: nothing is sent.
             if (this.closed) {

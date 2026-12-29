@@ -8,6 +8,9 @@
  *   own work on a schedule never waits: with no place free it is refused, and
  *   tries again later.
  * - A person's own views and queries come before their dashboards.
+ * - Writes share one turn among people's, and wait as long as it takes: nothing
+ *   here sends a refused append again. At most `LINE_MAX` of them wait, however
+ *   many people do.
  * - A dashboard's read (`patient`) waits until its run gives up. Anything else
  *   is refused at once when `LINE_MAX` of its kind wait, people's or agents',
  *   and after `WAIT_MS` in the line: whoever asked for one thing is told to try
@@ -17,14 +20,14 @@ import { engineBusy } from '../contract.js';
 
 /** Jobs of a kind that wait, dashboards' reads aside, past which a new one is refused. */
 export const LINE_MAX = 16;
-/** How long such a one waits at most. */
+/** How long such a one waits at most, a write aside. */
 export const WAIT_MS = 30_000;
 
 /** A place in the line. */
 export interface Turn {
     /** Whose job it is: each is served in turn. */
     of: string;
-    asks: 'person' | 'agent' | 'schedule';
+    asks: 'person' | 'agent' | 'schedule' | 'write';
     /** A dashboard's read: it waits as long as `signal` lets it. */
     patient?: true;
     /** Takes it out of the line, with the signal's reason. A job that has begun isn't stopped. */
@@ -86,7 +89,7 @@ export class Line {
                     reject(reason as Error);
                 },
             };
-            const timer = turn.patient ? undefined : setTimeout(gone, WAIT_MS);
+            const timer = turn.patient || turn.asks === 'write' ? undefined : setTimeout(gone, WAIT_MS);
             this.waiting.push(waiting);
             turn.signal?.addEventListener('abort', gone, { once: true });
             turn.onWait?.();
@@ -123,7 +126,7 @@ export class Line {
     private next(): Waiting {
         /** Lowest first: the rank, whose turn it is, and a person's dashboards last; the longest waiting of equals. */
         const place = (one: Waiting) => [
-            one.asks === 'person' ? 0 : 1,
+            one.asks === 'agent' ? 1 : 0,
             this.served.get(one.of) ?? 0,
             one.patient ? 1 : 0,
         ];
