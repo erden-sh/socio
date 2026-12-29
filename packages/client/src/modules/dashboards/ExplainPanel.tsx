@@ -41,16 +41,17 @@ export interface ExplainPanelProps {
 }
 
 /**
- * Whether two figures are the same. Whole amounts must be equal; sums of
- * fractions may differ in their last digits by the order they were added in,
- * far below what a figure shows.
+ * Whether two figures are the same: they read the same, and whole amounts are
+ * equal. Sums of fractions may differ in their last digits by the order they
+ * were added in, never in what is shown.
  */
-const same = (a: number | null | undefined, b: number | null) =>
+const same = (a: number | null | undefined, b: number | null, unit: MetricUnit) =>
     a === b ||
     (typeof a === 'number' &&
         b !== null &&
         !(Number.isInteger(a) && Number.isInteger(b)) &&
-        Math.abs(a - b) <= 1e-12 * Math.max(Math.abs(a), Math.abs(b)));
+        Math.abs(a - b) <= 1e-12 * Math.max(Math.abs(a), Math.abs(b)) &&
+        formatFigure(a, unitColumn(unit)) === formatFigure(b, unitColumn(unit)));
 const numberOf = (value: SpecCell) => (value === null ? null : Number(value));
 
 /**
@@ -143,8 +144,9 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 const before = shown(block, metric);
                 // As the page reads its own, so that the two compare.
                 const figure = response.answer.status === 'ok' ? figureOf(response.answer.value) : undefined;
+                const unit = response.metric?.unit ?? { unit: 'number' as const };
                 const newer = version !== undefined && response.version !== version;
-                const changed = !newer && before !== undefined && figure !== undefined && !same(before, figure);
+                const changed = !newer && before !== undefined && figure !== undefined && !same(before, figure, unit);
                 setAnswer({ response, changed });
                 if (newer) {
                     // The page loads and runs it, and then this asks again with its settings.
@@ -238,7 +240,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                             figure={result}
                             unit={words.unit}
                             changed={answer.changed}
-                            shownToo={same(props.shown(block, metric), figureOf(result.value))}
+                            shownToo={same(props.shown(block, metric), figureOf(result.value), words.unit)}
                         />
                     )
                 )}

@@ -360,15 +360,25 @@ it('never puts an older refresh over a newer one, and takes the checks that ran 
 
 it('tells whole amounts apart however large, and not sums that differ in their last digit', async () => {
     const large = 1_000_000_000_000;
-    server.run = run(large);
-    server.explain = () => explained(figure({ value: large + 100 }));
-    server.refresh = () => new Promise(() => {});
-    await page();
-    await open();
-    await until(() => panel()!.textContent!.includes('This is now $10,000,000,001.'), 'the note');
-    expect(panel()!.textContent).not.toContain('The dashboard shows it too');
-    act(() => root.unmount());
-    root = createRoot(host);
+    // The second pair is half a cent off each, and shown a dollar apart.
+    for (const [before, now] of [
+        [large, large + 100],
+        [large + 49.5, large + 50.5],
+    ] as const) {
+        server.run = run(before);
+        server.explain = () => explained(figure({ value: now }));
+        // The refresh brings another figure than the panel's.
+        server.refresh = () => run(before, ['total']);
+        asked = [];
+        await page();
+        await open();
+        await until(() => panel()!.textContent!.includes('This is now $10,000,000,001.'), 'the note');
+        await until(() => asked.some(({ path, body }) => path.endsWith('/run') && body.blocks), 'the refresh');
+        await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+        expect(panel()!.textContent).not.toContain('The dashboard shows it too');
+        act(() => root.unmount());
+        root = createRoot(host);
+    }
     server.run = run(0.3);
     server.explain = () => explained(figure({ value: 0.1 + 0.2 }));
     await page();
