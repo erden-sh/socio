@@ -24,8 +24,10 @@ import {
     type ShownRun,
 } from '@socio/shared/dashboards/kept';
 import { paramQueryKey, paramsFromQuery, paramsToQuery } from '@socio/shared/dashboards/params';
+import { onlyRangeDiffers, RANGE_PARAM, rangeParam } from '@socio/shared/dashboards/range';
 import { blockSource, type ParamValue, type ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
+import type { QueryWindow } from '@socio/shared/dataset-query/spec';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useErrorText } from '../../i18n/error-text';
@@ -39,12 +41,14 @@ import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { DashboardBlocks } from './DashboardBlocks';
 import { DashboardMenu } from './DashboardMenu';
+import { DateRange } from './DateRange';
 import { ExplainPanel } from './ExplainPanel';
 import { FailingChecks } from './FailingChecks';
 import { ago } from './format';
 import { KeptLine } from './KeptLine';
 import { listPrefsSession, noteOpened } from './list-prefs';
 import { ParamBar } from './ParamBar';
+import { RangeFailedLine, type RangeFailed } from './RangeFailedLine';
 import { send } from './send';
 import { UnrecordedMetrics } from './UnrecordedMetrics';
 import './dashboards.css';
@@ -90,6 +94,9 @@ function queueSave(person: string, id: string, save: () => Promise<unknown>) {
     });
 }
 
+/** Quick changes of the date range ask only for the last. */
+const RANGE_WAIT_MS = 300;
+
 /**
  * A dashboard: its settings, then its blocks, run as the viewer. A
  * setting kept for the person (`remember: "person"`, the default) is
@@ -120,6 +127,8 @@ function OpenDashboard({ id }: { id: string }) {
         refresh?: number | undefined;
     }>();
     const [runError, setRunError] = useState<unknown>();
+    /** A date range whose figures couldn't be read: the page went back to the one it shows. */
+    const [rangeFailed, setRangeFailed] = useState<RangeFailed>();
     const [running, setRunning] = useState(false);
     const [open, setOpen] = useState<Record<string, string[]>>({});
     const [publishing, setPublishing] = useState(false);
@@ -212,10 +221,12 @@ function OpenDashboard({ id }: { id: string }) {
     // Only a run of the definition and settings on the page is drawn: after a newer
     // definition loads or a setting changes, the older figures wait for their
     // replacement instead of sitting under other labels or settings.
-    const run =
-        lastRun && lastRun.answer.version === loaded?.dashboard.version && lastRun.asked === paramsKey
-            ? lastRun.answer
-            : undefined;
+    // Only the date range keeps its older figures meanwhile, under the range they are for.
+    const range = def ? rangeParam(def) : undefined;
+    const known = lastRun && lastRun.answer.version === loaded?.dashboard.version ? lastRun : undefined;
+    const loadingRange =
+        !!range && !!known && !runError && onlyRangeDiffers(JSON.parse(known.asked) as ParamValues, params);
+    const run = known && (known.asked === paramsKey || loadingRange) ? known.answer : undefined;
 
     const lastShown = useRef(lastRun);
     lastShown.current = lastRun;
@@ -230,6 +241,41 @@ function OpenDashboard({ id }: { id: string }) {
             page.abort();
         };
     }, [id]);
+
+    /** Puts the settings kept in the link there; `replace`: in place of the entry the person made. */
+    const setLinked = (values: ParamValues, replace = false) =>
+        setSearch(
+            (current) => {
+                const next = new URLSearchParams(current);
+                for (const p of def?.parameters ?? []) {
+                    next.delete(paramQueryKey(p.name));
+                }
+                // A default value leaves the link: the shared encoder drops it.
+                for (const [key, text] of Object.entries(paramsToQuery(def!, values))) {
+                    next.set(key, text);
+                }
+                return next;
+            },
+            { preventScrollReset: true, replace },
+        );
+    /** The last run, when `key` asks for the same figures over another date range. */
+    const beforeRange = (key: string) => {
+        const shown = lastShown.current;
+        return range &&
+            shown &&
+            shown.answer.version === shownVersion.current &&
+            onlyRangeDiffers(JSON.parse(shown.asked) as ParamValues, JSON.parse(key) as ParamValues)
+            ? shown
+            : undefined;
+    };
+    /** Back to the date range the page's figures are for, in the link too, without running it again. */
+    const goBack = (asked: string, failed: RangeFailed) => {
+        answeredKey.current = asked;
+        setRangeFailed(failed);
+        setLinked({ ...linked, [RANGE_PARAM]: (JSON.parse(asked) as ParamValues)[RANGE_PARAM] }, true);
+    };
+    const latestRange = useRef({ beforeRange, goBack });
+    latestRange.current = { beforeRange, goBack };
 
     const runNow = useCallback(
         (fresh: boolean) => {
@@ -286,6 +332,7 @@ function OpenDashboard({ id }: { id: string }) {
                         }));
                     }
                     setRunError(undefined);
+                    setRangeFailed(undefined);
                     setRunning(false);
                 },
                 (error: unknown) => {
@@ -293,7 +340,14 @@ function OpenDashboard({ id }: { id: string }) {
                         return;
                     }
                     const shown = lastShown.current;
-                    if (
+                    const before = latestRange.current.beforeRange(paramsKey);
+                    if (before) {
+                        latestRange.current.goBack(before.asked, {
+                            n,
+                            wanted: (JSON.parse(paramsKey) as ParamValues)[RANGE_PARAM] as QueryWindow,
+                            busy: error instanceof ApiError && error.status === 429,
+                        });
+                    } else if (
                         error instanceof ApiError &&
                         error.status === 429 &&
                         shown?.asked === paramsKey &&
@@ -302,6 +356,7 @@ function OpenDashboard({ id }: { id: string }) {
                         // Asked too often, or too much at once: what shows stays, and says so.
                         setRun({ ...shown, answer: keepAll(shown.answer), ...(fresh ? { refresh: n } : {}) });
                         setRunError(undefined);
+                        setRangeFailed(undefined);
                     } else {
                         setRunError(error);
                     }
@@ -321,7 +376,16 @@ function OpenDashboard({ id }: { id: string }) {
             return;
         }
         answeredKey.current = undefined;
-        runNow(false);
+        if (!latestRange.current.beforeRange(paramsKey)) {
+            runNow(false);
+            return;
+        }
+        // The run before is no longer wanted, whatever it answers.
+        latest.current += 1;
+        asking.current?.abort();
+        setRunning(true);
+        const wait = setTimeout(() => runNow(false), RANGE_WAIT_MS);
+        return () => clearTimeout(wait);
     }, [def, runNow, paramsKey]);
 
     const saveState = (body: object) => {
@@ -334,21 +398,7 @@ function OpenDashboard({ id }: { id: string }) {
     const change = (name: string, value: ParamValue) => {
         const param = def?.parameters?.find((p) => p.name === name);
         if (param?.remember === 'url') {
-            const linkedNow = { ...linked, [name]: value };
-            setSearch(
-                (current) => {
-                    const next = new URLSearchParams(current);
-                    for (const p of def?.parameters ?? []) {
-                        next.delete(paramQueryKey(p.name));
-                    }
-                    // A default value leaves the link: the shared encoder drops it.
-                    for (const [key, text] of Object.entries(paramsToQuery(def!, linkedNow))) {
-                        next.set(key, text);
-                    }
-                    return next;
-                },
-                { preventScrollReset: true },
-            );
+            setLinked({ ...linked, [name]: value });
             setChosen((current) => {
                 const { [name]: _dropped, ...rest } = current;
                 return rest;
@@ -496,6 +546,8 @@ function OpenDashboard({ id }: { id: string }) {
     const [first, ...others] = dashboard.metrics?.unrecorded ?? [];
     /** What shows from before the last refresh: the header says so and offers to try again, for every block. */
     const older = runError ? undefined : keptFigures(def, run);
+    /** Not while the range asked for next loads. */
+    const failedRange = loadingRange || runError ? undefined : rangeFailed;
     // The header's pill counts the checks people act on, not the informational ones.
     const checks = (run?.checks ?? []).filter((check) => check.severity !== 'info');
     const checksBlock = Object.entries(def.blocks).find(([, block]) => block.type === 'checks')?.[0];
@@ -508,7 +560,7 @@ function OpenDashboard({ id }: { id: string }) {
                 <>
                     {def.description}{' '}
                     <span className="text-muted-foreground">
-                        {run && !older && (
+                        {run && !older && !failedRange && (
                             <Trans
                                 t={t}
                                 i18nKey="dashboards:page.updated"
@@ -517,16 +569,28 @@ function OpenDashboard({ id }: { id: string }) {
                         )}
                         {/* Always there, so a screen reader hears it fill, once for the whole page and again after each refresh. */}
                         <span role="status" data-slot="dashboard-kept">
-                            {run && older && <KeptLine key={lastRun?.refresh} at={run.at} older={older} />}
+                            {run && failedRange && (
+                                <RangeFailedLine
+                                    key={failedRange.n}
+                                    failed={failedRange}
+                                    shown={run.params[RANGE_PARAM] as QueryWindow}
+                                    at={older?.since ?? run.at}
+                                />
+                            )}
+                            {run && older && !failedRange && (
+                                <KeptLine key={lastRun?.refresh} at={run.at} older={older} />
+                            )}
                         </span>
-                        {older && (
+                        {(older || failedRange) && (
                             <>
                                 {' '}
                                 <Button
                                     variant="link"
                                     className="h-auto min-h-0 p-0 align-baseline underline"
                                     // Read again, as Refresh does: the server's cache may still have the older figures.
-                                    onClick={() => runNow(true)}
+                                    onClick={() =>
+                                        failedRange ? change(RANGE_PARAM, failedRange.wanted) : runNow(true)
+                                    }
                                     disabled={running}
                                 >
                                     {t('dashboards:page.retry')}
@@ -593,8 +657,19 @@ function OpenDashboard({ id }: { id: string }) {
                 />
             )}
             {failing && <FailingChecks {...failing} />}
+            {range && (
+                <DateRange
+                    param={range}
+                    value={
+                        ((loadingRange ? undefined : run?.params[RANGE_PARAM]) ?? params[RANGE_PARAM]) as QueryWindow
+                    }
+                    shown={loadingRange ? (run?.params[RANGE_PARAM] as QueryWindow) : undefined}
+                    timeZone={run?.timeZone}
+                    onChange={(window) => change(RANGE_PARAM, window)}
+                />
+            )}
             <ParamBar
-                parameters={def.parameters ?? []}
+                parameters={(def.parameters ?? []).filter((param) => param !== range)}
                 values={run ? run.params : { ...lastRun?.answer.params, ...params }}
                 onChange={change}
             />

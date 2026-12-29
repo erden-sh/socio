@@ -1,0 +1,206 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import type { DashboardRunResponse } from '@socio/shared/dashboards/api';
+import { salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
+
+import { DashboardPage } from '../src/modules/dashboards/DashboardPage';
+import { ShellContext, type Shell } from '../src/shell/shell-context';
+
+// One date range for the whole dashboard: chosen over the blocks, kept in the
+// link, the figures before it shown under their own range until the new ones
+// are there, and back to it when those can't be read.
+
+declare global {
+    var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+} as unknown as typeof ResizeObserver;
+
+const LAST_30 = { last_n: { count: 30, unit: 'day' } };
+const follow = <T extends { query: object }>(block: T) => ({
+    ...block,
+    query: { ...block.query, window: { $param: 'range' } },
+});
+const { by_month, by_region, kpis } = salesDashboard.blocks;
+const definition = {
+    ...salesDashboard,
+    parameters: [
+        ...salesDashboard.parameters,
+        { name: 'range', label: 'Date range', kind: 'window', default: LAST_30, remember: 'url' },
+    ],
+    blocks: {
+        ...salesDashboard.blocks,
+        by_month: { ...follow(by_month), unverifiedWhen: ['every_region'] },
+        by_region: follow(by_region),
+        kpis: { ...kpis, query: { ...kpis.query, window: 'this_month' } },
+    },
+};
+const shell = {
+    workspace: {
+        user: { id: 'u-ada', name: 'Ada', role: 'admin' },
+        flags: { on: ['dashboards'] },
+        spaces: [],
+        dots: [],
+    },
+} as unknown as Shell;
+
+let host: HTMLDivElement;
+let root: Root;
+let router: ReturnType<typeof createMemoryRouter>;
+let runs: Array<{ range: unknown; signal: AbortSignal }>;
+let answer: (params: Record<string, unknown>) => Promise<Response> | Response;
+const ran = (params: Record<string, unknown>): DashboardRunResponse => ({
+    ...salesRun,
+    params: { ...salesRun.params, ...params } as DashboardRunResponse['params'],
+});
+
+beforeEach(async () => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    runs = [];
+    answer = (params) => Response.json(ran(params));
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+        const { pathname } = new URL(input, 'http://app.test');
+        if (pathname.endsWith('/run')) {
+            const { params } = JSON.parse(String(init!.body)) as { params: Record<string, unknown> };
+            runs.push({ range: params.range, signal: init!.signal! });
+            return answer(params);
+        }
+        const dashboard = { id: 'db1', title: 'Acme sales', spaceId: null, ownerUserId: 'u-ada', definition };
+        return Response.json(
+            pathname === '/api/dashboards/db1'
+                ? { schema: 1, dashboard: { ...dashboard, status: 'published', version: 3, updatedAt: 1 }, state: null }
+                : {},
+        );
+    });
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    router = createMemoryRouter([{ path: '/dashboards/:id', element: <DashboardPage id="db1" /> }], {
+        initialEntries: ['/dashboards/db1'],
+    });
+    act(() =>
+        root.render(
+            <ShellContext.Provider value={shell}>
+                <RouterProvider router={router} />
+            </ShellContext.Provider>,
+        ),
+    );
+    await until(() => !!rows(), 'the figures');
+});
+afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+});
+
+const wait = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+async function until(check: () => boolean, what: string) {
+    for (let i = 0; i < 200; i++) {
+        if (check()) {
+            return;
+        }
+        await wait(10);
+    }
+    throw new Error(`Timed out waiting for ${what}: ${document.body.textContent}`);
+}
+const rows = () => document.querySelector('[data-block="by_region"] tbody tr');
+const control = () => document.querySelector<HTMLButtonElement>('[data-slot="dashboard-range"] button')!;
+const still = () => document.querySelector('[data-slot="dashboard-range-shown"]')?.textContent;
+const line = () => document.querySelector('[data-slot="dashboard-kept"]')!.textContent!;
+const button = (text: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === text)!;
+const choose = async (text: string) => {
+    act(() => control().click());
+    await until(() => !!button(text), text);
+    act(() => button(text).click());
+};
+
+it('opens on its default, changes for every block at once, and goes in the link', async () => {
+    expect(control().textContent).toContain('Last 30 days');
+    expect(runs.map(({ range }) => range)).toEqual([LAST_30]);
+    // Not among the other settings.
+    expect(document.querySelector('[data-param="range"]')).toBeNull();
+    expect(document.querySelector('[data-param="channel"]')).not.toBeNull();
+    let release = () => {};
+    answer = (params) => new Promise((resolve) => (release = () => resolve(Response.json(ran(params)))));
+    await choose('Last 90 days');
+    expect(router.state.location.search).toBe('?param.range=last_90_day');
+    // The figures stay, under the range they are for.
+    expect(rows()).not.toBeNull();
+    expect(control().textContent).toContain('Last 90 days');
+    expect(still()).toBe('Loading. The figures are still for the last 30 days.');
+    await until(() => runs.length === 2, 'the run');
+    await act(async () => release());
+    await until(() => still() === undefined, 'the new figures');
+    expect(control().textContent).toContain('Last 90 days');
+    // Back at its default, the link is plain again.
+    answer = (params) => Response.json(ran(params));
+    await choose('Last 30 days');
+    await until(() => runs.length === 3 && still() === undefined, 'the default');
+    expect(router.state.location.search).toBe('');
+});
+
+it('asks only once for quick choices, and cancels the run before', async () => {
+    answer = () => new Promise(() => {});
+    await choose('This month');
+    await until(() => runs.length === 2, 'the first');
+    await choose('Last 7 days');
+    expect(runs[1]!.signal.aborted).toBe(true);
+    await choose('Last 90 days');
+    await until(() => runs.length === 3, 'the last');
+    await wait(350);
+    expect(runs.map(({ range }) => range).slice(1)).toEqual(['this_month', { last_n: { count: 90, unit: 'day' } }]);
+});
+
+it('goes back to the range it shows when another can’t be read, says so, and tries that one again', async () => {
+    answer = () => Response.json({ error: 'Too many.', code: 'http.rate_limited' }, { status: 429 });
+    await choose('Last 90 days');
+    await until(() => line() !== '', 'the line');
+    expect(line().replace(/from .*/, 'from T')).toBe(
+        'Couldn’t load the last 90 days: too much was asked for at once. The figures are for the last 30 days, from T',
+    );
+    expect(control().textContent).toContain('Last 30 days');
+    expect(still()).toBeUndefined();
+    expect(router.state.location.search).toBe('');
+    expect(rows()).not.toBeNull();
+    // Going back asks for nothing.
+    await wait(350);
+    expect(runs).toHaveLength(2);
+    answer = () => new Response('no', { status: 500 });
+    act(() => button('Try again').click());
+    await until(() => runs.length === 3 && line().startsWith('Couldn’t load the last 90 days. '), 'the other failure');
+    answer = (params) => Response.json(ran(params));
+    act(() => button('Try again').click());
+    await until(() => runs.length === 4 && line() === '', 'the figures');
+    expect(control().textContent).toContain('Last 90 days');
+    expect(router.state.location.search).toBe('?param.range=last_90_day');
+});
+
+it('takes two dates only once applied, and never backwards', async () => {
+    act(() => control().click());
+    await until(() => !!button('Apply'), 'the menu');
+    const [from, to] = [...document.querySelectorAll<HTMLInputElement>('form input[type="date"]')];
+    const type = (input: HTMLInputElement, value: string) =>
+        act(() => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+    type(from!, '2026-03-10');
+    type(to!, '2026-03-01');
+    expect(button('Apply').disabled).toBe(true);
+    expect(document.querySelector('form [role="alert"]')!.textContent).toBe('The first date is after the last.');
+    type(to!, '2026-03-31');
+    await wait(350);
+    expect(runs).toHaveLength(1);
+    act(() => button('Apply').click());
+    await until(() => runs.length === 2, 'the run');
+    expect(runs[1]!.range).toEqual({ between: ['2026-03-10', '2026-03-31'] });
+    expect(router.state.location.search).toContain('param.range=2026-03-10..2026-03-31');
+    expect(control().textContent).toMatch(/Mar 10\s–\s31, 2026/);
+});
