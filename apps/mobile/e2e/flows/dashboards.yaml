@@ -119,9 +119,10 @@ name: dashboards
 - tapOn:
     id: dashboard-param-basis-accrual
 - runFlow: common/close-sheet.yaml
+# The chips are one button, whose label has no colon: "Settings: Basis Accrual, Period …".
 - extendedWaitUntil:
     visible:
-      text: '.*Basis: Accrual.*'
+      text: '.*Basis Accrual.*'
     timeout: 30000
 - extendedWaitUntil:
     visible:
@@ -261,9 +262,13 @@ name: dashboards
       id: dashboard-not-published
     timeout: 30000
 - assertVisible:
-    text: '.*Failed. 730 rows checked, 7 unmatched.*'
-- assertVisible:
     id: dashboard-draft
+# Below the fold at the largest text size.
+- scrollUntilVisible:
+    element:
+      text: '.*Failed. 730 rows checked, 7 unmatched.*'
+    direction: DOWN
+    timeout: 30000
 - takeScreenshot: dashboards-failing-checks
 # "Ideas" again: Share to a Space… picks "A only" (Ada edits more than one Space), then Unshare takes it back.
 - runFlow: common/back.yaml
@@ -354,6 +359,9 @@ name: dashboards
     visible:
       id: dashboard-not-published
     timeout: 30000
-- assertVisible:
-    text: '.*Failed. 4 rows checked, 1 unmatched.*'
+- scrollUntilVisible:
+    element:
+      text: '.*Failed. 4 rows checked, 1 unmatched.*'
+    direction: DOWN
+    timeout: 30000
 - takeScreenshot: dashboards-not-shared
