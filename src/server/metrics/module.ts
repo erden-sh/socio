@@ -1,5 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 
+import type { Context } from 'effect';
+
 import { sqliteData } from '@socio/data/open';
 import { operationsSettingsView } from '@socio/foundation/operations/settings-view';
 
@@ -17,8 +19,16 @@ import { Metrics } from './service.js';
 
 const built = new WeakMap<DatabaseSync, Metrics>();
 
-/** The one metrics service on a workspace connection: the routes' and the agents' tools'. */
-export function metricsService({ db, services }: Pick<ModuleContext, 'db' | 'services'>): Metrics {
+/** The services it is built over. */
+export type MetricsNeeds = Audit | DataSpecs | OperationsConfig | People | WorkspaceSettings;
+
+/** The one metrics service on a workspace connection: the routes', the agents' tools' and the dashboards'. */
+export function metricsService({
+    db,
+    services,
+}: Pick<ModuleContext, 'db'> & {
+    services: { get: <I extends MetricsNeeds, S>(tag: Context.Key<I, S>) => S };
+}): Metrics {
     let service = built.get(db);
     if (!service) {
         const people = services.get(People);
