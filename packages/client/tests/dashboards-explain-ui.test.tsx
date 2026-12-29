@@ -6,7 +6,8 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
-import type { DashboardExplainResponse, ExplainedFigure } from '@socio/shared/dashboards/explain';
+import { formatDays } from '@socio/shared/dashboards/blocks';
+import type { DashboardExplainResponse, ExplainedFigure, ExplainedRecorded } from '@socio/shared/dashboards/explain';
 import type { WorkspaceState } from '@socio/shared/types';
 
 import { DashboardPage } from '../src/modules/dashboards/DashboardPage';
@@ -125,6 +126,8 @@ const explained = (answer: DashboardExplainResponse['answer'], version = 3): Das
 let host: HTMLDivElement;
 let root: Root;
 let asked: Array<{ path: string; body: Record<string, unknown>; signal?: AbortSignal | null }>;
+/** With what follows their path. */
+let addresses: string[];
 let server: {
     dashboard: DashboardResponse;
     run: DashboardRunResponse;
@@ -135,10 +138,12 @@ let server: {
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     asked = [];
+    addresses = [];
     server = { dashboard: dashboard(true), run: run(125_050), explain: () => explained(figure()) };
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
         const [path = ''] = url.split('?');
+        addresses.push(url);
         const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
         asked.push({ path, body, signal: init?.signal });
         const answer = path.endsWith('/explain')
@@ -515,6 +520,84 @@ it('says which day a level is from, that a period isn’t over, and which rows l
     await until(() => at('Charges: 2 rows') > 0, 'the rows');
     expect(at('its rows have no amounts')).toBeLessThan(at('Charges: 2 rows'));
     expect(at('Refunds: 1 row')).toBeLessThan(at('What Net sales means.'));
+});
+
+it('says when a level’s past figure was recorded, and that it can’t be worked out again', async () => {
+    const base = figure().reads[0]!;
+    const zone = 'America/New_York';
+    const past = (recorded: ExplainedRecorded, value: number | null, more: Partial<ExplainedFigure> = {}) => {
+        const read = { ...base, version: 2, kind: 'balance' as const, measures: [], leftOut: [], value, recorded };
+        const none = value === null ? { empty: 'not_sampled' as const } : {};
+        const at = Date.parse('2025-12-10T12:00:00Z');
+        server.explain = () =>
+            explained(figure({ value, at, timeZone: zone, recordedZone: zone, reads: [read], ...none, ...more }));
+        return read;
+    };
+    const top = async () => {
+        await open();
+        await until(() => !!panel()?.querySelector('.explain-figure, .explain-empty'), 'the figure');
+        const said = [...panel()!.querySelectorAll('.explain [aria-live] p')].map((p) => p.textContent);
+        const tables = panel()!.querySelectorAll('table').length;
+        await escape();
+        await until(() => !panel(), 'the panel closed');
+        return [...said.filter((words) => !/^This (?:is now|has changed)/.test(words)), tables];
+    };
+    const evening = (day: string) => ({ day, takenAt: Date.parse(`${day}T23:12:00-05:00`) });
+    const NO_ROWS = 'The rows behind it weren’t kept, so it can’t be worked out again.';
+    const DAYS = formatDays('2025-11-01', '2025-11-30');
+    await page();
+
+    past(evening('2025-11-30'), 125_050);
+    expect(await top()).toEqual([
+        '$1,251',
+        DAYS,
+        'Recorded on November 30 at 11:12 PM, with version 2 of this metric.',
+        NO_ROWS,
+        0,
+    ]);
+    // Asked so that the server knows the day is shown.
+    expect(addresses.findLast((url) => url.includes('/explain'))).toMatch(/\/explain\?levels=dated$/);
+    const RECORDED = 'Recorded on November 28 at 11:12 PM, with version 2 of this metric.';
+    past(evening('2025-11-28'), 125_050, { timeZone: 'UTC' });
+    expect(await top()).toEqual([
+        '$1,251',
+        DAYS,
+        RECORDED,
+        'November 29 and 30 weren’t recorded, so this is the last figure before them.',
+        NO_ROWS,
+        'Days are in the workspace’s time zone, Eastern Time.',
+        0,
+    ]);
+    past(evening('2025-11-29'), 125_050);
+    expect(await top()).toContain('November 30 wasn’t recorded, so this is the last figure before it.');
+    past(evening('2025-11-26'), 125_050);
+    expect((await top())[3]).toMatch(/^November 27\s–\s30 weren’t recorded/);
+    past({ notSampled: { last: '2025-11-03' } }, null);
+    expect(await top()).toEqual(['No figure: not recorded at the end of November. Last recorded November 3.', DAYS, 0]);
+    past({ notSampled: { why: 'timed_out' } }, null);
+    expect(await top()).toEqual(['Not recorded: reading it took too long.', DAYS, 0]);
+
+    // One of the two a ratio divides: the other is worked out as always.
+    const level = { ...past(evening('2025-11-28'), 8_120_000), label: 'Open orders' };
+    server.explain = () =>
+        explained(
+            figure({
+                value: 0.02,
+                at: Date.parse('2025-12-10T12:00:00Z'),
+                recordedZone: zone,
+                timeZone: zone,
+                reads: [base, level],
+                definition: base.definition,
+            }),
+        );
+    await open();
+    await until(() => panel()!.textContent!.includes('Divided by Open orders'), 'the ratio');
+    const part = panel()!.querySelector('section[aria-label="Open orders"]')!;
+    expect(part.querySelector('p')!.textContent).toBe(
+        'Open orders: $81,200, recorded on November 28 at 11:12 PM. The rows behind it weren’t kept.',
+    );
+    expect(part.querySelector('table')).toBeNull();
+    expect(panel()!.querySelector('section[aria-label="Net sales"] table')).not.toBeNull();
 });
 
 it('takes "from before" off a block it refreshed, and leaves it on one that is still busy', async () => {

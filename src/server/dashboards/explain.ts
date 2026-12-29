@@ -14,7 +14,7 @@ import {
     type ExplainedRead,
 } from '@socio/shared/dashboards/explain';
 import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-expand';
-import { mergeMetricResults } from '@socio/shared/dashboards/metric-merge';
+import { mergeMetricResults, type ReadResult } from '@socio/shared/dashboards/metric-merge';
 import { bothFilters, type MetricQueryForm } from '@socio/shared/dashboards/metric-refs';
 import { resolveBlockQuery, type ParamValues, type ResolveContext } from '@socio/shared/dashboards/resolve';
 import type { SpecCell, SpecColumn, SpecResult } from '@socio/shared/dataset-query/result';
@@ -33,7 +33,7 @@ interface Explaining {
     values: ParamValues;
     ctx: ResolveContext;
     plan: MetricPlan;
-    /** Its levels whose figure is a past one, none of them this metric's own (`DashboardRuns.pastLevels`). */
+    /** Its levels whose figure is a past one (`DashboardRuns.pastLevels`). */
     past: ReturnType<DashboardRuns['pastLevels']>;
     /** The block's query as it is written, for what it filters by. */
     query: MetricQueryForm;
@@ -158,23 +158,43 @@ export async function explainFigure(
     const reads: ExplainedRead[] = [];
     for (const { place, part, standing } of mine) {
         const { read, counted } = wholes[place]!;
-        const result = results[place]!;
+        const result: ReadResult = results[place]!;
+        const { source, time, measures = [] } = part.definition;
+        // A plugin's source has no metrics yet (`metricQuery`).
+        const { dataset, table } = source as { dataset: string; table: string };
+        const of = {
+            ...explainedMetric(standing, part),
+            kind: read.kind,
+            arithmetic: read.value,
+            data: { dataset, name: names.get(dataset) ?? dataset, table },
+            datedBy: time ? (typeof time.field === 'string' ? [time.field] : time.field.coalesce) : [],
+            definition: part.definition,
+        };
+        if (past.has(place)) {
+            // Its table says only what it is now: nothing of that is counted beside a figure from another day.
+            const { figure: kept, note, sample } = result.total!;
+            reads.push({
+                ...of,
+                recorded: sample ?? { notSampled: note && 'notSampled' in note ? note.notSampled : {} },
+                value: kept!.value,
+                ...(kept!.why ? { empty: kept!.why } : {}),
+                ...(kept!.missing ? { missing: kept!.missing } : {}),
+                measures: [],
+                leftOut: [],
+            });
+            continue;
+        }
         const leftOut = await leftOutOf(read, part);
         if (!Array.isArray(leftOut)) {
             return leftOut;
         }
         const row = wholeRow(result);
         const { value, why, missing } = readFigure(read.metric, read.kind, read, row);
-        const { source, time, measures = [] } = part.definition;
-        // A plugin's source has no metrics yet (`metricQuery`).
-        const { dataset, table } = source as { dataset: string; table: string };
         reads.push({
-            ...explainedMetric(standing, part),
-            kind: read.kind,
+            ...of,
             value,
             ...(why ? { empty: why } : {}),
             ...(missing ? { missing } : {}),
-            arithmetic: read.value,
             measures: measures.map(({ name, op }) => ({
                 name,
                 op,
@@ -182,10 +202,7 @@ export async function explainFigure(
                 unit: unitOf(result.columns.find((column) => column.name === name)),
                 rows: countIn(row, counted.get(name)),
             })),
-            data: { dataset, name: names.get(dataset) ?? dataset, table },
-            datedBy: time ? (typeof time.field === 'string' ? [time.field] : time.field.coalesce) : [],
             leftOut,
-            definition: part.definition,
         });
     }
 
@@ -212,8 +229,9 @@ export async function explainFigure(
         range: window
             ? { from: window.from, to: window.to, ...(window.partial ? { partial: true as const } : {}) }
             : null,
-        ...(reads.some(({ kind }) => kind === 'balance') ? { asOf: merged.today } : {}),
+        ...(reads.some(({ kind, recorded }) => kind === 'balance' && !recorded) ? { asOf: merged.today } : {}),
         timeZone: merged.timeZone,
+        ...(reads.some(({ recorded }) => recorded) ? { recordedZone: ctx.workspaceTimeZone } : {}),
         ...(narrowed?.ok && narrowed.spec.filter ? { filter: narrowed.spec.filter } : {}),
         reads,
         ...(definition.kind === 'ratio' ? { definition } : {}),

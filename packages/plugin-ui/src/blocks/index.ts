@@ -26,6 +26,7 @@ export {
 } from './DashboardBlocks';
 export { tableRowKey } from '@socio/shared/dashboards/blocks';
 export { DatasetViewChart, chartNumber } from './DatasetViewChart';
+export { RecordedZone, useNoteWords } from './Recorded';
 export { SeriesSwatch } from './patterns';
 export { SeriesChart, type ChartPoint, type TooltipWords } from './SeriesChart';
 export { Callout, Notes, TextBlock, BlockMarkdown, type Bindings } from './Text';

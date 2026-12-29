@@ -343,6 +343,41 @@ it('doesn’t explain the past from today’s rows, and explains what stands bes
     expect(await explained(now, 'open_orders')).toMatchObject({ status: 'ok', value: 740 });
 });
 
+it('explains a past figure by its sample, to clients that say its day', async () => {
+    const f = await world('America/New_York');
+    await f.keep('2026-11-28', 450);
+    const explained = async (query: Json, metric = 'open_orders', dated = true) =>
+        (await f.dashboards.explain('alice', await f.make(query), { block: 'b', metric } as never, undefined, dated))
+            .answer;
+    const november = { ...open, window: NOVEMBER };
+    const asked = f.runs.mock.calls.length;
+    expect(await explained(november)).toMatchObject({
+        ...{ status: 'ok', value: 450, range: { from: '2026-11-01', to: '2026-11-30' } },
+        ...{ timeZone: 'America/New_York', recordedZone: 'America/New_York' },
+        reads: [
+            {
+                ...{ metric: 'open_orders', version: 1, value: 450, measures: [], leftOut: [] },
+                recorded: { day: '2026-11-28', takenAt: 1 },
+            },
+        ],
+    });
+    // Its table, which only says what it is now, isn't asked, and today isn't its day.
+    expect(f.runs.mock.calls).toHaveLength(asked);
+    expect(await explained(november)).not.toHaveProperty('asOf');
+    expect(await explained(november, 'open_orders', false)).toEqual({
+        ...{ status: 'error', code: 'dashboards.query_failed' },
+    });
+    const october = { ...open, window: { between: ['2026-10-01', '2026-10-31'] } };
+    expect(await explained(october)).toMatchObject({
+        ...{ value: null, empty: 'not_sampled' },
+        reads: [{ value: null, recorded: { notSampled: { since: '2026-11-28' } } }],
+    });
+    // What it is now is worked out from its table, whoever asks.
+    const now = await explained({ ...open, window: OCTOBER_ON });
+    expect(now).toMatchObject({ value: 740, asOf: '2026-12-10' });
+    expect(now).not.toHaveProperty('recordedZone');
+});
+
 it('has nothing by two splits or a filter, and says which', async () => {
     const f = await world();
     await f.keep('2026-11-30', 450);

@@ -5,7 +5,7 @@
  */
 import { bucketEnd, bucketStart, type ClosedRange } from '../dataset-query/dates.js';
 import type { RecordedFigures, SpecResult, SpecRow } from '../dataset-query/result.js';
-import { dateTimeFormat } from '../locale.js';
+import { dateTimeFormat, listFormat } from '../locale.js';
 import { METRIC_SAMPLE_LIMITS, type NotSampled, type SampleNote } from '../metrics/samples.js';
 
 import type { Bucket } from './blocks.js';
@@ -32,6 +32,29 @@ export const recordedDay = (day: string, today: string, month: 'long' | 'short' 
         day: 'numeric',
         ...(day.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' }),
     }).format(utc(day));
+
+/** The days from `first` to `last` as text: "November 30", "November 29 and 30", "November 27 – 30". */
+export function daysBetween({ from, to }: ClosedRange, today: string): { days: string; count: number } {
+    const count = Math.round((utc(to) - utc(from)) / 86_400_000) + 1;
+    if (count < 2) {
+        return { days: recordedDay(to, today), count: 1 };
+    }
+    const parts = dateTimeFormat({
+        timeZone: 'UTC',
+        month: 'long',
+        day: 'numeric',
+        ...(from.slice(0, 4) === today.slice(0, 4) && to.slice(0, 4) === from.slice(0, 4) ? {} : { year: 'numeric' }),
+    }).formatRangeToParts(utc(from), utc(to));
+    if (count > 2) {
+        return { days: parts.map(({ value }) => value).join(''), count };
+    }
+    // Two days are named, in the language's order: its range, joined by its "and" instead of the dash.
+    const and = listFormat({ type: 'conjunction' })
+        .formatToParts(['1', '2'])
+        .find(({ type }) => type === 'literal')!.value;
+    const dash = parts.findIndex(({ source, value }) => source === 'shared' && /[–—-]/.test(value));
+    return { days: parts.map(({ value }, i) => (i === dash ? and : value)).join(''), count };
+}
 
 /** The day a column's figure is from, when that isn't the last of its dates. */
 export function sampledOn(recorded: RecordedFigures | undefined, column: string): string | undefined {

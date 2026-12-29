@@ -296,6 +296,16 @@
             "unknown": "No figure.",
             "not_sampled": "No figure: how much there was then wasn’t recorded."
         },
+        "recorded": {
+            "on": "Recorded on {{day}} at {{time}}, with version {{version, number}} of this metric.",
+            "gap_one": "{{days}} wasn’t recorded, so this is the last figure before it.",
+            "gap_other": "{{days}} weren’t recorded, so this is the last figure before them.",
+            "no-rows": "The rows behind it weren’t kept, so it can’t be worked out again.",
+            "none-end": "No figure: not recorded at the end of {{period}}.",
+            "none-end-period": "No figure: not recorded at the end of this period.",
+            "part": "{{label}}: {{value}}, recorded on {{day}} at {{time}}. The rows behind it weren’t kept.",
+            "part-none": "{{label}}: {{reason}}"
+        },
         "missing_one": "{{label}}: {{count, number}} row has no amount, so it isn’t counted there.",
         "missing_other": "{{label}}: {{count, number}} rows have no amount, so they aren’t counted there.",
         "unchecked": "Some rows may have no amount. They weren’t counted.",

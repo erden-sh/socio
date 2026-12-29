@@ -1448,6 +1448,8 @@ export class Dashboards {
         id: string,
         body: DashboardExplainBody,
         signal?: AbortSignal,
+        /** As `run`'s. */
+        dated = false,
     ): Promise<DashboardExplainResponse> {
         const { d, def, metrics, used, values, ctx } = await this.runnable(who, id, body.params);
         const source = blockSource(def as DashboardDefinition, body.block);
@@ -1476,8 +1478,9 @@ export class Dashboards {
         const at = this.now();
         const past = this.runs.pastLevels(who, def, run, values, ctx, at);
         const figure = run.figures.find((one) => one.metric === body.metric)!;
-        if (('read' in figure ? [figure.read] : [figure.numerator, figure.denominator]).some((i) => past.has(i))) {
-            // Worked out from the table it would be today's figure, not the one shown.
+        const own = 'read' in figure ? [figure.read] : [figure.numerator, figure.denominator];
+        if (!dated && own.some((i) => past.has(i))) {
+            // A client from before levels had a past would show the figure without its day.
             return answered({ status: 'error', code: DASHBOARD_RUN_CODES.queryFailed });
         }
         // All its reads in the time of one run, and no longer than the panel is open.

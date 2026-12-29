@@ -47,6 +47,8 @@ export interface EarlierAnswers {
 export interface ReadRow extends SpecRow {
     figure?: Figure;
     note?: SampleNote;
+    /** The sample it is of: its day, and when that was taken. */
+    sample?: { day: string; takenAt: number };
 }
 /** What one read of a plan answered: a query, or a level's samples. */
 export interface ReadResult extends SpecResult {
