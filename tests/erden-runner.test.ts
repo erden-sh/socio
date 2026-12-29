@@ -101,15 +101,22 @@ describe.skipIf(process.platform !== 'linux')('the network, from inside', () => 
         }
     });
 
-    it('stops one whose memory goes over, shared memory too', async () => {
-        // The kernel's limit for a process doesn't count this mapping.
-        const hold = `use strict; my ($n, $map) = splice @ARGV, 0, 2;
-            my $at = syscall($map+0, 0, $n+0, 3, 0x21, -1, 0); $at > 0 or die "map $!";
-            for (my $i = 0; $i < $n; $i += 4096) { syscall(${process.arch === 'x64' ? 318 : 278}, $at + $i, 1, 0) == 1 or die "fill $!" }
-            print "held"; $| = 1; print "\\n"; sleep 2; print "still here"`;
-        const command = ['perl', '-e', hold, String(64 << 20), process.arch === 'x64' ? '9' : '222'];
-        expect(await run(confined(command, LIMITS)!)).toEqual({ code: 0, out: 'held\nstill here' });
-        const { code, out } = await run(confined(command, { ...LIMITS, memory: 32 << 20 })!);
+    // The kernel's limit for a process counts neither of these.
+    it.each(['shared', 'file'])('stops one whose memory goes over, a %s mapping too', async (how) => {
+        const x64 = process.arch === 'x64';
+        // `mmap`, then `getrandom` into each page of it.
+        const hold = `use strict; my ($how, $file) = @ARGV; my $n = 16 << 20;
+            for my $i (1 .. 4) {
+                my ($flags, $fd, $f) = (0x21, -1);
+                if ($how eq 'file') { open($f, '+>', "$file$i") or die $!; truncate $f, $n; ($flags, $fd) = (1, fileno $f) }
+                my $at = syscall(${x64 ? 9 : 222}, 0, $n, 3, $flags, $fd, 0); $at > 0 or die "map $!";
+                for (my $p = 0; $p < $n; $p += 4096) { syscall(${x64 ? 318 : 278}, $at + $p, 1, 0) == 1 or die "fill $!" }
+            }
+            $| = 1; print "held\\n"; sleep 2; print "still here"`;
+        const command = ['perl', '-e', hold, how, join(dir, 'map')];
+        const limits = { ...LIMITS, fileBytes: 32 << 20 };
+        expect(await run(confined(command, limits)!)).toEqual({ code: 0, out: 'held\nstill here' });
+        const { code, out } = await run(confined(command, { ...limits, memory: 32 << 20 })!);
         expect(code).toBeNull();
         expect(out).not.toContain('still here');
     });

@@ -19,7 +19,7 @@
  * itself and all it started when one is wrong:
  * - The server is still there. A server that is killed can't stop anything.
  * - Their memory together. The kernel's own limit for a process leaves out
- *   memory it shares, and a container can't make a group with a limit.
+ *   memory it shares or maps from a file, and a container can't make a group with a limit.
  */
 
 /** The program's exit status when it couldn't shut the network. */
@@ -71,7 +71,7 @@ sub held {
         my $line = <$stat> // next;
         $line =~ /^.*\) \S \d+ (\d+) /s && $1 == $$ or next;
         open(my $status, '<', "/proc/$pid/status") or next;
-        /^(?:RssAnon|RssShmem|VmSwap):\s+(\d+)/ and $kb += $1 while <$status>;
+        /^(?:VmRSS|VmSwap):\s+(\d+)/ and $kb += $1 while <$status>;
     }
     return $kb * 1024;
 }
