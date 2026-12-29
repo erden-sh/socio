@@ -79,6 +79,9 @@ function fakeSource(options: { version?: number } = {}) {
     let offline = false;
     let refuse: DashboardSourceError | null = null;
     let runVersion: number | null = null;
+    let detailDown = false;
+    /** Holds definition reads until let go. */
+    let holdRead: Promise<void> | null = null;
     let detailVersion: number | null = null;
     /** Holds the next run's answer until it is let go. */
     let holdRun: Promise<void> | null = null;
@@ -94,6 +97,9 @@ function fakeSource(options: { version?: number } = {}) {
         },
         async read(_id, tag): Promise<DashboardRead> {
             calls.read.push(tag);
+            if (holdRead !== null) {
+                await holdRead;
+            }
             if (offline) {
                 throw new DashboardSourceError('offline', 'no answer');
             }
@@ -121,7 +127,7 @@ function fakeSource(options: { version?: number } = {}) {
         },
         async detail(_id, body) {
             calls.detail.push(body);
-            if (offline) {
+            if (offline || detailDown) {
                 throw new DashboardSourceError('offline', 'no answer');
             }
             return { ...salesDetail, version: detailVersion ?? version };
@@ -164,6 +170,20 @@ function fakeSource(options: { version?: number } = {}) {
             holdRun = new Promise<void>((resolve) => {
                 release = () => {
                     holdRun = null;
+                    resolve();
+                };
+            });
+            return release;
+        },
+        detailDown: (on: boolean) => {
+            detailDown = on;
+        },
+        /** Holds definition reads until the returned function is called. */
+        holdReads: () => {
+            let release = () => {};
+            holdRead = new Promise<void>((resolve) => {
+                release = () => {
+                    holdRead = null;
                     resolve();
                 };
             });
@@ -509,6 +529,69 @@ describe('catching up after no answer', () => {
         expect(await reader.catchUp()).toBe(false);
         expect(fake.calls.run).toHaveLength(0);
         await vi.waitFor(() => expect(reader.state().details[at]?.status).toBe('ready'));
+        reader.close();
+    });
+
+    it('is behind while an open row is, and reads only the row again', async () => {
+        const { fake, reader, later } = await offlineReader({
+            dashboard: dashboard(3, { params: {}, open: { by_region: ['West'] } }),
+        });
+        const status = () => reader.state().details[detailKey('by_region', 'West')]?.status;
+        await vi.waitFor(() => expect(status()).toBe('failed'));
+        fake.offline(false);
+        fake.detailDown(true);
+        expect(await reader.catchUp()).toBe(true);
+        expect(reader.state().error).toBeNull();
+        expect(reader.behind()).toBe(true);
+        expect(reader.outage()).toBe(0);
+        const { read, run } = fake.calls;
+        const asked = [read.length, run.length];
+        later(RUN_REUSE_MS * 2);
+        fake.detailDown(false);
+        expect(await reader.catchUp()).toBe(false);
+        expect(status()).toBe('ready');
+        expect([read.length, run.length]).toEqual(asked);
+        expect(reader.outage()).toBe(1);
+        reader.close();
+    });
+
+    it('takes over a pull to refresh made while it reads: one run, and that one fresh', async () => {
+        const { fake, reader } = await offlineReader();
+        fake.offline(false);
+        const reads = fake.calls.read.length;
+        const release = fake.holdReads();
+        const catching = reader.catchUp();
+        await vi.waitFor(() => expect(fake.calls.read).toHaveLength(reads + 1));
+        const pulled = reader.refresh();
+        release();
+        await Promise.all([catching, pulled]);
+        expect(fake.calls.read).toHaveLength(reads + 1);
+        expect(fake.calls.run).toEqual([expect.objectContaining({ fresh: true })]);
+        reader.close();
+    });
+
+    it('runs a pull made while its own run is out after it, so the fresh run is the one shown', async () => {
+        const { fake, reader } = await offlineReader();
+        fake.offline(false);
+        const release = fake.holdRuns();
+        const catching = reader.catchUp();
+        await vi.waitFor(() => expect(fake.calls.run).toHaveLength(1));
+        const pulled = reader.refresh();
+        release();
+        await Promise.all([catching, pulled]);
+        expect(fake.calls.run).toHaveLength(2);
+        expect(fake.calls.run[1]).toMatchObject({ fresh: true });
+        expect(reader.state().run?.at).toBe(5_002);
+        reader.close();
+    });
+
+    it('counts an outage a pull to refresh ended', async () => {
+        const { fake, reader } = await offlineReader();
+        expect(await reader.catchUp()).toBe(true);
+        expect(reader.outage()).toBe(0);
+        fake.offline(false);
+        await reader.refresh();
+        expect(reader.outage()).toBe(1);
         reader.close();
     });
 

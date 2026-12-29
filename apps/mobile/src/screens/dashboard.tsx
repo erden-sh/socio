@@ -113,10 +113,11 @@ function Dashboard({ id }: { id: string }) {
         ],
     });
     const refreshControl = usePullToRefresh(() => reader?.refresh() ?? Promise.resolve());
-    useCatchUp(
-        () => reader?.behind() ?? false,
-        () => reader?.catchUp() ?? Promise.resolve(false),
-    );
+    useCatchUp({
+        behind: () => reader?.behind() ?? false,
+        outage: () => reader?.outage() ?? 0,
+        read: () => reader?.catchUp() ?? Promise.resolve(false),
+    });
     // The chips label the figures shown (the shown run's settings); the sheet shows a choice whose run is out.
     const rows = paramRows(parameters, state.params);
     const choices = paramRows(parameters, state.asked ?? state.params);

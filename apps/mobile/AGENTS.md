@@ -1133,7 +1133,8 @@ fake server and a real `cache.db` (`node:sqlite`):
   answers, and a refusal clears it.
   **After no answer** (or a 5xx; for the list, any failure but a refusal, as its line says) the list and an open dashboard read again by themselves as soon as the
   server answers anything (`useCatchUp`, `catch-up.ts`: the scheduler's `onAnswered`), only in view, one read
-  at a time, and less often while that read alone keeps failing. A dashboard does what opening does, so a
+  at a time (a pull to refresh meanwhile joins it), and less often while that read alone keeps failing, until
+  that outage ends. An open row that got no answer is read again too. A dashboard does what opening does, so a
   run under `RUN_REUSE_MS` old isn't repeated. Over the list one line always says when it was read
   ("Updated …", "Offline. Updated …"), in place, so the rows don't move as it changes: keep both short. It
   is no live region; going offline is announced once, a new time never. `tests/sync/catch-up.test.ts`.
