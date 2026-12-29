@@ -41,7 +41,7 @@ Dashboards can stop a publish when a check fails, go back to draft or out of the
 
 ### New
 
-- **Home (early access):** Home shows what waits on you, where you left off and what is coming up, with a box to ask your socio. Drag and stretch blocks, add more from a live gallery, switch to a free canvas, or tell your socio how you want it; it proposes and you keep. It is off by default: an admin turns it on in Settings, Early access (for everyone, roles or people). A person's layout is saved in their preferences only once they change it. (socio-196)
+- **Home (early access):** Home shows what waits on you, where you left off and what is coming up, with a box to ask your socio. Drag and stretch blocks, add more from a live gallery, switch to a free canvas, or tell your socio how you want it; it proposes and you keep. It is off by default: an admin turns it on in Settings, Early access (for everyone, roles or people). A person's layout is saved in their preferences only once they change it. Web app only. (socio-196)
 
 - **Checks that block publishing:** a dashboard check can be set to block publishing when it fails (`onFail`). Two new kinds of check: whether the data is up to date (`fresh`) and the share of the data that has a problem (`share`). (socio-118)
 
