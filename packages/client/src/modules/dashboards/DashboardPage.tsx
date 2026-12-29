@@ -367,6 +367,7 @@ export function DashboardPage({ id }: { id: string }) {
         );
     }
     const { dashboard } = loaded;
+    const [first, ...others] = dashboard.metrics?.unrecorded ?? [];
     // The header's pill counts the checks people act on, not the informational ones.
     const checks = (run?.checks ?? []).filter((check) => check.severity !== 'info');
     const checksBlock = Object.entries(def.blocks).find(([, block]) => block.type === 'checks')?.[0];
@@ -437,7 +438,14 @@ export function DashboardPage({ id }: { id: string }) {
                     {t('dashboards:page.draft')}
                 </p>
             )}
-            {dashboard.metrics?.unrecorded && <UnrecordedMetrics metrics={dashboard.metrics.unrecorded} />}
+            {/* It says whether the figures are up to date, so it comes with the first of them, and stays while others load. */}
+            {dashboard.metrics && first && (!!lastRun || !!runError) && (
+                <UnrecordedMetrics
+                    unrecorded={[first, ...others]}
+                    info={dashboard.metrics}
+                    run={runError ? undefined : lastRun?.answer}
+                />
+            )}
             {failing && <FailingChecks {...failing} />}
             <ParamBar
                 parameters={def.parameters ?? []}
