@@ -804,19 +804,21 @@ export class ApprovalService implements ApprovalsShape {
             }
             const result = await handler.execute(this.record(row));
             const outcome = typeof result === 'string' ? result : result.outcome;
+            const unknown = typeof result !== 'string' && !!result.unknown;
             await this.uow.run(
                 async () => {
                     await this.repos.requests.recordExecution(
                         row.id,
                         outcome.slice(0, 300),
                         typeof result === 'string' ? undefined : result.undoData,
+                        unknown,
                     );
                     await this.audit(
                         row.userId,
                         row.dotId,
                         row.capability,
                         row.id,
-                        'executed',
+                        unknown ? 'unknown' : 'executed',
                         'platform',
                         outcome.slice(0, 300),
                     );
@@ -1146,6 +1148,7 @@ export class ApprovalService implements ApprovalsShape {
                     summary: row.summary,
                     status: row.status,
                     outcome: row.outcome,
+                    ...(row.outcomeUnknown ? { outcomeUnknown: true } : {}),
                     cycleId: row.cycleId,
                 });
             }
@@ -1244,6 +1247,7 @@ export class ApprovalService implements ApprovalsShape {
             expiresAt: row.expiresAt,
             decidedAt: row.decidedAt,
             outcome: row.outcome,
+            ...(row.outcomeUnknown ? { outcomeUnknown: true } : {}),
             auto: await this.autoView(row),
             continuation: row.continuation
                 ? {

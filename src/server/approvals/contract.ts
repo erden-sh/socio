@@ -63,6 +63,8 @@ export interface ApprovalDecisionEvent {
  */
 export interface ApprovalExecution {
     outcome: string;
+    /** It was sent, and nobody knows whether it worked: neither done nor failed. The socio doesn't repeat it. */
+    unknown?: boolean;
     undoData?: unknown;
 }
 
@@ -228,6 +230,8 @@ export interface DecidedRequest {
     summary: string;
     status: ApprovalStatus;
     outcome: string | null;
+    /** Whether its action worked isn't known (`ApprovalExecution`). */
+    outcomeUnknown?: boolean;
     /** The work cycle it was asked in (CB-209), when known. */
     cycleId?: string | null;
 }

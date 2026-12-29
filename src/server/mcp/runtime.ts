@@ -7,7 +7,7 @@ import { defineTool } from '@socio/foundation/turns/define-tool';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import { MCP_LIMITS, type McpToolView } from '@socio/shared/mcp-connections';
 
-import type { ApprovalRecord, ApprovalsShape } from '../approvals/contract.js';
+import type { ApprovalExecution, ApprovalRecord, ApprovalsShape } from '../approvals/contract.js';
 
 import { withMcpClient, listMcpCatalog } from './client.js';
 import { McpConnections } from './connections.js';
@@ -19,6 +19,14 @@ import { McpOAuth } from './oauth.js';
 import { validateMcpInput } from './schema.js';
 
 const CAPABILITY = 'external.mcp';
+
+/** What the person and the socio read on the approval. Never a provider's own words, codes or credentials. */
+const DONE = (callId: string) =>
+    `External call ${callId} completed. Read its durable result with read_mcp_call_result; do not repeat the call.`;
+const TOOL_ERROR = (callId: string) =>
+    `The external tool answered with an error. Its saved result (call ${callId}) says more. Do not repeat the call.`;
+const NOT_SENT = 'It was not sent: the connection or tool needs review before a new approval.';
+const UNKNOWN = 'It isn’t known whether this worked. Check there before trying again.';
 const input = z
     .object({
         connection_id: z.string().uuid(),
@@ -189,7 +197,23 @@ export class McpRuntime implements McpToolsShape {
         await this.connections.repository.bindCall(turn.userId, payload.callId, outcome.id);
         return { ...outcome, call_id: payload.callId };
     }
-    private async execute(record: ApprovalRecord<Payload>) {
+    /**
+     * Sends the approved call, once. A tool's own error (MCP's `isError`,
+     * never a guess from its text) and a call that wasn't sent fail the
+     * request; one cut off after it was sent is neither done nor failed.
+     */
+    private async execute(record: ApprovalRecord<Payload>): Promise<ApprovalExecution> {
+        const { callId } = record.payload;
+        const ended = await this.send(record);
+        if (ended === 'unknown') {
+            return { outcome: UNKNOWN, unknown: true };
+        }
+        if (ended !== 'succeeded') {
+            throw new Error(ended === 'failed' ? TOOL_ERROR(callId) : NOT_SENT);
+        }
+        return { outcome: DONE(callId) };
+    }
+    private async send(record: ApprovalRecord<Payload>): Promise<'succeeded' | 'failed' | 'unknown' | 'not_sent'> {
         const { payload, userId, dotId, threadId } = record;
         this.access(userId, dotId, threadId);
         const { row, tool } = this.reviewed(userId, dotId, payload);
@@ -303,14 +327,15 @@ export class McpRuntime implements McpToolsShape {
                     this.access(userId, dotId, threadId);
                     this.reviewed(userId, dotId, payload);
                     scoped.signal.throwIfAborted();
+                    const state = response.isError ? 'failed' : 'succeeded';
                     await this.connections.repository.endCall(
                         userId,
                         stored.id,
-                        response.isError ? 'failed' : 'succeeded',
+                        state,
                         JSON.stringify(result),
                         Date.now(),
                     );
-                    return `External call ${stored.id} ${response.isError ? 'returned a tool error' : 'completed'}. Read its durable result with read_mcp_call_result; do not repeat the call.`;
+                    return state;
                 },
             );
         } catch {
@@ -323,10 +348,7 @@ export class McpRuntime implements McpToolsShape {
                     Date.now(),
                 );
             }
-            // Never echo provider errors, codes or credentials into approval history.
-            return attempted
-                ? `External call ${stored.id} has an unknown outcome. It may have changed external data. It will not be replayed; verify it with the provider.`
-                : `External call ${stored.id} was not sent. The connection or tool needs review before a new approval.`;
+            return attempted ? 'unknown' : 'not_sent';
         } finally {
             scoped.release();
         }

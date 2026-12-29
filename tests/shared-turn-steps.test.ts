@@ -234,6 +234,7 @@ function everyKey(): Set<string> {
             for (const [args, result] of [
                 [{}, {}],
                 [FULL_ARGS, FULL_RESULT],
+                [FULL_ARGS, { uploaded: 1, reused: 0, failed: 1 }],
                 ...VARIANTS.map((variant) => [variant, {}]),
             ] as const) {
                 const label = toolLabel(name, args, result, done);
@@ -289,6 +290,8 @@ it('reads in en-US as the labels read before they were keys (socio-149)', () => 
     expect(en(toolLabel('space_media_upload', { files: ['a'] }, {}, true)).detail).toBe('1 file');
     expect(en(toolLabel('space_media_upload', { files: ['a', 'b'] }, {}, true)).detail).toBe('2 files');
     expect(en(toolLabel('space_media_upload', {}, {}, true)).detail).toBe('files');
+    const partly = { uploaded: 2, reused: 1, failed: 2 };
+    expect(en(toolLabel('space_media_upload', { files: ['a'] }, partly, true)).detail).toBe('3 of 5 files');
     expect(en(toolLabel('read_space_page', {}, {}, false))).toMatchObject({ verb: 'Reading', detail: 'a page' });
     expect(en(toolLabel('rename_space', { name: 'Ops' }, {}, true)).detail).toBe('to “Ops”');
     expect(en(toolLabel('data_drop_index', { table: 'orders' }, {}, true)).detail).toBe('from orders');

@@ -38,6 +38,8 @@ export interface ApprovalRequest {
     status: ApprovalStatus;
     decidedVia: ApprovalView['decidedVia'];
     outcome: string | null;
+    /** The action was sent and nobody knows whether it worked. */
+    outcomeUnknown?: boolean;
     createdAt: number;
     expiresAt: number;
     decidedAt: number | null;
@@ -172,7 +174,7 @@ export interface ApprovalRequestRepository {
     /** Expires a pending request; false when it was not pending. */
     expire(id: string, at: number, outcome?: string): Promise<boolean>;
     /** The approved action's line and what undoing it needs (none: undefined). */
-    recordExecution(id: string, outcome: string, undoData: unknown): Promise<void>;
+    recordExecution(id: string, outcome: string, undoData: unknown, unknown?: boolean): Promise<void>;
     recordOutcome(id: string, outcome: string): Promise<void>;
     /** The approved action failed: the request is `failed`, with why. */
     recordFailure(id: string, outcome: string): Promise<void>;

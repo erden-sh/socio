@@ -6,6 +6,7 @@ import type { SchemaSet } from '@socio/data/migrate';
 import type { PluginManifest } from '@socio/shared/plugins/plugins';
 import type { User } from '@socio/shared/types';
 
+import { pluginTool } from '../../src/server/plugins/bundle-types.js';
 import type { BundledPlugin, PluginContext, PluginToolDefinition } from '../../src/server/plugins/bundled.js';
 import { bundledPlugins } from '../../src/server/plugins/bundled.js';
 import { PluginToolError } from '../../src/server/plugins/errors.js';
@@ -91,7 +92,7 @@ function find(ctx: PluginContext, args: Record<string, unknown>) {
 }
 
 export const agendaTools: PluginToolDefinition[] = [
-    {
+    pluginTool({
         name: 'list_events',
         description: 'List the agenda’s events.',
         permission: 'agenda:read',
@@ -102,8 +103,8 @@ export const agendaTools: PluginToolDefinition[] = [
             const rows = ctx.db.prepare('SELECT * FROM agenda_events ORDER BY startAt').all() as unknown as Row[];
             return { events: rows.map((row) => view(ctx, row)) };
         },
-    },
-    {
+    }),
+    pluginTool({
         name: 'create_event',
         description: 'Add an event; the same source and sourceId updates it instead.',
         permission: 'agenda:write',
@@ -167,8 +168,8 @@ export const agendaTools: PluginToolDefinition[] = [
                 );
             return { outcome: 'created', event: view(ctx, row) };
         },
-    },
-    {
+    }),
+    pluginTool({
         name: 'update_event',
         description: 'Change an event’s title, by id or by source and sourceId.',
         permission: 'agenda:write',
@@ -181,8 +182,8 @@ export const agendaTools: PluginToolDefinition[] = [
             ctx.db.prepare('UPDATE agenda_events SET title=? WHERE id=?').run(title, row.id);
             return { outcome: 'updated', event: view(ctx, { ...row, title }) };
         },
-    },
-    {
+    }),
+    pluginTool({
         name: 'delete_event',
         description: 'Delete an event, by id or by source and sourceId.',
         permission: 'agenda:write',
@@ -194,7 +195,7 @@ export const agendaTools: PluginToolDefinition[] = [
             ctx.db.prepare('DELETE FROM agenda_events WHERE id=?').run(row.id);
             return { deleted: row.id };
         },
-    },
+    }),
 ];
 
 export const agendaManifest: PluginManifest = {

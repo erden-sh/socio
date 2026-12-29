@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 
 import type { DotTurn } from '@socio/foundation/turns/turn';
+import { toolOutcome } from '@socio/shared/runs/turn-steps';
 
 import { sqliteApprovals } from '../src/server/approvals/services.js';
 import { McpConnections } from '../src/server/mcp/connections.js';
@@ -116,7 +117,8 @@ it('requires human approval even with persisted bypass/auto and preserves comple
     expect(view.details).toContain('Complete arguments: {"limit":2}');
     await expect(f.approvals.decide(pending.id, 'bob', true)).rejects.toThrow('not found');
     const result = await f.approvals.decide(pending.id, 'alice', true);
-    expect(result.outcome).toContain('completed');
+    expect(result).toMatchObject({ status: 'approved', outcome: expect.stringContaining('completed') });
+    expect(result.outcomeUnknown).toBeUndefined();
     expect(f.calls()).toHaveLength(1);
     expect(JSON.parse(f.calls()[0].body).params.arguments).toEqual({ limit: 2 });
     const saved = f.runtime.result('alice', f.dot.id, pending.call_id);
@@ -159,10 +161,38 @@ it('rejects invalid arguments before planning, and stale grant/catalog approvals
     });
     f.provider.tools[0].description = 'Changed after consent';
     const outcome = await f.approvals.decide(changed.id, 'alice', true);
-    expect(outcome.outcome).toContain('not sent');
+    expect(outcome).toMatchObject({ status: 'failed', outcome: expect.stringContaining('not sent') });
     expect(f.calls()).toHaveLength(0);
     expect(f.connections.get('alice', f.row.id).state).toBe('review');
     expect(f.connections.grants('alice', f.row.id)).toEqual([]);
+});
+it('fails an approval by the tool’s own error flag, never by its text', async () => {
+    for (const isError of [true, false]) {
+        const f = await fixture(),
+            original = f.provider.network.request!;
+        f.provider.network.request = async (url, address, init, signal) => {
+            const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
+            if (body?.method === 'tools/call') {
+                const result = { isError, content: [{ type: 'text', text: 'Error: order 7 failed.' }] };
+                return Response.json({ jsonrpc: '2.0', id: body.id, result });
+            }
+            return original(url, address, init, signal);
+        };
+        const pending = await f.runtime.request(f.turn, {
+            connection_id: f.row.id,
+            tool: 'read_records',
+            arguments: { limit: 1 },
+        });
+        const view = await f.approvals.decide(pending.id, 'alice', true);
+        expect(view.status).toBe(isError ? 'failed' : 'approved');
+        expect(view.outcome).toContain(isError ? 'The external tool answered with an error.' : 'completed');
+        // What the tool said is in the saved result only, and reading it is no failure.
+        expect(view.outcome).not.toContain('order 7');
+        const saved = f.runtime.result('alice', f.dot.id, pending.call_id);
+        expect(saved.state).toBe(isError ? 'failed' : 'succeeded');
+        expect(saved.text).toContain('order 7');
+        expect(toolOutcome(JSON.stringify(saved), false).state).toBe('done');
+    }
 });
 it('records unknown delivery without resending on authorization failures or restart', async () => {
     for (const status of [401, 403, 500]) {
@@ -191,7 +221,15 @@ it('records unknown delivery without resending on authorization failures or rest
             arguments: { limit: 1 },
         });
         const outcome = await f.approvals.decide(pending.id, 'alice', true);
-        expect(outcome.outcome).toContain('unknown outcome');
+        // Neither done nor failed: it may have worked.
+        expect(outcome).toMatchObject({
+            status: 'approved',
+            outcomeUnknown: true,
+            outcome: 'It isn’t known whether this worked. Check there before trying again.',
+        });
+        const events = f.workspace.db.prepare('SELECT event FROM approval_audit WHERE requestId = ?').all(pending.id);
+        expect(events).toContainEqual({ event: 'unknown' });
+        expect(events).not.toContainEqual({ event: 'executed' });
         expect(outcome.outcome).not.toContain('provider-private-token');
         expect(attempts).toBe(1);
         expect(f.runtime.result('alice', f.dot.id, pending.call_id)).toMatchObject({
