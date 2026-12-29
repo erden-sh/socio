@@ -121,7 +121,7 @@ export function snap(rect: Rect, others: readonly Rect[], reach: number): { x: n
     return { x: along('x'), y: along('y'), guides };
 }
 
-/** The zoom the canvas goes between: the least shows the widest and tallest a layout can be stored. */
+/** The zoom the canvas goes between by hand. */
 export const ZOOM = { least: 0.01, most: 2 };
 
 /** How far in from each edge of the canvas its floating controls reach. */
@@ -135,18 +135,33 @@ export interface Clear {
 export const MARGIN = 48;
 const AROUND: Clear = { top: MARGIN, right: MARGIN, bottom: MARGIN, left: MARGIN };
 
-/** The part of a view so big that nothing covers: never narrower or lower than a sliver. */
+/**
+ * The part of a view so big that nothing covers, however little that leaves:
+ * what is fitted gets smaller rather than lying under a control.
+ */
 export function openView(width: number, height: number, clear: Clear = AROUND) {
-    const w = Math.max(120, width - clear.left - clear.right);
-    const h = Math.max(120, height - clear.top - clear.bottom);
+    const w = Math.max(1, width - clear.left - clear.right);
+    const h = Math.max(1, height - clear.top - clear.bottom);
     return { x: clear.left, y: clear.top, w, h };
 }
 
 /** The camera that shows all of `all` in the open part of a view, at full size at most. */
 export function fitCamera(all: Rect, width: number, height: number, clear: Clear = AROUND) {
     const open = openView(width, height, clear);
-    const z = Math.max(ZOOM.least, Math.min(1, open.w / all.w, open.h / all.h));
+    // No floor: the zoom by hand stops at ZOOM.least, what must all be seen does not.
+    const z = Math.min(1, open.w / all.w, open.h / all.h);
     return { x: open.x + (open.w - all.w * z) / 2 - all.x * z, y: open.y - all.y * z, z };
+}
+
+/** The camera that brings `rect` to the middle of the open part, at `zoom` or smaller if it needs that. */
+export function revealCamera(rect: Rect, width: number, height: number, clear: Clear, zoom: number) {
+    const open = openView(width, height, clear);
+    const z = Math.min(zoom, fitCamera(rect, width, height, clear).z);
+    return {
+        x: open.x + open.w / 2 - (rect.x + rect.w / 2) * z,
+        y: open.y + open.h / 2 - (rect.y + rect.h / 2) * z,
+        z,
+    };
 }
 
 export function bounds(rects: readonly Rect[]): Rect {

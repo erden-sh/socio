@@ -87,6 +87,8 @@ export interface ErdenProjectCheck {
     status: 'passed' | 'failed' | 'unfinished' | 'not_checked';
     /** With `failed`. `params` names what each is about: a word (`about`), a property, a rule, a file and its line. */
     problems: SpecProblem[];
+    /** With `passed` or `failed`: what Erden passed over, such as a property nothing declares. Show them with `passed` too. */
+    notes: SpecProblem[];
 }
 
 export const ERDEN_PROJECT_CODES = {

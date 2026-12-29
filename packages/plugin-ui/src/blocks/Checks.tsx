@@ -197,6 +197,8 @@ function reasonText(t: (key: string, options?: Record<string, unknown>) => strin
             return t('blocks:checks.reason_source_unavailable');
         case 'rate_limited':
             return t('blocks:checks.reason_rate_limited');
+        case 'busy':
+            return t('blocks:checks.reason_busy');
         case 'query_failed':
             return t('blocks:checks.reason_query_failed');
         case 'nothing_to_check':

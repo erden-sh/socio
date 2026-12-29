@@ -13,6 +13,7 @@ import {
 } from '@socio/shared/dashboards/api';
 import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
 import type { DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
+import { keepAll, keepFigures, type ShownRun } from '@socio/shared/dashboards/kept';
 import { paramQueryKey, paramsFromQuery, paramsToQuery } from '@socio/shared/dashboards/params';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
@@ -84,6 +85,12 @@ function queueSave(person: string, id: string, save: () => Promise<unknown>) {
  * Open table rows are saved to their state too.
  */
 export function DashboardPage({ id }: { id: string }) {
+    // Another person in the shell starts over: nothing the one before read is shown, or kept, for them.
+    const person = useShell().workspace.user.id;
+    return <OpenDashboard key={`${person} ${id}`} id={id} />;
+}
+
+function OpenDashboard({ id }: { id: string }) {
     const { t } = useTranslation(['dashboards']);
     const errorText = useErrorText(['dashboards']);
     const [search, setSearch] = useSearchParams();
@@ -94,7 +101,7 @@ export function DashboardPage({ id }: { id: string }) {
     const [loadError, setLoadError] = useState<unknown>();
     const [chosen, setChosen] = useState<ParamValues>({});
     /** The latest run's answer, with the settings it was asked for (`paramsKey`). */
-    const [lastRun, setRun] = useState<{ answer: DashboardRunResponse; asked: string }>();
+    const [lastRun, setRun] = useState<{ answer: ShownRun; asked: string }>();
     const [runError, setRunError] = useState<unknown>();
     const [running, setRunning] = useState(false);
     const [open, setOpen] = useState<Record<string, string[]>>({});
@@ -188,6 +195,8 @@ export function DashboardPage({ id }: { id: string }) {
             ? lastRun.answer
             : undefined;
 
+    const lastShown = useRef(lastRun);
+    lastShown.current = lastRun;
     /** The run being asked for: a newer one, or leaving the page, cancels it, so the server stops reading for it. */
     const asking = useRef<AbortController>(undefined);
     /** Until the page is left: what its rows' details are read for. */
@@ -242,18 +251,31 @@ export function DashboardPage({ id }: { id: string }) {
                         const key = JSON.stringify({ ...latestLinked.current, ...kept });
                         answeredKey.current = key;
                         setChosen(kept);
-                        setRun({ answer, asked: key });
+                        setRun((last) => ({ answer: keepFigures(last?.answer, answer), asked: key }));
                     } else {
-                        setRun({ answer, asked: paramsKey });
+                        setRun((last) => ({ answer: keepFigures(last?.answer, answer), asked: paramsKey }));
                     }
                     setRunError(undefined);
                     setRunning(false);
                 },
                 (error: unknown) => {
-                    if (n === latest.current && !signal.aborted) {
-                        setRunError(error);
-                        setRunning(false);
+                    if (n !== latest.current || signal.aborted) {
+                        return;
                     }
+                    const shown = lastShown.current;
+                    if (
+                        error instanceof ApiError &&
+                        error.status === 429 &&
+                        shown?.asked === paramsKey &&
+                        shown.answer.version === shownVersion.current
+                    ) {
+                        // Asked too often, or too much at once: what shows stays, and says so.
+                        setRun({ ...shown, answer: keepAll(shown.answer) });
+                        setRunError(undefined);
+                    } else {
+                        setRunError(error);
+                    }
+                    setRunning(false);
                 },
             );
         },
@@ -474,6 +496,7 @@ export function DashboardPage({ id }: { id: string }) {
                           },
                       }
                     : {})}
+                onRetry={() => runNow(false)}
                 loadDetail={loadDetail}
                 open={open}
                 onOpen={openRows}

@@ -231,7 +231,7 @@ export function DataTable(props: DataTableProps) {
                                                     ) : (
                                                         name
                                                     )}
-                                                    {rowPartial(row, undefined) && (
+                                                    {rowPartial(row) && (
                                                         <Mark tone="partial">{t('blocks:mark.partial')}</Mark>
                                                     )}
                                                     {row.unverified && (
@@ -358,7 +358,7 @@ function DetailRows({
                     <th scope="row">
                         <span className="row-label">
                             {bucketLabel(row.values[named.column] ?? null, named.bucket, 'full')}
-                            {rowPartial(row, undefined) && <Mark tone="partial">{t('blocks:mark.partial')}</Mark>}
+                            {rowPartial(row) && <Mark tone="partial">{t('blocks:mark.partial')}</Mark>}
                             {row.unverified && <Mark tone="warning">{t('blocks:mark.unverified')}</Mark>}
                         </span>
                     </th>
