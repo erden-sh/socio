@@ -30,7 +30,7 @@ const DRAFT_NOTE =
     'This is a draft only the person you act for sees, until they publish it. Tell them where to find it; don’t publish it for them.';
 
 /** A write's answer: its result, or a refusal the agent can act on; else as the read tools answer. */
-function written<T extends object>(work: () => T | Promise<T>) {
+function written<const T extends object>(work: () => T | Promise<T>) {
     return guarded(work);
 }
 

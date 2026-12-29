@@ -82,6 +82,7 @@
             "bypassed": "Approved by bypass",
             "executed": "Done",
             "failed": "Failed",
+            "unknown": "Result unknown",
             "policy_changed": "Policy changed",
             "auto_approved": "Approved by auto review",
             "auto_denied": "Denied by auto review",

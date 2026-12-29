@@ -1128,7 +1128,15 @@ export class DataSpace implements DataSpaceShape {
         // A data API token's is the token's, attributed to its maker.
         const api = actor.kind !== 'system' && apiToken(actor) ? actor.apiToken : undefined;
         // A plugin page's read is the person's, through the plugin (step 15).
-        const through = actor.kind === 'user' && actor.plugin !== undefined ? `through plugin:${actor.plugin}` : '';
+        // Socio's own, on a schedule, isn't something the person did.
+        const through =
+            actor.kind !== 'user'
+                ? ''
+                : actor.plugin !== undefined
+                  ? `through plugin:${actor.plugin}`
+                  : actor.scheduled
+                    ? 'by Socio, on a schedule'
+                    : '';
         const detail = through ? (fields.detail ? `${through}: ${fields.detail}` : through) : fields.detail;
         // Queued behind another chain's unit of work, if one is open (CB-110).
         this.repos.audit.record({
@@ -5595,11 +5603,17 @@ export class DataSpace implements DataSpaceShape {
         sql: string,
         params: Array<string | number | null>,
         plugin?: string,
+        scheduled?: true,
     ): Promise<QueryResult & { dataset: string; datasetId: string }> {
         let actor: Extract<DataActor, { kind: 'user' | 'dot' }>;
         let row: DatasetRow;
         if (typeof who === 'string') {
-            actor = { kind: 'user', userId: who, ...(plugin !== undefined ? { plugin } : {}) };
+            actor = {
+                kind: 'user',
+                userId: who,
+                ...(plugin !== undefined ? { plugin } : {}),
+                ...(scheduled ? { scheduled } : {}),
+            };
             row = this.readableBy(actor, id);
         } else {
             actor = who;

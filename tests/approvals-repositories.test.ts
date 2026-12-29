@@ -168,6 +168,13 @@ it('stores a request’s JSON as written and decides it once', async () => {
         outcome: 'Done.',
         undoData: { id: 7 },
     });
+    expect((await repos.requests.byId('chat'))?.outcomeUnknown).toBeUndefined();
+    await repos.requests.recordExecution('plain', 'Not known.', undefined, true);
+    expect(await repos.requests.byId('plain')).toMatchObject({
+        status: 'approved',
+        outcome: 'Not known.',
+        outcomeUnknown: true,
+    });
     await repos.requests.recordFailure('chat', 'It broke.');
     expect(await repos.requests.byId('chat')).toMatchObject({
         status: 'failed',

@@ -5,8 +5,11 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { migrate } from '@socio/data/migrate';
 import type { DotTurn } from '@socio/foundation/turns/turn';
-import { APPROVAL_CAPABILITIES } from '@socio/shared/approvals';
+import { APPROVAL_CAPABILITIES, approvalCardId } from '@socio/shared/approvals';
+import { lightToolResult } from '@socio/shared/chat/chat-history';
 import type { Page } from '@socio/shared/pages/page-library';
+import { toolLabel } from '@socio/shared/runs/tool-labels';
+import { toolOutcome } from '@socio/shared/runs/turn-steps';
 import type { Space } from '@socio/shared/types';
 
 import { SPACE_UPLOAD_LIMITS } from '../src/server/media/contract.js';
@@ -51,7 +54,11 @@ interface Result {
     reused?: number;
     failed?: number;
     results?: FileResult[];
-    approval?: { status: string; id: string };
+    missing?: Array<{ path: string; error: string }>;
+    next?: string;
+    status?: string;
+    message?: string;
+    approval?: { id: string };
 }
 
 async function fixture() {
@@ -134,7 +141,7 @@ it('uploads on the person’s approval, serves readers only, and stops when acce
     };
     // Manual policy: nothing is shared until Ada approves.
     const asked = await f.upload('ada', args);
-    expect(asked.approval?.status).toBe('pending_approval');
+    expect(asked.status).toBe('pending_approval');
     expect(asked.complete).toBe(false);
     expect(asked.results!.map((item) => item.status)).toEqual(['waiting_for_approval', 'waiting_for_approval']);
     await f.platform.approvals.decide(asked.approval!.id, 'ada', true);
@@ -203,7 +210,8 @@ it('reports each file, and checks content rather than names or declared types', 
     });
     expect(result.complete).toBe(false);
     expect(result.uploaded).toBe(1);
-    expect(result.failed).toBe(8);
+    // The file listed twice isn't one of them.
+    expect(result.failed).toBe(7);
     const [ok, html, text, svg, huge, secret, traversal, missing, twice] = result.results!;
     expect(ok).toMatchObject({ ok: true, kind: 'image' });
     for (const item of [html, text, svg]) {
@@ -241,7 +249,7 @@ it('refuses people who can’t edit the Space, Spaces the socio can’t use, and
     await f.platform.approvals.decide(asked.approval!.id, 'ada', true);
     await f.put('ada', 'import/photo.png', pngOf(64, 3));
     const changed = await f.upload('ada', { spaceId: f.space.id, files: [{ path: 'import/photo.png' }] });
-    expect(changed.approval?.status).toBe('pending_approval');
+    expect(changed.status).toBe('pending_approval');
     expect(changed.approval?.id).not.toBe(asked.approval!.id);
 });
 
@@ -329,6 +337,47 @@ it('moves an uploaded PDF’s link with its page, so the new Space’s readers o
     expect((await f.fetchAs('nina', pdf!.url!)).status).toBe(404);
 });
 
+it('says which files are missing, and fails only when none was stored', async () => {
+    const f = await fixture();
+    const line = (files: string[], result: unknown) => {
+        const { detail } = toolLabel('space_media_upload', { files }, result as Record<string, unknown>, true);
+        return { state: toolOutcome(JSON.stringify(result), false).state, detail };
+    };
+    const some = { key: 'chat.tools:space-media-upload.some' };
+    await f.put('ada', 'import/photo.png', PNG);
+    await f.put('ada', 'import/notes.txt', Buffer.from('Plain text.'));
+    const paths = ['import/photo.png', 'import/notes.txt', 'import/gone.png', 'import/photo.png'];
+    const args = { spaceId: f.space.id, files: paths.map((path) => ({ path })) };
+    // Waiting for the person: the chat finds the card, and nothing is missing yet.
+    const asked = await f.upload('ada', args);
+    expect(approvalCardId(asked)).toBe(asked.approval!.id);
+    expect(asked.missing).toBeUndefined();
+    expect(line(paths, asked)).toMatchObject({ state: 'done', detail: { values: { count: 4 } } });
+
+    await f.platform.approvals.decide(asked.approval!.id, 'ada', true);
+    // One stored, two not; the file listed twice counts once.
+    const partly = await f.upload('ada', args);
+    expect(partly).toMatchObject({ complete: false, uploaded: 1, reused: 0, failed: 2 });
+    expect(partly.missing!.map((file) => file.path)).toEqual(['import/notes.txt', 'import/gone.png']);
+    expect(partly.next).toContain('which files are missing');
+    expect(partly.results![3]).toMatchObject({ ok: false, status: 'duplicate' });
+    expect(line(paths, partly)).toEqual({ state: 'done', detail: { ...some, values: { stored: 1, count: 3 } } });
+    // The counts are kept in a stored chat's short copy.
+    expect(line(paths, JSON.parse(lightToolResult(JSON.stringify(partly))))).toEqual(line(paths, partly));
+
+    await f.policy('bypass');
+    const none = await f.upload('ada', { ...args, files: args.files.slice(1, 3) });
+    expect(none).toMatchObject({ status: 'failed', uploaded: 0, failed: 2 });
+    expect(none.message).toBe(`None of the 2 files were uploaded. ${none.missing![0]!.error}`);
+    expect(line(paths.slice(1, 3), none)).toEqual({
+        state: 'failed',
+        detail: { ...some, values: { stored: 0, count: 2 } },
+    });
+    const twice = await f.upload('ada', { ...args, files: [args.files[0], args.files[0]] });
+    expect(twice).toMatchObject({ complete: true, reused: 1, failed: 0 });
+    expect(twice.missing).toBeUndefined();
+});
+
 it('adds the upload columns to media embeds, keeping every row (media 7)', () => {
     const db = new DatabaseSync(':memory:');
     cleanup.push(() => db.close());
@@ -389,7 +438,7 @@ it('lists every file of a full batch on the approval card', async () => {
         files.push({ path: `import/scan-${i + 1}.png` });
     }
     const asked = await f.upload('ada', { spaceId: f.space.id, files });
-    expect(asked.approval?.status).toBe('pending_approval');
+    expect(asked.status).toBe('pending_approval');
     const view = await f.platform.approvals.get(asked.approval!.id, 'ada');
     expect(view.details[0]).toMatch(/Everyone who can read the Space/);
     for (let i = 0; i < files.length; i++) {
@@ -434,7 +483,7 @@ it('asks again when a reused asset’s copy is deleted while the call runs (revi
         return save(...args);
     }) as never);
     const again = await f.upload('ada', args);
-    expect(again.approval?.status).toBe('pending_approval');
+    expect(again.status).toBe('pending_approval');
     expect(again.results![0]).toMatchObject({ ok: false, status: 'waiting_for_approval' });
 });
 

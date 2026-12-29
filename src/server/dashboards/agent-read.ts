@@ -1,3 +1,5 @@
+import { DataError } from '@socio/foundation/dataspace/data-error';
+import { errorParamsOf } from '@socio/foundation/http/error-body';
 /**
  * The read-only data tools' work (CB-452, step 13), without a transport:
  * connected agents' MCP tools (`data:read`) and, next, socios' tools call
@@ -9,8 +11,7 @@
  * query preview at `PREVIEW_ROWS` rows, and every preview at
  * `PREVIEW_BYTES` of JSON, long text cut first, then rows.
  */
-import { DataError } from '@socio/foundation/dataspace/data-error';
-import { errorParamsOf } from '@socio/foundation/http/error-body';
+import type { WhenRead } from '@socio/foundation/turns/define-tool';
 import { FORMAT_HELP } from '@socio/shared/dashboards/agent-docs';
 import {
     DASHBOARD_AGENT_CODES,
@@ -266,15 +267,16 @@ export function refusalOf(error: unknown): Refusal | undefined {
 }
 
 /** A not-found or a refusal the agent can relay; anything else is the tool's generic failure. */
-export async function guarded<T extends object>(
+export async function guarded<const T extends object>(
     work: () => T | Promise<T>,
-): Promise<(T | Refusal) & { untrusted: string }> {
+): Promise<WhenRead<T, (T | Refusal) & { untrusted: string }>> {
+    type Given = WhenRead<T, (T | Refusal) & { untrusted: string }>;
     try {
-        return finished<T | Refusal>(await work());
+        return finished<T | Refusal>(await work()) as Given;
     } catch (error) {
         const refused = refusalOf(error);
         if (refused) {
-            return finished<Refusal>(refused);
+            return finished<Refusal>(refused) as Given;
         }
         throw error;
     }

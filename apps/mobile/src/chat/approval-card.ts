@@ -112,13 +112,16 @@ export function statusLine(status: ApprovalStatus, via: DecidedVia): Words {
 export type BadgeTone = 'waiting' | 'approved' | 'other';
 
 /** The badge: its line and tone. An undone automatic approval says so first. */
-export function statusBadge(view: Pick<ApprovalView, 'status' | 'decidedVia' | 'auto'>): {
+export function statusBadge(view: Pick<ApprovalView, 'status' | 'decidedVia' | 'auto' | 'outcomeUnknown'>): {
     text: Words;
     tone: BadgeTone;
 } {
     const tone: BadgeTone = view.status === 'pending' ? 'waiting' : view.status === 'approved' ? 'approved' : 'other';
     if (view.auto?.undoneAt) {
         return { text: UNDONE, tone: 'other' };
+    }
+    if (view.outcomeUnknown) {
+        return { text: approvals('status.unknown'), tone: 'other' };
     }
     return { text: statusLine(view.status, view.decidedVia ?? 'none'), tone };
 }
@@ -507,8 +510,8 @@ export interface ApprovalCardView {
     readonly title: Words;
     readonly badge: { readonly text: Words; readonly tone: BadgeTone };
     readonly body: ApprovalBody;
-    /** What the decision came to, in the server's words (a failure in red). */
-    readonly outcome: { readonly text: string; readonly failed: boolean } | null;
+    /** What the decision came to, in the server's words (a failure in red, one nobody knows in plain text). */
+    readonly outcome: { readonly text: string; readonly tone: 'failed' | 'unknown' | 'quiet' } | null;
     /** The auto review: its verdict and reason (shared's `autoReasonLine`, as the web shows it). */
     readonly auto: { readonly lead: Words; readonly reason: string } | null;
     /** "Nothing happens until you decide. Expires …", or the decided line. */
@@ -584,7 +587,12 @@ export function approvalCardView(
         title,
         badge,
         body: approvalBody(view),
-        outcome: view.outcome ? { text: view.outcome, failed: view.status === 'failed' } : null,
+        outcome: view.outcome
+            ? {
+                  text: view.outcome,
+                  tone: view.status === 'failed' ? 'failed' : view.outcomeUnknown ? 'unknown' : 'quiet',
+              }
+            : null,
         auto: auto ? { lead: autoLead(auto.verdict), reason: autoReasonLine(auto) } : null,
         line: waiting ? untilLine(view.expiresAt) : decidedLine(view),
         notice: blocked ?? unconfirmed ?? notice,

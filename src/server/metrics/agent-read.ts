@@ -5,6 +5,7 @@
  * cut, and nothing a person's screen needs is in them.
  */
 import { DataError } from '@socio/foundation/dataspace/data-error';
+import type { WhenRead } from '@socio/foundation/turns/define-tool';
 import type { EmptyReason, MissingAmounts } from '@socio/shared/dataset-query/result';
 import type { QueryWindow } from '@socio/shared/dataset-query/spec';
 import { formatCell } from '@socio/shared/dataset-views/format';
@@ -105,14 +106,17 @@ export const refusal = (error: MetricError | DataError): { outcome: ToolRefusal;
 });
 
 /** The work's answer, or a refusal the agent can act on; anything else is the tool's own failure. */
-export async function answered<Answer extends object>(work: () => Promise<Answer>) {
+export async function answered<const Answer extends object>(
+    work: () => Promise<Answer>,
+): Promise<WhenRead<Answer, (Answer | ReturnType<typeof refusal>) & { untrusted: string }>> {
+    type Given = WhenRead<Answer, (Answer | ReturnType<typeof refusal>) & { untrusted: string }>;
     try {
-        return { ...(await work()), untrusted: METRIC_UNTRUSTED };
+        return { ...(await work()), untrusted: METRIC_UNTRUSTED } as Given;
     } catch (error) {
         if (!(error instanceof MetricError || error instanceof DataError) || !REFUSED.includes(error.status)) {
             throw error;
         }
-        return { ...refusal(error), untrusted: METRIC_UNTRUSTED };
+        return { ...refusal(error), untrusted: METRIC_UNTRUSTED } as Given;
     }
 }
 

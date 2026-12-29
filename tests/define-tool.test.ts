@@ -12,6 +12,10 @@ import { z } from 'zod';
 
 import { defineTool, type OutsideAnswer } from '@socio/foundation/turns/define-tool';
 
+import { guarded } from '../src/server/dashboards/agent-read.js';
+import { answered } from '../src/server/metrics/agent-read.js';
+import { pluginTool, type PluginToolDefinition } from '../src/server/plugins/bundle-types.js';
+
 const tool = { name: 'file_it', description: 'Files it.', parameters: z.object({ title: z.string() }) };
 
 /** Where tools are used: only here does an answer the list lacks fail to compile. */
@@ -93,6 +97,54 @@ it('refuses, when compiled, an answer whose words the type lost on the way', () 
     const pending: { status: 'approved' | 'pending'; outcome: string } = { status: 'pending', outcome: 'Waits.' };
     // @ts-expect-error -- a status that says neither done nor refused leaves its text unread
     uses(defineTool({ ...tool, execute: async () => pending }));
+});
+
+it('refuses, when compiled, a lost answer that a helper adds fields to', async () => {
+    const some = async (): Promise<object> => ({ outcome: 'nope' });
+    const record = async (): Promise<Record<string, unknown>> => ({ outcome: 'nope' });
+    const unlisted = async () => ({ outcome: 'nope' as const });
+    // The metrics tools' helper, then the dashboard tools'.
+    uses(defineTool({ ...tool, execute: () => answered(async () => row) }));
+    uses(defineTool({ ...tool, execute: () => answered(word) }));
+    // @ts-expect-error -- an object that doesn't say its fields
+    uses(defineTool({ ...tool, execute: () => answered(some) }));
+    // @ts-expect-error -- fields of any name and type
+    uses(defineTool({ ...tool, execute: () => answered(record) }));
+    // @ts-expect-error -- a word the list lacks
+    uses(defineTool({ ...tool, execute: () => answered(unlisted) }));
+    uses(defineTool({ ...tool, execute: () => guarded(async () => row) }));
+    uses(defineTool({ ...tool, execute: () => guarded(word) }));
+    // @ts-expect-error -- an object that doesn't say its fields
+    uses(defineTool({ ...tool, execute: () => guarded(some) }));
+    // @ts-expect-error -- fields of any name and type
+    uses(defineTool({ ...tool, execute: () => guarded(record) }));
+    // @ts-expect-error -- a word the list lacks
+    uses(defineTool({ ...tool, execute: () => guarded(unlisted) }));
+    expect(await answered(word)).toMatchObject({ outcome: 'filed' });
+});
+
+it('checks a plugin’s tools the same way', () => {
+    const plugin = {
+        name: 'file_event',
+        description: 'Files it.',
+        permission: 'agenda:write',
+        input: {},
+        annotations: { readOnlyHint: false, destructiveHint: false },
+    };
+    const some = async (): Promise<object> => ({ outcome: 'nope' });
+    const record = async (): Promise<Record<string, unknown>> => ({ outcome: 'nope' });
+    const gives = (...tools: PluginToolDefinition[]) => tools.map((one) => one.name);
+    expect(gives(pluginTool({ ...plugin, run: word }), pluginTool({ ...plugin, run: async () => row }))).toHaveLength(
+        2,
+    );
+    // @ts-expect-error -- a word the list lacks
+    gives(pluginTool({ ...plugin, run: async () => ({ outcome: 'nope' }) }));
+    // @ts-expect-error -- an object that doesn't say its fields
+    gives(pluginTool({ ...plugin, run: some }));
+    // @ts-expect-error -- fields of any name and type
+    gives(pluginTool({ ...plugin, run: record }));
+    // @ts-expect-error -- not made by `pluginTool`, so not checked
+    gives({ ...plugin, run: record });
 });
 
 it('never casts the result, which would skip the check', () => {
