@@ -6,6 +6,7 @@ import { expect, it } from 'vitest';
 import { createI18n } from '@socio/i18n';
 import type { Dictionary } from '@socio/i18n/keys';
 import { pseudoDictionary } from '@socio/i18n/pseudo';
+import { lightToolResult } from '@socio/shared/chat/chat-history';
 import {
     LABELED_TOOLS,
     sayToolLine,
@@ -55,6 +56,14 @@ it('tells how a tool step ended from its result', () => {
     expect(toolOutcome(undefined, true)).toEqual({ state: 'running' });
     expect(toolOutcome(undefined, false)).toEqual({ state: 'stopped' });
     expect(toolOutcome('{"rows":[]}', false)).toEqual({ state: 'done' });
+    // A refusal did nothing, also in a chat opened again, whose long results come as previews.
+    for (const outcome of ['error', 'conflict', 'not_found']) {
+        const refusal = JSON.stringify({ outcome, message: 'Not saved.', problems: [{ path: '$', message: 'x' }] });
+        for (const result of [refusal, lightToolResult(refusal)]) {
+            expect(toolOutcome(result, false)).toEqual({ state: 'failed', message: 'Not saved.' });
+        }
+    }
+    expect(toolOutcome('{"outcome":"filed"}', false)).toEqual({ state: 'done' });
     // A nonzero exit is not a success.
     expect(toolOutcome(JSON.stringify({ exitCode: 1, stderr: 'File not found' }), false)).toEqual({
         state: 'failed',
@@ -180,6 +189,7 @@ const FULL_ARGS: Args = {
     prefix: 'notes/',
     search_queries: ['otters'],
     objective: 'otters',
+    words: 'otters',
     url: 'https://example.com/a',
     skill_name: 'charts',
     app: 'crm',

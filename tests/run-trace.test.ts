@@ -551,6 +551,13 @@ it('reads a tool result’s outcome without keeping its payload', () => {
         outcome: 'error',
         error: 'exit_code',
     });
+    // A dashboard tool's refusal: its code, never its words.
+    expect(resultOutcome({ outcome: 'conflict', code: 'dashboards.conflict', message: SECRET })).toEqual({
+        outcome: 'error',
+        error: 'dashboards.conflict',
+    });
+    expect(resultOutcome({ outcome: 'not_found', message: SECRET })).toEqual({ outcome: 'error', error: 'not_found' });
+    expect(resultOutcome({ outcome: 'filed' })).toEqual({ outcome: 'ok' });
     expect(resultOutcome({ status: 'denied' })).toEqual({
         outcome: 'refused',
         error: 'denied',
