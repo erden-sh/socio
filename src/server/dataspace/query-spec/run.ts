@@ -97,6 +97,8 @@ export interface SpecRunSources {
         params: Array<string | number | null>,
         /** A plugin's page asking for the person (step 15), named in the audit. */
         plugin?: string,
+        /** Socio's own, on a schedule: named in the audit too. */
+        scheduled?: true,
     ): Promise<QueryResult & { datasetId: string }>;
 }
 
@@ -215,6 +217,7 @@ export class QueryBudget {
     private rate = new Map<string, number[]>();
     private analyticalRate = new Map<string, number[]>();
     private dashboardRate = new Map<string, number[]>();
+    private scheduledRate = new Map<string, number[]>();
     constructor(
         readonly perMinute = 120,
         readonly analyticalPerMinute = 30,
@@ -226,7 +229,20 @@ export class QueryBudget {
          * one analytical minute, shared with every other surface.
          */
         readonly dashboardPerMinute = 600,
+        /**
+         * Socio's own scheduled reads, the whole workspace's together: they
+         * never spend a person's minute, and can't crowd out what people ask.
+         */
+        readonly scheduledPerMinute = 120,
+        /** Of those, on analytical tables. */
+        readonly scheduledAnalyticalPerMinute = 10,
     ) {}
+    chargeScheduled(analytical: boolean, now: number = Date.now()) {
+        this.limit(this.scheduledRate, this.scheduledPerMinute, 'all', now);
+        if (analytical) {
+            this.limit(this.scheduledRate, this.scheduledAnalyticalPerMinute, 'analytical', now);
+        }
+    }
     chargeDashboard(userId: string, now: number = Date.now()) {
         this.limit(this.dashboardRate, this.dashboardPerMinute, userId, now);
     }
@@ -300,7 +316,8 @@ export class SpecRunner {
      * The answer, or the spec's problems. Throws the data space's errors (404, 429, 504 …).
      * `who`: a person's id, or a reader. A connected agent's or a socio's
      * run is recorded as the `agent` surface (a socio's with the `socio`
-     * asker), never with who asked.
+     * asker), never with who asked. A scheduled reader's shares no answer
+     * with the person's own, and isn't kept for anyone.
      */
     async run(
         who: string | DataReader,
@@ -412,7 +429,15 @@ export class SpecRunner {
         });
         const version = this.sources.datasetVersion(userId, source.dataset);
         // The plan too: names, labels and windows shape the answer, and the statement doesn't hold them.
-        const key = JSON.stringify([source.dataset, version, userId, compiled.sql, compiled.params, compiled.plan]);
+        const scheduled = reader.kind === 'user' && reader.scheduled;
+        const key = JSON.stringify([
+            source.dataset,
+            version,
+            scheduled ? { scheduled: userId } : userId,
+            compiled.sql,
+            compiled.params,
+            compiled.plan,
+        ]);
         const timing = (
             entry: { readMs: number; rows: number; bytes: number; truncated: boolean },
             cached: boolean,
@@ -465,13 +490,17 @@ export class SpecRunner {
             );
             return reused(entry.result, 'shared spec run');
         }
-        if (surface === 'dashboard') {
-            this.budget.chargeDashboard(userId, started);
+        if (scheduled) {
+            this.budget.chargeScheduled(engine === 'duckdb', started);
         } else {
-            this.budget.charge(userId, started);
-        }
-        if (engine === 'duckdb') {
-            this.budget.chargeAnalytical(userId, started);
+            if (surface === 'dashboard') {
+                this.budget.chargeDashboard(userId, started);
+            } else {
+                this.budget.charge(userId, started);
+            }
+            if (engine === 'duckdb') {
+                this.budget.chargeAnalytical(userId, started);
+            }
         }
         // One query, shared by whoever asks for it meanwhile: it stops when every one of them has gone.
         const abort = new AbortController();
@@ -483,11 +512,17 @@ export class SpecRunner {
                       compiled.sql,
                       compiled.params,
                       plugin,
+                      ...(scheduled ? ([scheduled] as const) : []),
                   )
                 : this.sources.query(
                       reader.kind === 'dot'
                           ? reader
-                          : { kind: 'user', userId, ...(plugin !== undefined ? { plugin } : {}) },
+                          : {
+                                kind: 'user',
+                                userId,
+                                ...(plugin !== undefined ? { plugin } : {}),
+                                ...(scheduled ? { scheduled } : {}),
+                            },
                       source.dataset,
                       compiled.sql,
                       compiled.params,
@@ -498,7 +533,9 @@ export class SpecRunner {
             .then((raw): Entry => {
                 const result = shapeResult(compiled, raw, people, this.now());
                 const entry: Entry = { at: this.now(), bytes: JSON.stringify(raw.rows).length, result };
-                this.store(key, entry);
+                if (!scheduled) {
+                    this.store(key, entry);
+                }
                 timing({ readMs: raw.ms, rows: raw.rows.length, bytes: entry.bytes, truncated: raw.truncated }, false);
                 return entry;
             })
