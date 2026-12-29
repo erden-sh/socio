@@ -335,6 +335,9 @@ it('takes another metric under a lost one’s name only when the person says so'
     expect(again.dashboard).toMatchObject({ version: 2, definition: sales() });
     expect((f.ids() as Array<{ versionId: string }>)[0]!.versionId).not.toBe(before!.versionId);
     expect((await update(f, again, sales())).dashboard.version).toBe(2);
+    // An answer from before it still means the lost one, however late it is drawn.
+    expect((await shown(f, saved)).metrics!.names).toEqual({ gross_sales: { version: 1, gone: true } });
+    expect((await shown(f, again)).metrics!.names).toMatchObject({ gross_sales: { meaning: 'Something else.' } });
 });
 
 it('reads as the plain dashboard every client draws, and to edit as it was saved', async () => {
@@ -457,6 +460,22 @@ it('tells who can’t read a metric’s data which table that is, as for any blo
         ours: { status: 'error', code: 'dashboards.query_failed' },
         count: { status: 'ok' },
     });
+});
+
+it('names to a socio the table it doesn’t reach, though its person does', async () => {
+    const f = await fixture();
+    await published(f, flow(f.ledger));
+    await published(f, refunds(f.sales));
+    await published(f, rate());
+    const definition = dashboard(
+        { rate: tiles({ metric: 'refund_rate', window: 'this_month' }, 'refund_rate') },
+        { metrics: { refund_rate: { version: 1 } } },
+    );
+    const saved = await create(f, definition);
+    const { sources } = (await shown(f, saved)).definition as { sources: Record<string, { dataset: string }> };
+    const [ledger] = Object.entries(sources).find(([, { dataset }]) => dataset === f.ledger)!;
+    const { blocks } = await f.dashboards.run(f.socio, saved.dashboard.id, {});
+    expect(blocks.rate).toEqual({ status: 'no_access', source: ledger });
 });
 
 it('still draws the rest when a metric is gone, and says which one', async () => {

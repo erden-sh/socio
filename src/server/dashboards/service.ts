@@ -283,6 +283,11 @@ const forWhom = (d: StoredDashboardSummary) => d.createdFor ?? d.ownerUserId;
 export class Dashboards {
     private now: () => number;
     private runs: DashboardRuns;
+    /**
+     * The metrics each answered dashboard was saved over, of the same read: a save since may mean others.
+     * Beside the answer, since nobody is told their ids; without them its metrics read as gone.
+     */
+    private answered = new WeakMap<object, readonly SavedMetric[]>();
     private validations = new RateLimits(DASHBOARD_LIMITS.validationsPerMinute, 60_000);
 
     constructor(private ports: DashboardsPorts) {
@@ -474,10 +479,14 @@ export class Dashboards {
             .map((may) => (may ? 1 : 0))
             .join('');
         const etag = `W/"${[d.id, d.version, d.status, stateTag, rights].join('.')}"`;
+        const dashboard = { ...summary, definition: d.definition };
+        if (d.metrics) {
+            this.answered.set(dashboard, d.metrics);
+        }
         return {
             answer: {
                 schema: DASHBOARDS_SCHEMA,
-                dashboard: { ...summary, definition: d.definition },
+                dashboard,
                 state: state ? { params: state.params, open: state.open } : null,
             },
             etag,
@@ -495,7 +504,7 @@ export class Dashboards {
         whole: boolean,
     ): Promise<DashboardResponse['dashboard']> {
         const { definition } = dashboard;
-        const reading = await this.reading(userId, dashboard.id, definition);
+        const reading = await this.reading(userId, definition, this.answered.get(dashboard));
         const shown = whole ? definition : readerForm(reading?.expanded.definition ?? definition);
         return shown === definition && !reading
             ? dashboard
@@ -507,20 +516,17 @@ export class Dashboards {
     }
 
     /** A definition's metrics for who may open its dashboard; undefined without any. */
-    private async reading(who: string | DataReader, id: string, definition: unknown, saved?: readonly SavedMetric[]) {
+    private async reading(who: string | DataReader, definition: unknown, saved: readonly SavedMetric[] = []) {
         const { metrics } = this.ports;
         if (!metrics || !usesMetrics(definition)) {
             return undefined;
         }
-        // Saved again since `definition` was read, a reference it names otherwise reads as gone, never as another.
-        const ids = saved ?? (await this.ports.repo.get(id))?.metrics ?? [];
-        const readsDataset = (userId: string, dataset: string) => this.ports.specs.readsDataset(userId, dataset);
-        return readMetrics(metrics, readsDataset, readerOf(who), { definition, metrics: ids });
+        return readMetrics(metrics, this.ports.specs, readerOf(who), { definition, metrics: saved });
     }
 
     /** A stored definition as this server draws it, its metrics filled in, and what those answer; without `def`, it can't be read. */
-    private async readable(who: string | DataReader, { id, definition, metrics = [] }: StoredDashboard) {
-        const reading = await this.reading(who, id, definition, metrics);
+    private async readable(who: string | DataReader, { definition, metrics }: StoredDashboard) {
+        const reading = await this.reading(who, definition, metrics);
         return {
             def: readDashboardDefinition(reading?.expanded.definition ?? definition),
             metrics: reading?.answers,

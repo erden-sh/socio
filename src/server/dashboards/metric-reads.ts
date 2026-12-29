@@ -18,7 +18,7 @@ import {
 } from '@socio/shared/dashboards/metric-expand';
 import { metricDashboard, metricQueries, metricsOf, queryMetrics } from '@socio/shared/dashboards/metric-refs';
 
-import type { DataReader } from '../dataspace/contract.js';
+import type { DataReader, DataSpecsShape } from '../dataspace/contract.js';
 import type { UsedMetric } from '../metrics/contract.js';
 
 import type { StoredDashboard } from './domain/repositories.js';
@@ -58,10 +58,19 @@ function infoOf({ standing, metric, parts, archived, reads, unitChanged }: UsedM
     };
 }
 
+/** Whether `reader` itself reads a dataset: a socio or a plugin may reach less than its person. */
+function datasetsOf(specs: Pick<DataSpecsShape, 'readsDataset' | 'sources'>, reader: DataReader) {
+    if (reader.kind === 'user' && reader.plugin === undefined) {
+        return (id: string) => specs.readsDataset(reader.userId, id);
+    }
+    let reached: Set<string> | undefined;
+    return (id: string) => (reached ??= new Set(specs.sources(reader).map((source) => source.id))).has(id);
+}
+
 /** `d`, which `reader` may open, with its metrics filled in; undefined for a form this server can't read. */
 export async function readMetrics(
     { used }: Pick<DashboardMetrics, 'used'>,
-    readsDataset: (userId: string, dataset: string) => boolean,
+    specs: Pick<DataSpecsShape, 'readsDataset' | 'sources'>,
     reader: DataReader,
     d: Pick<StoredDashboard, 'definition' | 'metrics'>,
 ): Promise<MetricReading | undefined> {
@@ -79,6 +88,7 @@ export async function readMetrics(
         return [name, [...new Set([...metricsOf(def, name), ...own])]];
     });
     const expanded = expandMetricDashboard(def, new Map(found.map(([name, { metric }]) => [name, metric])));
+    const reads = datasetsOf(specs, reader);
     /** Without the data of one of its metrics a query answers as any over a table they can't read, naming that table. */
     const answerOf = (names: readonly string[], plan: MetricPlan | MetricsMissing): BlockAnswer => {
         if ('missing' in plan || names.every((name) => metrics.get(name)!.reads)) {
@@ -87,7 +97,7 @@ export async function readMetrics(
         const sources = plan.reads.map(({ query }) => query.source);
         const theirs = sources.find((name) => {
             const source = expanded.definition.sources[name];
-            return !!source && 'dataset' in source && !readsDataset(reader.userId, source.dataset);
+            return !!source && 'dataset' in source && !reads(source.dataset);
         });
         return { status: 'no_access', source: theirs ?? sources[0]! };
     };
