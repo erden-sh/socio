@@ -188,16 +188,22 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
     const run = async (query: Json) => {
         const { plan, answers } = await read(query);
         const result = mergeMetricResults(plan, answers);
-        // Every empty figure says why, and no other does.
+        // Every empty figure says why, and no other does; only one whose rows were counted together may not know.
         const figures = plan.figures.map(({ metric }) => metric);
-        const coarse = plan.reads.some((one) => one.coarse);
+        const unsure = plan.figures.flatMap((of) =>
+            ('read' in of ? [of.read] : [of.numerator, of.denominator]).some((i) => plan.reads[i]!.coarse)
+                ? [of.metric]
+                : [],
+        );
         for (const { values, empty = {} } of [
             ...result.rows,
             ...Object.values(result.subtotals ?? {}).flat(),
             { values: result.totals!, empty: result.totalsEmpty },
         ]) {
             const blank = figures.filter((metric) => values[metric] === null);
-            expect(coarse ? blank : Object.keys(empty)).toEqual(blank);
+            const why = Object.keys(empty);
+            expect(blank).toEqual(expect.arrayContaining(why));
+            expect(blank.filter((metric) => !why.includes(metric) && !unsure.includes(metric))).toEqual([]);
         }
         expect(new Set(result.columns.map(({ name }) => name))).toEqual(new Set(planColumns(plan)));
         return result;
