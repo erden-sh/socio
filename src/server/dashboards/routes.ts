@@ -97,7 +97,7 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
         };
 
     // The definition's JSON Schema, generated from the shared zod schema; an
-    // address per schema version, so an editor resolves `$schema` here.
+    // address per schema version, so an editor or a definition's `$schema` finds it here.
     const jsonSchema = JSON.stringify(dashboardDefinitionJsonSchema());
     app.get('/dashboards/schema/:file', (c) => {
         if (c.req.param('file') !== `${DASHBOARDS_SCHEMA}.json`) {

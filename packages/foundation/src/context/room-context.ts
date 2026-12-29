@@ -2,6 +2,7 @@ import type { Message } from '@ag-ui/client';
 
 import { isApprovalNote } from '@socio/shared/approvals';
 import { artifactVisibleTo } from '@socio/shared/rooms/rooms';
+import { refusedOutcome } from '@socio/shared/runs/turn-steps';
 import { SENDER_METADATA, SENDER_NAME_METADATA, TOOL_ACTOR_METADATA } from '@socio/shared/types';
 
 import { labelled, speakersOf, type Speaker } from './speakers.js';
@@ -136,7 +137,8 @@ export function resultFailed(content: unknown): boolean {
             ((parsed.error !== undefined && parsed.error !== null) ||
                 parsed.ok === false ||
                 parsed.status === 'failed' ||
-                parsed.status === 'error')
+                parsed.status === 'error' ||
+                refusedOutcome(parsed.outcome))
         );
     } catch {
         return false;

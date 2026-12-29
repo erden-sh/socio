@@ -58,6 +58,8 @@ export const MODULE_IDS = {
     dashboards: 'dashboards',
     // What a number means, once per workspace: server only until it has a screen.
     metrics: 'metrics',
+    // Erden projects kept in the workspace: server only until they have a screen.
+    erden: 'erden',
     // CB-452: the socios' help-docs tools, server only (no tables, no screen).
     helpDocs: 'help-docs',
 } as const;
