@@ -1,0 +1,434 @@
+import { useEffect, useRef, useState, type RefObject } from 'react';
+
+import { HOME_STEP, type HomeLayout, type HomeWidgetType } from '@socio/shared/home/layout';
+
+import { LISTS, listHeight, NATURAL, PLACES, ROW, rowsFit } from './blocks';
+import { boxedDoc, canvasDoc } from './documents';
+import {
+    COLUMNS,
+    columnWidth,
+    GAP,
+    pack,
+    placeDragged,
+    snap,
+    type Guide,
+    type Item,
+    type Packed,
+    type Rect,
+} from './geometry';
+import { freeId, placements } from './model';
+import { scrollerOf } from './scroller';
+
+export interface NewBlock {
+    type: HomeWidgetType;
+    config?: Record<string, unknown>;
+}
+export type Edge = 'e' | 's' | 'se' | 'w' | 'sw';
+export interface Gesture {
+    kind: 'drag' | 'resize';
+    id: string;
+    /** Where the pointer has it now. */
+    rect: Rect;
+    /** Boxed: the order the others make way for. */
+    items?: Item[];
+    guides: Guide[];
+    /** It came from the gallery and isn't on Home yet. */
+    fresh?: boolean;
+}
+
+/** Everything a running gesture reads, fresh at each pointer move. */
+export interface SurfaceNow {
+    items: Item[];
+    resting: Packed;
+    canvas: boolean;
+    width: number;
+    phone: boolean;
+    shownDoc: HomeLayout;
+    canvasRect: (id: string) => Rect;
+    /** The document with every place spelled out as it is drawn: what a change starts from. */
+    materialized: () => HomeLayout;
+}
+
+const HOLD_MS = 380;
+const DWELL_MS = 90;
+export const FOLDED = 60;
+/** The least a block can be, in px. */
+const minHeight = (type: string) => (LISTS.has(type) ? listHeight(1) : type === 'link' ? 72 : 136);
+
+/** By the gallery's rectangle: what is under the pointer is the block being held. */
+function overGalleryAt(x: number, y: number) {
+    const box = document.querySelector('[data-gallery]')?.getBoundingClientRect();
+    return !!box && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+}
+
+export function useGesture({
+    view,
+    live,
+    toWorld,
+    zoom,
+    setPending,
+    setSaid,
+    setSelected,
+    handlers,
+}: {
+    view: RefObject<HTMLDivElement | null>;
+    live: RefObject<SurfaceNow>;
+    toWorld: (clientX: number, clientY: number) => { x: number; y: number };
+    zoom: { get: () => number };
+    setPending: (layout: HomeLayout | undefined) => void;
+    setSaid: (words: string) => void;
+    setSelected: (id: string | undefined) => void;
+    handlers: {
+        add: (block: NewBlock) => void;
+        commit: (next: HomeLayout, label: string, from: HomeLayout, touched: string[], moved?: string[]) => void;
+        label: (what: 'added' | 'resized' | 'moved', type: string) => string;
+    };
+}) {
+    const [gesture, setGesture] = useState<Gesture>();
+    const active = useRef(false);
+    const run = useRef<() => void>(undefined);
+    useEffect(() => () => run.current?.(), []);
+
+    /**
+     * One gesture, from the press to the release: a drag or a stretch, of a
+     * block on Home or of one coming from the gallery. A mouse starts after a
+     * few pixels; a finger after holding still, so the page still scrolls.
+     */
+    const press = (event: React.PointerEvent, id: string | undefined, edge?: Edge, incoming?: NewBlock) => {
+        if (event.button !== 0 || active.current) {
+            return;
+        }
+        const target = event.target as HTMLElement;
+        if (!edge && !incoming && target.closest('textarea, input, select, [data-nodrag]')) {
+            return;
+        }
+        run.current?.();
+        const touch = event.pointerType === 'touch';
+        // A touch keeps talking to the element it began on, even once that is
+        // gone from the page: the scroll is stopped there.
+        const keep = (e: Event) => {
+            if (active.current) {
+                e.preventDefault();
+            }
+        };
+        if (touch) {
+            target.addEventListener('touchmove', keep, { passive: false });
+        }
+        const origin = { x: event.clientX, y: event.clientY };
+        let last = origin;
+        let session: ReturnType<typeof begin> | undefined;
+        let frame = 0;
+
+        function begin() {
+            const now = live.current;
+            let base = now.shownDoc;
+            const from = now.materialized();
+            let blockId = id!;
+            let start: Rect;
+            let others = now.resting.order;
+            if (incoming) {
+                blockId = freeId(base, incoming.type);
+                const span = PLACES[incoming.type]!.span;
+                base = {
+                    ...base,
+                    widgets: [
+                        ...base.widgets,
+                        { id: blockId, type: incoming.type, ...(incoming.config ? { config: incoming.config } : {}) },
+                    ],
+                    boxed: [...placements(base), { id: blockId, span }],
+                };
+                setPending(base);
+                const h = PLACES[incoming.type]!.h;
+                const w = span * columnWidth(now.width) + (span - 1) * GAP;
+                const world = toWorld(origin.x, origin.y);
+                start = { x: world.x - w / 2, y: world.y - 20, w: now.phone ? now.width : w, h };
+            } else {
+                start = now.canvas ? now.canvasRect(blockId) : now.resting.rects.get(blockId)!;
+            }
+            const type = base.widgets.find((widget) => widget.id === blockId)!.type;
+            const item: Item = {
+                ...(others.find((o) => o.id === blockId) ?? {
+                    id: blockId,
+                    span: PLACES[type]!.span,
+                    h: PLACES[type]!.h,
+                }),
+            };
+            if (now.phone && !edge && !incoming) {
+                const under = toWorld(origin.x, origin.y);
+                others = others.map((o) => ({ ...o, h: FOLDED }));
+                item.h = FOLDED;
+                start = { ...start, y: under.y - FOLDED / 2, h: FOLDED };
+            }
+            active.current = true;
+            document.body.style.userSelect = 'none';
+            document.body.style.cursor = edge
+                ? `${edge === 'e' || edge === 'w' ? 'ew' : edge === 's' ? 'ns' : edge === 'sw' ? 'nesw' : 'nwse'}-resize`
+                : 'grabbing';
+            const world = toWorld(origin.x, origin.y);
+            return {
+                base,
+                from,
+                id: blockId,
+                type,
+                item,
+                start,
+                grab: { x: world.x - start.x, y: world.y - start.y },
+                world,
+                others: others.filter((o) => o.id !== blockId),
+                index: undefined as number | undefined,
+                wanted: { key: '', since: 0 },
+                dwell: 0,
+                gesture: undefined as Gesture | undefined,
+                snapped: { span: item.span, x: item.x ?? 0, h: start.h },
+            };
+        }
+
+        const update = () => {
+            const s = session!;
+            const now = live.current;
+            const world = toWorld(last.x, last.y);
+            if (!edge) {
+                const free = { ...s.start, x: world.x - s.grab.x, y: world.y - s.grab.y };
+                const overGallery = incoming && overGalleryAt(last.x, last.y);
+                if (overGallery) {
+                    // Still being chosen: Home doesn't move for it until it is over Home.
+                    s.gesture = { kind: 'drag', id: s.id, rect: free, guides: [], fresh: true };
+                } else if (now.canvas) {
+                    const rest = now.items.filter((o) => o.id !== s.id).map((o) => now.canvasRect(o.id));
+                    const at = snap(free, rest, 9 / zoom.get());
+                    s.gesture = {
+                        kind: 'drag',
+                        id: s.id,
+                        rect: { ...free, x: at.x, y: at.y },
+                        guides: at.guides,
+                        fresh: !!incoming,
+                    };
+                } else {
+                    const spot = placeDragged(s.others, s.item, free, now.width, now.phone, s.index);
+                    const key = spot.items.map((o) => `${o.id}:${o.x}`).join();
+                    if (key !== s.wanted.key) {
+                        s.wanted = { key, since: performance.now() };
+                        clearTimeout(s.dwell);
+                        s.dwell = window.setTimeout(update, DWELL_MS + 5);
+                    }
+                    // Until the hand has stayed on a new place a moment, the others stay put.
+                    const settled = !s.gesture?.items || performance.now() - s.wanted.since >= DWELL_MS;
+                    if (settled) {
+                        s.index = spot.index;
+                    }
+                    const items = settled ? spot.items : s.gesture!.items;
+                    s.gesture = { kind: 'drag', id: s.id, rect: free, items, guides: [], fresh: !!incoming };
+                }
+            } else {
+                const dx = world.x - s.world.x;
+                const dy = world.y - s.world.y;
+                const column = columnWidth(now.width);
+                const col = s.item.x ?? 0;
+                const east = edge === 'e' || edge === 'se';
+                const west = edge === 'w' || edge === 'sw';
+                const south = edge === 's' || edge === 'se' || edge === 'sw';
+                const widest = now.canvas ? 2000 : east ? now.width - s.start.x : s.start.x + s.start.w;
+                const least = now.canvas ? 220 : 3 * column + 2 * GAP;
+                const w = Math.max(least, Math.min(widest, s.start.w + (east ? dx : west ? -dx : 0)));
+                const h = south && !NATURAL.has(s.type) ? Math.max(minHeight(s.type), s.start.h + dy) : s.start.h;
+                const rect = { x: west ? s.start.x + s.start.w - w : s.start.x, y: s.start.y, w, h };
+                const span = Math.max(3, Math.min(COLUMNS, Math.round((w + GAP) / (column + GAP))));
+                const rows = Math.min(20, rowsFit(h + ROW / 2));
+                const tall = !south
+                    ? s.item.h
+                    : LISTS.has(s.type)
+                      ? listHeight(rows)
+                      : Math.round(h / HOME_STEP) * HOME_STEP;
+                s.snapped = {
+                    span: west ? Math.min(span, col + s.item.span) : Math.min(span, COLUMNS - col),
+                    x: west ? Math.max(0, col + s.item.span - span) : col,
+                    h: tall,
+                };
+                const item = { id: s.id, x: s.snapped.x, span: s.snapped.span, h: tall };
+                // What was above stays above; the rest makes room below.
+                const above = s.others.filter((o) => now.resting.rects.get(o.id)!.y < s.start.y);
+                const below = s.others.filter((o) => now.resting.rects.get(o.id)!.y >= s.start.y);
+                s.gesture = { kind: 'resize', id: s.id, rect, items: [...above, item, ...below], guides: [] };
+            }
+            setGesture(s.gesture);
+        };
+
+        // Near the top or bottom of the window the page scrolls on.
+        const scroll = () => {
+            if (session && !live.current.canvas) {
+                const speed =
+                    last.y < 90
+                        ? -(90 - last.y) / 5
+                        : last.y > window.innerHeight - 90
+                          ? (last.y - window.innerHeight + 90) / 5
+                          : 0;
+                const scroller = scrollerOf(view.current!);
+                const before = scroller.scrollTop;
+                if (speed && !edge) {
+                    scroller.scrollBy(0, speed);
+                    if (scroller.scrollTop !== before) {
+                        update();
+                    }
+                }
+            }
+            frame = requestAnimationFrame(scroll);
+        };
+
+        const start = () => {
+            session = begin();
+            clearTimeout(hold);
+            if (touch) {
+                navigator.vibrate?.(8);
+                setSelected(session.id);
+            }
+            update();
+            frame = requestAnimationFrame(scroll);
+        };
+        const hold = touch && !edge && !incoming ? window.setTimeout(start, HOLD_MS) : 0;
+
+        const move = (e: PointerEvent) => {
+            if (e.pointerId !== event.pointerId) {
+                return;
+            }
+            last = { x: e.clientX, y: e.clientY };
+            const far = Math.hypot(last.x - origin.x, last.y - origin.y);
+            if (session) {
+                update();
+            } else if (hold) {
+                if (far > 10) {
+                    cleanup();
+                }
+            } else if (far > 4) {
+                start();
+            }
+        };
+        const cleanup = () => {
+            clearTimeout(hold);
+            clearTimeout(session?.dwell);
+            target.removeEventListener('touchmove', keep);
+            cancelAnimationFrame(frame);
+            window.removeEventListener('pointermove', move);
+            window.removeEventListener('pointerup', up);
+            window.removeEventListener('pointercancel', cancel);
+            window.removeEventListener('keydown', escape);
+            document.body.style.userSelect = '';
+            document.body.style.cursor = '';
+            run.current = undefined;
+            // After the click that follows the release.
+            setTimeout(() => {
+                active.current = false;
+            });
+        };
+        const cancel = () => {
+            cleanup();
+            setGesture(undefined);
+            setPending(undefined);
+        };
+        const escape = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
+                cancel();
+            }
+        };
+        const up = () => {
+            const s = session;
+            cleanup();
+            if (!s?.gesture) {
+                if (incoming) {
+                    handlers.add(incoming);
+                }
+                return;
+            }
+            // The release must not open whatever was under the pointer.
+            const swallow = (e: Event) => {
+                e.preventDefault();
+                e.stopPropagation();
+            };
+            window.addEventListener('click', swallow, { capture: true, once: true });
+            setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 50);
+            const g = s.gesture;
+            setGesture(undefined);
+            setPending(undefined);
+            const over = overGalleryAt(last.x, last.y);
+            if (incoming && over) {
+                return;
+            }
+            const label = handlers.label(incoming ? 'added' : edge ? 'resized' : 'moved', s.type);
+            const now = live.current;
+            if (now.canvas) {
+                const rect = { ...g.rect };
+                if (edge && LISTS.has(s.type)) {
+                    rect.h = listHeight(Math.min(20, rowsFit(rect.h + ROW / 2)));
+                }
+                handlers.commit(canvasDoc(s.base, now.items, now.canvasRect, { id: s.id, rect }), label, s.from, [
+                    s.id,
+                ]);
+            } else {
+                const order = pack(g.items!, now.width, now.phone).order;
+                const tall = edge && !NATURAL.has(s.type) && edge !== 'e' && edge !== 'w';
+                handlers.commit(
+                    boxedDoc(
+                        s.base,
+                        order,
+                        now.phone,
+                        tall ? { id: s.id, height: s.snapped.h / HOME_STEP } : undefined,
+                    ),
+                    label,
+                    s.from,
+                    [s.id],
+                    // A stretch is no move: it never undoes one made elsewhere.
+                    edge ? [] : [s.id],
+                );
+                if (now.phone) {
+                    // The page unfolds again: stay with what was just put down.
+                    setTimeout(
+                        () =>
+                            view.current
+                                ?.querySelector(`[data-block="${s.id}"]`)
+                                ?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
+                        260,
+                    );
+                }
+            }
+            setSaid(label);
+        };
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', up);
+        window.addEventListener('pointercancel', cancel);
+        window.addEventListener('keydown', escape);
+        run.current = cancel;
+        if (edge) {
+            event.preventDefault();
+            event.stopPropagation();
+            start();
+        }
+    };
+
+    // Once a finger has a block, the page no longer scrolls under it. The
+    // listener is there from the start, or the browser takes the gesture.
+    useEffect(() => {
+        const stop = (e: TouchEvent) => {
+            if (active.current) {
+                e.preventDefault();
+            }
+        };
+        const element = view.current!;
+        element.addEventListener('touchmove', stop, { passive: false });
+        document.addEventListener('touchmove', stop, { passive: false });
+        return () => {
+            element.removeEventListener('touchmove', stop);
+            document.removeEventListener('touchmove', stop);
+        };
+    }, [view]);
+
+    useEffect(() => {
+        const away = (e: PointerEvent) => {
+            if (!(e.target as HTMLElement).closest('[data-block], [role="menu"]')) {
+                setSelected(undefined);
+            }
+        };
+        window.addEventListener('pointerdown', away);
+        return () => window.removeEventListener('pointerdown', away);
+    }, [setSelected]);
+
+    return { gesture, press, active };
+}
