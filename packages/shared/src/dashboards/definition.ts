@@ -427,30 +427,20 @@ export const shareCheck = z
         share: z
             .object({
                 source: dashboardName,
-                where: z
-                    .unknown()
-                    .describe('The condition of the rows that count against the limit, such as no region.'),
-                of: z
-                    .discriminatedUnion('op', [
-                        z.object({ op: z.literal('count') }).strict(),
-                        z
-                            .object({
-                                op: z.literal('sum'),
-                                field: z
-                                    .unknown()
-                                    .describe('A number field. Its amounts must all be positive or all negative.'),
-                            })
-                            .strict(),
-                    ])
-                    .describe('What the share is of: the rows, or the sum of a field.'),
-                max: z
-                    .number()
-                    .min(0)
-                    .lt(1, 'Write the limit as a fraction below 1: 0.02 is 2%.')
-                    .describe('The largest share that passes, as a fraction: 0.02 is 2%.'),
-                filter: z.unknown().optional().describe('The rows to look at; all when absent.'),
-                time: z.unknown().optional().describe('The date field the window reads.'),
-                window: z.unknown().optional().describe('The dates to look at; all when absent.'),
+                where: z.unknown(),
+                of: z.discriminatedUnion('op', [
+                    z.object({ op: z.literal('count') }).strict(),
+                    z
+                        .object({
+                            op: z.literal('sum'),
+                            field: z.unknown(),
+                        })
+                        .strict(),
+                ]),
+                max: z.number().min(0).lt(1, 'Write the limit as a fraction below 1: 0.02 is 2%.'),
+                filter: z.unknown().optional(),
+                time: z.unknown().optional(),
+                window: z.unknown().optional(),
             })
             .strict(),
     })
@@ -570,11 +560,25 @@ const INNER_FIELD_HELP: Record<string, string> = {
     warnWhen: 'When the tile shows a warning.',
     visibleWhen: 'When the callout shows; always, without it.',
     showExcluded: 'Show the unverified figures left out of the total, as their own row.',
+    share: 'How much of the data has a problem, as a share, and the most allowed.',
     severity: '"info" lists the check under known gaps; it never fails the status.',
     onFail: '"block" stops publishing, and saves of a published dashboard, until the check passes; "mark" (the default) stops nothing.',
 };
-/** Adds each field's words to every `properties` in the schema. */
-function describeFields(node: unknown, help: Record<string, string>): void {
+/** The fields of a check's own kind, whose names mean something else further out. */
+const CHECK_FIELD_HELP: Record<string, Record<string, string>> = {
+    share: {
+        source: 'The source to read, by its name in "sources".',
+        where: 'The condition of the rows that count against the limit, such as an empty region.',
+        of: 'What the share is of: the rows, or the sum of a field.',
+        field: 'A number field whose amounts are all positive or all negative.',
+        max: 'The largest share that passes, as a fraction below 1: 0.02 is 2%.',
+        filter: 'The rows to look at; all without it.',
+        time: 'The date field the window reads.',
+        window: 'The dates to look at; all without it.',
+    },
+};
+/** Adds each field's words to every `properties` in the schema. `inner`: the words of the fields further in. */
+function describeFields(node: unknown, help: Record<string, string>, inner = INNER_FIELD_HELP): void {
     if (!node || typeof node !== 'object') {
         return;
     }
@@ -584,10 +588,11 @@ function describeFields(node: unknown, help: Record<string, string>): void {
                 if (help[name]) {
                     field.description = help[name];
                 }
-                describeFields(field, INNER_FIELD_HELP);
+                const words = Object.hasOwn(CHECK_FIELD_HELP, name) ? { ...inner, ...CHECK_FIELD_HELP[name] } : inner;
+                describeFields(field, words, words);
             }
         } else {
-            describeFields(value, INNER_FIELD_HELP);
+            describeFields(value, inner, inner);
         }
     }
 }

@@ -1161,7 +1161,14 @@ describe('a share check', () => {
         expect(shape.required).toEqual(['source', 'where', 'of', 'max']);
         expect(shape.properties.max).toMatchObject({ minimum: 0, exclusiveMaximum: 1 });
         for (const [name, property] of Object.entries<Json>(shape.properties)) {
-            expect(name === 'source' || property.description, name).toBeTruthy();
+            expect(property.description, name).toBeTruthy();
         }
+        expect(shape.properties.of.anyOf ?? shape.properties.of.oneOf).toContainEqual(
+            expect.objectContaining({ required: ['op', 'field'] }),
+        );
+        // The words of a share's fields stay in it.
+        const count = kinds.find((k: Json) => k.properties.count).properties.count;
+        expect(count.properties.where.description).toBeUndefined();
+        expect(shape.description).toContain('share');
     });
 });
