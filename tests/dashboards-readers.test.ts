@@ -143,7 +143,7 @@ it('runs a dashboard for a socio within its grants, and for a connected agent as
     expect(asSocio.blocks.kpis).toMatchObject({ status: 'ok' });
     expect(asSocio.blocks.by_kind).toEqual({ status: 'no_access', source: 'ledger' });
     expect(asSocio.checks).toMatchObject([{ name: 'books_match', status: 'unknown' }]);
-    expect(f.service.validate(socio, definitionOf(f.granted, f.ungranted)).problems).toEqual([
+    expect((await f.service.validate(socio, definitionOf(f.granted, f.ungranted))).problems).toEqual([
         {
             path: '$.blocks.by_kind.query.source',
             message: 'You can’t read the source "ledger", so this query can’t be checked.',
