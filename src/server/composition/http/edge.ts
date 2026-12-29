@@ -26,6 +26,7 @@ import {
     DATASET_FILES_PATH,
     INTAKE_ATTACHMENTS_PATH,
 } from '../../dataspace/routes.js';
+import { ERDEN_CREATE_PATH, ERDEN_SAVE_PATH } from '../../erden/contract.js';
 import { ATTACHMENT_UPLOAD_PATH } from '../../issues/routes.js';
 import { MEDIA_UPLOAD_PATH } from '../../media/contract.js';
 import { TRANSCRIPTION_PATH } from '../../voice/contract.js';
@@ -81,8 +82,10 @@ export function mountBodyLimit(app: Hono<AppEnv>) {
                 // An intake image: its route reads it under the board's limit.
                 INTAKE_ATTACHMENTS_PATH.test(c.req.path) ||
                 // A dataset's attachment (CB-451): its route reads it under `fileMaxBytes`.
-                DATASET_FILES_PATH.test(c.req.path))) ||
-        (c.req.method === 'PUT' && DATA_UPLOAD_PATH.test(c.req.path)) ||
+                DATASET_FILES_PATH.test(c.req.path) ||
+                // An Erden project's files, as JSON: its routes allow for the escaping.
+                ERDEN_CREATE_PATH.test(c.req.path))) ||
+        (c.req.method === 'PUT' && (DATA_UPLOAD_PATH.test(c.req.path) || ERDEN_SAVE_PATH.test(c.req.path))) ||
         c.req.path.startsWith(CHAT_RUNTIME_PREFIX)
             ? next()
             : limit(c, next),

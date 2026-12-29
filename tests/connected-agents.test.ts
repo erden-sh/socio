@@ -22,6 +22,7 @@ import type { DocsCatalogShape } from '../src/server/docs/contract.js';
 import { schemas } from '../src/server/modules/index.js';
 
 import { AGENDA_ID } from './fixtures/agenda-plugin.js';
+import { expectMetricCaller } from './helpers/metrics-callers.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
 
 const SECRET = 'test-session-secret-0123456789';
@@ -1341,4 +1342,59 @@ it('offers data:read only while the dashboards flag is on for the person, and it
     expect(listed.structuredContent).toMatchObject({ sources: expect.any(Array), untrusted: expect.any(String) });
     const missing = await client.callTool({ name: 'describe_source', arguments: { source: 'ds_missing' } });
     expect(missing).toMatchObject({ isError: true, structuredContent: { outcome: 'not_found' } });
+});
+
+it('has the metric tools only while metrics are on for the person, and says nothing of them otherwise', async () => {
+    const METRIC_TOOLS = ['list_metrics', 'read_metric'];
+    /** Everything a connection tells its agent before a call, and what calling a tool by name answers. */
+    const told = async (flags: Record<string, boolean>, scope = 'data:read docs:read') => {
+        const b = await brain({ flags: { dashboards: true, ...flags } });
+        const { jar, userId } = await b.person('ada@example.com', 'Ada');
+        const tokens = await connect(b, jar, { scope });
+        const rpc = async (method: string, params: object) => {
+            const response = await b.app.request(MCP, {
+                method: 'POST',
+                headers: {
+                    authorization: `Bearer ${tokens.access_token}`,
+                    'content-type': 'application/json',
+                    accept: 'application/json, text/event-stream',
+                },
+                body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+            });
+            return { status: response.status, body: await response.text() };
+        };
+        const hello = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } };
+        return {
+            initialize: await rpc('initialize', hello),
+            tools: await rpc('tools/list', {}),
+            userId,
+            call: (name: string, input: object = { metric: 'net_sales' }) =>
+                rpc('tools/call', { name, arguments: input }),
+        };
+    };
+    const off = await told({ metrics: false });
+    expect(off.initialize.status).toBe(200);
+    expect(`${off.initialize.body}${off.tools.body}`).not.toMatch(/metric/i);
+    // Named outright, it is any unknown tool, whether or not the connection may read data.
+    const without = await told({ metrics: false }, 'pages:read');
+    for (const [connection, name] of [off, without].flatMap((one) =>
+        METRIC_TOOLS.map((tool) => [one, tool] as const),
+    )) {
+        const unknown = await connection.call('no_such_tool');
+        const hidden = await connection.call(name);
+        expect(hidden).toEqual({ ...unknown, body: unknown.body.replaceAll('no_such_tool', name) });
+    }
+
+    const on = await told({ metrics: true });
+    expect(on.initialize.body).toContain('look for a metric with list_metrics first');
+    const names = (body: string) => (JSON.parse(body) as { result: { tools: Array<{ name: string }> } }).result.tools;
+    const before = names(off.tools.body).map((tool) => tool.name);
+    expect(names(on.tools.body).map((tool) => tool.name)).toEqual([...before, ...METRIC_TOOLS]);
+    expect((await on.call('read_metric')).body).toContain('There is no such metric.');
+    await expectMetricCaller(on.call, { kind: 'user', userId: on.userId, agent: true });
+    // On, a connection that may not read data is told what it lacks, as for any tool; dashboards off hides them again.
+    expect(await (await told({ metrics: true }, 'pages:read')).call('list_metrics')).toMatchObject({ status: 403 });
+    const alone = await told({ metrics: true, dashboards: false }, 'pages:read');
+    expect(alone.tools.body).not.toMatch(/metric/i);
+    expect((await alone.call('list_metrics')).status).toBe(200);
 });

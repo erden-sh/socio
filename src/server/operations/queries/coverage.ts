@@ -156,8 +156,13 @@ function overriding<T extends object>(target: T, methods: Partial<T>): T {
  */
 export function capabilityCoverage(sources: CoverageSources, use: readonly OpsToolUse[]): OpsCoverage {
     const { tools: offered, unlisted } = offeredTools(sources);
-    const registry = sources.capabilities.list();
-    const calls = new Map(use.map((row) => [row.tool, row]));
+    // One behind a flag that is off isn't there for an admin either, nor are calls of its tools from when it was on.
+    const all = sources.capabilities.list();
+    const registry = all.filter(({ offered: to }) => !to || to(COVERAGE_ID));
+    const hidden = new Set(
+        all.flatMap((definition) => (registry.includes(definition) ? [] : (definition.tools ?? []))),
+    );
+    const calls = new Map(use.filter((row) => !hidden.has(row.tool)).map((row) => [row.tool, row]));
     const names = new Set([
         ...offered.keys(),
         ...registry.flatMap((definition) => definition.tools ?? []),

@@ -22,25 +22,35 @@ const rectOf = (layout: HomeLayout, id: string): Rect => {
     return place ?? { x: 0, y: layout.widgets.findIndex((widget) => widget.id === id) * 220, w: 480, h: 200 };
 };
 
-function surface(stored: StoredHomeLayout) {
+const pressed = (pointerType: string) => ({
+    button: 0,
+    pointerType,
+    pointerId: 1,
+    clientX: 10,
+    clientY: 10,
+    preventDefault: () => {},
+    stopPropagation: () => {},
+});
+
+function surface(stored: StoredHomeLayout, phone = false) {
     let press!: ReturnType<typeof useGesture>['press'];
     function Probe({ at }: { at: StoredHomeLayout }) {
         const doc = useLayoutDoc(at, () => {});
         const shown = drawnLayout(doc.stored);
         const canvas = shown.mode === 'canvas';
         const items: Item[] = placements(shown).map((item) => ({ id: item.id, x: item.x, span: item.span, h: 200 }));
-        const resting = pack(items, WIDTH, false);
+        const resting = pack(items, WIDTH, phone);
         const live = useRef<SurfaceNow>(undefined as never);
         live.current = {
             items,
             resting,
             canvas,
             width: WIDTH,
-            phone: false,
+            phone,
             shownDoc: shown,
             canvasRect: (id) => rectOf(shown, id),
             materialized: () =>
-                canvas ? canvasDoc(shown, items, (id) => rectOf(shown, id)) : boxedDoc(shown, resting.order, false),
+                canvas ? canvasDoc(shown, items, (id) => rectOf(shown, id)) : boxedDoc(shown, resting.order, phone),
             stored: doc.stored,
         };
         const view = useRef(document.createElement('div'));
@@ -67,21 +77,26 @@ function surface(stored: StoredHomeLayout) {
     return {
         open: () => show(stored),
         show,
-        /** A mouse press on a block, and a first move that starts the gesture. */
-        hold: async (id: string, edge?: 's') => {
-            const event = {
-                button: 0,
-                pointerType: 'mouse',
-                pointerId: 1,
-                clientX: 10,
-                clientY: 10,
-                preventDefault: () => {},
-                stopPropagation: () => {},
-            };
-            await act(async () => press({ ...event, target: document.createElement('div') } as never, id, edge));
-            await pointer('pointermove', 10, 90);
+        /** A finger held on a block until it is picked up, drifting that much on the way. */
+        press: async (id: string, drift = 0) => {
+            await act(async () => press({ ...pressed('touch'), target: document.createElement('div') } as never, id));
+            await pointer('pointermove', 10, 10 + drift);
+            await act(() => new Promise((done) => setTimeout(done, 450)));
         },
-        release: () => pointer('pointerup', 10, 90),
+        /** The finger moves, and stays long enough for the others to make way. */
+        slide: async (y: number) => {
+            await pointer('pointermove', 10, y);
+            await act(() => new Promise((done) => setTimeout(done, 150)));
+        },
+        lift: (y = 10) => pointer('pointerup', 10, y),
+        /** A mouse press on a block, and a first move that starts the gesture. */
+        hold: async (id: string, edge?: 's' | 'e') => {
+            await act(async () =>
+                press({ ...pressed('mouse'), target: document.createElement('div') } as never, id, edge),
+            );
+            await pointer('pointermove', 90, 90);
+        },
+        release: () => pointer('pointerup', 90, 90),
         close: () => act(() => root.unmount()),
     };
 }
@@ -150,5 +165,88 @@ it.each([
     await page.show({ revision: 2, layout: layouts[to]! });
     await page.release();
     expect(saved).toEqual([]);
+    page.close();
+});
+
+it('changes nothing when a finger holds a block and lets go', async () => {
+    server();
+    const page = surface({ revision: 1, layout: defaultHomeLayout() }, true);
+    await page.open();
+    await page.press('waiting');
+    await page.lift();
+    expect(saved).toEqual([]);
+    page.close();
+});
+
+it.each([
+    ['s', { w: 2100, h: 300 }, 'w', 2100],
+    ['e', { w: 480, h: 240 }, 'h', 240],
+] as const)('leaves the other size alone on a canvas stretch to the %s', async (edge, size, kept, value) => {
+    server();
+    const start = onCanvas();
+    const layout = {
+        ...start,
+        canvas: start.canvas!.map((item) => (item.id === 'waiting' ? { ...item, ...size } : item)),
+    };
+    const page = surface({ revision: 1, layout });
+    await page.open();
+    await page.hold('waiting', edge);
+    await page.release();
+    expect(saved[0]!.canvas!.find((item) => item.id === 'waiting')![kept]).toBe(value);
+    page.close();
+});
+
+const orderOf = (layout: HomeLayout) => layout.boxed.map((item) => item.id);
+
+it('counts no movement a finger made while still holding', async () => {
+    server();
+    const page = surface({ revision: 1, layout: defaultHomeLayout() }, true);
+    await page.open();
+    await page.press('waiting', 6);
+    await page.lift(16);
+    expect(saved).toEqual([]);
+    page.close();
+});
+
+it.each([0, 6])('keeps a folded block in its place for a small move after a %s px drift', async (drift) => {
+    server();
+    const start = defaultHomeLayout();
+    const page = surface({ revision: 1, layout: start }, true);
+    await page.open();
+    await page.press('waiting', drift);
+    await page.slide(16 + drift);
+    await page.lift(16 + drift);
+    expect(orderOf(saved[0] ?? start)).toEqual(orderOf(start));
+    page.close();
+});
+
+it.each([1, 2])('keeps a %s-column block that wide when it is stretched down', async (span) => {
+    server();
+    const start = defaultHomeLayout();
+    const layout = {
+        ...start,
+        boxed: start.boxed.map((item) => (item.id === 'waiting' ? { ...item, x: 0, span } : item)),
+    };
+    const page = surface({ revision: 1, layout });
+    await page.open();
+    await page.hold('waiting', 's');
+    await page.release();
+    expect(saved[0]!.boxed.find((item) => item.id === 'waiting')!.span).toBe(span);
+    page.close();
+});
+
+it.each([
+    ['down', 90, 1],
+    ['up', -70, -1],
+])('counts all of a first quick movement %s the folded stack', async (_, by, way) => {
+    server();
+    const start = defaultHomeLayout();
+    const page = surface({ revision: 1, layout: start }, true);
+    await page.open();
+    await page.press('waiting');
+    await page.slide(10 + by);
+    await page.lift(10 + by);
+    const moved = orderOf(saved[0]!).indexOf('waiting') - orderOf(start).indexOf('waiting');
+    expect(Math.sign(moved)).toBe(way);
     page.close();
 });
