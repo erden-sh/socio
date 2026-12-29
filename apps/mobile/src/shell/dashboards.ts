@@ -87,6 +87,7 @@ export const ROUTE_COPY: Readonly<Record<DashboardRouteCode, Words>> = {
     [DASHBOARD_ROUTE_CODES.tooLarge]: dashboards('route.too-large'),
     [DASHBOARD_ROUTE_CODES.unknownBlock]: dashboards('route.unknown-block'),
     [DASHBOARD_ROUTE_CODES.noDetail]: dashboards('route.no-detail'),
+    [DASHBOARD_ROUTE_CODES.noMetric]: dashboards('route.no-metric'),
     [DASHBOARD_ROUTE_CODES.rowNotFound]: dashboards('route.row-not-found'),
 };
 

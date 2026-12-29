@@ -117,6 +117,16 @@ function filterCost(parts: unknown): { conditions: number; values: number } {
     return { conditions, values };
 }
 
+/** Whether a query with these measures and filters stays within its limits. */
+export function fitsQuery(measures: readonly QueryMeasure[], filters: unknown): boolean {
+    const { conditions, values } = filterCost([measures, filters]);
+    return (
+        measures.length <= QUERY_SPEC_LIMITS.measures &&
+        conditions <= QUERY_SPEC_LIMITS.specConditions &&
+        values <= QUERY_SPEC_LIMITS.specValues
+    );
+}
+
 /**
  * Counts of the rows behind a figure's sums, since a sum over none is empty as
  * one over rows without amounts is. Where counting each sum's own rows would
@@ -159,14 +169,7 @@ export function rowCounts(
             amounts[m.name] = amount.name;
         }
     }
-    const fits = (more: readonly BaseMeasure[]) => {
-        const { conditions, values } = filterCost([measures, more, filters]);
-        return (
-            measures.length + more.length <= QUERY_SPEC_LIMITS.measures &&
-            conditions <= QUERY_SPEC_LIMITS.specConditions &&
-            values <= QUERY_SPEC_LIMITS.specValues
-        );
-    };
+    const fits = (more: readonly BaseMeasure[]) => fitsQuery([...measures, ...more], filters);
     const each = [...counts.values()];
     const both = [...each, ...filled.values()];
     if (fits(both)) {
