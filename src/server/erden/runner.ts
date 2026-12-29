@@ -35,8 +35,9 @@ export interface RunnerOptions {
     goodTimeoutMs?: number;
     /** What it may print. */
     maxOutput?: number;
-    /** Checks that may wait, and for how long. */
+    /** Checks that may wait, how many of those places only urgent ones take, and for how long. */
     maxWaiting?: number;
+    keptForUrgent?: number;
     waitMs?: number;
     /** Where the temporary folders go. */
     tmp?: string;
@@ -92,9 +93,14 @@ const UNFINISHED: ErdenAnswer = {
     problems: [{ message: 'Erden couldn’t finish checking this project.' }],
 };
 
+interface Waiting {
+    urgent: boolean;
+    go: (mine: boolean) => void;
+}
+
 export class ErdenRunner {
     private running = false;
-    private waiting: Array<(go: boolean) => void> = [];
+    private waiting: Waiting[] = [];
     private child?: ChildProcess;
     private closed = false;
     private swept?: Promise<void>;
@@ -102,14 +108,19 @@ export class ErdenRunner {
 
     constructor(private options: RunnerOptions = {}) {}
 
-    async check(files: ProjectFiles): Promise<ErdenAnswer> {
+    /**
+     * `urgent` is for a publish: short, with a person waiting for it. It goes
+     * before every check that isn't, but for the one that runs. Such a check may
+     * lose its place, and is then `busy`.
+     */
+    async check(files: ProjectFiles, { urgent = false } = {}): Promise<ErdenAnswer> {
         if (Object.keys(files).some((name) => !/^[a-z0-9][a-z0-9._-]{0,99}$/.test(name))) {
             throw new Error('A project’s files are in one folder, under plain names.');
         }
         if (Object.values(files).reduce((sum, text) => sum + Buffer.byteLength(text), 0) > MAX_FILES_BYTES) {
             return UNFINISHED;
         }
-        if (!(await this.slot())) {
+        if (!(await this.slot(urgent))) {
             return { status: 'busy' };
         }
         try {
@@ -128,7 +139,7 @@ export class ErdenRunner {
             return this.closed || answer.status === 'none' ? { status: 'busy' } : answer;
         } finally {
             this.running = false;
-            this.waiting.shift()?.(true);
+            this.waiting.shift()?.go(true);
         }
     }
 
@@ -136,7 +147,7 @@ export class ErdenRunner {
     close() {
         this.closed = true;
         this.stop();
-        for (const go of this.waiting.splice(0)) {
+        for (const { go } of this.waiting.splice(0)) {
             go(false);
         }
     }
@@ -156,13 +167,23 @@ export class ErdenRunner {
     }
 
     /** This check's turn; false when too many wait, or it waited too long. */
-    private slot(): Promise<boolean> {
-        if (this.closed || (this.running && this.waiting.length >= (this.options.maxWaiting ?? 8))) {
+    private slot(urgent: boolean): Promise<boolean> {
+        if (this.closed) {
             return Promise.resolve(false);
         }
         if (!this.running) {
             this.running = true;
             return Promise.resolve(true);
+        }
+        const { maxWaiting = 8, keptForUrgent = 3 } = this.options;
+        // The urgent ones wait first, so the others are the last ones.
+        const others = this.waiting.filter((one) => !one.urgent).length;
+        const full = this.waiting.length >= maxWaiting;
+        if (urgent ? full && !others : full || others >= maxWaiting - keptForUrgent) {
+            return Promise.resolve(false);
+        }
+        if (full) {
+            this.waiting.pop()!.go(false);
         }
         return new Promise((resolve) => {
             const go = (mine: boolean) => {
@@ -171,10 +192,12 @@ export class ErdenRunner {
                 resolve(mine);
             };
             const timer = setTimeout(() => {
-                this.waiting.splice(this.waiting.indexOf(go), 1);
+                this.waiting.splice(this.waiting.indexOf(one), 1);
                 resolve(false);
             }, this.options.waitMs ?? 20_000);
-            this.waiting.push(go);
+            const one = { urgent, go };
+            const before = this.waiting.filter((waits) => waits.urgent).length;
+            this.waiting.splice(urgent ? before : this.waiting.length, 0, one);
         });
     }
 
@@ -317,6 +340,7 @@ interface Stage {
 }
 interface Report {
     outcome?: unknown;
+    undeclaredAnnotationProperties?: Array<{ property?: unknown; firstUse?: { file?: unknown; line?: unknown } }>;
     stages?: Record<string, Stage> & {
         shacl?: Stage & {
             details?: { findings?: Finding[]; selfTest?: Array<{ fired?: unknown; shape?: unknown }> } | null;
@@ -385,6 +409,21 @@ function problemsOf(stages: NonNullable<Report['stages']>): ErdenProblem[] {
         .slice(0, MAX_PROBLEMS);
 }
 
+/** What Erden passed over, but for what is a problem already. */
+function notesOf({ undeclaredAnnotationProperties = [] }: Report, problems: readonly ErdenProblem[] = []) {
+    const notes = undeclaredAnnotationProperties
+        .filter(({ property }) => !problems.some(({ about }) => about === property))
+        .slice(0, MAX_PROBLEMS)
+        .map(({ property, firstUse: { file, line } = {} }): ErdenProblem => ({
+            kind: 'property_undeclared',
+            ...text('about', property),
+            ...(typeof file === 'string' && typeof line === 'number' ? { file, line } : {}),
+            message:
+                'Nothing here says what this property is, so what is said with it isn’t checked. Is it misspelled?',
+        }));
+    return notes.length ? { notes } : {};
+}
+
 /** What a finished check says; undefined when it isn't Erden's report. */
 function answerOf({ code, stdout }: Ran): ErdenAnswer | undefined {
     let report: Report;
@@ -394,11 +433,13 @@ function answerOf({ code, stdout }: Ran): ErdenAnswer | undefined {
         return undefined;
     }
     if (code === 0 && report?.outcome === 'passed') {
-        return { status: 'passed' };
+        return { status: 'passed', ...notesOf(report) };
     }
-    return code === 1 && report?.outcome === 'failed'
-        ? { status: 'failed', problems: problemsOf(report.stages ?? {}) }
-        : undefined;
+    if (code !== 1 || report?.outcome !== 'failed') {
+        return undefined;
+    }
+    const problems = problemsOf(report.stages ?? {});
+    return { status: 'failed', problems, ...notesOf(report, problems) };
 }
 
 /** What Erden couldn't read, when it stopped for that and says so; anything else it stops for tells nothing of the files. */

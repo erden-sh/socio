@@ -272,6 +272,19 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
             expect(await check(files)).toEqual({ status: 'failed', problems: [expect.objectContaining(problem)] });
         });
 
+        it('passes a property nothing declares with a note of where it is, and notes no problem twice', async () => {
+            const note = { kind: 'property_undeclared', about: `${NS}prise`, file: 'w.ttl', line: 9 };
+            expect(await check({ 'w.ttl': `${words}:pen :prise 2 .` })).toEqual({
+                status: 'passed',
+                notes: [{ ...note, message: expect.stringContaining('misspelled') }],
+            });
+            expect(await check({ 'w.ttl': `${words}:pen :prise 2 ; <https://other.example/x#p> 3 .` })).toEqual({
+                status: 'failed',
+                problems: [expect.objectContaining({ kind: 'term_unknown', about: 'https://other.example/x#p' })],
+                notes: [expect.objectContaining(note)],
+            });
+        });
+
         it('doesn’t call one wrong that is only too much to check', async () => {
             const chain = Array.from({ length: 1000 }, (_, i) => `:C${i + 1} a owl:Class ; rdfs:subClassOf :C${i} .\n`);
             expect(await check({ 'w.ttl': `${words}:C0 a owl:Class .\n${chain.join('')}:deep a :C1000 .` })).toEqual(
@@ -363,6 +376,7 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
         const one = runner({
             bin: program(`echo start >> ${at}; sleep 0.3; echo end >> ${at}; ${PASS}`),
             maxWaiting: 1,
+            keptForUrgent: 0,
         });
         const answers = await Promise.all([1, 2, 3].map(() => one.check(good())));
         expect(answers.map((answer) => answer.status)).toEqual(['passed', 'passed', 'busy']);
@@ -370,6 +384,33 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
         const slow = runner({ bin: program(`sleep 1; ${PASS}`), waitMs: 100 });
         const [first, second] = await Promise.all([slow.check(good()), slow.check(good())]);
         expect([first!.status, second!.status]).toEqual(['passed', 'busy']);
+    });
+
+    it('lets urgent ones go first, and always finds them room', async () => {
+        const order: string[] = [];
+        const bin = program(`sleep 0.1; ${PASS}`);
+        const one = runner({ bin, maxWaiting: 4, keptForUrgent: 2 });
+        const ask = (name: string, urgent: boolean) =>
+            one.check(good(), { urgent }).then(({ status }) => void order.push(`${name} ${status}`));
+        const all = [ask('running', false), ask('check 1', false), ask('check 2', false), ask('check 3', false)];
+        all.push(ask('publish 1', true), ask('publish 2', true));
+        // All four places are taken: the last check gives up its own, then the other one.
+        all.push(ask('publish 3', true), ask('publish 4', true), ask('publish 5', true));
+        await Promise.all(all);
+        expect(order).toEqual([
+            'check 3 busy',
+            'check 2 busy',
+            'check 1 busy',
+            'publish 5 busy',
+            'running passed',
+            'publish 1 passed',
+            'publish 2 passed',
+            'publish 3 passed',
+            'publish 4 passed',
+        ]);
+        // With nobody urgent, a check has its turn.
+        await Promise.all([ask('running', false), ask('check', false), ask('publish', true)]);
+        expect(order.slice(-3)).toEqual(['running passed', 'publish passed', 'check passed']);
     });
 
     it('stops with the server', async () => {
