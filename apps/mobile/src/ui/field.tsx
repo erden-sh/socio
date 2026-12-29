@@ -1,4 +1,4 @@
-import { type Ref, useState } from 'react';
+import { type Ref, useContext, useState } from 'react';
 import {
     Platform,
     TextInput,
@@ -11,6 +11,7 @@ import {
 import { useColors, useScheme } from '../theme/scheme';
 
 import { cx } from './cx';
+import { InSheet } from './in-sheet';
 import { Text } from './text';
 import { textMetrics } from './type-scale';
 import { useAnnouncement } from './use-announcement';
@@ -42,8 +43,9 @@ export interface FieldProps extends Omit<TextInputProps, 'style' | 'className' |
 }
 
 /**
- * Whether a field is as tall as its text, so it has nothing to scroll: on iOS a swipe that starts on it
- * then scrolls the page or the sheet around it. One with `numberOfLines` stops growing there, and scrolls.
+ * Whether a field is as tall as its text, so it has nothing to scroll. In a sheet on iOS it then doesn't, or it
+ * would take a swipe that starts on it from the sheet. One with `numberOfLines` stops growing there, and scrolls.
+ * Outside a sheet it scrolls as ever: a page doesn't follow the line being typed in a field that doesn't.
  */
 const growsWithText = ({ multiline, numberOfLines, rows }: Omit<FieldProps, 'label'>) =>
     multiline === true && numberOfLines === undefined && rows === undefined;
@@ -61,6 +63,7 @@ export function Field({
     ...props
 }: FieldProps) {
     const [focused, setFocused] = useState(false);
+    const inSheet = useContext(InSheet);
     const { fontScale } = useWindowDimensions();
     const colors = useColors();
     const scheme = useScheme();
@@ -90,7 +93,7 @@ export function Field({
                 }
             >
                 <TextInput
-                    {...(growsWithText(props) && Platform.OS === 'ios' ? { scrollEnabled: false } : {})}
+                    {...(inSheet && growsWithText(props) && Platform.OS === 'ios' ? { scrollEnabled: false } : {})}
                     {...props}
                     ref={ref}
                     testID={testID}

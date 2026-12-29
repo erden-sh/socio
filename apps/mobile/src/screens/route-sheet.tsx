@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FULL_SHEET } from '../navigation/presets';
 import { createRouteSheets, fitsMedium, newSheetId, sheetRoute } from '../navigation/route-sheets';
 import { keyboardScroll, Text } from '../ui';
+import { InSheet } from '../ui/in-sheet';
 import { useKeyboardHeight } from '../ui/use-keyboard-height';
 
 // A screen's picker in a native sheet (CB-421, navigation/route-sheets.ts):
@@ -19,6 +20,7 @@ import { useKeyboardHeight } from '../ui/use-keyboard-height';
 // the room kept is the keyboard's height (`contentInset`). React Native's own
 // insets are worked out once, as the keyboard moves, from where the sheet was
 // just then; they keep the larger of the two, and bring the field into view.
+// The fields in it leave the scrolling to the sheet (`InSheet`, ui/field.tsx).
 
 export interface RouteSheetContent {
     readonly testID: string;
@@ -142,7 +144,9 @@ export function RouteSheetScreen({ route }: StaticScreenProps<{ id: string }>) {
                     {content.actions}
                 </View>
             )}
-            <View className="gap-4 px-4">{content.body}</View>
+            <InSheet value={true}>
+                <View className="gap-4 px-4">{content.body}</View>
+            </InSheet>
         </ScrollView>
     );
 }

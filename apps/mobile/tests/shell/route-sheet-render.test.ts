@@ -21,6 +21,7 @@ const native = vi.hoisted(() => ({ os: 'ios', height: 0, setOptions: vi.fn(), gr
 
 vi.mock('react-native', () => ({
     View: (props: Record<string, unknown>): ReactNode => h('View', props),
+    TextInput: (props: Record<string, unknown>): ReactNode => h('TextInput', props),
     ScrollView: (
         props: Record<string, unknown> & {
             innerViewRef: { current: unknown };
@@ -47,6 +48,9 @@ vi.mock('react-native', () => ({
 vi.mock('react-native-safe-area-context', () => ({
     useSafeAreaInsets: () => ({ top: 62, bottom: 34, left: 0, right: 0 }),
 }));
+vi.mock('../../src/theme/scheme', () => ({ useColors: () => ({}), useScheme: () => 'light' }));
+vi.mock('../../src/ui/text', () => ({ Text: 'Text' }));
+vi.mock('../../src/ui/use-announcement', () => ({ useAnnouncement: () => {} }));
 vi.mock('../../src/ui', () => ({ Text: 'Text', keyboardScroll: () => ({}) }));
 const keyboard = vi.hoisted(() => ({
     height: 0,
@@ -73,6 +77,7 @@ vi.mock('@react-navigation/native', () => {
 });
 
 const { RouteSheetScreen, useRouteSheet } = await import('../../src/screens/route-sheet');
+const { Field } = await import('../../src/ui/field');
 
 const FULL = { sheetAllowedDetents: [1] };
 let trees: ReactTestRenderer[] = [];
@@ -88,10 +93,10 @@ afterEach(() => {
 });
 
 /** Opens a sheet whose content ends at `end`. */
-function open(end: number, tall = true) {
+function open(end: number, tall = true, body: ReactNode = null) {
     native.height = end + 16 + WINDOW.bottom;
     const Opener = () => {
-        useRouteSheet({ testID: 'sheet', title: 'Share', tall, body: null }, () => {});
+        useRouteSheet({ testID: 'sheet', title: 'Share', tall, body }, () => {});
         return null;
     };
     const mount = (element: ReturnType<typeof h>) => act(() => void trees.push(create(element)));
@@ -171,5 +176,48 @@ describe('a sheet’s room for the keyboard', () => {
         open(share(LARGEST, 2));
         press(KEYBOARD);
         expect(room()).toBeUndefined();
+    });
+});
+
+describe('a field that grows with its text', () => {
+    const field = (props = {}) => h(Field, { label: 'Note', value: '', multiline: true, ...props });
+    const input = () => trees.at(-1)!.root.findByType('TextInput' as never).props as Record<string, unknown>;
+    const alone = (element: ReactNode) => act(() => void trees.push(create(element as never)));
+
+    it('leaves the scrolling to the sheet it is in, however deep in it, on iOS', () => {
+        open(share(NORMAL, 2), true, h('View', null, h('View', null, field())));
+        expect(input().scrollEnabled).toBe(false);
+        // One that stops at three lines has more to scroll, and a one-line field never took the swipe.
+        for (const props of [{ numberOfLines: 3 }, { multiline: false }]) {
+            open(share(NORMAL, 2), true, field(props));
+            expect(input()).not.toHaveProperty('scrollEnabled');
+        }
+        native.os = 'android';
+        open(share(NORMAL, 2), true, field());
+        expect(input()).not.toHaveProperty('scrollEnabled');
+    });
+
+    it('is as it was anywhere else, also on a page under an open sheet', () => {
+        open(share(NORMAL, 2), true, field());
+        alone(field());
+        // Exactly the props it had before sheets said so: nothing on scrolling.
+        expect(Object.keys(input()).sort()).toEqual([
+            'accessibilityHint',
+            'accessibilityLabel',
+            'accessibilityState',
+            'className',
+            'cursorColorClassName',
+            'editable',
+            'multiline',
+            'onBlur',
+            'onFocus',
+            'placeholderTextColorClassName',
+            'ref',
+            'selectionColorClassName',
+            'selectionHandleColorClassName',
+            'style',
+            'testID',
+            'value',
+        ]);
     });
 });
