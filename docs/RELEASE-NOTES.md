@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.79.2 (2026-12-29)
 
 Large dashboards on analytical tables no longer lose blocks: their queries wait in a fair line, and a figure that can't be refreshed just now stays, with its time. Text conditions and one-month views on those tables are faster, and chat steps say when files are missing or a result isn't known.
 
