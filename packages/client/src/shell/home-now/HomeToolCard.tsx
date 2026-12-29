@@ -16,19 +16,23 @@ import { proposedOps } from './proposal';
 
 import { Button } from '@/components/ui/button';
 
+/** How much of a kept proposal still applied. */
+export type Kept = 'kept' | 'partly' | 'nothing';
+
 /** Replays the proposal on the Home as it is now, once more if it changed meanwhile. */
-export async function keepProposal(operations: readonly HomeOp[]) {
+export async function keepProposal(operations: readonly HomeOp[]): Promise<Kept> {
     for (let attempt = 1; ; attempt += 1) {
         const stored = (await api<UserPreferences>('/preferences')).home;
         if (((stored?.layout?.version as number | undefined) ?? 0) > HOME_LAYOUT_VERSION) {
             throw new Error('newer');
         }
+        const { layout, applied, refused } = arrangeHome(stored?.layout ?? defaultHomeLayout(), operations);
+        if (!applied.length) {
+            return 'nothing';
+        }
         try {
-            await api<StoredHomeLayout>('/home/layout', 'PUT', {
-                expectedRevision: stored?.revision ?? 0,
-                layout: arrangeHome(stored?.layout ?? defaultHomeLayout(), operations).layout,
-            });
-            return;
+            await api<StoredHomeLayout>('/home/layout', 'PUT', { expectedRevision: stored?.revision ?? 0, layout });
+            return refused.length ? 'partly' : 'kept';
         } catch (error) {
             if (attempt >= 3 || !(error instanceof ApiError && error.code === 'workspace.home_layout_conflict')) {
                 throw error;
@@ -39,7 +43,8 @@ export async function keepProposal(operations: readonly HomeOp[]) {
 
 const HomeProposalCard = onDemand(['shell.home'], function HomeProposalCard({ operations }: { operations: HomeOp[] }) {
     const { t } = useTranslation(['shell.home']);
-    const [state, setState] = useState<'open' | 'keeping' | 'kept' | 'failed'>('open');
+    const [state, setState] = useState<'open' | 'keeping' | 'failed' | Kept>('open');
+    const done = state === 'kept' || state === 'partly' || state === 'nothing';
     return (
         <div
             data-slot="home-proposal"
@@ -47,22 +52,17 @@ const HomeProposalCard = onDemand(['shell.home'], function HomeProposalCard({ op
         >
             <LayoutGrid aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             <span className="mr-auto min-w-0">
-                {state === 'kept'
-                    ? t('shell.home:now.proposal.kept')
-                    : state === 'failed'
-                      ? t('shell.home:now.proposal.failed')
-                      : t('shell.home:now.proposal.title', { count: operations.length })}
+                {state === 'open' || state === 'keeping'
+                    ? t('shell.home:now.proposal.title', { count: operations.length })
+                    : t(`shell.home:now.proposal.${state}`)}
             </span>
-            {state !== 'kept' && (
+            {!done && (
                 <Button
                     size="sm"
                     disabled={state === 'keeping'}
                     onClick={() => {
                         setState('keeping');
-                        keepProposal(operations).then(
-                            () => setState('kept'),
-                            () => setState('failed'),
-                        );
+                        keepProposal(operations).then(setState, () => setState('failed'));
                     }}
                 >
                     {t('shell.home:now.say.keep')}

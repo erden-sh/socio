@@ -18,18 +18,29 @@ import { Button } from '@/components/ui/button';
 export function readRun(events: string) {
     let answer = '';
     const operations: HomeOp[] = [];
+    /** The calls to `arrange_home`: another tool's result is never a proposal. */
+    const calls = new Set<string>();
     for (const line of events.split('\n')) {
         if (!line.startsWith('data:')) {
             continue;
         }
-        const event = JSON.parse(line.slice(5)) as { type: string; delta?: string; content?: string };
+        const event = JSON.parse(line.slice(5)) as {
+            type: string;
+            delta?: string;
+            content?: string;
+            toolCallId?: string;
+            toolCallName?: string;
+        };
+        if (event.type === 'TOOL_CALL_START' && event.toolCallName === 'arrange_home' && event.toolCallId) {
+            calls.add(event.toolCallId);
+        }
         if (event.type === 'RUN_ERROR') {
             throw new Error('run failed');
         }
         if (event.type === 'TEXT_MESSAGE_CONTENT') {
             answer += event.delta ?? '';
         }
-        if (event.type === 'TOOL_CALL_RESULT') {
+        if (event.type === 'TOOL_CALL_RESULT' && calls.has(event.toolCallId ?? '')) {
             operations.push(...(proposedOps(event.content) ?? []));
         }
     }
