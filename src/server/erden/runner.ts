@@ -506,7 +506,8 @@ function refusalOf({ stderr }: Ran): { problem?: ErdenProblem } {
             }
             const why = code === 'SHACL_REFUSED' && String(message).split('(shapes-invalid): ')[1];
             if (why) {
-                return { problem: { kind: 'rule_invalid', message: `A rule can’t be read: ${why.slice(0, 500)}` } };
+                const said = why.slice(0, 500);
+                return { problem: { kind: 'rule_invalid', why: said, message: `A rule can’t be read: ${said}` } };
             }
         }
     } catch {
