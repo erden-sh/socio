@@ -496,6 +496,8 @@ export const REFERENCES: Reference[] = [
     history('metric_versions', 'publishedBy', 'users'),
     history('metric_revisions', 'savedBy', 'users'),
     owns('metric_freed_names', 'ownerUserId', 'users'),
+    // Figures read from a dataset go with it, whoever's metric they are.
+    owns('metric_samples', 'datasetId', 'datasets'),
     // An Erden project is the workspace's: every admin edits it, so it stays
     // for the others, with its saves naming who made them.
     history('erden_projects', 'createdBy', 'users'),
@@ -620,6 +622,7 @@ export const NESTED: Nested[] = [
     { table: 'dashboard_metrics', column: 'dashboardId', parent: 'dashboards', key: 'id' },
     { table: 'metric_versions', column: 'metric', parent: 'metrics', key: 'name' },
     { table: 'metric_revisions', column: 'metric', parent: 'metrics', key: 'name' },
+    { table: 'metric_samples', column: 'versionId', parent: 'metric_versions', key: 'id' },
     { table: 'coding_runs', column: 'sessionId', parent: 'coding_sessions', key: 'id' },
     { table: 'coding_denials', column: 'sessionId', parent: 'coding_sessions', key: 'id' },
     { table: 'coding_thread_events', column: 'sessionId', parent: 'coding_sessions', key: 'id' },
