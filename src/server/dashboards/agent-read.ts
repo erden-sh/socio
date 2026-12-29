@@ -183,6 +183,9 @@ function blockSummary(answer: BlockAnswer) {
     }
     const { result } = answer;
     const sample = result.rows.slice(0, BLOCK_SAMPLE_ROWS).map(rowValues);
+    const lacking = result.rows
+        .slice(0, sample.length)
+        .flatMap(({ missing }, i) => (missing ? [[i, missing] as const] : []));
     const whyEmpty = result.rows
         .slice(0, sample.length)
         .flatMap(({ empty }, i) => (empty ? [[i, empty] as const] : []));
@@ -198,6 +201,10 @@ function blockSummary(answer: BlockAnswer) {
         /** Why each empty figure is, in the totals and by the sample row's position. */
         ...(result.totalsEmpty ? { totalsEmpty: result.totalsEmpty } : {}),
         ...(whyEmpty.length ? { emptyInRows: Object.fromEntries(whyEmpty) } : {}),
+        /** Rows without an amount that a figure leaves out, likewise; `amountsUnchecked`: the figures they weren't counted for. */
+        ...(result.totalsMissing ? { totalsMissing: result.totalsMissing } : {}),
+        ...(lacking.length ? { missingInRows: Object.fromEntries(lacking) } : {}),
+        ...(result.amountsUnchecked ? { amountsUnchecked: result.amountsUnchecked } : {}),
         sample,
         ...unsettledOf(result.rows, sample.length),
     };
@@ -307,6 +314,7 @@ function runSummary(run: Omit<DashboardRunResponse, 'version'> & { version?: num
             delete block.unverifiedRows;
             delete block.partialRows;
             delete block.emptyInRows;
+            delete block.missingInRows;
             cut = true;
         }
     }

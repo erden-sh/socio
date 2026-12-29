@@ -289,7 +289,11 @@ it('says that there is nothing to count, never zero, when the service has no fig
     const ratioNone = await f.tried(ratio, { range: '2020-01-01..2020-12-31' });
     expect(ratioNone).toMatchObject(nothing);
     const run = f.service.try.bind(f.service);
-    vi.spyOn(f.service, 'try').mockImplementation(async (...args) => ({ ...(await run(...args)), value: null }));
+    vi.spyOn(f.service, 'try').mockImplementation(async (...args) => ({
+        ...(await run(...args)),
+        value: null,
+        empty: 'no_rows',
+    }));
     const saved = await f.define(net(f.sales));
     expect(saved).toMatchObject({ status: 'draft', ...nothing });
     for (const answer of [none, ratioNone, saved]) {

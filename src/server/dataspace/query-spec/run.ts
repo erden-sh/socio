@@ -20,7 +20,7 @@ import type { CellValue, DatasetDetail, QueryResult } from '@socio/shared/data-t
 import { containsDay, type ClosedRange } from '@socio/shared/dataset-query/dates';
 import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow, SpecRunBody } from '@socio/shared/dataset-query/result';
-import type { FilterValue, SpecProblem } from '@socio/shared/dataset-query/spec';
+import type { FilterValue, SpecProblem, FigureMeasures } from '@socio/shared/dataset-query/spec';
 import { rowidKey, rowKey, type KeyValue } from '@socio/shared/dataset-views/schema';
 import type { DataQueryOutcome, DataQueryRun } from '@socio/shared/operations/operations-data-sources';
 import { ianaTimeZone } from '@socio/shared/time-zone';
@@ -313,8 +313,8 @@ export class SpecRunner {
         exact?: ReadonlyArray<ExactGroup>,
         /** The caller's request: when it is abandoned, a query nobody else shares stops. */
         signal?: AbortSignal,
-        /** The measures that are a metric's figure (`CompileInput.zeroFilled`). */
-        zeroFilled?: readonly string[],
+        /** What the caller says of a metric's measures. */
+        figure?: FigureMeasures,
     ): Promise<SpecResult | SpecRunRefusal> {
         if (signal?.aborted) {
             throw new DataError('The request was canceled, so its query was stopped.', 409, 'dataspace.query_canceled');
@@ -402,7 +402,7 @@ export class SpecRunner {
             spec: check.spec,
             fields,
             ...(exact?.length ? { exact } : {}),
-            ...(zeroFilled?.length ? { zeroFilled } : {}),
+            ...(figure ? { figure } : {}),
             table: { name: table.name, columns: table.columns },
             timeZone,
             now: at ?? started,

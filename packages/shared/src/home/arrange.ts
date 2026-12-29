@@ -102,6 +102,33 @@ export function arrangeHome(layout: HomeLayout, ops: readonly HomeOp[]): HomeArr
             continue;
         }
         const id = matches[0]!.id;
+        // A block with no place kept on the canvas is drawn by the page wherever it packs, which
+        // isn't known here: before a move there, each gets a place below the rest.
+        const moving = op.op === 'move' && layout.mode === 'canvas' && !!canvas?.length;
+        const filled: string[] = [];
+        // What a refusal goes back to.
+        const start = { boxed, canvas };
+        if (moving) {
+            const has = new Set(canvas!.map((one) => one.id));
+            const unplaced = boxed.filter(
+                (one) => one.id !== id && !has.has(one.id) && widgets.some((widget) => widget.id === one.id),
+            );
+            const x = Math.min(...canvas!.map((one) => one.x));
+            let y = Math.max(...canvas!.map((one) => one.y + one.h)) + CANVAS_GAP;
+            if (unplaced.length && !holds(y + (unplaced.length - 1) * (CANVAS_HEIGHT + CANVAS_GAP))) {
+                refused.push({ op, why: 'no-room' });
+                continue;
+            }
+            canvas = [
+                ...canvas!,
+                ...unplaced.map((one) => {
+                    const at = { id: one.id, x, y, w: one.span * CANVAS_COLUMN, h: CANVAS_HEIGHT };
+                    y += CANVAS_HEIGHT + CANVAS_GAP;
+                    filled.push(one.id);
+                    return at;
+                }),
+            ];
+        }
         const item = boxed.find((one) => one.id === id)!;
         const rest = boxed.filter((one) => one.id !== id);
         const others = canvas?.filter((one) => one.id !== id) ?? [];
@@ -117,28 +144,34 @@ export function arrangeHome(layout: HomeLayout, ops: readonly HomeOp[]): HomeArr
             // To an end it takes the whole row, so it is plainly first (or last).
             const moved = { ...item, x: 0, span: HOME_COLUMNS };
             boxed = op.to === 'top' ? [moved, ...rest] : [...rest, moved];
-            const mine = canvas?.find((one) => one.id === id);
+            const kept = canvas?.find((one) => one.id === id);
+            const mine =
+                kept ?? (moving ? { id, x: 0, y: 0, w: item.span * CANVAS_COLUMN, h: CANVAS_HEIGHT } : undefined);
             if (canvas && mine && others.length) {
                 const y =
                     op.to === 'top'
                         ? Math.min(...others.map((o) => o.y)) - mine.h - CANVAS_GAP
                         : Math.max(...others.map((o) => o.y + o.h)) + CANVAS_GAP;
                 if (!holds(y)) {
-                    boxed = was.boxed;
+                    ({ boxed, canvas } = start);
                     refused.push({ op, why: 'no-room' });
                     continue;
                 }
-                canvas = canvas.map((one) =>
-                    one.id === id ? { ...one, x: Math.min(...others.map((o) => o.x)), y } : one,
-                );
+                const at = { ...mine, x: Math.min(...others.map((o) => o.x)), y };
+                canvas = kept ? canvas.map((one) => (one.id === id ? at : one)) : [...canvas, at];
             }
         }
         if (op.op !== 'remove' && sameHome(clean(was), clean({ boxed, canvas }))) {
+            ({ boxed, canvas } = start);
             refused.push({ op, why: 'unchanged' });
             continue;
         }
         applied.push(op);
         touched.add(id);
+        // The places given out go with the change, so that a replay keeps them.
+        for (const one of filled) {
+            touched.add(one);
+        }
         if (op.op === 'move') {
             moves.add(id);
         }
