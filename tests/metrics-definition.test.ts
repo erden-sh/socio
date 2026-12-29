@@ -98,6 +98,8 @@ describe('what a save accepts', () => {
         expect(refused(refundRate, (d) => (d.denominator.latest = true))).toEqual(['$.denominator unrecognized_keys']);
         const moved = passing(refundRate, (d) => (d.numerator.version = 3));
         expect(meaningChanged(passing(refundRate), moved)).toBe(true);
+        const reworded = passing(refundRate, (d) => (d.shownAs = 'number'));
+        expect(meaningChanged(passing(refundRate), reworded)).toBe(false);
     });
 
     it('holds each kind to its own arithmetic', () => {
@@ -113,6 +115,8 @@ describe('what a save accepts', () => {
             refused(refundRate, (d) => ((d.numerator = { metric: 'refund_rate', version: 7 }), delete d.denominator)),
         ).toEqual(['$.numerator ratio_itself', '$.denominator part_needed']);
         expect(refused(netSales, (d) => (d.comparedBecause = 'Why not'))).toEqual(['$.comparedBecause ratio_only']);
+        expect(refused(netSales, (d) => (d.shownAs = 'number'))).toEqual(['$.shownAs ratio_only']);
+        expect(refused(refundRate, (d) => (d.shownAs = 'money'))).toEqual(['$.shownAs invalid_value']);
         for (const value of [
             { div: ['refunds', 'charges'] },
             { mul: ['refunds', 'charges'] },
