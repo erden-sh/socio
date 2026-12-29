@@ -54,6 +54,7 @@
     "affects.dashboards": "On a socio's request to say what a dataset's column holds: the dashboards that use the column, only ones the reader can see. {{titles}} is their titles, separated by commas, as people wrote them.",
     "affects.more": "As affects.dashboards, when there are more than fit: {{titles}} is the first few, {{count}} how many more the reader can see.",
     "affects.none": "In place of affects.dashboards when no dashboard the reader can see uses the column. Others may exist that the reader can't see, so don't say that none does.",
+    "affects.unknown": "In place of affects.dashboards when Socio could not work out just now which dashboards use the column. The reader can still decide.",
     "affects.column": "A link on the same request, to the dataset's page, where the reader can look at the column.",
     "request.crumb": "Breadcrumb in the header on a request's own page; links to the Approvals page.",
     "request.crumb-request": "Last breadcrumb in the header, on a request's own page.",

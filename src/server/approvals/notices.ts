@@ -42,7 +42,7 @@ export function approvalNotice(
     const where = origin ? `${origin.replace(/\/$/, '')}/approvals/${view.id}` : 'Approvals in Socio';
     // A request with a card (CB-232), or whose card says what it changes, is decided on that card only:
     // its facts, its quoted words and its parameters don't fit a message.
-    if (view.card || view.affects) {
+    if (view.card || view.affects !== undefined) {
         return `Approval needed: ${view.summary}.\nDecide on its card in Socio: ${where}`;
     }
     const details = (view.details ?? []).join('\n');
@@ -68,7 +68,7 @@ function noticeFor(
         : t('telegram.bot:approval.notice.where');
     const text = approvalText({ ...view, details: view.details ?? [] }, t, locale);
     const needed = t('telegram.bot:approval.notice.needed', { summary: text.summary });
-    if (view.card || view.affects) {
+    if (view.card || view.affects !== undefined) {
         return `${needed}\n${t('telegram.bot:approval.notice.card', { where })}`;
     }
     const details = text.details.join('\n');
@@ -110,7 +110,7 @@ export function approvalNotices(sources: ApprovalNoticeSources) {
                 approvalNotice(view, sources.config.appOrigin, conversation.kind, reader),
                 undefined,
                 // No Approve button for a carded request: decided on its card.
-                view.card || view.affects
+                view.card || view.affects !== undefined
                     ? {}
                     : {
                           buttons: approvalButtons(

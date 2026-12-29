@@ -353,6 +353,7 @@ function WordedApprovalCard({
                             {line}
                         </p>
                     ))}
+                    {view.affects === null && <p>{t('approvals.card:affects.unknown')}</p>}
                     {view.affects && <Affects affects={view.affects} />}
                     {view.outcome && <p className={outcomeTone(view)}>{view.outcome}</p>}
                     <AutoReview view={view} />

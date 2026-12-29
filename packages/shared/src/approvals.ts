@@ -148,7 +148,8 @@ export interface ApprovalView {
      * beside `outcome`'s words.
      */
     outcomeUnknown?: boolean;
-    affects?: ApprovalAffects;
+    /** Null: it couldn't be worked out just now, which its card says. */
+    affects?: ApprovalAffects | null;
     /** The auto review, when the policy was `auto`. */
     auto?: ApprovalAutoView | null;
     /**

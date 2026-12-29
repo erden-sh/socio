@@ -468,6 +468,9 @@ function affectsLines(affects: ApprovalView['affects']): BodyLine[] {
     if (affects === undefined) {
         return [];
     }
+    if (affects === null) {
+        return [{ text: approvalCard('affects.unknown'), tone: 'default' }];
+    }
     const titles = affects.dashboards.map((title) => inert(title, 200)).join(', ');
     const text =
         titles === ''
@@ -662,7 +665,7 @@ export function approvalBarView(waiting: readonly ApprovalView[], context: Appro
     }
     const { busy } = context.state;
     const send = sendHint(context);
-    const onCard = decidedOnCard(first.card, first.capability);
+    const onCard = decidedOnCard(first);
     const openFirst = !onCard && mustOpenFirst(first);
     const title = asksTo(first);
     const count = waiting.length > 1 ? approvalCard('bar.position', { total: waiting.length }) : null;
@@ -718,7 +721,7 @@ export function inboxDecisionView(
     if (approvalRule(view, 'approve') === 'open-first') {
         return { actions: [], note: OPEN_TO_APPROVE };
     }
-    if (decidedOnCard(view.card, view.capability)) {
+    if (decidedOnCard(view)) {
         return { actions: [], note: OPEN_TO_DECIDE };
     }
     const send = sendHint(context);
