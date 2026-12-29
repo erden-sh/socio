@@ -338,9 +338,11 @@ function OneBlock({
                         checks={checks}
                         {...(gaps.length ? { gaps } : {})}
                         {...(format ? { format } : {})}
-                        {...(props.run ? { now: props.run.at } : {})}
+                        // Results kept from before age while the page shows them.
+                        {...(props.run && !props.run.kept ? { now: props.run.at } : {})}
                         {...(state ? { state } : {})}
                     />
+                    {kept}
                 </div>
             );
         }
@@ -358,6 +360,7 @@ function OneBlock({
                         ) : (
                             <BlockState compact state={state ?? { status: 'loading' }} />
                         )}
+                        {kept}
                     </BlockCard>
                 </div>
             );

@@ -428,11 +428,20 @@ describe('the blocks', () => {
     });
 
     it('says under a block that its figures are from before a refresh, and when', () => {
-        const [name] = Object.entries(salesRun.blocks).find(([, answer]) => answer.status === 'ok')!;
-        const views = blocks({ ...salesRun, kept: { [name]: NOW } } as DashboardRunResponse);
-        expect(byName(views, name).kept).toEqual(dashboards('block.kept', { time: NOW }));
-        expect(views.filter((view) => view.kept !== null)).toHaveLength(1);
-        expect(en(byName(views, name).kept!)).toContain('Couldn’t refresh this just now.');
+        const kept = (blocksKept: object, checks: object) =>
+            blocks({ ...salesRun, kept: { blocks: blocksKept, checks } } as DashboardRunResponse)
+                .filter((view) => view.kept !== null)
+                .map(({ name, kept: line }) => [name, line!]);
+        const line = dashboards('block.kept', { time: NOW });
+        expect(kept({ by_region: NOW }, {})).toEqual([['by_region', line]]);
+        // The text quotes the tiles, and a check; the list and the status show the checks.
+        expect(kept({ kpis: NOW }, {}).map(([name]) => name)).toEqual(['kpis', 'summary']);
+        expect(
+            kept({}, { payouts_match: NOW })
+                .map(([name]) => name)
+                .sort(),
+        ).toEqual(['checks', 'health', 'summary']);
+        expect(en(line)).toContain('Couldn’t refresh this just now.');
     });
 
     it('shows a block of a kind this build doesn’t know by its title, to open on the web', () => {

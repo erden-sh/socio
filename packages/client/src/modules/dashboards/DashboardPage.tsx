@@ -85,6 +85,12 @@ function queueSave(person: string, id: string, save: () => Promise<unknown>) {
  * Open table rows are saved to their state too.
  */
 export function DashboardPage({ id }: { id: string }) {
+    // Another person in the shell starts over: nothing the one before read is shown, or kept, for them.
+    const person = useShell().workspace.user.id;
+    return <OpenDashboard key={`${person} ${id}`} id={id} />;
+}
+
+function OpenDashboard({ id }: { id: string }) {
     const { t } = useTranslation(['dashboards']);
     const errorText = useErrorText(['dashboards']);
     const [search, setSearch] = useSearchParams();

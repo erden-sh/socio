@@ -417,7 +417,7 @@ describe('refreshing and choosing', () => {
         next({ status: 'error', code: 'dataspace.analytics_busy' });
         await reader.refresh();
         expect(reader.state().run).toMatchObject({
-            kept: { [name]: before.at },
+            kept: { blocks: { [name]: before.at } },
             blocks: { [name]: before.blocks[name] },
         });
         reader.close();
@@ -425,7 +425,7 @@ describe('refreshing and choosing', () => {
         const runs = fake.calls.run.length;
         const again = open();
         void again.open();
-        await vi.waitFor(() => expect(again.state().run?.kept).toEqual({ [name]: before.at }));
+        await vi.waitFor(() => expect(again.state().run?.kept?.blocks).toEqual({ [name]: before.at }));
         await vi.waitFor(() => expect(fake.calls.run).toHaveLength(runs + 1));
         next({ status: 'no_access', source: 'orders' });
         await again.refresh();

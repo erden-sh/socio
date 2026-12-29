@@ -548,7 +548,7 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
             );
         case 'checks':
             return (
-                <Card name={view.name} title={view.title} description={view.description}>
+                <Card name={view.name} title={view.title} description={view.description} kept={view.kept}>
                     {view.state !== null ? <StateLine state={view.state} name={view.name} /> : null}
                     {view.checked === null ? null : (
                         <Text variant="footnote" tone="muted">
@@ -574,7 +574,7 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
             );
         case 'status':
             return (
-                <Card name={view.name} title={view.title} description={view.description}>
+                <Card name={view.name} title={view.title} description={view.description} kept={view.kept}>
                     {view.state !== null ? (
                         <StateLine state={view.state} name={view.name} />
                     ) : (

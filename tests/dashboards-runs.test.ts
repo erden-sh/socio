@@ -157,12 +157,18 @@ it('answers each failure with its code, and a source the viewer can’t read as 
         const answer = await runs.run('ada', definition(), {}, ctx, { ...how, only: ['kpis'] });
         expect(answer.blocks.kpis, String(error)).toEqual(expected);
     }
-    // A check says when waiting is all it takes.
+    // A check says when waiting is all it takes, and only then: not with a side that is never there.
     const limited = runner(() => Promise.reject(new DataError('Too many.', 429, 'dataspace.query_rate_limited')));
-    expect((await limited.runs.run('ada', definition(), {}, ctx, how)).checks[0]).toMatchObject({
-        status: 'unknown',
-        reasonCode: 'rate_limited',
-    });
+    const readable = definition();
+    const check = readable.checks![0] as { compare: { left: { source: string }; right: { source: string } } };
+    check.compare.right = check.compare.left;
+    for (const [def, reasonCode] of [
+        [definition(), 'source_unavailable'],
+        [readable, 'rate_limited'],
+    ] as const) {
+        const { checks } = await limited.runs.run('ada', def, {}, ctx, how);
+        expect(checks[0]).toMatchObject({ status: 'unknown', reasonCode });
+    }
     const { runs } = runner(async () => ({ ok: false, problems: [] }));
     expect((await runs.run('ada', definition(), {}, ctx, { ...how, only: ['kpis'] })).blocks.kpis).toEqual({
         status: 'error',
