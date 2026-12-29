@@ -4,17 +4,18 @@ import { Link, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
-import { StatusPill, tableRowKey } from '@socio/plugin-ui/blocks';
+import { StatusPill, tableRowKey, type ExplainAsked } from '@socio/plugin-ui/blocks';
 import {
     DASHBOARD_ROUTE_CODES,
     type DashboardDetailResponse,
     type DashboardResponse,
     type DashboardRunResponse,
 } from '@socio/shared/dashboards/api';
-import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
+import { tileFigure } from '@socio/shared/dashboards/blocks';
+import { readDashboardDefinition, type DashboardDefinition } from '@socio/shared/dashboards/definition';
 import type { DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
 import { paramQueryKey, paramsFromQuery, paramsToQuery } from '@socio/shared/dashboards/params';
-import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
+import { blockSource, type ParamValue, type ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { MODULE_IDS } from '@socio/shared/modules';
 
@@ -29,6 +30,7 @@ import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { DashboardBlocks } from './DashboardBlocks';
 import { DashboardMenu } from './DashboardMenu';
+import { ExplainPanel } from './ExplainPanel';
 import { FailingChecks } from './FailingChecks';
 import { ago } from './format';
 import { listPrefsSession, noteOpened } from './list-prefs';
@@ -99,6 +101,8 @@ export function DashboardPage({ id }: { id: string }) {
     const [running, setRunning] = useState(false);
     const [open, setOpen] = useState<Record<string, string[]>>({});
     const [publishing, setPublishing] = useState(false);
+    /** The figure whose working is open beside the page. */
+    const [asked, setAsked] = useState<ExplainAsked>();
     /** The checks that stopped the last publish or share. */
     const [failing, setFailing] = useState<{ action: 'publish' | 'share'; checks: DashboardCheckResult[] }>();
     const latest = useRef(0);
@@ -316,6 +320,37 @@ export function DashboardPage({ id }: { id: string }) {
         }
         return answer.answer.result;
     };
+    /** Runs again the blocks that show one query's figures, and leaves the others as they are. */
+    const rerunBlock = (block: string) => {
+        if (!run || !def) {
+            return;
+        }
+        const sourceOf = (name: string) => blockSource(def as DashboardDefinition, name)?.block;
+        const n = latest.current;
+        api<DashboardRunResponse>(`/dashboards/${encodeURIComponent(id)}/run`, 'POST', {
+            params: run.params,
+            blocks: Object.keys(def.blocks).filter((name) => name === block || sourceOf(name) === sourceOf(block)),
+            fresh: true,
+        }).then(
+            (answer) => {
+                // A run of the whole page since then has these figures too.
+                if (n === latest.current && answer.version === shownVersion.current) {
+                    setRun(
+                        (current) =>
+                            current && {
+                                ...current,
+                                answer: {
+                                    ...current.answer,
+                                    blocks: { ...current.answer.blocks, ...answer.blocks },
+                                },
+                            },
+                    );
+                }
+            },
+            // The page keeps what it shows; its Refresh asks again.
+            () => undefined,
+        );
+    };
     const publish = async () => {
         setPublishing(true);
         setFailing(undefined);
@@ -456,7 +491,24 @@ export function DashboardPage({ id }: { id: string }) {
                 loadDetail={loadDetail}
                 open={open}
                 onOpen={openRows}
+                {...(dashboard.metrics ? { explain: { metrics: dashboard.metrics, open: setAsked } } : {})}
             />
+            {dashboard.metrics && (
+                <ExplainPanel
+                    dashboardId={id}
+                    asked={asked}
+                    info={dashboard.metrics}
+                    version={run?.version}
+                    params={run?.params}
+                    shown={(block, metric) => {
+                        const answer = run?.blocks[block];
+                        return answer?.status === 'ok' ? tileFigure(answer.result, metric) : undefined;
+                    }}
+                    onChanged={rerunBlock}
+                    onNewer={load}
+                    onClose={() => setAsked(undefined)}
+                />
+            )}
         </WorkspacePage>
     );
 }
