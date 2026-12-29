@@ -225,7 +225,7 @@ export interface MetricDiscarded {
     freed: boolean;
     /** What is left of it; null when nothing is, or when it is over data the caller can't read. */
     metric: MetricResponse['metric'] | null;
-    /** The person's other draft metrics that use the version discarded, by name: they need another. */
+    /** The person's other draft metrics that use the version discarded, by name: it is gone from them until they are saved again. */
     usedBy: string[];
 }
 

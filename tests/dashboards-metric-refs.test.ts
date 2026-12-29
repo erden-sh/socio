@@ -281,6 +281,15 @@ describe('what the metrics allow', () => {
         expect(problems[0]!.message).toBe('"refund_rate" can be split by channel, not by "region".');
     });
 
+    it('refuses a filter that takes too many conditions beside what the metric leaves out', () => {
+        const either = { any: ['a', 'b', 'c', 'd', 'e'].map((value) => ({ field: 'region', op: 'is', value })) };
+        const query = { metric: 'net_sales', ...month, filter: { any: [either, { all: [either, either, either] }] } };
+        expect(problemsOf(dashboard(query))).toEqual([]);
+        const all = { all: either.any };
+        const filter = { any: [all, all, all] };
+        expect(brief(problemsOf(dashboard({ ...query, filter })))).toEqual([[`${Q}.filter`, 'metric_filter_long']]);
+    });
+
     it('never gives two columns one name', () => {
         const timed = part(netSales, usd('collected'), (def) => (def.dimensions = ['time']));
         const def = dashboard({ metric: 'net_sales', ...month, bucket: 'day', groupBy: ['time'] });

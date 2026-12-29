@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { and, asc, count, desc, eq, exists, gte, isNotNull, isNull, max, ne, notExists, sql } from 'drizzle-orm';
 
 import type { SqliteData } from '@socio/data/open';
@@ -25,6 +27,7 @@ const newest = sql`${r.revision} = (SELECT max(newer.revision) FROM metric_revis
 const named = (name: string) => and(eq(m.name, name), sql`${m.name} = ${name} COLLATE BINARY`);
 const versionColumns = {
     version: v.version,
+    id: v.id,
     publishedAt: v.publishedAt,
     publishedBy: v.publishedBy,
     publishedRevision: v.publishedRevision,
@@ -35,6 +38,7 @@ const versionColumns = {
     savedBy: r.savedBy,
     savedAt: r.savedAt,
     savedVia: r.savedVia,
+    parts: r.parts,
     leavesOut: sql<string[]>`(SELECT json_group_array(json_extract(value, '$.label') ORDER BY key)
         FROM json_each(${r.definition}, '$.exclude'))`.mapWith(
         (labels: unknown) => JSON.parse(String(labels)) as string[],
@@ -172,7 +176,7 @@ export class SqliteMetrics implements MetricRepository {
                 .insert(m)
                 .values({ ...metric, revision, createdAt: save.savedAt, updatedAt: save.savedAt })
                 .run();
-            await this.db.insert(v).values({ metric: metric.name, version: 1 }).run();
+            await this.db.insert(v).values({ metric: metric.name, version: 1, id: randomUUID() }).run();
             await this.db
                 .insert(r)
                 .values({ ...save, metric: metric.name, version: 1, revision })
@@ -224,7 +228,7 @@ export class SqliteMetrics implements MetricRepository {
             if (before && before.publishedAt !== null && before.formula !== save.formula) {
                 throw new Error(`Version ${version} of "${name}" is published: what it counts can't change.`);
             }
-            await this.db.insert(v).values({ metric: name, version }).onConflictDoNothing().run();
+            await this.db.insert(v).values({ metric: name, version, id: randomUUID() }).onConflictDoNothing().run();
             await this.db
                 .insert(r)
                 .values({ ...save, metric: name, version, revision: baseRevision + 1 })
@@ -244,7 +248,7 @@ export class SqliteMetrics implements MetricRepository {
                     throw new MetricMoved('revision', metric);
                 }
                 if (canonicalJson(saved.unit) !== canonicalJson(unit)) {
-                    const { definition } = saved;
+                    const { definition, parts } = saved;
                     await this.db
                         .insert(r)
                         .values({
@@ -256,6 +260,7 @@ export class SqliteMetrics implements MetricRepository {
                             unit,
                             savedBy: by,
                             savedAt: at,
+                            parts,
                         })
                         .run();
                 }
@@ -337,10 +342,8 @@ export class SqliteMetrics implements MetricRepository {
         return rows.map((row) => row.via);
     }
 
-    async draftsUsing(ownerUserId: string, metric: string, version: number) {
-        const part = (side: string) =>
-            sql`(json_extract(${r.definition}, ${`$.${side}.metric`}) = ${metric}
-                AND json_extract(${r.definition}, ${`$.${side}.version`}) = ${version})`;
+    async draftsUsing(ownerUserId: string, versionId: string) {
+        const part = (side: string) => sql`json_extract(${r.parts}, ${`$.${side}`}) = ${versionId}`;
         const rows = await this.db
             .select({ name: m.name })
             .from(m)
