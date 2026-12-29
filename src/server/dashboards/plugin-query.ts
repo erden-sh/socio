@@ -95,7 +95,15 @@ export function pluginQueryRoutes({ dashboards, specs, plugins, flags }: PluginQ
                 const body = parsed.data;
                 if (body.kind === 'spec') {
                     const { kind: _, ...run } = body;
-                    const answer = await specs.run(reader, run, 'plugin_page');
+                    const answer = await specs.run(
+                        reader,
+                        run,
+                        'plugin_page',
+                        undefined,
+                        undefined,
+                        undefined,
+                        c.req.raw.signal,
+                    );
                     return 'ok' in answer
                         ? c.json({ error: 'This spec has problems.', code: 'dataspace.spec_problems', ...answer }, 400)
                         : c.json(answer);
@@ -106,11 +114,12 @@ export function pluginQueryRoutes({ dashboards, specs, plugins, flags }: PluginQ
                             ...(body.blocks ? { blocks: body.blocks } : {}),
                             fresh: body.fresh ?? false,
                             unreadable: 'blocks',
+                            signal: c.req.raw.signal,
                         }),
                     );
                 }
                 const { kind: _, definition, ...detail } = body;
-                return c.json(await dashboards.previewDetail(reader, definition, detail, 'blocks'));
+                return c.json(await dashboards.previewDetail(reader, definition, detail, 'blocks', c.req.raw.signal));
             } catch (error) {
                 return refused(c, error);
             }

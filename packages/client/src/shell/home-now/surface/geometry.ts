@@ -124,16 +124,29 @@ export function snap(rect: Rect, others: readonly Rect[], reach: number): { x: n
 /** The zoom the canvas goes between: the least shows the widest and tallest a layout can be stored. */
 export const ZOOM = { least: 0.01, most: 2 };
 
-/** The canvas's edges that its floating controls cover: nothing is fitted under them. */
-export const CLEAR = { top: 80, bottom: 84, side: 48 };
+/** How far in from each edge of the canvas its floating controls reach. */
+export interface Clear {
+    top: number;
+    right: number;
+    bottom: number;
+    left: number;
+}
+/** The room left around what is fitted, at the least. */
+export const MARGIN = 48;
+const AROUND: Clear = { top: MARGIN, right: MARGIN, bottom: MARGIN, left: MARGIN };
 
-/** The camera that shows all of `all` in a view so big, with room around it, at full size at most. */
-export function fitCamera(all: Rect, width: number, height: number, clear = CLEAR) {
-    const z = Math.max(
-        ZOOM.least,
-        Math.min(1, (width - 2 * clear.side) / all.w, (height - clear.top - clear.bottom) / all.h),
-    );
-    return { x: (width - all.w * z) / 2 - all.x * z, y: clear.top - all.y * z, z };
+/** The part of a view so big that nothing covers: never narrower or lower than a sliver. */
+export function openView(width: number, height: number, clear: Clear = AROUND) {
+    const w = Math.max(120, width - clear.left - clear.right);
+    const h = Math.max(120, height - clear.top - clear.bottom);
+    return { x: clear.left, y: clear.top, w, h };
+}
+
+/** The camera that shows all of `all` in the open part of a view, at full size at most. */
+export function fitCamera(all: Rect, width: number, height: number, clear: Clear = AROUND) {
+    const open = openView(width, height, clear);
+    const z = Math.max(ZOOM.least, Math.min(1, open.w / all.w, open.h / all.h));
+    return { x: open.x + (open.w - all.w * z) / 2 - all.x * z, y: open.y - all.y * z, z };
 }
 
 export function bounds(rects: readonly Rect[]): Rect {

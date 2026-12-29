@@ -9,6 +9,7 @@ import { sqliteData } from '@socio/data/open';
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { addedUp } from '@socio/shared/metrics/samples';
 
+import { metricOwnership } from '../src/server/metrics/infra/sqlite/ownership.js';
 import { SqliteMetricSamples } from '../src/server/metrics/infra/sqlite/samples.js';
 import { metricsModule } from '../src/server/metrics/module.js';
 import { MetricSampler } from '../src/server/metrics/sampler.js';
@@ -601,6 +602,30 @@ it('adds the other values up as the query would, or not at all', async () => {
     const scaled = { name: 'm', expr: { mul: ['n', 1000] } };
     expect(addedUp([{ n: huge, m: 1 }], [sum, scaled])).toBeUndefined();
     expect(addedUp([{ n: null, m: null }], [sum, scaled])).toEqual({ n: null, m: null });
+});
+
+it('counts whose metrics it records, which is what stops when they leave', async () => {
+    const f = await world();
+    const recorded = (who = 'alice') => f.sampler().recorded(who);
+    expect(await recorded()).toBe(0);
+    // From the day it is published, before its first night.
+    await published(f, f.level());
+    await published(f, flowMetric(f.sales));
+    expect([await recorded(), await recorded('bob')]).toEqual([1, 0]);
+    const { revision } = (await f.service.read('alice', 'open_orders')).metric;
+    await f.service.archive('alice', 'open_orders', { baseRevision: revision! });
+    expect(await recorded()).toBe(0);
+    // Out of use, it still is for a published dashboard that shows it.
+    f.pins.push(await f.id('open_orders'));
+    expect(await recorded()).toBe(1);
+    f.off.add('alice');
+    expect(await recorded()).toBe(0);
+    f.off.clear();
+    // Handed over with the rest, it goes on with the new owner's access, if they have any.
+    metricOwnership(f.db).transfer({ from: 'alice', to: 'bob', fromName: 'Alice', toName: 'Bob' });
+    expect([await recorded(), await recorded('bob')]).toEqual([0, 1]);
+    await f.share(f.sales, false);
+    expect(await recorded('bob')).toBe(0);
 });
 
 it('covers all that is left with one audit entry, also when the first try to store it failed', async () => {

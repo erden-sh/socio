@@ -28,6 +28,9 @@ import { MODULE_IDS } from '@socio/shared/modules';
  *   Kept for good, and gone with its dataset (`datasetId`) when that is purged.
  *   It is in the app database's backup: after a restore, the days since that
  *   backup have no samples, and none are made up for them.
+ * - `metric_lost_access`: who was told that a version of a metric of theirs isn't
+ *   recorded any more, as they can't read its data, and of which `day`. A value of a
+ *   later day means they could again: losing it after that is told again.
  */
 export const metricsSchema: SchemaSet = {
     id: MODULE_IDS.metrics,
@@ -150,6 +153,18 @@ export const metricsSchema: SchemaSet = {
         CHECK((figure IS NOT NULL) + (groups IS NOT NULL) = (state = 'taken'))
       );
       CREATE INDEX metric_samples_day ON metric_samples(day);`,
+        },
+        {
+            // Who was told that a metric of theirs isn't recorded any more, as they
+            // can't read its data: once, until it is recorded again. Expand only.
+            version: 5,
+            name: 'who was told of a metric they lost',
+            up: `CREATE TABLE metric_lost_access(
+        versionId TEXT NOT NULL,
+        ownerUserId TEXT NOT NULL,
+        day TEXT NOT NULL,
+        PRIMARY KEY(versionId, ownerUserId)
+      );`,
         },
     ],
 };

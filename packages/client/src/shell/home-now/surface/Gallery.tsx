@@ -147,6 +147,7 @@ export function Gallery({
         <motion.aside
             data-gallery
             data-nodrag
+            data-covers={phone ? undefined : 'right'}
             aria-label={t('shell.home:now.gallery.title')}
             initial={reduced ? false : phone ? { y: '100%' } : { x: '105%' }}
             animate={{ x: 0, y: 0 }}

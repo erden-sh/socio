@@ -39,6 +39,8 @@
             "subscriptionConnections_other": "{{count}} model subscription connections",
             "mcpConnections_one": "{{count}} MCP connection",
             "mcpConnections_other": "{{count}} MCP connections",
+            "metricsRecorded_one": "{{count}} metric recorded each night with their access",
+            "metricsRecorded_other": "{{count}} metrics recorded each night with their access",
             "roomsHandedOver_one": "{{count}} room where {{first}} is the last admin",
             "roomsHandedOver_other": "{{count}} rooms where {{first}} is the last admin",
             "roomsArchived_one": "{{count}} room with nobody left to run it",
@@ -52,6 +54,8 @@
             "paused": "paused, kept",
             "stopped": "stopped now",
             "handedOver": "handed to its earliest member",
+            "notRecorded": "stop until someone takes them over",
+            "recordedAs": "go on with {{name}}’s access, if everything is handed over",
             "archived": "stays archived"
         },
         "stays": "Stays {{first}}’s",
