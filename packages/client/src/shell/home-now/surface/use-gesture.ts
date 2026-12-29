@@ -265,7 +265,9 @@ export function useGesture({
                     if (s.folded && s.shift === undefined) {
                         // Measured from the first movement, once the folded page has settled: the
                         // block starts from its own place in the stack.
-                        s.shift = free.y - pack(s.all, now.width, now.phone).rects.get(s.id)!.y;
+                        // As of the pickup, so that all of the movement since counts.
+                        const lifted = toWorld(picked.x, picked.y).y - s.grab.y;
+                        s.shift = lifted - pack(s.all, now.width, now.phone).rects.get(s.id)!.y;
                     }
                     const inStack = { ...free, y: free.y - (s.shift ?? 0) };
                     const spot = placeDragged(s.others, s.item, inStack, now.width, now.phone, s.index);

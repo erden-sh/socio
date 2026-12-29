@@ -234,3 +234,19 @@ it.each([1, 2])('keeps a %s-column block that wide when it is stretched down', a
     expect(saved[0]!.boxed.find((item) => item.id === 'waiting')!.span).toBe(span);
     page.close();
 });
+
+it.each([
+    ['down', 90, 1],
+    ['up', -70, -1],
+])('counts all of a first quick movement %s the folded stack', async (_, by, way) => {
+    server();
+    const start = defaultHomeLayout();
+    const page = surface({ revision: 1, layout: start }, true);
+    await page.open();
+    await page.press('waiting');
+    await page.slide(10 + by);
+    await page.lift(10 + by);
+    const moved = orderOf(saved[0]!).indexOf('waiting') - orderOf(start).indexOf('waiting');
+    expect(Math.sign(moved)).toBe(way);
+    page.close();
+});
