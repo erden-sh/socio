@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { MONEY_BASES, type MetricDefinition } from '@socio/shared/metrics/definition';
-import type { VersionedMetric } from '@socio/shared/metrics/turtle';
+import { turtleString, type VersionedMetric } from '@socio/shared/metrics/turtle';
 import type { MetricUnit } from '@socio/shared/metrics/units';
 
 import { metricsProject, type ProjectFiles } from '../src/server/erden/project.js';
@@ -110,7 +110,7 @@ describe.skipIf(NO_ERDEN)('metrics as an Erden project', () => {
         ['a blank name', 'rdfs:label "Open orders"', 'rdfs:label " "', /open_orders: Give the metric one name/],
         ['a blank meaning', 'an:meaning "Orders placed', 'an:meaning "" ; rdfs:comment "', /open_orders: Say in one/],
         ['a blank currency', 'an:currency "USD"', 'an:currency ""', /Declare one currency/],
-        ['a blank reason', reason, 'an:comparedBecause " "', /paid_share: This rate divides/],
+        ['a blank reason', reason, 'an:comparedBecause " "', /paid_share: Say in words why/],
         ['two currencies', 'an:currency "USD"', 'an:currency "EUR"', /paid_share: Both parts .* same currency/],
         ['cents over dollars', 'an:minorUnits true', 'an:minorUnits false', /paid_share: Both parts .* same currency/],
         [
@@ -136,6 +136,25 @@ describe.skipIf(NO_ERDEN)('metrics as an Erden project', () => {
         });
         expect(run.code).toBe(1);
         expect(run.findings.join('\n')).toMatch(finding);
+    });
+
+    it('fails erden check for every space that Socio’s own checker trims', async () => {
+        const spaces = [...Array(0x10000).keys()].map((code) => String.fromCharCode(code)).filter((c) => !c.trim());
+        const blank = turtleString(spaces.join(''));
+        const text = project()
+            ['metrics.ttl']!.replace('rdfs:label "Open orders"', `rdfs:label ${blank}`)
+            .replace(/an:meaning "Orders placed[^"]*"/, `an:meaning ${blank}`)
+            .replace(reason, `an:comparedBecause ${blank}`)
+            .replaceAll('an:currency "USD"', `an:currency ${blank}`);
+        const { findings } = await erdenCheck({ ...project(), 'metrics.ttl': text });
+        expect(findings).toEqual(
+            expect.arrayContaining([
+                'open_orders: Give the metric one name.',
+                'open_orders: Say in one sentence what the metric measures.',
+                'open_orders: Declare one currency.',
+                'paid_share: Say in words why the two are compared.',
+            ]),
+        );
     });
 
     it('reads a term’s address in someone’s words as words', async () => {
