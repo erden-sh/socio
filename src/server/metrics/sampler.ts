@@ -33,7 +33,7 @@ import type { DataSpecsShape, ScheduledReads } from '../dataspace/contract.js';
 
 import type { MetricUsesShape } from './contract.js';
 import type { MetricRepository, StoredMetricVersion } from './domain/repositories.js';
-import type { SampleKey, SampleOutcome, SampleRepository, StoredSample } from './domain/samples.js';
+import type { SampleGroup, SampleKey, SampleOutcome, SampleRepository, StoredSample } from './domain/samples.js';
 
 /** How long before the day ends its samples are taken. */
 export const SAMPLE_WINDOW_MS = 60 * 60_000;
@@ -44,7 +44,10 @@ export interface SamplerPorts {
     metrics: Pick<MetricUsesShape, 'used'>;
     repo: Pick<MetricRepository, 'all' | 'get' | 'together'>;
     samples: Pick<SampleRepository, 'record' | 'ofDay' | 'statesBefore'>;
-    specs: Pick<DataSpecsShape, 'run' | 'fieldKinds' | 'activePeople' | 'longestReadMs' | 'scheduledReads'>;
+    specs: Pick<
+        DataSpecsShape,
+        'run' | 'fieldKinds' | 'declaredFields' | 'activePeople' | 'longestReadMs' | 'scheduledReads'
+    >;
     /** The version ids published dashboards use. */
     pinnedVersions: () => Promise<string[]>;
     /** Whether a person has metrics: only what they own is sampled then. */
@@ -88,7 +91,7 @@ type Took = 'settled' | 'again' | 'stop';
 const none = (state: Exclude<MetricSampleState, 'taken'>): SampleOutcome => ({ state, figure: null, groups: null });
 const isPublished = ({ publishedAt }: Pick<StoredMetricVersion, 'publishedAt'>) => publishedAt !== null;
 /** The states that aren't tried again the same night: the others may pass. */
-const SETTLED: readonly MetricSampleState[] = ['taken', 'too_many_groups', 'timed_out', 'too_slow'];
+const SETTLED: readonly MetricSampleState[] = ['taken', 'too_many_groups', 'other_values', 'timed_out', 'too_slow'];
 const figureKey = (versionId: string, split: string) => JSON.stringify([versionId, split]);
 /** A day as the audit names it. */
 const dayName = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
@@ -299,6 +302,17 @@ export class MetricSampler {
         return sampleSplits(dimensions, (field) => kinds.get(field)).flatMap(({ field, why }) => (why ? [] : [field]));
     }
 
+    /** Whether every group is one of the choices the split's field has now, a yes or no, or empty. A column may hold anything else. */
+    private onlyChoices(look: Extract<Look, { definition: MetricDefinition }>, split: string, groups: SampleGroup[]) {
+        const { ownerUserId: userId, datasetId, definition } = look;
+        const { table } = definition.source as { table: string };
+        const field = this.ports.specs
+            .declaredFields({ kind: 'user', userId }, datasetId, table)
+            .find(({ column, kind }) => column === split && kind === 'select');
+        const choices = new Set(field?.settings?.options?.map(({ id }) => id));
+        return groups.every(({ group }) => group === null || typeof group === 'boolean' || choices.has(String(group)));
+    }
+
     /**
      * The leave to read one figure of a dataset, as its owner. Without one yet,
      * an audit entry is stored first, for all that is left to read there tonight.
@@ -312,9 +326,9 @@ export class MetricSampler {
         }
         run.due ??= await this.due(run);
         const due = new Set([...(run.due.get(groupKey(look)) ?? []), mine]);
-        run.due.delete(groupKey(look));
         const what = `Nightly samples of ${dayName.format(Date.parse(run.day))}`;
         const reads = await this.ports.specs.scheduledReads({ userId, datasetId, upTo: due.size, what });
+        run.due.delete(groupKey(look));
         for (const one of due) {
             this.leave.set(one, reads);
         }
@@ -389,7 +403,11 @@ export class MetricSampler {
                 datasetId: after.datasetId,
                 takenAt,
                 timeZone: night.timeZone,
-                ...('why' in after ? none(after.why) : outcome),
+                ...('why' in after
+                    ? none(after.why)
+                    : outcome.groups && !this.onlyChoices(after, split, outcome.groups)
+                      ? none('other_values')
+                      : outcome),
             };
             await this.ports.samples.record(kept);
             return isSettled(kept) ? 'settled' : 'again';

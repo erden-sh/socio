@@ -21,6 +21,7 @@ export const METRIC_SAMPLE_LIMITS = {
 /**
  * How a sample went. Only `taken` has a figure; the others say why there is none:
  * - `too_many_groups`: a split with more than `METRIC_SAMPLE_LIMITS.groups` groups.
+ * - `other_values`: a split with a value that isn't one of its field's choices, which may be a name or free text.
  * - `unit_changed`: what its columns hold changed since the version was published.
  * - `owner_left`: it is read as its owner, who is no longer an active person.
  * - `owner_no_access`: its owner can't read its data any more.
@@ -31,6 +32,7 @@ export const METRIC_SAMPLE_LIMITS = {
 export const METRIC_SAMPLE_STATES = [
     'taken',
     'too_many_groups',
+    'other_values',
     'unit_changed',
     'owner_left',
     'owner_no_access',

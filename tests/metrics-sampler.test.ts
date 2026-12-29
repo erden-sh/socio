@@ -234,6 +234,40 @@ it('keeps no split whose field stopped being a choice, before its read or during
     }
 });
 
+it('keeps no split with a value that isn’t one of its choices, whatever the column holds', async () => {
+    const f = await world([...ROWS, { id: 'c', amount_cents: 1, region: 'ada@example.com' }]);
+    await published(f, f.level());
+    const north = { id: 'north', label: 'North', color: 'green' };
+    const choices = (...more: Array<typeof north>) => ({ kind: 'select', settings: { options: [north, ...more] } });
+    await f.declare(f.sales, 'region', choices());
+    const sampler = f.sampler();
+    await sampler.tick();
+    await sampler.tick();
+    expect(await f.day()).toEqual([
+        ['', 701],
+        ['region', 'other_values'],
+    ]);
+    expect(f.run).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(f.db.prepare('SELECT * FROM metric_samples').all())).not.toContain('ada@');
+    // The next night it is one of them; the night after, it stops being one while it is read.
+    const ada = { ...north, id: 'ada@example.com', label: 'Other' };
+    await f.declare(f.sales, 'region', choices(ada), 1);
+    f.clock.now = at('2026-12-01T23:01:00Z');
+    await sampler.tick();
+    expect((await f.day('2026-12-01'))[1]![1]).toHaveLength(3);
+    f.run.mockImplementation(async (...asked) => {
+        const answer = await f.specs.run(...asked);
+        if ((asked[1].spec as { groupBy?: unknown }).groupBy) {
+            // Its rows keep the value, as an option nobody knows any more.
+            await f.declare(f.sales, 'region', { ...choices(), confirmRemovedOptions: true }, 2);
+        }
+        return answer;
+    });
+    f.clock.now = at('2026-12-02T23:01:00Z');
+    await sampler.tick();
+    expect((await f.day('2026-12-02'))[1]).toEqual(['region', 'other_values']);
+});
+
 it('keeps one value when two servers sample at once, and only what is missing after a cut', async () => {
     const f = await world();
     await published(f, f.level());
@@ -485,6 +519,21 @@ it('looks at each level once to know what is left, however many owners and datas
     );
     expect(entries).toHaveLength(4);
     expect(entries.every((detail) => detail!.includes('up to 3 figures'))).toBe(true);
+});
+
+it('covers all that is left with one audit entry, also when the first try to store it failed', async () => {
+    const f = await world();
+    for (const [i, metric] of ['a', 'b', 'c'].entries()) {
+        await published(f, f.level({ metric: `level_${metric}`, dimensions: [], value: { mul: ['open', i + 1] } }));
+    }
+    vi.spyOn(f.data['repos'].audit, 'recordNow').mockRejectedValueOnce(new Error('disk full'));
+    const sampler = f.sampler();
+    await sampler.tick();
+    f.clock.now += 10 * MINUTE;
+    await sampler.tick();
+    expect((await f.day()).map(([, value]) => value).sort()).toEqual([1400, 2100, 700]);
+    const entries = f.data.auditFor('alice').filter(({ action }) => action === 'scheduled_reads');
+    expect(entries.map(({ detail }) => detail)).toEqual([expect.stringContaining('up to 3 figures')]);
 });
 
 it('reads nothing when the audit entry can’t be stored, and tries again later', async () => {
