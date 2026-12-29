@@ -6,9 +6,9 @@
  * show).
  */
 
-import type { ErrorParams } from '@socio/shared/api-error';
+import type { ApiErrorBody, ErrorParams } from '@socio/shared/api-error';
 
-import { withErrorParams } from '../http/error-body.js';
+import { errorBody, errorParamsOf, withErrorParams } from '../http/error-body.js';
 
 /**
  * Raised for anything the caller can fix; the message is safe to show.
@@ -27,3 +27,7 @@ export class DataError extends Error {
         withErrorParams(this, params);
     }
 }
+
+/** The body a route answers a data error with, beside its `status`: its words, its code and their values. */
+export const dataErrorBody = (error: DataError): ApiErrorBody =>
+    error.code ? errorBody(error.message, error.code, errorParamsOf(error)) : { error: error.message };
