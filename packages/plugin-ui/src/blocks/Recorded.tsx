@@ -19,11 +19,11 @@ export function useNoteWords(scope: 'chart' | 'recorded'): (note: Said) => strin
 }
 
 /** Under a block whose levels are recorded by another zone's days than its own. */
-export function RecordedZone({ timeZone }: { timeZone: string }) {
+export function RecordedZone({ timeZone, today }: { timeZone: string; today: string }) {
     const { t } = useTranslation(['blocks']);
     return (
         <p className="block-note" data-slot="block-recorded-zone">
-            {t('blocks:recorded.zone', { zone: zoneName(timeZone) })}
+            {t('blocks:recorded.zone', { zone: zoneName(timeZone, today) })}
         </p>
     );
 }

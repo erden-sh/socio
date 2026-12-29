@@ -35,10 +35,10 @@ type Sampled = Extract<SampleNote, { sampledOn: string }>;
 const onText = ({ sampledOn: day, ofPart }: Sampled, today: string) =>
     text(ofPart ? 'uses' : 'on', { day: recordedDay(day, today) });
 
-/** A zone's name in the reader's language: "Eastern Time". */
-export function zoneName(timeZone: string): string {
+/** A zone's name in the reader's language, by the rules it has on `today`: "Eastern Time". */
+export function zoneName(timeZone: string, today: string): string {
     const name = dateTimeFormat({ timeZone, timeZoneName: 'longGeneric' })
-        .formatToParts(0)
+        .formatToParts(utc(today))
         .find(({ type }) => type === 'timeZoneName')?.value;
     // Intl has no words for it but an offset.
     return !name || /^(?:Etc\/)?(?:UTC|UCT|Zulu|Universal)$/.test(timeZone) ? 'UTC' : name;

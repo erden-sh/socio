@@ -142,6 +142,16 @@ it('says whose days they are only where the dashboard has another zone, and bind
     expect(host.querySelector('[data-slot="block-recorded-zone"]')!.textContent).toBe(
         'Days are in the workspace’s time zone, Eastern Time.',
     );
+    // Zones whose rules have changed: named by the ones they have now.
+    for (const [recordedZone, name] of [
+        ['Europe/Kyiv', 'Eastern European Time'],
+        ['Europe/Lisbon', 'Western European Time'],
+    ] as const) {
+        draw({ recordedZone });
+        expect(host.querySelector('[data-slot="block-recorded-zone"]')!.textContent).toBe(
+            `Days are in the workspace’s time zone, ${name}.`,
+        );
+    }
     draw({ recordedZone: 'UTC' });
     expect(host.querySelector('[data-slot="block-recorded-zone"]')!.textContent).toBe(
         'Days are in the workspace’s time zone, UTC.',
