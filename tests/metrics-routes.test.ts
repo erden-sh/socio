@@ -332,3 +332,14 @@ it('answers any error of the data space with its own status, code and values', a
         }
     }
 });
+
+it('names the draft that waits where the app reads it', async () => {
+    const w = await withDraft();
+    const definition = flow(w.id, 'gross_sales', { dimensions: [] });
+    const { revision } = (await json<MetricResponse>(w.alice('/metrics/gross_sales'))).metric;
+    const change = w.alice('/metrics/gross_sales', 'PUT', { version: 1, baseRevision: revision, definition });
+    expect(readApiErrorBody(await json(change, 409))).toMatchObject({
+        code: 'metrics.draft_exists',
+        params: { version: 2 },
+    });
+});

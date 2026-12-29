@@ -215,7 +215,7 @@ it('caps the draft dashboards agents hold for a person, never the person’s own
     }
     // The person's own drafts are not counted, and not limited.
     await f.service.create('alice', { definition: definitionOf(f.granted, 'Mine') });
-    const expected = { status: 429, code: 'dashboards.draft_limit', extra: { max } };
+    const expected = { status: 429, code: 'dashboards.draft_limit', extra: { params: { max } } };
     await expect(f.service.create(f.agent, { definition: definitionOf(f.granted) })).rejects.toMatchObject(expected);
     await expect(f.service.create(f.socio, { definition: definitionOf(f.granted) })).rejects.toMatchObject(expected);
     // Changing a draft it has is not a new one.

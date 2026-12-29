@@ -122,6 +122,7 @@ export class MetricError extends Error {
         message: string,
         readonly status: 400 | 403 | 404 | 409 | 413 | 429,
         readonly code: MetricRouteCode,
+        /** What the answer has beside the message; the numbers its translation names go in `params`. */
         readonly extra: Record<string, unknown> = {},
     ) {
         super(message);
@@ -1051,7 +1052,7 @@ export class Metrics implements MetricUsesShape {
                 `You already have ${max} draft metrics made by agents. Publish or archive some first, then try again.`,
                 429,
                 METRIC_ROUTE_CODES.draftLimit,
-                { max },
+                { params: { max } },
             );
         }
         return this.read(reader, name);
@@ -1170,7 +1171,7 @@ export class Metrics implements MetricUsesShape {
                     `This metric already has a draft, version ${draft.version}: change that one.`,
                     409,
                     METRIC_ROUTE_CODES.draftExists,
-                    { version: draft.version },
+                    { params: { version: draft.version } },
                 );
             }
             version = Math.max(...all.map((v) => v.version)) + 1;

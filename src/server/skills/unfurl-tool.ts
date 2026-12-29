@@ -1,12 +1,13 @@
 // Must stay first: see packages/foundation/src/no-vendor-telemetry.ts.
 import '@socio/foundation/no-vendor-telemetry';
-import { defineTool, type ToolDefinition } from '@copilotkit/runtime/v2';
+import type { ToolDefinition } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { toolError } from '@socio/foundation/http/tool-error';
 import { insertBlock } from '@socio/foundation/pages/insert-block';
 import { PageError } from '@socio/foundation/pages/page-error';
+import { defineTool } from '@socio/foundation/turns/define-tool';
 import type { WebReadResult, WebResponse } from '@socio/foundation/web/reads';
 import {
     EMBED_MEDIA_MAX,
