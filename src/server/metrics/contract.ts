@@ -83,3 +83,15 @@ export interface MetricOwnershipShape {
     owned(userId: string): OwnedItem[];
     transfer(parties: TransferParties): TransferTally;
 }
+
+/** What dashboards tell metrics: a port declared here, since dashboards are built over metrics. */
+export interface MetricPinsShape {
+    /**
+     * The ids of the versions that published dashboards use
+     * (`MetricStanding.versionId`), each once: those go on being sampled,
+     * however old. For the server's own work, never an answer.
+     */
+    pinnedVersions(): Promise<string[]>;
+}
+
+export class MetricPins extends Context.Service<MetricPins, MetricPinsShape>()('socio/metrics/MetricPins') {}

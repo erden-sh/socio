@@ -447,8 +447,17 @@ it('tells who can’t read a metric’s data which table that is, as for any blo
             },
         ),
     );
+    const repo = new SqliteDashboards(sqliteData(f.db));
+    expect(await repo.pinnedVersions()).toEqual([]);
     goLive(f, saved);
     const { id } = saved.dashboard;
+    // What it uses goes on being sampled while it is published.
+    expect((await repo.pinnedVersions()).sort()).toEqual(
+        f
+            .ids()
+            .map(({ versionId }) => versionId)
+            .sort(),
+    );
     const read = await shown(f, (await f.dashboards.read('bob', id)).answer, 'bob');
     expect(read.metrics!.names).toMatchObject({
         gross_sales: { meaning: 'Payments received.', reads: false },

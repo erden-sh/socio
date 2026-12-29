@@ -6,11 +6,14 @@
  * A day has a value, a reason why it has none, or nothing at all when no
  * sample was tried (the server was down). It is never filled in afterwards.
  */
+import type { FieldKind } from '../dataset-query/kinds.js';
 
 /** The bounds of a day's samples. */
 export const METRIC_SAMPLE_LIMITS = {
     /** The most groups a split is kept with: one with more isn't kept that day. */
     groups: 50,
+    /** The splits a version is sampled by: the first of its dimensions that can be. */
+    splits: 5,
 } as const;
 
 /**
@@ -30,3 +33,26 @@ export const METRIC_SAMPLE_STATES = [
     'failed',
 ] as const;
 export type MetricSampleState = (typeof METRIC_SAMPLE_STATES)[number];
+
+/**
+ * Why a dimension isn't sampled on any day:
+ * - `not_a_choice`: its field holds neither one of a set of choices nor a yes or no. A sample outlives its rows, so it never keeps what may be a name or free text.
+ * - `too_many_splits`: `METRIC_SAMPLE_LIMITS.splits` others come before it.
+ */
+export type UnsampledSplit = 'not_a_choice' | 'too_many_splits';
+
+/** Each of a metric's dimensions, with why it isn't sampled when it isn't. `kindOf`: what its table says a field holds. */
+export function sampleSplits(
+    dimensions: readonly string[],
+    kindOf: (field: string) => FieldKind | undefined,
+): Array<{ field: string; why?: UnsampledSplit }> {
+    let sampled = 0;
+    return dimensions.map((field) => {
+        const kind = kindOf(field);
+        if (kind !== 'select' && kind !== 'checkbox') {
+            return { field, why: 'not_a_choice' };
+        }
+        sampled += 1;
+        return sampled > METRIC_SAMPLE_LIMITS.splits ? { field, why: 'too_many_splits' } : { field };
+    });
+}

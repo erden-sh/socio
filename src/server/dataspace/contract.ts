@@ -41,7 +41,7 @@ import type {
     SharedAreaView,
     TableInfo,
 } from '@socio/shared/data-types';
-import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
+import type { FieldKind, FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecResult, SpecRunBody } from '@socio/shared/dataset-query/result';
 import type {
     ExactGroup,
@@ -996,6 +996,8 @@ export interface DataSpecsShape {
     readsDataset(userId: string, datasetId: string): boolean;
     /** The ids of the workspace's active people, never a service account's. */
     activePeople(): string[];
+    /** The longest a spec's query may run before it is stopped, whichever kind of table it reads (ms). */
+    longestReadMs(): number;
     /** One dataset's tables and fields as the reader reads them, no rows; throws the data space's 404. */
     describe(reader: DataReader, datasetId: string): DataSourceDescription;
     /**
@@ -1004,6 +1006,8 @@ export interface DataSpecsShape {
      * data space's 404 for a dataset the reader can't read.
      */
     declaredFields(reader: DataReader, datasetId: string, table: string): FieldSetting[];
+    /** What each of a table's fields holds, as a query takes it: as it is set, else by its column's type. The same 404. */
+    fieldKinds(reader: DataReader, datasetId: string, table: string): ReadonlyMap<string, FieldKind>;
     /**
      * A spec run as the person, through the same runner as
      * `POST /api/data/specs/run` (one cache, one per-viewer rate), for the

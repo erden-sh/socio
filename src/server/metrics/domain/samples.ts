@@ -22,13 +22,12 @@ interface SampleRead extends SampleKey {
     timeZone: string;
 }
 
-/** A sample, or why there is none. */
-export type StoredSample = SampleRead &
-    (
-        | { state: 'taken'; figure: Figure; groups: null }
-        | { state: 'taken'; figure: null; groups: SampleGroup[] }
-        | { state: Exclude<MetricSampleState, 'taken'>; figure: null; groups: null }
-    );
+/** A value, whole or by group, or why there is none. */
+export type SampleOutcome =
+    | { state: 'taken'; figure: Figure; groups: null }
+    | { state: 'taken'; figure: null; groups: SampleGroup[] }
+    | { state: Exclude<MetricSampleState, 'taken'>; figure: null; groups: null };
+export type StoredSample = SampleRead & SampleOutcome;
 
 /**
  * Samples' storage. It knows nothing of who may see them: whoever reads from

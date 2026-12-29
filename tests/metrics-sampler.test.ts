@@ -1,0 +1,280 @@
+/**
+ * The nightly samples, on a made-up clock: which day a value counts for across
+ * clock and zone changes, what a stop or a second server leaves behind, which
+ * versions and splits are sampled, and why one isn't.
+ */
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { sqliteData } from '@socio/data/open';
+
+import { SqliteMetricSamples } from '../src/server/metrics/infra/sqlite/samples.js';
+import { metricsModule } from '../src/server/metrics/module.js';
+import { MetricSampler } from '../src/server/metrics/sampler.js';
+
+import { flowMetric, metricsWorld, published, publishAsIs, ratioMetric, stored } from './helpers/metrics-world.js';
+
+const cleanup: Array<() => unknown> = [];
+afterEach(async () => {
+    for (const fn of cleanup.splice(0).reverse()) {
+        await fn();
+    }
+});
+
+const MINUTE = 60_000;
+const at = (iso: string) => Date.parse(iso);
+/** A minute into the last hour of November 30, 2026 in UTC. */
+const NIGHT = at('2026-11-30T23:01:00Z');
+const ROWS = [
+    { id: 'a', amount_cents: 500, region: 'north' },
+    { id: 'b', amount_cents: 200, region: null },
+];
+
+async function world(rows: Array<Record<string, unknown>> = ROWS) {
+    const f = await metricsWorld(cleanup, rows);
+    const samples = new SqliteMetricSamples(sqliteData(f.db));
+    const clock = { now: NIGHT, zone: 'UTC' };
+    const pins: string[] = [];
+    const off = new Set<string>();
+    const log: string[] = [];
+    const run = vi.fn(f.specs.run);
+    const sampler = () =>
+        new MetricSampler({
+            metrics: f.service,
+            repo: f.repo,
+            samples,
+            specs: { ...f.specs, run, longestReadMs: () => 30_000 },
+            pinnedVersions: async () => pins,
+            enabled: (userId) => !off.has(userId),
+            workspaceTimeZone: () => clock.zone,
+            log: (line) => log.push(line),
+            now: () => clock.now,
+        });
+    const level = (extra: Record<string, unknown> = {}) => {
+        const { time: _, exclude: _e, ...rest } = flowMetric(f.sales, 'open_orders', { kind: 'balance' });
+        return { ...rest, measures: [{ name: 'open', op: 'sum', field: 'amount_cents' }], value: 'open', ...extra };
+    };
+    /** What is kept of a day: each split's state, or its value. */
+    const day = async (of = '2026-11-30') =>
+        (await samples.ofDay(of)).map(({ split, state, figure, groups }) => [
+            split,
+            figure ? figure.value : (groups?.map(({ group, value }) => [group, value]) ?? state),
+        ]);
+    const id = (metric: string) => f.service.versionId('alice', { metric, version: 1 });
+    return { ...f, samples, clock, pins, off, log, run, sampler, level, day, id };
+}
+
+it.each([
+    ['clocks go forward in it', 'America/New_York', '2026-03-08', '2026-03-09T04:00:00Z'],
+    ['clocks go back in it', 'America/New_York', '2026-11-01', '2026-11-02T05:00:00Z'],
+    ['the next one has no midnight', 'America/Santiago', '2026-09-05', '2026-09-06T04:00:00Z'],
+    ['it has the hour before midnight twice', 'America/Santiago', '2026-04-04', '2026-04-05T04:00:00Z'],
+])('takes a day’s sample in its last hour when %s', async (_, zone, day, end) => {
+    const f = await world();
+    await published(f, f.level({ dimensions: [] }));
+    const sampler = f.sampler();
+    f.clock.zone = zone;
+    f.clock.now = at(end) - 61 * MINUTE;
+    await sampler.tick();
+    expect(await f.day(day)).toEqual([]);
+    f.clock.now = at(end) - 59 * MINUTE;
+    await sampler.tick();
+    expect(await f.samples.ofDay(day)).toMatchObject([
+        { timeZone: zone, takenAt: f.clock.now, figure: { value: 700 } },
+    ]);
+    // Later that night, and once it is over, there is nothing left to do.
+    for (const later of [at(end) - MINUTE, at(end) + MINUTE]) {
+        f.clock.now = later;
+        await sampler.tick();
+    }
+    expect(f.run).toHaveBeenCalledTimes(1);
+});
+
+it('gives a day one value when the workspace moves zones in the evening, and none to a day it skips', async () => {
+    const f = await world();
+    await published(f, f.level({ dimensions: [] }));
+    const sampler = f.sampler();
+    f.clock.zone = 'America/New_York';
+    f.clock.now = at('2026-12-01T04:10:00Z');
+    await sampler.tick();
+    const first = await f.samples.ofDay('2026-11-30');
+    expect(first).toMatchObject([{ timeZone: 'America/New_York' }]);
+    // Three hours later it is that day's last hour again, further west.
+    f.clock.zone = 'America/Los_Angeles';
+    f.clock.now = at('2026-12-01T07:10:00Z');
+    await sampler.tick();
+    expect(await f.samples.ofDay('2026-11-30')).toEqual(first);
+    // The next evening it moves east just before that day's last hour: there it is December 2 already.
+    f.clock.now = at('2026-12-02T06:50:00Z');
+    await sampler.tick();
+    f.clock.zone = 'America/New_York';
+    f.clock.now += MINUTE;
+    await sampler.tick();
+    f.clock.now = at('2026-12-03T04:10:00Z');
+    await sampler.tick();
+    expect(await f.day('2026-12-01')).toEqual([]);
+    expect(await f.day('2026-12-02')).toEqual([['', 700]]);
+});
+
+it('keeps no value read past the day’s end, and starts no read it couldn’t finish', async () => {
+    const f = await world();
+    await published(f, f.level({ dimensions: [] }));
+    f.run.mockImplementationOnce(async (...asked) => {
+        const answer = await f.specs.run(...asked);
+        f.clock.now = at('2026-12-01T00:00:01Z');
+        return answer;
+    });
+    await f.sampler().tick();
+    f.clock.now = at('2026-11-30T23:59:31Z');
+    const late = f.sampler();
+    await late.tick();
+    await late.tick();
+    expect(f.run).toHaveBeenCalledTimes(1);
+    expect(f.log).toEqual([expect.stringContaining('2026-11-30 ends before every sample')]);
+    expect([...(await f.day()), ...(await f.day('2026-12-01'))]).toEqual([]);
+});
+
+it('leaves nothing behind when it stops leading, and starts no read beside the one it left', async () => {
+    const f = await world();
+    await published(f, f.level({ dimensions: [] }));
+    let reading = () => {};
+    const started = new Promise<void>((resolve) => (reading = resolve));
+    f.run.mockImplementationOnce((...asked) => {
+        reading();
+        return new Promise((_, reject) => asked[6]!.addEventListener('abort', () => reject(new Error('canceled'))));
+    });
+    const before = f.sampler();
+    const tick = before.tick();
+    await started;
+    await before.stop();
+    await tick;
+    await before.tick();
+    expect(await f.day()).toEqual([]);
+    // It leads again at once: what it told to stop may run until its limit.
+    before.start();
+    f.clock.now += 29_000;
+    await before.tick();
+    expect(f.run).toHaveBeenCalledTimes(1);
+    f.clock.now += 1_000;
+    await before.tick();
+    expect(await f.day()).toEqual([['', 700]]);
+});
+
+it('keeps one value when two servers sample at once, and only what is missing after a cut', async () => {
+    const f = await world();
+    await published(f, f.level());
+    await f.declare(f.sales, 'region', {
+        kind: 'select',
+        settings: { options: [{ id: 'north', label: 'North', color: 'green' }] },
+    });
+    await Promise.all([f.sampler().tick(), f.sampler().tick()]);
+    const both = await f.samples.ofDay('2026-11-30');
+    expect(both.map(({ split }) => split)).toEqual(['', 'region']);
+    f.db.exec("DELETE FROM metric_samples WHERE split = 'region'");
+    f.run.mockClear();
+    await f.sampler().tick();
+    expect(f.run).toHaveBeenCalledTimes(1);
+    expect(await f.day()).toEqual([
+        ['', 700],
+        [
+            'region',
+            expect.arrayContaining([
+                [null, 200],
+                ['north', 500],
+            ]),
+        ],
+    ]);
+});
+
+it('samples by choice fields alone, and says when one has too many groups', async () => {
+    const rows = Array.from({ length: 51 }, (_, i) => ({
+        id: `r${i}`,
+        amount_cents: 1,
+        region: `g${i}`,
+        is_test: false,
+    }));
+    const f = await world(rows);
+    await published(f, f.level({ dimensions: ['kind', 'is_test', 'region'] }));
+    const options = rows.slice(0, 3).map(({ region }) => ({ id: region, label: region, color: 'green' }));
+    await f.declare(f.sales, 'region', { kind: 'select', settings: { options } });
+    await f.sampler().tick();
+    expect(await f.day()).toEqual([
+        ['', 51],
+        ['is_test', [[false, 51]]],
+        ['region', 'too_many_groups'],
+    ]);
+});
+
+it('samples what is published and in use: the newest version, what dashboards pin, and a ratio’s levels', async () => {
+    const f = await world();
+    await published(f, f.level({ dimensions: [] }));
+    await published(f, f.level({ metric: 'stock', dimensions: [], value: { mul: ['open', 2] } }));
+    await stored(f, f.level({ metric: 'idea', dimensions: [], value: { mul: ['open', 3] } }));
+    await published(f, flowMetric(f.sales));
+    const ids = async () => {
+        await f.sampler().tick();
+        const taken = (await f.samples.ofDay('2026-11-30')).map(({ versionId }) => versionId).sort();
+        f.db.exec('DELETE FROM metric_samples');
+        return taken;
+    };
+    const [orders, stock] = [await f.id('open_orders'), await f.id('stock')];
+    expect(await ids()).toEqual([orders, stock].sort());
+    await f.repo.archive('stock', true, 'alice', 3, 2);
+    expect(await ids()).toEqual([orders]);
+    f.pins.push(stock);
+    expect(await ids()).toEqual([orders, stock].sort());
+    f.pins.pop();
+    const pin = (metric: string) => ({ metric, version: 1 });
+    await stored(f, ratioMetric(1, { metric: 'turnover', numerator: pin('gross_sales'), denominator: pin('stock') }));
+    await publishAsIs(f, 'turnover');
+    expect(await ids()).toEqual([orders, stock].sort());
+    f.off.add('alice');
+    expect(await ids()).toEqual([]);
+});
+
+it('says why a level has no value, reads it as nobody but its owner, and tries again later', async () => {
+    const f = await world();
+    await stored(f, f.level({ dimensions: [] }), 'bob');
+    await publishAsIs(f, 'open_orders');
+    const sampler = f.sampler();
+    const next = async () => {
+        f.clock.now += 10 * MINUTE;
+        await sampler.tick();
+        return f.day();
+    };
+    f.left.add('bob');
+    await sampler.tick();
+    expect(await f.day()).toEqual([['', 'owner_left']]);
+    f.left.delete('bob');
+    await sampler.tick();
+    expect(await f.day()).toEqual([['', 'owner_left']]);
+    f.share(f.sales, false);
+    expect(await next()).toEqual([['', 'owner_no_access']]);
+    f.share(f.sales);
+    // Lost while it was read: what was read isn't kept.
+    f.run.mockImplementationOnce(async (...asked) => {
+        const answer = await f.specs.run(...asked);
+        f.share(f.sales, false);
+        return answer;
+    });
+    expect(await next()).toEqual([['', 'owner_no_access']]);
+    f.share(f.sales);
+    f.run.mockRejectedValueOnce(new Error('stopped'));
+    expect(await next()).toEqual([['', 'failed']]);
+    await f.declare(f.sales, 'amount_cents', { kind: 'currency', settings: { currency: 'EUR', minorUnits: true } }, 1);
+    expect(await next()).toEqual([['', 'unit_changed']]);
+    await f.declare(f.sales, 'amount_cents', { kind: 'currency', settings: { currency: 'USD', minorUnits: true } }, 2);
+    expect(await next()).toEqual([['', 700]]);
+    for (const [reader] of f.run.mock.calls) {
+        expect(reader).toEqual({ kind: 'user', userId: 'bob', scheduled: true });
+    }
+});
+
+it('asks the flag, and nothing else, while metrics are off for everybody', () => {
+    const asked: string[] = [];
+    const get = (tag: { key: string }) => {
+        asked.push(tag.key);
+        return { anyone: (flag: string) => asked.push(flag) < 0 };
+    };
+    expect(metricsModule.tick!.run({ services: { get } } as never)).toBeUndefined();
+    expect(asked).toEqual(['socio/flags/Flags', 'metrics']);
+});
