@@ -76,7 +76,7 @@ vi.mock('../../modules/socio-device', () => ({
     },
 }));
 
-const { TextPrompt } = await import('../../src/screens/action-menu');
+const { TextPrompt, useActionMenu } = await import('../../src/screens/action-menu');
 const { coverDialogsWith } = await import('../../src/platform/cover-dialogs');
 
 const SRC = join(import.meta.dirname, '../../src');
@@ -198,5 +198,44 @@ describe('the system’s dialogs on each change of the cover', () => {
     it('follows the app’s cover from the platform’s app lock', () => {
         const source = readFileSync(join(SRC, 'platform/app-lock.ts'), 'utf8');
         expect(source).toContain('coverDialogsWith(appCover);');
+    });
+});
+
+describe('an ask with no button to hang from', () => {
+    const open = async (request: Parameters<ReturnType<typeof useActionMenu>['open']>[0]) => {
+        const { ActionSheetIOS, Alert } = await import('react-native');
+        const Asks = () => {
+            useActionMenu().open(request);
+            return null;
+        };
+        const seen: unknown[][] = [];
+        for (const os of ['ios', 'android'] as const) {
+            native.os = os;
+            const shown = vi.mocked(os === 'ios' ? ActionSheetIOS.showActionSheetWithOptions : Alert.alert);
+            shown.mockClear();
+            let asked: ReactTestRenderer | undefined;
+            act(() => {
+                asked = create(h(Asks));
+            });
+            seen.push(shown.mock.lastCall as unknown[]);
+            act(() => asked!.unmount());
+        }
+        return { ios: seen[0]!, android: seen[1]! };
+    };
+    const ask = { title: 'Unshare?', actions: [{ name: 'unshare', label: 'Unshare' }], onAction: () => {} };
+
+    it('shows its message in both platforms’ dialogs, and Android’s Back cancels it', async () => {
+        const { ios, android } = await open({ ...ask, message: '3 people lose access.' });
+        expect(ios[0]).toMatchObject({ title: 'Unshare?', message: '3 people lose access.' });
+        expect(android.slice(0, 2)).toEqual(['Unshare?', '3 people lose access.']);
+        expect((android[2] as { text: string }[]).map((button) => button.text)).toEqual(['Cancel', 'Unshare']);
+        expect(android[3]).toEqual({ cancelable: true });
+    });
+
+    it('is as before without one', async () => {
+        const { ios, android } = await open(ask);
+        expect(ios[0]).not.toHaveProperty('message');
+        expect(android).toHaveLength(3);
+        expect(android[1]).toBeUndefined();
     });
 });

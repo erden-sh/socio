@@ -138,6 +138,12 @@ const one = (path: string, message: string, more = '') => `sh:property [
     sh:message "${message}"
   ]`;
 
+/** Text with something in it. */
+const TEXT = '\n    sh:pattern "\\\\S" ;';
+
+/** A ratio's parts are metrics of the other kinds. */
+const PART = '\n    sh:not [ sh:class an:Ratio ] ;';
+
 /** A rule as a query for what breaks it. The `sx:selftestFixture` beside one is an example Erden can test it on. */
 const query = (message: string, where: string) => `sh:sparql [
     a sh:SPARQLConstraint ;
@@ -150,10 +156,10 @@ const query = (message: string, where: string) => `sh:sparql [
 export const ANALYTICS_SHAPES = `${PREFIXES}
 an:MetricShape a sh:NodeShape ;
   sh:targetClass an:Metric ;
-  ${one('rdfs:label', 'Give the metric one name.')} ;
-  ${one('an:meaning', 'Say in one sentence what the metric measures.')} ;
+  ${one('rdfs:label', 'Give the metric one name.', TEXT)} ;
+  ${one('an:meaning', 'Say in one sentence what the metric measures.', TEXT)} ;
   ${one('an:unit', 'Declare the metric’s unit: money, count, percent or number.', '\n    sh:in ("money" "count" "percent" "number") ;')} ;
-  ${one('an:definition', 'A metric has exactly one definition.')} .
+  ${one('an:definition', 'A metric has exactly one definition.', TEXT)} .
 
 an:KindShape a sh:NodeShape ;
   sh:targetClass an:Metric ;
@@ -168,7 +174,7 @@ an:KnownTermsShape a sh:NodeShape ;
   ${query(
       'This uses a term the metrics vocabulary doesn’t have.',
       `{ $this ?property ?value } UNION { $this ?value ?object }
-      FILTER(STRSTARTS(STR(?value), "${ANALYTICS_NAMESPACE}"))
+      FILTER(isIRI(?value) && STRSTARTS(STR(?value), "${ANALYTICS_NAMESPACE}"))
       FILTER NOT EXISTS { ?value rdfs:label ?label }`,
   )} .
 
@@ -179,7 +185,7 @@ an:MoneyShape a sh:NodeShape ;
       'Say which kind of money this is: run rate, pipeline, booked, billed or collected.',
       '\n    sh:in (an:RunRate an:Pipeline an:Booked an:Billed an:Collected) ;',
   )} ;
-  ${one('an:currency', 'Declare one currency.')} ;
+  ${one('an:currency', 'Declare one currency.', TEXT)} ;
   ${one('an:minorUnits', 'Say whether the figures are in minor units, such as cents.')} ;
   sh:property [
     sh:path an:unit ;
@@ -194,8 +200,24 @@ an:MoneyUnitShape a sh:NodeShape ;
 
 an:RatioShape a sh:NodeShape ;
   sh:targetClass an:Ratio ;
-  ${one('an:numerator', 'A ratio has one numerator.')} ;
-  ${one('an:denominator', 'A ratio has one denominator.')} .
+  ${one('an:numerator', 'A ratio has one numerator, which isn’t a ratio.', PART)} ;
+  ${one('an:denominator', 'A ratio has one denominator, which isn’t a ratio.', PART)} ;
+  sh:property [
+    sh:path an:comparedBecause ;
+    sh:maxCount 1 ;${TEXT}
+    sh:message "Say in words why the two are compared."
+  ] .
+
+an:SameCurrencyShape a sh:NodeShape ;
+  sx:selftestFixture """t:bad a an:Ratio ; an:numerator t:a ; an:denominator t:b .
+    t:a an:currency "USD" . t:b an:currency "EUR" .""" ;
+  sh:targetClass an:Ratio ;
+  ${query(
+      'Both parts of a ratio must be in the same currency and unit.',
+      `$this an:numerator ?a ; an:denominator ?b .
+      { ?a an:currency ?x . ?b an:currency ?value } UNION { ?a an:minorUnits ?x . ?b an:minorUnits ?value }
+      FILTER(?x != ?value)`,
+  )} .
 
 an:SameMoneyShape a sh:NodeShape ;
   sx:selftestFixture """t:bad a an:Ratio ; an:numerator t:a ; an:denominator t:b .
@@ -207,6 +229,6 @@ an:SameMoneyShape a sh:NodeShape ;
       ?a an:basis ?x .
       ?b an:basis ?value .
       FILTER(?x != ?value)
-      FILTER NOT EXISTS { $this an:comparedBecause ?why }`,
+      FILTER NOT EXISTS { $this an:comparedBecause ?why . FILTER(REGEX(?why, "[^ ]")) }`,
   )} .
 `;

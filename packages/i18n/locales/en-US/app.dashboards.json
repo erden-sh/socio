@@ -13,7 +13,7 @@
         "stale": "Couldn’t refresh. Showing the last run, from {{time, datetime(month: short; day: numeric; hour: numeric; minute: 2-digit)}}.",
         "unreachable": "Couldn’t reach the server. Pull to try again.",
         "failed": "Couldn’t load this dashboard. Pull to try again.",
-        "draft": "Draft: only you can see it until you publish it on the web.",
+        "draft": "Draft: only you can see it until you publish it.",
         "unreadable": "This dashboard was saved by a newer version of Socio and can’t open here.",
         "open-web": "Open on the web",
         "settings": "Settings",
@@ -158,5 +158,11 @@
         "last_quarter_other": "Last {{count, number}} quarters",
         "last_year_one": "Last {{count, number}} year",
         "last_year_other": "Last {{count, number}} years"
+    },
+    "move": {
+        "lose_one": "{{count, number}} person loses access: everyone in {{space}} except you.",
+        "lose_other": "{{count, number}} people lose access: everyone in {{space}} except you.",
+        "unshare-after": "It moves to your own list with its versions.",
+        "offline": "Couldn’t reach the server. Check your connection, then try again."
     }
 }

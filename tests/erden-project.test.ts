@@ -105,6 +105,47 @@ describe.skipIf(NO_ERDEN)('metrics as an Erden project', () => {
         ).toBe(true);
     });
 
+    const reason = 'an:comparedBecause "How much of what was booked is paid."';
+    it.each([
+        ['a blank name', 'rdfs:label "Open orders"', 'rdfs:label " "', /open_orders: Give the metric one name/],
+        ['a blank meaning', 'an:meaning "Orders placed', 'an:meaning "" ; rdfs:comment "', /open_orders: Say in one/],
+        ['a blank currency', 'an:currency "USD"', 'an:currency ""', /Declare one currency/],
+        ['a blank reason', reason, 'an:comparedBecause " "', /paid_share: This rate divides/],
+        ['two currencies', 'an:currency "USD"', 'an:currency "EUR"', /paid_share: Both parts .* same currency/],
+        ['cents over dollars', 'an:minorUnits true', 'an:minorUnits false', /paid_share: Both parts .* same currency/],
+        [
+            'a ratio over a metric',
+            'an:numerator acme:sales_collected',
+            'an:numerator acme:refund_rate',
+            /isn’t a ratio/,
+        ],
+        [
+            'a metric over a ratio',
+            'an:denominator acme:open_orders',
+            'an:denominator acme:refund_rate',
+            /isn’t a ratio/,
+        ],
+    ])('fails erden check for %s, as Socio’s own checker does', async (what, from, to, finding) => {
+        // The first metric that matches: open orders, for what every money metric says.
+        const text = project()['metrics.ttl']!;
+        const at = /currenc|cents/.test(what) ? text.indexOf('acme:open_orders a ') : 0;
+        expect(text.slice(at)).toContain(from);
+        const run = await erdenCheck({
+            ...project(),
+            'metrics.ttl': text.slice(0, at) + text.slice(at).replace(from, to),
+        });
+        expect(run.code).toBe(1);
+        expect(run.findings.join('\n')).toMatch(finding);
+    });
+
+    it('reads a term’s address in someone’s words as words', async () => {
+        const definition = passing(buyers, (def) => {
+            def.meaning = 'https://socio.sh/ontology/analytics#Flowz';
+        });
+        const run = await erdenCheck(metricsProject([{ definition, unit: { unit: 'count' } }], ns));
+        expect(run).toMatchObject({ code: 0, findings: [] });
+    });
+
     it('fails erden check for a term the vocabulary lost', async () => {
         const without = ANALYTICS_VOCABULARY.replace(/^an:minorUnits a [^]*? \.\n/m, '');
         expect(without).not.toContain('an:minorUnits');
@@ -131,6 +172,15 @@ describe.skipIf(NO_ERDEN)('metrics as an Erden project', () => {
         expect(mixed.code).toBe(1);
         expect(mixed.findings.join('\n')).toContain('refund_rate: This rate divides one kind of money');
     });
+});
+
+it('refuses a ratio whose part is here only in another version', () => {
+    const over = { metric: 'sales', version: 1 };
+    const metrics = [
+        ratio({ numerator: { metric: 'sales', version: 2 }, denominator: over }),
+        flow('sales', 'booked', 1),
+    ];
+    expect(() => metricsProject(metrics, ns)).toThrow('Version 2 of "sales" isn’t among these metrics.');
 });
 
 it('writes the same files for the same metrics, and refuses a namespace that isn’t one', () => {

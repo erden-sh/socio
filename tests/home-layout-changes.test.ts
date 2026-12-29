@@ -121,6 +121,22 @@ describe('replaying a change on a Home that changed meanwhile', () => {
         expect(result!.boxed.find((item) => item.id === 'ask')!.span).toBe(6);
     });
 
+    test('a move meant past a block the change added, or one removed elsewhere, is kept', () => {
+        const batch = arrangeHome(defaultHomeLayout(), [
+            { op: 'add', place: 'issue-chart' },
+            { op: 'move', place: 'upcoming', to: 'bottom' },
+        ]);
+        const change = { base: defaultHomeLayout(), ...batch, next: batch.layout, seen: null };
+        const result = rebaseHome(change, moved(defaultHomeLayout(), 'upcoming', 0));
+        expect(ids(result).slice(-2)).toEqual(['issue-chart', 'upcoming']);
+
+        const before = base;
+        const next = moved(before, 'resume', 2);
+        const without = removed(moved(before, 'resume', 5), 'waiting');
+        const kept = rebaseHome({ base: before, next, touched: ['resume'], moved: ['resume'], seen: null }, without);
+        expect(ids(kept)).toEqual(['ask', 'shortcuts', 'resume', 'assigned-issues', 'upcoming']);
+    });
+
     test('a resize doesn’t undo a move of the same block made elsewhere', () => {
         const result = rebaseHome(change(resized(base, 'ask', 40), 'ask'), moved(base, 'ask', 5));
         expect([ids(result).at(-1), heightOf(result, 'ask')]).toEqual(['ask', 40]);

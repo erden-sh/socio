@@ -63,7 +63,8 @@ function iri(text: string): string {
 /**
  * The metrics as one Turtle file, in the order of their names. Where one metric
  * is there in two versions, each is named with its version (`refunds-v2`, which
- * no metric's own name can be).
+ * no metric's own name can be). A ratio's part that is here only in another
+ * version is refused.
  */
 export function metricsTurtle(metrics: readonly VersionedMetric[], ns: MetricNamespaces): string {
     if (!/^[a-z][a-z0-9_]*$/.test(ns.prefix) || ns.prefix === 'an' || ns.prefix === 'rdfs') {
@@ -79,8 +80,14 @@ export function metricsTurtle(metrics: readonly VersionedMetric[], ns: MetricNam
     for (const { definition, version } of metrics) {
         versions.set(definition.metric, (versions.get(definition.metric) ?? new Set()).add(version));
     }
-    const pinned = (name?: string, version?: number) =>
-        named(name) + (version !== undefined && (versions.get(name ?? '')?.size ?? 0) > 1 ? `-v${version}` : '');
+    const pinned = (name?: string, version?: number) => {
+        const written = versions.get(name ?? '') ?? new Set();
+        // Else the ratio would be read as one of the version that is here.
+        if (written.size && !written.has(undefined) && !written.has(version)) {
+            throw new Error(`Version ${version} of "${name}" isn’t among these metrics.`);
+        }
+        return named(name) + (version !== undefined && written.size > 1 ? `-v${version}` : '');
+    };
     const prefixes: Array<[string, string]> = [
         [ns.prefix, ns.metrics],
         ['an', ns.vocabulary],
