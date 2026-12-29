@@ -21,6 +21,7 @@ import { spacePages } from '../src/server/composition/pages.js';
 import { WorkspacePageTools } from '../src/server/pages/page-tools.js';
 import { SpacePages } from '../src/server/spaces/contract.js';
 import { spacesModule } from '../src/server/spaces/spaces-module.js';
+import type { TurnSignals } from '../src/server/turns/contract.js';
 
 import { completion, completionStream } from './fixtures/model-stream.js';
 import { DotAgent } from './helpers/dot-agent.js';
@@ -210,20 +211,26 @@ it('builds a request without extras byte for byte as the adapter alone does', ()
     expect(requestOf(adapter(true, empty))).toBe(requestOf(adapter(false)));
 });
 
+/** A finished run of `threadId`, started by `person` (none: no known person). */
+function storedRun(db: ReturnType<typeof testDatabase>, threadId: string, runId: string, person?: string) {
+    const trace = person === undefined ? null : JSON.stringify({ trigger: { kind: 'person', id: person } });
+    db.prepare(
+        "INSERT INTO agent_runs (threadId, runId, status, events, startedAt, trace) VALUES (?, ?, 'finished', '[]', 1, ?)",
+    ).run(threadId, runId, trace);
+}
+
 it('keeps extras with the run and sends them in a later turn, to the same endpoint only', () => {
     const db = testDatabase();
     databases.push(db);
-    const insert = db.prepare(
-        "INSERT INTO agent_runs (threadId, runId, status, events, startedAt) VALUES (?, ?, 'finished', '[]', 1)",
-    );
-    insert.run('thread', 'run-1');
-    insert.run('other-thread', 'run-2');
-    runToolCallExtras(db, 'run-1', 'thread').save('call-1', BASE_URL, SIGNATURE);
-    runToolCallExtras(db, 'run-1', 'thread').save('__proto__', BASE_URL, { odd: true });
-    runToolCallExtras(db, 'run-1', 'thread').save('call-2', 'https://elsewhere.invalid/v1', { not: 'sent' });
-    runToolCallExtras(db, 'run-2', 'other-thread').save('call-2', BASE_URL, { other: 'thread' });
+    storedRun(db, 'thread', 'run-1', 'ada');
+    storedRun(db, 'other-thread', 'run-2', 'ada');
+    const ada = () => 'ada';
+    runToolCallExtras(db, 'run-1', 'thread', ada).save('call-1', BASE_URL, SIGNATURE);
+    runToolCallExtras(db, 'run-1', 'thread', ada).save('__proto__', BASE_URL, { odd: true });
+    runToolCallExtras(db, 'run-1', 'thread', ada).save('call-2', 'https://elsewhere.invalid/v1', { not: 'sent' });
+    runToolCallExtras(db, 'run-2', 'other-thread', ada).save('call-2', BASE_URL, { other: 'thread' });
 
-    const store = runToolCallExtras(db, 'run-3', 'thread');
+    const store = runToolCallExtras(db, 'run-3', 'thread', ada);
     expect([...store.load(BASE_URL)]).toEqual([
         ['call-1', SIGNATURE],
         ['__proto__', { odd: true }],
@@ -236,6 +243,38 @@ it('keeps extras with the run and sends them in a later turn, to the same endpoi
     expect(calls[1]).not.toHaveProperty('extra_content');
 });
 
+it('gives a run back its own extras and those of earlier runs for the same person only', () => {
+    const db = testDatabase();
+    databases.push(db);
+    storedRun(db, 'thread', 'run-ada', 'ada');
+    storedRun(db, 'thread', 'run-bob', 'bob');
+    storedRun(db, 'thread', 'run-none');
+    storedRun(db, 'thread', 'run-odd');
+    db.prepare("UPDATE agent_runs SET trace='not json' WHERE runId='run-odd'").run();
+    storedRun(db, 'thread', 'run-later', 'ada');
+    runToolCallExtras(db, 'run-ada', 'thread', () => 'ada').save('call-ada', BASE_URL, { from: 'ada' });
+    runToolCallExtras(db, 'run-bob', 'thread', () => 'bob').save('call-bob', BASE_URL, { from: 'bob' });
+    runToolCallExtras(db, 'run-none', 'thread', () => '').save('call-none', BASE_URL, { from: 'none' });
+    runToolCallExtras(db, 'run-odd', 'thread', () => '').save('call-odd', BASE_URL, { from: 'odd' });
+
+    expect([...runToolCallExtras(db, 'run-later', 'thread', () => 'ada').load(BASE_URL)]).toEqual([
+        ['call-ada', { from: 'ada' }],
+    ]);
+    expect([...runToolCallExtras(db, 'run-next', 'thread', () => 'bob').load(BASE_URL)]).toEqual([
+        ['call-bob', { from: 'bob' }],
+    ]);
+    // No known person: only the run's own.
+    expect([...runToolCallExtras(db, 'run-next', 'thread', () => '').load(BASE_URL)]).toEqual([]);
+    expect([...runToolCallExtras(db, 'run-none', 'thread', () => '').load(BASE_URL)]).toEqual([
+        ['call-none', { from: 'none' }],
+    ]);
+    // A failing lookup of the run's person: nothing at all.
+    const failing = () => {
+        throw new Error('closed');
+    };
+    expect([...runToolCallExtras(db, 'run-ada', 'thread', failing).load(BASE_URL)]).toEqual([]);
+});
+
 it('merges objects key by key and replaces anything else', () => {
     expect(mergeExtra(undefined, { a: 1 })).toEqual({ a: 1 });
     expect(mergeExtra({ a: { b: 1 } }, { a: { c: 2 } })).toEqual({ a: { b: 1, c: 2 } });
@@ -243,7 +282,11 @@ it('merges objects key by key and replaces anything else', () => {
     expect(mergeExtra('x', { a: 1 })).toEqual({ a: 1 });
 });
 
-it('sends a page review call back with its extra_content when the review is answered in a later run', async () => {
+/**
+ * A page review asked in one run and answered in a later one, each run
+ * started by `first` and `second`; the later request's assistant calls.
+ */
+async function continuedReview(first: TurnSignals, second: TurnSignals) {
     const dir = mkdtempSync(join(tmpdir(), 'socio-extras-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
     const runner = new LocalAgentRunner(testDatabaseFile(join(dir, 'runs.sqlite')));
@@ -278,7 +321,9 @@ it('sends a page review call back with its extra_content when the review is answ
     f.agent.threadId = 'thread';
     f.agent.setMessages(f.input.messages);
     await lastValueFrom(
-        runner.run({ threadId: 'thread', agent: f.agent, input: { ...f.input, tools } }).pipe(toArray()),
+        runner
+            .run({ threadId: 'thread', agent: f.agent, input: { ...f.input, tools }, signals: first })
+            .pipe(toArray()),
     );
     await expect.poll(() => runner.activeRunId('thread')).toBeUndefined();
     expect(network).toHaveBeenCalledTimes(1);
@@ -304,9 +349,33 @@ it('sends a page review call back with its extra_content when the review is answ
         ],
     };
     f.agent.setMessages(answer.messages);
-    await lastValueFrom(runner.run({ threadId: 'thread', agent: f.agent, input: answer }).pipe(toArray()));
+    await lastValueFrom(
+        runner.run({ threadId: 'thread', agent: f.agent, input: answer, signals: second }).pipe(toArray()),
+    );
     await expect.poll(() => runner.activeRunId('thread')).toBeUndefined();
     expect(network).toHaveBeenCalledTimes(2);
-    const calls = assistantCalls(String(network.mock.calls[1][1]?.body))!;
+    return assistantCalls(String(network.mock.calls[1][1]?.body))!;
+}
+
+const ADA: TurnSignals = { trigger: { kind: 'person', id: 'ada' } };
+const BOB: TurnSignals = { trigger: { kind: 'person', id: 'bob' } };
+
+it('sends a page review call back with its extra_content when the review is answered in a later run', async () => {
+    const calls = await continuedReview(ADA, ADA);
     expect(calls.find((call) => call.id === 'review-page')!.extra_content).toEqual(SIGNATURE);
+});
+
+it('sends kept extra_content only in a later run started by the same person', async () => {
+    const calls = await continuedReview(BOB, ADA);
+    expect(calls.find((call) => call.id === 'review-page')).not.toHaveProperty('extra_content');
+});
+
+it('sends no kept extra_content from a run that no known person started', async () => {
+    const calls = await continuedReview({}, ADA);
+    expect(calls.find((call) => call.id === 'review-page')).not.toHaveProperty('extra_content');
+});
+
+it('sends no kept extra_content to a later run that no known person started', async () => {
+    const calls = await continuedReview(ADA, {});
+    expect(calls.find((call) => call.id === 'review-page')).not.toHaveProperty('extra_content');
 });

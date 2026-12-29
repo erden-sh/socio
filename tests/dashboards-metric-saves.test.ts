@@ -195,6 +195,12 @@ it('keeps an archived metric where it was, and takes it nowhere new', async () =
     await f.service.archive('alice', 'gross_sales', { baseRevision: 2 });
     expect((await update(f, saved, { ...sales(), title: 'Still here' })).dashboard.version).toBe(2);
     expect(await codes(create(f, sales()))).toEqual(['$.metrics.gross_sales metric_archived']);
+    // A check says what the save would: over the dashboard that has it already, it is fine.
+    const check = async (over?: string, who = 'alice') =>
+        (await f.dashboards.validate(who, sales(), over)).problems.map(({ code }) => code);
+    expect(await check()).toEqual(['metric_archived']);
+    expect(await check(saved.dashboard.id)).toEqual([]);
+    await expect(check(saved.dashboard.id, 'bob')).rejects.toMatchObject({ status: 404 });
 });
 
 it('refuses a new use of a metric whose columns say another unit', async () => {
@@ -456,8 +462,7 @@ it('tells who can’t read a metric’s data which table that is, as for any blo
     expect(blocks).toMatchObject({
         theirs: { status: 'no_access', source: ledger },
         rate: { status: 'no_access', source: ledger },
-        // Nothing runs a metric yet.
-        ours: { status: 'error', code: 'dashboards.query_failed' },
+        ours: { status: 'ok' },
         count: { status: 'ok' },
     });
 });
@@ -490,6 +495,9 @@ it('still draws the rest when a metric is gone, and says which one', async () =>
         blocks: { sales: { title: 'Sales', tiles: [{ measure: 'gross_sales' }] } },
     });
     // A source that has the lost metric's name isn't read in its place.
-    expect((await f.dashboards.run('alice', saved.dashboard.id, {})).blocks.sales).toMatchObject({ status: 'error' });
+    expect((await f.dashboards.run('alice', saved.dashboard.id, {})).blocks.sales).toMatchObject({
+        status: 'error',
+        code: 'dashboards.figure_gone',
+    });
     expect((await f.dashboards.versions('alice', saved.dashboard.id)).versions).toMatchObject([{ version: 1 }]);
 });

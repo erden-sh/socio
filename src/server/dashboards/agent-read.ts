@@ -183,6 +183,9 @@ function blockSummary(answer: BlockAnswer) {
     }
     const { result } = answer;
     const sample = result.rows.slice(0, BLOCK_SAMPLE_ROWS).map(rowValues);
+    const whyEmpty = result.rows
+        .slice(0, sample.length)
+        .flatMap(({ empty }, i) => (empty ? [[i, empty] as const] : []));
     return {
         status: 'ok' as const,
         rows: result.rows.length,
@@ -192,6 +195,9 @@ function blockSummary(answer: BlockAnswer) {
         ...(result.totals ? { totals: rowValues({ values: result.totals }) } : {}),
         /** Rows left out of totals because they aren't verified: how many, and their sums. */
         ...(result.excluded ? { excluded: result.excluded } : {}),
+        /** Why each empty figure is, in the totals and by the sample row's position. */
+        ...(result.totalsEmpty ? { totalsEmpty: result.totalsEmpty } : {}),
+        ...(whyEmpty.length ? { emptyInRows: Object.fromEntries(whyEmpty) } : {}),
         sample,
         ...unsettledOf(result.rows, sample.length),
     };
@@ -300,6 +306,7 @@ function runSummary(run: Omit<DashboardRunResponse, 'version'> & { version?: num
             block.sample = [];
             delete block.unverifiedRows;
             delete block.partialRows;
+            delete block.emptyInRows;
             cut = true;
         }
     }

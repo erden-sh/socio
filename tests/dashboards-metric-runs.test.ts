@@ -1,0 +1,610 @@
+/**
+ * Dashboards that name metrics, run as people get them: the web's route, a
+ * socio's tool and a connected agent's. The figures are worked out by hand
+ * from the rows below, and are the ones `try` and `query_metric` give.
+ */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { Context } from 'effect';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
+
+import { DataError } from '@socio/foundation/dataspace/data-error';
+import type { DotTurn } from '@socio/foundation/turns/turn';
+import type { DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
+import type { SpecResult } from '@socio/shared/dataset-query/result';
+import type { MetricTry } from '@socio/shared/metrics/api';
+
+import { agentMcpServer } from '../src/server/agents/mcp-tools.js';
+import { DEFAULT_MOCK_USERS } from '../src/server/auth/config.js';
+import { MockAuthProvider } from '../src/server/auth/mock.js';
+import { LegacyModuleContext } from '../src/server/composition/base.js';
+import { dashboardDataReads, dashboardsModule } from '../src/server/dashboards/module.js';
+import { SpecRunner } from '../src/server/dataspace/query-spec/run.js';
+import { metricAgentTools } from '../src/server/metrics/module.js';
+
+import { boardOf } from './helpers/board.js';
+import { makeTestRuntime } from './helpers/test-runtime.js';
+
+type Json = Record<string, unknown>;
+const SECRET = 'secret-0123456789abcdef-metric-runs';
+const row = ([id, day, region, amount, customer = null, is_test = false]: unknown[]) => ({
+    id,
+    day: `${String(day)}T12:00:00Z`,
+    region,
+    amount,
+    customer,
+    is_test,
+});
+/** Cents. North has no refunds, South one and no sales, and one refund has no region. */
+const PAYMENTS = [
+    ['p1', '2025-11-02', 'West', 1000, 'c1'],
+    ['p2', '2025-11-02', 'East', 500, 'c2'],
+    ['p3', '2025-11-03', 'West', 600, 'c1'],
+    ['p4', '2025-11-04', 'North', 300, 'c3'],
+    ['p5', '2025-11-04', 'North', 9999, 'c9', true],
+    ['p6', '2025-10-04', 'East', 70, 'c2'],
+    ['a1', '2025-04-02', 'West', 100, 'c1'],
+    ['a2', '2025-05-02', 'West', null, 'c1'],
+    ['a3', '2025-06-02', 'West', 0, 'c1'],
+    ['a4', '2025-07-02', 'West', 100, 'c1'],
+    ['a5', '2025-08-02', 'West', 100, 'c1'],
+    ['a6', '2025-12-02', 'West', null, 'c1'],
+    ...[
+        ['charge', 2, 100],
+        ['refund', 2, 20],
+        ['charge', 3, 100],
+        ['refund', 4, 20],
+        ['charge', 5, 100],
+        ['refund', 5, null],
+        ['charge', 6, null],
+        ['refund', 6, 20],
+        ['charge', 7, 100],
+        ['refund', 7, 0],
+        ['charge', 9, 100],
+        ['refund', 9, 20],
+        ['refund', 9, null],
+    ].map(([kind, month, amount], i) => [`n${i}`, `2024-0${month}-02`, 'West', amount, kind]),
+].map(row);
+const REFUNDS = [
+    ['r1', '2025-11-03', 'West', 200],
+    ['r2', '2025-11-04', 'South', 50],
+    ['r3', '2025-11-06', null, 10],
+    ['b2', '2025-05-02', 'West', 50],
+    ['b3', '2025-06-02', 'West', 50],
+    ['b4', '2025-07-02', 'West', 0],
+    ['b5', '2025-08-02', 'West', null],
+].map(row);
+const NOVEMBER = { between: ['2025-11-01', '2025-11-30'] };
+
+async function makeWorld() {
+    const dir = mkdtempSync(join(tmpdir(), 'metric-runs-'));
+    const { app, workspace, platform, edge, dispose } = await makeTestRuntime({
+        config: {
+            sessionSecret: SECRET,
+            data: { userDataDir: dir },
+            deploymentKind: 'internal',
+            featureFlags: { dashboards: true, metrics: true },
+        },
+        app: {
+            config: { mode: 'live', baseUrl: '' },
+            auth: { provider: new MockAuthProvider(DEFAULT_MOCK_USERS, SECRET), secureCookies: false },
+        },
+    });
+    DEFAULT_MOCK_USERS.forEach((user) => workspace.recordUser(user));
+    const { data } = platform;
+    const dot = workspace.dots()[0]!;
+    const asSocio = { kind: 'dot' as const, userId: 'alice', dotId: dot.id };
+    const dataset = async (name: string, table: string, rows: Json[]) => {
+        const { id } = data.createDataset('alice', { name });
+        data.setGrant('alice', { dotId: dot.id, datasetId: id, access: 'write' });
+        const columns = [
+            { name: 'id', type: 'TEXT' as const, primaryKey: true },
+            { name: 'day', type: 'DATETIME' as const },
+            { name: 'region', type: 'TEXT' as const },
+            { name: 'amount', type: 'INTEGER' as const },
+            { name: 'customer', type: 'TEXT' as const },
+            { name: 'is_test', type: 'BOOLEAN' as const },
+        ];
+        await data.write(asSocio, id, { op: 'create_table', input: { table, columns } });
+        await data.write(asSocio, id, { op: 'insert', table, rows });
+        const settings = { currency: 'USD', minorUnits: true };
+        await data.saveFieldSetting('alice', id, table, 'amount', {
+            schema: 1,
+            kind: 'currency',
+            settings,
+            baseVersion: 0,
+        });
+        return id;
+    };
+    const payments = await dataset('Acme sales', 'payments', PAYMENTS);
+    const refunds = await dataset('Acme refunds', 'refunds', REFUNDS);
+    // Bob is in the Space the payments are shared with, and not with the refunds.
+    await data.updateDataset('alice', payments, { sharedSpaceId: dot.spaceId! });
+
+    const as = async (userId: string) => {
+        const login = await app.request('/api/auth/mock/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ userId }),
+        });
+        const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+        return async <T>(path: string, body?: unknown, refused?: number): Promise<T> => {
+            const answer = await app.request(`/api${path}`, {
+                method: body === undefined ? 'GET' : 'POST',
+                headers: { cookie, 'Content-Type': 'application/json' },
+                ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+            });
+            const text = await answer.text();
+            expect(refused ?? answer.ok, `${answer.status} ${text.slice(0, 400)}`).toBe(refused ? answer.status : true);
+            return JSON.parse(text) as T;
+        };
+    };
+    const [alice, bob] = [await as('alice'), await as('bob')];
+
+    const flow = (metric: string, source: Json, more: Json = {}) => ({
+        schema: 1,
+        metric,
+        label: `The ${metric}`,
+        meaning: 'For a test.',
+        kind: 'flow',
+        basis: 'collected',
+        source,
+        time: { field: 'day' },
+        measures: [{ name: 'total', op: 'sum', field: 'amount' }],
+        value: 'total',
+        exclude: [{ label: 'Test orders', when: { field: 'is_test', op: 'is', value: true } }],
+        dimensions: ['region'],
+        ...more,
+    });
+    const paid = { dataset: payments, table: 'payments' };
+    const definitions: Record<string, Json> = {
+        sales: flow('sales', paid),
+        refunds: flow('refunds', { dataset: refunds, table: 'refunds' }),
+        buyers: flow('buyers', paid, {
+            kind: 'distinct',
+            basis: undefined,
+            measures: [{ name: 'people', op: 'count_distinct', field: 'customer' }],
+            value: 'people',
+        }),
+        // Its two parts are told apart by a column of the same table.
+        net: flow('net', paid, {
+            measures: ['charge', 'refund'].map((kind) => ({
+                name: `${kind}s`,
+                op: 'sum',
+                field: 'amount',
+                where: { field: 'customer', op: 'is', value: kind },
+            })),
+            value: { sub: ['charges', 'refunds'] },
+        }),
+        refund_rate: {
+            schema: 1,
+            metric: 'refund_rate',
+            label: 'Refund rate',
+            meaning: 'Refunds over sales.',
+            kind: 'ratio',
+            numerator: { metric: 'refunds', version: 1 },
+            denominator: { metric: 'sales', version: 1 },
+        },
+    };
+    for (const [name, definition] of Object.entries(definitions)) {
+        await alice('/metrics', { definition });
+        await alice(`/metrics/${name}/publish`, { version: 1, baseRevision: 1 });
+    }
+    /** A dashboard of Alice's; its blocks name metrics at version 1. */
+    const make = async (blocks: Json) => {
+        const names = new Set<string>();
+        for (const { query } of Object.values(blocks) as Array<{ query: Json }>) {
+            for (const name of (query.metrics as string[] | undefined) ?? [query.metric as string | undefined]) {
+                if (name) {
+                    names.add(name);
+                }
+            }
+        }
+        const definition = {
+            schema: 1,
+            title: 'Acme',
+            sources: {},
+            metrics: Object.fromEntries([...names].map((name) => [name, { version: 1 }])),
+            layout: { rows: Object.keys(blocks).map((name) => ({ blocks: [name] })) },
+            blocks,
+        };
+        return (await alice<DashboardResponse>('/dashboards', { definition })).dashboard.id;
+    };
+
+    const context = Context.get(edge.services, LegacyModuleContext);
+    const turn = {
+        dot,
+        userId: 'alice',
+        threadId: 't1',
+        channel: false,
+        purpose: 'chat',
+        check: () => {},
+        signal: new AbortController().signal,
+        toolNames: () => [],
+    } as unknown as DotTurn;
+    // oxlint-disable-next-line typescript/no-explicit-any -- a tool's JSON answer, read field by field
+    type Answer = Record<string, any>;
+    const socio = async (name: string, input: Json) => {
+        const tools = dashboardsModule.dotTools!(context, turn) as unknown as Array<{
+            name: string;
+            execute: (input: Json) => Promise<Answer>;
+        }>;
+        return tools.find((tool) => tool.name === name)!.execute(input);
+    };
+    const person = workspace.users().find((user) => user.id === 'alice')!;
+    const server = agentMcpServer({
+        workspace,
+        board: boardOf(workspace),
+        actor: {
+            grantId: 'g1',
+            clientId: 'https://agent.example/client.json',
+            clientName: 'Agent',
+            clientDomain: 'agent.example',
+            label: 'Reader',
+            userId: person.id,
+            scopes: ['data:read'],
+        },
+        person,
+        origin: 'https://brain.example',
+        data: dashboardDataReads(context),
+        metrics: metricAgentTools(context),
+    });
+    const [near, far] = InMemoryTransport.createLinkedPair();
+    await server.connect(far);
+    const client = new Client({ name: 'test', version: '1' });
+    await client.connect(near);
+    const agent = async (name: string, input: Json) =>
+        (await client.callTool({ name, arguments: input })).structuredContent as Answer;
+    const close = async () => {
+        await client.close();
+        await dispose();
+        rmSync(dir, { recursive: true, force: true });
+    };
+    /** Published to the Space through the store: publishing a dashboard's metrics with it comes later. */
+    const goLive = (id: string) =>
+        workspace.db
+            .prepare("UPDATE dashboards SET status = 'published', spaceId = ? WHERE id = ?")
+            .run(dot.spaceId!, id);
+    return { alice, bob, socio, agent, make, goLive, definitions, data, refunds, close };
+}
+let f: Awaited<ReturnType<typeof makeWorld>>;
+beforeAll(async () => {
+    f = await makeWorld();
+});
+afterAll(() => f?.close());
+afterEach(() => vi.restoreAllMocks());
+
+const tiles = (query: Json) => ({
+    type: 'tiles',
+    title: 'Tiles',
+    query,
+    tiles: ((query.metrics as string[] | undefined) ?? [query.metric as string]).map((measure) => ({ measure })),
+});
+const ALL = ['sales', 'refunds', 'refund_rate', 'buyers'];
+const byRegion = {
+    type: 'table',
+    title: 'By region',
+    query: { metrics: ALL, window: NOVEMBER, groupBy: ['region'] },
+    label: { column: 'region', label: 'Region' },
+    columns: ALL.map((column) => ({ column })),
+};
+const run = (as: typeof f.alice, id: string) => as<DashboardRunResponse>(`/dashboards/${id}/run`, {});
+const resultOf = ({ blocks }: DashboardRunResponse, name: string) => {
+    expect(blocks[name]).toMatchObject({ status: 'ok' });
+    return (blocks[name] as { result: SpecResult }).result;
+};
+
+/** By hand: sales and refunds in cents, refunds over sales, and different customers. */
+const REGIONS = [
+    { region: 'East', sales: 500, refunds: 0, refund_rate: 0, buyers: 1 },
+    { region: 'North', sales: 300, refunds: 0, refund_rate: 0, buyers: 1 },
+    { region: 'South', sales: 0, refunds: 50, refund_rate: null, buyers: 0 },
+    { region: 'West', sales: 1600, refunds: 200, refund_rate: 0.125, buyers: 1 },
+    { region: null, sales: 0, refunds: 10, refund_rate: null, buyers: 0 },
+];
+const NOVEMBER_TOTALS = { sales: 2400, refunds: 260, refund_rate: 260 / 2400, buyers: 3 };
+
+it('gives a person, their socio and their connected agent the same figures', async () => {
+    const id = await f.make({ regions: byRegion });
+    const result = resultOf(await run(f.alice, id), 'regions');
+    expect(result.rows.map(({ values }) => values)).toEqual(REGIONS);
+    expect(result.totals).toEqual(NOVEMBER_TOTALS);
+    const unit = { kind: 'currency', currency: 'USD', minorUnits: true };
+    expect(result.columns).toMatchObject([
+        { name: 'region' },
+        { name: 'sales', ...unit },
+        { name: 'refunds', ...unit },
+        { name: 'refund_rate', kind: 'percent' },
+        { name: 'buyers', kind: 'number' },
+    ]);
+    for (const call of [f.socio, f.agent]) {
+        const { blocks } = await call('preview_dashboard', { id });
+        expect(blocks).toMatchObject([
+            {
+                name: 'regions',
+                status: 'ok',
+                sample: REGIONS,
+                totals: NOVEMBER_TOTALS,
+                // South and no region: refunds with no sales to divide them by.
+                emptyInRows: { 2: { refund_rate: 'no_divisor' }, 4: { refund_rate: 'no_divisor' } },
+            },
+        ]);
+    }
+});
+
+it('gives who can’t read one of the metrics the blocks without it, and says why for the others', async () => {
+    const id = await f.make({
+        regions: byRegion,
+        sales: tiles({ metric: 'sales', window: NOVEMBER }),
+        rate: tiles({ metric: 'refund_rate', window: NOVEMBER }),
+    });
+    f.goLive(id);
+    const { blocks } = await run(f.bob, id);
+    const refused = { status: 'no_access', source: 'refunds' };
+    expect(blocks).toMatchObject({ regions: refused, rate: refused, sales: { result: { totals: { sales: 2400 } } } });
+    expect(JSON.stringify(blocks)).not.toMatch(/260|0\.125/);
+});
+
+/** Refunds over sales for a month whose rows are all on its second day, and why it is empty. */
+it.each([
+    ['days of every kind', 11, 260 / 2400, undefined],
+    ['no rows in either part', 9, null, 'no_rows'],
+    ['no refunds', 4, 0, undefined],
+    ['a refund of a real 0', 7, 0, undefined],
+    ['a refund without an amount', 8, null, 'no_amounts'],
+    ['no refunds, and a sale without an amount', 12, null, 'no_amounts'],
+    ['sales without an amount', 5, null, 'no_amounts'],
+    ['sales of a real 0', 6, null, 'no_divisor'],
+])('agrees with try and query_metric, whole and by day: %s', async (_name, month, rate, why) => {
+    const first = `2025-${String(month).padStart(2, '0')}-01`;
+    const last = new Date(Date.UTC(2025, month, 0)).toISOString().slice(0, 10);
+    const [window, range] = [{ between: [first, last] }, `${first}..${last}`];
+    const blocks = Object.fromEntries(
+        ALL.flatMap((metric) => [
+            [metric, tiles({ metric, window })],
+            [
+                `${metric}_days`,
+                {
+                    type: 'line',
+                    title: 'By day',
+                    xLabel: 'Day',
+                    query: { metric, window, bucket: 'day' },
+                    series: [{ column: metric }],
+                },
+            ],
+        ]),
+    );
+    const answer = await run(f.alice, await f.make(blocks));
+    const { totals, totalsEmpty } = resultOf(answer, 'refund_rate');
+    expect([totals!.refund_rate, totalsEmpty?.refund_rate]).toEqual([rate, why]);
+    if (month !== 11) {
+        const { values, empty } = resultOf(answer, 'refund_rate_days').rows[1]!;
+        expect([values.refund_rate, empty?.refund_rate]).toEqual([rate, why]);
+    }
+    for (const metric of ALL) {
+        const whole = resultOf(answer, metric).totals![metric];
+        const days = resultOf(answer, `${metric}_days`);
+        const steps = days.rows.map(({ values }) => [values.time, values[metric]]);
+        expect(days.totals![metric]).toEqual(whole);
+
+        const definition = f.definitions[metric];
+        const tried = await f.alice<MetricTry>('/metrics/try', { definition, range: window, bucket: 'day' });
+        expect([metric, tried.value]).toEqual([metric, whole]);
+        expect(tried.series!.map(({ from, value }) => [from, value])).toEqual(steps);
+
+        // An agent is told dollars, and the days that have a figure or none as they are.
+        const cents = metric === 'sales' || metric === 'refunds' ? 100 : 1;
+        const main = (value: unknown) => (typeof value === 'number' ? value / cents : value);
+        const asked = await f.agent('query_metric', { metric, range, by: 'day' });
+        expect([metric, asked.value]).toEqual([metric, main(whole)]);
+        expect(asked.steps).toEqual(steps.map(([day, value]) => [day, main(value)]));
+    }
+});
+
+it('agrees with try under a filter', async () => {
+    const west = { field: 'region', op: 'is', value: 'West' };
+    const answer = await run(
+        f.alice,
+        await f.make(
+            Object.fromEntries(ALL.map((metric) => [metric, tiles({ metric, window: NOVEMBER, filter: west })])),
+        ),
+    );
+    expect(ALL.map((metric) => resultOf(answer, metric).totals![metric])).toEqual([1600, 200, 0.125, 1]);
+    for (const metric of ['sales', 'refunds', 'buyers']) {
+        // The same rows, kept by leaving the others out.
+        const definition = { ...f.definitions[metric] } as { exclude: Json[] };
+        const elsewhere = { label: 'Elsewhere', when: { field: 'region', op: 'is_not', value: 'West' } };
+        definition.exclude = [...definition.exclude, elsewhere];
+        const tried = await f.alice<MetricTry>('/metrics/try', { definition, range: NOVEMBER });
+        expect([metric, tried.value]).toEqual([metric, resultOf(answer, metric).totals![metric]]);
+    }
+});
+
+it('runs one query per table and period, however many blocks show them', async () => {
+    const spy = vi.spyOn(f.data, 'query');
+    const twenty = (query: (i: number) => Json) =>
+        Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`b${i}`, tiles(query(i))]));
+    const cost = async (blocks: Json) => {
+        const id = await f.make(blocks);
+        spy.mockClear();
+        const { blocks: answers } = await run(f.alice, id);
+        expect(Object.values(answers).map(({ status }) => status)).toEqual(Array(20).fill('ok'));
+        return spy.mock.calls.length;
+    };
+    // Different days, so nothing is shared: a flow is one query, a ratio one for each part.
+    const day = (month: number) => (i: number) => {
+        const date = `2025-${String(month)}-${String(i + 1).padStart(2, '0')}`;
+        return { between: [date, date] };
+    };
+    expect(await cost(twenty((i) => ({ metric: 'sales', window: day(10)(i) })))).toBe(20);
+    expect(await cost(twenty((i) => ({ metric: 'refund_rate', window: day(11)(i) })))).toBe(40);
+    // The same period: one query each for sales, refunds and buyers.
+    const same = { between: ['2025-10-01', '2025-12-24'] };
+    expect(await cost(twenty((i) => ({ metric: ALL[i % 4]!, window: same })))).toBe(3);
+});
+
+it('keeps the other blocks’ answers when one table is slow, then fails', async () => {
+    const window = { between: ['2025-11-01', '2025-11-29'] };
+    const id = await f.make({
+        regions: { ...byRegion, query: { ...byRegion.query, window } },
+        rate: tiles({ metric: 'refund_rate', window }),
+        sales: tiles({ metric: 'sales', window }),
+        buyers: tiles({ metric: 'buyers', window }),
+    });
+    const real = SpecRunner.prototype.run;
+    let fail = () => {};
+    const slow = new Promise<never>((_, reject) => {
+        fail = () => reject(new DataError('The query took too long.', 504, 'dataspace.query_timeout'));
+    });
+    const done: string[] = [];
+    vi.spyOn(SpecRunner.prototype, 'run').mockImplementation(async function (this: SpecRunner, ...args) {
+        const { table } = (args[1].spec as { source: { table: string } }).source;
+        if (table === 'refunds') {
+            return slow;
+        }
+        const answer = await real.apply(this, args);
+        done.push(table);
+        return answer;
+    });
+    const running = run(f.alice, id);
+    // Everything else is read while the refunds are waited for.
+    await vi.waitFor(() => expect(done).toHaveLength(5));
+    fail();
+    const { blocks } = await running;
+    const late = { status: 'error', code: 'dataspace.query_timeout' };
+    // Not even the sales of a block that shows refunds too: beside nothing they would read as no refunds.
+    expect(blocks).toMatchObject({
+        regions: late,
+        rate: late,
+        sales: { result: { totals: { sales: 2400 } } },
+        buyers: { result: { totals: { buyers: 3 } } },
+    });
+});
+
+it('gives no figure in a unit its metric wasn’t saved with, wherever it is asked, also when it changes meanwhile', async () => {
+    const window = { between: ['2025-11-01', '2025-11-28'] };
+    const id = await f.make({
+        refunds: tiles({ metric: 'refunds', window }),
+        same: { ...tiles({ metric: 'refunds', window }), query: { block: 'refunds' } },
+        rate: tiles({ metric: 'refund_rate', window }),
+        sales: tiles({ metric: 'sales', window }),
+    });
+    let said = 1;
+    const settle = (currency: string) =>
+        f.data.saveFieldSetting('alice', f.refunds, 'refunds', 'amount', {
+            schema: 1,
+            kind: 'currency',
+            settings: { currency, minorUnits: true },
+            baseVersion: said++,
+        });
+    /** What `ask` answers when the refunds turn into euros just after they are read. */
+    const meanwhile = async (ask: () => Promise<unknown>) => {
+        const real = SpecRunner.prototype.run;
+        let turned: Promise<unknown> | undefined;
+        const during = vi.spyOn(SpecRunner.prototype, 'run').mockImplementation(async function (
+            this: SpecRunner,
+            ...args
+        ) {
+            const answer = await real.apply(this, args);
+            await (turned ??= settle('EUR'));
+            return answer;
+        });
+        await ask();
+        during.mockRestore();
+        return async () => settle('USD');
+    };
+    const changed = { status: 'error', code: 'dashboards.figure_changed' };
+    const shown = async () =>
+        expect((await run(f.alice, id)).blocks).toMatchObject({
+            refunds: changed,
+            same: changed,
+            rate: changed,
+            sales: { result: { totals: { sales: 2400 } } },
+        });
+    const back = await meanwhile(shown);
+    // And from then on.
+    await shown();
+    await back();
+    for (const metric of ['refunds', 'refund_rate']) {
+        const range = '2025-11-01..2025-11-27';
+        const asked = async () => {
+            const { code, value } = await f.agent('query_metric', { metric, range });
+            expect([code, value]).toEqual(['metrics.unit_changed', undefined]);
+        };
+        const undo = await meanwhile(asked);
+        await asked();
+        await undo();
+        const tried = () => f.alice('/metrics/try', { definition: f.definitions[metric], range: window }, 409);
+        await (
+            await meanwhile(tried)
+        )();
+    }
+    expect(resultOf(await run(f.alice, id), 'refunds').totals).toEqual({ refunds: 260 });
+});
+
+it('doesn’t count a part whose rows have no amounts as 0, wherever it is asked', async () => {
+    /** Each month's rows on its second day, the charges less the refunds by hand, and why it is empty. */
+    const months = [
+        ['both parts', 2, 80, undefined],
+        ['no refunds', 3, 100, undefined],
+        ['no charges', 4, -20, undefined],
+        ['a refund without an amount', 5, null, 'no_amounts'],
+        ['a charge without an amount', 6, null, 'no_amounts'],
+        ['a refund of a real 0', 7, 100, undefined],
+        ['neither part', 8, null, 'no_rows'],
+        // Only some of its rows lack an amount: the sum leaves those out, as it does everywhere today.
+        ['one refund with an amount and one without', 9, 80, undefined],
+    ] as const;
+    const got: unknown[] = [];
+    // The same sums written out on a plain dashboard: empty wherever one of them is, as ever.
+    const { source, measures, value, time } = f.definitions.net as Record<string, Json>;
+    const written = Object.fromEntries(
+        months.map(([, month]) => {
+            const window = { between: [`2024-0${month}-01`, `2024-0${month}-28`] };
+            const query = {
+                source: 'paid',
+                measures: [...(measures as unknown as Json[]), { name: 'net', expr: value }],
+                time,
+                window,
+            };
+            return [`m${month}`, { type: 'tiles', title: 'Net', query, tiles: [{ measure: 'net', label: 'Net' }] }];
+        }),
+    );
+    const layout = { rows: Object.keys(written).map((name) => ({ blocks: [name] })) };
+    const definition = { schema: 1, title: 'Plain', sources: { paid: source }, layout, blocks: written };
+    const { dashboard } = await f.alice<DashboardResponse>('/dashboards', { definition });
+    const plain = await run(f.alice, dashboard.id);
+    const asEver = months.map(([, month]) => resultOf(plain, `m${month}`).rows[0]!);
+    expect(asEver.map(({ values }) => values.net)).toEqual([80, null, null, null, null, 100, null, 80]);
+    expect(asEver.filter(({ empty }) => empty)).toEqual([]);
+    for (const [name, month] of months) {
+        const first = `2024-${String(month).padStart(2, '0')}-01`;
+        const last = new Date(Date.UTC(2024, month, 0)).toISOString().slice(0, 10);
+        const window = { between: [first, last] };
+        const id = await f.make({ net: tiles({ metric: 'net', window }) });
+        const { totals, totalsEmpty } = resultOf(await run(f.alice, id), 'net');
+        const tried = await f.alice<MetricTry>('/metrics/try', {
+            definition: f.definitions.net,
+            range: window,
+            bucket: 'day',
+        });
+        const asked = await f.agent('query_metric', { metric: 'net', range: `${first}..${last}`, by: 'day' });
+        got.push([
+            name,
+            totals!.net,
+            totalsEmpty?.net,
+            tried.value,
+            tried.series![1]!.value,
+            asked.value,
+            asked.steps[1][1],
+        ]);
+    }
+    const cents = (value: number | null) => (value === null ? null : value / 100);
+    expect(got).toEqual(
+        months.map(([name, , value, why]) => [name, value, why, value, value, cents(value), cents(value)]),
+    );
+});

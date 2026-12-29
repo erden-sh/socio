@@ -34,6 +34,7 @@ import { InferenceService } from '../src/server/inference/service.js';
 import { WorkspacePageTools } from '../src/server/pages/page-tools.js';
 import { SpacePages } from '../src/server/spaces/contract.js';
 import { spacesModule } from '../src/server/spaces/spaces-module.js';
+import type { TurnSignals } from '../src/server/turns/contract.js';
 import { busyReason } from '../src/server/turns/model-busy.js';
 
 import { completion, completionStream } from './fixtures/model-stream.js';
@@ -181,7 +182,11 @@ describe.each(['vllm', 'openai'] as const)('a Dot turn on the Responses API, %s-
         expect(text('TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CHUNK')).toContain('Created Notes.');
     });
 
-    it('sends the reasoning before a call back in a later run that continues the turn', async () => {
+    /**
+     * A page review asked in one run and answered in a later one, each run
+     * started by `first` and `second`; the later run's request input.
+     */
+    async function continuedTurn(first: TurnSignals, second: TurnSignals) {
         const dir = mkdtempSync(join(tmpdir(), 'socio-responses-'));
         cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
         const runner = new LocalAgentRunner(testDatabaseFile(join(dir, 'runs.sqlite')));
@@ -197,7 +202,9 @@ describe.each(['vllm', 'openai'] as const)('a Dot turn on the Responses API, %s-
         f.agent.threadId = 'thread';
         f.agent.setMessages(f.input.messages);
         await lastValueFrom(
-            runner.run({ threadId: 'thread', agent: f.agent, input: { ...f.input, tools } }).pipe(toArray()),
+            runner
+                .run({ threadId: 'thread', agent: f.agent, input: { ...f.input, tools }, signals: first })
+                .pipe(toArray()),
         );
         await expect.poll(() => runner.activeRunId('thread')).toBeUndefined();
         expect(network).toHaveBeenCalledTimes(1);
@@ -224,10 +231,19 @@ describe.each(['vllm', 'openai'] as const)('a Dot turn on the Responses API, %s-
             ],
         };
         f.agent.setMessages(answer.messages);
-        await lastValueFrom(runner.run({ threadId: 'thread', agent: f.agent, input: answer }).pipe(toArray()));
+        await lastValueFrom(
+            runner.run({ threadId: 'thread', agent: f.agent, input: answer, signals: second }).pipe(toArray()),
+        );
         await expect.poll(() => runner.activeRunId('thread')).toBeUndefined();
         expect(network).toHaveBeenCalledTimes(2);
-        const input = requests(network)[1].body.input as Json[];
+        return requests(network)[1].body.input as Json[];
+    }
+
+    const ADA: TurnSignals = { trigger: { kind: 'person', id: 'ada' } };
+    const BOB: TurnSignals = { trigger: { kind: 'person', id: 'bob' } };
+
+    it('sends the reasoning before a call back in a later run that continues the turn', async () => {
+        const input = await continuedTurn(ADA, ADA);
         const reasoning = input.findIndex((item) => item.type === 'reasoning');
         expect(reasoning).toBeGreaterThanOrEqual(0);
         expect(input[reasoning]).toMatchObject({ id: `rs_${style}_0` });
@@ -237,6 +253,24 @@ describe.each(['vllm', 'openai'] as const)('a Dot turn on the Responses API, %s-
         } else {
             expect(input[reasoning].content).toEqual([{ type: 'reasoning_text', text: 'Planning the page.' }]);
         }
+    });
+
+    it('sends kept reasoning only in a later run started by the same person', async () => {
+        const input = await continuedTurn(BOB, ADA);
+        expect(input.some((item) => item.type === 'function_call' && item.call_id === 'call_review')).toBe(true);
+        expect(input.some((item) => item.type === 'reasoning')).toBe(false);
+        expect(JSON.stringify(input)).not.toContain('Planning the page.');
+        expect(JSON.stringify(input)).not.toContain('ENCRYPTED-0-18');
+    });
+
+    it('sends no kept reasoning from a run that no known person started', async () => {
+        const input = await continuedTurn({}, ADA);
+        expect(input.some((item) => item.type === 'reasoning')).toBe(false);
+    });
+
+    it('sends no kept reasoning to a later run that no known person started', async () => {
+        const input = await continuedTurn(ADA, {});
+        expect(input.some((item) => item.type === 'reasoning')).toBe(false);
     });
 });
 

@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { QueryMeasure } from '@socio/shared/dataset-query/spec';
 import { checkMetricDefinition, type MetricDefinition } from '@socio/shared/metrics/definition';
+import { readFigure } from '@socio/shared/metrics/figure';
 import { metricQuery, ratioFigure, zeroFilledMeasures } from '@socio/shared/metrics/query';
 
 import { specFixture, type SpecTable } from './helpers/spec-fixture.js';
@@ -215,4 +216,14 @@ it('divides a missing part as 0, but not a missing sample', () => {
     for (const nothing of [null, 0]) {
         expect(ratioFigure(50, nothing, 'flow')).toBeNull();
     }
+});
+
+it('takes a sum of nothing for unknown only over rows of its own', () => {
+    const read = (row: Record<string, number | null>, coarse?: true) =>
+        readFigure('net', 'flow', { rows: { charges: 'a', refunds: 'b' }, ...(coarse ? { coarse } : {}) }, row);
+    expect(read({ net: 100, charges: 100, a: 1, refunds: null, b: 0 })).toEqual({ value: 100 });
+    expect(read({ net: 100, charges: 100, a: 1, refunds: null, b: 2 })).toEqual({ value: null, why: 'no_amounts' });
+    expect(read({ net: null, charges: null, a: 0, refunds: null, b: 0 })).toEqual({ value: null, why: 'no_rows' });
+    // One count for both: whether the refunds had rows can't be told, so neither can why.
+    expect(read({ net: 100, charges: 100, a: 1, refunds: null, b: 1 }, true)).toEqual({ value: null });
 });

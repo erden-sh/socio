@@ -240,6 +240,40 @@ it.each([
     },
 );
 
+it('checks as a save over the dashboard it edits, once the server says it uses metrics, also after a limit', async () => {
+    screen(false);
+    const problem = { ok: false, problems: [{ path: '$.title', message: 'Broken.' }] };
+    const refusal = { error: 'Too many dashboard checks.', code: 'dataspace.query_rate_limited', params: { max: 30 } };
+    for (const metrics of [undefined, { names: {}, blocks: {} }]) {
+        const checks: unknown[] = [];
+        const answers = [Response.json(problem), Response.json(refusal, { status: 429 }), Response.json(problem)];
+        vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+            if (!input.includes('/validate')) {
+                return Response.json({
+                    ...created,
+                    dashboard: { ...created.dashboard, ...(metrics ? { metrics } : {}) },
+                });
+            }
+            checks.push(Object.keys(JSON.parse(String(init!.body)) as object));
+            return answers.shift()!;
+        });
+        show('db1');
+        await until(() => !!document.querySelector('[data-slot="dashboard-json"]'), 'the editor');
+        const problems = () => document.querySelector('[data-slot="dashboard-problems"]')?.textContent;
+        const alert = () => document.querySelector('[role="alert"]')?.textContent;
+        await press('Check');
+        await until(() => !!problems()?.includes('Broken.'), 'the problem');
+        await press('Check');
+        await until(() => !!alert(), 'the limit');
+        expect(problems()).toContain('Broken.');
+        await press('Check');
+        await until(() => !alert(), 'the next check');
+        expect(checks).toEqual(Array(3).fill(metrics ? ['definition', 'dashboard'] : ['definition']));
+        act(() => root.unmount());
+        root = createRoot(host);
+    }
+});
+
 it('saves from the version it opened, and opens the code editor anew on someone else’s text', async () => {
     screen(true);
     const theirs = { ...created.dashboard, version: 5, definition: { ...salesDashboard, title: 'Acme by region' } };

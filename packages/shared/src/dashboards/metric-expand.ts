@@ -14,15 +14,14 @@
  * figures, so the rest of the dashboard shows.
  */
 import {
-    QUERY_SPEC_LIMITS,
     SPEC_NAME,
     type BaseMeasure,
     type DateBucket,
     type MeasureExpr,
-    type QueryMeasure,
     type QuerySort,
 } from '../dataset-query/spec.js';
-import { canonicalJson, exprMeasures, type MetricKind } from '../metrics/definition.js';
+import { canonicalJson, type MetricKind } from '../metrics/definition.js';
+import { rowCounts, type CountedRows } from '../metrics/figure.js';
 import { metricQuery, zeroFilledMeasures } from '../metrics/query.js';
 import type { MetricUnit, ResolvedPart } from '../metrics/units.js';
 
@@ -42,7 +41,7 @@ import {
 import type { SourceQuery } from './resolve.js';
 
 /** One query of a plan: a metric that reads a table, at one version. */
-export interface MetricRead {
+export interface MetricRead extends CountedRows {
     /** Its figure's column in the answer: the metric's name. */
     metric: string;
     version: number;
@@ -53,10 +52,6 @@ export interface MetricRead {
     zeroFilled: string[];
     /** The figure as its measures make it. */
     value: MeasureExpr;
-    /** Measures of the query that count the rows its sums add up: with any, an empty figure isn't known; with none, there was nothing. */
-    rows: string[];
-    /** `rows` counts everything the query reads, not only what the sums add up (`rowCounts`). */
-    coarse?: true;
 }
 
 /** A figure the block shows: a read's, or one read's over another's. The numbers are places in `reads`. */
@@ -117,65 +112,6 @@ function sourceNames(sources: Record<string, DashboardSource>) {
     };
 }
 
-/** The conditions and values of every filter in `parts`, as a query's limits count them. */
-function filterCost(parts: unknown): { conditions: number; values: number } {
-    let [conditions, values] = [0, 0];
-    const walk = (node: unknown) => {
-        if (!node || typeof node !== 'object') {
-            return;
-        }
-        if ('field' in node && 'op' in node && !('name' in node)) {
-            const value = 'value' in node ? node.value : undefined;
-            conditions += 1;
-            // A parameter holds two dates at most.
-            values += Array.isArray(value) ? 2 * value.length : 2;
-        } else {
-            Object.values(node).forEach(walk);
-        }
-    };
-    walk(parts);
-    return { conditions, values };
-}
-
-/**
- * Counts of the rows behind a figure's sums, since a sum over none is empty as
- * one over rows without amounts is. Where counting each sum's own rows would
- * take the query past its limits, one count of all it reads: with some, an
- * empty figure is then taken for unknown, never for 0.
- */
-function rowCounts(
-    measures: readonly QueryMeasure[],
-    value: MeasureExpr,
-    taken: ReadonlySet<string>,
-    filters: unknown,
-) {
-    const used = new Set(exprMeasures(value).map(({ name }) => name));
-    const nameOf = (n: number) => {
-        let name = `rows_${n}`;
-        while (taken.has(name)) {
-            name += '_';
-        }
-        return name;
-    };
-    const counts = new Map<string, BaseMeasure>();
-    for (const m of measures) {
-        if ('op' in m && used.has(m.name) && m.op !== 'count' && m.op !== 'count_distinct') {
-            const of = { ...(m.where ? { where: m.where } : {}), ...(m.verified ? { verified: m.verified } : {}) };
-            const key = canonicalJson(of);
-            counts.set(key, counts.get(key) ?? { name: nameOf(counts.size + 1), op: 'count', ...of });
-        }
-    }
-    const each = [...counts.values()];
-    const { conditions, values } = filterCost([measures, each, filters]);
-    const fits =
-        measures.length + each.length <= QUERY_SPEC_LIMITS.measures &&
-        conditions <= QUERY_SPEC_LIMITS.specConditions &&
-        values <= QUERY_SPEC_LIMITS.specValues;
-    return fits
-        ? { counts: each }
-        : { counts: [{ name: nameOf(1), op: 'count' } satisfies BaseMeasure], coarse: true as const };
-}
-
 /** A metric's own query with what the block chose. */
 function readOf(
     { definition, version }: ResolvedPart,
@@ -185,7 +121,7 @@ function readOf(
     const { source, time, measures = [] } = metricQuery(definition);
     const kept = metricFilter(definition, filter).filter;
     const value = definition.value!;
-    const { counts, coarse } = rowCounts(measures, value, new Set([...measures.map((m) => m.name), ...groupBy]), [
+    const { counts, ...counted } = rowCounts(measures, value, new Set([...measures.map((m) => m.name), ...groupBy]), [
         kept,
         source.verified,
     ]);
@@ -206,8 +142,7 @@ function readOf(
         },
         zeroFilled: zeroFilledMeasures(definition),
         value,
-        rows: counts.map(({ name }) => name),
-        ...(coarse ? { coarse } : {}),
+        ...counted,
     };
 }
 

@@ -27,7 +27,7 @@ import {
     DASHBOARD_AGENT_CODES,
     DASHBOARD_PROBLEM_CODES,
     DASHBOARD_ROUTE_CODES,
-    type BlockAnswer,
+    DASHBOARD_RUN_CODES,
     type CreateDashboardBody,
     type DashboardAudience,
     type DashboardDetailBody,
@@ -111,7 +111,7 @@ import {
     type StoredDashboardOutline,
     type StoredDashboardSummary,
 } from './domain/repositories.js';
-import { readMetrics } from './metric-reads.js';
+import { readMetrics, type MetricRuns } from './metric-reads.js';
 import {
     authored,
     checkMetricSave,
@@ -530,7 +530,7 @@ export class Dashboards {
         const reading = await this.reading(who, definition, metrics);
         return {
             def: readDashboardDefinition(reading?.expanded.definition ?? definition),
-            metrics: reading?.answers,
+            metrics: reading?.runs,
         };
     }
 
@@ -543,7 +543,7 @@ export class Dashboards {
     // Checks -------------------------------------------------------------------
 
     /** `POST /dashboards/validate`: a definition's problems, shape and live fields, for the reader asking. */
-    async validate(who: string | DataReader, input: unknown): Promise<DashboardValidation> {
+    async validate(who: string | DataReader, input: unknown, dashboard?: string): Promise<DashboardValidation> {
         // Each check runs every spec of the definition on the event loop: a person asks a few a minute.
         if (!this.validations.take(readerOf(who).userId)) {
             throw new DataError(
@@ -553,7 +553,9 @@ export class Dashboards {
                 { max: DASHBOARD_LIMITS.validationsPerMinute },
             );
         }
-        const checked = await this.checked(who, input);
+        // As a save over that one is checked: what it names already may be archived.
+        const saved = dashboard === undefined ? [] : savedMetrics(await this.editable(who, dashboard));
+        const checked = await this.checked(who, input, { saved });
         const problems = checked.ok ? [] : checked.problems;
         return { ok: !problems.length, problems };
     }
@@ -1269,6 +1271,16 @@ export class Dashboards {
             at,
             metrics,
         });
+        if (metrics) {
+            // A figure is in the unit its metric was saved with: one that changed, or went, while it ran isn't shown.
+            const { metrics: after } = await this.readable(who, d);
+            for (const name of Object.keys(blocks)) {
+                const now = after?.get(blockSource(def as DashboardDefinition, name)!.block);
+                if (now && 'status' in now) {
+                    blocks[name] = now;
+                }
+            }
+        }
         return {
             schema: DASHBOARDS_SCHEMA,
             version: d.version,
@@ -1371,7 +1383,7 @@ export class Dashboards {
         values: ParamValues,
         ctx: ResolveContext,
         body: DashboardDetailBody,
-        metrics?: ReadonlyMap<string, BlockAnswer>,
+        metrics?: MetricRuns,
     ) {
         const block = Object.hasOwn(def.blocks, body.block) ? def.blocks[body.block] : undefined;
         if (!block) {
@@ -1390,9 +1402,10 @@ export class Dashboards {
         if (block.type !== 'table' || !block.detail || !source) {
             throw noDetail();
         }
-        const counted = metrics?.get(source.block) ?? metrics?.get(`${body.block}.detail`);
-        if (counted) {
-            return counted;
+        const counted = [metrics?.get(source.block), metrics?.get(`${body.block}.detail`)].filter((run) => !!run);
+        if (counted.length) {
+            const notRun = counted.find((run) => 'status' in run);
+            return notRun ?? { status: 'error' as const, code: DASHBOARD_RUN_CODES.queryFailed };
         }
         const label = block.label.column;
         const answer = await this.runs.detail(

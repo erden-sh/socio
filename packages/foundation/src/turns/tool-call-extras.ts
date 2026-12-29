@@ -21,7 +21,10 @@ const KEPT_MAX = 512;
 
 /** Where a turn's calls' extras outlast the turn: the run's, by tool call ID. */
 export interface ToolCallExtrasStore {
-    /** The thread's stored extras that came from `source`, by tool call ID. */
+    /**
+     * The thread's stored extras that came from `source`, by tool call ID:
+     * this run's own, and those of earlier runs for the same person only.
+     */
     load(source: string): ReadonlyMap<string, unknown>;
     /** Keeps a call's extra, from `source`, with the run. */
     save(toolCallId: string, source: string, value: unknown): void;
