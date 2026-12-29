@@ -1,0 +1,309 @@
+// `erden check` as the server runs it: no network, no environment, limits, and nothing left behind.
+import { spawn } from 'node:child_process';
+import {
+    chmodSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    rmSync,
+    symlinkSync,
+    utimesSync,
+    writeFileSync,
+} from 'node:fs';
+import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { confined, UNCONFINED } from '../src/server/erden/confine.js';
+import { metricsProject, type ProjectFiles } from '../src/server/erden/project.js';
+import { erdenPackage, ErdenRunner, type RunnerOptions } from '../src/server/erden/runner.js';
+
+const LIMITS = { memory: 1 << 30, cpuSeconds: 30, fileBytes: 1 << 20 };
+const good = () => metricsProject([], { prefix: 'acme', metrics: 'https://example.invalid/acme/metrics#' });
+
+let dir: string;
+beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'erden-runner-'));
+    mkdirSync(join(dir, 'tmp'));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+/** Runs a confined command to its end. */
+function run([command, args]: [string, string[]], passed?: Socket) {
+    return new Promise<{ code: number | null; out: string }>((resolve, reject) => {
+        const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe', ...(passed ? [passed] : [])] });
+        let out = '';
+        child.stdout!.on('data', (chunk) => (out += chunk));
+        child.stderr!.on('data', (chunk) => (out += chunk));
+        child.once('error', reject);
+        child.once('close', (code) => resolve({ code, out }));
+    });
+}
+
+const alive = (pid: string) =>
+    existsSync(`/proc/${pid}/stat`) && !/ Z /.test(readFileSync(`/proc/${pid}/stat`, 'utf8'));
+
+it('knows the package of each Linux', () => {
+    expect(erdenPackage('linux', 'arm64', true)).toBe('@erden-sh/cli-linux-arm64');
+    expect(erdenPackage('linux', 'x64', false)).toBe('@erden-sh/cli-linux-x64-musl');
+    expect(erdenPackage('darwin', 'arm64', false)).toBe('@erden-sh/cli-darwin-arm64');
+});
+
+// Only Linux has the filter. Elsewhere nothing is run at all.
+it.skipIf(process.platform === 'linux')('runs nothing where the network can’t be shut', async () => {
+    expect(confined(['true'], LIMITS)).toBeUndefined();
+    const runner = new ErdenRunner({ bin: '/bin/echo', tmp: dir });
+    expect(await runner.check(good())).toEqual({ status: 'unavailable', reason: 'unconfined' });
+});
+
+describe.skipIf(process.platform !== 'linux')('the network, from inside', () => {
+    /** Tries each way out in Perl, which makes the calls as they are, and says how each ended. */
+    const TRY = `for my $f ([2,1],[2,2],[10,1],[10,2],[1,1],[17,3]) {
+        print "$f->[0]/$f->[1] ", (socket(my $s, $f->[0], $f->[1], 0) ? 'open' : $!+0), "\\n" }`;
+    const shut = ['2/1 13', '2/2 13', '10/1 13', '10/2 13', '1/1 13', '17/3 13', ''].join('\n');
+
+    it('is shut for IPv4, IPv6 and local sockets, and in a child process', async () => {
+        const control = await run(['perl', ['-e', TRY]]);
+        expect(control.out).toContain('2/1 open\n2/2 open\n');
+        expect(await run(confined(['perl', '-e', TRY], LIMITS)!)).toEqual({ code: 0, out: shut });
+        const child = ['perl', '-e', 'exit(system(@ARGV) >> 8)', 'perl', '-e', TRY];
+        expect(await run(confined(child, LIMITS)!)).toEqual({ code: 0, out: shut });
+    });
+
+    it('is shut for Node, which can still start', async () => {
+        const script = `const net = require('node:net'), os = require('node:os'); os.networkInterfaces();
+            for (const host of ['127.0.0.1', '::1']) net.connect(9, host).on('error', (e) => console.log(e.code));`;
+        expect(await run(confined([process.execPath, '-e', script], LIMITS)!)).toEqual({
+            code: 0,
+            out: 'EACCES\nEACCES\n',
+        });
+    });
+
+    it('doesn’t come in through a socket that was already open', async () => {
+        const got: string[] = [];
+        const server = createServer((socket) => socket.on('data', (data) => got.push(String(data))));
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const socket = connect((server.address() as AddressInfo).port, '127.0.0.1');
+        await new Promise((resolve) => socket.once('connect', resolve));
+        const write = ['perl', '-e', 'my $s; open($s, ">&=", 3) ? print $s "out" : print "closed ", $!+0'];
+        try {
+            await run(['perl', write.slice(1)], socket);
+            await expect.poll(() => got).toEqual(['out']);
+            expect(await run(confined(write, LIMITS)!, socket)).toEqual({ code: 0, out: 'closed 9' });
+            expect(got).toEqual(['out']);
+        } finally {
+            socket.destroy();
+            await new Promise((resolve) => server.close(resolve));
+        }
+    });
+
+    // The kernel's limit for a process counts neither of these.
+    it.each(['shared', 'file'])('stops one whose memory goes over, a %s mapping too', async (how) => {
+        const x64 = process.arch === 'x64';
+        // `mmap`, then `getrandom` into each page of it.
+        const hold = `use strict; my ($how, $file) = @ARGV; my $n = 16 << 20;
+            for my $i (1 .. 4) {
+                my ($flags, $fd, $f) = (0x21, -1);
+                if ($how eq 'file') { open($f, '+>', "$file$i") or die $!; truncate $f, $n; ($flags, $fd) = (1, fileno $f) }
+                my $at = syscall(${x64 ? 9 : 222}, 0, $n, 3, $flags, $fd, 0); $at > 0 or die "map $!";
+                for (my $p = 0; $p < $n; $p += 4096) { syscall(${x64 ? 318 : 278}, $at + $p, 1, 0) == 1 or die "fill $!" }
+            }
+            $| = 1; print "held\\n"; sleep 2; print "still here"`;
+        const command = ['perl', '-e', hold, how, join(dir, 'map')];
+        const limits = { ...LIMITS, fileBytes: 32 << 20 };
+        expect(await run(confined(command, limits)!)).toEqual({ code: 0, out: 'held\nstill here' });
+        const { code, out } = await run(confined(command, { ...limits, memory: 32 << 20 })!);
+        expect(code).toBeNull();
+        expect(out).not.toContain('still here');
+    });
+
+    it('stops all it started when the server is killed', async () => {
+        const script = join(dir, 'server.mts');
+        writeFileSync(
+            script,
+            `import { spawn } from 'node:child_process';
+            import { confined } from ${JSON.stringify(join(process.cwd(), 'src/server/erden/confine.ts'))};
+            const [command, args] = confined(['sh', '-c', 'sleep 60 & echo $!; wait'], ${JSON.stringify(LIMITS)})!;
+            spawn(command, args, { detached: true, stdio: ['ignore', 'inherit', 'inherit'] });
+            setInterval(() => undefined, 1000);`,
+        );
+        const server = spawn(process.execPath, ['--import', 'tsx', script], { stdio: ['ignore', 'pipe', 'inherit'] });
+        const pid = String(await new Promise((resolve) => server.stdout.once('data', resolve))).trim();
+        expect(alive(pid)).toBe(true);
+        server.kill('SIGKILL');
+        await expect.poll(() => alive(pid), { timeout: 3_000 }).toBe(false);
+    });
+
+    it('runs nothing when the filter is accepted and does nothing', async () => {
+        const [command, args] = confined(['/bin/echo', 'ran'], LIMITS)!;
+        // In the place of `seccomp`, a call that always says yes: `sched_yield`.
+        const yes = { x64: ['317', '24'], arm64: ['277', '124'] }[process.arch as 'x64' | 'arm64'];
+        const [seccomp, yields] = yes!;
+        expect(args.filter((arg) => arg === seccomp)).toHaveLength(1);
+        const { code, out } = await run([command, args.map((arg) => (arg === seccomp ? yields! : arg))]);
+        expect({ code, out }).toEqual({ code: UNCONFINED, out: 'confine: family 2 still opens\n' });
+    });
+});
+
+describe.skipIf(process.platform !== 'linux')('a check', () => {
+    /** A stand-in for `erden`: `$1` is the command, `$2` the project's folder. */
+    const program = (check: string) => {
+        const bin = join(dir, 'erden');
+        writeFileSync(bin, `#!/bin/sh\n[ "$1" = install ] && exit 0\n${check}\n`);
+        chmodSync(bin, 0o755);
+        return bin;
+    };
+    const PASS = `echo '{"outcome":"passed"}'`;
+    const runner = (options: RunnerOptions = {}) => new ErdenRunner({ tmp: join(dir, 'tmp'), ...options });
+    const marked = (): ProjectFiles => ({ ...good(), 'mark.ttl': '' });
+    const left = () => readdirSync(join(dir, 'tmp'));
+
+    it(`passes and fails by the real erden on ${process.platform} ${process.arch}, and leaves no file`, async () => {
+        const real = runner();
+        expect(await real.check(good())).toEqual({ status: 'passed' });
+        const files = good();
+        files['metrics.ttl'] += 'acme:x a an:Flow ; rdfs:label "X" ; an:meaning "X." ; an:definition "{}" .\n';
+        expect(await real.check(files)).toEqual({
+            status: 'failed',
+            problems: [
+                {
+                    about: 'https://example.invalid/acme/metrics#x',
+                    message: 'Declare the metric’s unit: money, count, percent or number.',
+                },
+            ],
+        });
+        // Erden can't read this one, and says so with the status it has for its own troubles.
+        files['metrics.ttl'] += 'acme:y a';
+        expect(await real.check(files)).toEqual({
+            status: 'failed',
+            problems: [{ message: 'Erden couldn’t read this project.' }],
+        });
+        expect(left()).toEqual([]);
+    });
+
+    it('passes under any umask, and through a linked temporary folder', async () => {
+        symlinkSync(join(dir, 'tmp'), join(dir, 'link'));
+        const before = process.umask(0o077);
+        try {
+            expect(await runner({ tmp: join(dir, 'link') }).check(good())).toEqual({ status: 'passed' });
+        } finally {
+            process.umask(before);
+        }
+    });
+
+    it.each([
+        ['runs too long', 'sleep 60'],
+        ['prints too much', `head -c 3000000 /dev/zero | tr '\\0' ' '; echo '{"outcome":"passed"}'; exit 0`],
+        ['crashes', 'kill -9 $$'],
+        ['answers nothing that can be read', 'echo hello'],
+    ])('fails a project that %s, when another one passes', async (_, trouble) => {
+        const bin = program(`[ -e "$2/mark.ttl" ] && { ${trouble}; exit 3; }\n${PASS}`);
+        const one = runner({ bin, timeoutMs: 1_500, maxOutput: 1 << 20 });
+        expect(await one.check(marked())).toEqual({
+            status: 'failed',
+            problems: [{ message: 'Erden couldn’t read this project.' }],
+        });
+        expect(left()).toEqual([]);
+    });
+
+    it('is unavailable where erden is missing or never works, and says why once', async () => {
+        const lines: string[] = [];
+        const log = (line: string) => void lines.push(line);
+        const missing = runner({ bin: join(dir, 'nothing'), log });
+        expect(await missing.check(good())).toEqual({ status: 'unavailable', reason: 'missing' });
+        expect(await missing.check(good())).toEqual({ status: 'unavailable', reason: 'missing' });
+        const broken = runner({ bin: program('exit 3'), log });
+        expect(await broken.check(good())).toEqual({ status: 'unavailable', reason: 'broken' });
+        expect(lines).toEqual([
+            "Erden checks can't run: the erden program isn’t installed on this server.",
+            "Erden checks can't run: erden doesn’t work on this server.",
+        ]);
+        expect(left()).toEqual([]);
+    });
+
+    it('ends a turn in time for both projects, and starts no other in it', async () => {
+        const at = join(dir, 'at');
+        const bin = program(`echo run >> ${at}; sleep 60`);
+        const one = runner({ bin, timeoutMs: 600, goodTimeoutMs: 900, log: () => undefined });
+        const start = performance.now();
+        const answers = await Promise.all([one.check(marked()), one.check(marked())]);
+        const broken = { status: 'unavailable', reason: 'broken' };
+        expect(answers).toEqual([broken, broken]);
+        expect(readFileSync(at, 'utf8')).toBe('run\n'.repeat(4));
+        const took = performance.now() - start;
+        expect(took).toBeGreaterThanOrEqual(2_900);
+        expect(took).toBeLessThan(6_000);
+    });
+
+    it('gives the known good project its whole time after one that used all of its own', async () => {
+        const bin = program(`[ -e "$2/mark.ttl" ] && sleep 60\nsleep 0.5\n${PASS}`);
+        const one = runner({ bin, timeoutMs: 400, goodTimeoutMs: 10_000 });
+        expect((await one.check(marked())).status).toBe('failed');
+    });
+
+    it('gives erden nothing of the server’s environment', async () => {
+        const seen = join(dir, 'env');
+        process.env.ERDEN_TEST_SECRET = 'made-up';
+        try {
+            await runner({ bin: program(`env > ${seen}; ${PASS}`) }).check(good());
+        } finally {
+            delete process.env.ERDEN_TEST_SECRET;
+        }
+        const env = readFileSync(seen, 'utf8');
+        expect(env).not.toContain('made-up');
+        expect(env).toContain('ERDEN_TELEMETRY_DISABLED=1');
+    });
+
+    it('stops what a check left running', async () => {
+        const pid = join(dir, 'pid');
+        const bin = program(`sleep 60 >/dev/null & echo $! > ${pid}; ${PASS}`);
+        expect(await runner({ bin }).check(good())).toEqual({ status: 'passed' });
+        await expect.poll(() => alive(readFileSync(pid, 'utf8').trim())).toBe(false);
+    });
+
+    it('runs one at a time, lets a few wait, and refuses the rest', async () => {
+        const at = join(dir, 'at');
+        const one = runner({
+            bin: program(`echo start >> ${at}; sleep 0.3; echo end >> ${at}; ${PASS}`),
+            maxWaiting: 1,
+        });
+        const answers = await Promise.all([1, 2, 3].map(() => one.check(good())));
+        expect(answers.map((answer) => answer.status)).toEqual(['passed', 'passed', 'busy']);
+        expect(readFileSync(at, 'utf8')).toBe('start\nend\nstart\nend\n');
+        const slow = runner({ bin: program(`sleep 1; ${PASS}`), waitMs: 100 });
+        const [first, second] = await Promise.all([slow.check(good()), slow.check(good())]);
+        expect([first!.status, second!.status]).toEqual(['passed', 'busy']);
+    });
+
+    it('stops with the server', async () => {
+        const one = runner({ bin: program('sleep 60') });
+        const answers = Promise.all([one.check(good()), one.check(good())]);
+        setTimeout(() => one.close(), 300);
+        const closed = { status: 'busy' };
+        expect(await answers).toEqual([closed, closed]);
+        expect(await one.check(good())).toEqual(closed);
+        expect(left()).toEqual([]);
+    });
+
+    it('takes plain names in one folder, and only so much', async () => {
+        const one = runner({ bin: program(PASS) });
+        await expect(one.check({ '../up.ttl': '' })).rejects.toThrow('plain names');
+        const big = await one.check({ 'a.ttl': 'x'.repeat(5 << 20) });
+        expect(big).toEqual({ status: 'failed', problems: [{ message: 'This project is too big to check.' }] });
+    });
+
+    it('removes what a server that died left, not what another one uses', async () => {
+        for (const name of ['socio-erden-old', 'socio-erden-new', 'other']) {
+            mkdirSync(join(dir, 'tmp', name));
+        }
+        const before = new Date(Date.now() - 2 * 3_600_000);
+        utimesSync(join(dir, 'tmp', 'socio-erden-old'), before, before);
+        utimesSync(join(dir, 'tmp', 'other'), before, before);
+        await runner({ bin: program(PASS) }).check(good());
+        expect(left().sort()).toEqual(['other', 'socio-erden-new']);
+    });
+});
