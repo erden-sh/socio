@@ -73,6 +73,14 @@ export interface MissingAmounts {
 /** By column: the amounts each metric figure lacks. */
 export type MissingFigures = Record<string, MissingAmounts[]>;
 
+/** How many days count of a row's bucket in one window: `days` of its `of`, all of them when nothing cuts it. */
+export interface BucketCut {
+    /** The comparison window it is of, by label; none for the display window. */
+    window?: string;
+    days: number;
+    of: number;
+}
+
 /**
  * By column: of a level's past figure, the day it was recorded when that isn't
  * the last of its dates, or why there is none. One of the last day needs no word.
@@ -93,6 +101,11 @@ export interface SpecRow {
      * the labels of the windows whose bucket in this row does.
      */
     partial?: true | string[];
+    /**
+     * How many days count of this row's bucket, in each window, when the range (at either end) or today
+     * cuts one of them. Beside `partial`, which clients from before it read as "still in progress".
+     */
+    cut?: BucketCut[];
     /** The group holds rows that aren't verified. */
     unverified?: true;
     /** A metric query's: what is to be said of its levels' past figures. */

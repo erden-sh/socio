@@ -284,6 +284,51 @@ it('merges a window’s answer and its comparisons’ by group, totals and subto
     expect(merged.cached).toBe(false);
 });
 
+it('tells how many days count of each window’s bucket once their answers are one', () => {
+    const at = (columns: Parameters<typeof result>[0], rows: Parameters<typeof result>[1]) => ({
+        ...result(columns, rows),
+        today: '2026-12-29',
+    });
+    const main = {
+        ...at(
+            [
+                ['month', 'time'],
+                ['net', 'measure'],
+            ],
+            [
+                { month: '2026-11-01', net: 3 },
+                { month: '2026-12-01', net: 1 },
+            ],
+        ),
+        window: { label: 'between', from: '2026-11-01', to: '2026-12-29', partial: true },
+    };
+    const earlier = at(
+        [
+            ['period', 'period'],
+            ['month:previous_year', 'time'],
+            ['net:previous_year', 'measure'],
+        ],
+        [
+            { period: 1, 'month:previous_year': '2025-11-01', 'net:previous_year': 4 },
+            { period: 2, 'month:previous_year': '2025-12-01', 'net:previous_year': 5 },
+        ],
+    );
+    const comparisons = {
+        ...earlier,
+        columns: earlier.columns.map((column) =>
+            column.role === 'period' ? column : { ...column, window: 'previous_year' },
+        ),
+        windows: [{ label: 'previous_year', from: '2025-11-01', to: '2025-12-31', partial: false }],
+    };
+    expect(mergeResults(main, comparisons, 'month').rows.map(({ cut }) => cut)).toEqual([
+        undefined,
+        [
+            { days: 29, of: 31 },
+            { window: 'previous_year', days: 31, of: 31 },
+        ],
+    ]);
+});
+
 const sizeSegment = {
     name: 'size',
     rules: [{ label: 'Early', when: { field: 'paid_on', op: 'lt' as const, value: '01:00' } }],

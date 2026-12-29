@@ -4,6 +4,7 @@
  */
 import { expect, it } from 'vitest';
 
+import { chartModel, chartNote } from '@socio/shared/dashboards/blocks';
 import {
     levelResult,
     needsLive,
@@ -134,6 +135,39 @@ it('stands beside a flow, and is what a ratio divides by, with the day it is fro
     expect(result.rows[2]!.recorded).toEqual({ open: on, share: on });
     expect(result.rows[0]!.recorded!.share).toEqual({ notSampled: { since: '2026-10-25' } });
     expect(result.totalsRecorded).toEqual({ open: on, share: on });
+});
+
+it('never counts the days of a step for a level, and does for what stands beside it', () => {
+    const ask = asked('2026-10-28', '2026-12-31', { bucket: 'month' });
+    const live = answer('open', [{ values: { open: 700 } }], 700);
+    const level = levelResult(ask, { whole: NIGHTS, live });
+    const only = alone(level, { bucket: 'month' });
+    // December isn't over, which is said, but no days of it are missing from what is open today.
+    expect(only.rows.map(({ partial, cut }) => [partial, cut])).toEqual([
+        [undefined, undefined],
+        [undefined, undefined],
+        [true, undefined],
+    ]);
+    const chart = { x: 'time', bucket: 'month' as const, series: [{ column: 'open', label: 'Open' }] };
+    expect(chartNote(only, chart, chartModel(only, chart))).toMatchObject({ key: 'partial' });
+    const steps = ['2026-10-01', '2026-11-01', '2026-12-01'];
+    const paid = answer(
+        'paid',
+        steps.map((paid_on) => ({ values: { paid_on, paid: 10 } })),
+        30,
+        {
+            columns: [
+                { name: 'paid_on', kind: 'date', role: 'time' },
+                { name: 'paid', kind: 'number', role: 'measure' },
+            ],
+            window: { label: 'window', from: '2026-10-28', to: '2026-12-31', partial: true },
+        },
+    );
+    expect(mergeMetricResults(plan({ bucket: 'month' }), [level, paid]).rows.map(({ cut }) => cut)).toEqual([
+        [{ days: 4, of: 31 }],
+        undefined,
+        [{ days: 10, of: 31 }],
+    ]);
 });
 
 it('compares with what was recorded at the end of the earlier dates, each side with its own day', () => {

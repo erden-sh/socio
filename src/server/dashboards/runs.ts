@@ -36,7 +36,7 @@ import {
     type ResolveContext,
     type SourceQuery,
 } from '@socio/shared/dashboards/resolve';
-import { bucketsOf, todayIn } from '@socio/shared/dataset-query/dates';
+import { bucketCuts, bucketsOf, todayIn } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import {
     specSegments,
@@ -119,6 +119,20 @@ export function mergeResults(main: SpecResult, comparisons: SpecResult, bucket?:
     const known = new Set(main.columns.map((c) => c.name));
     const added: SpecColumn[] = comparisons.columns.filter((c) => !known.has(c.name));
 
+    /** A window's dates by its label; the display window's columns have none. */
+    const rangeOf = (label: string | undefined) =>
+        (label === undefined ? main.window : comparisons.windows?.find((window) => window.label === label)) ?? null;
+    const cutsOf = (values: SpecRow['values']) =>
+        bucket &&
+        bucketCuts(
+            [...main.columns, ...added].flatMap(({ name, role, window }) => {
+                const start = values[name];
+                return role === 'time' && typeof start === 'string' ? [{ window, start, range: rangeOf(window) }] : [];
+            }),
+            bucket,
+            main.today,
+        );
+
     const mergeRows = (mine: SpecRow[], others: SpecRow[]): SpecRow[] => {
         const first = byPeriod ? firstDay(mine) : undefined;
         const place = (row: SpecRow): SpecCell =>
@@ -138,14 +152,21 @@ export function mergeResults(main: SpecResult, comparisons: SpecResult, bucket?:
             for (const c of added) {
                 values[c.name] = c.role === 'period' ? period : (other?.values[c.name] ?? null);
             }
-            return { ...row, values };
+            // Worked out again: a whole bucket's days are told only beside one that is cut.
+            const { cut: _, ...rest } = row;
+            const cut = cutsOf(values);
+            return { ...rest, values, ...(cut ? { cut } : {}) };
         });
         for (const other of theirs.values()) {
             const values: Record<string, SpecCell> = {};
             for (const c of [...main.columns, ...added]) {
                 values[c.name] = other.values[c.name] ?? null;
             }
-            out.push({ values, ...(other.partial ? { partial: other.partial } : {}) });
+            out.push({
+                values,
+                ...(other.partial ? { partial: other.partial } : {}),
+                ...(other.cut ? { cut: other.cut } : {}),
+            });
         }
         return out;
     };

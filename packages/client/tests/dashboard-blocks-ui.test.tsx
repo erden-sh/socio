@@ -24,6 +24,7 @@ import {
     occupancyTile,
     payoutsByWeek,
     payoutsTile,
+    result,
     revenueByWeek,
     salesByMonth,
     salesByRegion,
@@ -356,6 +357,34 @@ describe('charts', () => {
         expect(compared.getAttribute('d')!.match(/M/g)).toHaveLength(2);
         const swatch = view.querySelectorAll<SVGLineElement>('.chart-legend line')[1]!;
         expect(swatch.style.strokeDasharray).toBe(compared.style.strokeDasharray);
+    });
+
+    it('names both ends of a range that cuts its weeks, and hatches each', () => {
+        const cut = result(
+            [
+                { name: 'week', kind: 'date', role: 'time' },
+                { name: 'net', kind: 'number', role: 'measure' },
+            ],
+            [
+                { values: { week: '2026-09-28', net: 500 }, cut: [{ days: 5, of: 7 }] },
+                { values: { week: '2026-10-05', net: 700 } },
+                { values: { week: '2026-12-28', net: 100 }, partial: true, cut: [{ days: 1, of: 7 }] },
+            ],
+        );
+        const view = render(
+            <BarChart
+                title="Net sales by week"
+                x="week"
+                xLabel="Week"
+                bucket="week"
+                series={[{ column: 'net', label: 'Net' }]}
+                result={cut}
+            />,
+        );
+        expect([...view.querySelectorAll('.chart-partial-note')].map((note) => note.textContent)).toEqual([
+            '* Partial: Sep 28 (5 of 7 days) and Dec 28 (1 of 7 days)',
+        ]);
+        expect([...view.querySelectorAll('path.partial')]).toHaveLength(2);
     });
 
     it('keeps a partial bucket on the line between a gap and later values', () => {

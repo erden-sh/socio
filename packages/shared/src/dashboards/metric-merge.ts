@@ -25,7 +25,7 @@
  * A level's past comes from its nightly samples (`./level-results.ts`), as rows that
  * have their figure already and what is to be said of it (`ReadRow`).
  */
-import { bucketStart, type ClosedRange } from '../dataset-query/dates.js';
+import { bucketCuts, bucketStart, type ClosedRange } from '../dataset-query/dates.js';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
 import type { MeasureExpr, QuerySort } from '../dataset-query/spec.js';
 import { amountsUnchecked, dividedFigure, readFigure, type Figure } from '../metrics/figure.js';
@@ -303,6 +303,26 @@ export function mergeMetricResults(
                 ? []
                 : [{ at: [now, ...at.slice(1)], row: { ...row, ...(now === running ? { partial: true } : {}) } }];
         });
+    const { compare, bucket } = plan;
+    // The words a client has for a query's own comparison of the same kind.
+    const label = compare === 'previous' ? 'previous_period' : compare;
+    const window = results.find((result) => result.window)?.window;
+    /**
+     * Whether any figure is of all the days of its step. A level is of one of them: it says
+     * itself which, where that isn't the last (`SpecRow.recorded`), and no days of it are missing.
+     */
+    const ofDays = plan.reads.some(({ kind }) => kind !== 'balance');
+    /** A step's row with how much of it counts, and of the earlier step it is compared with. */
+    const withCuts = (row: SpecRow): SpecRow => {
+        const start = String(row.values[METRIC_TIME_COLUMN]);
+        const then = earlier?.steps.get(start);
+        const buckets = [
+            { start, range: window ?? null },
+            ...(then ? [{ window: label!, start: then, range: earlier!.range }] : []),
+        ];
+        const cut = bucket && bucketCuts(buckets, bucket, first.today);
+        return cut ? { ...row, cut } : row;
+    };
     const merged = (
         rowsOf: (result: ReadResult, names: readonly string[]) => readonly ReadRow[],
         by: readonly string[],
@@ -319,7 +339,7 @@ export function mergeMetricResults(
                 return earlierParts(rowsOf(result, names), names, stepped);
             }),
         ];
-        return mergeRows(
+        const rows = mergeRows(
             (at, rows) => {
                 const step = stepped ? String(at[0]) : '';
                 const then = stepped ? earlier?.steps.get(step) : '';
@@ -333,6 +353,9 @@ export function mergeMetricResults(
             by,
             sort,
         );
+        return stepped && ofDays
+            ? rows.map((row) => (row.values[METRIC_TIME_COLUMN] === null ? row : withCuts(row)))
+            : rows;
     };
 
     const subtotals = first.subtotals
@@ -344,7 +367,6 @@ export function mergeMetricResults(
         const left = 'read' in of ? from?.[of.read]!.excluded : undefined;
         return left && 'read' in of ? excludedFigure(plan.reads[of.read]!.value, left.value) : null;
     };
-    const window = results.find((result) => result.window)?.window;
     const from = every.map((result) => result.sourceRange.from);
     const to = every.map((result) => result.sourceRange.to);
     const users = Object.assign({}, ...every.map((result) => result.users)) as NonNullable<SpecResult['users']>;
@@ -358,7 +380,6 @@ export function mergeMetricResults(
     const unchecked = plan.figures.filter((of) =>
         ('read' in of ? [of.read] : [of.numerator, of.denominator]).some((i) => amountsUnchecked(plan.reads[i]!)),
     );
-    const { compare } = plan;
     const ungrouped = plan.figures.flatMap((of) =>
         [results, ...(earlier ? [earlier.results] : [])].flatMap((from, i) => {
             const note =
@@ -369,8 +390,6 @@ export function mergeMetricResults(
         }),
     );
     const zone = every.find((result) => result.recordedZone)?.recordedZone;
-    // The words a client has for a query's own comparison of the same kind.
-    const label = compare === 'previous' ? 'previous_period' : compare;
     return {
         engine: first.engine,
         columns: [

@@ -191,7 +191,7 @@ describe('the blocks', () => {
         expect(bar.chart.model.series.map((series) => series.label)).toEqual(['Online', 'In store']);
         expect(bar.chart.model.labels).toHaveLength(12);
         expect(bar.chart.legend.map((entry) => entry.slot)).toEqual([0, 1]);
-        expect(en(bar.chart.partialNote!)).toMatch(/^\* .+ is still in progress$/);
+        expect(en(bar.chart.partialNote!)).toBe('* Dec 2026 is partial (2 of 31 days)');
         // No bucket holds unverified figures here.
         expect(bar.chart.unverifiedNote).toBeNull();
         expect(en(bar.chart.summary)).toBe('Net sales by month: Online and In store by Month, 12 points');
