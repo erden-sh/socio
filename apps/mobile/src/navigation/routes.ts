@@ -5,6 +5,7 @@ import type { VariantName } from '../../variant';
 
 import { immersive, modal, onPlatform, page, pageSheet, type Preset, sheet } from './presets';
 import { type RootGate, rootState, type RootStateSource, useRootGate } from './root-gate';
+import { MEDIUM_DETENT } from './route-sheets';
 import type { TabName } from './tabs';
 
 // The route table: every screen of the app,
@@ -187,8 +188,8 @@ export const ROUTES = {
     // content is the screen's, handed over by id, with no path. Sheet opens at
     // the medium detent alone (a field's choices, the batch bar's), TallSheet
     // at medium, then large (the Board's Filters, Move, a Space, a diff).
-    Sheet: { gates: ['shell'], preset: sheet({ detent: 0.5, expands: false }) },
-    TallSheet: { gates: ['shell'], preset: sheet({ detent: 0.5 }) },
+    Sheet: { gates: ['shell'], preset: sheet({ detent: MEDIUM_DETENT, expands: false }) },
+    TallSheet: { gates: ['shell'], preset: sheet({ detent: MEDIUM_DETENT }) },
     // A chat's model (the web's ModelPicker), from its header's socio bar: a
     // sheet over the chat with no path.
     ChatModel: { gates: ['shell'], preset: sheet({ detent: 0.6 }) },

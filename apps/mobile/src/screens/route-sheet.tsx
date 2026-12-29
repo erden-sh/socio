@@ -1,15 +1,18 @@
 import { type StaticScreenProps, useNavigation } from '@react-navigation/native';
-import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
-import { Platform, ScrollView, View } from 'react-native';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Platform, ScrollView, useWindowDimensions, View, type ViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { createRouteSheets, newSheetId, sheetRoute } from '../navigation/route-sheets';
+import { FULL_SHEET } from '../navigation/presets';
+import { createRouteSheets, fitsMedium, newSheetId, sheetRoute } from '../navigation/route-sheets';
 import { keyboardScroll, Text } from '../ui';
 
 // A screen's picker in a native sheet (CB-421, navigation/route-sheets.ts):
 // the screen calls `useRouteSheet` with what the sheet shows, or null while
 // it is closed; the `Sheet` and `TallSheet` routes draw it. On iOS the sheet's
-// root is its ScrollView, its title row sticking at the top.
+// root is its ScrollView, its title row sticking at the top. There a sheet
+// whose content doesn't fit the medium detent opens at full height: measured
+// as it is first laid out, before it draws, and again as its content grows.
 
 export interface RouteSheetContent {
     readonly testID: string;
@@ -23,6 +26,16 @@ export interface RouteSheetContent {
     /** A list that can be long: medium, then large. A short one stays at medium. */
     readonly tall?: boolean;
 }
+
+/** The space under the content, over the system's own inset. */
+const SHEET_BOTTOM = 16;
+
+/**
+ * Whether a sheet needs the full height. Never on Android, which lays a sheet out at the one detent it
+ * keeps, so its content scrolls to the end there.
+ */
+const outgrows = (end: number, height: number, top: number) =>
+    Platform.OS === 'ios' && !fitsMedium(end, { height, top });
 
 const sheets = createRouteSheets<RouteSheetContent>();
 
@@ -71,6 +84,27 @@ export function RouteSheetScreen({ route }: StaticScreenProps<{ id: string }>) {
         }
     }, [closed, navigation]);
     useEffect(() => () => sheets.dismissed(id), [id]);
+    const { height } = useWindowDimensions();
+    const inner = useRef<ViewInstance>(null);
+    const bottom = SHEET_BOTTOM + insets.bottom;
+    const [full, setFull] = useState(false);
+    // Never back to medium: a sheet that shrinks and grows as its choices change would jump each time.
+    const grow = (content: number) => {
+        if (outgrows(content - bottom, height, insets.top)) {
+            setFull(true);
+        }
+    };
+    useLayoutEffect(() => {
+        const content = inner.current?.getBoundingClientRect().height;
+        if (content !== undefined && outgrows(content - bottom, height, insets.top)) {
+            setFull(true);
+        }
+    }, [bottom, height, insets.top]);
+    useLayoutEffect(() => {
+        if (full) {
+            navigation.setOptions(FULL_SHEET);
+        }
+    }, [full, navigation]);
     if (content === null) {
         return <View className="flex-1 bg-sheet" />;
     }
@@ -79,7 +113,9 @@ export function RouteSheetScreen({ route }: StaticScreenProps<{ id: string }>) {
             testID={content.testID}
             className="bg-sheet"
             {...(content.title === undefined ? {} : { stickyHeaderIndices: [0] })}
-            contentContainerStyle={{ paddingBottom: 16 + insets.bottom }}
+            innerViewRef={inner}
+            onContentSizeChange={(_width, content) => grow(content)}
+            contentContainerStyle={{ paddingBottom: bottom }}
             // A field low in the sheet (a report's note, CB-382) stays above the keyboard on iOS.
             automaticallyAdjustKeyboardInsets
             {...keyboardScroll(Platform.OS)}

@@ -1,0 +1,119 @@
+import { createElement as h, type ReactNode } from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { fitsMedium } from '../../src/navigation/route-sheets';
+
+// A picker's sheet opens at full height on iOS when what it holds doesn't fit
+// the medium detent, whatever made it long. Heights are given, as the system
+// would measure them; React Native's views are host elements.
+
+/** An iPhone's window and status bar, in points: half of what is under the bar is 406. */
+const WINDOW = { height: 874, top: 62, bottom: 34 };
+/** The share sheet in points, measured on the simulator: all but its rows, a row, the longest sentence, its buttons. */
+const NORMAL = { above: 128, row: 47, sentence: 94, buttons: 42 };
+/** The same at the largest text size, where the rows alone begin under the medium detent. */
+const LARGEST = { above: 630, row: 104, sentence: 700, buttons: 90 };
+const share = (size: typeof NORMAL, spaces: number, chosen = true) =>
+    size.above + spaces * size.row + (chosen ? size.sentence : 0) + size.buttons;
+
+const native = vi.hoisted(() => ({ os: 'ios', height: 0, setOptions: vi.fn(), grow: (_height: number) => {} }));
+
+vi.mock('react-native', () => ({
+    View: (props: Record<string, unknown>): ReactNode => h('View', props),
+    ScrollView: (
+        props: Record<string, unknown> & {
+            innerViewRef: { current: unknown };
+            onContentSizeChange: (width: number, height: number) => void;
+        },
+    ): ReactNode => {
+        native.grow = (height) => props.onContentSizeChange(402, height);
+        return h('ScrollView', {
+            testID: props.testID,
+            ref: () => {
+                props.innerViewRef.current = { getBoundingClientRect: () => ({ height: native.height }) };
+            },
+            children: props.children as ReactNode,
+        });
+    },
+    Platform: {
+        get OS() {
+            return native.os;
+        },
+    },
+    useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }),
+}));
+vi.mock('react-native-safe-area-context', () => ({
+    useSafeAreaInsets: () => ({ top: 62, bottom: 34, left: 0, right: 0 }),
+}));
+vi.mock('../../src/ui', () => ({ Text: 'Text', keyboardScroll: () => ({}) }));
+const route = vi.hoisted(() => ({ name: '', id: '' }));
+vi.mock('@react-navigation/native', () => {
+    const navigation = {
+        setOptions: native.setOptions,
+        goBack: vi.fn(),
+        navigate: (name: string, params: { id: string }) => Object.assign(route, { name, id: params.id }),
+    };
+    return { useNavigation: () => navigation };
+});
+
+const { RouteSheetScreen, useRouteSheet } = await import('../../src/screens/route-sheet');
+
+const FULL = { sheetAllowedDetents: [1] };
+let trees: ReactTestRenderer[] = [];
+beforeEach(() => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    native.os = 'ios';
+    native.setOptions.mockClear();
+});
+afterEach(() => {
+    act(() => trees.forEach((tree) => tree.unmount()));
+    trees = [];
+});
+
+/** Opens a sheet whose content ends at `end`. */
+function open(end: number, tall = true) {
+    native.height = end + 16 + WINDOW.bottom;
+    const Opener = () => {
+        useRouteSheet({ testID: 'sheet', title: 'Share', tall, body: null }, () => {});
+        return null;
+    };
+    const mount = (element: ReturnType<typeof h>) => act(() => void trees.push(create(element)));
+    mount(h(Opener));
+    mount(h(RouteSheetScreen, { route: { params: { id: route.id } } } as never));
+}
+
+describe('a sheet’s height on iOS', () => {
+    it.each([
+        ['2 Spaces, one chosen', share(NORMAL, 2), true],
+        ['15 Spaces, none chosen', share(NORMAL, 15, false), false],
+        ['15 Spaces, one chosen', share(NORMAL, 15), false],
+        ['2 Spaces at the largest text, none chosen', share(LARGEST, 2, false), false],
+        ['15 Spaces at the largest text', share(LARGEST, 15), false],
+    ])('for %s', (_name, end, fits) => {
+        expect(fitsMedium(end, WINDOW)).toBe(fits);
+        for (const tall of [true, false]) {
+            native.setOptions.mockClear();
+            open(end, tall);
+            // Decided by the first layout, before the system says the content's size.
+            expect(native.setOptions.mock.calls).toEqual(fits ? [] : [[FULL]]);
+        }
+    });
+
+    it('grows to full height once its content does, and stays', () => {
+        open(share(NORMAL, 4, false));
+        expect(native.setOptions).not.toHaveBeenCalled();
+        const size = (end: number) => act(() => native.grow(end + 16 + WINDOW.bottom));
+        size(share(NORMAL, 4));
+        expect(native.setOptions.mock.calls).toEqual([[FULL]]);
+        size(share(NORMAL, 4, false));
+        size(share(NORMAL, 4));
+        expect(native.setOptions).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps its one height on Android, where its content scrolls to the end', () => {
+        native.os = 'android';
+        open(share(LARGEST, 15));
+        expect(native.setOptions).not.toHaveBeenCalled();
+    });
+});
