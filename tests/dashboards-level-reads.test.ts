@@ -209,8 +209,11 @@ it('gives a client that can’t say the day no figure of another day, and leaves
     const figures = (result: SpecResult) => result.rows.map(({ values }) => values.open_orders);
     const [older, newer] = await Promise.all([f.result(id, false), f.result(id, true)]);
     expect(figures(older)).toEqual([300, null, 740]);
-    expect(older.rows[1]!.empty).toEqual({ open_orders: 'not_sampled' });
-    expect(JSON.stringify(older)).not.toMatch(/sampledOn|450/);
+    expect(older.rows[1]).toEqual({
+        values: { time: '2026-11-01', open_orders: null },
+        empty: { open_orders: 'not_sampled' },
+    });
+    expect(older).not.toHaveProperty('totalsRecorded');
     expect(figures(newer)).toEqual([300, 450, 740]);
     // From the cache the older one's run left, too.
     const again = await f.result(id, true);
@@ -225,8 +228,7 @@ it('shows the past only to who reads the data now, in the unit it was saved with
     expect((await f.result(id, true, 'bob')).totals).toEqual({ open_orders: 450 });
     await f.share(f.sales, false);
     const refused = await f.run(id, true, 'bob');
-    expect(refused).toMatchObject({ status: 'no_access' });
-    expect(JSON.stringify(refused)).not.toContain('450');
+    expect(refused).toEqual({ status: 'no_access', source: expect.any(String) });
     // Lost while the samples were read.
     await f.share(f.sales);
     const between = f.samples.between.bind(f.samples);

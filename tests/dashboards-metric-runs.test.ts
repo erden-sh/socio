@@ -1077,8 +1077,13 @@ it('sends a level’s figure of an earlier day only to a client that asks for it
     const ask = async (query: string) =>
         resultOf(await f.alice<DashboardRunResponse>(`/dashboards/${id}/run${query}`, {}), 'stock');
     const older = await ask('');
-    expect([older.totals, older.totalsEmpty]).toEqual([{ stock: null }, { stock: 'not_sampled' }]);
-    expect(JSON.stringify({ ...older, at: 0 })).not.toMatch(/4200|2025-11-28/);
+    const empty = { stock: 'not_sampled' };
+    expect([older.rows, older.totals, older.totalsEmpty]).toEqual([
+        [{ values: { stock: null }, empty }],
+        { stock: null },
+        empty,
+    ]);
+    expect(older).not.toHaveProperty('totalsRecorded');
     expect(await ask('?levels=dated')).toMatchObject({
         totals: { stock: 4200 },
         totalsRecorded: { stock: { sampledOn: '2025-11-28' } },
