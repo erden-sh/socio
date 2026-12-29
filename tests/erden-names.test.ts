@@ -1,8 +1,7 @@
 /** The names a project's files may declare (`names.ts`), and how long looking for them holds the server. */
-import { Parser } from 'n3';
 import { expect, it } from 'vitest';
 
-import { knownNames, placesOf } from '../src/server/erden/names.js';
+import { knownNames } from '../src/server/erden/names.js';
 
 const among = async (file: string, turtle: string, ...names: string[]) => {
     const known = await knownNames({ [file]: turtle }, new Set(names));
@@ -28,103 +27,6 @@ it('knows among the rules only what something is said of', async () => {
         'S',
         'B',
         'C',
-    ]);
-});
-
-it('finds an address against the base in force, as Erden’s parser reads it', async () => {
-    const find = async (file: string, ...names: string[]) => {
-        const places = await placesOf({ 'a.ttl': file }, new Set(names.map((name) => `https://example.com/${name}`)));
-        return names.map((name) => places.get(`https://example.com/${name}`)?.line);
-    };
-    const said = `BASE <https://example.com/words>
-PREFIX : <https://example.com/words#>
-:Pen a :Thing .
-<#Cup> a :Thing .
-@base <https://example.com/a/b/c?d#e> .
-@prefix r: <#> .
-r:Ink a :Thing .
-<x> a <> . </y> a <?q> .
-<../z> a <//example.com/w> .`;
-    const names = ['words#Pen', 'words#Cup', 'a/b/c?d#Ink', 'a/b/x', 'a/b/c?d', 'y', 'a/b/c?q', 'a/z', 'w'];
-    expect(await find(said, ...names)).toEqual([3, 4, 7, 8, 8, 8, 8, 9, 9]);
-    // Those are the addresses the parser gives.
-    const parsed = new Parser({ format: 'text/turtle' })
-        .parse(said)
-        .flatMap((quad) => [quad.subject.id, quad.object.id]);
-    expect(parsed).toEqual(expect.arrayContaining(names.map((name) => `https://example.com/${name}`)));
-});
-
-it('reads every base and relative address as Erden’s parser does', async () => {
-    const bases = [
-        'https://example.com/a/b',
-        'https://example.com/a/../b/./c?d=/e#f',
-        'http://example.com:80/a/b/',
-        'https://EXAMPLE.com',
-        'https://example.com/é/%C3%A9/',
-        'urn:x:y',
-    ];
-    const written =
-        '|x|./x|../x|../../../x|x/../y/.|x/..|/x|/x/../y|//other.example.com/x|?q=../z|#f|../Café|Caf\\u00e9|%7Ex'.split(
-            '|',
-        );
-    for (const base of bases) {
-        const file = [`@base <${base}> .`, ...written.map((address) => `<${address}> a <https://example.com/T> .`)];
-        const said = [...file, `@base <../deep/> .`, `@prefix p: <x/../y#> .`, `p:z a <> .`].join('\n');
-        const terms = new Parser({ format: 'text/turtle' }).parse(said).map((quad) => quad.subject.value);
-        const places = await placesOf({ 'a.ttl': said }, new Set(terms));
-        // One statement to a line, from the second; the last is after two declarations.
-        const first = terms.map((term) => terms.indexOf(term) + 2 + (terms.indexOf(term) === written.length ? 2 : 0));
-        expect(
-            terms.map((term) => places.get(term)?.line),
-            base,
-        ).toEqual(first);
-    }
-});
-
-it('tells two addresses apart that a browser takes for one', async () => {
-    const said = `@base <https://example.com/a/b> .
-<../Café> a <https://example.com/Thing> .
-<https://example.com/Caf%C3%A9> a <https://example.com/Thing> .`;
-    const all = ['https://example.com/Café', 'https://example.com/Caf%C3%A9'];
-    const places = await placesOf({ 'a.ttl': said }, new Set(all));
-    expect(all.map((address) => places.get(address)?.line)).toEqual([2, 3]);
-});
-
-it.each(['\n', '\r', '\r\n'])('counts the lines that end with %j', async (end) => {
-    const file = ['@prefix : <https://example.com/words#> .', '# :Pen', '', ':Pen a :Thing .'].join(end);
-    const places = await placesOf({ 'a.ttl': file }, new Set(['https://example.com/words#Pen']));
-    expect([...places.values()]).toEqual([{ file: 'a.ttl', line: 4 }]);
-});
-
-it('finds an address as it is meant', async () => {
-    const file = String.raw`@prefix : <https://example.com/x#v1-> .
-:a\/b\. a :T .
-<https://example.com/x#Caf\u00e9> a :T .`;
-    const places = await placesOf(
-        { 'a.ttl': file },
-        new Set(['https://example.com/x#v1-a/b.', 'https://example.com/x#Café']),
-    );
-    expect([...places.values()].map(({ line }) => line)).toEqual([2, 3]);
-});
-
-it('finds where something is first said of an address, else where it is first named', async () => {
-    const files = {
-        'a.ttl': `@prefix ex: <https://example.com/x#> .
-PREFIX : <https://example.com/words#>
-# :Pen ex:Pen
-:Shop :sells :Pen, ex:Pen, "x" . :Cup a :Thing .
-:Pen a :Thing .`,
-        'b.ttl': `@prefix : <https://example.com/x#> .\n<https://example.com/words#Shop> a :Pen .\n:Pen a :Thing .\n:Pen :is :Red`,
-    };
-    const all = ['words#Pen', 'words#Shop', 'words#Cup', 'x#Pen', 'words#sells', 'x#Red', 'words#No'];
-    const places = await placesOf(files, new Set(all.map((name) => `https://example.com/${name}`)));
-    expect([...places].map(([iri, { file, line }]) => `${iri.slice(20)} ${file}:${line}`).sort()).toEqual([
-        'words#Cup a.ttl:4',
-        'words#Pen a.ttl:5',
-        'words#Shop a.ttl:4',
-        'words#sells a.ttl:4',
-        'x#Pen b.ttl:3',
-        'x#Red b.ttl:4',
     ]);
 });
 
@@ -177,7 +79,6 @@ it('holds the server for a moment only, on the biggest project there is', async 
             (_, i) => `@prefix p${i}: <https://example.com/#x> . p${i}:a a p${i}:b .\n`,
         ).join(''),
         'tails.ttl': `@prefix p: <https://example.com/#${'x'.repeat(30_000)}> .\n${'p:a a p:b .\n'.repeat(15_000)}`,
-        'bases.ttl': `@base <https://example.com/> .\n${lines('@base <a/> . <b> a <c> .\n').slice(0, 200_000)}`,
         'strings.ttl': `:a :b """${lines('" \\" x ')}""" .`,
         'long.ttl': `<https://example.com/${'x'.repeat(100_000)}/> a :b . :a${'.'.repeat(100_000)}b a :b .`,
         'rules.shapes.ttl': lines(':R sh:targetClass :Produkt ; a sh:NodeShape .\n'),
@@ -190,7 +91,6 @@ it('holds the server for a moment only, on the biggest project there is', async 
     }, 1);
     const wanted = Array.from({ length: 1000 }, (_, i) => `x${i}`).concat('x'.repeat(40_000));
     await knownNames(files, new Set(wanted));
-    await placesOf(files, new Set(['https://example.com/nowhere', 'a']));
     await new Promise((resolve) => setTimeout(resolve, 5));
     clearInterval(timer);
     // About 10 ms, with room for a busy machine.
