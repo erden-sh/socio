@@ -269,3 +269,39 @@ describe('what a socio may change', () => {
         expect(refused[0]!.ids).toEqual(['link-a', 'link-b']);
     });
 });
+
+test.each([
+    ['assigned-issues', 'bottom'],
+    ['waiting', 'top'],
+] as const)('a canvas move of %s to the %s holds where some blocks had no place kept', (id, to) => {
+    const layout: HomeLayout = {
+        ...defaultHomeLayout(),
+        mode: 'canvas',
+        canvas: ['waiting', 'resume'].map((block, index) => ({ id: block, x: index * 500, y: 2000, w: 480, h: 240 })),
+    };
+    const result = arrangeHome(layout, [{ op: 'move', place: id, to }]);
+    expect(result.applied).toHaveLength(1);
+    const places = result.layout.canvas!;
+    // Every block now has a place, so none is drawn somewhere this can't know.
+    expect(places.map((one) => one.id).sort()).toEqual(layout.widgets.map((one) => one.id).sort());
+    const rest = places.filter((one) => one.id !== id).map((one) => one.y);
+    const at = places.find((one) => one.id === id)!.y;
+    expect(to === 'top' ? at < Math.min(...rest) : at > Math.max(...rest)).toBe(true);
+});
+
+test('a refused canvas move leaves the canvas as it was, whatever else applied', () => {
+    const page = defaultHomeLayout();
+    // Everything sits so low that there is no room under it for the blocks without a place.
+    const layout: HomeLayout = {
+        ...page,
+        mode: 'canvas',
+        canvas: [{ id: 'waiting', x: 0, y: 9_700, w: 480, h: 240 }],
+    };
+    const result = arrangeHome(layout, [
+        { op: 'width', place: 'waiting', columns: 8 },
+        { op: 'move', place: 'resume', to: 'bottom' },
+    ]);
+    expect(result.refused).toMatchObject([{ why: 'no-room' }]);
+    expect(result.layout.canvas).toEqual([{ id: 'waiting', x: 0, y: 9_700, w: 640, h: 240 }]);
+    expect(result.touched).toEqual(['waiting']);
+});
