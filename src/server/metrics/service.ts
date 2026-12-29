@@ -1,7 +1,8 @@
 /**
  * Metrics: what a number means, defined once for the workspace. Definitions
  * are the shared contract's (`@socio/shared/metrics/definition`); this service
- * decides who sees them.
+ * decides who sees and changes them, checks every save against the live table
+ * as the person saving, and keeps their versions.
  *
  * Who:
  * - A published version is read by whoever reads its data: its dataset, or
@@ -9,7 +10,12 @@
  *   may read another dataset.
  * - A draft is seen only by the metric's owner: who made it, or whom an agent
  *   or a socio made it for. They too have to read its data.
- * - What someone can't see is answered as what isn't there.
+ * - Only its owner changes, publishes and archives it, so nobody meets a draft
+ *   of someone else's. Agents and socios write their person's drafts, never
+ *   what others already see.
+ * - What someone can't see is answered as what isn't there. One thing can't be
+ *   hidden while names are the workspace's: that a name is taken. Its refusal
+ *   says nothing else.
  *
  * Versions: a new meaning (`meaningChanged`) is a new version, and a published
  * one never changes its meaning. A wording edit of it is one more save of the
@@ -17,39 +23,61 @@
  *
  * Units: a save records what its figures are in, since a column's settings can
  * change under it. A version whose columns now say something else says so when it
- * is read.
+ * is read, and can't be a part of a new ratio.
+ *
+ * Archiving takes a metric out of use, not away: it can't be changed or named
+ * by a new ratio, while what names a version of it still reads that version.
+ * Its name stays its own, and its owner can restore it.
  */
+import { RateLimits } from '@socio/foundation/http/rate-limits';
+import { coded, type SpecProblem } from '@socio/shared/dataset-query/spec';
 import { viaOf } from '@socio/shared/dataspace/write-via';
 import {
+    METRIC_API_LIMITS,
     METRIC_ROUTE_CODES,
+    type CreateMetricBody,
     type MetricPin,
+    type MetricProblem,
     type MetricResponse,
     type MetricRouteCode,
     type MetricSummary,
+    type MetricValidation,
     type MetricVersion,
 } from '@socio/shared/metrics/api';
 import {
     canonicalJson,
+    checkMetricDefinition,
     METRICS_SCHEMA,
     readMetricDefinition,
     type MetricDefinition,
 } from '@socio/shared/metrics/definition';
 import { checkMetricUnits, checkRatioParts, type MetricUnit, type ResolvedPart } from '@socio/shared/metrics/units';
 
-import { readerOf, type DataReader, type DataSpecsShape } from '../dataspace/contract.js';
+import {
+    draftsOnly,
+    readerOf,
+    writerOf,
+    writerReader,
+    writerVia,
+    type DataReader,
+    type DataSpecsShape,
+    type DataWriter,
+} from '../dataspace/contract.js';
 
+import { liveProblems } from './checks.js';
 import {
     type MetricRepository,
     type StoredMetric,
     type StoredMetricVersion,
     type StoredMetricWithVersions,
 } from './domain/repositories.js';
+import { formulaKey } from './formula.js';
 
 /** A refused request, answered as `{ error, code, … }` with `status`. */
 export class MetricError extends Error {
     constructor(
         message: string,
-        readonly status: 404,
+        readonly status: 400 | 403 | 404 | 409 | 413 | 429,
         readonly code: MetricRouteCode,
         readonly extra: Record<string, unknown> = {},
     ) {
@@ -57,17 +85,20 @@ export class MetricError extends Error {
     }
 }
 const notFound = () => new MetricError('There is no such metric.', 404, METRIC_ROUTE_CODES.notFound);
+const invalid = (problems: MetricProblem[]) =>
+    new MetricError('This metric has problems.', 400, METRIC_ROUTE_CODES.invalid, { problems });
 
 export interface MetricsPorts {
     repo: MetricRepository;
-    /** What a reader reaches, and what its columns were said to hold (`DataSpecs`). */
-    specs: Pick<DataSpecsShape, 'declaredFields' | 'sources' | 'readsDataset'>;
+    /** Specs checked, run and described against live tables as a reader (`DataSpecs`). */
+    specs: Pick<DataSpecsShape, 'validate' | 'declaredFields' | 'sources' | 'readsDataset'>;
     /**
      * Whether the reader can open a dashboard that uses this published version:
      * they may then read that version's definition without reading its data.
      * Asked for definitions only, never for figures. Without it, nobody may.
      */
     onDashboard?: (reader: DataReader, pin: MetricPin) => Promise<boolean>;
+    now?: () => number;
 }
 
 /** One request's reader, with what was already looked up for them. */
@@ -93,8 +124,19 @@ const definitionOf = (version: StoredMetricVersion | undefined): MetricDefinitio
 };
 const isPublished = (version: Pick<StoredMetricVersion, 'publishedAt'>) => version.publishedAt !== null;
 
+/** What a check is for, beyond the definition itself. */
+interface CheckFor {
+    /** The metric it changes. */
+    of?: string;
+}
+
 export class Metrics {
-    constructor(private ports: MetricsPorts) {}
+    private now: () => number;
+    private validations = new RateLimits(METRIC_API_LIMITS.validationsPerMinute, 60_000);
+
+    constructor(private ports: MetricsPorts) {
+        this.now = ports.now ?? (() => Date.now());
+    }
 
     // Access -------------------------------------------------------------------
 
@@ -270,6 +312,161 @@ export class Metrics {
             ...(owner ? { revision: metric.revision } : {}),
             ...(draft ? { draftVersion: draft.version } : {}),
             canEdit: owner && metric.archivedAt === null,
+        };
+    }
+
+    // Checks -------------------------------------------------------------------
+
+    /** Every problem of a definition as a save would list them; nothing is saved. */
+    async validate(who: string | DataReader, input: unknown): Promise<MetricValidation> {
+        const reader = readerOf(who);
+        if (!this.validations.take(reader.userId)) {
+            const max = METRIC_API_LIMITS.validationsPerMinute;
+            throw new MetricError(
+                `Too many metric checks: at most ${max} a minute. Wait a minute, then try again.`,
+                429,
+                METRIC_ROUTE_CODES.checkLimit,
+                { max },
+            );
+        }
+        const checked = checkMetricDefinition(input);
+        if (!checked.ok) {
+            return { ok: false, problems: checked.problems };
+        }
+        const { metric: name } = checked.definition;
+        const own = await this.visible(this.access(reader), name).then(
+            (metric) => metric.ownerUserId === reader.userId,
+            () => false,
+        );
+        const { problems, unit } = await this.check(reader, checked.definition, own ? { of: name } : {});
+        return problems.length || !unit ? { ok: false, problems } : { ok: true, problems: [], unit };
+    }
+
+    /** What keeps a definition of the right shape from being saved, or published, by this reader now; else its unit. */
+    private async check(
+        reader: DataReader,
+        def: MetricDefinition,
+        how: CheckFor,
+    ): Promise<{ problems: SpecProblem[]; unit?: MetricUnit }> {
+        const access = this.access(reader);
+        const problems: SpecProblem[] = [];
+        if (how.of === undefined ? await this.ports.repo.taken(def.metric) : def.metric !== how.of) {
+            problems.push(
+                how.of === undefined
+                    ? this.nameTaken()
+                    : coded('$.metric', 'metric_renamed', 'A metric keeps its name: what uses it names it.'),
+            );
+        }
+        const fits =
+            def.kind === 'ratio' ? await this.checkRatio(access, def) : liveProblems(this.ports.specs, reader, def);
+        problems.push(...fits.problems);
+        const same = await this.sameFormula(access, def, how.of ?? def.metric);
+        if (same) {
+            problems.push(this.formulaTaken(same));
+        }
+        return { ...fits, problems };
+    }
+
+    /** The same words whoever has it, seen or not: a name is the one thing the workspace shares. */
+    private nameTaken() {
+        return coded('$.metric', 'name_taken', 'This name can’t be used: choose another.');
+    }
+
+    private formulaTaken(name: string) {
+        return coded('$', 'same_formula', `This is the same as "${name}". Use that one.`, { name });
+    }
+
+    /** A live metric the reader sees that counts the same; one they can't see is never named. */
+    private async sameFormula(access: Access, def: MetricDefinition, except: string) {
+        for (const same of await this.ports.repo.withFormula(formulaKey(def), except)) {
+            const metric = await access.find(same.metric);
+            const version = metric?.versions.find((v) => v.version === same.version);
+            if (version && (await this.sees(access, metric!, version))) {
+                return same.metric;
+            }
+        }
+        return undefined;
+    }
+
+    private async checkRatio(access: Access, def: MetricDefinition) {
+        const problems: SpecProblem[] = [];
+        const parts: { numerator?: ResolvedPart; denominator?: ResolvedPart } = {};
+        for (const side of ['numerator', 'denominator'] as const) {
+            const pin = def[side]!;
+            const name = pin.metric;
+            const metric = await access.find(name);
+            const version = metric?.versions.find((v) => v.version === pin.version);
+            const definition = definitionOf(version);
+            if (!definition || !(await this.sees(access, metric!, version!))) {
+                // `checkRatioParts` says there is none, whether it's missing or hidden.
+                continue;
+            }
+            const at = `$.${side}`;
+            if (metric!.archivedAt !== null) {
+                problems.push(coded(at, 'part_archived', `"${name}" is archived: use another metric.`, { name }));
+            }
+            // A ratio has no unit of its own here; `checkRatioParts` refuses it as a part.
+            const unit =
+                definition.kind === 'ratio'
+                    ? ({ unit: 'number' } as const)
+                    : liveProblems(this.ports.specs, access.reader, definition).unit;
+            const changed = unit && isPublished(version!) && (await this.unitChange(access, version!));
+            if (!unit || changed) {
+                problems.push(
+                    coded(at, 'part_unfit', `"${name}" no longer fits its table: correct it first.`, { name }),
+                );
+            }
+            parts[side] = { definition, version: pin.version, unit: unit ?? { unit: 'number' } };
+        }
+        const ratio = checkRatioParts(def, parts);
+        problems.push(...ratio.problems);
+        return { problems, ...(ratio.ok && !problems.length ? { unit: ratio.unit } : {}) };
+    }
+
+    // Writes -------------------------------------------------------------------
+
+    /** A new metric, a draft at version 1. An agent's or a socio's is made for the person it acts for. */
+    async create(who: string | DataWriter, body: CreateMetricBody): Promise<MetricResponse> {
+        const writer = writerOf(who);
+        const reader = writerReader(writer);
+        const checked = checkMetricDefinition(body.definition);
+        if (!checked.ok) {
+            throw invalid(checked.problems);
+        }
+        const { problems, unit } = await this.check(reader, checked.definition, {});
+        if (problems.length || !unit) {
+            throw invalid(problems);
+        }
+        const name = checked.definition.metric;
+        const agent = draftsOnly(writer);
+        const max = METRIC_API_LIMITS.agentDrafts;
+        const made = await this.ports.repo.insert(
+            { name, ownerUserId: writer.userId, createdFor: agent ? writer.userId : null },
+            this.saved(writer, checked.definition, unit),
+            agent ? { agentDraftLimit: max } : {},
+        );
+        if (made === 'taken') {
+            throw invalid([this.nameTaken()]);
+        }
+        if (made === 'draft_limit') {
+            throw new MetricError(
+                `You already have ${max} draft metrics made by agents. Publish or archive some first, then try again.`,
+                429,
+                METRIC_ROUTE_CODES.draftLimit,
+                { max },
+            );
+        }
+        return this.read(reader, name);
+    }
+
+    private saved(writer: DataWriter, definition: MetricDefinition, unit: MetricUnit) {
+        return {
+            definition,
+            formula: formulaKey(definition),
+            unit,
+            savedBy: writer.userId,
+            savedAt: this.now(),
+            savedVia: writerVia(writer),
         };
     }
 }
