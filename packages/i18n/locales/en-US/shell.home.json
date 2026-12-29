@@ -122,6 +122,18 @@
             "link": {
                 "title": "Link",
                 "about": "Anywhere on the web."
+            },
+            "socios": {
+                "about": "Your socios, how each is doing, and a new chat."
+            },
+            "apps": {
+                "about": "Every part of the workspace you can open."
+            },
+            "glance": {
+                "about": "A few counts from around the workspace."
+            },
+            "recent-chats": {
+                "about": "The conversations you had last."
             }
         },
         "menu": {

@@ -164,5 +164,9 @@
     "now.edit": "Button: start changing the Home page (move, resize, add blocks).",
     "now.done": "Button: stop changing the Home page.",
     "now.canvas.full": "Button on the Home canvas: show it over the whole screen.",
-    "now.canvas.leave-full": "Button: go back from full screen."
+    "now.canvas.leave-full": "Button: go back from full screen.",
+    "now.place.socios.about": "Short description, in the Add list, of a Home block.",
+    "now.place.apps.about": "Short description, in the Add list, of a Home block.",
+    "now.place.glance.about": "Short description, in the Add list, of a Home block.",
+    "now.place.recent-chats.about": "Short description, in the Add list, of a Home block."
 }
