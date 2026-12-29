@@ -319,8 +319,11 @@ it('asks for a newer version once, also when the page doesn’t get it', async (
 });
 
 it('closes when the newer version no longer shows the figure', async () => {
+    // The answer closes the panel, so it waits until the panel was seen open.
+    let seen: () => void = () => {};
+    const wasOpen = new Promise<void>((resolve) => (seen = resolve));
     server.explain = async () => {
-        await new Promise((resolve) => setTimeout(resolve, 30));
+        await wasOpen;
         const newer = dashboard(true, 4);
         newer.dashboard.metrics!.blocks = { regions: ['net'] };
         server.dashboard = newer;
@@ -329,6 +332,7 @@ it('closes when the newer version no longer shows the figure', async () => {
     };
     await page();
     await open();
+    seen();
     await until(() => !panel(), 'the panel closed');
 });
 
