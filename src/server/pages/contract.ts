@@ -213,11 +213,10 @@ export interface PageStoreShape {
     readonly items: (spaceId: string) => SpacePageItem[];
     /** The latest edited pages of a Space, and how many it has. */
     readonly recent: (spaceId: string, limit: number) => { pages: Page[]; total: number };
-    /**
-     * Of the live pages in `spaces`, those `userId` created, edited or
-     * opened from a search, the latest first (Home, socio-196).
-     */
+    /** Of the live pages in `spaces`, those `userId` worked on themselves, the latest first (Home, socio-196). */
     readonly touchedBy: (userId: string, spaces: readonly string[], limit: number) => RecentPage[];
+    /** The person themselves made, saved or opened a page in the app. */
+    readonly noteWork: (spaceId: string, pageId: string, userId: string, now?: number) => Promise<void>;
     /** Whether any live page of a Space shows a cover. */
     readonly hasCovers: (spaceId: string) => boolean;
     /**

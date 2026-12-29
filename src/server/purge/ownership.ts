@@ -117,6 +117,7 @@ export const OWNERSHIP: Record<string, Ownership> = {
     'message_reactions.userId': personal('their reactions'),
     'cloud_outbox.userId': personal('their reply reports'),
     'page_use_days.userId': personal('their reading'),
+    'page_touches.userId': personal('what they worked on'),
     'socio_grants.personId': personal('access they delegated to socios; a deactivation ends it'),
     'actor_contexts.personId': personal('a socio acting for them'),
     'gateway_reservations.personId': personal('their budget held for a call in flight'),
