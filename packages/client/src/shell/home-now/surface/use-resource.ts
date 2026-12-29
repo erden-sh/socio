@@ -19,7 +19,9 @@ interface Entry {
 
 /** Every block of one thing, per person, shows the same: the newest read's answer. */
 const entries = new Map<string, Entry>();
-const newest = new Map<string, number>();
+/** Reads started, and the last one whose answer (or whose being overtaken) is settled. */
+const started = new Map<string, number>();
+const settled = new Map<string, number>();
 const listeners = new Map<string, Set<() => void>>();
 
 function put(key: string, entry: Entry) {
@@ -29,13 +31,14 @@ function put(key: string, entry: Entry) {
 
 /** Drops what was read, for every block showing it: it is no longer theirs to see. */
 function forget(key: string) {
-    newest.set(key, (newest.get(key) ?? 0) + 1);
+    // Nothing asked for before this may bring it back.
+    settled.set(key, started.get(key) ?? 0);
     put(key, { status: 'gone' });
 }
 
 async function read(key: string, path: string) {
-    const turn = (newest.get(key) ?? 0) + 1;
-    newest.set(key, turn);
+    const turn = (started.get(key) ?? 0) + 1;
+    started.set(key, turn);
     let entry: Entry;
     try {
         entry = { status: 'ready', value: await api<unknown>(path) };
@@ -43,10 +46,17 @@ async function read(key: string, path: string) {
         const gone = error instanceof ApiError && (error.status === 403 || error.status === 404);
         entry = gone ? { status: 'gone' } : { status: 'failed', value: entries.get(key)?.value };
     }
-    // An answer that a later read, or a loss of access, has overtaken counts for nothing.
-    if (newest.get(key) === turn) {
-        put(key, entry);
+    // An answer that a later one, or a loss of access, has overtaken counts for nothing.
+    if (turn <= (settled.get(key) ?? 0)) {
+        return;
     }
+    if (entry.status === 'gone') {
+        // A refusal holds at once, whatever else is still on its way.
+        forget(key);
+        return;
+    }
+    settled.set(key, turn);
+    put(key, entry);
 }
 
 /**
