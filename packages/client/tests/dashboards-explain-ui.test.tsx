@@ -128,7 +128,7 @@ let asked: Array<{ path: string; body: Record<string, unknown>; signal?: AbortSi
 let server: {
     dashboard: DashboardResponse;
     run: DashboardRunResponse;
-    explain: () => unknown;
+    explain: (metric: string) => unknown;
     refresh?: () => unknown;
 };
 
@@ -141,10 +141,10 @@ beforeEach(() => {
         const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
         asked.push({ path, body, signal: init?.signal });
         const answer = path.endsWith('/explain')
-            ? await server.explain()
+            ? await server.explain(body.metric)
             : path.endsWith('/run')
               ? body.blocks
-                  ? (server.refresh?.() ?? run(130_000, body.blocks))
+                  ? ((await server.refresh?.()) ?? run(130_000, body.blocks))
                   : server.run
               : path.endsWith('/people/lookup')
                 ? { schema: 1, users: { 'u-bob': { name: 'Bob', avatar: null, active: true } } }
@@ -293,10 +293,87 @@ it('doesn’t say the dashboard shows it when refreshing its block fails', async
 });
 
 it('loads the dashboard again when someone saved it since', async () => {
+    // Version 4 has another region as its default.
+    server.explain = () => {
+        const second = explains().length > 1;
+        server.dashboard = dashboard(true, 4);
+        server.run = { ...run(77_700), version: 4, params: { region: 'south' } };
+        return explained(figure({ value: second ? 77_700 : 1 }), 4);
+    };
+    await page();
+    await open();
+    await until(() => panel()!.querySelector('.explain-figure')?.textContent === '$777', 'the newer figure');
+    // Asked again with the settings the page has now, and only once.
+    expect(explains().map(({ body }) => body.params)).toEqual([{ region: 'north' }, { region: 'south' }]);
+    expect(asked.filter(({ path }) => path === '/api/dashboards/db1')).toHaveLength(2);
+    expect(panel()!.textContent).not.toContain('This is now');
+});
+
+it('asks for a newer version once, also when the page doesn’t get it', async () => {
     server.explain = () => explained(figure({ value: 1 }), 4);
     await page();
     await open();
-    await until(() => asked.filter(({ path }) => path === '/api/dashboards/db1').length === 2, 'the newer version');
+    await until(() => asked.filter(({ path }) => path === '/api/dashboards/db1').length === 2, 'the load');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(asked.filter(({ path }) => path === '/api/dashboards/db1')).toHaveLength(2);
+});
+
+it('closes when the newer version no longer shows the figure', async () => {
+    server.explain = async () => {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        const newer = dashboard(true, 4);
+        newer.dashboard.metrics!.blocks = { regions: ['net'] };
+        server.dashboard = newer;
+        server.run = { ...run(1), version: 4 };
+        return explained(figure({ value: 1 }), 4);
+    };
+    await page();
+    await open();
+    await until(() => !panel(), 'the panel closed');
+});
+
+it('never puts an older refresh over a newer one, and takes the checks that ran with it', async () => {
+    const check = (status: string) => ({ name: 'c', label: 'C', severity: 'error', kind: 'compare', status });
+    server.run = { ...server.run, checks: [check('pass')] } as never;
+    const waiting: Array<(answer: unknown) => void> = [];
+    server.refresh = () => new Promise((resolve) => waiting.push(resolve));
+    const answer = (net: number, status: string) => ({ ...run(net, ['total']), checks: [check(status)] });
+    const tile = () => host.querySelector('.tile-value')!.textContent;
+    await page();
+    for (const value of [130_000, 140_000]) {
+        server.explain = () => explained(figure({ value }));
+        await open();
+        await until(() => panel()!.textContent!.includes('This is now'), 'the note');
+        await escape();
+        await until(() => !panel(), 'the panel closed');
+    }
+    expect(waiting).toHaveLength(2);
+    expect(host.textContent).toContain('All checks pass');
+    await act(async () => waiting[1]!(answer(140_000, 'fail')));
+    await until(() => tile() === '$1,400', 'the newer figure');
+    expect(host.textContent).toContain('1 check failing');
+    await act(async () => waiting[0]!(answer(130_000, 'pass')));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(tile()).toBe('$1,400');
+    expect(host.textContent).toContain('1 check failing');
+});
+
+it('tells whole amounts apart however large, and not sums that differ in their last digit', async () => {
+    const large = 1_000_000_000_000;
+    server.run = run(large);
+    server.explain = () => explained(figure({ value: large + 100 }));
+    server.refresh = () => new Promise(() => {});
+    await page();
+    await open();
+    await until(() => panel()!.textContent!.includes('This is now $10,000,000,001.'), 'the note');
+    expect(panel()!.textContent).not.toContain('The dashboard shows it too');
+    act(() => root.unmount());
+    root = createRoot(host);
+    server.run = run(0.3);
+    server.explain = () => explained(figure({ value: 0.1 + 0.2 }));
+    await page();
+    await open();
+    await until(() => !!panel()!.querySelector('.explain-figure'), 'the figure');
     expect(panel()!.textContent).not.toContain('This is now');
 });
 
@@ -308,7 +385,15 @@ it('offers each of a card’s metrics', async () => {
         ['Net sales', 'true'],
         ['Fees', 'false'],
     ]);
+    server.explain = (metric) => ({
+        ...explained(figure({ value: 500 })),
+        metric: { metric, ...info(metric === 'fees' ? 'Fees' : 'Net sales') },
+    });
     await act(async () => choices()[1]!.click());
+    await until(() => panel()!.querySelector('.explain-figure')?.textContent === '$5', 'the other figure');
+    expect(panel()!.querySelector('h2')!.textContent).toContain('Fees');
+    expect(panel()!.textContent).toContain('What Fees means.');
+    expect(panel()!.textContent).not.toContain('What Net sales means.');
     expect(explains().map(({ body }) => body.metric)).toEqual(['net', 'fees']);
     expect(explains()[0]!.signal!.aborted).toBe(true);
 });
@@ -359,8 +444,11 @@ it('says which day a level is from, that a period isn’t over, and which rows l
         { metric: 'net', measure: 'refunds', rows: 1 },
     ];
     const range = { from: '2025-11-01', to: '2025-11-30', partial: true as const };
-    server.explain = () => explained(figure({ range, missing }));
+    // A period and a day at once: sales in November over what is in stock now.
+    server.explain = () => explained(figure({ range, missing, asOf: '2025-12-01' }));
     await open();
     await until(() => panel()!.textContent!.includes(', so far'), 'the period');
-    expect(panel()!.textContent).toContain('3 rows have no amount, so they aren’t in this figure.');
+    expect(panel()!.textContent).toContain('As of Dec 1, 2025');
+    expect(panel()!.textContent).toContain('Charges: 2 rows have no amount, so they aren’t counted there.');
+    expect(panel()!.textContent).toContain('Refunds: 1 row has no amount, so it isn’t counted there.');
 });

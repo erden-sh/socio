@@ -216,7 +216,7 @@
     "explain.empty.no_level": "In place of a level (a balance): the data has none for this day.",
     "explain.empty.no_dates": "In place of a figure: no row has the date it is counted on.",
     "explain.empty.unknown": "In place of a figure when the reason isn't known.",
-    "explain.missing": "Under a figure. The row is in the data, but its amount is empty.",
+    "explain.missing": "Under a figure, a line for each of its parts that lacks amounts: rows are in the data, but the amount this part adds up is empty in them. {{label}} is the part's name (\"Refunds\"), written by the metric's author.",
     "explain.unchecked": "Under a figure: whether rows lack an amount couldn't be checked.",
     "explain.owner": "Row label: the person who decided what this figure means.",
     "explain.no-access": "The person can't read the data behind a figure. {{source}} is the source's name on the dashboard.",

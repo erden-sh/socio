@@ -264,8 +264,8 @@
             "unknown": "No figure.",
             "not_sampled": "No figure: how much there was then wasn’t recorded."
         },
-        "missing_one": "{{count, number}} row has no amount, so it isn’t in this figure.",
-        "missing_other": "{{count, number}} rows have no amount, so they aren’t in this figure.",
+        "missing_one": "{{label}}: {{count, number}} row has no amount, so it isn’t counted there.",
+        "missing_other": "{{label}}: {{count, number}} rows have no amount, so they aren’t counted there.",
         "unchecked": "Some rows may have no amount. They weren’t counted.",
         "owner": "Defined by",
         "no-access": "You don’t have access to {{source}}, so there is no figure to show.",

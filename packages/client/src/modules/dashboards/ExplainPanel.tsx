@@ -6,7 +6,7 @@ import { BlockState, type ExplainAsked } from '@socio/plugin-ui/blocks';
 import type { DashboardMetricInfo, DashboardMetricsInfo } from '@socio/shared/dashboards/api';
 import { figure as figureOf, formatDays, formatFigure, formatMoment } from '@socio/shared/dashboards/blocks';
 import type { DashboardExplainResponse, ExplainedFigure } from '@socio/shared/dashboards/explain';
-import { unitColumn } from '@socio/shared/dashboards/explain-lines';
+import { measureLabel, unitColumn } from '@socio/shared/dashboards/explain-lines';
 import type { ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecCell } from '@socio/shared/dataset-query/result';
 import type { MetricUnit } from '@socio/shared/metrics/units';
@@ -26,9 +26,11 @@ export interface ExplainPanelProps {
     /** What someone asked about; nothing while the panel is closed. */
     asked: ExplainAsked | undefined;
     info: DashboardMetricsInfo;
-    /** The version and settings the page's figures are of. */
+    /** The version the page's figures are of; undefined when they couldn't be read. */
     version: number | undefined;
-    params: ParamValues | undefined;
+    params: ParamValues;
+    /** The page is waiting for its own figures: what to ask about isn't settled yet. */
+    waiting: boolean;
     /** The figure the page shows, or undefined when it shows none to compare with. */
     shown: (block: string, metric: string) => number | null | undefined;
     /** The block's figure has changed since. */
@@ -38,9 +40,17 @@ export interface ExplainPanelProps {
     onClose: () => void;
 }
 
-/** Two figures of the same rows; sums of fractions may differ in their last digits by the order they were added in. */
+/**
+ * Whether two figures are the same. Whole amounts must be equal; sums of
+ * fractions may differ in their last digits by the order they were added in,
+ * far below what a figure shows.
+ */
 const same = (a: number | null | undefined, b: number | null) =>
-    a === b || (typeof a === 'number' && b !== null && Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b)));
+    a === b ||
+    (typeof a === 'number' &&
+        b !== null &&
+        !(Number.isInteger(a) && Number.isInteger(b)) &&
+        Math.abs(a - b) <= 1e-12 * Math.max(Math.abs(a), Math.abs(b)));
 const numberOf = (value: SpecCell) => (value === null ? null : Number(value));
 
 /**
@@ -49,7 +59,19 @@ const numberOf = (value: SpecCell) => (value === null ? null : Number(value));
  * no longer once closed.
  */
 export function ExplainPanel(props: ExplainPanelProps) {
-    const { asked, onClose } = props;
+    const { info, onClose } = props;
+    // Someone may save the dashboard while the panel is open: only what its block still shows can be asked about.
+    const metrics = props.asked?.metrics.filter((metric) => {
+        const is = info.names[metric];
+        return info.blocks[props.asked!.block]?.includes(metric) && !!is && !('gone' in is);
+    });
+    const asked = props.asked && metrics?.length ? { ...props.asked, metrics } : undefined;
+    const removed = !!props.asked && !asked;
+    useEffect(() => {
+        if (removed) {
+            onClose();
+        }
+    }, [removed, onClose]);
     const narrow = useIsMobile();
     // What it was about stays while it slides away, and the button gets the focus back.
     const last = useRef<ExplainAsked>(undefined);
@@ -85,22 +107,29 @@ type Answer = { response: DashboardExplainResponse; changed: boolean } | { failu
 function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: ExplainAsked; open: boolean }) {
     const { t } = useTranslation(['dashboards']);
     const errorText = useErrorText(['dashboards', 'dataspace']);
-    const [metric, setMetric] = useState(asked.metrics[0]!);
+    const [chosen, setMetric] = useState(asked.metrics[0]!);
+    const metric = asked.metrics.includes(chosen) ? chosen : asked.metrics[0]!;
     const [answer, setAnswer] = useState<Answer>();
     const [tries, setTries] = useState(0);
     const page = useRef(props);
     page.current = props;
-    const { dashboardId } = props;
+    const { dashboardId, version, waiting } = props;
+    const settings = JSON.stringify(props.params);
+    /** The newer version the page was asked to load: once, never in a loop. */
+    const loadedFor = useRef<number>(undefined);
     const { block } = asked;
     useEffect(() => {
         if (!open) {
             return;
         }
+        setAnswer(undefined);
+        if (waiting) {
+            return;
+        }
         // Closing the panel, leaving the page or choosing another figure ends the request.
         const ended = new AbortController();
-        const { version, params, shown, onChanged, onNewer } = page.current;
-        setAnswer(undefined);
-        const body = { block, metric, ...(params ? { params } : {}) };
+        const { shown, onChanged, onNewer } = page.current;
+        const body = { block, metric, params: JSON.parse(settings) as ParamValues };
         api<DashboardExplainResponse>(
             `/dashboards/${encodeURIComponent(dashboardId)}/explain`,
             'POST',
@@ -118,7 +147,11 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 const changed = !newer && before !== undefined && figure !== undefined && !same(before, figure);
                 setAnswer({ response, changed });
                 if (newer) {
-                    onNewer();
+                    // The page loads and runs it, and then this asks again with its settings.
+                    if (loadedFor.current !== response.version) {
+                        loadedFor.current = response.version;
+                        onNewer();
+                    }
                 } else if (changed) {
                     onChanged(block);
                 }
@@ -126,7 +159,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
             (failure: unknown) => !ended.signal.aborted && setAnswer({ failure }),
         );
         return () => ended.abort();
-    }, [open, dashboardId, block, metric, tries]);
+    }, [open, dashboardId, block, metric, tries, version, settings, waiting]);
 
     // The page knows the words already: they are there while the figure is worked out.
     const known = props.info.names[metric];
@@ -235,12 +268,18 @@ function Figure({
     shownToo: boolean;
 }) {
     const { t } = useTranslation(['dashboards']);
-    const { range, asOf, missing, empty } = figure;
+    const { range, asOf, missing, empty, reads } = figure;
     const value = numberOf(figure.value);
     const text = formatFigure(value, unitColumn(unit));
     const days = range && formatDays(range.from, range.to);
-    const lacks = new Map((missing ?? []).map((one) => [`${one.metric} ${one.measure}`, one.rows]));
-    const without = [...lacks.values()].reduce((sum, rows) => sum + rows, 0);
+    // By measure, since one row may lack the amounts of several.
+    const lacks = new Map(
+        (missing ?? []).map(({ metric, measure, rows }) => {
+            const read = reads.length > 1 ? reads.find((one) => one.metric === metric) : undefined;
+            const label = read ? `${read.label}, ${measureLabel(measure)}` : measureLabel(measure);
+            return [`${metric} ${measure}`, { label, rows }];
+        }),
+    );
     return (
         <>
             {value === null ? (
@@ -248,11 +287,9 @@ function Figure({
             ) : (
                 <p className="explain-figure">{text}</p>
             )}
-            {days ? (
-                <p className="explain-quiet">{range.partial ? t('dashboards:explain.so-far', { days }) : days}</p>
-            ) : (
-                asOf && <p className="explain-quiet">{t('dashboards:explain.as-of', { day: formatMoment(asOf) })}</p>
-            )}
+            {days && <p className="explain-quiet">{range.partial ? t('dashboards:explain.so-far', { days }) : days}</p>}
+            {/* Beside a period too: a ratio may divide what a period had by what there is on a day. */}
+            {asOf && <p className="explain-quiet">{t('dashboards:explain.as-of', { day: formatMoment(asOf) })}</p>}
             {changed && (
                 <p className="explain-note">
                     {value === null
@@ -260,7 +297,11 @@ function Figure({
                         : t(shownToo ? 'dashboards:explain.now-shown' : 'dashboards:explain.now', { value: text })}
                 </p>
             )}
-            {without > 0 && <p className="explain-note">{t('dashboards:explain.missing', { count: without })}</p>}
+            {[...lacks].map(([key, { label, rows }]) => (
+                <p key={key} className="explain-note">
+                    {t('dashboards:explain.missing', { label, count: rows })}
+                </p>
+            ))}
             {figure.amountsUnchecked && <p className="explain-note">{t('dashboards:explain.unchecked')}</p>}
         </>
     );
