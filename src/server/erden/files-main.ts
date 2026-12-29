@@ -6,5 +6,5 @@ process.once('message', (files: Record<string, string>) => {
         process.send!({ file });
         return fileProblem(file, text) ?? [];
     });
-    process.send!({ problems }, () => process.disconnect());
+    process.send!({ problems }, () => process.disconnect!());
 });
