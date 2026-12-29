@@ -44,6 +44,7 @@ interface Credentials {
             spaceDashboardId: string;
             ownSpaceDashboardId: string;
             failingDraftId: string;
+            staleId: string;
             spaceId: string;
             ordersDatasetId: string;
         }
@@ -102,7 +103,7 @@ describe.skipIf(seeded === undefined)('dashboards against a seeded server', () =
         expect(groups[1]!.rows.map((row) => row.id).sort()).toEqual(
             [seeded!.spaceDashboardId, seeded!.ownSpaceDashboardId, seeded!.failingDraftId].sort(),
         );
-        expect((await copies.readList())?.list.dashboards).toHaveLength(5);
+        expect((await copies.readList())?.list.dashboards).toHaveLength(6);
     });
 
     it('reads a dashboard with its ETag (a 304 the second time), runs it, and keeps both', async () => {
@@ -245,9 +246,31 @@ describe.skipIf(seeded === undefined)('dashboards against a seeded server', () =
         await reader.open();
         const asked = await reader.ask('draft');
         expect(asked.status === 'ready' && asked.others).toBeGreaterThan(0);
+        const others = asked.status === 'ready' ? asked.others : null;
         expect(await reader.act('draft', reader.state().dashboard!.dashboard.version)).toEqual({ status: 'done' });
+        // Published, the same people would see it.
+        expect(await reader.ask('publish')).toMatchObject({ status: 'ready', others });
         expect(await reader.act('publish', reader.state().dashboard!.dashboard.version)).toEqual({ status: 'done' });
         expect(reader.state().dashboard?.dashboard).toMatchObject({ status: 'published', canUnshare: true });
+        // Out of its Space, and shared back.
+        expect(await reader.act('unshare', reader.state().dashboard!.dashboard.version)).toEqual({ status: 'done' });
+        expect(await reader.ask('share')).toMatchObject({ status: 'ready' });
+        expect(await reader.gain(spaceId)).toMatchObject({ others });
+        const { version } = reader.state().dashboard!.dashboard;
+        expect(await reader.act('share', version, spaceId)).toEqual({ status: 'done' });
+        expect(reader.state().dashboard?.dashboard).toMatchObject({ status: 'published', spaceId });
+        reader.close();
+    });
+
+    it('is refused to share a published one whose blocking check fails now, with the check’s figures', async () => {
+        const { source, copies } = await setup();
+        const reader = createDashboardReader({ source, copies, id: seeded!.staleId, spaceId: null });
+        await reader.open();
+        const { version } = reader.state().dashboard!.dashboard;
+        const outcome = await reader.act('share', version, seeded!.spaceId);
+        const [check] = outcome.status === 'failed' ? outcome.error.checks : [];
+        expect(check).toMatchObject({ label: 'Every return has a region', status: 'fail', rows: 4, unmatched: 1 });
+        expect(reader.state().dashboard?.dashboard).toMatchObject({ status: 'published', spaceId: null });
         reader.close();
     });
 

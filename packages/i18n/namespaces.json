@@ -17,7 +17,7 @@
     },
     "app.dashboards": {
         "label": "Mobile app · Dashboards",
-        "where": "The phone app's Dashboards, from the More tab: the list of dashboards by Space, a dashboard's figures, charts, tables and checks, its settings sheet (period and filters), what its confirmations to unshare or return to draft say, and why a part couldn't show."
+        "where": "The phone app's Dashboards, from the More tab: the list of dashboards by Space, a dashboard's figures, charts, tables and checks, its settings sheet (period and filters), what its confirmations to share, unshare or return to draft say, and why a part couldn't show."
     },
     "app.datasets": {
         "label": "Mobile app · Datasets",
