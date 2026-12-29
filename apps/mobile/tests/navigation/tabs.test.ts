@@ -422,6 +422,9 @@ describe("Home opening the kept last screen, on React Navigation's routers", () 
         expect(restoreDashboardAction(null, true)).toBeNull();
         expect(read('screens/home.tsx')).toContain('restoreDashboardAction(dashboardKept, navigation.isFocused())');
         expect(read('platform/active-scope.ts')).toContain('await preloadKeptDashboard(scope');
+        // Home leaves the start's timing to it.
+        expect(read('screens/home.tsx')).toMatch(/const opensPage =[^;]*dashboardKept !== null/);
+        expect(read('screens/dashboard.tsx')).toContain("useFirstFrameWithData('Dashboard', ");
     });
 
     it('opens a kept issue over Home on the root stack, at its CB- key, only while Home is focused', () => {

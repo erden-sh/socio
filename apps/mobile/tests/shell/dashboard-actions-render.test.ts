@@ -67,6 +67,10 @@ const bar = vi.hoisted(() => ({
     right: [] as { id: string; menu?: { onAction: (name: string) => void } }[],
 }));
 const last = vi.hoisted(() => ({ screen: '' }));
+const timed = vi.hoisted(() => ({ frames: [] as [string, boolean][] }));
+vi.mock('../../src/platform/cold-start', () => ({
+    useFirstFrameWithData: (screen: string, hasData: boolean) => timed.frames.push([screen, hasData]),
+}));
 vi.mock('../../src/navigation/native-bar', () => ({
     useNativeBar: (shown: { title: string; right?: typeof bar.right }) => {
         bar.title = shown.title;
@@ -449,7 +453,7 @@ describe('a dashboard lost while it shows', () => {
         const open = { ...kept, definition, error: null, refused: null, running: false, unreadable: false };
         const error = new DashboardSourceError('refused', 'x', 404, DASHBOARD_ROUTE_CODES.notFound);
         const lost = { ...open, dashboard: null, definition: null, error, refused: error };
-        let state: object = open;
+        let state: object = { ...open, dashboard: null, definition: null };
         const listeners = new Set<() => void>();
         readers.set('db1', {
             state: () => state,
@@ -472,6 +476,13 @@ describe('a dashboard lost while it shows', () => {
                 >[0]),
             );
         });
+        // A start onto it is timed by its own first frame, once its copy is drawn.
+        expect(timed.frames.at(-1)).toEqual(['Dashboard', false]);
+        act(() => {
+            state = open;
+            listeners.forEach((listener) => listener());
+        });
+        expect(timed.frames.at(-1)).toEqual(['Dashboard', true]);
         expect(bar.title).toBe('Acme sales');
         expect(last.screen).toBe('Dashboard/db1');
         act(() => {

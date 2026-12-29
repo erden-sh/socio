@@ -212,7 +212,7 @@ function HomeLists() {
     const socios = homeSocios(dots, state);
     const chatRows = chatList(chats, dots, state);
     const items = useChatListItems(chatRows, chats);
-    // Opening onto a kept chat, Space, page, the Board, Memories, Activity or Schedules, Learning or Runs or an issue, its first frame is the one timed.
+    // Opening onto a kept chat, Space, page, dashboard, the Board, Memories, Activity or Schedules, Learning or Runs or an issue, its first frame is the one timed.
     const [pageScreenKept] = useState(() => {
         const kept = lastScreen(viewState.get(LAST_SCREEN_KEY));
         return (

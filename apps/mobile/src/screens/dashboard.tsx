@@ -9,6 +9,7 @@ import { useSay } from '../i18n/use-t';
 import { dashboards } from '../i18n/words';
 import { useHasWorkspaceScope, useWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
+import { useFirstFrameWithData } from '../platform/cold-start';
 import {
     dashboardBlocks,
     type ParamRow,
@@ -99,6 +100,8 @@ function Dashboard({ id }: { id: string }) {
     const { reader, state } = useDashboardReader(id);
     // Lost, it isn't the last screen any more: the next start opens the list.
     useRememberScreen(state.refused === null ? dashboardScreen(id) : 'Dashboards');
+    // The app can start on it (`restoreDashboardAction`): then its first frame is the one timed, not Home's.
+    useFirstFrameWithData('Dashboard', state.dashboard !== null);
     const [settings, setSettings] = useState(false);
     const definition = state.definition;
     const parameters = definition?.parameters ?? [];
