@@ -36,7 +36,7 @@ import {
     TRACE_INPUT_TYPES,
 } from '@socio/shared/runs/run-trace';
 import { count, isObject, roundTokens } from '@socio/shared/runs/token-usage';
-import { refusedOutcome } from '@socio/shared/runs/turn-steps';
+import { refusedAnswer } from '@socio/shared/runs/tool-outcomes';
 import { toolImageOf } from '@socio/shared/tool-images';
 import type { AgentRunStatus as RunStatus } from '@socio/shared/types';
 
@@ -91,6 +91,8 @@ const REFUSALS = new Set([
     'forbidden',
     'not_allowed',
     'permission',
+    'possible_duplicates',
+    'refused',
 ]);
 /** Tool results longer than this are not read for their outcome. */
 const RESULT_READ_MAX = 64 * 1024;
@@ -198,8 +200,9 @@ export function resultOutcome(result: unknown): {
     if (data.status === 'error' || data.status === 'failed') {
         return { outcome: 'error', error: 'failed' };
     }
-    if (refusedOutcome(data.outcome)) {
-        return { outcome: 'error', error: codeOf(data.code) ?? data.outcome };
+    if (refusedAnswer(data)) {
+        const word = codeOf(data.outcome) ?? 'refused';
+        return { outcome: REFUSALS.has(word) ? 'refused' : 'error', error: codeOf(data.code) ?? word };
     }
     return { outcome: 'ok' };
 }

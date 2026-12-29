@@ -1,7 +1,8 @@
 import '@socio/foundation/no-vendor-telemetry';
-import { defineTool, type ToolDefinition } from '@copilotkit/runtime/v2';
+import type { ToolDefinition } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
+import { defineTool } from '@socio/foundation/turns/define-tool';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 
 import { STANDING_MAX_DAYS } from './extract.js';
@@ -59,6 +60,6 @@ export function extractTools(sources: GatewaySources, turn: DotTurn): ToolDefini
                 turn.check();
                 return gitGatewayOf(sources).extractions.request(turn, data);
             },
-        }) as unknown as ToolDefinition,
+        }),
     ];
 }

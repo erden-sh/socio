@@ -1,8 +1,9 @@
 // Must stay first: see packages/foundation/src/no-vendor-telemetry.ts.
 import '@socio/foundation/no-vendor-telemetry';
-import { defineTool, type ToolDefinition } from '@copilotkit/runtime/v2';
+import type { ToolDefinition } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
+import { defineTool } from '@socio/foundation/turns/define-tool';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import { compactAgentDocs, DATA_SHORT_DOCS_PATH, readAgentDocs } from '@socio/shared/dashboards/agent-docs';
 import { MODULE_IDS } from '@socio/shared/modules';

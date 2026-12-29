@@ -12,6 +12,7 @@ import type { z } from 'zod';
 
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import type { PluginManifest } from '@socio/shared/plugins/plugins';
+import type { ToolOutcome } from '@socio/shared/runs/tool-outcomes';
 import type { User } from '@socio/shared/types';
 
 /**
@@ -56,6 +57,12 @@ export interface PluginToolCall {
     socio?: { id: string; conversationId: string };
 }
 
+/** A plugin tool's answer: any fields, but an `outcome` the chat's list of steps can read, as Socio's own tools. */
+export interface PluginToolAnswer {
+    outcome?: ToolOutcome;
+    [field: string]: unknown;
+}
+
 /**
  * One tool a bundled plugin gives connected agents (`/mcp`) and in-app
  * socios alike. `permission` is one of the manifest's `permissions`; the
@@ -67,7 +74,7 @@ export interface PluginToolDefinition {
     permission: string;
     input: z.ZodRawShape;
     annotations: { readOnlyHint: boolean; destructiveHint: boolean };
-    run: (args: Record<string, unknown>, call: PluginToolCall, ctx: PluginContext) => Promise<object>;
+    run: (args: Record<string, unknown>, call: PluginToolCall, ctx: PluginContext) => Promise<PluginToolAnswer>;
 }
 
 /**

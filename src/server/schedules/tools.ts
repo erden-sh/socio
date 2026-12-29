@@ -1,10 +1,11 @@
 // Must stay first: see packages/foundation/src/no-vendor-telemetry.ts.
 import '@socio/foundation/no-vendor-telemetry';
-import { defineTool, type ToolDefinition } from '@copilotkit/runtime/v2';
+import type { ToolDefinition } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { toolError } from '@socio/foundation/http/tool-error';
+import { defineTool } from '@socio/foundation/turns/define-tool';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import { JOB_ENTRIES } from '@socio/shared/schedule-types';
 import type { Action } from '@socio/shared/types';
@@ -34,7 +35,7 @@ export const JOB_TOOL_NAMES = [
 /** How long `job_run` waits for a short run before answering "running". */
 const RUN_WAIT_MS = 20_000;
 
-async function attempt(turn: DotTurn, work: () => unknown) {
+async function attempt<const Answer>(turn: DotTurn, work: () => Answer | Promise<Answer>) {
     turn.check();
     try {
         return await work();
@@ -219,15 +220,16 @@ Work that may outlast one timeout (crawling or enriching many items) must set un
             }),
             execute: ({ jobId }) =>
                 attempt(turn, async () => {
-                    const status = await longRuns.status(userId, jobId, dotId);
-                    return (
-                        status ?? {
-                            status: 'not_started',
-                            message: (await jobs.job(userId, jobId, dotId)).untilDone
-                                ? 'This job hasn’t run yet.'
-                                : 'This job runs once per start, not until done: job_list and job_logs show its runs.',
-                        }
-                    );
+                    // Apart from the answer's own fields: a job that failed is not a look at it that did.
+                    const longRun = await longRuns.status(userId, jobId, dotId);
+                    return longRun
+                        ? { longRun }
+                        : {
+                              status: 'not_started',
+                              message: (await jobs.job(userId, jobId, dotId)).untilDone
+                                  ? 'This job hasn’t run yet.'
+                                  : 'This job runs once per start, not until done: job_list and job_logs show its runs.',
+                          };
                 }),
         }),
         defineTool({

@@ -239,9 +239,9 @@ export function refusalOf(error: unknown): Refusal | undefined {
     }
     const outcome = error.status === 404 ? 'not_found' : error.status === 409 ? 'conflict' : 'error';
     if (error instanceof DashboardError) {
-        const { problems, max, current } = error.extra as {
+        const { problems, params, current } = error.extra as {
             problems?: unknown;
-            max?: unknown;
+            params?: { max?: unknown };
             current?: DashboardSummary;
         };
         return {
@@ -249,7 +249,7 @@ export function refusalOf(error: unknown): Refusal | undefined {
             code: error.code,
             message: error.message,
             ...(problems !== undefined ? { problems } : {}),
-            ...(typeof max === 'number' ? { max } : {}),
+            ...(typeof params?.max === 'number' ? { max: params.max } : {}),
             ...(current ? { current: dashboardOf(current) } : {}),
         };
     }

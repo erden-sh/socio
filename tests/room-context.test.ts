@@ -318,7 +318,10 @@ it('withholds another personâ€™s tool results, failures too, and keeps the turnâ
     expect((unnamed[0] as { metadata?: Record<string, unknown> }).metadata?.[TOOL_ACTOR_METADATA]).toBe('');
     expect(withheldResult('x', 'Error: boom')).toContain('"status":"failed"');
     // A refusal is a failure too: everyone sees that it failed, and only its person why.
-    for (const outcome of ['error', 'conflict', 'not_found']) {
+    const denied = withheldResult('app_register', '{"status":"denied","message":"BOB-CANARY"}');
+    expect(denied).not.toContain('CANARY');
+    expect(toolOutcome(denied, false)).toEqual({ state: 'failed', message: undefined });
+    for (const outcome of ['error', 'conflict', 'not_found', 'forbidden', 'rate_limited', 'unreachable']) {
         const refused = withheldResult(
             'create_dashboard',
             JSON.stringify({ outcome, code: 'dashboards.refused', message: 'BOB-DATASET-CANARY has no such field.' }),

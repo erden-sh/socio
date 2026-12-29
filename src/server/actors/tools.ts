@@ -1,9 +1,10 @@
 // Must stay first: see packages/foundation/src/no-vendor-telemetry.ts.
 import '@socio/foundation/no-vendor-telemetry';
-import { defineTool, type ToolDefinition } from '@copilotkit/runtime/v2';
+import type { ToolDefinition } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
 import { appInRuntime } from '@socio/foundation/apps/runtime-status';
+import { defineTool } from '@socio/foundation/turns/define-tool';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import {
     APP_ACCESS_LEVELS,
@@ -79,7 +80,7 @@ export function actorTools(platform: ActorToolServices, turn: DotTurn): ToolDefi
     const refuse = (message: string): never => {
         throw new Refusal(message);
     };
-    const attempt = async (work: () => Promise<unknown>) => {
+    const attempt = async <const Answer>(work: () => Promise<Answer>) => {
         turn.check();
         try {
             if (!flags.enabled('socio-actor-access', turn.userId)) {
