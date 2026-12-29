@@ -15,6 +15,7 @@ it('is worked out at each read, only while the request waits', async () => {
     const dot = workspace.dots()[0]!;
     const approvals = sqliteApprovals(workspace.db, { dotName: (id) => workspace.dot(id)?.name });
     let titles: string[] | null = ['Sales'];
+    let looks = 0;
     approvals.register<{ note: string }>({
         capability: 'test.change',
         label: 'Change it',
@@ -23,6 +24,7 @@ it('is worked out at each read, only while the request waits', async () => {
         auto: { allowed: false },
         execute: () => 'Changed.',
         affects: async ({ userId, payload }): Promise<ApprovalAffects> => {
+            looks++;
             expect([userId, payload]).toEqual(['alice', { note: 'n' }]);
             if (!titles) {
                 throw new Error('busy');
@@ -39,14 +41,20 @@ it('is worked out at each read, only while the request waits', async () => {
         payload: { note: 'n' },
     });
     const { id } = asked as { id: string };
-    expect(await approvals.get(id, 'alice')).toMatchObject({ affects: { dashboards: ['Sales'] } });
+    expect(await approvals.get(id, 'alice', { onCard: true })).toMatchObject({ affects: { dashboards: ['Sales'] } });
+    // Worked out where a card shows it: read for anything else, it only says there is one.
+    expect((await approvals.list('alice', { onCard: true }))[0]!.affects).toMatchObject({ dashboards: ['Sales'] });
+    titles = null;
+    expect((await approvals.list('alice', { status: 'pending' }))[0]!.affects).toBeNull();
+    expect((await approvals.get(id, 'alice')).affects).toBeNull();
+    expect(looks).toBe(2);
     titles = ['Rates'];
-    const view = await approvals.get(id, 'alice');
+    const view = await approvals.get(id, 'alice', { onCard: true });
     expect(view.affects).toEqual({ link: '/data/datasets/d1', dashboards: ['Rates'], more: 0 });
     // A message can't show it: decided in Socio only, also when it can't be worked out.
     expect(approvalNotice(view)).toContain('Decide on its card in Socio');
     titles = null;
-    const unknown = await approvals.get(id, 'alice');
+    const unknown = await approvals.get(id, 'alice', { onCard: true });
     expect(unknown.affects).toBeNull();
     expect(approvalNotice(unknown)).toContain('Decide on its card in Socio');
     await expect(approvals.decide(id, 'alice', true, 'message')).rejects.toThrow('Decide on its card');

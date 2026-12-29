@@ -303,6 +303,10 @@ const labels: Record<string, ToolLabel> = {
         icon: 'chart-column',
         detail: (args) => metricLabel(args),
     },
+    propose_unit: {
+        icon: 'chart-column',
+        detail: (args) => quote(args.column),
+    },
     list_views: {
         icon: 'table',
         detail: (args, _result, own) => into(own, 'table', args.table),

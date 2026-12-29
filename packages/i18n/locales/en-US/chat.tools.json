@@ -207,6 +207,10 @@
         "running": "Drafting a metric",
         "done": "Drafted a metric"
     },
+    "propose-unit": {
+        "running": "Asking what a column holds:",
+        "done": "Asked what a column holds:"
+    },
     "list-views": {
         "running": "Listing views",
         "done": "Listed views",

@@ -58,7 +58,6 @@ import {
     type DatasetFileUploaded,
     type FieldConflict,
     type FieldSettingsResponse,
-    type FieldSettingsSaved,
     type InvalidWrite,
     type OptionsInUse,
     type PeopleDirectory,
@@ -137,6 +136,7 @@ import type {
     AppDataDelegation,
     DataActor,
     DataReader,
+    FieldSaveOutcome,
     DataBatchResult,
     DataBatchStatement,
     DataColumnInput,
@@ -298,9 +298,6 @@ const storedField = (row: FieldSettingRow): StoredFieldSetting => ({
     declaredBy: row.declaredBy,
 });
 /** What saving a field setting answered (CB-451): the saved field, or a refusal with its status. */
-export type FieldSaveOutcome =
-    | { ok: true; saved: FieldSettingsSaved }
-    | { ok: false; status: 400 | 403 | 409; refusal: WriteRefusal };
 
 /** A manifest's analytical table as `POST …/tables` takes it (CB-387). */
 function declaredAnalyticalInput(declared: PluginDatasetTable) {

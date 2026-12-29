@@ -135,7 +135,7 @@ it('lists what is wrong by its place, and who settles what an agent can’t', as
     const raw = net(f.sales, { measures: [{ name: 'charges', op: 'sum', field: 'raw' }], value: 'charges' });
     for (const answer of [await f.tried(raw), await f.define(raw)]) {
         expect(answer.problems[0].message).toContain('Say what "raw" holds');
-        expect(answer.hint).toMatch(/Ask the person; don’t guess/);
+        expect(answer.hint).toMatch(/Ask the person what it is; don’t guess it\. Then ask for it with propose_unit/);
     }
     const many = Array.from({ length: 10 }, (_, i) => ({ name: `m${i}`, op: 'median', field: 'raw' }));
     const lots = await f.tried(net(f.sales, { measures: many, nonsense: 1, basis: 'cash' }));

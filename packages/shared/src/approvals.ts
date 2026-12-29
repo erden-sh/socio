@@ -52,6 +52,7 @@ export const APPROVAL_CAPABILITIES = {
     spaceCreate: 'space.create',
     unfurlRecursive: 'unfurl.recursive',
     spaceMediaUpload: 'media.space_upload',
+    columnUnit: 'column.unit',
 } as const;
 export type ApprovalCapabilityId = (typeof APPROVAL_CAPABILITIES)[keyof typeof APPROVAL_CAPABILITIES];
 

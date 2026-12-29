@@ -23,6 +23,7 @@ import type {
     Data,
     DataCounters,
     DatasetViewTools,
+    DataFields,
     DataSpecs,
     DataTableViews,
     DataViewPages,
@@ -59,7 +60,7 @@ import type {
     MemorySpaces,
     MemoryTelegram,
 } from '../memory/contract.js';
-import type { MetricPins, MetricUses } from '../metrics/contract.js';
+import type { ColumnUses, MetricPins, MetricUses } from '../metrics/contract.js';
 import type { NotificationChannels, NotificationGoals } from '../notifications/contract.js';
 import type { NotificationsService } from '../notifications/tags.js';
 import type { AccessAudit, OperationsBackups, OperationsConfig, RunSource } from '../operations/contract.js';
@@ -167,6 +168,7 @@ export type ModuleHookServices =
     | IssueRunTraces
     | MemoryTelegram
     | MemorySpaces
+    | ColumnUses
     | MetricPins
     | MetricUses
     | NotificationGoals
@@ -196,6 +198,7 @@ export type ModuleHookServices =
     | DataSpaceInstance
     | DataViewPages
     | DataCounters
+    | DataFields
     | DataSpecs
     | DataTableViews
     | Actors
