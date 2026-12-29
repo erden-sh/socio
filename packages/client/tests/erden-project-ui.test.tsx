@@ -50,8 +50,8 @@ let words: () => Response;
 let refusal: Response | undefined;
 let archivedAt: number | null;
 let now: Record<string, string>;
-let newest: number;
 let latest: number;
+let unlisted: boolean;
 let host: HTMLDivElement;
 let root: Root;
 let router: ReturnType<typeof createMemoryRouter>;
@@ -62,14 +62,17 @@ beforeEach(() => {
     words = () => Response.json({ revision: 3, words: WORDS });
     archivedAt = null;
     now = NOW;
-    newest = 3;
     latest = 3;
+    unlisted = false;
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
         const url = new URL(String(input), 'https://socio.example.com');
         if (url.pathname.endsWith('/words')) {
             return words();
         }
         if (url.pathname.endsWith('/saves')) {
+            if (unlisted) {
+                return Response.json({ error: 'Down.' }, { status: 503 });
+            }
             return Response.json({
                 saves: [
                     { revision: 3, savedByName: 'Ada', savedAt: Date.UTC(2026, 10, 9, 12) },
@@ -77,7 +80,7 @@ beforeEach(() => {
                 ],
             });
         }
-        const revision = Number(url.searchParams.get('revision') ?? newest);
+        const revision = Number(url.searchParams.get('revision') ?? latest);
         return (
             refusal ??
             Response.json({
@@ -85,12 +88,12 @@ beforeEach(() => {
                 name: 'Acme words',
                 namespace: 'https://example.com/words#',
                 revision,
-                latestRevision: Math.max(latest, newest),
+                latestRevision: latest,
                 createdAt: 1,
                 updatedAt: 1,
                 archivedAt,
                 canEdit: false,
-                files: revision === newest ? now : { 'words.ttl': ':Pencil a :Thing .\n' },
+                files: revision === latest ? now : { 'words.ttl': ':Pencil a :Thing .\n' },
             })
         );
     });
@@ -261,23 +264,25 @@ it('tries again when the project couldn’t be read', async () => {
 
 it('puts a newer save in words when the tab comes back', async () => {
     let many = 1;
-    words = () => Response.json({ revision: newest, words: { ...WORDS, words: WORDS!.words.slice(0, many) } });
+    words = () => Response.json({ revision: latest, words: { ...WORDS, words: WORDS!.words.slice(0, many) } });
     await show('/erden/p1');
     expect(host.querySelectorAll('[data-slot="erden-word"]')).toHaveLength(1);
     many = 3;
     await act(() => refreshShown());
     // The same save: its words never change, and aren't asked for again.
     expect(host.querySelectorAll('[data-slot="erden-word"]')).toHaveLength(1);
-    newest = 4;
+    latest = 4;
     await act(() => refreshShown());
     expect(host.querySelectorAll('[data-slot="erden-word"]')).toHaveLength(3);
 });
 
-it('takes the newest save for no earlier one, though the project was archived since', async () => {
-    latest = 4;
+it('says that a save is no longer the newest, also when the list of saves can’t be read again', async () => {
     await show('/erden/p1?save=3');
     expect(host.querySelector('[data-slot="erden-earlier"]')).toBeNull();
-    await press(/Someone no longer here/);
+    latest = 4;
+    unlisted = true;
+    await act(() => refreshShown());
+    expect(host.querySelector('[data-slot="erden-saves"]')!.textContent).toContain('Ada');
     expect(host.querySelector('[data-slot="erden-earlier"]')).not.toBeNull();
 });
 

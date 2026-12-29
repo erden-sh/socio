@@ -91,9 +91,8 @@ export function ProjectPage({ id }: { id: string }) {
         return { search: next.toString() };
     };
     const listed = Array.isArray(saves) ? saves : [];
-    // Archiving counts as a change too: the newest save may be of an earlier revision than the project.
-    const isEarlier =
-        !!project && project.revision < project.latestRevision && project.revision !== listed[0]?.revision;
+    const earlier =
+        save && save !== String(listed[0]?.revision) ? listed.find((s) => String(s.revision) === save) : undefined;
 
     const reading = project && file && (
         <>
@@ -153,11 +152,8 @@ export function ProjectPage({ id }: { id: string }) {
             ) : (
                 <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
                     <div className="grid min-w-0 gap-3">
-                        {isEarlier && (
-                            <EarlierSave
-                                save={listed.find((s) => String(s.revision) === save)}
-                                back={to({ save: '' })}
-                            />
+                        {save && project && project.revision < project.latestRevision && (
+                            <EarlierSave save={earlier} back={to({ save: '' })} />
                         )}
                         {!project ? (
                             <Skeleton className="h-72" />
