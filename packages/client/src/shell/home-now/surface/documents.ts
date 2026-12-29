@@ -1,0 +1,56 @@
+import type { HomeLayout } from '@socio/shared/home/layout';
+
+import type { Item, Rect } from './geometry';
+import { placements } from './model';
+
+const clampInt = (value: number, least: number) => Math.max(least, Math.min(10_000, Math.round(value)));
+/** A canvas place as it is stored: whole px, within the document's bounds. */
+export const round = (id: string, rect: Rect) => ({
+    id,
+    x: clampInt(rect.x, -10_000),
+    y: clampInt(rect.y, -10_000),
+    w: clampInt(rect.w, 1),
+    h: clampInt(rect.h, 1),
+});
+
+/** The boxed document for an order the packer made, hidden widgets kept. */
+export function boxedDoc(
+    base: HomeLayout,
+    order: readonly Item[],
+    phone: boolean,
+    resized?: { id: string; height?: number },
+): HomeLayout {
+    const before = new Map(placements(base).map((item) => [item.id, item]));
+    const drawn = new Set(order.map((item) => item.id));
+    const next = order.map((item) => {
+        const old = before.get(item.id);
+        const height = resized?.id === item.id ? resized.height : old?.height;
+        return {
+            id: item.id,
+            // A phone only reorders: columns and widths stay as they are on a wide screen.
+            ...(phone ? (old?.x === undefined ? {} : { x: old.x }) : { x: item.x! }),
+            span: phone ? old!.span : item.span,
+            ...(height ? { height } : {}),
+        };
+    });
+    return { ...base, boxed: [...next, ...[...before.values()].filter((item) => !drawn.has(item.id))] };
+}
+
+/** The canvas document: every drawn block pinned where it is, and `moved` where it now goes. */
+export function canvasDoc(
+    base: HomeLayout,
+    drawn: readonly Item[],
+    at: (id: string) => Rect,
+    moved?: { id: string; rect: Rect },
+): HomeLayout {
+    const rects = new Map(base.canvas?.map((item) => [item.id, item]));
+    for (const item of drawn) {
+        if (!rects.has(item.id)) {
+            rects.set(item.id, round(item.id, at(item.id)));
+        }
+    }
+    if (moved) {
+        rects.set(moved.id, round(moved.id, moved.rect));
+    }
+    return { ...base, canvas: [...rects.values()] };
+}
