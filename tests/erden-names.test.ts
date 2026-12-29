@@ -1,7 +1,7 @@
 /** The names a project's files may declare (`names.ts`), and how long looking for them holds the server. */
 import { expect, it } from 'vitest';
 
-import { knownNames } from '../src/server/erden/names.js';
+import { knownNames, placesOf } from '../src/server/erden/names.js';
 
 const among = async (file: string, turtle: string, ...names: string[]) => {
     const known = await knownNames({ [file]: turtle });
@@ -30,6 +30,27 @@ it('knows among the rules only what something is said of', async () => {
     ]);
 });
 
+it('finds where something is first said of an address, else where it is first named', async () => {
+    const files = {
+        'a.ttl': `@prefix ex: <https://example.com/x#> .
+PREFIX : <https://example.com/words#>
+# :Pen ex:Pen
+:Shop :sells :Pen, ex:Pen, "x" . :Cup a :Thing .
+:Pen a :Thing .`,
+        'b.ttl': `@prefix : <https://example.com/x#> .\n<https://example.com/words#Shop> a :Pen .\n:Pen a :Thing .\n:Pen :is :Red`,
+    };
+    const all = ['words#Pen', 'words#Shop', 'words#Cup', 'x#Pen', 'words#sells', 'x#Red', 'words#No'];
+    const places = await placesOf(files, new Set(all.map((name) => `https://example.com/${name}`)));
+    expect([...places].map(([iri, { file, line }]) => `${iri.slice(20)} ${file}:${line}`).sort()).toEqual([
+        'words#Cup a.ttl:4',
+        'words#Pen a.ttl:5',
+        'words#Shop a.ttl:4',
+        'words#sells a.ttl:4',
+        'x#Pen b.ttl:3',
+        'x#Red b.ttl:4',
+    ]);
+});
+
 it('holds the server for a moment only, on the biggest project there is', async () => {
     const lines = (line: string) => line.repeat(Math.floor((256 * 1024) / line.length));
     const files = {
@@ -45,6 +66,7 @@ it('holds the server for a moment only, on the biggest project there is', async 
         last = performance.now();
     }, 1);
     await knownNames(files);
+    await placesOf(files, new Set(['https://example.com/nowhere', 'a']));
     await new Promise((resolve) => setTimeout(resolve, 5));
     clearInterval(timer);
     // About 10 ms, with room for a busy machine.

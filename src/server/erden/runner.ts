@@ -151,6 +151,11 @@ export class ErdenRunner {
         }
     }
 
+    /** Whether the program is here, on a system it can be shut in on. Only a check says whether it works. */
+    installed(): boolean {
+        return !!(this.options.bin ?? erdenBin()) && !!confined([], LIMITS);
+    }
+
     /** Stops the check that runs and refuses the rest. */
     close() {
         this.closed = true;

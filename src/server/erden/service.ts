@@ -24,6 +24,7 @@ import {
 
 import type { ErdenChecksShape, ErdenProblem } from './contract.js';
 import type { ErdenProjectChange, ErdenProjectRepository, StoredErdenProject } from './domain/repositories.js';
+import { lastName, placesOf } from './names.js';
 import { filesProblems, ReaderBusy } from './reader.js';
 
 /** A refused request, answered as `{ error, code, … }` with `status`; the numbers its words name are in `extra.params`. */
@@ -46,6 +47,7 @@ export interface ErdenProjectPorts {
     names: () => ReadonlyMap<string, string>;
     /** Erden's check of a project's files (`ErdenChecks`). */
     check: ErdenChecksShape['project'];
+    canCheck: ErdenChecksShape['installed'];
     now?: () => number;
 }
 
@@ -59,7 +61,10 @@ const summary = (project: StoredErdenProject): ErdenProjectSummary => {
 
 /** Erden's problem in the shape every other one has: at its file, where Erden says which. */
 const problemOf = ({ kind, message, about, path, rule, file, line }: ErdenProblem): SpecProblem => {
-    const named = Object.entries({ about, property: path, rule, file, line }).flatMap(([key, value]) =>
+    const name = (about ?? rule) && lastName((about ?? rule)!);
+    // Words somebody wrote, or Erden's own: no dictionary has them.
+    const why = kind === 'rule_broken' || kind === 'rule_invalid' ? message : undefined;
+    const named = Object.entries({ about, name, property: path, rule, why, file, line }).flatMap(([key, value]) =>
         value === undefined ? [] : [[key, value] as const],
     );
     return coded(
@@ -69,6 +74,19 @@ const problemOf = ({ kind, message, about, path, rule, file, line }: ErdenProble
         Object.fromEntries(named),
     );
 };
+
+/** The same, each where its word stands in the files when Erden doesn't say. */
+async function placed(problems: readonly ErdenProblem[], files: Readonly<Record<string, string>>) {
+    const wanted = problems.flatMap(({ file, about, rule }) => (file ? [] : [about, rule]));
+    const places = await placesOf(files, new Set(wanted.filter((address) => address !== undefined)));
+    return problems.map((problem) =>
+        problemOf(
+            problem.file
+                ? problem
+                : { ...problem, ...(places.get(problem.about ?? '') ?? places.get(problem.rule ?? '')) },
+        ),
+    );
+}
 
 /** A project, or a change of one, too big to keep. */
 export function tooLarge() {
@@ -127,7 +145,15 @@ export class ErdenProjects {
         const { revision: latestRevision } = project;
         const shown = revision ?? latestRevision;
         const files = await this.ports.repo.files(id, shown);
-        return { ...summary(project), revision: shown, latestRevision, files, canEdit: this.mayEdit(userId) };
+        const canEdit = this.mayEdit(userId);
+        return {
+            ...summary(project),
+            revision: shown,
+            latestRevision,
+            files,
+            canEdit,
+            ...(canEdit ? { canCheck: this.ports.canCheck() } : {}),
+        };
     }
 
     /** The latest saves, each with the name of who made it, never their id. */
@@ -235,13 +261,13 @@ export class ErdenProjects {
             if (answer.status === 'unavailable') {
                 return { ...nothing, status: 'not_checked' };
             }
-            const notes = (answer.notes ?? []).map(problemOf);
+            const notes = await placed(answer.notes ?? [], files);
             if (answer.status === 'passed') {
                 return { ...nothing, status: 'passed', notes };
             }
             return answer.unfinished
                 ? { ...nothing, status: 'unfinished' }
-                : { ...nothing, status: 'failed', problems: answer.problems.map(problemOf), notes };
+                : { ...nothing, status: 'failed', problems: await placed(answer.problems, files), notes };
         } finally {
             this.checking.delete(userId);
         }

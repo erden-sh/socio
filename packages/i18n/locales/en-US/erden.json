@@ -1,0 +1,21 @@
+{
+    "problems": {
+        "check_failed": "Erden found a problem and didn’t say more.",
+        "class_undeclared": "This rule is about “{{name}}”, which nothing here declares.",
+        "contradiction": "This project contradicts itself: something in it can’t be true with the rest.",
+        "not_turtle": "Line {{line, number}} of {{file}} isn’t Turtle that Erden can read.",
+        "property_incomplete": "Say what “{{name}}” is said of (rdfs:domain) and what it holds (rdfs:range).",
+        "property_undeclared": "Nothing here says what “{{name}}” is, so what is said with it isn’t checked. Is it misspelled?",
+        "rule_broken": "“{{name}}” breaks a rule: {{why}}",
+        "rule_idle": "Some rules are about things this project has none of yet, so there was nothing to check them on.",
+        "rule_invalid": "A rule can’t be read: {{why}}",
+        "rule_untested": "Erden found no example that breaks “{{name}}”, so it can’t tell that the rule works. Add one with sx:selftestFixture.",
+        "term_unknown": "This project uses “{{name}}” and doesn’t say what it is.",
+        "turtle_outside": "Take out {{term}}: a project’s file can’t import, query or run anything.",
+        "turtle_syntax": "Line {{line, number}} of {{file}} isn’t Turtle that can be read.",
+        "turtle_too_complex": "{{file}} is too complicated to read. Split it into smaller files.",
+        "turtle_unreadable": "{{file}} isn’t Turtle that can be read.",
+        "unknown": "This isn’t right: {{message}}",
+        "unresolved": "Erden couldn’t follow all of this project through. Look for a value of another kind than it says, such as text for a number."
+    }
+}
