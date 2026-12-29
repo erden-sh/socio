@@ -52,6 +52,14 @@ const wholePeriod = (day: string, unit: 'month' | 'year', months: number): Compa
     const earlier = addMonths(bucketStart(day, unit), -months);
     return { range: { from: earlier, to: bucketEnd(earlier, unit) }, months };
 };
+/** The days two stretches share; null for none. */
+export function overlap(a: ClosedRange | null, b: ClosedRange | null): ClosedRange | null {
+    if (!a || !b) {
+        return null;
+    }
+    const [from, to] = [a.from > b.from ? a.from : b.from, a.to < b.to ? a.to : b.to];
+    return from <= to ? { from, to } : null;
+}
 /** The days from `from` to `to`, both counted. */
 const daysIn = ({ from, to }: ClosedRange) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
 
@@ -88,6 +96,45 @@ function compared(window: QueryWindow, compare: MetricComparison, today: string)
 /** The dates `window` is compared with, on `today` in the query's zone; null for one that hasn't started. */
 export const comparedRange = (window: QueryWindow, compare: MetricComparison, today: string): ClosedRange | null =>
     compared(window, compare, today)?.range ?? null;
+
+/**
+ * The dates some of the window's days (`part`) are compared with: a week in
+ * the middle of it, or the days of one month. Dates go as many days or months
+ * back as the window's do, and all of a month is held against all of the
+ * earlier one. Null when nothing stands beside them: days outside the
+ * window, days still to come, a February 29.
+ */
+export function comparedDates(
+    window: QueryWindow,
+    compare: MetricComparison,
+    part: ClosedRange,
+    today: string,
+): ClosedRange | null {
+    const range = windowRange(window, today);
+    const earlier = compared(window, compare, today);
+    const now = overlap(part, overlap(range, { from: range.from, to: today }));
+    if (!earlier || !now) {
+        return null;
+    }
+    if (now.from === range.from && (now.to === range.to || now.to === today)) {
+        return earlier.range;
+    }
+    const { months } = earlier;
+    if (months === undefined) {
+        const days = daysIn({ from: earlier.range.from, to: range.from }) - 1;
+        return overlap({ from: addDays(now.from, -days), to: addDays(now.to, -days) }, earlier.range);
+    }
+    const [from, to] = [addMonths(now.from, -months), addMonths(now.to, -months)];
+    const whole = now.from === bucketStart(now.from, 'month') && now.to === bucketEnd(now.to, 'month');
+    return overlap(
+        {
+            // A date the earlier month doesn't have: what starts on it starts on the day after that month.
+            from: from.slice(8) === now.from.slice(8) ? from : addDays(from, 1),
+            to: whole ? bucketEnd(to, 'month') : to,
+        },
+        earlier.range,
+    );
+}
 
 /**
  * For each step a chart of `window` draws, by its first day, the step it is
