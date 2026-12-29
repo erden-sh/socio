@@ -131,17 +131,14 @@ export function Surface({
             .filter((item) => item.id !== but && doc.widgets.some((widget) => widget.id === item.id))
             .map((item) => [item.id, canvasRect(item.id)] as const);
     // Stored on top of each other (before, or by another tab): drawn apart, and saved with the next change.
-    const separated = canvas
+    const apart = canvas
         ? pushAside<Rect>(
               items
                   .filter((item) => doc.widgets.some((widget) => widget.id === item.id))
                   .map((item) => [item.id, storedRect(item.id)] as const),
               'down',
           )
-        : undefined;
-    // Too large for all of them to fit apart: drawn as stored, and said below.
-    const stuck = canvas && !separated;
-    const apart = separated ?? new Map<string, Rect>();
+        : new Map<string, Rect>();
     const canvasRect = (id: string): Rect => apart.get(id) ?? storedRect(id);
     const aside = (id: string, from: Rect, to: Rect) => asideFor(boxes(id), id, from, to);
     const materialized = () =>
@@ -193,10 +190,6 @@ export function Surface({
             const rect = round(id, { x: all.x + all.w + GAP, y: all.y, w, h: PLACES[block.type]!.h });
             // At the edge of what can be stored it lands on what is there, which makes way.
             const pushed = now.aside(id, rect, rect);
-            if (!pushed) {
-                setSaid(t('shell.home:now.no-room'));
-                return;
-            }
             const moved = [...[...pushed].map(([other, to]) => ({ id: other, rect: to })), { id, rect }];
             commit(canvasDoc(next, now.items, now.canvasRect, moved), label, from, [
                 ...new Set([id, ...pushed.keys(), ...now.apart]),
@@ -229,9 +222,6 @@ export function Surface({
             commit,
             label: (what, type) => {
                 const name = nameOf(type);
-                if (what === 'refused') {
-                    return t('shell.home:now.no-room');
-                }
                 return what === 'added'
                     ? t('shell.home:now.did.added', { name })
                     : what === 'resized'
@@ -283,10 +273,6 @@ export function Surface({
                       : at.h,
             };
             const pushed = now.aside(id, at, rect);
-            if (!pushed) {
-                setSaid(t('shell.home:now.no-room'));
-                return;
-            }
             const moved = [...[...pushed].map(([other, to]) => ({ id: other, rect: to })), { id, rect }];
             commit(canvasDoc(now.shownDoc, now.items, now.canvasRect, moved), label, from, [
                 ...new Set([id, ...pushed.keys(), ...now.apart]),
@@ -372,14 +358,6 @@ export function Surface({
             <span role="status" className="sr-only">
                 {said}
             </span>
-            {stuck && (
-                <p
-                    role="alert"
-                    className="absolute top-20 left-3 z-20 rounded-lg bg-popover px-3 py-1.5 text-sm shadow-md"
-                >
-                    {t('shell.home:now.stuck')}
-                </p>
-            )}
             <motion.div
                 style={{ x: camX, y: camY, scale: zoom, transformOrigin: '0 0' }}
                 className="absolute top-0 left-0"

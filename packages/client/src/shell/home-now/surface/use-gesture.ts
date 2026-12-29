@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 
+import { BLOCK_MOST } from '@socio/shared/home/collide';
 import { HOME_STEP, HOME_WIDGET_LIMIT, type HomeLayout, type HomeWidgetType } from '@socio/shared/home/layout';
 
 import { LISTS, listHeight, NATURAL, PLACES, ROW, rowsFit } from './blocks';
@@ -50,8 +51,7 @@ export interface SurfaceNow {
     /** The blocks drawn elsewhere than stored, because they lay on another. */
     apart: readonly string[];
     /** The blocks that move aside for one going from `from` to `to`. */
-    /** Undefined: there is no room for that. */
-    aside: (id: string, from: Rect, to: Rect) => Map<string, Rect> | undefined;
+    aside: (id: string, from: Rect, to: Rect) => Map<string, Rect>;
     /** The document with every place spelled out as it is drawn: what a change starts from. */
     materialized: () => HomeLayout;
     /** The stored layout now; null: the default. */
@@ -103,7 +103,7 @@ export function useGesture({
             /** The stored layout `next` was built on, when that may no longer be the current one. */
             seen?: HomeLayout | null,
         ) => void;
-        label: (what: 'added' | 'resized' | 'moved' | 'refused', type: string) => string;
+        label: (what: 'added' | 'resized' | 'moved', type: string) => string;
     };
 }) {
     const [gesture, setGesture] = useState<Gesture>();
@@ -312,15 +312,11 @@ export function useGesture({
                 const west = edge === 'w' || edge === 'sw';
                 const south = edge === 's' || edge === 'se' || edge === 'sw';
                 // Never narrower or lower than it is just because it is already past the limit.
-                const widest = now.canvas
-                    ? Math.max(2000, s.start.w)
-                    : east
-                      ? now.width - s.start.x
-                      : s.start.x + s.start.w;
+                const widest = now.canvas ? BLOCK_MOST : east ? now.width - s.start.x : s.start.x + s.start.w;
                 const least = now.canvas ? 220 : 3 * column + 2 * GAP;
                 // A stretch changes only the sides it has hold of.
                 const w = east || west ? Math.max(least, Math.min(widest, s.start.w + (east ? dx : -dx))) : s.start.w;
-                const most = now.canvas ? 10_000 : TALLEST;
+                const most = now.canvas ? BLOCK_MOST : TALLEST;
                 const h =
                     south && !NATURAL.has(s.type)
                         ? Math.max(minHeight(s.type), Math.min(Math.max(most, s.start.h), s.start.h + dy))
@@ -499,11 +495,6 @@ export function useGesture({
                     rect.h = listHeight(Math.min(20, rowsFit(rect.h + ROW / 2)));
                 }
                 const pushed = now.aside(s.id, s.start, rect);
-                // Nowhere for what is there to go: it stays as it was.
-                if (!pushed) {
-                    setSaid(handlers.label('refused', s.type));
-                    return;
-                }
                 handlers.commit(
                     canvasDoc(s.base, now.items, now.canvasRect, [
                         ...[...pushed].map(([id, at]) => ({ id, rect: at })),

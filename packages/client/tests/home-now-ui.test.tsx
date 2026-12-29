@@ -688,10 +688,10 @@ it('saves a block added at the edge of what can be stored beside, not on, what i
     expect(overlapping()).toBe(false);
 });
 
-it('says so when its blocks are too large to draw apart', async () => {
+it('draws blocks stored too large for the canvas smaller and apart, and saves them so', async () => {
     await canvasWith(Array.from({ length: 12 }, () => ({ x: 0, y: 0, w: 10_000, h: 10_000 })));
-    await until(
-        () => !!find('[data-slot="home-surface"] [role="alert"]')?.textContent?.includes('too large to move apart'),
-        'the notice',
-    );
+    await press('[data-block="link-0"] [aria-label^="Remove"]');
+    await until(() => stored!.revision === 2, 'the save');
+    expect(stored!.layout!.canvas!.every((at) => at.w <= 2000 && at.h <= 2000)).toBe(true);
+    expect(overlapping()).toBe(false);
 });

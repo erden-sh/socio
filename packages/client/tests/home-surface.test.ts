@@ -140,7 +140,7 @@ it('never zooms in on a zoom out, even from a view fitted below the least by han
 it('pushes on the places as they will be stored, so that saving puts nothing back on another', () => {
     const boxes = [['there', { x: 10_000, y: 0, w: 200, h: 100 }]] as const;
     const saved = (id: string, from: Rect, to: Rect) => {
-        const pushed = asideFor(boxes, id, from, to)!;
+        const pushed = asideFor(boxes, id, from, to);
         const rects = [round(id, to), ...boxes.map(([other, at]) => pushed.get(other) ?? at)];
         return overlapping(rects);
     };
@@ -149,7 +149,7 @@ it('pushes on the places as they will be stored, so that saving puts nothing bac
     // A stretch to a half pixel that only touches until it is rounded.
     const near = [['beside', { x: 241, y: 0, w: 200, h: 100 }]] as const;
     const to = { x: 0.5, y: 0, w: 240.5, h: 100 };
-    const pushed = asideFor(near, 'held', { x: 20, y: 0, w: 221, h: 100 }, to)!;
+    const pushed = asideFor(near, 'held', { x: 20, y: 0, w: 221, h: 100 }, to);
     expect(overlapping([round('held', to), pushed.get('beside') ?? near[0][1]])).toBe(false);
 });
 

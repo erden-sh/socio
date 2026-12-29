@@ -16,6 +16,12 @@ export type PushDirection = 'left' | 'right' | 'up' | 'down';
 export const PUSH_GAP = 20;
 /** How far out a canvas place may be stored. */
 const LIMIT = 10_000;
+/**
+ * The widest and tallest a block is on the canvas. It makes room a certainty:
+ * a Home's 40 blocks and the one being put down always fit on a grid of this
+ * size, so there is no layout that can't be drawn apart.
+ */
+export const BLOCK_MOST = 2000;
 
 /** Lies on it by more than rounding. */
 export const overlaps = (a: Box, b: Box) =>
@@ -69,77 +75,59 @@ function push<T extends Box>(boxes: readonly (readonly [string, T])[], way: Push
 
 const within = (box: Box) => Math.abs(box.x) <= LIMIT && Math.abs(box.y) <= LIMIT;
 
-/** The free place for `box` that `cost` likes best, against the edges of what is placed. */
-function nearest(box: Box, placed: readonly Box[], cost: (x: number, y: number) => number) {
-    const xs = [box.x, -LIMIT, ...placed.flatMap((o) => [o.x + o.w + PUSH_GAP, o.x - box.w - PUSH_GAP])];
-    const ys = [box.y, -LIMIT, ...placed.flatMap((o) => [o.y + o.h + PUSH_GAP, o.y - box.h - PUSH_GAP])];
-    let best: { at: Box; cost: number } | undefined;
-    for (const x of xs) {
-        for (const y of ys) {
-            const at = { ...box, x, y };
-            const its = cost(x, y);
-            if ((!best || its < best.cost) && within(at) && !placed.some((other) => overlaps(other, at))) {
-                best = { at, cost: its };
-            }
-        }
-    }
-    return best?.at;
-}
-
 /**
- * Where no one way is long enough: each box that lies on another goes to the
- * nearest free place beside those already there. Where that leaves one with
- * none, all of them are packed afresh from the far corner, the tallest first.
- * Undefined: they don't fit so either.
+ * Where no one way is long enough: every box takes a cell of a grid that
+ * spans what can be stored, in the order they are in, around `fixed`.
  */
-function settle<T extends Box>(boxes: readonly (readonly [string, T])[], fixed?: Box) {
-    const byPlace = [...boxes].sort(([a, one], [b, two]) => one.y - two.y || one.x - two.x || (a < b ? -1 : 1));
-    const bySize = [...byPlace].sort(([, one], [, two]) => two.h - one.h || two.w - one.w);
-    for (const packing of [false, true]) {
-        const placed: Box[] = fixed ? [fixed] : [];
-        const moved = new Map<string, T>();
-        const done = (packing ? bySize : byPlace).every(([id, box]) => {
-            const stays = !packing && within(box) && !placed.some((other) => overlaps(other, box));
-            const at = stays
-                ? box
-                : nearest(
-                      box,
-                      placed,
-                      packing ? (x, y) => y * 4 * LIMIT + x : (x, y) => Math.abs(x - box.x) + Math.abs(y - box.y),
-                  );
-            if (!at) {
-                return false;
-            }
-            placed.push(at);
-            if (at.x !== box.x || at.y !== box.y) {
-                moved.set(id, at as T);
-            }
-            return true;
-        });
-        if (done) {
-            return moved;
-        }
+function onGrid<T extends Box>(boxes: readonly (readonly [string, T])[], fixed?: Box) {
+    const step = BLOCK_MOST + PUSH_GAP;
+    const across = Math.floor((2 * LIMIT) / step) + 1;
+    const moved = new Map<string, T>();
+    let cell = 0;
+    for (const [id, box] of [...boxes].sort(
+        ([a, one], [b, two]) => one.y - two.y || one.x - two.x || (a < b ? -1 : 1),
+    )) {
+        let at: T;
+        do {
+            at = { ...box, x: -LIMIT + (cell % across) * step, y: -LIMIT + Math.floor(cell / across) * step };
+            cell += 1;
+        } while (fixed && overlaps(fixed, at));
+        moved.set(id, at);
     }
-    return undefined;
+    return moved;
 }
 
 /**
  * The boxes that move, and where to, so that none lies on another or on
  * `fixed`. They go `way`, or another way where that would take one further
- * than a layout can hold, or wherever there is room. Undefined: there is none,
- * and what asked must not be done.
+ * than a layout can hold, or all onto a grid. None is larger than
+ * `BLOCK_MOST`: one that came so is made so.
  */
 export function pushAside<T extends Box>(
     boxes: readonly (readonly [string, T])[],
     way: PushDirection,
     fixed?: Box,
-): Map<string, T> | undefined {
+): Map<string, T> {
+    const sized = boxes.map(([id, box]) =>
+        box.w > BLOCK_MOST || box.h > BLOCK_MOST
+            ? ([id, { ...box, w: Math.min(box.w, BLOCK_MOST), h: Math.min(box.h, BLOCK_MOST) }] as const)
+            : ([id, box] as const),
+    );
     const ways: PushDirection[] = [way, 'down', 'right', 'up', 'left'];
+    let moved: Map<string, T> | undefined;
     for (const one of ways) {
-        const moved = push(boxes, one, fixed);
-        if ([...moved.values()].every(within)) {
-            return moved;
+        const tried = push(sized, one, fixed);
+        if ([...tried.values()].every(within)) {
+            moved = tried;
+            break;
         }
     }
-    return settle(boxes, fixed);
+    moved ??= onGrid(sized, fixed);
+    for (const [index, [id, box]] of sized.entries()) {
+        // Made smaller where it stood: that is a change too.
+        if (box !== boxes[index]![1] && !moved.has(id)) {
+            moved.set(id, box);
+        }
+    }
+    return moved;
 }
