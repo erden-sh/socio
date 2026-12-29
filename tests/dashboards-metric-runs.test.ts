@@ -24,7 +24,7 @@ import { MockAuthProvider } from '../src/server/auth/mock.js';
 import { LegacyModuleContext } from '../src/server/composition/base.js';
 import { dashboardDataReads, dashboardsModule } from '../src/server/dashboards/module.js';
 import { SpecRunner } from '../src/server/dataspace/query-spec/run.js';
-import { metricAgentReads } from '../src/server/metrics/module.js';
+import { metricAgentTools } from '../src/server/metrics/module.js';
 
 import { boardOf } from './helpers/board.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
@@ -226,7 +226,7 @@ async function makeWorld() {
         person,
         origin: 'https://brain.example',
         data: dashboardDataReads(context),
-        metrics: metricAgentReads(context),
+        metrics: metricAgentTools(context),
     });
     const [near, far] = InMemoryTransport.createLinkedPair();
     await server.connect(far);

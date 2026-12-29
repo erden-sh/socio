@@ -34,7 +34,7 @@ import {
     type MetricKind,
     type MoneyBasis,
 } from './definition.js';
-import type { MetricUnit, UnitCheck } from './units.js';
+import type { AmountUnit, MetricUnit, UnitCheck } from './units.js';
 
 export type MetricPin = z.infer<typeof metricPin>;
 
@@ -263,12 +263,11 @@ export interface MetricRange {
 export type QueryMetricBody = Pick<TryMetricBody, 'range' | 'bucket'> & { version?: number };
 
 /** A saved metric's figure, with what a person needs to know what it is. */
-export interface MetricFigure extends Pick<MetricTry, 'value' | 'series' | 'range' | 'timeZone' | 'at'> {
+export interface MetricFigure extends Pick<
+    MetricTry,
+    'value' | 'partsLeaveOut' | 'series' | 'range' | 'timeZone' | 'asOf' | 'at'
+> {
     metric: MetricSummary;
-    /** A ratio's parts that leave something out, by the versions counted: what the ratio itself leaves out. */
-    partsLeaveOut?: Array<MetricPin & { leavesOut: string[] }>;
-    /** Today, in `timeZone`: when the value of a balance in it is from. */
-    asOf?: string;
 }
 
 /**
@@ -279,13 +278,19 @@ export interface MetricTry {
     schema: typeof METRICS_SCHEMA;
     unit: MetricUnit;
     value: number | null;
+    /** The value if nothing were left out, for a definition with exclusions: what they change. */
+    withExcluded?: number | null;
     /** What the value is made of: its measures by name, or a ratio's two metrics. */
-    parts: Array<{ name: string; version?: number; value: number | null }>;
+    parts: Array<{ name: string; version?: number; value: number | null; unit: AmountUnit }>;
+    /** A ratio's parts that leave something out, by the versions counted: what the ratio itself leaves out. */
+    partsLeaveOut?: Array<MetricPin & { leavesOut: string[] }>;
     /** With `bucket`: the figure of every step (`metrics.too_many_steps` when they are too many), by its first day. Not for a balance, or a ratio over one: they have no past. */
     series?: Array<{ from: string; value: number | null }>;
     /** The days counted; null for a balance. */
     range: MetricRange | null;
     timeZone: string;
+    /** Today, in `timeZone`: when the value of a balance in it is from. */
+    asOf?: string;
     /**
      * Some of the rows it reads, exclusions left out; null for a ratio, whose two
      * metrics have their own. The newest first by its date; where that has others

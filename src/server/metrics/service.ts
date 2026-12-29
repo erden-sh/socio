@@ -40,7 +40,7 @@
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
 import { containsDay, todayIn, windowRange } from '@socio/shared/dataset-query/dates';
-import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
+import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import {
     coded,
     type DateBucket,
@@ -84,7 +84,13 @@ import {
 } from '@socio/shared/metrics/definition';
 import { dividedFigure, readFigure, rowCounts, type Figure } from '@socio/shared/metrics/figure';
 import { metricQuery, zeroFilledMeasures } from '@socio/shared/metrics/query';
-import { checkMetricUnits, checkRatioParts, type MetricUnit, type ResolvedPart } from '@socio/shared/metrics/units';
+import {
+    checkMetricUnits,
+    checkRatioParts,
+    type AmountUnit,
+    type MetricUnit,
+    type ResolvedPart,
+} from '@socio/shared/metrics/units';
 
 import {
     draftsOnly,
@@ -237,6 +243,25 @@ interface Reading {
     definition: MetricDefinition;
     pin?: MetricPin;
 }
+
+/** What a ratio's parts leave out, by the definitions counted. */
+const leftOutOfParts = (reads: readonly Reading[]): Pick<MetricTry, 'partsLeaveOut'> => {
+    const partsLeaveOut = reads.flatMap(({ pin, definition: { exclude } }) =>
+        pin && exclude?.length
+            ? [{ metric: pin.metric, version: pin.version, leavesOut: exclude.map(({ label }) => label) }]
+            : [],
+    );
+    return partsLeaveOut.length ? { partsLeaveOut } : {};
+};
+
+/** What a measure's column holds: its field's unit as it is declared now. */
+const columnUnit = (column: SpecColumn | undefined): AmountUnit =>
+    column?.kind === 'currency' && column.currency
+        ? { unit: 'money', currency: column.currency, minorUnits: !!column.minorUnits }
+        : { unit: column?.kind === 'percent' ? 'percent' : 'number' };
+
+/** Whether a balance is in it, whose value is only known now. */
+const hasLevel = (reads: readonly Reading[]) => reads.some(({ definition }) => definition.kind === 'balance');
 
 /** What a check is for, beyond the definition itself. */
 interface CheckFor {
@@ -743,11 +768,24 @@ export class Metrics implements MetricUsesShape {
         const reads = await this.reading(this.access(reader), def);
         const figures = await this.figures(reader, reads, how);
         const rows = def.kind === 'ratio' ? null : await this.rows(reader, def, how);
+        const { exclude, ...all } = def;
+        const whole = exclude?.length ? await this.figure(reader, all, { at, window: how.window }) : undefined;
         const after = await this.check(reader, def, { trying: true });
         if (after.problems.length || canonicalJson(after.unit) !== canonicalJson(unit)) {
             throw unitChanged();
         }
-        return { schema: METRICS_SCHEMA, unit, timeZone: this.ports.workspaceTimeZone(), at, ...figures, rows };
+        const timeZone = this.ports.workspaceTimeZone();
+        return {
+            schema: METRICS_SCHEMA,
+            unit,
+            timeZone,
+            at,
+            ...figures,
+            ...leftOutOfParts(reads),
+            ...(whole ? { withExcluded: asNumber(whole.whole.value) } : {}),
+            ...(hasLevel(reads) ? { asOf: todayIn(timeZone, at) } : {}),
+            rows,
+        };
     }
 
     /**
@@ -783,7 +821,7 @@ export class Metrics implements MetricUsesShape {
         const timeZone = this.ports.workspaceTimeZone();
         const how = this.asked(body, at);
         const reads = await this.reading(access, def, shown.parts);
-        const asOf = reads.some(({ definition }) => definition.kind === 'balance') ? todayIn(timeZone, at) : undefined;
+        const asOf = hasLevel(reads) ? todayIn(timeZone, at) : undefined;
         if (asOf && (body.bucket || !containsDay(windowRange(how.window, asOf), asOf))) {
             throw new MetricError(
                 'This metric has a level in it, such as open orders, and only its value now is known. Ask for it without steps, and for a range that includes today or none.',
@@ -801,15 +839,10 @@ export class Metrics implements MetricUsesShape {
         if (still.unitChanged) {
             throw unitChanged();
         }
-        const partsLeaveOut = reads.flatMap(({ pin, definition: { exclude } }) =>
-            pin && exclude?.length
-                ? [{ metric: pin.metric, version: pin.version, leavesOut: exclude.map(({ label }) => label) }]
-                : [],
-        );
         return {
             metric: await this.summary(access, metric, shown),
             ...figures,
-            ...(partsLeaveOut.length ? { partsLeaveOut } : {}),
+            ...leftOutOfParts(reads),
             timeZone,
             at,
             ...(asOf ? { asOf } : {}),
@@ -843,6 +876,11 @@ export class Metrics implements MetricUsesShape {
         return [await part('numerator'), await part('denominator')];
     }
 
+    /** What a part of a ratio is in as it is counted: by its columns now, which a draft's may have changed since. */
+    private partUnit(reader: DataReader, { definition }: Reading): AmountUnit {
+        return liveProblems(this.ports.specs, reader, definition).unit ?? { unit: 'number' };
+    }
+
     /** One definition's figure, or one's over the other's: whole, and by its steps. */
     private async figures(
         reader: DataReader,
@@ -862,8 +900,18 @@ export class Metrics implements MetricUsesShape {
         return {
             value: asNumber(over(top.whole, bottom.whole).value),
             parts: [
-                { name: first.pin!.metric, version: first.pin!.version, value: asNumber(top.whole.value) },
-                { name: second.pin!.metric, version: second.pin!.version, value: asNumber(bottom.whole.value) },
+                {
+                    name: first.pin!.metric,
+                    version: first.pin!.version,
+                    value: asNumber(top.whole.value),
+                    unit: this.partUnit(reader, first),
+                },
+                {
+                    name: second.pin!.metric,
+                    version: second.pin!.version,
+                    value: asNumber(bottom.whole.value),
+                    unit: this.partUnit(reader, second),
+                },
             ],
             ...(top.steps && bottom.steps
                 ? {
@@ -910,7 +958,11 @@ export class Metrics implements MetricUsesShape {
         const time = result.columns.find((column) => column.role === 'time')?.name;
         return {
             whole: figure(whole),
-            parts: (def.measures ?? []).map(({ name }) => ({ name, value: asNumber(whole?.[name]) })),
+            parts: (def.measures ?? []).map(({ name }) => ({
+                name,
+                value: asNumber(whole?.[name]),
+                unit: columnUnit(result.columns.find((column) => column.name === name)),
+            })),
             ...(stepped && time
                 ? {
                       steps: result.rows.flatMap(({ values }) =>

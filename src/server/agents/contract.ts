@@ -49,7 +49,13 @@ import { withErrorParams } from '@socio/foundation/http/error-body';
 import type { AgentGrantAdminView, AgentGrantView } from '@socio/shared/agent-grants';
 import type { ErrorParams } from '@socio/shared/api-error';
 import type { DashboardRunBody } from '@socio/shared/dashboards/api';
-import type { ListMetricsInput, QueryMetricInput, ReadMetricInput } from '@socio/shared/metrics/agent-tools';
+import type {
+    DefineMetricInput,
+    ListMetricsInput,
+    QueryMetricInput,
+    ReadMetricInput,
+    TryMetricInput,
+} from '@socio/shared/metrics/agent-tools';
 import type { User } from '@socio/shared/types';
 
 // ── Plain types ──────────────────────────────────────────────────────────
@@ -131,6 +137,16 @@ export interface AgentDataWrites {
         view: string,
         input: { definition: Record<string, unknown>; baseVersion: number; draftUpdatedAt?: number },
     ): Promise<object>;
+}
+
+/**
+ * The metric tools that take a definition (`metrics/agent-write.ts`): a try
+ * (`data:read`), which saves nothing, and a draft for the person
+ * (`dashboards:write`).
+ */
+export interface AgentMetricWrites {
+    try(writer: AgentWriter, input: TryMetricInput): Promise<object>;
+    define(writer: AgentWriter, input: DefineMetricInput): Promise<object>;
 }
 
 /** The same audience-filtered catalog used by the web documentation. */
