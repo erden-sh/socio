@@ -1658,12 +1658,17 @@ export class LocalAgentRunner extends AgentRunner implements RunnerShape {
     }
 
     /** `rows` with each one's carried copies named (`carriedCopies`). */
-    private withCarried<Row extends { runId: string }>(threadId: string, rows: Row[]): (Row & { carried?: string[] })[] {
+    private withCarried<Row extends { runId: string }>(
+        threadId: string,
+        rows: Row[],
+    ): (Row & { carried?: string[] })[] {
         if (!rows.length) {
             return rows;
         }
         const copies = this.carriedCopies(threadId);
-        return copies.size ? rows.map((row) => (copies.has(row.runId) ? { ...row, carried: copies.get(row.runId) } : row)) : rows;
+        return copies.size
+            ? rows.map((row) => (copies.has(row.runId) ? { ...row, carried: copies.get(row.runId) } : row))
+            : rows;
     }
 
     /** See `RunnerShape.latestRunStarts`: each chat's own latest, however many runs others have had since. */

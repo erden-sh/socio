@@ -661,7 +661,11 @@ it('shows a message only as the run that made it left it, whatever a later runâ€
         if (role === 'note') {
             store('run-ada', 'ada', [], [{ id, author: { kind: 'person', id: 'ada' } }], [original]);
         } else {
-            store('run-ada', 'ada', role === 'tool' ? toolCall('run-ada', 'call-c', 'ADA-OWN', id) : thought(id, 'ADA-OWN'));
+            store(
+                'run-ada',
+                'ada',
+                role === 'tool' ? toolCall('run-ada', 'call-c', 'ADA-OWN', id) : thought(id, 'ADA-OWN'),
+            );
         }
         const changed = {
             ...original,
@@ -696,7 +700,10 @@ it('takes a later runâ€™s encrypted value or part for a stored message as its cl
         encryptedValue: 'MO-UPDATE',
     };
     // His run in progress: an encrypted value or a part for her message.
-    for (const update of [sealed, { type: EventType.REASONING_MESSAGE_CONTENT, messageId: 'opaque', delta: 'MO-UPDATE' }]) {
+    for (const update of [
+        sealed,
+        { type: EventType.REASONING_MESSAGE_CONTENT, messageId: 'opaque', delta: 'MO-UPDATE' },
+    ]) {
         expect(streamed(runner, 'ada', [started('run-mo'), update], { 'run-mo': 'mo' }), update.type).not.toContain(
             'MO-UPDATE',
         );
@@ -723,13 +730,21 @@ it('never gives a message stored without an id one the run names itself', async 
     for (const parent of ['run-n:3', 'socio:stored:run-n:3']) {
         const { runner, store, history, runHistory } = storedRuns();
         store('run-n', 'ada', [
-            { type: EventType.TOOL_CALL_START, toolCallId: 'call-n', toolCallName: 'calendar_read', parentMessageId: parent },
+            {
+                type: EventType.TOOL_CALL_START,
+                toolCallId: 'call-n',
+                toolCallName: 'calendar_read',
+                parentMessageId: parent,
+            },
             { type: EventType.TOOL_CALL_END, toolCallId: 'call-n' },
             { type: EventType.TOOL_CALL_RESULT, toolCallId: 'call-n', content: 'ADA-NUMBERED', role: 'tool' },
         ]);
         const messages = await runner.messages('room');
         const result = messages.find((message) => message.role === 'tool')!;
-        expect(messages.map((message) => message.id), parent).toEqual([parent, result.id]);
+        expect(
+            messages.map((message) => message.id),
+            parent,
+        ).toEqual([parent, result.id]);
         expect(result.id, parent).not.toBe(parent);
         expect(runner.toolActors('room').get(messageActorKey(result.id)), parent).toBe('ada');
         expect(await history('ada'), parent).toContain('ADA-NUMBERED');

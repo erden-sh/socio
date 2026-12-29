@@ -107,7 +107,8 @@ export function storedMessageIds(runId: string, events: readonly BaseEvent[]): M
     for (const [position, event] of events.entries()) {
         const type = event.type as string;
         const idless =
-            event.type === EventType.TOOL_CALL_RESULT && typeof (event as { messageId?: unknown }).messageId !== 'string';
+            event.type === EventType.TOOL_CALL_RESULT &&
+            typeof (event as { messageId?: unknown }).messageId !== 'string';
         if (!idless && !Object.values(THINKING).includes(type as never)) {
             continue;
         }
@@ -221,5 +222,7 @@ function withoutCarried(event: BaseEvent, carried: ReadonlySet<string>): BaseEve
     const messages = (input.messages as unknown[]).filter(
         (message) => !carried.has((message as Fields | null)?.id as string),
     );
-    return messages.length === input.messages.length ? event : ({ ...event, input: { ...input, messages } } as BaseEvent);
+    return messages.length === input.messages.length
+        ? event
+        : ({ ...event, input: { ...input, messages } } as BaseEvent);
 }
