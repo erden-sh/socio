@@ -9,6 +9,7 @@ import { DASHBOARD_ROUTE_CODES, DASHBOARD_RUN_CODES } from '@socio/shared/dashbo
 import { BUNDLED } from '../../src/i18n/bundled';
 import { createAppI18n } from '../../src/i18n/instance';
 import { dashboards, DASHBOARDS, say, type Translate, type Words } from '../../src/i18n/words';
+import { DASHBOARD_DONE, dashboardQuestion } from '../../src/shell/dashboard-actions';
 import { ROUTE_COPY, RUN_COPY } from '../../src/shell/dashboards';
 
 // Dashboards on the phone (CB-452) say every line through `app.dashboards`,
@@ -46,6 +47,7 @@ const ENGLISH = leaves(read('en-US', DASHBOARDS));
 const VALUES: Record<string, unknown> = {
     time: Date.UTC(2026, 11, 2, 15, 0),
     source: 'orders',
+    space: 'Everyday',
     window: 'previous year',
     value: 4.2,
     sign: '+',
@@ -113,6 +115,20 @@ describe('dashboards in another language', () => {
         expect(say(en, dashboards('window.last', { context: 'week', count: 2 }))).toBe('Last 2 weeks');
         expect(say(en, dashboards('change.points', { sign: '−', value: 4 }))).toBe('−4 pts');
     });
+
+    it('asks before an action in plain words, with none of the web’s tags, and says what came of it', () => {
+        const at = { status: 'published', spaceId: 'everyday' } as const;
+        const lines = ([1, 3, 0, null] as const).map((others) =>
+            say(en, dashboardQuestion('unshare', at, 'Everyday', others).message[0]!),
+        );
+        expect(lines).toEqual([
+            '1 person loses access: everyone in Everyday except you.',
+            '3 people lose access: everyone in Everyday except you.',
+            'Nobody loses access. Only you can see it now.',
+            'Everyone in Everyday except you loses access.',
+        ]);
+        expect(say(en, DASHBOARD_DONE.publish)).toBe('Published.');
+    });
 });
 
 describe('the dashboards’ notes', () => {
@@ -136,6 +152,7 @@ describe('the dashboards’ notes', () => {
 const DASHBOARD_FILES = [
     'screens/dashboards.tsx',
     'screens/dashboard.tsx',
+    'screens/dashboard-actions.tsx',
     'screens/dashboard-blocks.tsx',
     'screens/dashboard-chart.tsx',
 ];
