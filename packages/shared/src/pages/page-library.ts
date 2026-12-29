@@ -225,3 +225,12 @@ function withoutTitleLine(body: string, title: string | undefined) {
     const match = /^\s*([^\r\n]*)(?:\r?\n|$)/.exec(body);
     return match && plainLine(match[1]) === wanted ? body.slice(match[0].length) : body;
 }
+
+/** A page the person last worked with (`GET /api/pages/recent`, Home). */
+export interface RecentPage {
+    id: string;
+    spaceId: string;
+    title: string;
+    /** When they last created, edited or used it. */
+    at: number;
+}

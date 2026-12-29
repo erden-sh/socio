@@ -90,6 +90,6 @@ export async function homeApp() {
     for (const user of USERS) {
         workspace.recordUser(user);
     }
-    return { app, workspace, as, call, logs };
+    return { app, db, workspace, as, call, logs };
 }
 export const json = async <T>(response: Response | Promise<Response>) => (await (await response).json()) as T;

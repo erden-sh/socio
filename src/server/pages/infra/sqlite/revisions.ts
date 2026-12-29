@@ -9,7 +9,7 @@ import { pageRevisions as r } from './schema.js';
 export class SqlitePageRevisions extends SqliteRepository implements PageRevisionRepository {
     async latest(pageId: string) {
         return this.db
-            .select({ authorId: r.authorId, replacedAt: r.replacedAt })
+            .select({ id: r.id, authorId: r.authorId, replacedAt: r.replacedAt })
             .from(r)
             .where(eq(r.pageId, pageId))
             .orderBy(desc(r.replacedAt), desc(r.id))
@@ -20,6 +20,12 @@ export class SqlitePageRevisions extends SqliteRepository implements PageRevisio
     insert(revision: StoredPageRevision) {
         return this.write('keep page revision', async () => {
             await this.db.insert(r).values(revision);
+        });
+    }
+
+    saved(id: number, at: number) {
+        return this.write('note page revision save', async () => {
+            await this.db.update(r).set({ savedAt: at }).where(eq(r.id, id));
         });
     }
 }

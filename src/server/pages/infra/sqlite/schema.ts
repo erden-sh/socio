@@ -66,6 +66,7 @@ export const pageRevisions = sqliteTable('page_revisions', {
     authorId: str(),
     createdAt: ms().notNull(),
     replacedAt: ms().notNull(),
+    savedAt: ms(),
 });
 
 export const pageReviews = sqliteTable(

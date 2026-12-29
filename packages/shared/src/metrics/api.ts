@@ -104,9 +104,33 @@ export interface MetricResponse {
     versions: MetricVersion[];
 }
 
-/** A new metric, or one to check: a definition with the name of the person's own metric is checked as a change of it. */
+/** A new metric. */
 export const createMetricBody = z.object({ definition: z.unknown() }).strict();
 export type CreateMetricBody = z.infer<typeof createMetricBody>;
+
+const version = z.number().int().min(1);
+const baseRevision = z.number().int().min(1);
+/**
+ * A definition to check. One with the name of the person's own metric is a
+ * change of it, from `version`; without that, from its draft or else what is
+ * published now.
+ */
+export const validateMetricBody = createMetricBody.extend({ version: version.optional() }).strict();
+export type ValidateMetricBody = z.infer<typeof validateMetricBody>;
+/**
+ * A change that starts from `version`. A draft is changed in place. For a
+ * published version, a new meaning (`meaningChanged`) makes the next version,
+ * a draft; anything else changes that version's wording at once.
+ */
+export const saveMetricBody = z.object({ version, baseRevision, definition: z.unknown() }).strict();
+export type SaveMetricBody = z.infer<typeof saveMetricBody>;
+
+/** The draft the person looked at, to publish. */
+export const publishMetricBody = z.object({ version, baseRevision }).strict();
+export type PublishMetricBody = z.infer<typeof publishMetricBody>;
+
+export const archiveMetricBody = z.object({ baseRevision }).strict();
+export type ArchiveMetricBody = z.infer<typeof archiveMetricBody>;
 
 /** The unit of a definition that saves, or its problems. A refused save answers `metrics.invalid` with the same `problems`. */
 export type MetricValidation = UnitCheck;
