@@ -693,6 +693,35 @@ it('puts what a ratio’s part lacks under that part’s own arithmetic, with wh
     expect(panel()!.textContent!.split('Defined byBob')).toHaveLength(2);
 });
 
+it('keeps the note and the row count of a ratio’s part that is one sum and a formula with that formula', async () => {
+    const [net] = figure().reads;
+    const twice = (metric: string) => ({
+        ...{ ...net!, metric, label: `Twice ${metric}`, value: 1_000, arithmetic: { mul: ['charges', 2] } },
+        measures: [{ name: 'charges', op: 'sum' as const, value: 500, unit: usd, rows: 3 }],
+        // Said of the part and of the whole figure, as the server does.
+        missing: [{ metric, measure: 'charges', rows: 1 }],
+    });
+    const missing = ['a', 'b'].map((metric) => ({ metric, measure: 'charges', rows: 1 }));
+    const reads = [twice('a'), twice('b')] as ExplainedFigure['reads'];
+    server.explain = () =>
+        explained(figure({ value: 1, reads, missing, definition: { ...definition, kind: 'ratio' } as never }));
+    await page();
+    await open();
+    await until(() => lines().length > 0, 'the arithmetic');
+    expect(lines().slice(0, 2)).toEqual([
+        ['Twice a', '$10.00'],
+        ['Divided by Twice b', '$10.00'],
+    ]);
+    const parts = [...panel()!.querySelectorAll('section')].slice(0, 2);
+    for (const part of parts) {
+        expect(part.querySelector('.explain-lines tr')!.textContent).toBe('Charges (2 rows)$5.00');
+        expect(part.querySelector('.explain-lacking')!.textContent).toBe(
+            'Charges: 1 row has no amount, so it isn’t counted there.',
+        );
+    }
+    expect(panel()!.querySelectorAll('.explain-lacking')).toHaveLength(2);
+});
+
 it('shows the arithmetic of a figure that is 0 beside another metric, and no counts it can’t be sure of', async () => {
     const [read] = figure().reads;
     const measures = read!.measures.map((one) => ({ ...one, value: null, rows: 0 }));
