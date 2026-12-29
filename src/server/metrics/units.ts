@@ -14,7 +14,7 @@ import type { FieldSettingEntry } from '@socio/shared/dataset-views/contract';
 import { checkFieldSetting } from '@socio/shared/dataset-views/field-settings';
 import { DATASET_VIEWS_SCHEMA } from '@socio/shared/dataset-views/schema';
 import type { ProposeUnitInput } from '@socio/shared/metrics/agent-tools';
-import { columnUnitText, type ColumnUnit } from '@socio/shared/metrics/column-unit';
+import { columnUnitOutcome, columnUnitText, currencyDigits, type ColumnUnit } from '@socio/shared/metrics/column-unit';
 
 import type { ApprovalsShape } from '../approvals/contract.js';
 import type { DataFieldsShape, DataReader, DataSpecsShape } from '../dataspace/contract.js';
@@ -108,7 +108,8 @@ export class ColumnUnits {
         const unit: ColumnUnit = {
             kind: input.kind,
             currency: input.kind === 'currency' ? (input.currency ?? null) : null,
-            minorUnits: input.kind === 'currency' && !!input.minorUnits,
+            // A currency without cents has none to store.
+            minorUnits: input.kind === 'currency' && !!input.minorUnits && currencyDigits(input.currency ?? 'USD') > 0,
         };
         if (unit.kind === 'currency' && !unit.currency) {
             return {
@@ -206,7 +207,7 @@ export class ColumnUnits {
                     : saved.refusal.error,
             );
         }
-        return `“${column}” is set.`;
+        return columnUnitOutcome(payload);
     }
 
     /** What its card adds as it is read, from what the person sees then; nothing of it is stored. */

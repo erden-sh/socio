@@ -13,7 +13,7 @@
  * prompt, a job's name, a goal's details) is a value, never translated.
  */
 import { dateTimeFormat } from './locale.js';
-import { unitExample, type ColumnUnit } from './metrics/column-unit.js';
+import { unitExample, unitSentence, type ColumnUnit } from './metrics/column-unit.js';
 import { cadenceNotation, type CadenceKey, type CadencePhraseWords } from './schedules/cadence-words.js';
 
 /**
@@ -71,7 +71,10 @@ export type ApprovalWordsKey = `approvals.requests:${
     | 'schedule.manage'
     | 'goal.summary'
     | 'goal.runs'
-    | 'column.money'
+    | 'column.cents'
+    | 'column.smallest'
+    | 'column.not-cents'
+    | 'column.units'
     | 'column.percent'
     | 'column.number'
     | 'column.example'
@@ -239,15 +242,13 @@ const firstRunText = (at: number, zone: string, locale: string) =>
 /** The summary in `t`'s language; '' when a word is missing from every dictionary. */
 function summaryOf(words: ApprovalWords, t: ApprovalWordsT): string {
     if (words.code === 'column.unit') {
-        const { dataset, table, column, kind, currency } = words.values;
-        const named = { dataset, table, column };
-        const text =
-            kind === 'currency'
-                ? t('approvals.requests:column.money', { ...named, currency })
-                : t(
-                      kind === 'percent' ? 'approvals.requests:column.percent' : 'approvals.requests:column.number',
-                      named,
-                  );
+        const { dataset, table, column, currency } = words.values;
+        const text = t(`approvals.requests:column.${unitSentence(words.values)}`, {
+            dataset,
+            table,
+            column,
+            ...(currency ? { currency } : {}),
+        });
         return text.slice(0, SUMMARY_MAX);
     }
     const { title } = words.values;

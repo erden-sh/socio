@@ -40,6 +40,9 @@ it('is worked out at each read, only while the request waits', async () => {
     });
     const { id } = asked as { id: string };
     expect(await approvals.get(id, 'alice')).toMatchObject({ affects: { dashboards: ['Sales'] } });
+    // Worked out where a card shows it: a list of what came before only knows there is one.
+    expect((await approvals.list('alice', { status: 'pending' }))[0]!.affects).toMatchObject({ dashboards: ['Sales'] });
+    expect((await approvals.list('alice'))[0]!.affects).toBeNull();
     titles = ['Rates'];
     const view = await approvals.get(id, 'alice');
     expect(view.affects).toEqual({ link: '/data/datasets/d1', dashboards: ['Rates'], more: 0 });

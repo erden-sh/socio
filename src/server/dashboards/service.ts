@@ -461,15 +461,11 @@ export class Dashboards {
 
     /** The titles of the dashboards the person sees with a query that names the column, by title. */
     async using(userId: string, { dataset, table, column }: { dataset: string; table: string; column: string }) {
-        const { dashboards } = await this.list(userId);
-        const titles: string[] = [];
-        for (const { id, title, datasets } of dashboards) {
-            const found = datasets?.includes(dataset) ? await this.ports.repo.get(id) : undefined;
-            if (found && usesColumn(found.definition, dataset, table, column)) {
-                titles.push(title);
-            }
-        }
-        return titles;
+        const read = (await this.list(userId)).dashboards.filter((one) => one.datasets?.includes(dataset));
+        const definitions = await this.ports.repo.definitions(read.map((one) => one.id));
+        return read
+            .filter((one) => usesColumn(definitions.get(one.id) ?? {}, dataset, table, column))
+            .map((one) => one.title);
     }
 
     /**

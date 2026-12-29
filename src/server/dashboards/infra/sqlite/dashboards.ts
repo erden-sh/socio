@@ -117,6 +117,17 @@ export class SqliteDashboards implements DashboardRepository {
             .all()) as StoredDashboardListing[];
     }
 
+    async definitions(ids: readonly string[]) {
+        const rows = ids.length
+            ? await this.db
+                  .select({ id: d.id, definition: d.definition })
+                  .from(d)
+                  .where(and(isNull(d.deletedAt), inArray(d.id, [...ids])))
+                  .all()
+            : [];
+        return new Map<string, unknown>(rows.map(({ id, definition }) => [id, definition]));
+    }
+
     async countAgentDrafts(userId: string) {
         const row = await this.db
             .select({ n: count() })

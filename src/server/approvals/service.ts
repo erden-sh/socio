@@ -986,7 +986,7 @@ export class ApprovalService implements ApprovalsShape {
         if (!row || row.userId !== userId) {
             throw new ApprovalError('Approval request not found.', 404, 'approvals.not_found');
         }
-        return this.view(row);
+        return this.view(row, true);
     }
     async list(
         userId: string,
@@ -1008,7 +1008,8 @@ export class ApprovalService implements ApprovalsShape {
                     ? Number.MAX_SAFE_INTEGER
                     : Math.min(filter.limit ?? 100, 500),
         });
-        return Promise.all(rows.map((row) => this.view(row)));
+        // What waits is listed as cards; other lists show a line each.
+        return Promise.all(rows.map((row) => this.view(row, filter.status === 'pending')));
     }
     auditFor(userId: string, limit = 200): Promise<ApprovalAuditEntry[]> {
         return this.repos.audit.forUser(userId, Math.min(limit, 1000));
@@ -1254,7 +1255,8 @@ export class ApprovalService implements ApprovalsShape {
                 !!this.handlers.get(row.capability)?.undo,
         };
     }
-    private async view(row: ApprovalRequest): Promise<ApprovalView> {
+    /** `onCard`: for its card, which shows what costs a look at more than the request (`affects`). */
+    private async view(row: ApprovalRequest, onCard = false): Promise<ApprovalView> {
         return {
             id: row.id,
             dotId: row.dotId,
@@ -1286,14 +1288,14 @@ export class ApprovalService implements ApprovalsShape {
                   }
                 : null,
             ...this.cardOf(row),
-            ...(await this.affectsOf(row)),
+            ...(await this.affectsOf(row, onCard)),
         };
     }
-    /** What a waiting request would touch, for its person now; null when that can't be told. */
-    private async affectsOf(row: ApprovalRequest): Promise<Pick<ApprovalView, 'affects'>> {
+    /** What a waiting request would touch, for its person now; null when that can't be told, or no card shows it. */
+    private async affectsOf(row: ApprovalRequest, onCard: boolean): Promise<Pick<ApprovalView, 'affects'>> {
         const affects = row.status === 'pending' ? this.handlers.get(row.capability)?.affects : undefined;
         try {
-            return affects ? { affects: await affects(this.record(row)) } : {};
+            return affects ? { affects: onCard ? await affects(this.record(row)) : null } : {};
         } catch {
             return { affects: null };
         }

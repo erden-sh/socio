@@ -13,7 +13,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import { approvalText, type ApprovalWordsT } from '@socio/shared/approval-words';
 import { APPROVAL_CAPABILITIES } from '@socio/shared/approvals';
-import { columnUnitText } from '@socio/shared/metrics/column-unit';
+import { columnUnitOutcome, columnUnitText } from '@socio/shared/metrics/column-unit';
 
 import english from '../packages/i18n/locales/en-US/approvals.requests.json' with { type: 'json' };
 import { approvalNotice } from '../src/server/approvals/notices.js';
@@ -130,7 +130,7 @@ it('asks the person on a card, with a made-up number, and saves it as them once 
     const view = await f.approvals.get(asked.id, 'alice');
     expect(view).toMatchObject({
         status: 'pending',
-        summary: 'Say that “amount” in “Acme sales”, table “payments”, holds money in USD',
+        summary: 'Say that “amount” in “Acme sales”, table “payments”, holds money in USD, stored in cents',
         details: [
             'A made-up example: a stored 1250 would read as $12.50.',
             'Figures from this column read differently at once, for everyone who sees them.',
@@ -143,7 +143,7 @@ it('asks the person on a card, with a made-up number, and saves it as them once 
     expect(await f.propose()).toMatchObject({ status: 'waiting_for_approval', id: asked.id });
 
     const done = await f.approvals.decide(asked.id, 'alice', true);
-    expect(done).toMatchObject({ status: 'approved', outcome: '“amount” is set.' });
+    expect(done).toMatchObject({ status: 'approved', outcome: '“amount” now reads as US dollars, stored in cents.' });
     expect(f.field()).toMatchObject({ kind: 'currency', settings: { currency: 'USD', minorUnits: true }, version: 1 });
     // Said now, so it isn't asked again; the person can still take it back.
     expect(await f.propose()).toMatchObject({ outcome: 'conflict', message: expect.stringContaining('money in USD') });
@@ -160,7 +160,10 @@ it('asks the person on a card, with a made-up number, and saves it as them once 
 it('says the same in its words as in its English', () => {
     const at = { dataset: 'Acme', table: 'payments', column: 'x' };
     for (const unit of [
+        { kind: 'currency', currency: 'USD', minorUnits: true },
+        { kind: 'currency', currency: 'USD', minorUnits: false },
         { kind: 'currency', currency: 'JPY', minorUnits: false },
+        { kind: 'currency', currency: 'KWD', minorUnits: true },
         { kind: 'percent', currency: null, minorUnits: false },
         { kind: 'number', currency: null, minorUnits: false },
     ] as const) {
@@ -168,6 +171,15 @@ it('says the same in its words as in its English', () => {
         const words = { code: 'column.unit' as const, values: { ...at, ...unit } };
         expect(approvalText({ ...stored, words }, t, 'en-US')).toEqual(stored);
     }
+    const money = (currency: string, minorUnits: boolean) => {
+        const unit = { ...at, kind: 'currency' as const, currency, minorUnits };
+        return [columnUnitText(unit).summary.split('holds ')[1], columnUnitOutcome(unit)];
+    };
+    expect(money('USD', false)).toEqual([
+        'money in USD, not stored in cents',
+        '“x” now reads as US dollars, not stored in cents.',
+    ]);
+    expect(money('JPY', false)).toEqual(['money in JPY', '“x” now reads as Japanese yen.']);
     expect(columnUnitText({ ...at, kind: 'percent', currency: null, minorUnits: false }).details[0]).toContain(
         'a stored 0.12 would read as 12%',
     );
