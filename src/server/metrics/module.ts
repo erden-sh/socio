@@ -8,6 +8,7 @@ import { METRIC_GUIDE, METRIC_TOOL_NAMES, metricToolsOn } from '@socio/shared/me
 
 import { Approvals } from '../approvals/contract.js';
 import { DataFields, DataSpecs } from '../dataspace/contract.js';
+import { ErdenChecks } from '../erden/contract.js';
 import { Flags } from '../flags/contract.js';
 import type { ModuleContext, ServerModule } from '../modules/contract.js';
 import { OperationsConfig } from '../operations/contract.js';
@@ -32,7 +33,7 @@ export type MetricTools = MetricReads & MetricWrites & { proposeUnit: ColumnUnit
 const built = new WeakMap<DatabaseSync, Metrics>();
 
 /** The services it is built over. */
-export type MetricsNeeds = Audit | DataSpecs | OperationsConfig | People | WorkspaceSettings;
+export type MetricsNeeds = Audit | DataSpecs | ErdenChecks | Flags | OperationsConfig | People | WorkspaceSettings;
 
 /** The one metrics service on a workspace connection: the routes', the agents' tools' and the dashboards'. */
 export function metricsService({
@@ -52,6 +53,10 @@ export function metricsService({
                 !people.isDeactivated(userId) &&
                 people.users().some((user) => user.id === userId && user.role === 'admin'),
             audit: (entry) => audit.audit(entry),
+            erden: {
+                on: (userId) => services.get(Flags).enabled('erden-projects', userId),
+                metrics: (...asked) => services.get(ErdenChecks).metrics(...asked),
+            },
             workspaceTimeZone: () =>
                 operationsSettingsView(
                     services.get(WorkspaceSettings).settings(),
