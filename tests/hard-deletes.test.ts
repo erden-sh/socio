@@ -324,6 +324,7 @@ const REMOVALS: Record<string, string> = {
     'src/server/backup/restore-drill.ts': 'the restore drill’s scratch copies',
     'src/server/backup/rename-user.ts':
         'a user rename’s prior file copies after its commit, its own partial copies on failure, and the derived analytics file (CB-338)',
+    'src/server/erden/runner.ts': 'a check’s own temporary folder, and those of a server that died',
     'src/server/healthcheck.ts': 'stall captures past the newest five, and their placeholders (CB-318)',
     'src/server/runtime/hung-watchdog.ts': 'hung reports past the newest five (the hung watchdog)',
     'src/server/storage/local-store.ts': 'temp files, and stray copies of objects kept in the other store',
