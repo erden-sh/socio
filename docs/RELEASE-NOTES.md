@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.79.0 (2026-12-29)
 
 Dashboards can stop a publish when a check fails, go back to draft or out of their Space, and be edited with JSON and SQL highlighted. A new Home page is ready as early access, off until an admin turns it on, and chat messages now send from a plain-HTTP address.
 
