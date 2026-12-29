@@ -1108,7 +1108,7 @@ fake server and a real `cache.db` (`node:sqlite`):
   against servers.mjs `--datasets` (a list "All bookings", a board "By room" with West hidden, a gallery
   with pictures and a calendar too: Maestro's `dataset-views-board.yaml` and `dataset-views-layouts.yaml`).
 - **Dashboards** (CB-452; viewed, never made or edited, on the phone; `dashboard-source.ts`, `dashboard-reader.ts`,
-  `dashboard-copies.ts`). Behind the workspace's `dashboards` flag (`dashboardsOn`): off, More has no
+  `dashboard-copies.ts`, `dashboard-decisions.ts`). Behind the workspace's `dashboards` flag (`dashboardsOn`): off, More has no
   Dashboards row and every route answers 404 `flags.unavailable`. The list (`GET /api/dashboards`) groups
   the person's own first, drafts marked, then each Space's (`dashboardGroups`). A dashboard reads
   through a `DashboardReader`: the stored copy at once, then the definition with its ETag (a 304 keeps
@@ -1116,10 +1116,16 @@ fake server and a real `cache.db` (`node:sqlite`):
   doesn't spend the person's 120 runs a minute; pull to refresh reads and runs with `fresh: true`, keeping the settings shown (a `remember: 'url'` one too, and over a newer definition where it takes them). A run
   is kept and drawn only with the definition version it ran with (`pairedRun`); a run of another
   version reads the definition once more. The copies are a bounded kind in the page store
-  (`dashboard-copies`, 30 items, keyed `p/<id>/` or `s/<space>/<id>/`; a link that names no Space finds
-  its copy by the stored list, else by the keys: `locate`), so a lost Space drops its
-  dashboards with its pages; drops are counted (`mark`, `droppedSince`), so an answer to a read begun
-  before its Space's drop is neither kept nor shown, and an open reader clears at once (`onDropSpace`).
+  (`dashboard-copies`, 30 items, keyed `p/<id>/` or `s/<space>/<id>/`, found by id alone).
+  **Which answer stands** is decided in one place, `decide` (`dashboard-decisions.ts`, pure; its four
+  rules are at its top): every answer about a dashboard or the list goes through the copies' `hear` with
+  the tick it was asked at (`ask`), and memory, every open screen (`onChange`) and what waits for the disk
+  change in that same call. Never add a check beside it: change the rule, and the model its test holds it
+  to (`tests/sync/dashboard-decisions.test.ts`, random orders). Disk steps go one at a time, removals
+  first, each canceling the waiting writes of what it removes; a finished one changes nothing. Closed
+  (signed out, another workspace), the copies hear, tell and write nothing. A copy whose
+  removal the app was killed before is still on disk at the next start: it shows until the server
+  answers, and a refusal clears it.
   Offline the last run shows with its time, and with the settings it ran with: a run's choices go
   into the copy's remembered state. The settings chips label the figures shown (`params`, the shown
   run's); a choice whose run is out is `asked`, which the settings sheet shows, and a run that fails
@@ -1131,12 +1137,9 @@ fake server and a real `cache.db` (`node:sqlite`):
   in order; open and closed rows go into the copy too (a fresh read keeps this visit's toggles), so a reopen
   offline shows them as left; a closed reader takes no late answer, failures included. A refusal
   that means the dashboard isn't the person's now (`not_found`, `forbidden`, the flag off), to a
-  read, a run, a row's detail or a state save, clears the screen and drops the copy at once, counted
-  and told to every reader of it (`lose`, which finds every copy by its id in the keys; `onLose`: another tab clears too and keeps nothing begun before; a refusal that
-  comes after its screen closed, a save flushed on leaving, still drops the copy and tells the rest) (a
-  closed row's or a superseded run's too; a refused list drops the stored list, and with the flag off
-  every copy, counted as a drop of every dashboard that open readers hear (`onDropSpace(null)`), and a list read begun before it shows and keeps nothing: `listLosses`), and nothing begun
-  before it applies after (`generation`); rows a stored copy keeps open read their details as it
+  read, a run, a row's detail or a state save, clears every screen of it and drops the copy at once, also
+  from a closed row, a superseded run or a closed screen; a refused list drops the stored list, and with
+  the flag off every copy; rows a stored copy keeps open read their details as it
   opens offline too, so each settles (failed, with Retry). A line chart marks a value with no
   neighbor (one bucket, or gaps on both sides) with a dot. Unverified figures are marked wherever they
   are, not only where a check names them: a table or detail row with `unverified` says
@@ -1158,12 +1161,10 @@ fake server and a real `cache.db` (`node:sqlite`):
   show only by `canPublish`, `canReturnToDraft`, `canUnshare` and `canShare`, so an older server's dashboard has
   none. Online only, never the outbox: the reader's `ask` reads the dashboard again and counts who sees it,
   the system's dialog says who loses or gains access (`useActionMenu().open` with a `message`), and `act`
-  sends the version asked about. What it is answered goes to the screen, the copies and the list's row at
-  once (`replace`, which open lists and readers hear by `onReplace`), and no read begun before it lands over
-  it (`current`, `put`'s mark). A refused action never drops a dashboard: the dashboard is read again, and
+  sends the version asked about. What it is answered shows everywhere at once, the list's row too. A refused action never drops a dashboard: the dashboard is read again, and
   only that read says whether it is still the person's. Failing blocking checks are listed with their
   figures. `tests/sync/dashboard-actions.test.ts`, `tests/shell/dashboard-actions-render.test.ts`.
-  `tests/sync/dashboard-reader.test.ts`, `tests/contract/dashboards.test.ts` against servers.mjs
+  `tests/sync/dashboard-orders.test.ts` (real readers, a list and a disk, answers in random orders), `tests/sync/dashboard-reader.test.ts`, `tests/contract/dashboards.test.ts` against servers.mjs
   `--dashboards`, Maestro's `dashboards.yaml`.
 - **Spaces kept offline** (`kept-spaces.ts`, `keep-offline.ts`; the scope's `keptSpaces` and
   `keepOffline`). The choice is user.db's `prefs` (migration 3, `KEPT_SPACES_PREF`, a JSON list of Space

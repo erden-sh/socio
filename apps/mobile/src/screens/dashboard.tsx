@@ -35,14 +35,12 @@ import { StatusBanners } from './shell-parts';
 
 const MODULE = moduleEntry(MODULE_IDS.dashboards);
 
-type Params = { id: string; spaceId?: string; personal?: boolean };
+type Params = { id: string };
 
 export function DashboardScreen({ route }: StaticScreenProps<Params>) {
-    const { id, spaceId, personal } = route.params;
+    const { id } = route.params;
     // A link to another dashboard reuses this screen: keyed, so no sheet, question or answer of one is left over the next.
-    return useHasWorkspaceScope() ? (
-        <Dashboard key={id} id={id} spaceId={personal === true ? null : (spaceId ?? undefined)} />
-    ) : null;
+    return useHasWorkspaceScope() ? <Dashboard key={id} id={id} /> : null;
 }
 
 const NOTHING: DashboardReadState = {
@@ -61,7 +59,7 @@ const NOTHING: DashboardReadState = {
     details: {},
 };
 
-function useDashboardReader(id: string, spaceId: string | null | undefined) {
+function useDashboardReader(id: string) {
     const scope = useWorkspaceScope();
     const [source] = useState(() => createLiveDashboardSource({ fetch: scope.fetch, signal: scope.signal }));
     const [reader, setReader] = useState<DashboardReader | null>(null);
@@ -70,13 +68,12 @@ function useDashboardReader(id: string, spaceId: string | null | undefined) {
             source,
             copies: scope.pages.dashboards,
             id,
-            spaceId,
             onError: (error) => console.warn('[dashboards] a stored dashboard', error),
         });
         setReader(made);
         void made.open();
         return () => made.close();
-    }, [source, scope, id, spaceId]);
+    }, [source, scope, id]);
     const state = useSyncExternalStore(
         (listener) => (reader === null ? () => {} : reader.subscribe(listener)),
         () => reader?.state() ?? NOTHING,
@@ -84,10 +81,10 @@ function useDashboardReader(id: string, spaceId: string | null | undefined) {
     return { reader, state };
 }
 
-function Dashboard({ id, spaceId }: { id: string; spaceId: string | null | undefined }) {
+function Dashboard({ id }: { id: string }) {
     const say = useSay();
     const openLink = useOpenLink();
-    const { reader, state } = useDashboardReader(id, spaceId);
+    const { reader, state } = useDashboardReader(id);
     const [settings, setSettings] = useState(false);
     const definition = state.definition;
     const parameters = definition?.parameters ?? [];

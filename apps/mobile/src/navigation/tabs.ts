@@ -357,15 +357,9 @@ const MORE_PAGES: Partial<Record<MoreItem, 'Settings' | 'Approvals' | ShellPage>
     [MODULE_IDS.dashboards]: 'Dashboards',
 };
 
-/**
- * A dashboard (CB-452), pushed from the Dashboards list: `spaceId` is the Space it is in, none for a
- * personal one, so its stored copy is found before any read.
- */
-export const dashboardAction = (id: string, spaceId: string | null) =>
-    ({
-        type: 'PUSH',
-        payload: { name: 'Dashboard', params: spaceId === null ? { id, personal: true } : { id, spaceId } },
-    }) as const;
+/** A dashboard (CB-452), pushed from the Dashboards list. */
+export const dashboardAction = (id: string) =>
+    ({ type: 'PUSH', payload: { name: 'Dashboard', params: { id } } }) as const;
 
 /** A Media folder (CB-558), pushed over the one it is in, so Back is the way up. */
 export const mediaFolderAction = (folder: string) =>

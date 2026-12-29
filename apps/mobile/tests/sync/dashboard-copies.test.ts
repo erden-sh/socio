@@ -1,19 +1,22 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import type { DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
-import { salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
+import { DASHBOARD_ROUTE_CODES, type DashboardResponse, type DashboardRunResponse } from '@socio/shared/dashboards/api';
+import { salesDashboard, salesDetail, salesRun } from '@socio/shared/dashboards/definition-fixtures';
 
+import type { SqlStatements } from '../../src/data';
 import {
     createDashboardCopies,
     DASHBOARD_COPIES_KIND,
+    type DashboardCopies,
     dashboardCopyKey,
     pairedRun,
+    rowOf,
     spaceCopyPrefix,
     spaceOfKey,
     type StoredDashboard,
 } from '../../src/sync/dashboard-copies';
-import { readDashboardList } from '../../src/sync/dashboard-reader';
-import { DashboardSourceError } from '../../src/sync/dashboard-source';
+import { createDashboardReader, readDashboardList } from '../../src/sync/dashboard-reader';
+import { type DashboardSource, DashboardSourceError } from '../../src/sync/dashboard-source';
 import { createPagesStore, type PagesStore } from '../../src/sync/page-store';
 
 import { syncSetup } from './helpers';
@@ -111,207 +114,92 @@ describe('dashboard copies’ keys', () => {
     });
 });
 
+/** Hears a dashboard from the server, as asked just now. */
+const hear = (copies: DashboardCopies, id: string, spaceId: string | null, version = 3) =>
+    copies.hearDashboard({ ...stored(id, spaceId), dashboard: response(id, spaceId, version) }, copies.ask());
+const hearList = (copies: DashboardCopies, ...rows: DashboardResponse[]) =>
+    copies.hear({ kind: 'list', rows: rows.map(({ dashboard }) => rowOf(dashboard)), readAt: 5 }, copies.ask());
+const refusal = new DashboardSourceError('refused', 'gone', 404, DASHBOARD_ROUTE_CODES.notFound);
+const refuse = (copies: DashboardCopies, id: string) =>
+    copies.hear({ kind: 'refused', id }, copies.ask(), { refused: refusal });
+
 describe('dashboard copies on disk', () => {
+    it('keeps a dashboard with its run and the list, and a new store reads them back, unheard of yet', async () => {
+        const s = await setup();
+        const pages = s.makeStore();
+        hear(pages.dashboards, 'db1', 'everyday');
+        hear(pages.dashboards, 'mine', null);
+        hearList(pages.dashboards, response('db1', 'everyday'), response('mine', null));
+        await pages.dashboards.flush();
+        expect(await s.onDisk()).toEqual(['list', 'p/mine/', 's/everyday/db1/']);
+
+        const cold = s.makeStore().dashboards;
+        const copy = await cold.load('db1');
+        expect(copy?.run?.version).toBe(3);
+        expect(copy?.tag).toBe('W/"3"');
+        expect(cold.known().dashboards.get('db1')?.heard).toBe(0);
+        expect(cold.known().list).toMatchObject({ readAt: 5, rows: [{ id: 'db1' }, { id: 'mine' }] });
+        expect(await cold.load('other')).toBeNull();
+    });
+
     it('leaves no copy where a dashboard was once it moved, though the app restarted meanwhile', async () => {
         const s = await setup();
-        await s.makeStore().dashboards.put(null, 'db1', stored('db1', null));
-        await s.makeStore().dashboards.put(null, 'db2', stored('db2', null));
-        const pages = s.makeStore().dashboards;
-        // Read again from the Space it was shared to.
-        await pages.put('everyday', 'db1', stored('db1', 'everyday'));
-        await pages.flush();
-        expect(await s.onDisk()).toEqual(['p/db2/', 's/everyday/db1/']);
-        // Only listed there, never opened: its reader isn't told of a loss, for it is still theirs.
-        const lost: string[] = [];
-        pages.onLose((id) => lost.push(id));
-        const dashboards = [response('db1', 'everyday').dashboard, response('db2', 'everyday').dashboard];
-        await readDashboardList({ list: async () => ({ schema: 1 as const, dashboards }) }, pages, () => {}, {
-            now: () => 5_000,
-        });
+        const before = s.makeStore().dashboards;
+        hear(before, 'db1', null);
+        hear(before, 'db2', null);
+        await before.flush();
+        const copies = s.makeStore().dashboards;
+        // Read again from the Space it was shared to; the other only listed there, never opened.
+        hear(copies, 'db1', 'everyday');
+        const { lost } = hearList(copies, response('db1', 'everyday'), response('db2', 'everyday'));
         expect(lost).toEqual([]);
-        await pages.flush();
+        await copies.flush();
         expect(await s.onDisk()).toEqual(['list', 's/everyday/db1/']);
-        // So losing the Space leaves nothing of either.
-        await pages.dropSpace('everyday');
-        await pages.flush();
+        await copies.dropSpace('everyday');
+        await copies.flush();
         expect(await s.onDisk()).toEqual(['list']);
     });
 
-    it('drops what the server’s list no longer names, tells its reader, and keeps a copy newer than the list', async () => {
+    it('drops what the server’s list no longer names, of this start or an earlier one, and tells its reader', async () => {
         const s = await setup();
-        await s.makeStore().dashboards.put('everyday', 'unshared', stored('unshared', 'everyday'));
-        // A cold start: the copy is found by its key.
-        const pages = s.makeStore().dashboards;
-        await pages.put('everyday', 'db1', stored('db1', 'everyday'));
-        await pages.put(null, 'new', { ...stored('new', null), storedAt: 5_000 });
+        const before = s.makeStore().dashboards;
+        hear(before, 'earlier', 'everyday');
+        await before.flush();
+        const copies = s.makeStore().dashboards;
+        hear(copies, 'db1', 'everyday');
+        hear(copies, 'unshared', 'everyday');
         const lost: string[] = [];
-        pages.onLose((id, refused) => lost.push(`${id} ${refused.code}`));
-        const source = {
-            list: async () => ({ schema: 1 as const, dashboards: [response('db1', 'everyday').dashboard] }),
-        };
-        await readDashboardList(source, pages, () => {}, { now: () => 5_000 });
-        expect(lost).toEqual(['unshared dashboards.not_found']);
-        await pages.flush();
-        expect(await s.onDisk()).toEqual(['list', 'p/new/', 's/everyday/db1/']);
-        // No answer drops nothing.
-        const offline = async () => {
-            throw new DashboardSourceError('offline', 'no answer');
-        };
-        await readDashboardList({ list: offline }, pages, () => {}, { now: () => 9_000 });
-        expect(lost).toHaveLength(1);
-    });
-
-    it('keeps a dashboard with its run and the list, and a new store reads them back', async () => {
-        const s = await setup();
-        const pages = s.makeStore();
-        await pages.dashboards.put('everyday', 'db1', stored('db1', 'everyday'));
-        await pages.dashboards.put(null, 'mine', stored('mine', null));
-        await pages.dashboards.putList({
-            v: 1,
-            kind: 'list',
-            list: { schema: 1, dashboards: [response('db1', 'everyday').dashboard, response('mine', null).dashboard] },
-            storedAt: 5,
-        });
-        await pages.flush();
-        expect(await s.onDisk()).toEqual(['list', 'p/mine/', 's/everyday/db1/']);
-
-        const cold = s.makeStore();
-        const copy = await cold.dashboards.read('everyday', 'db1');
-        expect(copy?.run?.version).toBe(3);
-        expect(copy?.tag).toBe('W/"3"');
-        expect((await cold.dashboards.readList())?.list.dashboards.map((row) => row.id)).toEqual(['db1', 'mine']);
-        expect(await cold.dashboards.read(null, 'db1')).toBeNull();
-    });
-
-    it('moves a dashboard’s copy when it is kept under another Space', async () => {
-        const s = await setup();
-        const pages = s.makeStore();
-        await pages.dashboards.put(null, 'db1', stored('db1', null));
-        await pages.dashboards.put('everyday', 'db1', stored('db1', 'everyday'));
-        await pages.flush();
-        expect(await s.onDisk()).toEqual(['s/everyday/db1/']);
-        await pages.dashboards.drop('everyday', 'db1');
-        await pages.flush();
-        expect(await s.onDisk()).toEqual([]);
+        copies.onChange((change) => lost.push(...change.lost));
+        hearList(copies, response('db1', 'everyday'));
+        expect(lost).toEqual(['unshared']);
+        await copies.flush();
+        expect(await s.onDisk()).toEqual(['list', 's/everyday/db1/']);
     });
 
     it('drops a lost Space’s dashboards and its rows in the stored list', async () => {
         const s = await setup();
         const pages = s.makeStore();
-        await pages.dashboards.put('everyday', 'db1', stored('db1', 'everyday'));
-        await pages.dashboards.put(null, 'mine', stored('mine', null));
-        await pages.dashboards.putList({
-            v: 1,
-            kind: 'list',
-            list: { schema: 1, dashboards: [response('db1', 'everyday').dashboard, response('mine', null).dashboard] },
-            storedAt: 5,
-        });
-        await pages.flush();
+        hear(pages.dashboards, 'db1', 'everyday');
+        hear(pages.dashboards, 'mine', null);
+        hearList(pages.dashboards, response('db1', 'everyday'), response('mine', null));
+        await pages.dashboards.flush();
 
         s.server.change('workspace', (data) => {
             data.spaces = [];
         });
         await s.workspace.pull('', s.workspace.cursor());
-        await pages.flush();
         await expect.poll(() => s.onDisk()).toEqual(['list', 'p/mine/']);
-        await expect
-            .poll(async () => (await pages.dashboards.readList())?.list.dashboards.map((row) => row.id))
-            .toEqual(['mine']);
-    });
-
-    it('counts a lost dashboard, tells its readers, and keeps nothing read before it', async () => {
-        const s = await setup();
-        const pages = s.makeStore();
-        await pages.dashboards.put('everyday', 'db1', stored('db1', 'everyday'));
-        const heard: string[] = [];
-        const stop = pages.dashboards.onLose((id) => heard.push(id));
-        const since = pages.dashboards.mark();
-        await pages.dashboards.lose(undefined, 'db1', new DashboardSourceError('refused', 'gone', 404));
-        expect(heard).toEqual(['db1']);
-        expect(await pages.dashboards.read('everyday', 'db1')).toBeNull();
-        expect(pages.dashboards.droppedSince('everyday', since, 'db1')).toBe(true);
-        expect(pages.dashboards.droppedSince('everyday', since, 'db2')).toBe(false);
-        expect(await pages.dashboards.put('everyday', 'db1', stored('db1', 'everyday'), since)).toBe(false);
-        expect(await pages.dashboards.read('everyday', 'db1')).toBeNull();
-        stop();
-    });
-
-    it('finds a Space dashboard’s copy after a restart without the list, and a loss drops every copy of it', async () => {
-        const s = await setup();
-        const pages = s.makeStore();
-        await pages.dashboards.put('everyday', 'db1', stored('db1', 'everyday'));
-        await pages.dashboards.put(null, 'mine', stored('mine', null));
-        await pages.flush();
-        expect(await s.onDisk()).toEqual(['p/mine/', 's/everyday/db1/']);
-
-        const cold = s.makeStore();
-        expect(await cold.dashboards.locate('db1')).toBe('everyday');
-        expect(await cold.dashboards.locate('mine')).toBeNull();
-        expect(await cold.dashboards.locate('other')).toBeUndefined();
-        // A refusal that names no Space, or the wrong one, still drops the copy wherever it was kept.
-        await cold.dashboards.lose(null, 'db1', new DashboardSourceError('refused', 'gone', 404));
-        await cold.flush();
-        expect(await s.onDisk()).toEqual(['p/mine/']);
-        expect(await cold.dashboards.read('everyday', 'db1')).toBeNull();
-    });
-
-    it('drops every copy with the flag off, tells readers, and keeps nothing read before it', async () => {
-        const s = await setup();
-        const pages = s.makeStore();
-        await pages.dashboards.put(null, 'mine', stored('mine', null));
-        await pages.dashboards.put('everyday', 'db1', stored('db1', 'everyday'));
-        const heard: (string | null)[] = [];
-        const stop = pages.dashboards.onDropSpace((spaceId) => heard.push(spaceId));
-        const since = pages.dashboards.mark();
-        await pages.dashboards.dropList(true);
-        expect(heard).toEqual([null]);
-        expect(await pages.dashboards.read(null, 'mine')).toBeNull();
-        expect(await pages.dashboards.read('everyday', 'db1')).toBeNull();
-        expect(pages.dashboards.droppedSince(null, since)).toBe(true);
-        expect(await pages.dashboards.put(null, 'mine', stored('mine', null), since)).toBe(false);
-        expect(await pages.dashboards.read(null, 'mine')).toBeNull();
-        expect(await pages.dashboards.put(null, 'mine', stored('mine', null), pages.dashboards.mark())).toBe(true);
-        stop();
-    });
-
-    it('keeps nothing a read began before its Space was dropped, and tells readers at once', async () => {
-        const s = await setup();
-        const pages = s.makeStore();
-        const heard: (string | null)[] = [];
-        const stop = pages.dashboards.onDropSpace((spaceId) => heard.push(spaceId));
-        const since = pages.dashboards.mark();
-        await pages.dashboards.dropSpace('everyday');
-        expect(heard).toEqual(['everyday']);
-        expect(pages.dashboards.droppedSince('everyday', since)).toBe(true);
-        expect(pages.dashboards.droppedSince(null, since)).toBe(false);
-        expect(await pages.dashboards.put('everyday', 'db1', stored('db1', 'everyday'), since)).toBe(false);
-        expect(await pages.dashboards.put(null, 'mine', stored('mine', null), since)).toBe(true);
-        await pages.dashboards.putList(
-            {
-                v: 1,
-                kind: 'list',
-                list: {
-                    schema: 1,
-                    dashboards: [response('db1', 'everyday').dashboard, response('mine', null).dashboard],
-                },
-                storedAt: 5,
-            },
-            since,
-        );
-        await pages.flush();
-        expect(await s.onDisk()).toEqual(['list', 'p/mine/']);
-        expect((await pages.dashboards.readList())?.list.dashboards.map((row) => row.id)).toEqual(['mine']);
-        // A read begun after the drop keeps its copy.
-        expect(await pages.dashboards.put('everyday', 'db1', stored('db1', 'everyday'), pages.dashboards.mark())).toBe(
-            true,
-        );
-        stop();
+        await pages.dashboards.flush();
+        const later = s.makeStore().dashboards;
+        await later.ready;
+        expect(later.known().list?.rows?.map((row) => row.id)).toEqual(['mine']);
     });
 
     it('drops them as the store opens when the Space went while the app was killed', async () => {
         const s = await setup();
         const pages = s.makeStore();
-        await pages.dashboards.put('everyday', 'db1', stored('db1', 'everyday'));
+        hear(pages.dashboards, 'db1', 'everyday');
+        await pages.dashboards.flush();
         await pages.close();
         expect(await s.onDisk()).toEqual(['s/everyday/db1/']);
 
@@ -323,82 +211,354 @@ describe('dashboard copies on disk', () => {
         await reopened.flush();
         await expect.poll(() => s.onDisk()).toEqual([]);
     });
+
+    it('takes a refused list off the disk, and keeps the dashboards when only the list was refused', async () => {
+        const s = await setup();
+        const { dashboards: copies } = s.makeStore();
+        hear(copies, 'mine', null);
+        hearList(copies, response('mine', null));
+        await copies.flush();
+        copies.hear({ kind: 'list-refused', all: false }, copies.ask(), { refused: refusal });
+        await copies.flush();
+        expect(await s.onDisk()).toEqual(['p/mine/']);
+        expect(copies.held('mine')).not.toBeNull();
+    });
+
+    it('drops every copy with the flag off, tells readers, and says why there is no list', async () => {
+        const s = await setup();
+        const { dashboards: copies } = s.makeStore();
+        hear(copies, 'mine', null);
+        hear(copies, 'db1', 'everyday');
+        const lost: string[] = [];
+        copies.onChange((change) => lost.push(...change.lost));
+        copies.hear({ kind: 'list-refused', all: true }, copies.ask(), { refused: refusal });
+        expect(lost).toEqual(['mine', 'db1']);
+        expect(copies.held('mine')).toBeNull();
+        expect(copies.listRefusal()).toBe(refusal);
+        await copies.flush();
+        expect(await s.onDisk()).toEqual([]);
+        // Turned on again: what is read from then on is kept.
+        expect(hear(copies, 'mine', null).stands).toBe(true);
+        await copies.flush();
+        expect(await s.onDisk()).toEqual(['p/mine/']);
+    });
 });
 
-describe('a dashboard that moved, whose new copy can’t be kept', () => {
-    /** Copies over a disk that refuses every new row while it is full; deleting still works. */
-    async function onDisk() {
-        const s = await syncSetup();
-        open.push(s);
-        let full = false;
-        const db = new Proxy(s.db, {
-            get(target, name) {
-                if (name !== 'transaction') {
-                    const own = Reflect.get(target, name) as unknown;
-                    return typeof own === 'function' ? own.bind(target) : own;
+/** Copies over a disk whose next removal or write waits, once `hold` is called, and that can be full. */
+async function slowDisk(s: Setup) {
+    let held: Promise<void> | null = null;
+    let skip = 0;
+    let reached = () => {};
+    let full = false;
+    let order: string[] = [];
+    const db = new Proxy(s.db, {
+        get(target, name) {
+            if (name !== 'transaction') {
+                const own = Reflect.get(target, name) as unknown;
+                return typeof own === 'function' ? own.bind(target) : own;
+            }
+            return async (work: (tx: SqlStatements) => Promise<unknown>) => {
+                const wait = skip === 0 ? held : null;
+                held = skip === 0 ? null : held;
+                skip = Math.max(0, skip - 1);
+                if (wait !== null) {
+                    reached();
+                    await wait;
                 }
-                return (work: (tx: { run: (...args: unknown[]) => unknown }) => Promise<unknown>) =>
-                    target.transaction((tx) =>
-                        work(
-                            new Proxy(tx, {
-                                get(on, key) {
-                                    const own = Reflect.get(on, key) as (...args: unknown[]) => unknown;
-                                    return (...args: unknown[]) => {
-                                        if (full && key === 'run' && /^\s*INSERT INTO rows/i.test(String(args[0]))) {
-                                            throw new Error('database or disk is full');
-                                        }
-                                        return own.apply(on, args);
-                                    };
-                                },
-                            }) as never,
-                        ),
-                    );
-            },
-        });
-        const copies = createDashboardCopies({ db, fetch: s.authed });
-        await copies.put('everyday', 'd1', stored('d1', 'everyday'));
+                return target.transaction((tx) =>
+                    work({
+                        ...tx,
+                        all: tx.all.bind(tx),
+                        get: tx.get.bind(tx),
+                        run: (sql, args) => {
+                            if (/^\s*INSERT INTO rows/i.test(sql)) {
+                                if (full) {
+                                    throw new Error('database or disk is full');
+                                }
+                                order.push(`write ${String(args?.[2])}`);
+                            } else if (/^\s*DELETE FROM rows/i.test(sql)) {
+                                order.push('delete');
+                            }
+                            return tx.run(sql, args);
+                        },
+                    } as SqlStatements),
+                );
+            };
+        },
+    });
+    const errors: unknown[] = [];
+    const make = () => createDashboardCopies({ db, onError: (error) => errors.push(error) });
+    return {
+        make,
+        errors,
+        fill: () => (full = true),
+        written: () => order,
+        clear: () => (order = []),
+        /** Holds the next removal, or the write that follows it; `waiting` resolves once it waits. */
+        hold(what: 'removal' | 'write') {
+            skip = what === 'write' ? 1 : 0;
+            let release = () => {};
+            held = new Promise<void>((resolve) => (release = resolve));
+            const waiting = new Promise<void>((resolve) => (reached = resolve));
+            return { waiting, release: () => release() };
+        },
+    };
+}
+
+describe('the one queue to the disk', () => {
+    it('removes first, and never writes a dashboard lost before its turn', async () => {
+        const s = await setup();
+        const disk = await slowDisk(s);
+        const copies = disk.make();
+        hear(copies, 'old', 'everyday');
         await copies.flush();
-        const kept = async () => {
+        disk.clear();
+        const { waiting, release } = disk.hold('write');
+        // The first write is under way as the rest is decided.
+        hear(copies, 'db1', null);
+        await waiting;
+        hear(copies, 'db2', 'everyday');
+        hear(copies, 'mine', null);
+        void copies.dropSpace('everyday');
+        // Lost while being written, or while waiting: nothing shows it from the moment it is heard.
+        refuse(copies, 'db1');
+        expect(copies.held('db1')).toBeNull();
+        expect(copies.held('db2')).toBeNull();
+        release();
+        await copies.flush();
+        expect(await s.onDisk()).toEqual(['p/mine/']);
+        const written = disk.written().filter((step) => step.startsWith('write'));
+        expect(written).toEqual(['write p/db1/', 'write p/mine/']);
+        expect(disk.written().at(-1)).toBe('write p/mine/');
+        await copies.close();
+    });
+
+    it('goes by what was decided last, however slow the disk: lost, then the person’s again', async () => {
+        const s = await setup();
+        const disk = await slowDisk(s);
+        const copies = disk.make();
+        const { waiting, release } = disk.hold('write');
+        hear(copies, 'db1', null, 3);
+        await waiting;
+        refuse(copies, 'db1');
+        hear(copies, 'db1', null, 4);
+        release();
+        await copies.flush();
+        // A finished write or removal changes nothing that shows.
+        expect(copies.held('db1')?.dashboard.dashboard.version).toBe(4);
+        expect(copies.known().dashboards.get('db1')?.row.version).toBe(4);
+        await copies.close();
+        const later = disk.make();
+        expect((await later.load('db1'))?.dashboard.dashboard.version).toBe(4);
+        await later.close();
+    });
+
+    it('reads a copy only once the removals decided are through, and keeps nothing more with an older one', async () => {
+        const s = await setup();
+        const before = createDashboardCopies({ db: s.db });
+        hear(before, 'db1', null);
+        await before.flush();
+        await before.close();
+        const disk = await slowDisk(s);
+        const copies = disk.make();
+        await copies.ready;
+        // The removal waits behind another dashboard's write.
+        const { waiting, release } = disk.hold('write');
+        hear(copies, 'other', null);
+        await waiting;
+        refuse(copies, 'db1');
+        const loading = copies.load('db1');
+        // Time enough to read it from the disk, were it not to wait.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        release();
+        expect(await loading).toBeNull();
+
+        hear(copies, 'db2', null, 4);
+        copies.keep(stored('db2', null));
+        expect(copies.held('db2')?.dashboard.dashboard.version).toBe(4);
+        await copies.close();
+    });
+
+    it('leaves nothing where a dashboard was when its new copy can’t be kept: the disk is full, or it is too large', async () => {
+        for (const reason of ['full', 'large'] as const) {
+            const s = await setup();
+            const disk = await slowDisk(s);
+            const copies = disk.make();
+            hear(copies, 'db1', 'everyday');
             await copies.flush();
-            const rows = await s.db.all<{ key: string }>('SELECT key FROM rows WHERE collection = ?', [
-                DASHBOARD_COPIES_KIND,
-            ]);
-            return rows.map((row) => row.key);
-        };
-        expect(await kept()).toEqual(['s/everyday/d1/']);
-        return { s, db, copies, kept, fill: () => (full = true) };
-    }
-
-    it('leaves none where it was: the disk is full', async () => {
-        const { copies, kept, fill } = await onDisk();
-        fill();
-        await expect(copies.put(null, 'd1', stored('d1', null))).rejects.toThrow('full');
-        expect(await kept()).toEqual([]);
-        await copies.close();
-    });
-
-    it('leaves none where it was: the new one is over the size kept', async () => {
-        const { copies, kept } = await onDisk();
-        const large = stored('d1', null);
-        const definition = { ...salesDashboard, description: 'x'.repeat(4 * 1024 * 1024) };
-        await copies.put(null, 'd1', {
-            ...large,
-            dashboard: { ...large.dashboard, dashboard: { ...large.dashboard.dashboard, definition } },
-        });
-        expect(await kept()).toEqual([]);
-        await copies.close();
-    });
-
-    it('still loses it with its Space, and once the list says it moved, on a full disk after a restart', async () => {
-        for (const goes of ['space', 'list'] as const) {
-            const { s, db, copies, kept, fill } = await onDisk();
+            if (reason === 'full') {
+                disk.fill();
+                hear(copies, 'db1', null, 4);
+            } else {
+                const large = response('db1', null, 4);
+                const definition = { ...salesDashboard, description: 'x'.repeat(4 * 1024 * 1024) };
+                copies.hearDashboard(
+                    { ...stored('db1', null), dashboard: { ...large, dashboard: { ...large.dashboard, definition } } },
+                    copies.ask(),
+                );
+            }
+            await copies.flush();
+            expect(await s.onDisk()).toEqual([]);
+            expect(disk.errors).toHaveLength(reason === 'full' ? 1 : 0);
             await copies.close();
-            fill();
-            const later = createDashboardCopies({ db, fetch: s.authed });
-            await (goes === 'space' ? later.dropSpace('everyday') : later.keepListed(new Map([['d1', null]]), 2_000));
-            await later.flush();
-            expect(await kept()).toEqual([]);
-            await later.close();
         }
+    });
+
+    it('starts again with a copy whose removal the app was killed before, which goes once the server refuses it', async () => {
+        const s = await setup();
+        const killed = await slowDisk(s);
+        const copies = killed.make();
+        hear(copies, 'db1', 'everyday');
+        await copies.flush();
+        // The removal waits for the disk, and the app never comes back to it.
+        const { waiting } = killed.hold('removal');
+        refuse(copies, 'db1');
+        await waiting;
+        expect(await s.onDisk()).toEqual(['s/everyday/db1/']);
+
+        const offline = new DashboardSourceError('offline', 'no answer');
+        const open = async (failure: DashboardSourceError) => {
+            const seen: unknown[] = [];
+            const later = createDashboardCopies({ db: s.db });
+            const fails = () => Promise.reject(failure);
+            const reader = createDashboardReader({
+                source: { read: fails, run: fails, detail: fails } as unknown as DashboardSource,
+                copies: later,
+                id: 'db1',
+            });
+            reader.subscribe(() => seen.push(reader.state().run));
+            await reader.open();
+            const state = reader.state();
+            reader.close();
+            await later.flush();
+            await later.close();
+            return { seen, state };
+        };
+        // Offline: nobody can say, so it stays, with the offline note.
+        const shown = await open(offline);
+        expect(shown.state).toMatchObject({ from: 'stored', run: { version: 3 }, error: offline });
+        expect(await s.onDisk()).toEqual(['s/everyday/db1/']);
+        // Online: it shows at once, until the server's answer takes it from the screen and the disk.
+        const refused = await open(refusal);
+        expect(refused.seen.some((run) => run !== null)).toBe(true);
+        expect(refused.state).toMatchObject({ dashboard: null, run: null, refused: refusal });
+        expect(await s.onDisk()).toEqual([]);
+    });
+});
+
+describe('a copy from before the app started', () => {
+    const NAMES = ['read', 'run', 'detail', 'list'] as const;
+    const orders = <T>(of: readonly T[]): T[][] =>
+        of.length === 0
+            ? [[]]
+            : of.flatMap((first) => orders(of.filter((item) => item !== first)).map((rest) => [first, ...rest]));
+
+    it('shows at once, and never stays after a refusal, whatever order the answers come in', async () => {
+        const s = await setup();
+        for (const order of orders(NAMES)) {
+            const before = createDashboardCopies({ db: s.db });
+            hear(before, 'db1', 'everyday');
+            await before.flush();
+            await before.close();
+
+            // The run, the detail and the list were answered before the dashboard was lost; the read after.
+            const copies = createDashboardCopies({ db: s.db });
+            const answers = new Map<string, () => void>();
+            const later = <T>(name: string, value: () => T) =>
+                new Promise<T>((resolve, reject) => {
+                    // Asked again, everything is refused.
+                    if (answers.has(name)) {
+                        reject(refusal);
+                        return;
+                    }
+                    answers.set(name, () => {
+                        try {
+                            resolve(value());
+                        } catch (error) {
+                            reject(error as Error);
+                        }
+                    });
+                });
+            const refuses = () => {
+                throw refusal;
+            };
+            const source = {
+                read: () => later('read', refuses),
+                run: () => later('run', () => salesRun),
+                detail: () => later('detail', () => ({ ...salesDetail, version: 3 })),
+                list: () =>
+                    later('list', () => ({ schema: 1, dashboards: [rowOf(response('db1', 'everyday').dashboard)] })),
+                saveState: async () => {},
+            } as unknown as DashboardSource;
+            const reader = createDashboardReader({ source, copies, id: 'db1' });
+            const opening = reader.open();
+            await expect.poll(() => reader.state().run).toEqual(salesRun);
+            expect(reader.state().from).toBe('stored');
+            reader.toggleRow('by_region', 'West');
+            reader.choose('basis', 'accrual');
+            const listing = readDashboardList(source, copies, () => {});
+            await expect.poll(() => [...answers.keys()].sort()).toEqual([...NAMES].sort());
+            for (const name of order) {
+                answers.get(name)!();
+                await new Promise((resolve) => setTimeout(resolve, 0));
+            }
+            await Promise.all([opening, listing]);
+            await expect.poll(() => reader.state().refused, { message: order.join() }).toBe(refusal);
+            expect(reader.state(), order.join()).toMatchObject({ dashboard: null, run: null });
+            reader.close();
+            await copies.flush();
+            expect(
+                (await s.onDisk()).filter((key) => key !== 'list'),
+                order.join(),
+            ).toEqual([]);
+            await copies.close();
+        }
+    });
+});
+
+describe('signed out, or another workspace open', () => {
+    it('hears, tells and writes nothing more, but carries out the removals decided', async () => {
+        const s = await setup();
+        const disk = await slowDisk(s);
+        const copies = disk.make();
+        hear(copies, 'lost', null);
+        await copies.flush();
+        disk.clear();
+        const told: string[] = [];
+        copies.onChange((change) => told.push(change.copy?.dashboard.dashboard.id ?? 'lost'));
+        const { waiting, release } = disk.hold('write');
+        hear(copies, 'db1', null);
+        await waiting;
+        hear(copies, 'db2', null);
+        refuse(copies, 'lost');
+        const asked = copies.ask();
+        const closing = copies.close();
+        // Answers still out come after it.
+        expect(copies.hearDashboard(stored('late', null), asked).stands).toBe(false);
+        expect(copies.held('db1')).toBeNull();
+        release();
+        await closing;
+        expect(copies.hearDashboard(stored('later', null), asked).stands).toBe(false);
+        copies.keep(stored('db1', null));
+        expect(told).toEqual(['db1', 'db2', 'lost']);
+        // Only the write under way as it closed was finished.
+        expect(disk.written().filter((step) => step.startsWith('write'))).toEqual(['write p/db1/']);
+        expect(await s.onDisk()).toEqual(['p/db1/']);
+        expect(await copies.load('db1')).toBeNull();
+    });
+
+    it('shows nothing on a screen still waiting for its answers', async () => {
+        const s = await setup();
+        const { dashboards: copies } = s.makeStore();
+        let answer: (read: unknown) => void = () => {};
+        const reading = new Promise((resolve) => (answer = resolve));
+        const source = { read: () => reading, run: async () => salesRun } as unknown as DashboardSource;
+        const reader = createDashboardReader({ source, copies, id: 'db1' });
+        const opening = reader.open();
+        await copies.close();
+        answer({ status: 'fresh', response: response('db1', null), tag: null });
+        await opening;
+        expect(reader.state()).toMatchObject({ dashboard: null, run: null });
+        reader.close();
     });
 });

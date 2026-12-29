@@ -10,7 +10,7 @@ import {
 } from '@socio/shared/dashboards/api';
 import { salesDashboard, salesDetail, salesRun } from '@socio/shared/dashboards/definition-fixtures';
 
-import type { DashboardCopies, StoredDashboard, StoredDashboardList } from '../../src/sync/dashboard-copies';
+import { createDashboardCopies, rowOf, type StoredDashboard } from '../../src/sync/dashboard-copies';
 import {
     createDashboardReader,
     detailKey,
@@ -44,140 +44,27 @@ const dashboard = (version = 3, state: DashboardResponse['state'] = null): Dashb
         state,
     }) as unknown as DashboardResponse;
 
+/** The copies in memory; `rows` puts one there as if from the disk, and looks one up where it is kept. */
 function memoryCopies() {
-    const rows = new Map<string, StoredDashboard>();
-    let list: StoredDashboardList | null = null;
+    const copies = createDashboardCopies();
     const key = (spaceId: string | null, id: string) => `${spaceId ?? '-'}/${id}`;
-    let drops = 0;
-    const droppedAt = new Map<string, number>();
-    let droppedAllAt = 0;
-    const dropListeners = new Set<(spaceId: string | null) => void>();
-    const lostAt = new Map<string, number>();
-    const loseListeners = new Set<(id: string, refused: DashboardSourceError) => void>();
-    /** Holds the next put's write until it is let go. */
-    let holdPut: Promise<void> | null = null;
-    let putStarted = 0;
-    const droppedSince = (spaceId: string | null, mark: number, id?: string) =>
-        droppedAllAt > mark ||
-        (spaceId !== null && (droppedAt.get(spaceId) ?? 0) > mark) ||
-        (id !== undefined && (lostAt.get(id) ?? 0) > mark);
-    const copies: DashboardCopies = {
-        read: async (spaceId, id) => rows.get(key(spaceId, id)) ?? null,
-        locate: async (id) => {
-            const at = [...rows.keys()].find((k) => k.endsWith(`/${id}`));
-            return at === undefined ? undefined : at.startsWith('-/') ? null : at.slice(0, at.indexOf('/'));
-        },
-        put: async (spaceId, id, stored, since) => {
-            if (since !== undefined && droppedSince(spaceId, since, id)) {
-                return false;
-            }
-            putStarted += 1;
-            if (holdPut !== null) {
-                await holdPut;
-            }
-            for (const k of [...rows.keys()]) {
-                // One copy of it: it moved.
-                if (k.endsWith(`/${id}`)) {
-                    rows.delete(k);
-                }
-            }
-            rows.set(key(spaceId, id), stored);
-            return true;
-        },
-        replace: async () => {},
-        onReplace: () => () => {},
-        current: (read) => read,
-        newest: () => 0,
-        replacedSince: () => false,
-        readList: async () => list,
-        putList: async (stored) => {
-            list = stored;
-        },
-        dropList: async (everything) => {
-            list = null;
-            if (everything === true) {
-                drops += 1;
-                droppedAllAt = drops;
-                for (const listener of [...dropListeners]) {
-                    listener(null);
-                }
-                rows.clear();
-            }
-        },
-        drop: async (spaceId, id) => {
-            rows.delete(key(spaceId, id));
-        },
-        lose: async (spaceId, id, refused) => {
-            drops += 1;
-            lostAt.set(id, drops);
-            for (const listener of [...loseListeners]) {
-                listener(id, refused);
-            }
-            for (const k of [...rows.keys()]) {
-                // Every copy of it, wherever it was kept.
-                if (k.endsWith(`/${id}`)) {
-                    rows.delete(k);
-                }
-            }
-        },
-        keepListed: async (listed, asked) => {
-            for (const [k, kept] of rows) {
-                const id = k.slice(k.indexOf('/') + 1);
-                if (listed.has(id) && kept.storedAt < asked && k !== key(listed.get(id)!, id)) {
-                    rows.delete(k);
-                } else if (!listed.has(id) && kept.storedAt < asked) {
-                    const refused = new DashboardSourceError('refused', 'x', 404, DASHBOARD_ROUTE_CODES.notFound);
-                    await copies.lose(undefined, id, refused);
-                }
-            }
-        },
-        onLose: (listener) => {
-            loseListeners.add(listener);
-            return () => {
-                loseListeners.delete(listener);
-            };
-        },
-        mark: () => drops,
-        droppedSince,
-        onDropSpace: (listener) => {
-            dropListeners.add(listener);
-            return () => {
-                dropListeners.delete(listener);
-            };
-        },
-        dropSpace: async (spaceId) => {
-            drops += 1;
-            droppedAt.set(spaceId, drops);
-            for (const listener of [...dropListeners]) {
-                listener(spaceId);
-            }
-            for (const k of [...rows.keys()]) {
-                if (k.startsWith(`${spaceId}/`)) {
-                    rows.delete(k);
-                }
-            }
-        },
-        heldSpaces: async () => new Set(),
-        flush: async () => {},
-        close: async () => {},
+    const get = (at: string) => {
+        const copy = copies.held(at.slice(at.indexOf('/') + 1));
+        return copy !== null && key(copy.dashboard.dashboard.spaceId, copy.dashboard.dashboard.id) === at
+            ? copy
+            : undefined;
     };
-    return {
-        copies,
-        rows,
-        key,
-        puts: () => putStarted,
-        /** Holds puts until the returned function is called. */
-        holdPuts: () => {
-            let release = () => {};
-            holdPut = new Promise<void>((resolve) => {
-                release = () => {
-                    holdPut = null;
-                    resolve();
-                };
-            });
-            return release;
-        },
+    const rows = {
+        get,
+        has: (at: string) => get(at) !== undefined,
+        set: (_at: string, copy: StoredDashboard) =>
+            copies.hear({ kind: 'stored', row: rowOf(copy.dashboard.dashboard) }, copies.ask(), { copy }),
     };
+    /** The list as if from the disk, and as it is kept. */
+    const putList = (dashboards: DashboardListResponse['dashboards'], readAt: number) =>
+        copies.hear({ kind: 'stored-list', rows: dashboards, readAt }, 0);
+    const list = () => copies.known().list;
+    return { copies, rows, key, putList, list };
 }
 
 function fakeSource(options: { version?: number } = {}) {
@@ -333,7 +220,6 @@ describe('opening a dashboard', () => {
             source: fake.source,
             copies,
             id: 'db1',
-            spaceId: 'everyday',
             now: () => 10,
         });
         await reader.open();
@@ -360,7 +246,6 @@ describe('opening a dashboard', () => {
             source: fake.source,
             copies,
             id: 'db1',
-            spaceId: 'everyday',
             now: () => 1_000 + RUN_REUSE_MS - 1,
         });
         reader.subscribe(() => seen.push(reader.state().from));
@@ -379,7 +264,6 @@ describe('opening a dashboard', () => {
             source: fake.source,
             copies,
             id: 'db1',
-            spaceId: 'everyday',
             now: () => 1_000 + RUN_REUSE_MS,
         });
         await reader.open();
@@ -391,7 +275,7 @@ describe('opening a dashboard', () => {
         fake.offline(true);
         const { copies, rows, key } = memoryCopies();
         rows.set(key('everyday', 'db1'), storedCopy({ dashboard: dashboard(4) }));
-        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await reader.open();
         expect(reader.state().dashboard?.dashboard.version).toBe(4);
         expect(reader.state().run).toBeNull();
@@ -402,7 +286,7 @@ describe('opening a dashboard', () => {
         fake.offline(true);
         const { copies, rows, key } = memoryCopies();
         rows.set(key('everyday', 'db1'), storedCopy());
-        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await reader.open();
         expect(reader.state()).toMatchObject({ from: 'stored', opening: false });
         expect(reader.state().run).toBe(salesRun);
@@ -410,18 +294,12 @@ describe('opening a dashboard', () => {
         expect(fake.calls.run).toEqual([]);
     });
 
-    it('finds a linked dashboard’s copy through the stored list', async () => {
+    it('finds a dashboard’s copy by its id alone, as a link gives it', async () => {
         const fake = fakeSource();
         fake.offline(true);
         const { copies, rows, key } = memoryCopies();
         rows.set(key('everyday', 'db1'), storedCopy());
-        await copies.putList({
-            v: 1,
-            kind: 'list',
-            list: { schema: 1, dashboards: [dashboard(3).dashboard] },
-            storedAt: 0,
-        });
-        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: undefined });
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await reader.open();
         expect(reader.state().run).toBe(salesRun);
     });
@@ -432,11 +310,11 @@ describe('opening a dashboard', () => {
             fake.refuse(new DashboardSourceError('refused', 'x', 404, code));
             const { copies, rows, key } = memoryCopies();
             rows.set(key('everyday', 'db1'), storedCopy());
-            const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+            const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
             await reader.open();
             expect(reader.state().refused?.code).toBe(code);
             expect(reader.state().dashboard).toBeNull();
-            expect(rows.size).toBe(0);
+            expect(rows.has(key('everyday', 'db1'))).toBe(false);
         }
     });
 
@@ -450,7 +328,7 @@ describe('opening a dashboard', () => {
             return { status: 'fresh', response: dashboard(version), tag: `W/"${version}"` };
         };
         fake.setVersion(4);
-        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1', spaceId: null });
+        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1' });
         await reader.open();
         expect(reads).toBe(2);
         expect(reader.state().dashboard?.dashboard.version).toBe(4);
@@ -460,7 +338,7 @@ describe('opening a dashboard', () => {
     it('shows no run while the definition and the run still disagree', async () => {
         const fake = fakeSource();
         fake.setRunVersion(9);
-        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1', spaceId: null });
+        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1' });
         await reader.open();
         expect(reader.state().run).toBeNull();
         expect(reader.state().running).toBe(false);
@@ -470,7 +348,7 @@ describe('opening a dashboard', () => {
 describe('refreshing and choosing', () => {
     it('pulls to refresh with `fresh: true`', async () => {
         const fake = fakeSource();
-        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1', spaceId: null });
+        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1' });
         await reader.open();
         await reader.refresh();
         expect(fake.calls.run.at(-1)).toMatchObject({ fresh: true });
@@ -485,7 +363,6 @@ describe('refreshing and choosing', () => {
             source: fake.source,
             copies: null,
             id: 'db1',
-            spaceId: null,
             setTimer: timers.setTimer,
             clearTimer: timers.clearTimer,
         });
@@ -513,7 +390,6 @@ describe('refreshing and choosing', () => {
             source: fake.source,
             copies: null,
             id: 'db1',
-            spaceId: null,
             setTimer: timers.setTimer,
             clearTimer: timers.clearTimer,
         });
@@ -544,7 +420,7 @@ describe('refreshing and choosing', () => {
                 ? { ...answer, response: { ...answer.response, state: { params: {}, open: { by_region: ['West'] } } } }
                 : answer;
         };
-        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1', spaceId: null });
+        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1' });
         await reader.open();
         await vi.waitFor(() => expect(fake.calls.detail).toHaveLength(1));
         expect(reader.state().open).toEqual({ by_region: ['West'] });
@@ -557,7 +433,6 @@ describe('refreshing and choosing', () => {
             source: fake.source,
             copies: null,
             id: 'db1',
-            spaceId: null,
             setTimer: timers.setTimer,
             clearTimer: timers.clearTimer,
         });
@@ -572,19 +447,19 @@ describe('refreshing and choosing', () => {
 describe('the list', () => {
     it('shows the stored list at once, then the server’s, which it keeps', async () => {
         const fake = fakeSource();
-        const { copies } = memoryCopies();
-        await copies.putList({ v: 1, kind: 'list', list: { schema: 1, dashboards: [] }, storedAt: 7 });
+        const { copies, putList, list } = memoryCopies();
+        putList([], 7);
         const states: string[] = [];
         const last = await readDashboardList(fake.source, copies, (state) => states.push(state.from), { now: () => 9 });
         expect(states).toEqual(['stored', 'server']);
         expect(last.list?.dashboards.map((row) => row.id)).toEqual(['db1']);
-        expect((await copies.readList())?.storedAt).toBe(9);
+        expect(list()).toMatchObject({ readAt: 9 });
     });
 
     it('keeps what shows offline, with its time, and drops it on a refusal', async () => {
         const fake = fakeSource();
-        const { copies } = memoryCopies();
-        await copies.putList({ v: 1, kind: 'list', list: { schema: 1, dashboards: [] }, storedAt: 7 });
+        const { copies, putList } = memoryCopies();
+        putList([], 7);
         fake.offline(true);
         const offline = await readDashboardList(fake.source, copies, () => {});
         expect(offline).toMatchObject({ from: 'stored', storedAt: 7, loading: false });
@@ -593,7 +468,7 @@ describe('the list', () => {
         fake.source.list = async () => {
             throw new DashboardSourceError('refused', 'x', 404, DASHBOARD_ROUTE_CODES.flagsUnavailable);
         };
-        const refused = await readDashboardList(fake.source, copies, () => {}, { shown: offline });
+        const refused = await readDashboardList(fake.source, copies, () => {});
         expect(refused.list).toBeNull();
         expect(refused.error?.code).toBe(DASHBOARD_ROUTE_CODES.flagsUnavailable);
     });
@@ -605,9 +480,10 @@ describe('review fixes (CB-452)', () => {
         const { copies, rows, key } = memoryCopies();
         rows.set(key('everyday', 'db1'), storedCopy({ ranAt: -RUN_REUSE_MS }));
         const release = fake.holdRuns();
-        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         const opening = reader.open();
         await vi.waitFor(() => expect(fake.calls.run).toHaveLength(1));
+        fake.refuse(new DashboardSourceError('refused', 'gone', 404, DASHBOARD_ROUTE_CODES.notFound));
         await copies.dropSpace('everyday');
         expect(reader.state().dashboard).toBeNull();
         expect(reader.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.forbidden);
@@ -622,7 +498,7 @@ describe('review fixes (CB-452)', () => {
     it('reopens offline with the settings the stored run ran with', async () => {
         const fake = fakeSource();
         const { copies, rows, key } = memoryCopies();
-        const first = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const first = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await first.open();
         first.choose('basis', 'accrual');
         await vi.waitFor(() => expect(first.state().run?.params).toMatchObject({ basis: 'accrual' }));
@@ -633,7 +509,7 @@ describe('review fixes (CB-452)', () => {
         expect(rows.get(key('everyday', 'db1'))?.dashboard.state?.params).toMatchObject({ basis: 'accrual' });
 
         fake.offline(true);
-        const again = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const again = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await again.open();
         expect(again.state().run?.params).toMatchObject({ basis: 'accrual' });
         expect(again.state().params).toMatchObject({ basis: 'accrual' });
@@ -646,7 +522,7 @@ describe('review fixes (CB-452)', () => {
         const { copies, rows, key } = memoryCopies();
         const accrual = { ...salesRun, params: { ...salesRun.params, basis: 'accrual' } };
         rows.set(key('everyday', 'db1'), storedCopy({ run: accrual }));
-        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await reader.open();
         expect(reader.state().params).toMatchObject({ basis: 'accrual' });
         reader.close();
@@ -654,7 +530,7 @@ describe('review fixes (CB-452)', () => {
 
     it('drops a row’s detail of another version, then reads the definition and runs again', async () => {
         const fake = fakeSource();
-        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1', spaceId: null });
+        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1' });
         await reader.open();
         expect(reader.state().run?.version).toBe(3);
         // Saved as version 4 after the phone read version 3: the detail answers 4.
@@ -670,7 +546,7 @@ describe('review fixes (CB-452)', () => {
 
     it('reads again only once for a detail that keeps answering another version', async () => {
         const fake = fakeSource();
-        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1', spaceId: null });
+        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1' });
         await reader.open();
         fake.setDetailVersion(9);
         reader.toggleRow('by_region', 'West');
@@ -679,26 +555,9 @@ describe('review fixes (CB-452)', () => {
         reader.close();
     });
 
-    it('shows nothing of a read whose Space was dropped while its copy was being written', async () => {
-        const fake = fakeSource();
-        const { copies, holdPuts, puts } = memoryCopies();
-        const release = holdPuts();
-        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
-        const opening = reader.open();
-        await vi.waitFor(() => expect(puts()).toBe(1));
-        await copies.dropSpace('everyday');
-        fake.offline(true);
-        release();
-        await opening;
-        expect(reader.state().dashboard).toBeNull();
-        expect(reader.state().run).toBeNull();
-        expect(reader.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.forbidden);
-        reader.close();
-    });
-
     it('keeps the shown run’s settings on its figures while a choice runs, then shows the choice with its run', async () => {
         const fake = fakeSource();
-        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1', spaceId: null });
+        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1' });
         await reader.open();
         const release = fake.holdRuns();
         reader.choose('basis', 'accrual');
@@ -720,7 +579,6 @@ describe('review fixes (CB-452)', () => {
             source: fake.source,
             copies: null,
             id: 'db1',
-            spaceId: null,
             setTimer: timers.setTimer,
             clearTimer: timers.clearTimer,
         });
@@ -749,7 +607,6 @@ describe('review fixes (CB-452)', () => {
             source: fake.source,
             copies: null,
             id: 'db1',
-            spaceId: null,
             setTimer: timers.setTimer,
             clearTimer: timers.clearTimer,
         });
@@ -777,14 +634,14 @@ describe('review fixes (CB-452)', () => {
         fake.offline(true);
         const { copies, rows, key } = memoryCopies();
         rows.set(key('everyday', 'db1'), storedCopy());
-        const read = copies.read;
-        copies.read = async (spaceId, id) => {
-            const copy = await read(spaceId, id);
+        const load = copies.load;
+        copies.load = async (id) => {
+            const copy = await load(id);
             // The Space goes after the copy was read, before the reader shows it.
             await copies.dropSpace('everyday');
             return copy;
         };
-        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await reader.open();
         expect(reader.state().dashboard).toBeNull();
         expect(reader.state().run).toBeNull();
@@ -795,7 +652,7 @@ describe('review fixes (CB-452)', () => {
 
     it('leaves a Space dropped while the list is read out of the list shown and kept', async () => {
         const fake = fakeSource();
-        const { copies } = memoryCopies();
+        const { copies, list: kept } = memoryCopies();
         const list = fake.source.list;
         fake.source.list = async () => {
             const answer = await list();
@@ -804,7 +661,7 @@ describe('review fixes (CB-452)', () => {
         };
         const state = await readDashboardList(fake.source, copies, () => {});
         expect(state.list?.dashboards).toEqual([]);
-        expect((await copies.readList())?.list.dashboards).toEqual([]);
+        expect(kept()?.rows).toEqual([]);
     });
 
     it('changes one setting from the ones shown, never resetting another to its default', async () => {
@@ -813,7 +670,7 @@ describe('review fixes (CB-452)', () => {
         const { copies, rows, key } = memoryCopies();
         const ytd = { ...salesRun, params: { ...salesRun.params, period: 'ytd' } };
         rows.set(key('everyday', 'db1'), storedCopy({ run: ytd, asked: ytd.params }));
-        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await reader.open();
         expect(reader.state().params).toMatchObject({ period: 'ytd' });
         fake.offline(false);
@@ -830,7 +687,7 @@ describe('review fixes (CB-452)', () => {
         const { copies, rows, key } = memoryCopies();
         const ytd = { ...salesRun, params: { ...salesRun.params, period: 'ytd' } };
         rows.set(key('everyday', 'db1'), storedCopy({ run: ytd, asked: ytd.params }));
-        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await reader.open();
         reader.choose('basis', 'accrual');
         await vi.waitFor(() => expect(reader.state().running).toBe(false));
@@ -855,7 +712,7 @@ describe('review fixes (CB-452)', () => {
             key('everyday', 'db1'),
             storedCopy({ tag: 'W/"old"', dashboard: dashboard(3, { params: {}, open: { by_region: ['West'] } }) }),
         );
-        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await reader.open();
         // Collapsed on the web: the server's empty list wins over the copy's.
         expect(reader.state().open.by_region ?? []).toEqual([]);
@@ -874,7 +731,6 @@ describe('review fixes (CB-452)', () => {
             source: fake.source,
             copies: null,
             id: 'db1',
-            spaceId: null,
             setTimer: timers.setTimer,
             clearTimer: timers.clearTimer,
         });
@@ -904,7 +760,7 @@ describe('review fixes (CB-452)', () => {
             key('everyday', 'db1'),
             storedCopy({ dashboard: dashboard(3, { params: {}, open: { by_region: ['West'] } }) }),
         );
-        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await reader.open();
         expect(reader.state().open).toEqual({ by_region: ['West'] });
         await vi.waitFor(() => expect(reader.state().details[detailKey('by_region', 'West')]?.status).toBe('failed'));
@@ -922,7 +778,6 @@ describe('review fixes (CB-452)', () => {
                 source: fake.source,
                 copies,
                 id: 'db1',
-                spaceId: 'everyday',
                 setTimer: timers.setTimer,
                 clearTimer: timers.clearTimer,
             });
@@ -973,7 +828,6 @@ describe('review fixes (CB-452)', () => {
                 source: fake.source,
                 copies,
                 id: 'db1',
-                spaceId: 'everyday',
                 setTimer: timers.setTimer,
                 clearTimer: timers.clearTimer,
             });
@@ -1004,7 +858,7 @@ describe('review fixes (CB-452)', () => {
         const fake = fakeSource();
         const { copies } = memoryCopies();
         const open = async () => {
-            const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+            const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
             await reader.open();
             return reader;
         };
@@ -1027,13 +881,13 @@ describe('review fixes (CB-452)', () => {
     it('finds a link’s copy kept without the list, and a refusal drops it', async () => {
         const fake = fakeSource();
         const { copies, rows, key } = memoryCopies();
-        const first = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const first = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await first.open();
         first.close();
         expect(rows.has(key('everyday', 'db1'))).toBe(true);
 
         fake.offline(true);
-        const offline = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: undefined });
+        const offline = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await offline.open();
         expect(offline.state().dashboard?.dashboard.spaceId).toBe('everyday');
         offline.close();
@@ -1042,7 +896,7 @@ describe('review fixes (CB-452)', () => {
         fake.source.read = async () => {
             throw new DashboardSourceError('refused', 'gone', 404, DASHBOARD_ROUTE_CODES.notFound);
         };
-        const refused = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: undefined });
+        const refused = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await refused.open();
         expect(refused.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.notFound);
         expect(rows.has(key('everyday', 'db1'))).toBe(false);
@@ -1052,7 +906,7 @@ describe('review fixes (CB-452)', () => {
     it('drops what shows and the copy when a row’s detail is refused for the dashboard', async () => {
         const fake = fakeSource();
         const { copies, rows, key } = memoryCopies();
-        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await reader.open();
         expect(rows.has(key('everyday', 'db1'))).toBe(true);
         fake.source.detail = async () => {
@@ -1069,7 +923,7 @@ describe('review fixes (CB-452)', () => {
     it('drops what shows and the copy when a run is refused, with no read first', async () => {
         const fake = fakeSource();
         const { copies, rows, key } = memoryCopies();
-        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await reader.open();
         const reads = fake.calls.read.length;
         fake.source.run = async () => {
@@ -1090,7 +944,6 @@ describe('review fixes (CB-452)', () => {
             source: fake.source,
             copies: null,
             id: 'db1',
-            spaceId: null,
             setTimer: timers.setTimer,
             clearTimer: timers.clearTimer,
         });
@@ -1112,7 +965,7 @@ describe('review fixes (CB-452)', () => {
     it('keeps this visit’s toggled rows in the copy over a fresh read', async () => {
         const fake = fakeSource();
         const { copies, rows, key } = memoryCopies();
-        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await reader.open();
         reader.toggleRow('by_region', 'East');
         fake.setVersion(4);
@@ -1125,7 +978,7 @@ describe('review fixes (CB-452)', () => {
     it('applies nothing of a definition read begun before a refusal cleared the dashboard', async () => {
         const fake = fakeSource();
         const { copies, rows, key } = memoryCopies();
-        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await reader.open();
         // A refresh's read waits; meanwhile a row's detail is refused for the dashboard.
         let answerRead = () => {};
@@ -1154,7 +1007,7 @@ describe('review fixes (CB-452)', () => {
     it('drops the dashboard when a closed row’s detail comes back refused for it', async () => {
         const fake = fakeSource();
         const { copies, rows, key } = memoryCopies();
-        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await reader.open();
         let refuse = () => {};
         fake.source.detail = () =>
@@ -1170,10 +1023,13 @@ describe('review fixes (CB-452)', () => {
         reader.close();
     });
 
-    it('drops the dashboard when a superseded run comes back refused for it', async () => {
+    it.each([
+        ['drops the dashboard when a superseded run is refused and so is the read after it', true],
+        ['keeps the dashboard when a superseded run is refused and the read after it isn’t', false],
+    ])('%s', async (_name, gone) => {
         const fake = fakeSource();
         const { copies, rows, key } = memoryCopies();
-        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await reader.open();
         const run = fake.source.run;
         let refuse = () => {};
@@ -1191,7 +1047,21 @@ describe('review fixes (CB-452)', () => {
         reader.choose('basis', 'cash');
         await vi.waitFor(() => expect(reader.state().running).toBe(false));
         expect(reader.state().dashboard).not.toBeNull();
+        // The newer run was answered after this one was asked, so the refusal may be old: a read says.
+        const read = vi.fn(fake.source.read);
+        fake.source.read = gone
+            ? read.mockRejectedValue(new DashboardSourceError('refused', 'no', 403, DASHBOARD_ROUTE_CODES.forbidden))
+            : read;
         refuse();
+        await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+        if (!gone) {
+            await new Promise((resolve) => setImmediate(resolve));
+            expect(reader.state()).toMatchObject({ refused: null, running: false });
+            expect(reader.state().dashboard).not.toBeNull();
+            expect(rows.has(key('everyday', 'db1'))).toBe(true);
+            reader.close();
+            return;
+        }
         await vi.waitFor(() => expect(reader.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.forbidden));
         expect(reader.state().dashboard).toBeNull();
         expect(rows.has(key('everyday', 'db1'))).toBe(false);
@@ -1206,7 +1076,6 @@ describe('review fixes (CB-452)', () => {
             source: fake.source,
             copies,
             id: 'db1',
-            spaceId: 'everyday',
             setTimer: timers.setTimer,
             clearTimer: timers.clearTimer,
         });
@@ -1235,7 +1104,7 @@ describe('review fixes (CB-452)', () => {
         fake.source.run = async () => {
             throw new DashboardSourceError('refused', 'slow down', 429);
         };
-        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await reader.open();
         expect(reader.state().error?.status).toBe(429);
         expect(reader.state().run).not.toBeNull();
@@ -1247,16 +1116,16 @@ describe('review fixes (CB-452)', () => {
 
     it('drops the stored list on a refusal, so reopening offline shows none, and with the flag off every copy', async () => {
         const fake = fakeSource();
-        const { copies, rows, key } = memoryCopies();
+        const { copies, rows, key, list } = memoryCopies();
         rows.set(key('everyday', 'db1'), storedCopy());
         expect((await readDashboardList(fake.source, copies, () => {})).list).not.toBeNull();
-        expect(await copies.readList()).not.toBeNull();
+        expect(list()?.rows).toHaveLength(1);
         fake.source.list = async () => {
             throw new DashboardSourceError('refused', 'off', 404, DASHBOARD_ROUTE_CODES.flagsUnavailable);
         };
         expect((await readDashboardList(fake.source, copies, () => {})).list).toBeNull();
-        expect(await copies.readList()).toBeNull();
-        expect(rows.size).toBe(0);
+        expect(list()?.rows).toBeNull();
+        expect(rows.has(key('everyday', 'db1'))).toBe(false);
         fake.offline(true);
         fake.source.list = async () => {
             throw new DashboardSourceError('offline', 'no answer');
@@ -1276,7 +1145,7 @@ describe('review fixes (CB-452)', () => {
             storedCopy({ ranAt: -RUN_REUSE_MS, run: { ...salesRun, params: { ...salesRun.params, period: 'ytd' } } }),
         );
         fake.offline(true);
-        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await reader.open();
         expect(reader.state().params).toMatchObject({ period: 'ytd' });
         fake.offline(false);
@@ -1288,7 +1157,7 @@ describe('review fixes (CB-452)', () => {
 
     it('shows and keeps nothing of a list read begun before a refusal', async () => {
         const fake = fakeSource();
-        const { copies } = memoryCopies();
+        const { copies, list: kept } = memoryCopies();
         const list = fake.source.list;
         let release: (() => void) | null = null;
         fake.source.list = async () => {
@@ -1309,7 +1178,7 @@ describe('review fixes (CB-452)', () => {
         await first;
         expect(shown.at(-1)?.list).toBeNull();
         expect(shown.at(-1)?.error?.code).toBe(DASHBOARD_ROUTE_CODES.flagsUnavailable);
-        expect(await copies.readList()).toBeNull();
+        expect(kept()?.rows).toBeNull();
     });
 
     it('keeps the settings shown on a pull to refresh that reads a newer definition', async () => {
@@ -1320,7 +1189,7 @@ describe('review fixes (CB-452)', () => {
             storedCopy({ ranAt: -RUN_REUSE_MS, run: { ...salesRun, params: { ...salesRun.params, period: 'ytd' } } }),
         );
         fake.offline(true);
-        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await reader.open();
         expect(reader.state().params).toMatchObject({ period: 'ytd' });
         fake.offline(false);
@@ -1334,8 +1203,8 @@ describe('review fixes (CB-452)', () => {
 
     it('clears an open dashboard and keeps none of its run when the list says dashboards are off', async () => {
         const fake = fakeSource();
-        const { copies, rows } = memoryCopies();
-        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: null });
+        const { copies, rows, key } = memoryCopies();
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         // The dashboard's first run waits while the list is refused.
         const release = fake.holdRuns();
         const opening = reader.open();
@@ -1343,15 +1212,36 @@ describe('review fixes (CB-452)', () => {
         fake.source.list = async () => {
             throw new DashboardSourceError('refused', 'off', 404, DASHBOARD_ROUTE_CODES.flagsUnavailable);
         };
+        fake.refuse(new DashboardSourceError('refused', 'off', 404, DASHBOARD_ROUTE_CODES.flagsUnavailable));
         await readDashboardList(fake.source, copies, () => {});
         expect(reader.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.flagsUnavailable);
-        expect(rows.size).toBe(0);
+        expect(rows.has(key('everyday', 'db1'))).toBe(false);
         release();
         await opening;
         await new Promise((resolve) => setTimeout(resolve, 0));
-        expect(rows.size).toBe(0);
+        expect(rows.has(key('everyday', 'db1'))).toBe(false);
         expect(reader.state().dashboard).toBeNull();
         expect(reader.state().run).toBeNull();
+        reader.close();
+    });
+
+    it('reads a dashboard again when a run asked for before it was refused is answered after', async () => {
+        const fake = fakeSource();
+        const { copies } = memoryCopies();
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
+        const release = fake.holdRuns();
+        const opening = reader.open();
+        await vi.waitFor(() => expect(fake.calls.run).toHaveLength(1));
+        // Refused for a moment, then the person's again: only the run, sent before, says so.
+        const refused = new DashboardSourceError('refused', 'gone', 404, DASHBOARD_ROUTE_CODES.notFound);
+        copies.hear({ kind: 'refused', id: 'db1' }, copies.ask(), { refused });
+        expect(reader.state()).toMatchObject({ dashboard: null, refused });
+        release();
+        await opening;
+        await vi.waitFor(() => expect(reader.state().run).not.toBeNull());
+        expect(reader.state()).toMatchObject({ refused: null, dashboard: { dashboard: { version: 3 } } });
+        // The figures are a new run's, not the one from before the refusal.
+        expect(fake.calls.run).toHaveLength(2);
         reader.close();
     });
 
@@ -1363,7 +1253,7 @@ describe('review fixes (CB-452)', () => {
             storedCopy({ ranAt: -RUN_REUSE_MS, run: { ...salesRun, params: { ...salesRun.params, period: 'ytd' } } }),
         );
         fake.offline(true);
-        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await reader.open();
         expect(reader.state().params).toMatchObject({ period: 'ytd' });
         fake.offline(false);
@@ -1381,7 +1271,7 @@ describe('review fixes (CB-452)', () => {
     it('clears every reader of a dashboard one of them lost, and keeps none of their runs', async () => {
         const fake = fakeSource();
         const { copies, rows, key } = memoryCopies();
-        const first = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const first = createDashboardReader({ source: fake.source, copies, id: 'db1' });
         await first.open();
         // A second screen of it (another tab) runs, held, while the first is refused.
         const release = fake.holdRuns();
@@ -1389,7 +1279,6 @@ describe('review fixes (CB-452)', () => {
             source: fake.source,
             copies,
             id: 'db1',
-            spaceId: 'everyday',
             // Later than the first's run is reused for: it runs again.
             now: () => Date.now() + 10 * RUN_REUSE_MS,
         });
@@ -1398,6 +1287,7 @@ describe('review fixes (CB-452)', () => {
         fake.source.detail = async () => {
             throw new DashboardSourceError('refused', 'gone', 404, DASHBOARD_ROUTE_CODES.notFound);
         };
+        fake.refuse(new DashboardSourceError('refused', 'gone', 404, DASHBOARD_ROUTE_CODES.notFound));
         first.toggleRow('by_region', 'West');
         await vi.waitFor(() => expect(first.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.notFound));
         expect(second.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.notFound);
@@ -1445,7 +1335,7 @@ describe('review fixes (CB-452)', () => {
 
     it('settles a row with Retry when the read again a newer detail asks for fails', async () => {
         const fake = fakeSource();
-        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1', spaceId: null });
+        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1' });
         await reader.open();
         fake.setDetailVersion(4);
         // The detail answers; the definition's read again gets no answer.
