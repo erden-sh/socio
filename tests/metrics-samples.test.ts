@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it, onTestFinished } from 'vitest';
 
 import { sqliteData } from '@socio/data/open';
+import type { EmptyReason } from '@socio/shared/dataset-query/result';
 
 import type { StoredSample } from '../src/server/metrics/domain/samples.js';
 import { SqliteMetrics } from '../src/server/metrics/infra/sqlite/metrics.js';
@@ -32,12 +33,12 @@ function store() {
     return { db, metrics: new SqliteMetrics(data), samples: new SqliteMetricSamples(data) };
 }
 const read = { versionId: 'v1', day: '2026-11-30', datasetId: 'ds_acme', takenAt: 5, timeZone: 'America/New_York' };
-const whole = (value: number | string | null, extra: Partial<typeof read> = {}): StoredSample => ({
+const whole = (value: number | string | null, extra: Partial<typeof read> = {}, why?: EmptyReason): StoredSample => ({
     ...read,
     split: '',
     ...extra,
     state: 'taken',
-    figure: { value },
+    figure: { value, ...(why ? { why } : {}) },
     groups: null,
 });
 const without = (state: Exclude<StoredSample['state'], 'taken'>, extra: Partial<typeof read> = {}): StoredSample => ({
@@ -79,7 +80,7 @@ it('reads a version’s days in order, whole or by a split, and leaves a missed 
     };
     // Past 2^53 a figure is its digits, and an empty one says why.
     const large = whole('9007199254740993', { day: '2026-11-28' });
-    const empty: StoredSample = { ...whole(null, { day: '2026-12-01' }), figure: { value: null, why: 'no_level' } };
+    const empty = whole(null, { day: '2026-12-01' }, 'no_level');
     for (const sample of [empty, byRegion, whole(42), large, whole(1, { versionId: 'v2' })]) {
         await samples.record(sample);
     }
