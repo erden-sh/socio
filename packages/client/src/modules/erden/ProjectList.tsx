@@ -136,7 +136,6 @@ export function ProjectList() {
             module={MODULE_IDS.erden}
             title={t('erden:title')}
             description={t('erden:subtitle')}
-            measure="reading"
             actions={
                 admin &&
                 !!lists?.current.length && (
