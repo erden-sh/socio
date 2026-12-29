@@ -297,7 +297,6 @@ const storedField = (row: FieldSettingRow): StoredFieldSetting => ({
     version: row.version,
     declaredBy: row.declaredBy,
 });
-/** What saving a field setting answered (CB-451): the saved field, or a refusal with its status. */
 
 /** A manifest's analytical table as `POST …/tables` takes it (CB-387). */
 function declaredAnalyticalInput(declared: PluginDatasetTable) {

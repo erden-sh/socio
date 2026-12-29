@@ -38,11 +38,17 @@ async function world() {
         audit: () => {},
         workspaceTimeZone: () => 'UTC',
         now: () => NOW,
+        onDashboard: async (reader, { metric, version }) =>
+            reader.userId === 'bob' && f.onBobsDashboard.some((p) => p.metric === metric && p.version === version),
     });
     const { time: _, exclude: _e, ...rest } = flowMetric(f.sales, 'open_orders', { kind: 'balance', dimensions: [] });
     await published(f, { ...rest, measures: [{ name: 'open', op: 'sum', field: 'amount_cents' }], value: 'open' });
     const versionId = await f.service.versionId('alice', { metric: 'open_orders', version: 1 });
-    const keep = (day: string, value: number | 'failed' | 'owner_left', of: { datasetId?: string } = {}) =>
+    const keep = (
+        day: string,
+        value: number | 'failed' | 'owner_left',
+        of: { datasetId?: string; versionId?: string } = {},
+    ) =>
         f.samples.record({
             versionId,
             day,
@@ -114,6 +120,36 @@ it('gives a published level’s past from its samples, and today’s from its da
     expect(days.series!.map(({ value, empty }) => empty ?? value)).toEqual([120, 700, 'no_dates']);
 });
 
+it('says of a past figure too that the amounts it lacks couldn’t be counted', async () => {
+    const f = await world();
+    const { time: _, exclude: _e, ...rest } = flowMetric(f.sales, 'open_by_kind', { kind: 'balance', dimensions: [] });
+    const kinds = ['charge', 'b', 'c', 'd', 'e', 'f', 'g'];
+    const measures = kinds.map((value, i) => ({
+        name: `m${i}`,
+        op: 'sum',
+        field: 'amount_cents',
+        where: { field: 'kind', op: 'is', value },
+    }));
+    await published(f, { ...rest, measures, value: { add: measures.map(({ name }) => name) } });
+    const versionId = await f.service.versionId('alice', { metric: 'open_by_kind', version: 1 });
+    await f.keep('2026-11-30', 100, { versionId });
+    const now = await f.ask(between('2026-12-01', '2026-12-10'), undefined, 'open_by_kind');
+    expect(now).toMatchObject({ value: 700, amountsUnchecked: true });
+    const november = between('2026-11-01', '2026-11-30');
+    expect(await f.ask(november, 'month', 'open_by_kind')).toMatchObject({ value: 100, amountsUnchecked: true });
+    // One whose amounts are counted says nothing of it.
+    await f.keep('2026-11-30', 100);
+    expect(await f.ask(november)).not.toHaveProperty('amountsUnchecked');
+    const pin = (metric: string) => ({ metric, version: 1 });
+    await published(f, flowMetric(f.sales));
+    await stored(f, {
+        ...ratioMetric(1, { metric: 'turnover', numerator: pin('gross_sales'), denominator: pin('open_by_kind') }),
+        comparedBecause: 'How much of what is open was paid.',
+    });
+    await publishAsIs(f, 'turnover');
+    expect(await f.ask(november, undefined, 'turnover')).toMatchObject({ value: 5, amountsUnchecked: true });
+});
+
 it('divides by what the level was at the end of each step, and says the day', async () => {
     const f = await world();
     await published(f, flowMetric(f.sales));
@@ -141,7 +177,11 @@ it('tells nobody a past figure of data they can’t read now, or of another data
     await f.share(f.sales, false);
     await expect(f.ask(november, undefined, 'open_orders', 'bob')).rejects.toMatchObject({ status: 404 });
     f.onBobsDashboard.push({ metric: 'open_orders', version: 1 });
-    await expect(f.service.query('bob', 'open_orders', { range: november })).rejects.toMatchObject({ status: 404 });
+    // A dashboard shows him the metric, never its figures, past ones included.
+    await expect(f.ask(november, undefined, 'open_orders', 'bob')).rejects.toMatchObject({
+        status: 403,
+        code: 'metrics.no_data',
+    });
     await f.keep('2026-10-31', 90, { datasetId: f.ledger });
     expect(await f.ask(between('2026-10-01', '2026-10-31'))).toMatchObject({ value: null, empty: 'not_sampled' });
     await f.declare(f.sales, 'amount_cents', { kind: 'currency', settings: { currency: 'EUR', minorUnits: true } }, 1);

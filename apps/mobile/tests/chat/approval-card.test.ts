@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 import { APPROVAL_STATUSES, type ApprovalView } from '@socio/shared/approvals';
+import { columnUnitText } from '@socio/shared/metrics/column-unit';
 import type { AppAccessCard, AppActionCard } from '@socio/shared/socio-access';
 
 import {
@@ -42,6 +43,7 @@ import {
 } from '../../src/chat/approval-card';
 import { SEE_IN_APPROVALS } from '../../src/chat/cards';
 import { OPEN_IN_APPROVALS_LINE } from '../../src/chat/chat-view';
+import { appPathOf, linkTarget } from '../../src/chat/markdown-links';
 import { en, enView } from '../helpers/words';
 
 // The approval card and bar in a chat, in words and roles, over the approvals'
@@ -309,6 +311,25 @@ describe('the card', () => {
             expect(en(unknown.lines.at(-1)!.text)).toMatch(/^Couldn’t check/);
             expect(unknown.link).toBeNull();
         }
+    });
+
+    it('says where the app changes a column back, and opens the dataset in the app', () => {
+        const values = { dataset: 'Acme sales', table: 'payments', column: 'amount' };
+        const unit = { ...values, kind: 'currency' as const, currency: 'USD', minorUnits: true };
+        const body = approvalBody(
+            view('a', {
+                ...columnUnitText(unit),
+                words: { code: 'column.unit', values: unit },
+                affects: { link: '/data/datasets/d1?table=payments', dashboards: [], more: 0 },
+            }),
+        );
+        const lines = body.lines.map((line) => en(line.text));
+        expect(lines[2]).toBe(
+            'You can change it back any time: open the table in the app, then More (⋯) and Field settings.',
+        );
+        expect(lines.join()).not.toContain('below the rows');
+        expect(lines[0]).toContain('$12.50');
+        expect(appPathOf(linkTarget(body.link!, 'https://acme.example.com')!)).toBe('/data/datasets/d1');
     });
 
     it('shows an action’s parameters as text, always says it is cut, whole and indented once complete', () => {

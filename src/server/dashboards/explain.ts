@@ -1,0 +1,220 @@
+import type { DashboardDefinition, ReadDefinition } from '@socio/shared/dashboards/definition';
+/**
+ * What `POST /dashboards/:id/explain` reads: the block's own plan
+ * (`MetricPlan`) once more, whole instead of by its steps and splits, with a
+ * count of the rows behind each measure. The figure and its parts are of one
+ * query, and `mergeMetricResults` makes the figure as it makes the block's,
+ * so they are the same number by the same rules.
+ */
+import {
+    EXPLAIN_LIMITS,
+    type ExplainedFigure,
+    type ExplainedLeftOut,
+    type ExplainedMetric,
+    type ExplainedRead,
+} from '@socio/shared/dashboards/explain';
+import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-expand';
+import { mergeMetricResults } from '@socio/shared/dashboards/metric-merge';
+import { bothFilters, type MetricQueryForm } from '@socio/shared/dashboards/metric-refs';
+import { resolveBlockQuery, type ParamValues, type ResolveContext } from '@socio/shared/dashboards/resolve';
+import type { SpecCell, SpecColumn, SpecResult } from '@socio/shared/dataset-query/result';
+import type { BaseMeasure, FilterNode } from '@socio/shared/dataset-query/spec';
+import { fitsQuery, readFigure } from '@socio/shared/metrics/figure';
+import type { AmountUnit, ResolvedPart } from '@socio/shared/metrics/units';
+
+import type { DataReader, DataSpecsShape } from '../dataspace/contract.js';
+import type { MetricStanding, UsedMetric } from '../metrics/contract.js';
+
+import type { NotRun } from './metric-reads.js';
+import type { DashboardRuns, RunHow } from './runs.js';
+
+interface Explaining {
+    def: ReadDefinition;
+    values: ParamValues;
+    ctx: ResolveContext;
+    plan: MetricPlan;
+    /** The block's query as it is written, for what it filters by. */
+    query: MetricQueryForm;
+    metric: string;
+    used: UsedMetric;
+}
+
+export const explainedMetric = (standing: MetricStanding, { definition, unit }: ResolvedPart): ExplainedMetric => ({
+    metric: definition.metric,
+    version: standing.version,
+    label: definition.label,
+    meaning: definition.meaning,
+    unit,
+    ownerUserId: standing.ownerUserId,
+});
+
+/** What a measure's column holds, by its field's settings. */
+const unitOf = (column: SpecColumn | undefined): AmountUnit =>
+    column?.kind === 'currency' && column.currency
+        ? { unit: 'money', currency: column.currency, minorUnits: !!column.minorUnits }
+        : { unit: column?.kind === 'percent' ? 'percent' : 'number' };
+
+const wholeRow = (result: SpecResult): Readonly<Record<string, SpecCell>> =>
+    result.totals ?? result.rows[0]?.values ?? {};
+const countIn = (row: Readonly<Record<string, SpecCell>>, name: string | undefined) =>
+    name === undefined ? null : Number(row[name] ?? 0);
+
+/** `read` over everything the block shows, and by measure what counts its rows. */
+function whole(read: MetricRead, measures: readonly BaseMeasure[], verified: FilterNode | undefined) {
+    const { groupBy: _, time, ...query } = read.query as MetricRead['query'] & { time?: { field: unknown } };
+    const own = (query.measures ?? []) as BaseMeasure[];
+    const taken = new Set(own.map(({ name }) => name));
+    // A sum has its count already (`rowCounts`), and a count is one. The others get one while there is room.
+    const counted = new Map<string, string>(read.coarse ? [] : Object.entries(read.rows));
+    const more: BaseMeasure[] = [];
+    for (const { name, op, field: _field, ...of } of measures) {
+        if (op === 'count') {
+            counted.set(name, name);
+        } else if (!counted.has(name)) {
+            let count = `rows_of_${more.length + 1}`;
+            while (taken.has(count)) {
+                count += '_';
+            }
+            const one: BaseMeasure = { name: count, op: 'count', ...of };
+            if (fitsQuery([...own, ...more, one], [query.filter, verified])) {
+                more.push(one);
+                counted.set(name, count);
+            }
+        }
+    }
+    return {
+        counted,
+        read: {
+            ...read,
+            query: { ...query, measures: [...own, ...more], ...(time ? { time: { field: time.field } } : {}) },
+        } as MetricRead,
+    };
+}
+
+export async function explainFigure(
+    runs: Pick<DashboardRuns, 'query'>,
+    specs: Pick<DataSpecsShape, 'sources'>,
+    who: DataReader,
+    { def, values, ctx, plan, query, metric, used }: Explaining,
+    how: RunHow,
+): Promise<ExplainedFigure | NotRun> {
+    const figure = plan.figures.find((one) => one.metric === metric)!;
+    const { definition, parts } = used.metric;
+    const mine: Array<{ place: number; part: ResolvedPart; standing: MetricStanding }> =
+        'read' in figure
+            ? [{ place: figure.read, part: used.metric, standing: used.standing }]
+            : [
+                  { place: figure.numerator, part: parts!.numerator, standing: used.parts[0]! },
+                  { place: figure.denominator, part: parts!.denominator, standing: used.parts[1]! },
+              ];
+    /** A source's own filter counts toward its queries' limits too. */
+    const verifiedOf = (read: MetricRead) =>
+        (def as DashboardDefinition).sources[read.query.source]?.verified as FilterNode | undefined;
+    // The block's other metrics too: whether they have rows decides whether this one, without any, is 0.
+    const wholes = plan.reads.map((read, i) =>
+        whole(read, mine.find(({ place }) => place === i)?.part.definition.measures ?? [], verifiedOf(read)),
+    );
+    const ask = (read: MetricRead) => runs.query(who, def, read.query, values, ctx, how, { figure: read.figure });
+    const answers = await Promise.all(wholes.map(({ read }) => ask(read)));
+    const refused = answers.filter((answer) => answer.status !== 'ok');
+    if (refused.length) {
+        return refused.find(({ status }) => status === 'no_access') ?? refused[0]!;
+    }
+    const results = answers.flatMap((answer) => (answer.status === 'ok' ? [answer.result] : []));
+
+    /** The rows each exclusion leaves out of what the block shows. */
+    const leftOutOf = async (read: MetricRead, part: ResolvedPart): Promise<ExplainedLeftOut[] | NotRun> => {
+        const out: ExplainedLeftOut[] = [];
+        for (const [i, { label, when }] of (part.definition.exclude ?? []).entries()) {
+            const both = bothFilters(when, query.filter);
+            const { measures } = read.query as unknown as { measures: BaseMeasure[] };
+            let name = 'left_out';
+            while (measures.some((one) => one.name === name)) {
+                name += '_';
+            }
+            const counting: BaseMeasure[] = [...measures, { name, op: 'count' }];
+            // More than one query may ask for, or too many exclusions to count each.
+            if (both.tooLong || i >= EXPLAIN_LIMITS.leftOut || !fitsQuery(counting, [both.filter, verifiedOf(read)])) {
+                out.push({ label, rows: null, value: null });
+                continue;
+            }
+            const answer = await ask({
+                ...read,
+                query: { ...read.query, measures: counting, filter: both.filter! },
+            });
+            if (answer.status !== 'ok') {
+                return answer;
+            }
+            const row = wholeRow(answer.result);
+            const { value } = readFigure(read.metric, read.kind, read, row);
+            out.push({ label, rows: countIn(row, name), value });
+        }
+        return out;
+    };
+
+    const names = new Map(specs.sources(who).map(({ id, name }) => [id, name]));
+    const reads: ExplainedRead[] = [];
+    for (const { place, part, standing } of mine) {
+        const { read, counted } = wholes[place]!;
+        const result = results[place]!;
+        const leftOut = await leftOutOf(read, part);
+        if (!Array.isArray(leftOut)) {
+            return leftOut;
+        }
+        const row = wholeRow(result);
+        const { value, why, missing } = readFigure(read.metric, read.kind, read, row);
+        const { source, time, measures = [] } = part.definition;
+        // A plugin's source has no metrics yet (`metricQuery`).
+        const { dataset, table } = source as { dataset: string; table: string };
+        reads.push({
+            ...explainedMetric(standing, part),
+            kind: read.kind,
+            value,
+            ...(why ? { empty: why } : {}),
+            ...(missing ? { missing } : {}),
+            arithmetic: read.value,
+            measures: measures.map(({ name, op }) => ({
+                name,
+                op,
+                value: row[name] ?? null,
+                unit: unitOf(result.columns.find((column) => column.name === name)),
+                rows: countIn(row, counted.get(name)),
+            })),
+            data: { dataset, name: names.get(dataset) ?? dataset, table },
+            datedBy: time ? (typeof time.field === 'string' ? [time.field] : time.field.coalesce) : [],
+            leftOut,
+            definition: part.definition,
+        });
+    }
+
+    const { compare: _, bucket: _bucket, ...rest } = plan;
+    const merged = mergeMetricResults(
+        { ...rest, reads: wholes.map(({ read }) => read), splits: [], sort: [] },
+        results.map((result) => ({ ...result, totals: wholeRow(result) })),
+    );
+    const narrowed = query.filter
+        ? resolveBlockQuery(
+              def as DashboardDefinition,
+              { source: plan.reads[0]!.query.source, filter: query.filter },
+              values,
+              ctx,
+          )
+        : undefined;
+    const { window, totalsEmpty, totalsMissing } = merged;
+    return {
+        status: 'ok',
+        value: merged.totals?.[metric] ?? null,
+        ...(totalsEmpty?.[metric] ? { empty: totalsEmpty[metric] } : {}),
+        ...(totalsMissing?.[metric] ? { missing: totalsMissing[metric] } : {}),
+        ...(merged.amountsUnchecked?.includes(metric) ? { amountsUnchecked: true as const } : {}),
+        range: window
+            ? { from: window.from, to: window.to, ...(window.partial ? { partial: true as const } : {}) }
+            : null,
+        ...(reads.some(({ kind }) => kind === 'balance') ? { asOf: merged.today } : {}),
+        timeZone: merged.timeZone,
+        ...(narrowed?.ok && narrowed.spec.filter ? { filter: narrowed.spec.filter } : {}),
+        reads,
+        ...(definition.kind === 'ratio' ? { definition } : {}),
+        at: merged.at,
+    };
+}

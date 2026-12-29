@@ -21,6 +21,7 @@ import {
     metricsWorld,
     NOT_FOUND,
     problems,
+    publishAll,
     published,
     publishMetric as publish,
     ratioMetric as rate,
@@ -151,7 +152,7 @@ it('keeps a published ratio over its parts, also when publishing records another
     const before = (await f.repo.get('refund_rate'))!.versions[0]!.parts;
     f.db.prepare(`UPDATE metric_revisions SET unit = '{"unit":"count"}' WHERE metric = 'refund_rate'`).run();
     const pins = ['refund_rate', 'refunds', 'gross_sales'].map((metric) => ({ metric, version: 1 }));
-    await (await f.service.preparePublish('alice', pins)).commit();
+    await publishAll(f, pins);
     const now = (await f.repo.get('refund_rate'))!.versions[0]!;
     expect(now).toMatchObject({ unit: { unit: 'percent' }, parts: before });
     expect(Object.values(before!).every(Boolean)).toBe(true);
@@ -164,11 +165,12 @@ it('gives a dashboard the id of what it pins, and takes back no other version', 
     const pin = { metric: 'gross_sales', version: 1 };
     const versionId = await f.service.versionId('alice', pin);
     await expect(f.service.versionId('bob', pin)).rejects.toMatchObject(NOT_FOUND);
-    expect((await f.service.preparePublish('alice', [{ ...pin, versionId }])).drafts).toEqual([pin]);
     await f.service.discard('alice', 'gross_sales', { version: 1, baseRevision: 1 });
     await make(f, other(flow(f.sales)));
-    await expect(f.service.preparePublish('alice', [{ ...pin, versionId }])).rejects.toMatchObject(NOT_FOUND);
-    expect(await f.service.versionId('alice', pin)).not.toBe(versionId);
+    await expect(publishAll(f, [{ ...pin, versionId }])).rejects.toMatchObject(NOT_FOUND);
+    const now = await f.service.versionId('alice', pin);
+    expect(now).not.toBe(versionId);
+    expect(await publishAll(f, [{ ...pin, versionId: now }])).toEqual([pin]);
 });
 
 it('answers no id, and takes none', async () => {

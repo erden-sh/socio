@@ -393,7 +393,14 @@ export function metricFilter(
     { exclude }: MetricDefinition,
     block: FilterNode | undefined,
 ): { filter?: FilterNode; tooLong?: true } {
-    const own = keptRows(exclude).filter;
+    return bothFilters(keptRows(exclude).filter, block);
+}
+
+/** Two filters as one that keeps the rows both keep, in the two levels a query's filter may nest; `tooLong` as `metricFilter`'s. */
+export function bothFilters(
+    own: FilterNode | undefined,
+    block: FilterNode | undefined,
+): { filter?: FilterNode; tooLong?: true } {
     if (!own || !block) {
         const filter = own ?? block;
         return filter ? { filter } : {};

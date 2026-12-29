@@ -32,6 +32,7 @@ import {
     DASHBOARDS_SCHEMA,
     dashboardDefinitionJsonSchema,
 } from '@socio/shared/dashboards/definition';
+import { dashboardExplainBody } from '@socio/shared/dashboards/explain';
 import {
     metricDashboardJsonSchema,
     updateMetricDashboardBody,
@@ -247,6 +248,13 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
         '/dashboards/:id/run',
         limit,
         answer(async (c, userId) => service.run(userId, c.req.param('id')!, await body(c, dashboardRunBody))),
+    );
+    // Not there without metrics, as its icon isn't.
+    app.post(
+        '/dashboards/:id/explain',
+        requireFlag(flags, 'metrics'),
+        limit,
+        answer(async (c, userId) => service.explain(userId, c.req.param('id')!, await body(c, dashboardExplainBody))),
     );
     app.post(
         '/dashboards/:id/detail',
