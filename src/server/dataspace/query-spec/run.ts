@@ -25,7 +25,7 @@ import { rowidKey, rowKey, type KeyValue } from '@socio/shared/dataset-views/sch
 import type { DataQueryOutcome, DataQueryRun } from '@socio/shared/operations/operations-data-sources';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
-import { readerOf, type DataReader } from '../contract.js';
+import { readerOf, type DataReader, type ScheduledReads } from '../contract.js';
 
 import { checkSpec, parseSpec, specFields } from './check.js';
 import {
@@ -97,8 +97,8 @@ export interface SpecRunSources {
         params: Array<string | number | null>,
         /** A plugin's page asking for the person (step 15), named in the audit. */
         plugin?: string,
-        /** Socio's own, on a schedule: named in the audit too. */
-        scheduled?: true,
+        /** Socio's own, on a schedule: the audit entry that covers it. */
+        scheduled?: ScheduledReads,
     ): Promise<QueryResult & { datasetId: string }>;
 }
 
@@ -433,7 +433,7 @@ export class SpecRunner {
         const key = JSON.stringify([
             source.dataset,
             version,
-            scheduled ? { scheduled: userId } : userId,
+            scheduled ? { scheduled: scheduled.id } : userId,
             compiled.sql,
             compiled.params,
             compiled.plan,

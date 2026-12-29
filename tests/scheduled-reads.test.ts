@@ -20,9 +20,10 @@ afterEach(async () => {
 });
 
 const TABLE: SpecTable = { name: 't', columns: [{ name: 'n', type: 'INTEGER' }], rows: [{ n: 5 }, { n: 7 }] };
-const scheduled = (userId = 'u_ana') => ({ kind: 'user' as const, userId, scheduled: true as const });
 const person = { kind: 'user' as const, userId: 'u_ana' };
 const limited = { status: 429, code: 'dataspace.query_rate_limited' };
+const uncovered = /needs an audit entry/;
+const night = 'Nightly samples of November 30';
 
 async function world(engine: 'sqlite' | 'duckdb' = 'sqlite') {
     const f = await specFixture([TABLE], {}, {}, { engine });
@@ -30,51 +31,156 @@ async function world(engine: 'sqlite' | 'duckdb' = 'sqlite') {
     const spec = (name = 'total') => ({
         spec: { source: { dataset: f.dataset.id, table: 't' }, measures: [{ name, op: 'sum', field: 'n' }] },
     });
+    /** A reader for up to `upTo` figures of the dataset. */
+    const scheduled = async (upTo = 10) => ({
+        ...person,
+        scheduled: await f.space.scheduledReads({ userId: 'u_ana', datasetId: f.dataset.id, upTo, what: night }),
+    });
     const audited = () =>
         f.space['db']
             .prepare(
-                "SELECT ownerUserId AS owner, detail FROM data_audit WHERE action IN ('query', 'analytics_query') ORDER BY createdAt, rowid",
+                `SELECT ownerUserId AS owner, actorKind AS kind, actorId AS actor, action, outcome, detail FROM data_audit
+                 WHERE action IN ('query', 'analytics_query', 'scheduled_reads') ORDER BY createdAt, rowid`,
             )
-            .all() as Array<{ owner: string; detail: string }>;
-    return { ...f, spec, audited };
+            .all() as Array<Record<'owner' | 'kind' | 'actor' | 'action' | 'outcome' | 'detail', string | null>>;
+    return { ...f, spec, scheduled, audited };
 }
+const entry = {
+    owner: 'u_ana',
+    kind: 'system',
+    actor: null,
+    action: 'scheduled_reads',
+    outcome: 'ok',
+    detail: `${night}: up to 2 figures`,
+};
 
-it('says in the audit that Socio read it, on a schedule, on either engine', async () => {
+it('stores one entry for all its reads before the first starts, on either engine', async () => {
     for (const engine of ['sqlite', 'duckdb'] as const) {
         const f = await world(engine);
-        const before = f.audited().length;
-        expect(await f.runner.run(scheduled(), f.spec())).toMatchObject({ engine, rows: [{ values: { total: 12 } }] });
+        const reader = await f.scheduled(2);
+        // Another connection would see it too: it isn't waiting for anything.
+        expect(f.space['db'].isTransaction).toBe(false);
+        expect(f.audited()).toEqual([entry]);
+        for (const name of ['a', 'b']) {
+            expect(await f.runner.run(reader, f.spec(name))).toMatchObject({
+                engine,
+                rows: [{ values: { [name]: 12 } }],
+            });
+        }
+        expect(f.audited()).toEqual([entry]);
+        // The person's own reads keep an entry each.
         await f.runner.run(person, f.spec());
-        const [socios, theirs] = f.audited().slice(before);
-        expect(socios).toMatchObject({ owner: 'u_ana', detail: expect.stringMatching(/^by Socio, on a schedule: /) });
-        expect(theirs!.detail).not.toContain('schedule');
+        expect(f.audited().slice(1)).toMatchObject([{ kind: 'user', actor: 'u_ana', outcome: 'ok' }]);
     }
 }, 60_000);
 
-it('reads nothing the person can’t', async () => {
+it('lets nothing read when the entry can’t be stored', async () => {
     const f = await world();
-    await expect(f.runner.run(scheduled('u_ben'), f.spec())).rejects.toMatchObject({ status: 404 });
+    const reader = await f.scheduled();
+    vi.spyOn(f.space['repos'].audit, 'recordNow').mockRejectedValue(new Error('disk full'));
+    await expect(f.scheduled()).rejects.toThrow('disk full');
+});
+
+it('refuses a scheduled read that no entry covers, on either engine', async () => {
+    for (const engine of ['sqlite', 'duckdb'] as const) {
+        const f = await world(engine);
+        const reader = await f.scheduled(1);
+        const other = f.space.createDataset('u_ana', { name: 'Other' });
+        const elsewhere = await f.space.scheduledReads({
+            userId: 'u_ana',
+            datasetId: other.id,
+            upTo: 1,
+            what: night,
+        });
+        // Made up, copied, or another dataset's.
+        for (const scheduled of [{ id: 'made-up' }, { ...reader.scheduled }, elsewhere]) {
+            await expect(f.runner.run({ ...person, scheduled }, f.spec())).rejects.toThrow(uncovered);
+        }
+        // Another person's.
+        const theirs = { kind: 'user' as const, userId: 'u_ben', scheduled: reader.scheduled };
+        expect(() => f.space['spendScheduled'](theirs.scheduled, 'u_ben', f.dataset.id)).toThrow(uncovered);
+        // More than it says.
+        await f.runner.run(reader, f.spec('a'));
+        await expect(f.runner.run(reader, f.spec('b'))).rejects.toThrow(uncovered);
+    }
+}, 60_000);
+
+it('keeps an entry for each read that fails, as Socio’s, which counts for none', async () => {
+    for (const engine of ['sqlite', 'duckdb'] as const) {
+        const f = await world(engine);
+        const reader = await f.scheduled(1);
+        const failing =
+            engine === 'sqlite'
+                ? vi.spyOn(f.space.engine, 'query').mockRejectedValue(new Error('too slow'))
+                : vi.spyOn(f.space.analytics, 'run').mockRejectedValue(new Error('too slow'));
+        await expect(f.runner.run(reader, f.spec())).rejects.toThrow('too slow');
+        failing.mockRestore();
+        expect(f.audited().slice(1)).toMatchObject([{ owner: 'u_ana', kind: 'system', actor: null, outcome: 'error' }]);
+        expect(f.audited()[1]!.detail).toMatch(/^on a schedule: .*too slow/);
+        await f.runner.run(reader, f.spec());
+        expect(f.audited()).toHaveLength(2);
+    }
+}, 60_000);
+
+it('shows the entry to whose access it was and who manages the dataset, and names the person', async () => {
+    // Alice's dataset, which Bob reads in a Space.
+    const f = await metricsWorld(cleanup, [{ id: 'a', amount_cents: 500 }]);
+    const ask = (userId: string, upTo: number) =>
+        (f.specs as DataSpecsShape).scheduledReads({ userId, datasetId: f.sales, upTo, what: night });
+    await ask('bob', 1);
+    await f.data.query({ kind: 'user', userId: 'bob' }, f.sales, 'SELECT 1');
+    const seen = (userId: string, datasetId?: string) =>
+        f.data
+            .auditFor(userId, datasetId ? { datasetId } : {})
+            .filter(({ action }) => action === 'scheduled_reads' || action === 'query')
+            .map(({ actorKind, action, detail }) => [actorKind, action, action === 'query' ? '' : detail]);
+    const bobs = ['system', 'scheduled_reads', `${night}: up to 1 figure, with Bob’s access`];
+    // Alice manages it: she sees Socio's reads, not what Bob does himself.
+    expect(seen('alice', f.sales)).toEqual([bobs]);
+    expect(seen('bob', f.sales)).toEqual([['user', 'query', ''], bobs]);
+    expect(seen('bob')).toContainEqual(bobs);
+    // With Alice's own access, Bob isn't told.
+    await ask('alice', 3);
+    expect(seen('alice', f.sales)[0]![2]).toBe(`${night}: up to 3 figures, with Alice’s access`);
+    expect(seen('bob', f.sales)).toHaveLength(2);
+    // The stored line names nobody, so it can't outlive a name.
+    const stored = f.db.prepare("SELECT detail FROM data_audit WHERE action='scheduled_reads'").all();
+    expect(JSON.stringify(stored)).not.toMatch(/Alice|Bob/);
+});
+
+it('reads nothing the person can’t, nor once they can’t any more', async () => {
+    const f = await metricsWorld(cleanup, [{ id: 'a', amount_cents: 500 }]);
+    const { scheduledReads, run } = f.specs as DataSpecsShape;
+    const ask = (datasetId: string) => scheduledReads({ userId: 'bob', datasetId, upTo: 5, what: night });
+    await expect(ask(f.ledger)).rejects.toMatchObject({ status: 404 });
+    const reader = { kind: 'user' as const, userId: 'bob', scheduled: await ask(f.sales) };
+    const spec = { source: { dataset: f.sales, table: 'payments' }, measures: [{ name: 'n', op: 'count' }] };
+    expect(await run(reader, { spec }, 'dashboard')).toMatchObject({ rows: [{ values: { n: 1 } }] });
+    await f.share(f.sales, false);
+    await expect(run(reader, { spec }, 'dashboard')).rejects.toMatchObject({ status: 404 });
 });
 
 it('shares no answer with the person, neither way', async () => {
     const f = await world();
+    const reader = await f.scheduled();
     expect(await f.runner.run(person, f.spec())).toMatchObject({ cached: false });
-    expect(await f.runner.run(scheduled(), f.spec())).toMatchObject({ cached: false });
-    expect(await f.runner.run(scheduled(), f.spec())).toMatchObject({ cached: false });
+    expect(await f.runner.run(reader, f.spec())).toMatchObject({ cached: false });
+    expect(await f.runner.run(reader, f.spec())).toMatchObject({ cached: false });
     expect(await f.runner.run(person, f.spec())).toMatchObject({ cached: true });
 });
 
 it('spends an allowance of its own, one for all whose access it uses', async () => {
     const f = await world();
+    const reader = await f.scheduled();
     const runner = new SpecRunner(f.sources, { budget: new QueryBudget(1, 1, 1, 2, 1) });
-    await runner.run(scheduled(), f.spec('a'), 'dashboard');
-    await runner.run(scheduled(), f.spec('b'), 'dashboard');
-    await expect(runner.run(scheduled(), f.spec('c'), 'dashboard')).rejects.toMatchObject(limited);
+    await runner.run(reader, f.spec('a'), 'dashboard');
+    await runner.run(reader, f.spec('b'), 'dashboard');
+    await expect(runner.run(reader, f.spec('c'), 'dashboard')).rejects.toMatchObject(limited);
     // The person's own are all still there, and spending them gives it none.
     await runner.run(person, f.spec('d'), 'dashboard');
     await runner.run(person, f.spec('e'), 'view');
     await expect(runner.run(person, f.spec('f'), 'view')).rejects.toMatchObject(limited);
-    await expect(runner.run(scheduled(), f.spec('g'), 'dashboard')).rejects.toMatchObject(limited);
+    await expect(runner.run(reader, f.spec('g'), 'dashboard')).rejects.toMatchObject(limited);
 
     const budget = new QueryBudget(1, 1, 1, 5, 1);
     budget.chargeScheduled(true);
@@ -85,9 +191,15 @@ it('spends an allowance of its own, one for all whose access it uses', async () 
 
 it('stops a read that is told to, and the query with it', async () => {
     const f = await metricsWorld(cleanup, [{ id: 'a', amount_cents: 500 }]);
+    const reads = await (f.specs as DataSpecsShape).scheduledReads({
+        userId: 'alice',
+        datasetId: f.sales,
+        upTo: 5,
+        what: night,
+    });
     const run = (signal: AbortSignal) =>
         (f.specs as DataSpecsShape).run(
-            { kind: 'user', userId: 'alice', scheduled: true },
+            { kind: 'user', userId: 'alice', scheduled: reads },
             { spec: { source: { dataset: f.sales, table: 'payments' }, measures: [{ name: 'n', op: 'count' }] } },
             'dashboard',
             undefined,

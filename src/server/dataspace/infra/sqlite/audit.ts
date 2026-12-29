@@ -10,4 +10,9 @@ export class SqliteDataAudit extends SqliteRepository implements DataAuditLog {
             this.db.insert(dataAudit).values(entry).run();
         });
     }
+    recordNow(entry: DataAuditRecord) {
+        return this.write('data audit', async () => {
+            this.db.insert(dataAudit).values(entry).run();
+        });
+    }
 }

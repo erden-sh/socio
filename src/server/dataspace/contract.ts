@@ -112,7 +112,7 @@ export type DataActor =
      * `plugin`: a plugin's page asking as the person (step 15), named in the audit.
      * `scheduled`: Socio's own work with their access, which the audit says too.
      */
-    | { kind: 'user'; userId: string; plugin?: string; scheduled?: true }
+    | { kind: 'user'; userId: string; plugin?: string; scheduled?: ScheduledReads }
     | {
           kind: 'dot';
           userId: string;
@@ -163,8 +163,25 @@ export type AgentActor = Exclude<DataActor, { kind: 'user' }>;
  * server's own work alone, never from a request.
  */
 export type DataReader =
-    | { kind: 'user'; userId: string; agent?: true; plugin?: string; scheduled?: true }
+    | { kind: 'user'; userId: string; agent?: true; plugin?: string; scheduled?: ScheduledReads }
     | { kind: 'dot'; userId: string; dotId: string; threadId?: string };
+
+/**
+ * What a scheduled read needs, from `DataSpecs.scheduledReads`: the audit entry
+ * that says it (by its id). Only the object handed out counts, never a copy.
+ */
+export interface ScheduledReads {
+    readonly id: string;
+}
+export interface ScheduledReadsAsked {
+    /** Whose access the reads use. */
+    userId: string;
+    datasetId: string;
+    /** How many figures it reads at most. */
+    upTo: number;
+    /** What for, as the audit says it ("Nightly samples of November 30"). */
+    what: string;
+}
 
 /** A dataset a reader may query, as an agent's `list_data_sources` names it (step 13). */
 export interface DataSourceSummary {
@@ -1026,6 +1043,12 @@ export interface DataSpecsShape {
         figure?: FigureMeasures,
         signal?: AbortSignal,
     ): Promise<SpecResult | { ok: false; problems: SpecProblem[] }>;
+    /**
+     * Leave to read a dataset on a schedule with a person's access, for a
+     * `scheduled` reader: its audit entry is stored before this answers. The
+     * data space's 404 when they can't read it. Not inside a transaction.
+     */
+    scheduledReads(asked: ScheduledReadsAsked): Promise<ScheduledReads>;
 }
 
 export class DataSpecs extends Context.Service<DataSpecs, DataSpecsShape>()('socio/dataspace/DataSpecs') {}
