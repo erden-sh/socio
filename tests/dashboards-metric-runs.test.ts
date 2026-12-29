@@ -10,12 +10,12 @@ import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Context } from 'effect';
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
 import type { DotTurn } from '@socio/foundation/turns/turn';
-import type { DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
+import type { DashboardDetailResponse, DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
 import type { DashboardExplainResponse } from '@socio/shared/dashboards/explain';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 import type { MetricTry } from '@socio/shared/metrics/api';
@@ -204,7 +204,10 @@ async function makeWorld() {
     /** A dashboard of Alice's; its blocks name metrics at version 1. */
     const make = async (blocks: Json) => {
         const names = new Set<string>();
-        for (const { query } of Object.values(blocks) as Array<{ query: Json }>) {
+        const queries = (Object.values(blocks) as Array<{ query: Json; detail?: { query: Json } }>).flatMap(
+            ({ query, detail }) => [query, ...(detail ? [detail.query] : [])],
+        );
+        for (const query of queries) {
             for (const name of (query.metrics as string[] | undefined) ?? [query.metric as string | undefined]) {
                 if (name) {
                     names.add(name);
@@ -348,6 +351,100 @@ it('gives a person, their socio and their connected agent the same figures', asy
             },
         ]);
     }
+});
+
+describe('a row opened to its detail', () => {
+    const NINETY = { between: ['2025-10-01', '2025-11-30'] };
+    const FIGURES = ['sales', 'refunds', 'refund_rate'];
+    const table = (query: Json, detail: Json, label = 'region') => ({
+        type: 'table',
+        title: 'Table',
+        query,
+        label: { column: label, label: 'Row' },
+        columns: [{ column: (query.metrics as string[] | undefined)?.[0] ?? (query.metric as string) ?? 'total' }],
+        detail: { query: detail },
+    });
+    const open = async (id: string, row: unknown[], as = f.alice) =>
+        (await as<DashboardDetailResponse>(`/dashboards/${id}/detail`, { block: 'b', row: JSON.stringify(row) }))
+            .answer;
+    const rowsOf = (answer: DashboardDetailResponse['answer']) => {
+        expect(answer).toMatchObject({ status: 'ok' });
+        return (answer as { result: SpecResult }).result.rows.map(({ values }) => values);
+    };
+
+    it('shows the same metrics of that row alone, which add up to it', async () => {
+        const id = await f.make({
+            b: table(
+                { metrics: FIGURES, window: NOVEMBER, groupBy: ['region'] },
+                { metrics: FIGURES, window: NOVEMBER, bucket: 'day' },
+            ),
+        });
+        const answer = await open(id, ['West']);
+        const days = rowsOf(answer).filter(({ sales, refunds }) => sales || refunds);
+        expect(days).toEqual([
+            { time: '2025-11-02', sales: 1000, refunds: 0, refund_rate: 0 },
+            { time: '2025-11-03', sales: 600, refunds: 200, refund_rate: 200 / 600 },
+        ]);
+        // The table's own row: 1600, 200 and an eighth.
+        expect((answer as { result: SpecResult }).result.totals).toEqual({
+            sales: 1600,
+            refunds: 200,
+            refund_rate: 0.125,
+        });
+        // A row without a region is one of its own, and one that isn't there is said to be gone.
+        expect(rowsOf(await open(id, [null])).filter(({ refunds }) => refunds)).toMatchObject([{ refunds: 10 }]);
+        const gone = f.alice(`/dashboards/${id}/detail`, { block: 'b', row: '["Nowhere"]' }, 404);
+        expect(await gone).toMatchObject({ code: 'dashboards.row_not_found' });
+    });
+
+    it('opens a month by each metric’s own dates, and compares it with the month before', async () => {
+        const id = await f.make({
+            b: table(
+                { metrics: ['sales', 'refunds'], window: NINETY, bucket: 'month' },
+                { metrics: ['sales', 'refunds'], window: NINETY, groupBy: ['region'] },
+                'time',
+            ),
+        });
+        expect(rowsOf(await open(id, ['2025-10-01']))).toEqual([{ region: 'East', sales: 70, refunds: 0 }]);
+        // Three months beside the three before: November stands beside August, wherever the detail is read.
+        const [quarter, august] = [
+            { between: ['2025-09-01', '2025-11-30'] },
+            { between: ['2025-08-01', '2025-08-31'] },
+        ];
+        const compared = { metric: 'sales', groupBy: ['region'], compare: 'previous' };
+        const beside = await f.make({
+            b: table({ metric: 'sales', window: quarter, bucket: 'month' }, { ...compared, window: quarter }, 'time'),
+            august: { ...table({ metric: 'sales', window: august, groupBy: ['region'] }, {}), detail: undefined },
+        });
+        const opened = rowsOf(await open(beside, ['2025-11-01']));
+        expect(opened).toEqual([
+            { region: 'East', sales: 500, 'sales:previous': null },
+            { region: 'North', sales: 300, 'sales:previous': null },
+            { region: 'West', sales: 1600, 'sales:previous': 100 },
+        ]);
+        expect(resultOf(await run(f.alice, beside), 'august').rows.map(({ values }) => values)).toEqual([
+            { region: 'West', sales: 100 },
+        ]);
+        // A month alone: the same as the block that asks for that month.
+        const alone = { ...compared, window: NOVEMBER };
+        const id2 = await f.make({
+            b: table({ metric: 'sales', window: NOVEMBER, bucket: 'month' }, alone, 'time'),
+            same: { ...table(alone, {}), detail: undefined },
+        });
+        const same = resultOf(await run(f.alice, id2), 'same');
+        expect(rowsOf(await open(id2, ['2025-11-01']))).toEqual(same.rows.map(({ values }) => values));
+    });
+
+    it('gives none of it to who can’t read one of them', async () => {
+        const id = await f.make({
+            b: table(
+                { metric: 'sales', window: NOVEMBER, groupBy: ['region'] },
+                { metrics: ['sales', 'refunds'], window: NOVEMBER, bucket: 'day' },
+            ),
+        });
+        f.goLive(id);
+        expect(await open(id, ['West'], f.bob)).toEqual({ status: 'no_access', source: 'refunds' });
+    });
 });
 
 it('gives who can’t read one of the metrics the blocks without it, and says why for the others', async () => {

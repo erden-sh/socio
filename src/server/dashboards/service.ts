@@ -126,7 +126,7 @@ import {
     type SaveOver,
     type DashboardMetrics,
 } from './metric-saves.js';
-import { DashboardRuns, detailProbes, detailProblems } from './runs.js';
+import { DashboardRuns, detailProbes, detailProblems, tableFor } from './runs.js';
 
 /** A refused request, answered as `{ error, code, … }` with `status`. */
 export class DashboardError extends Error {
@@ -173,14 +173,7 @@ function detailPairs(def: DashboardDefinition, plans?: ExpandedDashboard['plans'
         if (!counted.length) {
             return [{ at, parentQuery, detailQuery: block.detail.query as SourceQuery }];
         }
-        return counted.map(({ query }) => ({
-            at,
-            detailQuery: query,
-            parentQuery:
-                parentQuery.time && query.time
-                    ? { ...parentQuery, time: { ...parentQuery.time, field: (query.time as { field: unknown }).field } }
-                    : parentQuery,
-        }));
+        return counted.map(({ query }) => ({ at, detailQuery: query, parentQuery: tableFor(parentQuery, query) }));
     });
 }
 
@@ -1460,11 +1453,15 @@ export class Dashboards {
         signal?: AbortSignal,
     ): Promise<DashboardDetailResponse> {
         const { d, def, metrics, values, ctx } = await this.runnable(who, id, body.params);
-        return {
-            schema: DASHBOARDS_SCHEMA,
-            version: d.version,
-            answer: await this.rowDetail(who, def, values, ctx, body, metrics, signal),
-        };
+        const answer = await this.rowDetail(who, def, values, ctx, body, metrics, signal);
+        // As `run` checks after its reads: a unit, or an access, that changed meanwhile gives no figure.
+        const after = metrics && (await this.readable(who, d)).metrics;
+        const parts = [blockSource(def as DashboardDefinition, body.block)!.block, `${body.block}.detail`];
+        const refused = parts.flatMap((part) => {
+            const now = after?.get(part);
+            return now && 'status' in now ? [now] : [];
+        })[0];
+        return { schema: DASHBOARDS_SCHEMA, version: d.version, answer: refused ?? answer };
     }
 
     private async rowDetail(
@@ -1493,16 +1490,20 @@ export class Dashboards {
         if (block.type !== 'table' || !block.detail || !source) {
             throw noDetail();
         }
-        const counted = [metrics?.get(source.block), metrics?.get(`${body.block}.detail`)].filter((run) => !!run);
-        if (counted.length) {
-            const notRun = counted.find((run) => 'status' in run);
-            return notRun ?? { status: 'error' as const, code: DASHBOARD_RUN_CODES.queryFailed };
+        const [shown, opened] = [metrics?.get(source.block), metrics?.get(`${body.block}.detail`)];
+        for (const run of [shown, opened]) {
+            if (run && 'status' in run) {
+                return run;
+            }
         }
-        const label = block.label.column;
         const answer = await this.runs.detail(
             who,
             def,
-            { name: body.block, query: source.query, detail: block.detail.query as SourceQuery, label },
+            {
+                table: { query: source.query, plan: shown as MetricPlan | undefined },
+                detail: { query: block.detail.query as SourceQuery, plan: opened as MetricPlan | undefined },
+                label: block.label.column,
+            },
             body.row,
             values,
             ctx,
