@@ -9,6 +9,7 @@ import { isAdmin } from '@socio/shared/roles';
 
 import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
+import { useLiveTopic } from '../../lib/change-channel';
 import { LocalTime } from '../../lib/local-time';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
@@ -45,7 +46,7 @@ export function ProjectList() {
     const [changing, setChanging] = useState('');
     // Only the newest read's answer shows; none does once the page is gone.
     const newest = useRef(0);
-    const load = useCallback(async () => {
+    const load = useCallback(async (quiet = false) => {
         const mine = ++newest.current;
         try {
             const [current, archived] = await Promise.all([read(false), read(true)]);
@@ -54,7 +55,7 @@ export function ProjectList() {
                 setError(undefined);
             }
         } catch (failure) {
-            if (mine === newest.current) {
+            if (mine === newest.current && !quiet) {
                 setError(failure);
             }
         }
@@ -66,6 +67,8 @@ export function ProjectList() {
             reads.current++;
         };
     }, [load]);
+    // Back in this tab: whatever changed meanwhile shows. With a list to see, a failure says nothing.
+    useLiveTopic('erden', () => load(!!lists));
 
     const create = async (body: CreateErdenProjectBody) => {
         await api<ErdenProject>('/erden/projects', 'POST', body);
@@ -147,9 +150,22 @@ export function ProjectList() {
         >
             <div className="grid gap-6">
                 {!!error && (
-                    <p role="alert" className="text-sm text-destructive">
-                        {errorText(error, t('erden:list.failed'))}
-                    </p>
+                    <div className="grid justify-items-start gap-3">
+                        <p role="alert" className="text-sm text-destructive">
+                            {errorText(error, t('erden:list.failed'))}
+                        </p>
+                        {!lists && (
+                            <Button
+                                variant="outline"
+                                onClick={() => {
+                                    setError(undefined);
+                                    void load();
+                                }}
+                            >
+                                {t('erden:list.again')}
+                            </Button>
+                        )}
+                    </div>
                 )}
                 {!lists && !error && <Skeleton className="h-32" />}
                 {lists && !lists.current.length && <NoProjects onStart={admin ? () => setStarting(true) : undefined} />}

@@ -2,6 +2,7 @@
     "empty.line": "Says what a project is for, with one example from daily work.",
     "empty.start": "Button for admins, under empty.line. It opens the window that makes a project.",
     "empty.title": "Shown in place of the list when the workspace has no project.",
+    "list.again": "Button under an error when the projects couldn't be read.",
     "list.archive": "In a project's menu: puts it away. It can be restored.",
     "list.archived": "Heading over the projects that were put away.",
     "list.archived-on": "Under an archived project's name. <day/> is replaced by a date, such as Dec 29, 2026.",
