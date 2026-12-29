@@ -42,6 +42,8 @@ export interface Dialect {
     isNumber(c: string, type: string): string;
     /** ASCII lower case, as the evaluator's `fold`. */
     lower(c: string, type: string): string;
+    /** The same of a text, writing `c` once: for one that is long or costly to work out. */
+    lowerOnce(c: string): string;
     /** Text compared by its bytes. */
     binary(c: string): string;
     /** Whether folded text ends with a bound value. */
