@@ -44,7 +44,7 @@ function world() {
         );
     const save = (id: string, body: SaveErdenProjectBody, who = 'alice') =>
         service.save(who, id, saveErdenProjectBody.parse(body));
-    return { service, create, save };
+    return { service, create, save, admins };
 }
 const refusal = (work: Promise<unknown>) =>
     work.then(
@@ -62,6 +62,7 @@ it('reads a project now, and as each save left it', async () => {
         name: 'Goods',
         namespace: 'https://example.com/words#',
         revision: 3,
+        latestRevision: 3,
         createdAt: 1,
         updatedAt: 3,
         archivedAt: null,
@@ -70,6 +71,10 @@ it('reads a project now, and as each save left it', async () => {
     });
     expect((await service.read('bob', id, 1)).files).toEqual({ 'a.ttl': word('a'), 'b.ttl': word('b') });
     expect((await service.read('bob', id, 2)).files).toEqual({ 'a.ttl': word('changed'), 'b.ttl': word('b') });
+    // What was read from an earlier save can't be saved over the newer ones unseen.
+    const old = await service.read('alice', id, 1);
+    expect(old).toMatchObject({ revision: 1, latestRevision: 3 });
+    expect(await refusal(save(id, { baseRevision: old.revision, files: old.files }))).toBe('409 erden.conflict');
     expect(await refusal(service.read('bob', id, 4))).toBe('404 erden.not_found');
     expect((await service.saves(id)).map((s) => `${s.revision} ${s.savedBy}`)).toEqual([
         '3 alice',
@@ -99,6 +104,15 @@ it('lets every admin change a project, and anyone read it', async () => {
     expect(await refusal(save('nothing', { baseRevision: 1 }, 'bob'))).toBe('404 erden.not_found');
     expect(await save(id, { baseRevision: 1, name: 'Ours' }, 'ada')).toMatchObject({ name: 'Ours', canEdit: true });
     expect((await service.list()).map((project) => project.name)).toEqual(['Ours']);
+});
+
+it('makes and saves nothing for someone who stops being an admin while their files are read', async () => {
+    const { service, create, save, admins } = world();
+    const { id } = await create();
+    const late = [create('ada'), save(id, { baseRevision: 1, files: { 'a.ttl': word('late') } }, 'ada')].map(refusal);
+    admins.delete('ada');
+    expect(await Promise.all(late)).toEqual(['403 erden.forbidden', '403 erden.forbidden']);
+    expect(await service.list()).toMatchObject([{ id, revision: 1 }]);
 });
 
 it('archives a project whole, and brings it back', async () => {
@@ -171,34 +185,55 @@ it('says which file can’t be read, and where', async () => {
 
 const digits = (bytes: number) => `<a:> <a:> ${'1'.repeat(bytes)}`;
 
+/** The longest this thread was held while `work` went on, in ms. */
+async function held(work: () => Promise<unknown>) {
+    let longest = 0;
+    let before = performance.now();
+    const beat = () => {
+        longest = Math.max(longest, performance.now() - before);
+        before = performance.now();
+    };
+    const timer = setInterval(beat, 10);
+    await work();
+    clearInterval(timer);
+    beat();
+    return longest;
+}
+
 it('stops reading a file that would take minutes, and the server carries on meanwhile', async () => {
     const { service, create, save } = world();
     const { id } = await create();
-    let longest = 0;
-    let before = performance.now();
-    const beat = setInterval(() => {
-        longest = Math.max(longest, performance.now() - before);
-        before = performance.now();
-    }, 10);
-    const hostile = { 'b.ttl': word('b'), 'slow.ttl': digits(ERDEN_PROJECT_LIMITS.fileBytes - 10) };
-    const refused = save(id, { baseRevision: 1, files: hostile }).catch((error: unknown) => error);
-    expect(await refused).toMatchObject({
-        code: 'erden.invalid',
-        extra: { problems: [{ path: '$.files["slow.ttl"]', code: 'turtle_too_complex' }] },
-    });
-    clearInterval(beat);
-    // The parser itself would hold the thread for all of it.
+    const files = { 'b.ttl': word('b'), 'slow.ttl': digits(ERDEN_PROJECT_LIMITS.fileBytes - 10) };
+    const longest = await held(() =>
+        expect(save(id, { baseRevision: 1, files })).rejects.toMatchObject({
+            code: 'erden.invalid',
+            extra: { problems: [{ path: '$.files["slow.ttl"]', code: 'turtle_too_complex' }] },
+        }),
+    );
     expect(longest).toBeLessThan(1_000);
+    // On this thread, a much smaller one already holds it: what is measured above would show.
+    const small = digits(24_000);
+    const here = await held(async () => fileProblem('a.ttl', small));
+    expect(here).toBeGreaterThan(longest);
     expect((await service.read('alice', id)).revision).toBe(1);
     expect(await refusal(save(id, { baseRevision: 1, files: { 'b.ttl': word('c') } }))).toBe('done');
 }, 40_000);
 
-it('refuses a file that needs too much memory, and saves beyond those that may wait', async () => {
-    const base = 'b/'.repeat(64 * 1024);
-    const up = `@base <http://a/${base}> .\n<> <> <>${',<../a>'.repeat(15_000)}.`;
-    expect(await filesProblems({ 'a.ttl': up }, 20_000)).toMatchObject([{ code: 'turtle_too_complex' }]);
-    const all = await Promise.all(Array.from({ length: 10 }, () => filesProblems({ 'a.ttl': '' }).catch(String)));
-    expect(all.filter((answer) => Array.isArray(answer))).toHaveLength(8);
+it('refuses a file that needs too much memory, and one that is too slow, each for its own reason', async () => {
+    const up = `@base <http://a/${'b/'.repeat(64 * 1024)}> .\n<> <> <>${',<../a>'.repeat(15_000)}.`;
+    const how: string[] = [];
+    const ended = (end: string) => void how.push(end);
+    const tooComplex = [{ code: 'turtle_too_complex' }];
+    // With two minutes to spend, only its memory can stop it.
+    expect(await filesProblems({ 'a.ttl': up }, { readMs: 120_000, ended })).toMatchObject(tooComplex);
+    expect(await filesProblems({ 'a.ttl': up }, { readMs: 1, ended })).toMatchObject(tooComplex);
+    expect(await filesProblems({ 'a.ttl': '' }, { ended })).toEqual([]);
+    expect(how).toEqual(['died', 'slow', 'answered']);
+}, 150_000);
+
+it('reads one save at a time, lets eight wait and refuses the rest', async () => {
+    const all = await Promise.all(Array.from({ length: 11 }, () => filesProblems({ 'a.ttl': '' }).catch(String)));
+    expect(all.map(Array.isArray)).toEqual([...Array(9).fill(true), false, false]);
     expect(await filesProblems({ 'a.ttl': '' })).toEqual([]);
 }, 60_000);
 

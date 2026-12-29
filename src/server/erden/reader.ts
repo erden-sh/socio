@@ -27,27 +27,32 @@ function entry() {
     return existsSync(built) ? built : fileURLToPath(new URL('./files-main.ts', import.meta.url));
 }
 
+export interface ReadOptions {
+    /** For all the files, from when the first is begun. */
+    readMs?: number;
+    /** How the process ended: with an answer, stopped for its time, or by itself, as it does when out of memory. */
+    ended?: (how: 'answered' | 'slow' | 'died') => void;
+}
+
 let last: Promise<unknown> = Promise.resolve();
-let waiting = 0;
+/** The save being read, and those that wait. */
+let taken = 0;
 
 /** Every problem of these files, once it is their turn. */
-export async function filesProblems(files: Record<string, string>, readMs = READ_MS): Promise<SpecProblem[]> {
+export async function filesProblems(files: Record<string, string>, options: ReadOptions = {}): Promise<SpecProblem[]> {
     if (!Object.keys(files).length) {
         return [];
     }
-    if (waiting >= WAITING) {
+    if (taken > WAITING) {
         throw new ReaderBusy();
     }
-    waiting++;
-    const mine = last.then(() => {
-        waiting--;
-        return read(files, readMs);
-    });
+    taken++;
+    const mine = last.then(() => read(files, options)).finally(() => taken--);
     last = mine.catch(() => undefined);
     return mine;
 }
 
-function read(files: Record<string, string>, readMs: number): Promise<SpecProblem[]> {
+function read(files: Record<string, string>, { readMs = READ_MS, ended }: ReadOptions): Promise<SpecProblem[]> {
     return new Promise((resolve, reject) => {
         const path = entry();
         const child = fork(path, [], {
@@ -57,7 +62,12 @@ function read(files: Record<string, string>, readMs: number): Promise<SpecProble
             stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
         });
         let at: string | undefined;
-        let timer = setTimeout(() => child.kill('SIGKILL'), START_MS);
+        let slow = false;
+        const stop = () => {
+            slow = true;
+            child.kill('SIGKILL');
+        };
+        let timer = setTimeout(stop, START_MS);
         const end = (settle: () => void) => {
             clearTimeout(timer);
             child.kill('SIGKILL');
@@ -65,30 +75,27 @@ function read(files: Record<string, string>, readMs: number): Promise<SpecProble
         };
         child.on('message', (message: { file: string } | { problems: SpecProblem[] }) => {
             if ('problems' in message) {
+                child.removeAllListeners('exit');
+                ended?.('answered');
                 return end(() => resolve(message.problems));
             }
             if (at === undefined) {
                 clearTimeout(timer);
-                timer = setTimeout(() => child.kill('SIGKILL'), readMs);
+                timer = setTimeout(stop, readMs);
             }
             at = message.file;
         });
         child.once('error', (error) => end(() => reject(error)));
-        // After its answer this changes nothing: the promise is settled.
-        child.once('exit', () =>
-            end(() =>
-                at === undefined
-                    ? reject(new Error('The process that reads Erden files didn’t start.'))
-                    : resolve([
-                          coded(
-                              specPath(['files', at]),
-                              'turtle_too_complex',
-                              `${at} takes too long to read: make it simpler, or split it.`,
-                              { file: at },
-                          ),
-                      ]),
-            ),
-        );
+        child.once('exit', () => {
+            ended?.(slow ? 'slow' : 'died');
+            end(() => {
+                if (at === undefined) {
+                    return reject(new Error('The process that reads Erden files didn’t start.'));
+                }
+                const message = `${at} takes too long to read: make it simpler, or split it.`;
+                resolve([coded(specPath(['files', at]), 'turtle_too_complex', message, { file: at })]);
+            });
+        });
         child.send(files, (error) => error && end(() => reject(error)));
     });
 }
