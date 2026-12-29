@@ -32,8 +32,9 @@ import { addedUp, METRIC_SAMPLE_LIMITS, sampleSplits, type MetricSampleState } f
 import type { DataSpecsShape, ScheduledReads } from '../dataspace/contract.js';
 
 import type { MetricUsesShape } from './contract.js';
-import type { MetricRepository, StoredMetricVersion } from './domain/repositories.js';
+import type { MetricRepository } from './domain/repositories.js';
 import type { SampleKey, SampleOutcome, SampleRepository, StoredSample } from './domain/samples.js';
+import { recordedLevels } from './recorded.js';
 
 /** How long before the day ends its samples are taken. */
 export const SAMPLE_WINDOW_MS = 60 * 60_000;
@@ -92,7 +93,6 @@ type SplitRead = (isChoice: (value: SpecCell) => boolean) => SampleOutcome;
 type Took = 'settled' | 'again' | 'stop';
 
 const none = (state: Exclude<MetricSampleState, 'taken'>): SampleOutcome => ({ state, figure: null, groups: null });
-const isPublished = ({ publishedAt }: Pick<StoredMetricVersion, 'publishedAt'>) => publishedAt !== null;
 /** The states that aren't tried again the same night: the others may pass. */
 const SETTLED: readonly MetricSampleState[] = ['taken', 'too_many_groups', 'other_values', 'timed_out', 'too_slow'];
 const figureKey = (versionId: string, split: string) => JSON.stringify([versionId, split]);
@@ -241,30 +241,9 @@ export class MetricSampler {
 
     /** The published levels to sample, each once. */
     private async targets(): Promise<Target[]> {
-        const all = await this.ports.repo.all();
-        const pinned = new Set(await this.ports.pinnedVersions());
-        const published = new Map(
-            all.flatMap((metric) =>
-                metric.versions.flatMap((version) =>
-                    version.id !== null && isPublished(version) ? [[version.id, { metric, version }] as const] : [],
-                ),
-            ),
-        );
-        const wanted = new Set<string>();
-        for (const [id, { metric, version }] of published) {
-            const newest = metric.archivedAt === null && metric.versions.find(isPublished) === version;
-            if (newest || pinned.has(id)) {
-                for (const one of [id, version.parts?.numerator, version.parts?.denominator]) {
-                    if (one) {
-                        wanted.add(one);
-                    }
-                }
-            }
-        }
-        return [...wanted].flatMap((versionId) => {
-            const { metric, version } = published.get(versionId) ?? {};
-            const level = (version?.definition as { kind?: unknown } | undefined)?.kind === 'balance';
-            if (!metric || !version || !level || !this.ports.enabled(metric.ownerUserId)) {
+        const levels = recordedLevels(await this.ports.repo.all(), new Set(await this.ports.pinnedVersions()));
+        return [...levels].flatMap(([versionId, { metric, version }]) => {
+            if (!this.ports.enabled(metric.ownerUserId)) {
                 return [];
             }
             const { name, ownerUserId } = metric;

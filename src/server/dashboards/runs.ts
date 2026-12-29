@@ -587,7 +587,7 @@ export class DashboardRuns {
     }
 
     /** Does `work` in `RUN_MS`: past it, its queries answer that the engine is busy. */
-    private async within<How extends RunHow, T>(how: How, work: (how: How) => Promise<T>): Promise<T> {
+    async within<How extends RunHow, T>(how: How, work: (how: How) => Promise<T>): Promise<T> {
         const late = new AbortController();
         const timer = setTimeout(
             () => late.abort(engineBusy()),
