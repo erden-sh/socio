@@ -509,7 +509,10 @@ export class DataSpace implements DataSpaceShape {
     private runner = new QueryRunner();
     private box: SecretBox;
     /** What each scheduled reads' entry covers, and how many are left of it. */
-    private scheduled = new WeakMap<ScheduledReads, { userId: string; datasetId: string; left: number }>();
+    private scheduled = new WeakMap<
+        ScheduledReads,
+        { userId: string; datasetId: string; left: number; failed: Set<string> }
+    >();
     private rate = new Map<string, number[]>();
     /** A retried request's budget charges (`chargedOnce`). */
     private rateScope = new AsyncLocalStorage<RateScope>();
@@ -1201,7 +1204,7 @@ export class DataSpace implements DataSpaceShape {
         });
         await this.repos.audit.recordNow(entry);
         const reads: ScheduledReads = Object.freeze({ id: entry.id });
-        this.scheduled.set(reads, { userId, datasetId, left: upTo });
+        this.scheduled.set(reads, { userId, datasetId, left: upTo, failed: new Set() });
         return reads;
     }
     /** Counts one read against what its audit entry says, or refuses it: a bug in Socio, never a person's doing. */
@@ -1218,11 +1221,20 @@ export class DataSpace implements DataSpaceShape {
             this.audit(actor, action, 'ok', fields);
         }
     }
-    /** A read that failed has its own entry, and leaves room for another in the scheduled one's. */
-    private auditFailedRead(actor: DataActor, action: string, error: unknown, fields: AuditFields) {
+    /**
+     * A read that failed has its own entry. A scheduled one leaves room for
+     * another in its leave's; it adds none when it only has to come back later
+     * (429: nothing was read), or fails as the same query did before.
+     */
+    private auditFailedRead(actor: DataActor, action: string, sql: string, error: unknown, fields: AuditFields) {
         const of = actor.kind === 'user' && actor.scheduled ? this.scheduled.get(actor.scheduled) : undefined;
         if (of) {
             of.left++;
+            const how = JSON.stringify([sql, fields.detail]);
+            if ((error instanceof DataError && error.status === 429) || of.failed.has(how)) {
+                return;
+            }
+            of.failed.add(how);
         }
         this.audit(actor, action, error instanceof DataError && error.status === 403 ? 'denied' : 'error', fields);
     }
@@ -4953,7 +4965,7 @@ export class DataSpace implements DataSpaceShape {
                               { table: missing[1]! },
                           )
                     : raw;
-            this.auditFailedRead(actor, 'query', error, {
+            this.auditFailedRead(actor, 'query', sql, error, {
                 datasetId: row.id,
                 target: row.name,
                 detail: `${error instanceof Error ? error.message.slice(0, 120) : 'failed'}: ${sql.replace(/\s+/g, ' ').slice(0, 150)}`,
@@ -5722,7 +5734,7 @@ export class DataSpace implements DataSpaceShape {
             });
             return { dataset: row.name, datasetId: row.id, ...result };
         } catch (error) {
-            this.auditFailedRead(actor, 'analytics_query', error, {
+            this.auditFailedRead(actor, 'analytics_query', sql, error, {
                 datasetId: row.id,
                 target: row.name,
                 detail: `query spec: ${error instanceof Error ? error.message.slice(0, 160) : 'failed'}`,

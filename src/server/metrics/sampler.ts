@@ -99,6 +99,8 @@ export class MetricSampler {
     private leave = new Map<string, ScheduledReads>();
     /** The day it was last said that some samples weren't taken. */
     private said = '';
+    /** The day it was last said that analytical queries left no room for samples. */
+    private saidBusy = '';
 
     constructor(private ports: SamplerPorts) {
         this.now = ports.now ?? (() => Date.now());
@@ -329,6 +331,10 @@ export class MetricSampler {
                   ? none('too_slow')
                   : // One that can't even be asked for holds up no other.
                     await this.read(night, target.versionId, before, split, takenAt).catch(() => none('failed'));
+        // Nothing was read, and nothing is kept: the next tick asks again, and the other figures go on.
+        if (outcome === 'later') {
+            return 'again';
+        }
         // A value read past the day's end, or in another zone's day, is no value of this one.
         if (!outcome || !this.still(night)) {
             return 'stop';
@@ -363,14 +369,14 @@ export class MetricSampler {
         );
     }
 
-    /** A level's figure now, whole or for each group of a split; undefined when it was stopped, or has to wait its turn. */
+    /** A level's figure now, whole or for each group of a split; undefined when it was stopped, `later` when it has to come back. */
     private async read(
         run: Run,
         versionId: string,
         look: Extract<Look, { definition: MetricDefinition }>,
         split: string,
         at: number,
-    ): Promise<SampleOutcome | undefined> {
+    ): Promise<SampleOutcome | 'later' | undefined> {
         const { signal } = this.stopping;
         const { definition: def, ownerUserId: userId } = look;
         const [figureOf, scheduled] = await this.leaveFor(run, versionId, split, look);
@@ -410,7 +416,16 @@ export class MetricSampler {
                 return undefined;
             }
             const status = error instanceof DataError ? error.status : 500;
-            return status === 429 ? undefined : none(status === 504 ? 'timed_out' : 'failed');
+            if (status === 429) {
+                if ((error as DataError).code === 'dataspace.analytics_busy' && this.saidBusy !== run.day) {
+                    this.saidBusy = run.day;
+                    this.ports.log(
+                        `Metrics: analytical queries leave no room for samples of ${run.day}; trying again each minute.`,
+                    );
+                }
+                return 'later';
+            }
+            return none(status === 504 ? 'timed_out' : 'failed');
         }
         const figure = (values: SpecResult['rows'][number]['values'] | undefined) =>
             readFigure(def.metric, 'balance', counted, values);

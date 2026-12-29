@@ -340,6 +340,49 @@ it('stores one audit entry a night for an owner’s dataset before it reads, and
     expect(entries()).toEqual([all, 'Nightly samples of November 30: up to 1 figure, with Alice’s access']);
 });
 
+it('leaves one audit entry however often it finds the engine busy or fails the same way, and goes on with the rest', async () => {
+    const f = await world();
+    await published(f, f.level({ dimensions: [] }));
+    await published(f, f.level({ metric: 'stock', dimensions: [], value: { mul: ['open', 2] } }));
+    const lines = () =>
+        f.data
+            .auditFor('alice', { datasetId: f.sales })
+            .filter(({ actorKind }) => actorKind === 'system')
+            .map(({ action, outcome }) => [action, outcome])
+            .reverse();
+    const ask = f.engine.query.bind(f.engine);
+    let error: Error | undefined = new DataError('Busy.', 429, 'dataspace.analytics_busy');
+    // Whichever is asked first, and the same one after that.
+    let first: string | undefined;
+    vi.spyOn(f.engine, 'query').mockImplementation((path, sql, params, options) => {
+        first ??= JSON.stringify([sql, params]);
+        return error && JSON.stringify([sql, params]) === first
+            ? Promise.reject(error)
+            : ask(path, sql, params, options);
+    });
+    const sampler = f.sampler();
+    const ticks = async (count: number) => {
+        for (let i = 0; i < count; i++) {
+            await sampler.tick();
+            f.clock.now += MINUTE;
+        }
+    };
+    await ticks(20);
+    const leave = ['scheduled_reads', 'ok'];
+    expect(lines()).toEqual([leave]);
+    expect(f.log).toEqual([expect.stringContaining('no room for samples of 2026-11-30')]);
+    expect(await f.day()).toHaveLength(1);
+    // A real failure is tried every ten minutes, and said once.
+    error = new Error('disk trouble');
+    await ticks(25);
+    expect((await f.day()).filter(([, value]) => value === 'failed')).toHaveLength(1);
+    expect(lines()).toEqual([leave, ['query', 'error']]);
+    error = undefined;
+    await ticks(10);
+    expect((await f.day()).map(([, value]) => typeof value)).toEqual(['number', 'number']);
+    expect(lines()).toHaveLength(2);
+});
+
 it('reads nothing when the audit entry can’t be stored, and tries again later', async () => {
     const f = await world();
     await published(f, f.level({ dimensions: [] }));
