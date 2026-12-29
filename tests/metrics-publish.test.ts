@@ -199,3 +199,53 @@ it('keeps one of two changes that give two metrics the same formula at the same 
         reason: { code: 'metrics.invalid', extra: { problems: [{ code: 'same_formula' }] } },
     });
 });
+
+it('compares a draft with what is published, also over data its owner lost', async () => {
+    const f = await fixture();
+    // Bob's metric: version 1 over what he reads, 2 over a ledger, 3 as version 1 was. Then he loses the ledger.
+    await f.share(f.ledger);
+    await make(f, flow(f.sales), 'bob');
+    await f.service.publish('bob', 'gross_sales', { version: 1, baseRevision: 1 });
+    await f.service.save('bob', 'gross_sales', { version: 1, baseRevision: 2, definition: flow(f.ledger) });
+    await f.service.publish('bob', 'gross_sales', { version: 2, baseRevision: 3 });
+    const back = { version: 2, baseRevision: 4, definition: flow(f.sales) };
+    expect((await f.service.save('bob', 'gross_sales', back)).metric.version).toBe(3);
+    await f.share(f.ledger, false);
+    const live = await f.service.publish('bob', 'gross_sales', { version: 3, baseRevision: 5 });
+    expect(live.metric).toMatchObject({ version: 3, status: 'published' });
+});
+
+it('puts no archived metric to a new use, nor one whose data the person doesn’t read', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    const pin = { metric: 'gross_sales', version: 1 };
+    const { commit } = await f.service.preparePublish('alice', [pin]);
+    await f.service.archive('alice', 'gross_sales', { baseRevision: 2 });
+    expect(await problems(commit())).toEqual(['$ metric_archived']);
+    expect(await problems(f.service.preparePublish('alice', [pin]))).toEqual(['$ metric_archived']);
+    // What is published already uses it, and may be published again.
+    const again = await f.service.preparePublish('alice', [{ ...pin, inUse: true }]);
+    await again.commit();
+    // Bob sees one on a dashboard: enough to keep it there, not to use it elsewhere.
+    await published(f, flow(f.ledger, 'ledger_sales'));
+    const other = { metric: 'ledger_sales', version: 1 };
+    f.onBobsDashboard.push(other);
+    await expect(f.service.preparePublish('bob', [other])).rejects.toMatchObject(NOT_FOUND);
+    expect((await f.service.preparePublish('bob', [{ ...other, inUse: true }])).drafts).toEqual([]);
+});
+
+it('names no metric the person can’t see when it refuses to restore theirs', async () => {
+    const f = await fixture();
+    await make(f, flow(f.sales), 'bob');
+    await f.service.publish('bob', 'gross_sales', { version: 1, baseRevision: 1 });
+    await f.service.archive('bob', 'gross_sales', { baseRevision: 2 });
+    await published(f, flow(f.sales, 'money_in'));
+    const restore = () => f.service.archive('bob', 'gross_sales', { baseRevision: 3 }, false);
+    await expect(restore()).rejects.toMatchObject({ extra: { problems: [{ params: { name: 'money_in' } }] } });
+    // He still opens his own on a dashboard, without its data.
+    await f.share(f.sales, false);
+    f.onBobsDashboard.push({ metric: 'gross_sales', version: 1 });
+    const refused = (await restore().catch((e: unknown) => e)) as { extra: unknown };
+    expect(refused).toMatchObject({ extra: { problems: [{ code: 'same_formula' }] } });
+    expect(JSON.stringify(refused.extra)).not.toContain('money_in');
+});

@@ -163,3 +163,42 @@ it('lets agents and socios draft the next version, never write what others alrea
     });
     expect(drafted.versions[0]).toMatchObject({ version: 2, status: 'draft', via: { kind: 'socio', id: f.dotId } });
 });
+
+it('checks a change exactly as saving it does', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    await published(f, refunds(f.sales));
+    await published(f, rate());
+    // New wording goes live over a part archived since, so its check says so too.
+    await f.service.archive('alice', 'refunds', { baseRevision: 2 });
+    const reworded = rate(1, { label: 'Refunds, as a share' });
+    expect((await f.service.validate('alice', reworded)).problems).toEqual([]);
+    await f.service.save('alice', 'refund_rate', { version: 1, baseRevision: 2, definition: reworded });
+    // A draft turned back into what is published isn't a new version, for either.
+    const next = flow(f.sales, 'gross_sales', { exclude: [] });
+    await f.service.save('alice', 'gross_sales', { version: 1, baseRevision: 2, definition: next });
+    const back = await f.service.validate('alice', flow(f.sales));
+    expect(back.problems.map((p) => p.code)).toEqual(['same_meaning']);
+    expect(
+        await problems(
+            f.service.save('alice', 'gross_sales', { version: 2, baseRevision: 3, definition: flow(f.sales) }),
+        ),
+    ).toEqual(['$ same_meaning']);
+    // From the published version it is new wording, which an agent may not write.
+    expect((await f.service.validate('alice', flow(f.sales), 1)).ok).toBe(true);
+    await expect(f.service.validate(f.agent, flow(f.sales), 1)).rejects.toMatchObject({ code: 'metrics.drafts_only' });
+    await expect(
+        f.service.validate(
+            'alice',
+            {
+                ...next,
+                dimensions: [],
+                value: 'charges',
+                kind: 'flow',
+                exclude: [],
+                measures: [{ name: 'charges', op: 'sum', field: 'amount_cents' }],
+            },
+            1,
+        ),
+    ).rejects.toMatchObject({ code: 'metrics.draft_exists' });
+});

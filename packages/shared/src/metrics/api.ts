@@ -104,12 +104,19 @@ export interface MetricResponse {
     versions: MetricVersion[];
 }
 
-/** A new metric, or one to check: a definition with the name of the person's own metric is checked as a change of it. */
+/** A new metric. */
 export const createMetricBody = z.object({ definition: z.unknown() }).strict();
 export type CreateMetricBody = z.infer<typeof createMetricBody>;
 
 const version = z.number().int().min(1);
 const baseRevision = z.number().int().min(1);
+/**
+ * A definition to check. One with the name of the person's own metric is a
+ * change of it, from `version`; without that, from its draft or else what is
+ * published now.
+ */
+export const validateMetricBody = createMetricBody.extend({ version: version.optional() }).strict();
+export type ValidateMetricBody = z.infer<typeof validateMetricBody>;
 /**
  * A change that starts from `version`. A draft is changed in place. For a
  * published version, a new meaning (`meaningChanged`) makes the next version,
