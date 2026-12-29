@@ -12,5 +12,6 @@
     "not_its_draft": "Agents discard only the drafts they made themselves: ask the person to discard this one.",
     "not_yours": "Only a workspace admin who can read its data can take over a metric, once its owner has left or can’t read that data.",
     "published": "This version is published, so it stays. Archive the metric to take it out of use.",
-    "too_large": "Send a smaller metric: up to 64 KB."
+    "too_large": "Send a smaller metric: up to 64 KB.",
+    "too_many_steps": "This range has too many steps to show them all. Choose a shorter range or longer steps."
 }

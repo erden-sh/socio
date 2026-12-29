@@ -1,10 +1,13 @@
 import type { DatabaseSync } from 'node:sqlite';
 
 import { sqliteData } from '@socio/data/open';
+import { operationsSettingsView } from '@socio/foundation/operations/settings-view';
 
 import { DataSpecs } from '../dataspace/contract.js';
 import { Flags } from '../flags/contract.js';
 import type { ModuleContext, ServerModule } from '../modules/contract.js';
+import { OperationsConfig } from '../operations/contract.js';
+import { WorkspaceSettings } from '../settings/contract.js';
 import { Audit, People } from '../workspace/contract.js';
 
 import { SqliteMetrics } from './infra/sqlite/metrics.js';
@@ -27,6 +30,11 @@ export function metricsService({ db, services }: Pick<ModuleContext, 'db' | 'ser
                 !people.isDeactivated(userId) &&
                 people.users().some((user) => user.id === userId && user.role === 'admin'),
             audit: (entry) => audit.audit(entry),
+            workspaceTimeZone: () =>
+                operationsSettingsView(
+                    services.get(WorkspaceSettings).settings(),
+                    services.get(OperationsConfig).operations,
+                ).timeZone,
         });
         built.set(db, service);
     }
