@@ -107,6 +107,8 @@ export const metricDefinition = z
         denominator: metricPin.optional(),
         /** Why a ratio compares two kinds of money. */
         comparedBecause: text.optional(),
+        /** How a ratio reads: 0.32 as 32%, or 3.2 orders per customer. Worked out from its parts when absent. */
+        shownAs: z.enum(['percent', 'number']).optional(),
         // `checks` goes here, with the dashboards' own check schemas, once `share` and `fresh` checks exist.
     })
     .strict();
@@ -287,7 +289,7 @@ function metricProblems(
         return problems;
     }
 
-    for (const field of ['numerator', 'denominator', 'comparedBecause'] as const) {
+    for (const field of ['numerator', 'denominator', 'comparedBecause', 'shownAs'] as const) {
         if (has(field)) {
             problem([field], 'ratio_only', `Only a ratio has "${field}".`, { field });
         }
@@ -445,8 +447,9 @@ export function canonicalJson(value: unknown): string {
  * Whether an edit needs a new version: it changes what the metric counts,
  * a ratio's pinned versions included, or takes out a dimension a dashboard
  * may split it by. Wording (the label, the meaning, the exclusions'
- * labels, why two kinds of money are compared), which way is better, how
- * often it's sampled and a new dimension don't.
+ * labels, why two kinds of money are compared), whether a ratio reads as a
+ * percentage, which way is better, how often it's sampled and a new
+ * dimension don't.
  */
 export function meaningChanged(before: MetricDefinition, after: MetricDefinition): boolean {
     const counted = ({
@@ -454,6 +457,7 @@ export function meaningChanged(before: MetricDefinition, after: MetricDefinition
         meaning: _m,
         better: _b,
         comparedBecause: _c,
+        shownAs: _a,
         sample: _s,
         dimensions: _d,
         exclude,
