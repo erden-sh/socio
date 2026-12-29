@@ -146,6 +146,8 @@ export function useGesture({
             const from = now.materialized();
             // Kept until the release: what changes meanwhile is merged, not overwritten.
             const seen = now.stored;
+            // What is in hand is measured on this layout: the other mode can't finish it.
+            const canvas = now.canvas;
             let blockId = id!;
             let start: Rect;
             let others = now.resting.order;
@@ -196,6 +198,7 @@ export function useGesture({
                 base,
                 from,
                 seen,
+                canvas,
                 id: blockId,
                 type,
                 item,
@@ -215,7 +218,7 @@ export function useGesture({
             const s = session!;
             const now = live.current;
             // Another tab's removals reach a gesture in hand: its own block ends it.
-            if (!incoming && !now.resting.rects.has(s.id)) {
+            if (now.canvas !== s.canvas || (!incoming && !now.resting.rects.has(s.id))) {
                 cancel();
                 return;
             }
@@ -404,6 +407,10 @@ export function useGesture({
             const g = s.gesture;
             setGesture(undefined);
             setPending(undefined);
+            // The mode changed since the last move: nothing to put down.
+            if (live.current.canvas !== s.canvas) {
+                return;
+            }
             const over = overGalleryAt(last.x, last.y);
             if (incoming && over) {
                 return;
@@ -420,7 +427,8 @@ export function useGesture({
                     label,
                     s.from,
                     [s.id],
-                    edge ? [] : [s.id],
+                    // A place on the canvas says nothing about the order on the page.
+                    [],
                     s.seen,
                 );
             } else {
