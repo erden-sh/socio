@@ -80,7 +80,7 @@ export function actorTools(platform: ActorToolServices, turn: DotTurn): ToolDefi
     const refuse = (message: string): never => {
         throw new Refusal(message);
     };
-    const attempt = async (work: () => Promise<unknown>) => {
+    const attempt = async <Answer>(work: () => Promise<Answer>) => {
         turn.check();
         try {
             if (!flags.enabled('socio-actor-access', turn.userId)) {

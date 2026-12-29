@@ -25,7 +25,7 @@ export async function turnGoal(goals: GoalService, turn: DotTurn) {
     return goal && goal.userId === turn.userId && goal.dotId === turn.dot.id ? goal : undefined;
 }
 
-async function attempt(turn: DotTurn, work: () => unknown) {
+async function attempt<Answer>(turn: DotTurn, work: () => Answer | Promise<Answer>) {
     turn.check();
     try {
         return await work();

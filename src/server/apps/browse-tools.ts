@@ -6,7 +6,7 @@ import type { ToolDefinition } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
 import { redactSocioTokens } from '@socio/foundation/actors/redact';
-import { defineTool } from '@socio/foundation/turns/define-tool';
+import { defineTool, type OutsideAnswer } from '@socio/foundation/turns/define-tool';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import { parseAudience, type ActorDenyReason, type Audience } from '@socio/shared/actor-scopes';
 
@@ -253,7 +253,7 @@ export function browseToolsWith(deps: BrowseDeps, turn: DotTurn): ToolDefinition
             if (tool === 'app_open') {
                 const context = await broker.ensure(resolved.grant, resolved.audience, resolved.origin, correlationId);
                 turn.check();
-                return redactResult(await broker.command(context, command!, correlationId));
+                return redactResult(await broker.command(context, command!, correlationId)) as OutsideAnswer;
             }
             await broker.reconcile();
             const context = broker.contextOf(resolved.grant.id);
@@ -268,7 +268,7 @@ export function browseToolsWith(deps: BrowseDeps, turn: DotTurn): ToolDefinition
             }
             const result = await broker.command(context, command!, correlationId);
             turn.check();
-            return redactResult(result);
+            return redactResult(result) as OutsideAnswer;
         } catch (error) {
             return failure(error);
         }

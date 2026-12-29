@@ -58,7 +58,7 @@ export function sessionTools(
     const harnessWords = harnesses
         .map((harness) => `${harness.id} (${harness.label}${harness.personalPlans ? '' : ', not on a personal plan'})`)
         .join(', ');
-    const attempt = async (tool: string, work: () => Promise<unknown>) => {
+    const attempt = async <Answer>(tool: string, work: () => Promise<Answer>) => {
         turn.check();
         try {
             return await work();
