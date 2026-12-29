@@ -9,6 +9,7 @@ import { routeInVariant } from '../navigation/routes';
 import {
     restoreAction,
     restoreChatAction,
+    restoreDashboardAction,
     restoreIssueAction,
     restorePageAction,
     newChatAction,
@@ -28,7 +29,15 @@ import {
     PLACEHOLDER_LINE,
     toggleSection,
 } from '../shell/home';
-import { keptChat, keptIssue, keptPage, keptSpace, LAST_SCREEN_KEY, lastScreen } from '../shell/last-screen';
+import {
+    keptChat,
+    keptDashboard,
+    keptIssue,
+    keptPage,
+    keptSpace,
+    LAST_SCREEN_KEY,
+    lastScreen,
+} from '../shell/last-screen';
 import { shellQuery, sociosQuery, shellRows } from '../shell/queries';
 import { INVITES_TITLE, inviteRows } from '../shell/room-invites';
 import { Button, Screen } from '../ui';
@@ -179,6 +188,8 @@ function HomeLists() {
     const [spaceKept] = useState(() => keptSpace(viewState.get(LAST_SCREEN_KEY)));
     // A kept page too; launch read its Space's list and body before the first frame.
     const [pageKept] = useState(() => keptPage(viewState.get(LAST_SCREEN_KEY)));
+    // A kept dashboard too, over its list; launch read its copy before the first frame.
+    const [dashboardKept] = useState(() => keptDashboard(viewState.get(LAST_SCREEN_KEY)));
     // A kept issue too; launch read its detail before the first frame.
     const [issueKept] = useState(() => keptIssue(viewState.get(LAST_SCREEN_KEY)));
     useEffect(() => {
@@ -187,11 +198,12 @@ function HomeLists() {
             restoreChatAction(chatKept, navigation.isFocused()) ??
             restoreSpaceAction(spaceKept, navigation.isFocused()) ??
             restorePageAction(pageKept, navigation.isFocused()) ??
+            restoreDashboardAction(dashboardKept, navigation.isFocused()) ??
             restoreIssueAction(issueKept, navigation.isFocused());
         if (action) {
             navigation.dispatch(action);
         }
-    }, [viewState, navigation, chatKept, spaceKept, pageKept, issueKept]);
+    }, [viewState, navigation, chatKept, spaceKept, pageKept, dashboardKept, issueKept]);
     const [collapsed, setCollapsed] = useState<ReadonlySet<HomeSectionId>>(new Set());
     const { data: shell } = useLiveQuery({ query: shellQuery(collections) });
     const { data: dots } = useLiveQuery({ query: sociosQuery(collections) });
@@ -200,7 +212,7 @@ function HomeLists() {
     const socios = homeSocios(dots, state);
     const chatRows = chatList(chats, dots, state);
     const items = useChatListItems(chatRows, chats);
-    // Opening onto a kept chat, Space, page, the Board, Memories, Activity or Schedules, Learning or Runs or an issue, its first frame is the one timed.
+    // Opening onto a kept chat, Space, page, dashboard, the Board, Memories, Activity or Schedules, Learning or Runs or an issue, its first frame is the one timed.
     const [pageScreenKept] = useState(() => {
         const kept = lastScreen(viewState.get(LAST_SCREEN_KEY));
         return (
@@ -213,7 +225,8 @@ function HomeLists() {
             kept === 'Media'
         );
     });
-    const opensPage = spaceKept !== null || pageKept !== null || pageScreenKept || issueKept !== null;
+    const opensPage =
+        spaceKept !== null || pageKept !== null || pageScreenKept || dashboardKept !== null || issueKept !== null;
     useFirstFrameWithData('Home', chatKept === null && !opensPage && socios.length + chatRows.length > 0);
     const sections = homeSections({ socios, chats: chatRows, state, collapsed });
     const { data: invites } = useLiveQuery({ query: (q) => q.from({ invite: collections.roomInvites }) });

@@ -1,8 +1,7 @@
 // Must stay first: see packages/foundation/src/no-vendor-telemetry.ts.
 import '@socio/foundation/no-vendor-telemetry';
-import { defineTool } from '@copilotkit/runtime/v2';
-
 import { DataError } from '@socio/foundation/dataspace/data-error';
+import { defineTool, type OutsideAnswer } from '@socio/foundation/turns/define-tool';
 import { computerInputs } from '@socio/shared/computers/computer-types';
 import { inlineImageType } from '@socio/shared/tool-images';
 
@@ -130,7 +129,7 @@ export function computerTools(
                         name === 'screenshot' ? { jpegQuality: SCREENSHOT_JPEG_QUALITY } : undefined,
                     );
                     if (name !== 'screenshot') {
-                        return result;
+                        return result as OutsideAnswer;
                     }
                     check();
                     return screenshotResult(result, images);

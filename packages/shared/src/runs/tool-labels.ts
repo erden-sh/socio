@@ -129,6 +129,8 @@ const titleOf = (args: Args, result: Args) => quote(result.title) ?? quote(args.
 const fields = (value: unknown): Args => (value && typeof value === 'object' ? (value as Args) : {});
 /** A dashboard definition's title, from a tool's `definition`. */
 const definitionTitle = (args: Args) => quote(fields(args.definition).title);
+/** A metric definition's label, from a tool's `definition`. */
+const metricLabel = (args: Args) => quote(fields(args.definition).label);
 /** A view definition's name, from a tool's `definition`. */
 const definitionName = (args: Args) => quote(fields(args.definition).name);
 /** The title of the dashboard a result names (`{ dashboard: { title } }`). */
@@ -289,6 +291,22 @@ const labels: Record<string, ToolLabel> = {
         icon: 'chart-column',
         detail: (args, _result, own) => text(args.metric) ?? own('none'),
     },
+    query_metric: {
+        icon: 'chart-column',
+        detail: (args, _result, own) => text(args.metric) ?? own('none'),
+    },
+    try_metric: {
+        icon: 'chart-column',
+        detail: (args) => metricLabel(args),
+    },
+    define_metric: {
+        icon: 'chart-column',
+        detail: (args) => metricLabel(args),
+    },
+    propose_unit: {
+        icon: 'chart-column',
+        detail: (args) => quote(args.column),
+    },
     list_views: {
         icon: 'table',
         detail: (args, _result, own) => into(own, 'table', args.table),
@@ -311,8 +329,22 @@ const labels: Record<string, ToolLabel> = {
     },
     space_media_upload: {
         icon: 'file-up',
-        detail: (args, _result, own) =>
-            Array.isArray(args.files) ? own('files', { count: args.files.length }) : own('none'),
+        detail: (args, result, own) => {
+            const { uploaded, reused, failed, status } = result;
+            // Counted once it ended: files that wait on their approval card aren't missing.
+            if (
+                typeof uploaded === 'number' &&
+                typeof reused === 'number' &&
+                typeof failed === 'number' &&
+                failed > 0 &&
+                status !== 'pending_approval' &&
+                status !== 'waiting_for_approval'
+            ) {
+                const stored = uploaded + reused;
+                return own('some', { stored, count: stored + failed });
+            }
+            return Array.isArray(args.files) ? own('files', { count: args.files.length }) : own('none');
+        },
     },
     files_copy: {
         icon: 'copy',

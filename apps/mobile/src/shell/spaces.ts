@@ -19,7 +19,8 @@ export interface SpaceRow {
     readonly accessibilityLabel: string;
 }
 
-const byOldest = (a: Space, b: Space) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+/** The server's order, which the phone's store doesn't keep. */
+export const byOldest = (a: Space, b: Space) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 export function spaceList(spaces: readonly Space[]): SpaceRow[] {
     return [...spaces].sort(byOldest).map((space) => {

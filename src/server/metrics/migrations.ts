@@ -22,6 +22,12 @@ import { MODULE_IDS } from '@socio/shared/modules';
  *   whole. Their next one of that name goes on from it, so a request meant for
  *   the old one can't change the new. Nobody else's does: that would tell them
  *   the name was used before.
+ * - `metric_samples`: what a level was on a day, by its version's `id`, whole
+ *   (`split` empty) or by one field; or why that day has no value (`state`).
+ *   A value never changes. Its days count in `timeZone`, the workspace's then.
+ *   Kept for good, and gone with its dataset (`datasetId`) when that is purged.
+ *   It is in the app database's backup: after a restore, the days since that
+ *   backup have no samples, and none are made up for them.
  */
 export const metricsSchema: SchemaSet = {
     id: MODULE_IDS.metrics,
@@ -126,6 +132,24 @@ export const metricsSchema: SchemaSet = {
               WHERE older.metric = NEW.metric AND older.version = NEW.version AND older.revision < NEW.revision)))
         WHERE metric = NEW.metric AND revision = NEW.revision;
       END;`,
+        },
+        {
+            version: 4,
+            name: 'what a level was, day by day',
+            up: `CREATE TABLE metric_samples(
+        versionId TEXT NOT NULL CHECK(length(versionId) > 0),
+        day TEXT NOT NULL CHECK(day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+        split TEXT NOT NULL,
+        datasetId TEXT NOT NULL,
+        takenAt INTEGER NOT NULL,
+        timeZone TEXT NOT NULL,
+        state TEXT NOT NULL,
+        figure TEXT,
+        groups TEXT,
+        PRIMARY KEY(versionId, day, split),
+        CHECK((figure IS NOT NULL) + (groups IS NOT NULL) = (state = 'taken'))
+      );
+      CREATE INDEX metric_samples_day ON metric_samples(day);`,
         },
     ],
 };

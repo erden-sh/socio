@@ -99,6 +99,10 @@ export function sourceErrorOf(error: HttpError): DashboardSourceError {
     return new DashboardSourceError('failed', error.message, status);
 }
 
+/** Whether a read that failed so may be answered later as it is: no answer, or a server that is down (5xx). */
+export const unanswered = (error: DashboardSourceError | null): boolean =>
+    error !== null && (error.kind === 'offline' || (error.kind === 'failed' && (error.status ?? 0) >= 500));
+
 async function failure(error: unknown): Promise<never> {
     if (error instanceof DashboardSourceError) {
         throw error;

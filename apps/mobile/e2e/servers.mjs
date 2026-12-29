@@ -8,7 +8,7 @@
 //   node apps/mobile/e2e/servers.mjs [--count 1-3 | --ports 4351,4352,4353]
 //       [--model-port 4550] [--control 4549] [--device <serial>] [--no-adb] [--once]
 //       [--capture <dir>] [--no-rooms] [--dev-links] [--no-passkey] [--codes] [--feature-flags <list>]
-//       [--social [--social-code]] [--reports] [--cloud-port <port>] [--datasets] [--dashboards]
+//       [--social [--social-code]] [--reports] [--cloud-port <port>] [--datasets] [--dashboards] [--spaces <n>]
 //
 // Every child gets an environment built from scratch (PATH, plus the
 // recipe's settings), so no key or token from the shell reaches a server.
@@ -138,7 +138,8 @@ const USAGE = `Usage: node apps/mobile/e2e/servers.mjs [options]
   --reports            AI reply reports (CB-382): the fake cloud grants reports:write and collects them; Ada shares them
   --cloud-port <port>  the fake cloud's port (default ${DEFAULT_CLOUD_PORT})
   --datasets           dataset views (CB-469): their flags on, and on A a made-up dataset of bookings with a shared view
-  --dashboards         dashboards (CB-452): their flag on, and on A Ada's dashboards and Ben's in her Space`;
+  --dashboards         dashboards (CB-452): their flag on, and on A Ada's dashboards and Ben's in her Space
+  --spaces <n>         n more Spaces of Ada's on A, "Space 1" and on, for a list that doesn't fit its sheet`;
 
 /** @param {string} value @param {string} flag */
 function port(value, flag) {
@@ -178,6 +179,7 @@ export function parseServerArgs(argv, env = {}) {
             'cloud-port': { type: 'string' },
             datasets: { type: 'boolean', default: false },
             dashboards: { type: 'boolean', default: false },
+            spaces: { type: 'string' },
             help: { type: 'boolean', short: 'h', default: false },
         },
     });
@@ -211,6 +213,10 @@ export function parseServerArgs(argv, env = {}) {
     if (values['social-code'] && !values.social) {
         throw new Error('--social-code is for --social.');
     }
+    const spaces = Number(values.spaces ?? 0);
+    if (!Number.isInteger(spaces) || spaces < 0 || spaces > 50) {
+        throw new Error(`--spaces is a number up to 50, not "${values.spaces}".`);
+    }
     const cloud = values.social || values.reports;
     if (values['cloud-port'] !== undefined && !cloud) {
         throw new Error('--cloud-port is for --social or --reports.');
@@ -236,6 +242,7 @@ export function parseServerArgs(argv, env = {}) {
         ),
         datasets: values.datasets,
         dashboards: values.dashboards,
+        spaces,
         codes: values.codes,
         social: values.social ? { cloudPort } : null,
         socialCode: values['social-code'],
@@ -1483,6 +1490,11 @@ async function main() {
         }
         if (options.dashboards && server.letter === 'A') {
             dashboards.set(server.letter, await seedDashboards(server, seeded.ada, seeded.ben, say));
+        }
+        if (server.letter === 'A') {
+            for (let n = 1; n <= options.spaces; n += 1) {
+                await seeded.ada('POST', '/api/spaces', { name: `Space ${n}` });
+            }
         }
         if (options.capture && seeded.room && server === servers[0]) {
             await captureRoom(options.capture, seeded.room.id, { ada: seeded.ada, ben: seeded.ben });

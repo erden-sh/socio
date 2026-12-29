@@ -7,6 +7,8 @@
     "worked-for_other": "Worked for {{duration}} · {{count, number}} steps",
     "failed-count_one": "{{count, number}} failed",
     "failed-count_other": "{{count, number}} failed",
+    "files-missing_one": "{{count, number}} file missing",
+    "files-missing_other": "{{count, number}} files missing",
     "thinking": "Thinking",
     "thought": "Thought",
     "thought-for": "Thought for {{duration}}",

@@ -13,6 +13,7 @@
  * prompt, a job's name, a goal's details) is a value, never translated.
  */
 import { dateTimeFormat } from './locale.js';
+import { unitExample, unitSentence, type ColumnUnit } from './metrics/column-unit.js';
 import { cadenceNotation, type CadenceKey, type CadencePhraseWords } from './schedules/cadence-words.js';
 
 /**
@@ -53,7 +54,13 @@ export interface GoalSetWords {
     };
 }
 
-export type ApprovalWords = ScheduleCreateWords | GoalSetWords;
+/** What a column holds (`column.unit`): what `propose_unit` asks. */
+export interface ColumnUnitWords {
+    code: 'column.unit';
+    values: ColumnUnit & { dataset: string; table: string; column: string };
+}
+
+export type ApprovalWords = ScheduleCreateWords | GoalSetWords | ColumnUnitWords;
 
 /** The keys `approvalWordsText` reads, all in the `approvals.requests` namespace. */
 export type ApprovalWordsKey = `approvals.requests:${
@@ -63,13 +70,22 @@ export type ApprovalWordsKey = `approvals.requests:${
     | 'schedule.job'
     | 'schedule.manage'
     | 'goal.summary'
-    | 'goal.runs'}`;
+    | 'goal.runs'
+    | 'column.cents'
+    | 'column.smallest'
+    | 'column.not-cents'
+    | 'column.units'
+    | 'column.percent'
+    | 'column.number'
+    | 'column.example'
+    | 'column.effect'
+    | 'column.undo'}`;
 
 /** A translate function for `approvals.requests` and `schedules.cadence` (the client's `t`, or the server's). */
 export type ApprovalWordsT = (key: ApprovalWordsKey | CadenceKey, values?: Record<string, unknown>) => string;
 
 /** The cadence in `t`'s words when it is a phrase (`cadenceNotation`), else as written. */
-const cadenceOf = (words: ApprovalWords, t: ApprovalWordsT) => {
+const cadenceOf = (words: ScheduleCreateWords | GoalSetWords, t: ApprovalWordsT) => {
     const { cadence, cadencePhrase } = words.values;
     return (cadencePhrase && cadenceNotation(cadencePhrase, t)) || cadence;
 };
@@ -185,6 +201,16 @@ export function checkApprovalWords(value: unknown): ApprovalWords | undefined {
                 (v.detail === null || isText(v.detail))
                 ? (value as unknown as GoalSetWords)
                 : undefined;
+        case 'column.unit':
+            return keysAre(v, ['dataset', 'table', 'column', 'kind', 'currency', 'minorUnits'], ['decimals']) &&
+                [v.dataset, v.table, v.column].every(isText) &&
+                typeof v.minorUnits === 'boolean' &&
+                (v.decimals === undefined || (isCount(v.decimals) && v.decimals <= 10)) &&
+                (v.kind === 'currency'
+                    ? isText(v.currency) && /^[A-Z]{3}$/.test(v.currency)
+                    : (v.kind === 'percent' || v.kind === 'number') && v.currency === null)
+                ? (value as unknown as ColumnUnitWords)
+                : undefined;
         default:
             return undefined;
     }
@@ -216,6 +242,16 @@ const firstRunText = (at: number, zone: string, locale: string) =>
 
 /** The summary in `t`'s language; '' when a word is missing from every dictionary. */
 function summaryOf(words: ApprovalWords, t: ApprovalWordsT): string {
+    if (words.code === 'column.unit') {
+        const { dataset, table, column, currency } = words.values;
+        const text = t(`approvals.requests:column.${unitSentence(words.values)}`, {
+            dataset,
+            table,
+            column,
+            ...(currency ? { currency } : {}),
+        });
+        return text.slice(0, SUMMARY_MAX);
+    }
     const { title } = words.values;
     const cadence = cadenceOf(words, t);
     const said =
@@ -245,6 +281,12 @@ function detailsOf(words: ApprovalWords, t: ApprovalWordsT, locale: string): str
                       seconds: action.seconds,
                   }),
             t('approvals.requests:schedule.manage'),
+        ];
+    } else if (words.code === 'column.unit') {
+        lines = [
+            t('approvals.requests:column.example', unitExample(words.values, locale)),
+            t('approvals.requests:column.effect'),
+            t('approvals.requests:column.undo'),
         ];
     } else {
         const { detail } = words.values;

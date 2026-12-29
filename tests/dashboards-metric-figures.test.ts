@@ -181,7 +181,7 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
             });
             expect(resolved.ok).toBe(true);
             const { spec } = resolved as Extract<typeof resolved, { ok: true }>;
-            answers.push(await f.run(spec, { zeroFilled: one.zeroFilled }));
+            answers.push(await f.run(spec, { figure: one.figure }));
         }
         return { plan, answers };
     }
@@ -352,6 +352,44 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
         expect(result.excluded).toEqual({ rows: 1, value: { sales: null, checked: 50 } });
         expect(result.totals).toEqual({ sales: 2400, checked: 80 });
     });
+
+    it.each([
+        ['', {}],
+        [' by day', { bucket: 'day' }],
+    ])(
+        'marks a row, and tells what was left out, where only one of two compared dates is unverified%s',
+        async (_, by) => {
+            const on = async (day: string) => {
+                const query = {
+                    metric: 'checked',
+                    window: { between: [day, day] },
+                    compare: 'previous',
+                    groupBy: ['region'],
+                };
+                return read({ ...query, ...by });
+            };
+            // One gift on the 4th isn't verified; the only one on the 3rd is.
+            const [third, fourth] = [await on('2026-11-03'), await on('2026-11-04')];
+            const beside = (now: typeof third, day: string, then: typeof third, before: string) =>
+                mergeMetricResults(now.plan, now.answers, {
+                    range: { from: before, to: before },
+                    steps: new Map([[day, before]]),
+                    results: then.answers,
+                });
+            const marked = ({ rows, excluded }: SpecResult) => [
+                rows.filter((row) => row.unverified).map(({ values }) => values.region),
+                excluded,
+            ];
+            expect(marked(beside(third, '2026-11-03', fourth, '2026-11-04'))).toEqual([
+                ['North'],
+                { rows: 1, value: { checked: null, 'checked:previous': 50 } },
+            ]);
+            expect(marked(beside(fourth, '2026-11-04', third, '2026-11-03'))).toEqual([
+                ['North'],
+                { rows: 1, value: { checked: 50, 'checked:previous': null } },
+            ]);
+        },
+    );
 
     it('filters by either of two groups beside what the metric leaves out', async () => {
         const both = (region: string, customer: string) => ({

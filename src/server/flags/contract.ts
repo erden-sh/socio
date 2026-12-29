@@ -73,6 +73,8 @@ export interface FlagLayers {
 export interface FlagsShape {
     /** Whether a flag is on for this person: what routes and tools check. */
     enabled(key: FlagKey, userId: string): boolean;
+    /** Whether a flag is on for somebody: what background work asks before it looks at anything else. */
+    anyone(key: FlagKey): boolean;
     /** `WorkspaceState.flags`: what the client may show this person. */
     forUser(userId: string): ClientFlags;
     /** Socio tools this person can't have: those of every flag that is off for them. */

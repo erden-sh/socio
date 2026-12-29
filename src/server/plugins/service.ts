@@ -4,7 +4,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import type { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-import { defineTool, type ToolDefinition } from '@copilotkit/runtime/v2';
+import type { ToolDefinition } from '@copilotkit/runtime/v2';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
@@ -15,6 +15,7 @@ import { redactAppLog } from '@socio/foundation/apps/log-redact';
 import { appOrigin, type AppsSettings } from '@socio/foundation/apps/settings';
 import { withErrorParams } from '@socio/foundation/http/error-body';
 import { toolError } from '@socio/foundation/http/tool-error';
+import { defineTool } from '@socio/foundation/turns/define-tool';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import type { ErrorParams } from '@socio/shared/api-error';
 import {

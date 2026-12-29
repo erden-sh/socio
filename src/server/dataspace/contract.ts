@@ -41,14 +41,23 @@ import type {
     SharedAreaView,
     TableInfo,
 } from '@socio/shared/data-types';
-import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
+import type { FieldKind, FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecResult, SpecRunBody } from '@socio/shared/dataset-query/result';
-import type { ExactGroup, SpecProblem, SpecValidateBody, SpecValidation } from '@socio/shared/dataset-query/spec';
+import type {
+    ExactGroup,
+    SpecProblem,
+    SpecValidateBody,
+    SpecValidation,
+    FigureMeasures,
+} from '@socio/shared/dataset-query/spec';
 import type {
     ViewDefinitionResponse,
     ViewDraftSaved,
     ViewListResponse,
     ViewSaved,
+    FieldSettingsResponse,
+    FieldSettingsSaved,
+    WriteRefusal,
 } from '@socio/shared/dataset-views/contract';
 import type { DataLimits } from '@socio/shared/dataspace/limits';
 import type { DataQueryRun } from '@socio/shared/operations/operations-data-sources';
@@ -102,8 +111,11 @@ export interface DataSettings {
  * the Dot's scratch dataset plus what the user granted it.
  */
 export type DataActor =
-    /** `plugin`: a plugin's page asking as the person (step 15), named in the audit. */
-    | { kind: 'user'; userId: string; plugin?: string }
+    /**
+     * `plugin`: a plugin's page asking as the person (step 15), named in the audit.
+     * `scheduled`: Socio's own work with their access, which the audit says too.
+     */
+    | { kind: 'user'; userId: string; plugin?: string; scheduled?: ScheduledReads }
     | {
           kind: 'dot';
           userId: string;
@@ -148,10 +160,31 @@ export type AgentActor = Exclude<DataActor, { kind: 'user' }>;
  * person (`plugin`, step 15), which reads only what both the person reads
  * and the plugin reaches: a live binding its installed manifest declares,
  * or a dataset the person shared with it. Query timings keep only the kind.
+ * `scheduled`: Socio itself, on a schedule and with nobody there, reading what
+ * the person may (a metric's nightly sample, as its owner). It spends none of
+ * their queries a minute, and the audit doesn't take it for them. Set by the
+ * server's own work alone, never from a request.
  */
 export type DataReader =
-    | { kind: 'user'; userId: string; agent?: true; plugin?: string }
+    | { kind: 'user'; userId: string; agent?: true; plugin?: string; scheduled?: ScheduledReads }
     | { kind: 'dot'; userId: string; dotId: string; threadId?: string };
+
+/**
+ * What a scheduled read needs, from `DataSpecs.scheduledReads`: the audit entry
+ * that says it (by its id). Only the object handed out counts, never a copy.
+ */
+export interface ScheduledReads {
+    readonly id: string;
+}
+export interface ScheduledReadsAsked {
+    /** Whose access the reads use. */
+    userId: string;
+    datasetId: string;
+    /** How many figures it reads at most. */
+    upTo: number;
+    /** What for, as the audit says it ("Nightly samples of November 30"). */
+    what: string;
+}
 
 /** A dataset a reader may query, as an agent's `list_data_sources` names it (step 13). */
 export interface DataSourceSummary {
@@ -983,6 +1016,12 @@ export interface DataSpecsShape {
     readsDataset(userId: string, datasetId: string): boolean;
     /** The ids of the workspace's active people, never a service account's. */
     activePeople(): string[];
+    /**
+     * The longest a scheduled spec's query may go on before it is surely
+     * stopped, whichever kind of table it reads (ms). On an analytical one it
+     * never waits for other queries: while they are at their limit, it is a 429.
+     */
+    longestReadMs(): number;
     /** One dataset's tables and fields as the reader reads them, no rows; throws the data space's 404. */
     describe(reader: DataReader, datasetId: string): DataSourceDescription;
     /**
@@ -991,6 +1030,8 @@ export interface DataSpecsShape {
      * data space's 404 for a dataset the reader can't read.
      */
     declaredFields(reader: DataReader, datasetId: string, table: string): FieldSetting[];
+    /** What each of a table's fields holds, as a query takes it: as it is set, else by its column's type. The same 404. */
+    fieldKinds(reader: DataReader, datasetId: string, table: string): ReadonlyMap<string, FieldKind>;
     /**
      * A spec run as the person, through the same runner as
      * `POST /api/data/specs/run` (one cache, one per-viewer rate), for the
@@ -999,8 +1040,10 @@ export interface DataSpecsShape {
      * 504 …). `at`: the time relative dates resolve at, so one
      * dashboard's queries all read the same "today". `exact`: only the
      * rows whose grouping value of each field is exactly `value` (a
-     * table row's detail). `zeroFilled`: the measures that are a metric's
-     * figure (`zeroFilledMeasures`).
+     * table row's detail). `figure`: what the server says of a metric's
+     * measures. `signal`: aborted, it answers 409 at once and its query
+     * stops; one on an analytical table still ends by itself, within its
+     * time limit.
      */
     run(
         reader: string | DataReader,
@@ -1008,8 +1051,15 @@ export interface DataSpecsShape {
         surface: DataQueryRun['surface'],
         at?: number,
         exact?: ReadonlyArray<ExactGroup>,
-        zeroFilled?: readonly string[],
+        figure?: FigureMeasures,
+        signal?: AbortSignal,
     ): Promise<SpecResult | { ok: false; problems: SpecProblem[] }>;
+    /**
+     * Leave to read a dataset on a schedule with a person's access, for a
+     * `scheduled` reader: its audit entry is stored before this answers. The
+     * data space's 404 when they can't read it. Not inside a transaction.
+     */
+    scheduledReads(asked: ScheduledReadsAsked): Promise<ScheduledReads>;
 }
 
 export class DataSpecs extends Context.Service<DataSpecs, DataSpecsShape>()('socio/dataspace/DataSpecs') {}
@@ -1046,6 +1096,24 @@ export interface DataTableViewsShape {
 export class DataTableViews extends Context.Service<DataTableViews, DataTableViewsShape>()(
     'socio/dataspace/DataTableViews',
 ) {}
+
+/** What saving a field's settings came to: the field as saved, or the refusal as the route answers it. */
+export type FieldSaveOutcome =
+    | { ok: true; saved: FieldSettingsSaved }
+    | { ok: false; status: 400 | 403 | 409; refusal: WriteRefusal };
+
+/** A table's field settings, read and saved as a person (`GET` and `PUT …/fields`). */
+export interface DataFieldsShape {
+    /** Throws the data space's 404 for a dataset the person can't read. `manager`: who may change them, when it isn't this person and they may know. */
+    settings(
+        userId: string,
+        datasetId: string,
+        table: string,
+    ): FieldSettingsResponse & { name: string; manager?: string };
+    save(userId: string, datasetId: string, table: string, field: string, body: unknown): Promise<FieldSaveOutcome>;
+}
+
+export class DataFields extends Context.Service<DataFields, DataFieldsShape>()('socio/dataspace/DataFields') {}
 
 /**
  * The data views the live state and the web reads serve (`GET /api/data`

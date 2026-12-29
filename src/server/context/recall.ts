@@ -1,9 +1,9 @@
 // Must stay first: see packages/foundation/src/no-vendor-telemetry.ts.
 import '@socio/foundation/no-vendor-telemetry';
 import type { Message } from '@ag-ui/client';
-import { defineTool } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
+import { defineTool } from '@socio/foundation/turns/define-tool';
 import { messageText } from '@socio/foundation/turns/media-parts';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import { withoutInlineImages } from '@socio/shared/tool-images';
@@ -59,8 +59,24 @@ interface Entry {
     text: string;
 }
 
+/** The tool call ids more than one of `messages`' results answer. */
+function repeatedCalls(messages: readonly Message[]): Set<string> {
+    const seen = new Set<string>();
+    const repeated = new Set<string>();
+    for (const message of messages) {
+        if (message.role === 'tool') {
+            (seen.has(message.toolCallId) ? repeated : seen).add(message.toolCallId);
+        }
+    }
+    return repeated;
+}
+
+/** A tool result's ref: its call id, or with its own message's id where the call id answers more than one. */
+const resultRef = (message: Extract<Message, { role: 'tool' }>, repeated: ReadonlySet<string>) =>
+    repeated.has(message.toolCallId) ? `${message.toolCallId}#${message.id}` : message.toolCallId;
+
 /** Everything a thread's stored messages can be recalled by. */
-function entriesOf(messages: readonly Message[]): Entry[] {
+function entriesOf(messages: readonly Message[], repeated = repeatedCalls(messages)): Entry[] {
     const names = new Map<string, string>();
     const entries: Entry[] = [];
     for (const message of messages) {
@@ -83,7 +99,7 @@ function entriesOf(messages: readonly Message[]): Entry[] {
             }
         } else if (message.role === 'tool') {
             entries.push({
-                ref: message.toolCallId,
+                ref: resultRef(message, repeated),
                 from: `${names.get(message.toolCallId) ?? 'tool'} result`,
                 // An older version's screenshot as base64 is a note (CB-157).
                 text:
@@ -135,9 +151,11 @@ export function recallTool(
             }
             const current = live.get(turn.threadId);
             const pageChars = current?.pageChars ?? DEFAULT_PAGE_CHARS;
-            const entries = entriesOf(await storedMessages(turn.threadId));
+            const stored = await storedMessages(turn.threadId);
+            const repeated = repeatedCalls(stored);
+            const entries = entriesOf(stored, repeated);
             for (const [key, original] of current?.originals ?? []) {
-                if (!entries.some((entry) => entry.ref === key)) {
+                if (!repeated.has(key) && !entries.some((entry) => entry.ref === key)) {
                     entries.push({
                         ref: key,
                         from: key.endsWith(':args')
@@ -151,7 +169,17 @@ export function recallTool(
             }
             turn.check();
             if (ref) {
-                const found = entries.find((entry) => entry.ref === ref.trim());
+                const wanted = ref.trim();
+                if (repeated.has(wanted)) {
+                    // Several results answer that call id: never one picked for the model.
+                    return {
+                        error: `More than one result here has the ref ${wanted.slice(0, 80)}. Recall one of these refs instead.`,
+                        refs: entries
+                            .filter((entry) => entry.ref.startsWith(`${wanted}#`))
+                            .map(({ ref: one, from }) => ({ ref: one, from })),
+                    };
+                }
+                const found = entries.find((entry) => entry.ref === wanted);
                 if (!found) {
                     return {
                         error: `Nothing in this conversation has the ref ${ref.slice(0, 80)}. Search with a query instead.`,

@@ -67,7 +67,7 @@ it('makes a new meaning the next version, a draft nobody else can tell is there'
             baseRevision: 3,
             definition: flow(f.sales, 'gross_sales', { dimensions: [] }),
         }),
-    ).rejects.toMatchObject({ code: 'metrics.draft_exists', extra: { version: 2 } });
+    ).rejects.toMatchObject({ code: 'metrics.draft_exists', extra: { params: { version: 2 } } });
     expect((await f.service.read('alice', 'gross_sales')).metric.version).toBe(1);
     // A draft changed back to what is published is no new version.
     expect(

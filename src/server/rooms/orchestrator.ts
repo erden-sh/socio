@@ -2,9 +2,10 @@
 import '@socio/foundation/no-vendor-telemetry';
 import { randomUUID } from 'node:crypto';
 
-import { defineTool, type ToolDefinition } from '@copilotkit/runtime/v2';
+import type { ToolDefinition } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
+import { defineTool } from '@socio/foundation/turns/define-tool';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import {
     HANDOFF_METADATA,

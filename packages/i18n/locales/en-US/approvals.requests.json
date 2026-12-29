@@ -9,5 +9,16 @@
     "goal": {
         "summary": "Work toward “{{title}}”, {{cadence}}",
         "runs": "It runs in a conversation of its own, as you, until it is done."
+    },
+    "column": {
+        "cents": "Say that “{{column}}” in “{{dataset}}”, table “{{table}}”, holds money in {{currency}}, stored in cents",
+        "not-cents": "Say that “{{column}}” in “{{dataset}}”, table “{{table}}”, holds money in {{currency}}, not stored in cents",
+        "smallest": "Say that “{{column}}” in “{{dataset}}”, table “{{table}}”, holds money in {{currency}}, stored in its smallest unit",
+        "units": "Say that “{{column}}” in “{{dataset}}”, table “{{table}}”, holds money in {{currency}}",
+        "percent": "Say that “{{column}}” in “{{dataset}}”, table “{{table}}”, holds a percentage",
+        "number": "Say that “{{column}}” in “{{dataset}}”, table “{{table}}”, holds a plain number",
+        "example": "A made-up example: a stored {{stored}} would read as {{shown}}.",
+        "effect": "Figures from this column read differently at once, for everyone who sees them.",
+        "undo": "You can change it back any time: on the dataset’s page, in the Fields section below the rows."
     }
 }

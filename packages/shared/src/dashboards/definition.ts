@@ -607,7 +607,7 @@ const CHECK_FIELD_HELP: Record<string, Record<string, string>> = {
     },
 };
 /** Adds each field's words to every `properties` in the schema. `inner`: the words of the fields further in. */
-function describeFields(node: unknown, help: Record<string, string>, inner = INNER_FIELD_HELP): void {
+function describeFields(node: unknown, help: Record<string, string>, inner: Record<string, string>): void {
     if (!node || typeof node !== 'object') {
         return;
     }
@@ -630,13 +630,17 @@ function describeFields(node: unknown, help: Record<string, string>, inner = INN
  * The JSON Schema (draft 2020-12) of what a save accepts, generated from
  * `dashboardDefinition` so it can't drift. It carries the shape, the
  * limits and the closed enums; the rules between parts and the live
- * fields are the server's (`checkDashboardDefinition`).
+ * fields are the server's (`checkDashboardDefinition`). Of another `definition`
+ * that extends it, with the words of the fields it adds.
  */
-export function dashboardDefinitionJsonSchema(): Record<string, unknown> {
-    const json = z.toJSONSchema(dashboardDefinition, { unrepresentable: 'any', io: 'input' }) as {
+export function dashboardDefinitionJsonSchema(
+    definition: z.ZodType = dashboardDefinition,
+    help: Record<string, string> = {},
+): Record<string, unknown> {
+    const json = z.toJSONSchema(definition, { unrepresentable: 'any', io: 'input' }) as {
         properties: Record<string, unknown>;
     };
-    describeFields(json, FIELD_HELP);
+    describeFields(json, { ...help, ...FIELD_HELP }, { ...help, ...INNER_FIELD_HELP });
     json.properties.$schema = {
         type: 'string',
         description: 'Where this schema is served. Optional: a saved dashboard leaves it out.',

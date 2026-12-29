@@ -79,7 +79,7 @@ async function world(flags: Record<string, boolean>) {
 }
 /** A metric of the workspace's; a memory's example says "metric units". */
 const NAMED = /metric(?! units)/i;
-const metricNames = (names: readonly string[]) => names.filter((name) => /metric/.test(name));
+const metricNames = (names: readonly string[]) => names.filter((name) => /metric|propose_unit/.test(name));
 
 it('gives a socio the metric tools while metrics are on, as its person and within its turn', async () => {
     const f = await world({ metrics: true, dashboards: true });

@@ -5,9 +5,21 @@
  * cut, and nothing a person's screen needs is in them.
  */
 import { DataError } from '@socio/foundation/dataspace/data-error';
-import { METRIC_UNTRUSTED, type ListMetricsInput, type ReadMetricInput } from '@socio/shared/metrics/agent-tools';
-import type { MetricSummary } from '@socio/shared/metrics/api';
-import type { MetricUnit } from '@socio/shared/metrics/units';
+import type { WhenRead } from '@socio/foundation/turns/define-tool';
+import type { EmptyReason, MissingAmounts } from '@socio/shared/dataset-query/result';
+import type { QueryWindow } from '@socio/shared/dataset-query/spec';
+import { formatCell } from '@socio/shared/dataset-views/format';
+import {
+    METRIC_UNTRUSTED,
+    type ListMetricsInput,
+    type QueryMetricInput,
+    type ReadMetricInput,
+} from '@socio/shared/metrics/agent-tools';
+import { METRIC_ROUTE_CODES, type MetricFigure, type MetricSummary } from '@socio/shared/metrics/api';
+import { currencyDigits } from '@socio/shared/metrics/column-unit';
+import { RANGE_EXAMPLES, rangeWindow } from '@socio/shared/metrics/range-text';
+import type { AmountUnit, MetricUnit } from '@socio/shared/metrics/units';
+import type { ToolRefusal } from '@socio/shared/runs/tool-outcomes';
 
 import type { DataReader } from '../dataspace/contract.js';
 
@@ -17,11 +29,13 @@ import { MetricError, type Metrics } from './service.js';
 export const LISTED = 20;
 /** Characters of a meaning, and of a label, in a list. */
 export const LISTED_TEXT = 240;
-const LISTED_LABEL = 80;
+export const LISTED_LABEL = 80;
 /** The exclusions a list names of one metric. */
 const LISTED_EXCLUSIONS = 5;
+/** The most steps one answer has: a year of days. */
+export const STEPS = 366;
 
-const cut = (text: string, most: number) => {
+export const cut = (text: string, most: number) => {
     const letters = [...text];
     return letters.length > most ? `${letters.slice(0, most).join('')}…` : text;
 };
@@ -30,11 +44,39 @@ const cut = (text: string, most: number) => {
 const unitWords = (unit: MetricUnit) =>
     unit.unit !== 'money' ? unit.unit : unit.minorUnits ? `${unit.currency}, stored in minor units` : unit.currency;
 /** Which kind of money: its definition's, or for a ratio that is an amount, its part's. */
-const basisOf = ({ unit }: MetricSummary) => (unit.unit === 'money' ? { basis: unit.basis } : {});
+export const basisOf = ({ unit }: Pick<MetricSummary, 'unit'>) => (unit.unit === 'money' ? { basis: unit.basis } : {});
+
+/** A figure as an agent may repeat it: dollars, never the cents a column holds. Whole: only `shown` is rounded. */
+const amount = (value: number | null, unit: MetricUnit) =>
+    value !== null && unit.unit === 'money' && unit.minorUnits ? value / 10 ** currencyDigits(unit.currency) : value;
+/** The same as a dashboard writes it. */
+export const written = (value: number, unit: AmountUnit, timeZone: string) =>
+    formatCell(
+        value,
+        {
+            fallback: 'number',
+            ...(unit.unit === 'money'
+                ? { kind: 'currency', settings: { currency: unit.currency, minorUnits: unit.minorUnits } }
+                : {
+                      kind: unit.unit === 'percent' ? 'percent' : 'number',
+                      settings: unit.unit === 'percent' ? { decimals: 1 } : {},
+                  }),
+        },
+        { timeZone },
+    );
+
+/** The labels of what a metric leaves out, the first few of them. */
+export function leavesOut({ leavesOut: labels }: Pick<MetricSummary, 'leavesOut'>) {
+    if (!labels?.length) {
+        return {};
+    }
+    const more = labels.length - LISTED_EXCLUSIONS;
+    const first = labels.slice(0, LISTED_EXCLUSIONS).map((label) => cut(label, LISTED_LABEL));
+    return { leavesOut: more > 0 ? [...first, `and ${more} more`] : first };
+}
 
 /** What tells one metric from another: its words, what it counts by, and what it leaves out. */
 function listed(m: MetricSummary) {
-    const more = (m.leavesOut?.length ?? 0) - LISTED_EXCLUSIONS;
     return {
         metric: m.metric,
         version: m.version,
@@ -45,38 +87,133 @@ function listed(m: MetricSummary) {
         ...basisOf(m),
         unit: unitWords(m.unit),
         ...(m.datedBy ? { datedBy: m.datedBy } : {}),
-        ...(m.leavesOut
-            ? {
-                  leavesOut: [
-                      ...m.leavesOut.slice(0, LISTED_EXCLUSIONS).map((label) => cut(label, LISTED_LABEL)),
-                      ...(more > 0 ? [`and ${more} more`] : []),
-                  ],
-              }
-            : {}),
+        ...leavesOut(m),
         ...(m.ratioOf ? { ratioOf: m.ratioOf.map(({ metric, version }) => `${metric} v${version}`) } : {}),
     };
 }
 
 const REFUSED = [400, 403, 404, 409, 413, 429];
 
+/** An error the agent can act on, in the shape every tool refuses in. */
+export const refusal = (error: MetricError | DataError): { outcome: ToolRefusal; code?: string; message: string } => ({
+    outcome: error.status === 404 ? 'not_found' : error.status === 409 ? 'conflict' : 'error',
+    ...(error.code ? { code: error.code } : {}),
+    message: error.message,
+});
+
 /** The work's answer, or a refusal the agent can act on; anything else is the tool's own failure. */
-async function answered(work: () => Promise<object>) {
+export async function answered<const Answer extends object>(
+    work: () => Promise<Answer>,
+): Promise<WhenRead<Answer, (Answer | ReturnType<typeof refusal>) & { untrusted: string }>> {
+    type Given = WhenRead<Answer, (Answer | ReturnType<typeof refusal>) & { untrusted: string }>;
     try {
-        return { ...(await work()), untrusted: METRIC_UNTRUSTED };
+        return { ...(await work()), untrusted: METRIC_UNTRUSTED } as Given;
     } catch (error) {
         if (!(error instanceof MetricError || error instanceof DataError) || !REFUSED.includes(error.status)) {
             throw error;
         }
-        return {
-            outcome: error.status === 404 ? 'not_found' : error.status === 409 ? 'conflict' : 'error',
-            ...(error.code ? { code: error.code } : {}),
-            message: error.message,
-            untrusted: METRIC_UNTRUSTED,
-        };
+        return { ...refusal(error), untrusted: METRIC_UNTRUSTED } as Given;
     }
 }
 
-export function metricReads(service: Pick<Metrics, 'list' | 'read'>) {
+/** The window a range's text names, none for none; or why it can't be read. */
+export function askedRange(
+    range: string | undefined,
+): { range?: QueryWindow } | { refused: { outcome: ToolRefusal; code: string; message: string } } {
+    if (range === undefined) {
+        return {};
+    }
+    const window = rangeWindow(range);
+    return window
+        ? { range: window }
+        : {
+              refused: {
+                  outcome: 'error',
+                  code: METRIC_ROUTE_CODES.badRequest,
+                  message: `“${cut(range, 40)}” isn’t a range of days. Write one such as ${RANGE_EXAMPLES}, with days that exist and the first day first.`,
+              },
+          };
+}
+
+/** Why there is no value, for an agent to say. None of them is a zero. */
+const NO_VALUE: Record<EmptyReason, string> = {
+    no_rows: 'There is nothing to count in these days. That may be true, or the data may not cover them.',
+    no_amounts: 'There are rows, but what they add up to isn’t known: a part of this has no amount in any of its rows.',
+    cut_short: 'There were too many rows to read them all.',
+    no_divisor: 'There is nothing to divide by.',
+    no_level: 'No row says what the level is.',
+    no_dates: 'There are no such dates.',
+};
+/** What a figure leaves out because nobody entered an amount, or that it wasn't checked. */
+const lacking = ({ missing, amountsUnchecked }: Pick<MetricFigure, 'missing' | 'amountsUnchecked'>) => ({
+    ...(missing
+        ? {
+              rowsWithoutAmount: missing,
+              rowsNote: 'The figure leaves these rows out, as they have no amount. Say so beside it.',
+          }
+        : {}),
+    ...(amountsUnchecked
+        ? {
+              amountsNotChecked:
+                  'This metric has too many conditions to count the rows without an amount. There may be some.',
+          }
+        : {}),
+});
+
+/** A figure with what says which it is: its unit, its days, and its steps. `chosen`: the agent gave the range. */
+export function figure(
+    {
+        value,
+        empty,
+        series,
+        range,
+        timeZone,
+        asOf,
+        ...more
+    }: Pick<
+        MetricFigure,
+        'value' | 'empty' | 'missing' | 'amountsUnchecked' | 'series' | 'range' | 'timeZone' | 'asOf'
+    >,
+    unit: MetricUnit,
+    chosen: boolean,
+) {
+    if (series && series.length > STEPS) {
+        throw new MetricError(
+            `This is ${series.length} steps, and an answer has at most ${STEPS}. Ask for longer steps or a shorter range.`,
+            400,
+            METRIC_ROUTE_CODES.tooManySteps,
+        );
+    }
+    return {
+        value: amount(value, unit),
+        unit: unit.unit === 'money' ? unit.currency : unit.unit,
+        ...(value === null
+            ? { noValue: `${empty ? NO_VALUE[empty] : 'Its rows don’t say why.'} It is not zero.` }
+            : { shown: written(value, unit, timeZone) }),
+        ...lacking(more),
+        ...(range && !chosen ? { defaultRange: true } : {}),
+        ...range,
+        ...(asOf ? { asOf } : {}),
+        timeZone,
+        ...(series ? stepsOf(series, unit) : {}),
+    };
+}
+
+/** Each step by its first day; beside them, the ones that lack amounts, and why one is empty unless it only has no rows. */
+function stepsOf(series: NonNullable<MetricFigure['series']>, unit: MetricUnit) {
+    const day = (from: string) => from.slice(0, 10);
+    const why = series.flatMap(({ from, empty }) => (empty && empty !== 'no_rows' ? [[day(from), empty]] : []));
+    const without = series.flatMap(({ from, missing }) => (missing ? [[day(from), missing]] : []));
+    return {
+        steps: series.map((step) => [day(step.from), amount(step.value, unit)]),
+        ...(why.length ? { noValueInSteps: Object.fromEntries(why) as Record<string, EmptyReason> } : {}),
+        ...(without.length
+            ? { rowsWithoutAmountInSteps: Object.fromEntries(without) as Record<string, MissingAmounts[]> }
+            : {}),
+    };
+}
+
+export function metricReads(service: Pick<Metrics, 'list' | 'read' | 'query'>) {
     return {
         list: (reader: DataReader, { words, ...filter }: ListMetricsInput) =>
             answered(async () => {
@@ -134,6 +271,40 @@ export function metricReads(service: Pick<Metrics, 'list' | 'read'>) {
                     // Every one the reader sees, newest first.
                     published: versions.filter((v) => v !== draft).map((v) => v.version),
                     ...(draft ? { draftVersion: draft.version } : {}),
+                };
+            }),
+        query: (reader: DataReader, { metric: name, version, range, by }: QueryMetricInput) =>
+            answered(async () => {
+                const asked = askedRange(range);
+                if ('refused' in asked) {
+                    return asked.refused;
+                }
+                const body = {
+                    ...(version ? { version } : {}),
+                    ...asked,
+                    ...(by ? { bucket: by } : {}),
+                };
+                const found = await service.query(reader, name, body);
+                const { metric } = found;
+                return {
+                    metric: metric.metric,
+                    version: metric.version,
+                    ...(metric.status === 'draft' ? { draft: true } : {}),
+                    ...(metric.archivedAt !== undefined ? { archived: true } : {}),
+                    label: cut(metric.label, LISTED_LABEL),
+                    meaning: cut(metric.meaning, LISTED_TEXT),
+                    ...basisOf(metric),
+                    ...leavesOut(metric),
+                    ...(found.partsLeaveOut
+                        ? {
+                              partsLeaveOut: found.partsLeaveOut.map((part) => ({
+                                  metric: part.metric,
+                                  version: part.version,
+                                  ...leavesOut(part),
+                              })),
+                          }
+                        : {}),
+                    ...figure(found, metric.unit, !!asked.range),
                 };
             }),
     };

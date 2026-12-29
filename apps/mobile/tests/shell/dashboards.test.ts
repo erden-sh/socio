@@ -19,10 +19,12 @@ import {
     salesRun,
 } from '@socio/shared/dashboards/definition-fixtures';
 import { result, salesByMonth } from '@socio/shared/dashboards/fixtures';
+import type { Space } from '@socio/shared/types';
 
 import { BUNDLED } from '../../src/i18n/bundled';
 import { createAppI18n } from '../../src/i18n/instance';
 import { say, type Line, type Translate } from '../../src/i18n/words';
+import { editedSpaces } from '../../src/shell/dashboard-actions';
 import {
     answerState,
     boundMarkdown,
@@ -39,6 +41,7 @@ import {
     RUN_COPY,
     runCodeLine,
     runLine,
+    staleNotice,
     sourceErrorLine,
     TABLE_FIGURE_MIN,
     TABLE_GAP,
@@ -532,6 +535,29 @@ describe('the run’s line', () => {
         ).toBe('app.dashboards:page.stale');
     });
 
+    it('tells a screen reader once that the figures are no longer current', () => {
+        const offline = new DashboardSourceError('offline', 'x');
+        const failed = new DashboardSourceError('failed', 'x', 500);
+        const run = { at: 1 };
+        const settled = { run, error: null, running: false, reading: false };
+        expect(staleNotice(null, settled)).toBeNull();
+        const said = staleNotice(null, { ...settled, error: offline });
+        expect(said).toEqual({ at: 1, line: runLine({ run, error: offline, running: false }) });
+        // The definition is answered and the run is out, or fails again, one way or the other: nothing new.
+        for (const state of [
+            { ...settled, error: offline, reading: true },
+            { ...settled, reading: true },
+            { ...settled, running: true, reading: true },
+            { ...settled, error: failed },
+        ]) {
+            expect(staleNotice(said, state)).toBe(said);
+        }
+        // Current again: the next outage is said, though no newer run came.
+        expect(staleNotice(said, settled)).toBeNull();
+        // Lost, it leaves nothing to say.
+        expect(staleNotice(said, { ...settled, run: null, error: failed })).toBeNull();
+    });
+
     it('says how long ago checks ran', () => {
         expect(en(checkedLine(0, 10_000))).toBe('Checked just now');
         expect(en(checkedLine(0, 60_000))).toBe('Checked 1 minute ago');
@@ -683,4 +709,13 @@ it('shows a share a text binds, on the definition a reader gets', () => {
     const run = { ...salesRun, checks: [...salesRun.checks, share] };
     const summary = byName(blocks(run, { definition: def }), 'summary');
     expect(summary.kind === 'text' && summary.markdown).toBe('Without a region: **11\\.3\\%**.');
+});
+
+describe('the Spaces a dashboard can be shared to', () => {
+    it('are the ones the person edits, oldest first as on the web, whatever order the phone keeps them in', () => {
+        const space = (id: string, createdAt: number, access: Space['access'] = 'editor') =>
+            ({ id, name: id, createdAt, access }) as Space;
+        const kept = [space('b', 3), space('a', 3), space('zed', 1), space('read', 2, 'reader'), space('mid', 2)];
+        expect(editedSpaces(kept).map(({ id }) => id)).toEqual(['zed', 'mid', 'a', 'b']);
+    });
 });

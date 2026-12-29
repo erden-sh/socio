@@ -124,6 +124,9 @@ export function sheet(options: SheetOptions): Preset {
     });
 }
 
+/** An open sheet whose content outgrew its detent: the full window alone, so no height leaves part of it out of reach. */
+export const FULL_SHEET = { sheetAllowedDetents: [1] } satisfies NativeStackNavigationOptions;
+
 export interface ModalOptions {
     readonly title?: string;
     /** The header. Off by default: the screen draws its own close button. */

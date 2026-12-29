@@ -42,14 +42,25 @@ export type SpecCell = string | number | boolean | null;
  * - `no_amounts`: there are rows, and none holds an amount.
  * - `cut_short`: the answer left rows out, and this figure's may be among them.
  * - `no_divisor`: a ratio with nothing to divide by.
+ * - `no_dates`: a comparison with no dates to compare with, such as a February 29 a year earlier or a day still to come.
  * - `no_level`: a balance, or a ratio over one, with no row that says what it was.
  *
  * An empty figure without one is empty for a reason the server can't tell.
  */
-export const EMPTY_REASONS = ['no_rows', 'no_amounts', 'cut_short', 'no_divisor', 'no_level'] as const;
+export const EMPTY_REASONS = ['no_rows', 'no_amounts', 'cut_short', 'no_divisor', 'no_level', 'no_dates'] as const;
 export type EmptyReason = (typeof EMPTY_REASONS)[number];
 /** By column: why each empty metric figure is. */
 export type EmptyFigures = Record<string, EmptyReason>;
+
+/** Rows a metric's figure would add up but for their amount, which nobody entered: the figure leaves them out. */
+export interface MissingAmounts {
+    /** The metric and its measure that lack them: a ratio's are its parts'. */
+    metric: string;
+    measure: string;
+    rows: number;
+}
+/** By column: the amounts each metric figure lacks. */
+export type MissingFigures = Record<string, MissingAmounts[]>;
 
 /** One row of a result. */
 export interface SpecRow {
@@ -58,6 +69,8 @@ export interface SpecRow {
     values: Record<string, SpecCell>;
     /** A metric query's: why its empty figures are. */
     empty?: EmptyFigures;
+    /** A metric query's: the amounts its figures lack. */
+    missing?: MissingFigures;
     /**
      * The row's bucket contains today. For windows with a bucket,
      * the labels of the windows whose bucket in this row does.
@@ -87,6 +100,10 @@ export interface SpecResult {
     totals: Record<string, SpecCell> | null;
     /** A metric query's: why its empty totals are. */
     totalsEmpty?: EmptyFigures;
+    /** A metric query's: the amounts its totals lack. */
+    totalsMissing?: MissingFigures;
+    /** A metric query's: the metrics whose missing amounts couldn't be counted, so that none are named says nothing. */
+    amountsUnchecked?: string[];
     /**
      * With two groupings (the time bucket counts as one), the totals by
      * each one alone: a total column and a total row. Keyed by the

@@ -39,13 +39,15 @@
  */
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
-import type { SpecResult } from '@socio/shared/dataset-query/result';
+import { containsDay, todayIn, windowRange } from '@socio/shared/dataset-query/dates';
+import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import {
     coded,
     type DateBucket,
     type QuerySpec,
     type QueryWindow,
     type SpecProblem,
+    type FigureMeasures,
 } from '@socio/shared/dataset-query/spec';
 import { viaOf } from '@socio/shared/dataspace/write-via';
 import {
@@ -56,6 +58,7 @@ import {
     type DiscardMetricBody,
     type ListMetricsQuery,
     type MetricDiscarded,
+    type MetricFigure,
     type MetricListResponse,
     type MetricPin,
     type MetricProblem,
@@ -67,6 +70,7 @@ import {
     type MetricVersion,
     type MetricWording,
     type PublishMetricBody,
+    type QueryMetricBody,
     type SaveMetricBody,
     type TryMetricBody,
 } from '@socio/shared/metrics/api';
@@ -77,10 +81,25 @@ import {
     METRICS_SCHEMA,
     readMetricDefinition,
     type MetricDefinition,
+    type MetricKind,
 } from '@socio/shared/metrics/definition';
-import { metricQuery, ratioFigure, zeroFilledMeasures } from '@socio/shared/metrics/query';
+import {
+    amountsUnchecked,
+    dividedFigure,
+    figureMeasures,
+    readFigure,
+    rowCounts,
+    type Figure,
+} from '@socio/shared/metrics/figure';
+import { metricQuery } from '@socio/shared/metrics/query';
 import type { VersionedMetric } from '@socio/shared/metrics/turtle';
-import { checkMetricUnits, checkRatioParts, type MetricUnit, type ResolvedPart } from '@socio/shared/metrics/units';
+import {
+    checkMetricUnits,
+    checkRatioParts,
+    type AmountUnit,
+    type MetricUnit,
+    type ResolvedPart,
+} from '@socio/shared/metrics/units';
 
 import {
     draftsOnly,
@@ -113,6 +132,7 @@ export class MetricError extends Error {
         message: string,
         readonly status: 400 | 403 | 404 | 409 | 413 | 429,
         readonly code: MetricRouteCode,
+        /** What the answer has beside the message; the numbers its translation names go in `params`. */
         readonly extra: Record<string, unknown> = {},
     ) {
         super(message);
@@ -209,6 +229,58 @@ const resolvedPart = ({
     version: standing.version,
 });
 const isPublished = (version: Pick<StoredMetricVersion, 'publishedAt'>) => version.publishedAt !== null;
+
+const unitChanged = () =>
+    new MetricError(
+        'What a column of this metric holds was changed since this version was saved, so its figures can’t be used until its owner publishes a new version.',
+        409,
+        METRIC_ROUTE_CODES.unitChanged,
+    );
+
+/** A whole number past 2^53 comes as its digits: the nearest number is close enough to look at. */
+const asNumber = (value: unknown) => {
+    const digits = typeof value === 'string' && /^-?\d+$/.test(value);
+    return typeof value === 'number' ? value : digits ? Number(value) : null;
+};
+/** A figure as it is answered: a number, why there is none, and the amounts it lacks. */
+const answeredFigure = ({ value, why, missing }: Figure) => ({
+    value: asNumber(value),
+    ...(why ? { empty: why } : {}),
+    ...(missing ? { missing } : {}),
+});
+const seriesOf = (steps: ReadonlyArray<{ from: string; figure: Figure }>) =>
+    steps.map(({ from, figure }) => ({ from, ...answeredFigure(figure) }));
+
+/** A figure asked for: over which days, by which steps, and when. */
+interface Asked {
+    window: QueryWindow;
+    bucket?: DateBucket;
+    at: number;
+}
+/** A definition that reads a table, and the pin of a ratio that names it. */
+interface Reading {
+    definition: MetricDefinition;
+    pin?: MetricPin;
+}
+
+/** What a ratio's parts leave out, by the definitions counted. */
+const leftOutOfParts = (reads: readonly Reading[]): Pick<MetricTry, 'partsLeaveOut'> => {
+    const partsLeaveOut = reads.flatMap(({ pin, definition: { exclude } }) =>
+        pin && exclude?.length
+            ? [{ metric: pin.metric, version: pin.version, leavesOut: exclude.map(({ label }) => label) }]
+            : [],
+    );
+    return partsLeaveOut.length ? { partsLeaveOut } : {};
+};
+
+/** What a measure's column holds: its field's unit as it is declared now. */
+const columnUnit = (column: SpecColumn | undefined): AmountUnit =>
+    column?.kind === 'currency' && column.currency
+        ? { unit: 'money', currency: column.currency, minorUnits: !!column.minorUnits }
+        : { unit: column?.kind === 'percent' ? 'percent' : 'number' };
+
+/** Whether a balance is in it, whose value is only known now. */
+const hasLevel = (reads: readonly Reading[]) => reads.some(({ definition }) => definition.kind === 'balance');
 
 /** What a check is for, beyond the definition itself. */
 interface CheckFor {
@@ -569,7 +641,7 @@ export class Metrics implements MetricUsesShape {
                 `Too many metric checks: at most ${max} a minute. Wait a minute, then try again.`,
                 429,
                 METRIC_ROUTE_CODES.checkLimit,
-                { max },
+                { params: { max } },
             );
         }
     }
@@ -711,88 +783,227 @@ export class Metrics implements MetricUsesShape {
             throw invalid(problems);
         }
         const at = this.now();
-        const how = {
-            at,
-            window: body.range ?? { last_n: { count: 90, unit: 'day' as const } },
-            ...(body.bucket ? { bucket: body.bucket } : {}),
-        };
-        const answer = { schema: METRICS_SCHEMA, unit, timeZone: this.ports.workspaceTimeZone(), at } as const;
-        if (def.kind !== 'ratio') {
-            const { value, parts, series, range } = await this.figure(reader, def, how);
-            const rows = await this.rows(reader, def, how);
-            return { ...answer, value, parts, ...(series ? { series } : {}), range, rows };
+        const how = this.asked(body, at);
+        const reads = await this.reading(this.access(reader), def);
+        const figures = await this.figures(reader, reads, how);
+        const rows = def.kind === 'ratio' ? null : await this.rows(reader, def, how);
+        const { exclude, ...all } = def;
+        const whole = exclude?.length ? await this.figure(reader, all, { at, window: how.window }) : undefined;
+        const after = await this.check(reader, def, { trying: true });
+        if (after.problems.length || canonicalJson(after.unit) !== canonicalJson(unit)) {
+            throw unitChanged();
         }
-        const pins = [def.numerator!, def.denominator!];
+        const timeZone = this.ports.workspaceTimeZone();
+        return {
+            schema: METRICS_SCHEMA,
+            unit,
+            timeZone,
+            at,
+            ...figures,
+            ...leftOutOfParts(reads),
+            ...(whole ? { withExcluded: asNumber(whole.whole.value) } : {}),
+            ...(hasLevel(reads) ? { asOf: todayIn(timeZone, at) } : {}),
+            rows,
+        };
+    }
+
+    /**
+     * A saved version's figure over a range, for whoever reads its data: the
+     * published one, else the reader's draft, when they name none. Refused
+     * where the figure would be something else than what it is asked for as: in
+     * another unit than the version was saved in, or a balance's value now as
+     * its value then.
+     */
+    async query(who: string | DataReader, name: string, body: QueryMetricBody = {}): Promise<MetricFigure> {
+        const reader = readerOf(who);
         const access = this.access(reader);
-        const side = async (pin: MetricPin) => {
-            const definition = definitionOf((await this.pinned(access, pin))?.version);
+        const metric = await this.visible(access, name);
+        const shown =
+            body.version === undefined
+                ? (metric.versions.find(isPublished) ?? metric.versions[0]!)
+                : metric.versions.find((v) => v.version === body.version);
+        if (!shown) {
+            throw notFound();
+        }
+        if (!(await this.sees(access, metric, shown))) {
+            throw new MetricError(
+                'You can see what this metric means, but you can’t read the data it counts.',
+                403,
+                METRIC_ROUTE_CODES.noData,
+            );
+        }
+        const def = definitionOf(shown);
+        if (!def || (await this.unitChange(access, shown))) {
+            throw unitChanged();
+        }
+        const at = this.now();
+        const timeZone = this.ports.workspaceTimeZone();
+        const how = this.asked(body, at);
+        const reads = await this.reading(access, def, shown.parts);
+        const asOf = hasLevel(reads) ? todayIn(timeZone, at) : undefined;
+        if (asOf && (body.bucket || !containsDay(windowRange(how.window, asOf), asOf))) {
+            throw new MetricError(
+                'This metric has a level in it, such as open orders, and only its value now is known. Ask for it without steps, and for a range that includes today or none.',
+                400,
+                METRIC_ROUTE_CODES.noPast,
+            );
+        }
+        const { parts: _, ...figures } = await this.figures(reader, reads, how);
+        // The check a dashboard makes after its reads: one that changed or went meanwhile isn't what was read.
+        const use = { metric: name, version: shown.version, ...(shown.id ? { versionId: shown.id } : {}) };
+        const [still] = await this.used(reader, [use], 'data');
+        if (!still) {
+            throw notFound();
+        }
+        if (still.unitChanged) {
+            throw unitChanged();
+        }
+        return {
+            metric: await this.summary(access, metric, shown),
+            ...figures,
+            ...leftOutOfParts(reads),
+            timeZone,
+            at,
+            ...(asOf ? { asOf } : {}),
+        };
+    }
+
+    /** The range and steps asked for; the last 90 days when none is. */
+    private asked({ range, bucket }: Pick<TryMetricBody, 'range' | 'bucket'>, at: number): Asked {
+        const window = range ?? { last_n: { count: 90, unit: 'day' as const } };
+        return { at, window, ...(bucket ? { bucket } : {}) };
+    }
+
+    /** What a definition reads tables by: itself, or a ratio's two parts, at the versions it was saved over (`saved`). */
+    private async reading(
+        access: Access,
+        def: MetricDefinition,
+        saved?: MetricParts | null,
+    ): Promise<[Reading] | [Reading, Reading]> {
+        if (def.kind !== 'ratio') {
+            return [{ definition: def }];
+        }
+        const part = async (side: 'numerator' | 'denominator'): Promise<Reading> => {
+            const pin = def[side]!;
+            const id = saved === undefined ? undefined : (saved?.[side] ?? null);
+            const definition = definitionOf((await this.pinned(access, pin, id))?.version);
             if (!definition || definition.kind === 'ratio') {
                 throw notFound();
             }
-            return { ...(await this.figure(reader, definition, how)), kind: definition.kind };
+            return { definition, pin };
         };
-        const [top, bottom] = [await side(pins[0]!), await side(pins[1]!)];
-        const over = (a: number | null, b: number | null) => ratioFigure(a, b, top.kind);
-        const below = new Map(bottom.series?.map((step) => [step.from, step.value]));
+        return [await part('numerator'), await part('denominator')];
+    }
+
+    /** What a part of a ratio is in as it is counted: by its columns now, which a draft's may have changed since. */
+    private partUnit(reader: DataReader, { definition }: Reading): AmountUnit {
+        return liveProblems(this.ports.specs, reader, definition).unit ?? { unit: 'number' };
+    }
+
+    /** One definition's figure, or one's over the other's: whole, and by its steps. */
+    private async figures(
+        reader: DataReader,
+        [first, second]: [Reading] | [Reading, Reading],
+        how: Asked,
+    ): Promise<Pick<MetricTry, 'value' | 'empty' | 'missing' | 'amountsUnchecked' | 'parts' | 'series' | 'range'>> {
+        const top = await this.figure(reader, first.definition, how);
+        if (!second) {
+            const { whole, unchecked, parts, steps, range } = top;
+            return {
+                ...answeredFigure(whole),
+                ...unchecked,
+                parts,
+                ...(steps ? { series: seriesOf(steps) } : {}),
+                range,
+            };
+        }
+        const bottom = await this.figure(reader, second.definition, how);
+        const over = (a: Figure, b: Figure) =>
+            dividedFigure(a, b, first.definition.kind as Exclude<MetricKind, 'ratio'>);
+        const below = new Map(bottom.steps?.map((step) => [step.from, step.figure]));
+        const none: Figure = { value: null, why: 'no_rows' };
         return {
-            ...answer,
-            value: over(top.value, bottom.value),
-            parts: pins.map((pin, i) => ({ name: pin.metric, version: pin.version, value: [top, bottom][i]!.value })),
-            ...(top.series && bottom.series
+            ...answeredFigure(over(top.whole, bottom.whole)),
+            ...top.unchecked,
+            ...bottom.unchecked,
+            parts: [
+                {
+                    name: first.pin!.metric,
+                    version: first.pin!.version,
+                    value: asNumber(top.whole.value),
+                    unit: this.partUnit(reader, first),
+                },
+                {
+                    name: second.pin!.metric,
+                    version: second.pin!.version,
+                    value: asNumber(bottom.whole.value),
+                    unit: this.partUnit(reader, second),
+                },
+            ],
+            ...(top.steps && bottom.steps
                 ? {
-                      series: top.series.map(({ from, value }) => ({
-                          from,
-                          value: over(value, below.get(from) ?? null),
-                      })),
+                      series: seriesOf(
+                          top.steps.map(({ from, figure }) => ({
+                              from,
+                              figure: over(figure, below.get(from) ?? none),
+                          })),
+                      ),
                   }
                 : {}),
             range: top.range ?? bottom.range,
-            rows: null,
         };
     }
 
     /** One flow, distinct count or balance: its figure, its measures and its steps, from one query. */
-    private async figure(
-        reader: DataReader,
-        def: MetricDefinition,
-        { window, bucket, at }: { window: QueryWindow; bucket?: DateBucket; at: number },
-    ) {
+    private async figure(reader: DataReader, def: MetricDefinition, { window, bucket, at }: Asked) {
         const query = metricQuery(def);
         const stepped = !!query.time && !!bucket;
+        const measures = query.measures ?? [];
+        const { counts, ...counted } = rowCounts(measures, def.value!, new Set(measures.map(({ name }) => name)), [
+            query.filter,
+            query.source.verified,
+        ]);
+        const figure = (row: SpecRow['values'] | undefined) =>
+            readFigure(def.metric, def.kind as Exclude<MetricKind, 'ratio'>, counted, row);
         const result = await this.run(
             reader,
             {
                 ...query,
+                measures: [...measures, ...counts],
                 ...(query.time ? { time: { ...query.time, ...(bucket ? { bucket } : {}) }, window } : {}),
                 // The whole is the database's own, never the steps added up: a distinct count doesn't add up.
                 ...(stepped ? { totals: true } : {}),
             },
             at,
-            zeroFilledMeasures(def),
+            figureMeasures(def, counted),
         );
         if (stepped && result.truncated) {
             throw tooManySteps();
         }
-        // A whole number past 2^53 comes as its digits: the nearest number is close enough to look at.
-        const number = (value: unknown) => {
-            const digits = typeof value === 'string' && /^-?\d+$/.test(value);
-            return typeof value === 'number' ? value : digits ? Number(value) : null;
-        };
-        const whole = (stepped ? result.totals : result.rows[0]?.values) ?? {};
+        const whole = (stepped ? result.totals : result.rows[0]?.values) ?? undefined;
         const time = result.columns.find((column) => column.role === 'time')?.name;
         return {
-            value: number(whole[def.metric]),
-            parts: (def.measures ?? []).map(({ name }) => ({ name, value: number(whole[name]) })),
+            whole: figure(whole),
+            unchecked: amountsUnchecked(counted) ? { amountsUnchecked: true as const } : {},
+            parts: (def.measures ?? []).map(({ name }) => ({
+                name,
+                value: asNumber(whole?.[name]),
+                unit: columnUnit(result.columns.find((column) => column.name === name)),
+            })),
             ...(stepped && time
                 ? {
-                      series: result.rows.flatMap(({ values }) =>
-                          typeof values[time] === 'string'
-                              ? [{ from: values[time], value: number(values[def.metric]) }]
-                              : [],
+                      steps: result.rows.flatMap(({ values }) =>
+                          typeof values[time] === 'string' ? [{ from: values[time], figure: figure(values) }] : [],
                       ),
                   }
                 : {}),
-            range: result.window ? { from: result.window.from, to: result.window.to } : null,
+            range: result.window
+                ? {
+                      from: result.window.from,
+                      to: result.window.to,
+                      ...(result.window.partial ? { partial: true as const } : {}),
+                  }
+                : null,
         };
     }
 
@@ -820,15 +1031,10 @@ export class Metrics implements MetricUsesShape {
         return { columns, items: rows.slice(0, METRIC_API_LIMITS.triedRows).map(({ values }) => values) };
     }
 
-    private async run(
-        reader: DataReader,
-        spec: QuerySpec,
-        at: number,
-        zeroFilled?: readonly string[],
-    ): Promise<SpecResult> {
+    private async run(reader: DataReader, spec: QuerySpec, at: number, figure?: FigureMeasures): Promise<SpecResult> {
         const body = { spec: { ...spec, timeZone: this.ports.workspaceTimeZone() } };
         const answer = await this.ports.specs
-            .run(reader, body, 'dashboard', at, undefined, zeroFilled)
+            .run(reader, body, 'dashboard', at, undefined, figure)
             .catch((error: unknown) => {
                 throw error instanceof DataError && error.code === TOO_MANY_BUCKETS ? tooManySteps() : error;
             });
@@ -868,7 +1074,7 @@ export class Metrics implements MetricUsesShape {
                 `You already have ${max} draft metrics made by agents. Publish or archive some first, then try again.`,
                 429,
                 METRIC_ROUTE_CODES.draftLimit,
-                { max },
+                { params: { max } },
             );
         }
         return this.read(reader, name);
@@ -987,7 +1193,7 @@ export class Metrics implements MetricUsesShape {
                     `This metric already has a draft, version ${draft.version}: change that one.`,
                     409,
                     METRIC_ROUTE_CODES.draftExists,
-                    { version: draft.version },
+                    { params: { version: draft.version } },
                 );
             }
             version = Math.max(...all.map((v) => v.version)) + 1;

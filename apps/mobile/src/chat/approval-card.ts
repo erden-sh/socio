@@ -10,6 +10,7 @@ import {
 } from '@socio/shared/approvals-view';
 import type { CodingRuntimeCard, CodingSessionCard } from '@socio/shared/coding/coding-sessions';
 import { lowerText } from '@socio/shared/locale';
+import { COLUMN_UNDO_LINE } from '@socio/shared/metrics/column-unit';
 import {
     ACTION_PARAMS,
     type AppAccessCard,
@@ -112,13 +113,16 @@ export function statusLine(status: ApprovalStatus, via: DecidedVia): Words {
 export type BadgeTone = 'waiting' | 'approved' | 'other';
 
 /** The badge: its line and tone. An undone automatic approval says so first. */
-export function statusBadge(view: Pick<ApprovalView, 'status' | 'decidedVia' | 'auto'>): {
+export function statusBadge(view: Pick<ApprovalView, 'status' | 'decidedVia' | 'auto' | 'outcomeUnknown'>): {
     text: Words;
     tone: BadgeTone;
 } {
     const tone: BadgeTone = view.status === 'pending' ? 'waiting' : view.status === 'approved' ? 'approved' : 'other';
     if (view.auto?.undoneAt) {
         return { text: UNDONE, tone: 'other' };
+    }
+    if (view.outcomeUnknown) {
+        return { text: approvals('status.unknown'), tone: 'other' };
     }
     return { text: statusLine(view.status, view.decidedVia ?? 'none'), tone };
 }
@@ -237,6 +241,8 @@ export interface ApprovalBody {
     readonly quote: { readonly said: Words; readonly text: string } | null;
     /** A coding runtime request's exact command or change, in monospace. */
     readonly code: string | null;
+    /** Where to look at what it changes, a path of the workspace. */
+    readonly link?: string | null;
 }
 
 /** Text from a socio or an app, inert whatever it holds. */
@@ -431,8 +437,16 @@ function runtimeBody(card: CodingRuntimeCard): ApprovalBody {
     };
 }
 
-/** The card's body: the structured card's, else the summary and its detail lines. */
+/** The card's body, with what the request would change, whichever kind of card it has. */
 export function approvalBody(view: ApprovalView): ApprovalBody {
+    const body = ownBody(view);
+    const lines = [...body.lines, ...affectsLines(view.affects)];
+    // The app's dataset screen lists its tables: a link with a query would open the browser instead (`appPathOf`).
+    return { ...body, lines, link: view.affects?.link.split('?')[0] ?? null };
+}
+
+/** The structured card's, else the summary and its detail lines. */
+function ownBody(view: ApprovalView): ApprovalBody {
     const card = view.card;
     if (card?.kind === 'app_access') {
         return accessBody(card);
@@ -450,8 +464,33 @@ export function approvalBody(view: ApprovalView): ApprovalBody {
     return {
         ...EMPTY_BODY,
         lead: summary === '' || /[.!?…]$/.test(summary) ? summary : `${summary}.`,
-        lines: view.details.map((line) => ({ text: inert(line, 2000), tone: 'muted' })),
+        lines: view.details.map((line, i) => ({
+            // The stored line says where the web sets it; the app has a screen of its own.
+            text:
+                view.words?.code === 'column.unit' && i === COLUMN_UNDO_LINE
+                    ? approvalCard('affects.undo-app')
+                    : inert(line, 2000),
+            tone: 'muted',
+        })),
     };
+}
+
+/** The dashboards it changes, as its person sees them now. */
+function affectsLines(affects: ApprovalView['affects']): BodyLine[] {
+    if (affects === undefined) {
+        return [];
+    }
+    if (affects === null) {
+        return [{ text: approvalCard('affects.unknown'), tone: 'default' }];
+    }
+    const titles = affects.dashboards.map((title) => inert(title, 200)).join(', ');
+    const text =
+        titles === ''
+            ? approvalCard('affects.none')
+            : affects.more > 0
+              ? approvalCard('affects.more', { titles, count: affects.more })
+              : approvalCard('affects.dashboards', { titles });
+    return [{ text, tone: 'default' }];
 }
 
 // ----- Actions -----
@@ -507,8 +546,8 @@ export interface ApprovalCardView {
     readonly title: Words;
     readonly badge: { readonly text: Words; readonly tone: BadgeTone };
     readonly body: ApprovalBody;
-    /** What the decision came to, in the server's words (a failure in red). */
-    readonly outcome: { readonly text: string; readonly failed: boolean } | null;
+    /** What the decision came to, in the server's words (a failure in red, one nobody knows in plain text). */
+    readonly outcome: { readonly text: string; readonly tone: 'failed' | 'unknown' | 'quiet' } | null;
     /** The auto review: its verdict and reason (shared's `autoReasonLine`, as the web shows it). */
     readonly auto: { readonly lead: Words; readonly reason: string } | null;
     /** "Nothing happens until you decide. Expires …", or the decided line. */
@@ -584,7 +623,12 @@ export function approvalCardView(
         title,
         badge,
         body: approvalBody(view),
-        outcome: view.outcome ? { text: view.outcome, failed: view.status === 'failed' } : null,
+        outcome: view.outcome
+            ? {
+                  text: view.outcome,
+                  tone: view.status === 'failed' ? 'failed' : view.outcomeUnknown ? 'unknown' : 'quiet',
+              }
+            : null,
         auto: auto ? { lead: autoLead(auto.verdict), reason: autoReasonLine(auto) } : null,
         line: waiting ? untilLine(view.expiresAt) : decidedLine(view),
         notice: blocked ?? unconfirmed ?? notice,
@@ -633,7 +677,7 @@ export function approvalBarView(waiting: readonly ApprovalView[], context: Appro
     }
     const { busy } = context.state;
     const send = sendHint(context);
-    const onCard = decidedOnCard(first.card);
+    const onCard = decidedOnCard(first);
     const openFirst = !onCard && mustOpenFirst(first);
     const title = asksTo(first);
     const count = waiting.length > 1 ? approvalCard('bar.position', { total: waiting.length }) : null;
@@ -689,7 +733,7 @@ export function inboxDecisionView(
     if (approvalRule(view, 'approve') === 'open-first') {
         return { actions: [], note: OPEN_TO_APPROVE };
     }
-    if (decidedOnCard(view.card)) {
+    if (decidedOnCard(view)) {
         return { actions: [], note: OPEN_TO_DECIDE };
     }
     const send = sendHint(context);

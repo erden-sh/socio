@@ -12,8 +12,8 @@
 // screens join as their routes land (`Memories`, `Activity` and `Schedules`,
 // `Learning` and `Runs`; a run's page never: reopening it would read a trace
 // no one tapped; `Media`, its root folder: a file's page never, so a relaunch
-// downloads nothing no one tapped; `Dashboards`, the list: a dashboard's page never, so a relaunch
-// runs no dashboard no one opened).
+// downloads nothing no one tapped; `Dashboards`, the list), and a dashboard
+// (`Dashboard/<id>`: only the id, never its title) while the phone has its copy.
 
 import { issueNumber } from '@socio/shared/issues/issue-board';
 
@@ -158,6 +158,45 @@ export async function preloadKeptSpace(scope: KeptSpaceScope, onError: (error: u
         await scope.pages.space(id).loaded;
     } catch (error) {
         onError(error);
+    }
+}
+
+const DASHBOARD_SCREEN = 'Dashboard/';
+
+/** What a dashboard keeps as the last screen: its id. */
+export const dashboardScreen = (id: string): `Dashboard/${string}` => `${DASHBOARD_SCREEN}${id}`;
+
+/** The dashboard kept as the last screen, or null. */
+export function keptDashboard(value: string | null | undefined): string | null {
+    return typeof value === 'string' && value.startsWith(DASHBOARD_SCREEN) && value.length > DASHBOARD_SCREEN.length
+        ? value.slice(DASHBOARD_SCREEN.length)
+        : null;
+}
+
+/** The slice of a workspace scope a cold start onto a dashboard reads. */
+export interface KeptDashboardScope {
+    readonly viewState: { get(key: string): string | null | undefined; set(key: string, value: string): void };
+    readonly pages: { preloadDashboard(id: string): Promise<unknown> };
+}
+
+/**
+ * A cold start onto a dashboard: reads its copy from disk before the first frame, so it draws at
+ * once. With no copy the list opens instead: a dashboard the person lost has none (its removal
+ * deletes it), so nothing of it shows, not even that there was one.
+ */
+export async function preloadKeptDashboard(scope: KeptDashboardScope, onError: (error: unknown) => void = () => {}) {
+    const id = keptDashboard(scope.viewState.get(LAST_SCREEN_KEY));
+    if (id === null) {
+        return;
+    }
+    let copy: unknown = null;
+    try {
+        copy = await scope.pages.preloadDashboard(id);
+    } catch (error) {
+        onError(error);
+    }
+    if (copy === null) {
+        scope.viewState.set(LAST_SCREEN_KEY, 'Dashboards');
     }
 }
 

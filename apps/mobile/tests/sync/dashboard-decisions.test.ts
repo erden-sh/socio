@@ -465,11 +465,14 @@ describe('answers that cross a loss', () => {
         expect(after([refused], [read(1, null)], [read(1, null), 0])).toMatchObject({ stands: false, again: true });
     });
 
-    it('never brings one back from a copy whose reading began before it was lost', () => {
+    it('never brings one back from a copy on the phone', () => {
         for (const loss of [lostSpace, refused, list(), { kind: 'list-refused', all: true } as const]) {
-            const { known, stands } = after([loss], [stored('sales'), 0]);
-            expect(known.dashboards.size, loss.kind).toBe(0);
-            expect(stands, loss.kind).toBe(false);
+            // Whenever its reading began: the disk may still have what is lost.
+            for (const asked of [0, undefined]) {
+                const { known, stands } = after([loss], [stored('sales'), asked]);
+                expect(known.dashboards.size, loss.kind).toBe(0);
+                expect(stands, loss.kind).toBe(false);
+            }
         }
         expect(after([stored('sales')]).known.dashboards.get('a')).toMatchObject({ heard: 0 });
         // One the list named already may show its copy, and stays as the list said.

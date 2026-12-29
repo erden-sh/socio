@@ -8,16 +8,24 @@ import { Metrics } from '../../src/server/metrics/service.js';
 const INPUTS: Record<(typeof METRIC_TOOL_NAMES)[number], object> = {
     list_metrics: { words: 'sales' },
     read_metric: { metric: 'net_sales' },
+    query_metric: { metric: 'net_sales' },
+    try_metric: { definition: { metric: 'net_sales' } },
+    define_metric: { definition: { metric: 'net_sales' } },
+    propose_unit: { dataset: 'none', table: 'payments', column: 'amount', kind: 'number' },
 };
 
 /**
- * Calls every metric tool and holds each to its caller: the service gets the
+ * Calls every metric tool and holds each to its caller (an agent is one thing
+ * as it reads and another as it writes): the service gets the
  * agent or the socio itself, never the person's bare id, which it would take
  * for the person; and what only a person does, or only a dashboard asks, is
  * never reached.
  */
-export async function expectMetricCaller(call: (tool: string, input: object) => Promise<unknown>, caller: object) {
-    const taking = ['list', 'read', 'try', 'create', 'save', 'validate', 'discard'] as const;
+export async function expectMetricCaller(
+    call: (tool: string, input: object) => Promise<unknown>,
+    ...callers: object[]
+) {
+    const taking = ['list', 'read', 'query', 'try', 'create', 'save', 'validate', 'discard'] as const;
     // `used` believes its caller that the reader may see a dashboard (`through: 'dashboard'`), and shows
     // what it says of a metric without the data: only the dashboard's own code, which checked, may ask it.
     const personal = ['publish', 'publishWith', 'archive', 'takeOver', 'versionId', 'used'] as const;
@@ -28,12 +36,13 @@ export async function expectMetricCaller(call: (tool: string, input: object) => 
     const watched = taking.map((method) => vi.spyOn(Metrics.prototype, method));
     const never = personal.map((method) => vi.spyOn(Metrics.prototype, method));
     try {
-        for (const tool of METRIC_TOOL_NAMES) {
+        // `propose_unit` asks the data space, never the metrics service (tests/metrics-propose-unit.test.ts holds it).
+        for (const tool of METRIC_TOOL_NAMES.filter((name) => name !== 'propose_unit')) {
             watched.forEach((spy) => spy.mockClear());
             await call(tool, INPUTS[tool]);
-            const callers = watched.flatMap((spy) => spy.mock.calls.map(([who]) => who));
-            expect(callers.length, tool).toBeGreaterThan(0);
-            callers.forEach((who) => expect(who, tool).toEqual(caller));
+            const seen = watched.flatMap((spy) => spy.mock.calls.map(([who]) => who));
+            expect(seen.length, tool).toBeGreaterThan(0);
+            seen.forEach((who) => expect(callers, tool).toContainEqual(who));
         }
         never.forEach((spy) => expect(spy).not.toHaveBeenCalled());
     } finally {

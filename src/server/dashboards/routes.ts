@@ -5,10 +5,13 @@
  * (`@socio/shared/dashboards/api`), with a code from
  * `DASHBOARD_ROUTE_CODES`.
  */
+import { createHash } from 'node:crypto';
+
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { z } from 'zod';
 
+import { DataError, dataErrorBody } from '@socio/foundation/dataspace/data-error';
 import { requireFlag, type FlagGate } from '@socio/foundation/flags/guard';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import {
@@ -28,8 +31,13 @@ import {
     DASHBOARD_LIMITS,
     DASHBOARDS_SCHEMA,
     dashboardDefinitionJsonSchema,
-    readerForm,
 } from '@socio/shared/dashboards/definition';
+import {
+    metricDashboardJsonSchema,
+    updateMetricDashboardBody,
+    usesMetrics,
+    validateMetricDashboardBody,
+} from '@socio/shared/dashboards/metric-refs';
 
 import { DashboardError, type Dashboards } from './service.js';
 
@@ -39,18 +47,15 @@ const MAX_BODY = DASHBOARD_LIMITS.bytes + 16 * 1024;
 /** Whether the client asked for the definition whole, to edit it (`DASHBOARD_EDIT_FORM`). */
 const edits = (c: Context<AppEnv>) => c.req.query('form') === 'edit';
 
-/** A dashboard as this client reads it: its checks in the form every client knows, unless it asked for them whole. */
-function sent(c: Context<AppEnv>, dashboard: DashboardResponse['dashboard']) {
-    const definition = edits(c) ? dashboard.definition : readerForm(dashboard.definition);
-    return definition === dashboard.definition ? dashboard : { ...dashboard, definition };
-}
-const sentIn = (c: Context<AppEnv>, answer: DashboardResponse): DashboardResponse => ({
-    ...answer,
-    dashboard: sent(c, answer.dashboard),
-});
-
 export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
     const app = new Hono<AppEnv>();
+    /** A dashboard as this client asked for it (`Dashboards.shown`). */
+    const sent = (c: Context<AppEnv>, dashboard: DashboardResponse['dashboard']) =>
+        service.shown(c.get('user').id, dashboard, edits(c));
+    const sentIn = async (c: Context<AppEnv>, answer: DashboardResponse): Promise<DashboardResponse> => ({
+        ...answer,
+        dashboard: await sent(c, answer.dashboard),
+    });
     app.use('/dashboards', requireFlag(flags, 'dashboards'));
     app.use('/dashboards/*', requireFlag(flags, 'dashboards'));
     const limit = bodyLimit({
@@ -59,7 +64,7 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
             c.json({ error: 'Send a smaller dashboard: up to 256 KB.', code: DASHBOARD_ROUTE_CODES.tooLarge }, 413),
     });
 
-    const refused = (c: Context<AppEnv>, error: unknown) => {
+    const refused = async (c: Context<AppEnv>, error: unknown) => {
         if (error instanceof DashboardError) {
             // A conflict's current dashboard, in the form this client reads.
             const current = error.extra.current as DashboardResponse['dashboard'] | undefined;
@@ -68,10 +73,14 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
                     error: error.message,
                     code: error.code,
                     ...error.extra,
-                    ...(current ? { current: sent(c, current) } : {}),
+                    ...(current ? { current: await sent(c, current) } : {}),
                 },
                 error.status,
             );
+        }
+        // The data space's own, such as too many checks a minute.
+        if (error instanceof DataError) {
+            return c.json(dataErrorBody(error), error.status);
         }
         throw error;
     };
@@ -92,19 +101,23 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
                 const result = await work(c, c.get('user').id);
                 return result instanceof Response ? result : c.json(result, status);
             } catch (error) {
-                return refused(c, error);
+                return await refused(c, error);
             }
         };
 
     // The definition's JSON Schema, generated from the shared zod schema; an
     // address per schema version, so an editor or a definition's `$schema` finds it here.
+    // Someone who has metrics gets the one with them, asked for again each time: it isn't for who loses the flag.
     const jsonSchema = JSON.stringify(dashboardDefinitionJsonSchema());
+    let withMetrics: string | undefined;
     app.get('/dashboards/schema/:file', (c) => {
         if (c.req.param('file') !== `${DASHBOARDS_SCHEMA}.json`) {
             return c.json({ error: 'There is no such schema version.', code: DASHBOARD_ROUTE_CODES.notFound }, 404);
         }
-        c.header('Cache-Control', 'private, max-age=3600');
-        return c.body(jsonSchema, 200, { 'Content-Type': 'application/schema+json; charset=utf-8' });
+        const metrics = service.hasMetrics(c.get('user').id);
+        c.header('Cache-Control', metrics ? 'private, no-cache' : 'private, max-age=3600');
+        const schema = metrics ? (withMetrics ??= JSON.stringify(metricDashboardJsonSchema())) : jsonSchema;
+        return c.body(schema, 200, { 'Content-Type': 'application/schema+json; charset=utf-8' });
     });
 
     // `?space=<id>`: one Space's dashboards; `?space=none`: the person's own.
@@ -119,7 +132,13 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
     app.post(
         '/dashboards/validate',
         limit,
-        answer(async (c, userId) => service.validate(userId, (await body(c, validateDashboardBody)).definition)),
+        answer(async (c, userId) => {
+            if (!service.hasMetrics(userId)) {
+                return service.validate(userId, (await body(c, validateDashboardBody)).definition);
+            }
+            const { definition, dashboard } = await body(c, validateMetricDashboardBody);
+            return service.validate(userId, definition, dashboard);
+        }),
     );
     app.post(
         '/dashboards',
@@ -132,10 +151,17 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
         '/dashboards/:id',
         answer(async (c, userId) => {
             const { answer: stored, etag: whole } = await service.read(userId, c.req.param('id')!);
-            const read = sentIn(c, stored);
-            // A copy kept with the whole definition's tag isn't this one.
-            const etag =
-                read.dashboard.definition === stored.dashboard.definition ? whole : whole.replace(/"$/, '.read"');
+            const read = await sentIn(c, stored);
+            const { definition, metrics } = read.dashboard;
+            // A copy kept with the whole definition's tag isn't this one. A metric changes without the dashboard:
+            // its words, its unit, whether it is still there.
+            const form = usesMetrics(stored.dashboard.definition)
+                ? createHash('sha256')
+                      .update(JSON.stringify([definition, metrics]))
+                      .digest('base64url')
+                      .slice(0, 16)
+                : 'read';
+            const etag = read.dashboard === stored.dashboard ? whole : whole.replace(/"$/, `.${form}"`);
             c.header('ETag', etag);
             c.header('Cache-Control', 'private, no-cache');
             const asked = c.req.header('If-None-Match');
@@ -151,9 +177,12 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
         answer(async (c, userId) =>
             sentIn(
                 c,
-                await service.update(userId, c.req.param('id')!, await body(c, updateDashboardBody), {
-                    partial: !edits(c),
-                }),
+                await service.update(
+                    userId,
+                    c.req.param('id')!,
+                    await body(c, service.hasMetrics(userId) ? updateMetricDashboardBody : updateDashboardBody),
+                    { partial: !edits(c) },
+                ),
             ),
         ),
     );

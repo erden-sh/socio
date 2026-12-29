@@ -9,10 +9,13 @@
     "drafts_only": "Agents change drafts only, and everyone sees this wording at once: ask the person to change it.",
     "forbidden": "Only its owner can change this metric.",
     "invalid": "This metric has problems.",
+    "no_data": "You can see what this metric means, but you can’t read the data it counts.",
+    "no_past": "This metric has a level in it, such as open orders, and only its value now is known. Ask for it without steps, and for a range that includes today or none.",
     "not_found": "There is no such metric.",
     "not_its_draft": "Agents discard only the drafts they made themselves: ask the person to discard this one.",
     "not_yours": "Only a workspace admin who can read its data can take over a metric, once its owner has left or can’t read that data.",
     "published": "This version is published, so it stays. Archive the metric to take it out of use.",
     "too_large": "Send a smaller metric: up to 64 KB.",
-    "too_many_steps": "This range has too many steps to show them all. Choose a shorter range or longer steps."
+    "too_many_steps": "This range has too many steps to show them all. Choose a shorter range or longer steps.",
+    "unit_changed": "What a column of this metric holds was changed since this version was saved, so its figures can’t be used until its owner publishes a new version."
 }

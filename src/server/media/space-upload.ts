@@ -2,10 +2,11 @@
 import '@socio/foundation/no-vendor-telemetry';
 import { createHash } from 'node:crypto';
 
-import { defineTool, type ToolDefinition } from '@copilotkit/runtime/v2';
+import type { ToolDefinition } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
+import { defineTool } from '@socio/foundation/turns/define-tool';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import { APPROVAL_CAPABILITIES } from '@socio/shared/approvals';
 import { pageImageMarkdown } from '@socio/shared/page-image';
@@ -108,7 +109,9 @@ const linkText = (text: string) => text.replace(/[\\[\]]/g, (char) => `\\${char}
 type Uploaded = SpaceUploadView;
 type FileResult =
     | ({ path: string; ok: true; markdown: string } & Uploaded)
-    | { path: string; ok: false; status: 'failed' | 'waiting_for_approval' | 'denied'; error: string };
+    | { path: string; ok: false; status: FileFailure; error: string };
+/** `duplicate`: a file the call lists twice. It is uploaded once, so the second is neither counted nor missing. */
+type FileFailure = 'failed' | 'waiting_for_approval' | 'denied' | 'duplicate';
 
 const success = (path: string, uploaded: Uploaded, alt: string): FileResult => ({
     path,
@@ -120,7 +123,7 @@ const success = (path: string, uploaded: Uploaded, alt: string): FileResult => (
             : `[${linkText(uploaded.name)}](${uploaded.url})`,
 });
 
-const failure = (path: string, error: string, status: 'failed' | 'waiting_for_approval' | 'denied' = 'failed') =>
+const failure = (path: string, error: string, status: FileFailure = 'failed') =>
     ({ path, ok: false, status, error }) satisfies FileResult;
 
 /** A refusal of one file that the socio can act on; anything else is a fault. */
@@ -139,7 +142,7 @@ export function spaceUploadTools(options: SpaceUploadOptions): ToolDefinition[] 
     return [
         defineTool({
             name: 'space_media_upload',
-            description: `Upload images and PDFs into a Space's media so everyone who can read that Space can open them, for example the assets of a Markdown or ZIP import. Sources are paths you can read with files_get: your own folder, a folder the person granted you, or a file attached in this conversation. A file on your computer must first be saved to your folder (computer_exec describes PUT $CB_DATA_URL/files). Allowed: PNG, JPEG, GIF and WebP images up to ${limits.imageMaxBytes / 1048576} MB and PDFs up to ${limits.pdfMaxBytes / 1048576} MB (or the data space's file limit if lower), recognized by their content, never by name or extension; at most ${limits.filesPerCall} files a call. The person you act for must be able to edit the Space. Sharing new files needs their consent: the tool may answer "pending_approval" and show them an approval card; never ask them to approve in your reply. When a note says they approved, call this tool again with exactly the same arguments: it then uploads, once. Uploading the same content again for the same Space and page returns the existing asset (reused: true), so retries are safe. Every file gets its own result: only those with ok: true were stored; report the others, and never call an import complete while any failed. Put each result's markdown in the page (an image block for images, a link for PDFs); never write a URL yourself. Uploads no page names are cleaned up after ${Math.round(limits.graceMs / 86_400_000)} days.`,
+            description: `Upload images and PDFs into a Space's media so everyone who can read that Space can open them, for example the assets of a Markdown or ZIP import. Sources are paths you can read with files_get: your own folder, a folder the person granted you, or a file attached in this conversation. A file on your computer must first be saved to your folder (computer_exec describes PUT $CB_DATA_URL/files). Allowed: PNG, JPEG, GIF and WebP images up to ${limits.imageMaxBytes / 1048576} MB and PDFs up to ${limits.pdfMaxBytes / 1048576} MB (or the data space's file limit if lower), recognized by their content, never by name or extension; at most ${limits.filesPerCall} files a call. The person you act for must be able to edit the Space. Sharing new files needs their consent: the tool may answer "pending_approval" and show them an approval card; never ask them to approve in your reply. When a note says they approved, call this tool again with exactly the same arguments: it then uploads, once. Uploading the same content again for the same Space and page returns the existing asset (reused: true), so retries are safe. Every file gets its own result: only those with ok: true were stored. Tell the person by name which files are missing ("missing") and why, and never call an import complete while any are. Put each result's markdown in the page (an image block for images, a link for PDFs); never write a URL yourself. Uploads no page names are cleaned up after ${Math.round(limits.graceMs / 86_400_000)} days.`,
             parameters: z.object({
                 spaceId: z.string().min(1).max(200).describe('The Space whose readers may open the files.'),
                 pageId: z
@@ -177,6 +180,29 @@ export function spaceUploadTools(options: SpaceUploadOptions): ToolDefinition[] 
     ];
 }
 
+/**
+ * How the upload ended, when files are missing from the Space: which ones,
+ * for the socio to say, and a failure when it stored none (the chat's step
+ * then shows as failed). Nothing while files wait on their approval card.
+ */
+function ending(missing: ReadonlyArray<FileResult & { ok: false }>, stored: number) {
+    if (!missing.length || missing.some((item) => item.status === 'waiting_for_approval')) {
+        return {};
+    }
+    const next = `Tell the person which files are missing from the Space, by name, and why: ${missing.length === 1 ? 'the one' : `the ${missing.length}`} in \`missing\`. Never call the upload complete.`;
+    const told = { missing: missing.map(({ path, error }) => ({ path, error })), next };
+    if (stored) {
+        return told;
+    }
+    const none =
+        missing.length === 1 ? 'The file wasn’t uploaded.' : `None of the ${missing.length} files were uploaded.`;
+    return {
+        ...told,
+        status: missing.every((item) => item.status === 'denied') ? ('denied' as const) : ('failed' as const),
+        message: `${none} ${missing[0]!.error}`,
+    };
+}
+
 async function upload(
     { media, approvals, turn }: SpaceUploadOptions,
     input: {
@@ -209,13 +235,16 @@ async function upload(
     // audits the socio's read), and checked by its bytes.
     const actor = { kind: 'dot' as const, userId: turn.userId, dotId: turn.dot.id, threadId: turn.threadId };
     const results = new Map<number, FileResult>();
-    const pending: Array<{ index: number; bytes: Uint8Array; file: PayloadFile; alt: string }> = [];
+    const pending: Array<{ index: number; path: string; bytes: Uint8Array; file: PayloadFile; alt: string }> = [];
     const seen = new Map<string, number>();
     for (const [index, asked] of input.files.entries()) {
         turn.check();
         const earlier = seen.get(asked.path);
         if (earlier !== undefined) {
-            results.set(index, failure(asked.path, `The same file as item ${earlier + 1}; it is uploaded once.`));
+            results.set(
+                index,
+                failure(asked.path, `The same file as item ${earlier + 1}; it is uploaded once.`, 'duplicate'),
+            );
             continue;
         }
         seen.set(asked.path, index);
@@ -237,6 +266,8 @@ async function upload(
             }
             pending.push({
                 index,
+                // As the call names it, in every result: a retry names it so again.
+                path: asked.path,
                 bytes: data,
                 alt: asked.alt ?? name,
                 file: {
@@ -258,16 +289,18 @@ async function upload(
 
     const answer = (extra: Record<string, unknown> = {}) => {
         const list = input.files.map((_, index) => results.get(index)!);
-        const failed = list.filter((item) => !item.ok).length;
+        const missing = list.flatMap((item) => (item.ok || item.status === 'duplicate' ? [] : [item]));
+        const stored = list.flatMap((item) => (item.ok ? [item] : []));
         return {
             spaceId,
             pageId,
-            complete: failed === 0,
-            uploaded: list.filter((item) => item.ok && !item.reused).length,
-            reused: list.filter((item) => item.ok && item.reused).length,
-            failed,
+            complete: missing.length === 0,
+            uploaded: stored.filter((item) => !item.reused).length,
+            reused: stored.filter((item) => item.reused).length,
+            failed: missing.length,
             results: list,
             ...extra,
+            ...ending(missing, stored.length),
         };
     };
     if (!pending.length) {
@@ -305,7 +338,7 @@ async function upload(
     });
     const waiting = (status: 'waiting_for_approval' | 'denied', message: string) => {
         for (const item of pending) {
-            results.set(item.index, failure(item.file.path, message, status));
+            results.set(item.index, failure(item.path, message, status));
         }
     };
     if (outcome.status === 'denied') {
@@ -315,7 +348,8 @@ async function upload(
     if (outcome.status === 'pending_approval') {
         waiting('waiting_for_approval', 'Waits on the person’s approval card.');
         return answer({
-            approval: outcome,
+            // As every tool that waits: the chat shows the card by this status.
+            ...outcome,
             next: 'Once a note says they approved, call space_media_upload again with exactly these arguments: it uploads then, once.',
         });
     }
@@ -328,6 +362,7 @@ async function upload(
         );
         waiting('waiting_for_approval', 'Already waits on its approval card. Do not retry.');
         return answer({
+            status: 'waiting_for_approval',
             approval:
                 card?.id === outcome.id
                     ? card
@@ -369,13 +404,13 @@ async function upload(
                 bytes: item.bytes,
                 dotId: turn.dot.id,
             });
-            results.set(item.index, success(item.file.path, uploaded, item.alt));
+            results.set(item.index, success(item.path, uploaded, item.alt));
         } catch (error) {
             const message = refusal(error);
             if (message === undefined) {
                 throw error;
             }
-            results.set(item.index, failure(item.file.path, message));
+            results.set(item.index, failure(item.path, message));
         }
     }
     return answer();

@@ -52,6 +52,7 @@ export const APPROVAL_CAPABILITIES = {
     spaceCreate: 'space.create',
     unfurlRecursive: 'unfurl.recursive',
     spaceMediaUpload: 'media.space_upload',
+    columnUnit: 'column.unit',
 } as const;
 export type ApprovalCapabilityId = (typeof APPROVAL_CAPABILITIES)[keyof typeof APPROVAL_CAPABILITIES];
 
@@ -97,6 +98,19 @@ export interface ApprovalAutoView {
     undoable: boolean;
 }
 
+/**
+ * What a waiting request would touch, worked out each time it is read, for
+ * its person as they are then: never stored with it, nor told to the socio.
+ */
+export interface ApprovalAffects {
+    /** Where they look at it, a path of this workspace. */
+    link: string;
+    /** Titles of dashboards they see that it changes, some of them… */
+    dashboards: string[];
+    /** …and how many more. */
+    more: number;
+}
+
 /** One approval request, as its user sees it (card, page, list). */
 export interface ApprovalView {
     id: string;
@@ -128,6 +142,14 @@ export interface ApprovalView {
     decidedAt?: number | null;
     /** What the approved action produced, in a line, or why it failed. */
     outcome?: string | null;
+    /**
+     * The action was sent and nobody knows whether it worked: neither done
+     * nor failed. `status` stays `approved`, which is all an older app shows
+     * beside `outcome`'s words.
+     */
+    outcomeUnknown?: boolean;
+    /** Null: it couldn't be worked out just now, which its card says. */
+    affects?: ApprovalAffects | null;
     /** The auto review, when the policy was `auto`. */
     auto?: ApprovalAutoView | null;
     /**
@@ -210,6 +232,7 @@ export interface ApprovalAuditEntry {
         | 'expired'
         | 'bypassed'
         | 'executed'
+        | 'unknown'
         | 'failed'
         | 'policy_changed'
         | 'auto_approved'

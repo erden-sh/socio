@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { WORKSPACE_OWNER_ID, type ColumnType } from '@socio/shared/data-types';
 import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
+import type { FigureMeasures } from '@socio/shared/dataset-query/spec';
 
 import { sqliteApprovals } from '../../src/server/approvals/services.js';
 import type { StageAnswer } from '../../src/server/dataspace/analytics/ipc.js';
@@ -38,6 +39,8 @@ export interface SpecTable {
     columns: Array<{ name: string; type: ColumnType; primaryKey?: boolean; analyticalType?: string }>;
     rows: Array<Record<string, unknown>>;
     settings?: FieldSetting[];
+    /** The DATE or TIMESTAMP column its analytical copy is partitioned by, never empty; `PART_COLUMN` when absent. */
+    partitionBy?: string;
 }
 
 /** A stored cell: lists as JSON text, booleans as 0 or 1. */
@@ -85,12 +88,13 @@ export async function specFixture(
             const columns = table.columns.map((c) => ({
                 name: c.name,
                 type: c.analyticalType ?? ANALYTICAL_TYPES[c.type] ?? c.type,
+                ...(c.name === table.partitionBy ? { notNull: true } : {}),
             }));
             space.engine.createAnalyticalTable(path, {
                 table: table.name,
                 kind: 'analytical',
                 columns: [...columns, { name: PART_COLUMN, type: 'DATE', notNull: true }],
-                partitionBy: { column: PART_COLUMN, grain: 'month' },
+                partitionBy: { column: table.partitionBy ?? PART_COLUMN, grain: 'month' },
             });
             const declared = space.engine.analyticalTable(path, table.name)!;
             const body = join(dir, `${table.name}.ndjson`);
@@ -168,7 +172,7 @@ function finish(
         specPeople: () => space.specPeople(),
         query: (actor, id, sql, params) => space.query(actor, id, sql, params),
         socioReach: (socio, id) => space.socioReach(socio, id),
-        specAnalyticsQuery: (who, id, sql, params) => space.specAnalyticsQuery(who, id, sql, params),
+        specAnalyticsQuery: (...asked) => space.specAnalyticsQuery(...asked),
         // The field settings hook (build step 4 stores them).
         fieldSettings: (_datasetId, table) => settings.get(table) ?? [],
     };
@@ -182,8 +186,9 @@ function finish(
             params?: Record<string, never>;
             /** A dashboard row's detail narrowing (`CompileInput.exact`). */
             exact?: ExactGroup[];
-            /** The measures that are a metric's figure (`CompileInput.zeroFilled`). */
+            /** The measures that are a metric's figure (`FigureMeasures`). */
             zeroFilled?: readonly string[];
+            figure?: FigureMeasures;
         } = {},
     ) => {
         const answer = await runner.run(
@@ -199,7 +204,7 @@ function finish(
             undefined,
             extra.exact,
             undefined,
-            extra.zeroFilled,
+            extra.figure ?? { zeroFilled: extra.zeroFilled ?? [] },
         );
         if ('ok' in answer) {
             throw new Error(`Spec refused: ${JSON.stringify((answer as SpecRunRefusal).problems)}`);

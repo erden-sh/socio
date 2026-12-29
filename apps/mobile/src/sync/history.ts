@@ -105,8 +105,11 @@ export interface ChatHistory {
     pull(): Promise<boolean>;
     /** Asks for the page before the oldest run held. */
     loadEarlier(): Promise<void>;
-    /** The whole result a preview (`light`) stands for, fetched once. */
-    fullResult(toolCallId: string): Promise<string>;
+    /**
+     * The whole result a preview (`light`) stands for, fetched once: by its
+     * call and, when known, its own message.
+     */
+    fullResult(toolCallId: string, messageId?: string): Promise<string>;
     /**
      * Where the chat's connection starts (the runner's `connect`, `x-cb-history-after`):
      * after the newest run, or the one before it when that waits on a tool. Undefined until ready.
@@ -576,13 +579,15 @@ export function createHistoryStore(options: HistoryStoreOptions): HistoryStore {
             }
         }
 
-        fullResult(toolCallId: string): Promise<string> {
+        fullResult(toolCallId: string, messageId?: string): Promise<string> {
             if (isLocal(this.threadId)) {
                 return Promise.reject(new Error('A chat not created yet has no stored results.'));
             }
-            let found = this.results.get(toolCallId);
+            const key = messageId === undefined ? toolCallId : `${toolCallId}\n${messageId}`;
+            let found = this.results.get(key);
             if (!found) {
-                const path = `/api/conversations/${encodeURIComponent(this.threadId)}/tool-results/${encodeURIComponent(toolCallId)}`;
+                const query = messageId === undefined ? '' : `?message=${encodeURIComponent(messageId)}`;
+                const path = `/api/conversations/${encodeURIComponent(this.threadId)}/tool-results/${encodeURIComponent(toolCallId)}${query}`;
                 found = request(path).then((body) => {
                     const content = (body as { content?: unknown } | null)?.content;
                     if (typeof content !== 'string') {
@@ -590,8 +595,8 @@ export function createHistoryStore(options: HistoryStoreOptions): HistoryStore {
                     }
                     return content;
                 });
-                found.catch(() => this.results.delete(toolCallId));
-                this.results.set(toolCallId, found);
+                found.catch(() => this.results.delete(key));
+                this.results.set(key, found);
                 if (this.results.size > FULL_RESULTS) {
                     this.results.delete(this.results.keys().next().value!);
                 }

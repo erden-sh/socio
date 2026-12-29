@@ -30,6 +30,13 @@ export interface Dialect {
     numberOf(c: string, type: string): string;
     /** `cellDay`, as `YYYY-MM-DD` text. */
     dayOf(c: string, type: string): string;
+    /**
+     * A condition on a stored date column that holds for every row whose day,
+     * in any time zone, is in the range, and spares the engine reading most
+     * others: none when the column isn't one it can skip by. Rows it lets
+     * through still go through the exact condition.
+     */
+    nearDays?(column: string, type: string, range: { from: string | null; to: string | null }): string | undefined;
     /** `cellInstant`, as ms since the epoch; `s` is `instantText`'s column, when there is one. */
     instantOf(c: string, s: string, type: string): string;
     /** `isChecked`. */
@@ -42,6 +49,8 @@ export interface Dialect {
     isNumber(c: string, type: string): string;
     /** ASCII lower case, as the evaluator's `fold`. */
     lower(c: string, type: string): string;
+    /** The same of a text, writing `c` once: for one that is long or costly to work out. */
+    lowerOnce(c: string): string;
     /** Text compared by its bytes. */
     binary(c: string): string;
     /** Whether folded text ends with a bound value. */

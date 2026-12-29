@@ -1,8 +1,9 @@
 // Must stay first: see packages/foundation/src/no-vendor-telemetry.ts.
 import '@socio/foundation/no-vendor-telemetry';
-import { defineTool, type ToolDefinition } from '@copilotkit/runtime/v2';
+import type { ToolDefinition } from '@copilotkit/runtime/v2';
 import { z } from 'zod';
 
+import { defineTool } from '@socio/foundation/turns/define-tool';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import { CODING_PROMPT_MINUTES, CODING_SESSION_MINUTES } from '@socio/shared/coding/coding-sessions';
 
@@ -57,7 +58,7 @@ export function sessionTools(
     const harnessWords = harnesses
         .map((harness) => `${harness.id} (${harness.label}${harness.personalPlans ? '' : ', not on a personal plan'})`)
         .join(', ');
-    const attempt = async (tool: string, work: () => Promise<unknown>) => {
+    const attempt = async <const Answer>(tool: string, work: () => Promise<Answer>) => {
         turn.check();
         try {
             return await work();
@@ -225,5 +226,5 @@ export function sessionTools(
             parameters: z.object({ session: sessionField }).strict(),
             execute: (input) => attempt('coding_stop', () => service.stop(turn, input)),
         }),
-    ].map((tool) => tool as unknown as ToolDefinition);
+    ];
 }

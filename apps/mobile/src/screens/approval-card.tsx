@@ -30,7 +30,7 @@ import type { Card } from '../chat/cards';
 import { OPEN_IN_APPROVALS_LINE } from '../chat/chat-view';
 import { ACTIONS } from '../chat/long-press';
 import { useSay } from '../i18n/use-t';
-import type { Line, Words } from '../i18n/words';
+import { approvalCard, type Line, type Words } from '../i18n/words';
 import {
     useCollections,
     useHasWorkspaceScope,
@@ -46,6 +46,8 @@ import { Button, GlassSurface, AppSymbol, Text } from '../ui';
 import { announce } from '../ui/announce';
 import { cx } from '../ui/cx';
 
+import { useOpenLink } from './open-link';
+
 // The approval card and bar in a chat (src/chat/approval-card.ts says what
 // each shows), drawn natively from the approvals data and decisions:
 // - `useChatApprovals`: the chat's requests, each watched while the chat
@@ -59,6 +61,9 @@ import { cx } from '../ui/cx';
 //   long details (`POST …/open`, online only) and shows them whole, so
 //   Approve unlocks.
 
+const SEE_COLUMN = approvalCard('affects.column');
+/** The outcome's color, by how it ended. */
+const OUTCOME_TONE = { failed: 'destructive', unknown: 'default', quiet: 'muted' } as const;
 const MONO = Platform.select({ ios: 'Menlo', default: 'monospace' });
 
 /** What a chat knows of its approval requests, and what a tap does. */
@@ -232,6 +237,7 @@ function Fact({ label, value, mono }: { label: Line; value: Line; mono: boolean 
 
 function Body({ body, testID }: { body: ApprovalBody; testID: string }) {
     const say = useSay();
+    const openHere = useOpenLink();
     return (
         <View className="gap-2">
             {body.lead === '' ? null : (
@@ -267,6 +273,14 @@ function Body({ body, testID }: { body: ApprovalBody; testID: string }) {
                     {say(line.text)}
                 </Text>
             ))}
+            {body.link == null ? null : (
+                <Button
+                    label={say(SEE_COLUMN)}
+                    variant="ghost"
+                    onPress={() => openHere(body.link!, { app: true })}
+                    testID={`${testID}-column`}
+                />
+            )}
             {body.params === null ? null : (
                 <View className="gap-1" testID={`${testID}-params`}>
                     <Text variant="footnote" weight="medium" accessibilityRole="header">
@@ -367,7 +381,7 @@ function ActionableCard({
             </View>
             <Body body={card.body} testID={testID} />
             {card.outcome === null ? null : (
-                <Text variant="footnote" tone={card.outcome.failed ? 'destructive' : 'muted'}>
+                <Text variant="footnote" tone={OUTCOME_TONE[card.outcome.tone]}>
                     {card.outcome.text}
                 </Text>
             )}

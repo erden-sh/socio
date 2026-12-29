@@ -1,12 +1,12 @@
 import type { Message } from '@ag-ui/core';
 
 import type { HistoryRun } from '@socio/shared/chat/chat-history';
-import { contentText } from '@socio/shared/chat/content-text';
 import { splitQuote } from '@socio/shared/chat/quote-reply';
 import { dateTimeFormat } from '@socio/shared/locale';
 import type { LocalId } from '@socio/shared/mascot';
 import type { LiveTurn } from '@socio/shared/rooms/live-turn';
 import { messageAt, socioField } from '@socio/shared/runs/socio-fields';
+import { callResults } from '@socio/shared/runs/turn-steps';
 import { type CallReceipt, SOCIO_METADATA } from '@socio/shared/types';
 
 import { chat as line, type Line, type Words } from '../i18n/words';
@@ -241,12 +241,10 @@ export function transcriptRows(
     const seen = new Set<string>();
     const times = new Map<string, number>(runs.flatMap((run) => run.times?.messages ?? []));
     const traces = new Map(chatTurns(runs).map((turn) => [turn.anchor, turn]));
-    const results = new Map<string, string>();
-    for (const message of [...runs.flatMap((run) => run.messages), ...turn.messages]) {
-        if (message.role === 'tool') {
-            results.set(message.toolCallId, contentText(message.content));
-        }
-    }
+    // Each call's result as its own message's call got it.
+    const answers = callResults([...runs.flatMap((run) => run.messages), ...turn.messages]);
+    const resultsOf = (message: Message) =>
+        new Map([...(answers.get(message.id) ?? [])].map(([id, result]) => [id, result.content]));
     const socio = extras.socio ?? null;
     const oldest = extras.earlier === true ? runs[0]?.startedAt : undefined;
     const calls = (extras.calls ?? []).filter(
@@ -262,9 +260,9 @@ export function transcriptRows(
             rows.push(receiptRow(call));
         }
     }
-    const screenshot = lastScreenshotCall([...runs.flatMap((run) => run.messages), ...turn.messages], results);
+    const screenshot = lastScreenshotCall([...runs.flatMap((run) => run.messages), ...turn.messages], answers);
     const after = (message: Message) => {
-        rows.push(...cardsOf(message, results, socio, screenshot));
+        rows.push(...cardsOf(message, resultsOf(message), socio, screenshot));
         for (const call of calls) {
             if (call.anchorMessageId === message.id) {
                 rows.push(receiptRow(call));

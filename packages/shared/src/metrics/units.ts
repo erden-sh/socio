@@ -13,6 +13,9 @@ export type MetricUnit =
     | { unit: 'money'; basis: MoneyBasis; currency: string; minorUnits: boolean }
     | { unit: 'count' | 'percent' | 'number' };
 
+/** What an amount is, without which kind of money: a measure's unit, or a ratio part's. */
+export type AmountUnit = Omit<Extract<MetricUnit, { unit: 'money' }>, 'basis'> | Exclude<MetricUnit, { unit: 'money' }>;
+
 /** A metric's unit, or everything that keeps it from having one. */
 export type UnitCheck = { ok: true; unit: MetricUnit; problems: [] } | { ok: false; problems: SpecProblem[] };
 

@@ -63,6 +63,17 @@ export interface FlagDefinition {
  */
 export const FLAGS = [
     {
+        // socio-196: `/` assembled for the person ("what do I need now?").
+        key: 'home-now',
+        title: 'New Home page',
+        description:
+            'Home shows what waits on you, where you left off and what is coming up, with a box to ask your socio, instead of the launcher.',
+        stage: 'early-access',
+        default: false,
+        owner: 'web',
+        removeBy: '2027-06-30',
+    },
+    {
         key: 'web-reads',
         title: 'Socios read web pages',
         description:

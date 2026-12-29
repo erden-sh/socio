@@ -9,9 +9,12 @@ export interface FlagSubject {
     role?: Role;
 }
 
-/** Whether a rule turns the flag on for this person. */
-export const targets = (rule: FlagTargets, subject: FlagSubject) =>
-    rule.enabled || (!!subject.role && rule.roles.includes(subject.role)) || rule.people.includes(subject.userId);
+/** Whether a rule turns the flag on for this person, or for `anyone` at all. */
+export const targets = (rule: FlagTargets, subject: FlagSubject | 'anyone') =>
+    rule.enabled ||
+    (subject === 'anyone'
+        ? rule.roles.length > 0 || rule.people.length > 0
+        : (!!subject.role && rule.roles.includes(subject.role)) || rule.people.includes(subject.userId));
 
 /** Whether this deployment has the flag at all: a `dev` flag only an internal one (CB-503). */
 export const available = (flag: Pick<FlagDefinition, 'stage'>, internal: boolean) => internal || flag.stage !== 'dev';
@@ -64,7 +67,7 @@ export function workspaceBlocked(
 export function evaluateFlag(
     flag: Pick<FlagDefinition, 'stage' | 'default'>,
     layers: FlagLayers,
-    subject: FlagSubject,
+    subject: FlagSubject | 'anyone',
     internal: boolean,
 ): FlagEvaluation {
     if (!available(flag, internal)) {

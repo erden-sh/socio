@@ -1,7 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 
 import type { DotTurn } from '@socio/foundation/turns/turn';
+import { toolOutcome } from '@socio/shared/runs/turn-steps';
 
+import { continuationNote } from '../src/server/approvals/continue.js';
 import { sqliteApprovals } from '../src/server/approvals/services.js';
 import { McpConnections } from '../src/server/mcp/connections.js';
 import { McpConnectionRepository } from '../src/server/mcp/infra/sqlite/repository.js';
@@ -116,7 +118,8 @@ it('requires human approval even with persisted bypass/auto and preserves comple
     expect(view.details).toContain('Complete arguments: {"limit":2}');
     await expect(f.approvals.decide(pending.id, 'bob', true)).rejects.toThrow('not found');
     const result = await f.approvals.decide(pending.id, 'alice', true);
-    expect(result.outcome).toContain('completed');
+    expect(result).toMatchObject({ status: 'approved', outcome: expect.stringContaining('completed') });
+    expect(result.outcomeUnknown).toBeUndefined();
     expect(f.calls()).toHaveLength(1);
     expect(JSON.parse(f.calls()[0].body).params.arguments).toEqual({ limit: 2 });
     const saved = f.runtime.result('alice', f.dot.id, pending.call_id);
@@ -159,10 +162,42 @@ it('rejects invalid arguments before planning, and stale grant/catalog approvals
     });
     f.provider.tools[0].description = 'Changed after consent';
     const outcome = await f.approvals.decide(changed.id, 'alice', true);
-    expect(outcome.outcome).toContain('not sent');
+    expect(outcome).toMatchObject({ status: 'failed', outcome: expect.stringContaining('not sent') });
     expect(f.calls()).toHaveLength(0);
     expect(f.connections.get('alice', f.row.id).state).toBe('review');
     expect(f.connections.grants('alice', f.row.id)).toEqual([]);
+});
+it('fails an approval by the tool’s own error flag, never by its text', async () => {
+    for (const isError of [true, false]) {
+        const f = await fixture(),
+            original = f.provider.network.request!;
+        f.provider.network.request = async (url, address, init, signal) => {
+            const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
+            if (body?.method === 'tools/call') {
+                const result = { isError, content: [{ type: 'text', text: 'Error: order 7 failed.' }] };
+                return Response.json({ jsonrpc: '2.0', id: body.id, result });
+            }
+            return original(url, address, init, signal);
+        };
+        const pending = await f.runtime.request(f.turn, {
+            connection_id: f.row.id,
+            tool: 'read_records',
+            arguments: { limit: 1 },
+        });
+        const view = await f.approvals.decide(pending.id, 'alice', true);
+        expect(view.status).toBe(isError ? 'failed' : 'approved');
+        expect(view.outcome).toContain(isError ? 'The external tool answered with an error.' : 'completed');
+        // The person reads a sentence; the socio also gets where the result is.
+        expect(view.outcome).not.toContain(pending.call_id);
+        const [told] = await f.approvals.readyToContinue('thread');
+        expect(continuationNote([told!])).toContain(`read call ${pending.call_id} with read_mcp_call_result`);
+        // What the tool said is in the saved result only, and reading it is no failure.
+        expect(view.outcome).not.toContain('order 7');
+        const saved = f.runtime.result('alice', f.dot.id, pending.call_id);
+        expect(saved.state).toBe(isError ? 'failed' : 'succeeded');
+        expect(saved.text).toContain('order 7');
+        expect(toolOutcome(JSON.stringify(saved), false).state).toBe('done');
+    }
 });
 it('records unknown delivery without resending on authorization failures or restart', async () => {
     for (const status of [401, 403, 500]) {
@@ -191,7 +226,15 @@ it('records unknown delivery without resending on authorization failures or rest
             arguments: { limit: 1 },
         });
         const outcome = await f.approvals.decide(pending.id, 'alice', true);
-        expect(outcome.outcome).toContain('unknown outcome');
+        // Neither done nor failed: it may have worked.
+        expect(outcome).toMatchObject({
+            status: 'approved',
+            outcomeUnknown: true,
+            outcome: 'It isn’t known whether this worked. Check there before trying again.',
+        });
+        const events = f.workspace.db.prepare('SELECT event FROM approval_audit WHERE requestId = ?').all(pending.id);
+        expect(events).toContainEqual({ event: 'unknown' });
+        expect(events).not.toContainEqual({ event: 'executed' });
         expect(outcome.outcome).not.toContain('provider-private-token');
         expect(attempts).toBe(1);
         expect(f.runtime.result('alice', f.dot.id, pending.call_id)).toMatchObject({
@@ -202,6 +245,39 @@ it('records unknown delivery without resending on authorization failures or rest
         await f.repository.recoverCalls(Date.now());
         await expect(f.approvals.decide(pending.id, 'alice', true)).rejects.toThrow('already decided');
         expect(attempts).toBe(1);
+    }
+});
+it('says how an approved call ended when the process stopped before the approval did', async () => {
+    const cases = {
+        sending: { status: 'approved', outcomeUnknown: true, outcome: expect.stringContaining('isn’t known') },
+        failed: { status: 'failed', outcome: expect.stringContaining('answered with an error') },
+        succeeded: { status: 'approved', outcome: expect.stringContaining('completed') },
+        planned: { status: 'failed', outcome: expect.stringContaining('not sent') },
+    };
+    for (const [state, told] of Object.entries(cases)) {
+        const f = await fixture();
+        const ask = () =>
+            f.runtime.request(f.turn, { connection_id: f.row.id, tool: 'read_records', arguments: { limit: 1 } });
+        const before = await ask();
+        const earlier = await f.approvals.decide(before.id, 'alice', true);
+        const pending = await ask();
+        // As the stopped process left them.
+        f.workspace.db
+            .prepare(
+                "UPDATE approval_requests SET status='approved', decidedVia='user', continuation='deciding' WHERE id=?",
+            )
+            .run(pending.id);
+        f.workspace.db.prepare('UPDATE mcp_calls SET state=? WHERE id=?').run(state, pending.call_id);
+        const sent = f.calls().length;
+        // Either recovery may come first.
+        if (state === 'sending') {
+            await f.repository.recoverCalls(Date.now());
+        }
+        await f.approvals.endRunningContinuations('Restarted.');
+        expect(await f.approvals.get(pending.id, 'alice')).toMatchObject(told);
+        expect(f.calls()).toHaveLength(sent);
+        // One decided and told before stays as it was.
+        expect((await f.approvals.get(before.id, 'alice')).outcome).toBe(earlier.outcome);
     }
 });
 it('revokes active operations and suppresses late results after disconnect or stop', async () => {

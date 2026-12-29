@@ -19,6 +19,7 @@ import { chatAction } from '../navigation/tabs';
 import { signInAgain } from '../platform/session';
 import type { SocioState } from '../shell/home';
 import {
+    type dashboardScreen,
     type issueScreen,
     LAST_SCREEN_KEY,
     type ShellScreen,
@@ -178,6 +179,7 @@ export function useRememberScreen(
         | ShellScreen
         | ReturnType<typeof spaceScreen>
         | ReturnType<typeof pageScreen>
+        | ReturnType<typeof dashboardScreen>
         | ReturnType<typeof issueScreen>,
 ): void {
     const viewState = useViewState();

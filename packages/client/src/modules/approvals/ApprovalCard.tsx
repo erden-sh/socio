@@ -23,6 +23,7 @@ import { useApprovalText } from './request-words';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 
 const date = (value: number) => dateTimeFormat().format(value);
 
@@ -130,12 +131,59 @@ export function useDecidedLine() {
     };
 }
 
+/** An outcome's color: a failure's, a caution when nobody knows whether it worked, else quiet. */
+const outcomeTone = (view: ApprovalView) =>
+    view.status === 'failed'
+        ? 'text-destructive'
+        : view.outcomeUnknown
+          ? 'text-amber-700 dark:text-amber-400'
+          : 'text-muted-foreground';
+
+/** The dashboards a waiting request changes, as its person sees them now, and where to look at it. */
+function Affects({ affects }: Pick<ApprovalView, 'affects'>) {
+    const { t } = useTranslation(['approvals.card']);
+    if (!affects) {
+        return affects === null ? <p data-slot="approval-affects">{t('approvals.card:affects.unknown')}</p> : null;
+    }
+    const { link, dashboards, more } = affects;
+    const titles = dashboards.join(', ');
+    return (
+        <>
+            <p data-slot="approval-affects">
+                {!titles
+                    ? t('approvals.card:affects.none')
+                    : more
+                      ? t('approvals.card:affects.more', { titles, count: more })
+                      : t('approvals.card:affects.dashboards', { titles })}
+            </p>
+            {link.startsWith('/data/') && (
+                <a
+                    className="justify-self-start underline"
+                    href={link}
+                    onClick={(event) => {
+                        if (event.button || event.metaKey || event.ctrlKey) {
+                            return;
+                        }
+                        event.preventDefault();
+                        openAppPath(link);
+                    }}
+                >
+                    {t('approvals.card:affects.column')}
+                </a>
+            )}
+        </>
+    );
+}
+
 /** The status badge's text: decided by bypass or auto review shows how. */
 export function useStatusLabel() {
     const { t } = useTranslation(['approvals.card']);
     return (view: ApprovalView) => {
         if (view.auto?.undoneAt) {
             return t('approvals.card:status.undone');
+        }
+        if (view.outcomeUnknown) {
+            return t('approvals.card:status.unknown');
         }
         if (view.decidedVia === 'bypass' && view.status === 'approved') {
             return t('approvals.card:status.bypass');
@@ -285,7 +333,11 @@ function WordedApprovalCard({
                 {view && (
                     <Badge
                         variant={
-                            view.status === 'pending' ? 'default' : view.status === 'approved' ? 'secondary' : 'outline'
+                            view.status === 'pending'
+                                ? 'default'
+                                : view.status === 'approved' && !view.outcomeUnknown
+                                  ? 'secondary'
+                                  : 'outline'
                         }
                     >
                         {statusLabel(view)}
@@ -294,13 +346,14 @@ function WordedApprovalCard({
             </header>
             {view?.card && (
                 // A structured card (CB-232): facts first, their words last.
-                <SocioAccessCardBody id={id} view={view} onOpened={reload} />
+                <>
+                    <SocioAccessCardBody id={id} view={view} onOpened={reload} />
+                    <div className="grid gap-1 text-sm empty:hidden">
+                        <Affects affects={view.affects} />
+                    </div>
+                </>
             )}
-            {view && view.card && view.outcome && (
-                <p className={view.status === 'failed' ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}>
-                    {view.outcome}
-                </p>
-            )}
+            {view && view.card && view.outcome && <p className={cn('text-sm', outcomeTone(view))}>{view.outcome}</p>}
             {view && !view.card && (
                 <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1 text-sm">
                     <p>{said?.summary}.</p>
@@ -309,11 +362,8 @@ function WordedApprovalCard({
                             {line}
                         </p>
                     ))}
-                    {view.outcome && (
-                        <p className={view.status === 'failed' ? 'text-destructive' : 'text-muted-foreground'}>
-                            {view.outcome}
-                        </p>
-                    )}
+                    <Affects affects={view.affects} />
+                    {view.outcome && <p className={outcomeTone(view)}>{view.outcome}</p>}
                     <AutoReview view={view} />
                 </div>
             )}

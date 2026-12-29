@@ -5,6 +5,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { DashboardResponse } from '@socio/shared/dashboards/api';
+import { DASHBOARD_LIMITS } from '@socio/shared/dashboards/definition';
 import { salesDashboard } from '@socio/shared/dashboards/definition-fixtures';
 import type { WorkspaceState } from '@socio/shared/types';
 
@@ -182,6 +183,95 @@ it('gives the code editor the server’s problems in the reader’s words, and i
     const words = codeProps().say(problem);
     expect(words).toBe('Use at most 40 blocks.');
     expect(document.querySelector('[data-slot="dashboard-problems"]')!.textContent).toContain(words);
+});
+
+it.each([
+    ['the plain text box', false],
+    ['the code editor', true],
+])(
+    'checks only when asked, and keeps the text and the last problems when a check is refused, in %s',
+    async (_, fine) => {
+        screen(fine);
+        const max = DASHBOARD_LIMITS.validationsPerMinute;
+        const limit = `Too many dashboard checks: at most ${max} a minute. Wait a minute, then try again.`;
+        const refusal = { error: limit, code: 'dataspace.query_rate_limited', params: { max } };
+        const answers = [
+            Response.json({ ok: false, problems: [{ path: '$.title', message: 'Broken.' }] }),
+            Response.json(refusal, { status: 429 }),
+            Response.json({ ok: true, problems: [] }),
+            Response.json(refusal, { status: 429 }),
+        ];
+        const asked: string[] = [];
+        vi.stubGlobal('fetch', async (input: string) => {
+            asked.push(input);
+            return answers.shift()!;
+        });
+        show();
+        const box = () => codeBox() ?? document.querySelector<HTMLTextAreaElement>('[data-slot="dashboard-json"]');
+        await until(() => !!box() && !!codeBox() === fine, 'the editor');
+        const type = (text: string) =>
+            act(async () => {
+                Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box()!, text);
+                box()!.dispatchEvent(new Event('input', { bubbles: true }));
+            });
+        // However long someone types, nothing is asked: no limit is met by typing.
+        for (let i = 0; i <= max * 2; i++) {
+            await type(`{"title":"Sales ${i}"}`);
+        }
+        expect(asked).toEqual([]);
+        const text = `{"title":"Sales ${max * 2}"}`;
+        const problems = () => document.querySelector('[data-slot="dashboard-problems"]')?.textContent;
+        const alert = () => document.querySelector('[role="alert"]')?.textContent;
+        await press('Check');
+        await until(() => !!problems()?.includes('Broken.'), 'the problem');
+        await press('Check');
+        await until(() => alert() === limit, 'the limit');
+        expect(problems()).toContain('Broken.');
+        expect(box()!.value).toBe(text);
+        expect(box()!.readOnly).toBe(false);
+        // "No problems" was of that check alone: it isn't kept beside one that wasn't made.
+        await press('Check');
+        await until(() => !!problems() && !alert(), 'no problems');
+        expect(problems()).not.toContain('Broken.');
+        await press('Check');
+        await until(() => alert() === limit, 'the limit again');
+        expect(problems()).toBeUndefined();
+        expect(asked).toHaveLength(4);
+    },
+);
+
+it('checks as a save over the dashboard it edits, once the server says it uses metrics, also after a limit', async () => {
+    screen(false);
+    const problem = { ok: false, problems: [{ path: '$.title', message: 'Broken.' }] };
+    const refusal = { error: 'Too many dashboard checks.', code: 'dataspace.query_rate_limited', params: { max: 30 } };
+    for (const metrics of [undefined, { names: {}, blocks: {} }]) {
+        const checks: unknown[] = [];
+        const answers = [Response.json(problem), Response.json(refusal, { status: 429 }), Response.json(problem)];
+        vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+            if (!input.includes('/validate')) {
+                return Response.json({
+                    ...created,
+                    dashboard: { ...created.dashboard, ...(metrics ? { metrics } : {}) },
+                });
+            }
+            checks.push(Object.keys(JSON.parse(String(init!.body)) as object));
+            return answers.shift()!;
+        });
+        show('db1');
+        await until(() => !!document.querySelector('[data-slot="dashboard-json"]'), 'the editor');
+        const problems = () => document.querySelector('[data-slot="dashboard-problems"]')?.textContent;
+        const alert = () => document.querySelector('[role="alert"]')?.textContent;
+        await press('Check');
+        await until(() => !!problems()?.includes('Broken.'), 'the problem');
+        await press('Check');
+        await until(() => !!alert(), 'the limit');
+        expect(problems()).toContain('Broken.');
+        await press('Check');
+        await until(() => !alert(), 'the next check');
+        expect(checks).toEqual(Array(3).fill(metrics ? ['definition', 'dashboard'] : ['definition']));
+        act(() => root.unmount());
+        root = createRoot(host);
+    }
 });
 
 it('saves from the version it opened, and opens the code editor anew on someone else’s text', async () => {

@@ -11,6 +11,7 @@
  */
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { errorParamsOf } from '@socio/foundation/http/error-body';
+import type { WhenRead } from '@socio/foundation/turns/define-tool';
 import { FORMAT_HELP } from '@socio/shared/dashboards/agent-docs';
 import {
     DASHBOARD_AGENT_CODES,
@@ -182,6 +183,12 @@ function blockSummary(answer: BlockAnswer) {
     }
     const { result } = answer;
     const sample = result.rows.slice(0, BLOCK_SAMPLE_ROWS).map(rowValues);
+    const lacking = result.rows
+        .slice(0, sample.length)
+        .flatMap(({ missing }, i) => (missing ? [[i, missing] as const] : []));
+    const whyEmpty = result.rows
+        .slice(0, sample.length)
+        .flatMap(({ empty }, i) => (empty ? [[i, empty] as const] : []));
     return {
         status: 'ok' as const,
         rows: result.rows.length,
@@ -191,6 +198,13 @@ function blockSummary(answer: BlockAnswer) {
         ...(result.totals ? { totals: rowValues({ values: result.totals }) } : {}),
         /** Rows left out of totals because they aren't verified: how many, and their sums. */
         ...(result.excluded ? { excluded: result.excluded } : {}),
+        /** Why each empty figure is, in the totals and by the sample row's position. */
+        ...(result.totalsEmpty ? { totalsEmpty: result.totalsEmpty } : {}),
+        ...(whyEmpty.length ? { emptyInRows: Object.fromEntries(whyEmpty) } : {}),
+        /** Rows without an amount that a figure leaves out, likewise; `amountsUnchecked`: the figures they weren't counted for. */
+        ...(result.totalsMissing ? { totalsMissing: result.totalsMissing } : {}),
+        ...(lacking.length ? { missingInRows: Object.fromEntries(lacking) } : {}),
+        ...(result.amountsUnchecked ? { amountsUnchecked: result.amountsUnchecked } : {}),
         sample,
         ...unsettledOf(result.rows, sample.length),
     };
@@ -226,9 +240,9 @@ export function refusalOf(error: unknown): Refusal | undefined {
     }
     const outcome = error.status === 404 ? 'not_found' : error.status === 409 ? 'conflict' : 'error';
     if (error instanceof DashboardError) {
-        const { problems, max, current } = error.extra as {
+        const { problems, params, current } = error.extra as {
             problems?: unknown;
-            max?: unknown;
+            params?: { max?: unknown };
             current?: DashboardSummary;
         };
         return {
@@ -236,7 +250,7 @@ export function refusalOf(error: unknown): Refusal | undefined {
             code: error.code,
             message: error.message,
             ...(problems !== undefined ? { problems } : {}),
-            ...(typeof max === 'number' ? { max } : {}),
+            ...(typeof params?.max === 'number' ? { max: params.max } : {}),
             ...(current ? { current: dashboardOf(current) } : {}),
         };
     }
@@ -253,15 +267,16 @@ export function refusalOf(error: unknown): Refusal | undefined {
 }
 
 /** A not-found or a refusal the agent can relay; anything else is the tool's generic failure. */
-export async function guarded<T extends object>(
+export async function guarded<const T extends object>(
     work: () => T | Promise<T>,
-): Promise<(T | Refusal) & { untrusted: string }> {
+): Promise<WhenRead<T, (T | Refusal) & { untrusted: string }>> {
+    type Given = WhenRead<T, (T | Refusal) & { untrusted: string }>;
     try {
-        return finished<T | Refusal>(await work());
+        return finished<T | Refusal>(await work()) as Given;
     } catch (error) {
         const refused = refusalOf(error);
         if (refused) {
-            return finished<Refusal>(refused);
+            return finished<Refusal>(refused) as Given;
         }
         throw error;
     }
@@ -298,6 +313,8 @@ function runSummary(run: Omit<DashboardRunResponse, 'version'> & { version?: num
             block.sample = [];
             delete block.unverifiedRows;
             delete block.partialRows;
+            delete block.emptyInRows;
+            delete block.missingInRows;
             cut = true;
         }
     }

@@ -29,6 +29,90 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.79.1 (2026-12-29)
+
+Steps a socio couldn't complete now show in the chat as failed with the reason, and checking a dashboard too often says so instead of failing. Asking your socio to move a block on the early-access Home canvas now puts it where you asked.
+
+- Chat steps that didn't do anything show as failed, with the reason (analytics-1)
+- Checking a dashboard too often says so instead of "Request failed (500)" (analytics-1)
+- Home (early access): moving a block by asking your socio puts it where you asked (socio-196)
+
+### Changed
+
+- **Steps in a chat that didn't do anything show as failed**, with the reason: an item the board refused, or didn't file because a similar one exists, an approval the automatic review denied, a notification that reached nobody, and a handoff refused in a room. The phone app needs a build with this change. (analytics-1)
+
+- **For agents:** when a job that runs until done has run, `job_status` answers `{ longRun: { … } }`, as `job_run` does, not those fields at the top level. Looking up a job that failed no longer shows the lookup as failed. (analytics-1)
+
+### Fixed
+
+- Checking a dashboard too often says so (`429`, "Too many dashboard checks: at most 30 a minute"), not "Request failed (500)". The text and the last problems found stay on the screen. (analytics-1)
+
+- Home (early access): asking your socio to move a block on the canvas now puts it where you asked. (socio-196)
+
+- Inference: saved provider reasoning is carried only within the person's own turns.
+
+### Upgrading
+
+- Metrics and Erden projects are still in development: leave `metrics` and `erden-projects` off. This release adds to metrics only behind that flag. No migrations and no settings to add or change. (analytics-1)
+
+## v0.79.0 (2026-12-29)
+
+Dashboards can stop a publish when a check fails, go back to draft or out of their Space, and be edited with JSON and SQL highlighted. A new Home page is ready as early access, off until an admin turns it on, and chat messages now send from a plain-HTTP address.
+
+- Dashboard checks that can block publishing, and checks of whether the data is up to date (socio-118, analytics-1)
+- Return a dashboard to draft, take it out of its Space, or share an existing one to a Space (socio-118, analytics-1)
+- Dashboard definitions edited with JSON and SQL highlighted (socio-210)
+- A new Home page as early access, off by default (socio-196)
+- Chat messages send from a plain-HTTP address (socio-196)
+
+### New
+
+- **Home (early access):** Home shows what waits on you, where you left off and what is coming up, with a box to ask your socio. Drag and stretch blocks, add more from a live gallery, switch to a free canvas, or tell your socio how you want it; it proposes and you keep. It is off by default: an admin turns it on in Settings, Early access (for everyone, roles or people). A person's layout is saved in their preferences only once they change it. Web app only. (socio-196)
+
+- **Checks that block publishing:** a dashboard check can be set to block publishing when it fails (`onFail`). (socio-118)
+
+- **New checks:** whether the data is up to date (`fresh`), and the share of the data that has a problem (`share`). (analytics-1)
+
+- **Return to draft and Unshare:** a published dashboard can go back to draft or be taken out of its Space. (socio-118)
+
+- **Share to a Space:** an existing dashboard can be shared to a Space. (analytics-1)
+
+- **Editing definitions:** the dashboard editor highlights JSON and SQL. About 1.4 MB (gzipped) of files load the first time someone opens the editor, not before. Dashboard definitions have a JSON Schema the server serves. (socio-210)
+
+### Changed
+
+- **Publishing:** publishing publishes the version the person saw, and first says how many other people in the Space will see it and how many of them can't read all of its data. A publish with an invalid JSON body or a malformed `baseVersion` answers 400, and one based on an older version answers 409. (analytics-1)
+
+- **Saving:** saving a dashboard without changing anything no longer makes a new version. A definition's `$schema` line is accepted but never stored. (analytics-1)
+
+- **For scripts:** saving (`PUT`) a dashboard whose checks have `onFail`, `share` or `fresh` needs `?form=edit`. (analytics-1)
+
+- **Approvals** lists every pending request. (socio-196)
+
+- **Plugin services update start-first:** for a plugin without persistent volumes, the new copy starts before the old one stops; plugins with volumes still stop first. An update is logged once it is healthy. (socio-194)
+
+- The help page describes dashboard actions on the phone that arrive with Socio app 0.2.23. (analytics-1)
+
+### Fixed
+
+- Chat messages send from a plain-HTTP address. (socio-196)
+
+- Rooms: tool results are matched to the turn that produced them.
+
+- A dashboard or view step a socio was refused shows in the chat as failed. (analytics-1)
+
+- A failed request names its error, and a read while the database is locked answers 503. (socio-194)
+
+- A dashboard's breadcrumbs end with its title. (socio-212)
+
+### Upgrading
+
+- Six migrations, all additive, run once at the first start: pages 16 (a nullable `page_revisions.savedAt`, socio-196); metrics 1 to 3 (tables, columns and triggers), dashboards 4 (one table, `dashboard_metrics`) and erden 1 (three tables). No settings to add or change. (analytics-1)
+
+- Feature flags: `home-now` is off by default; turn it on per site in Settings, Early access, or with `FEATURE_FLAGS=home-now=on` as the server default. `metrics` and `erden-projects` are in development: leave them off. With them off, their routes answer 404. (socio-196)
+
+- To roll back to 0.78.0, no backup has to be restored: it runs on the same schema and nothing is lost. While on it, Home is the old page and saved layouts are kept; dashboards whose checks have `onFail`, `share` or `fresh` open but can't be saved or published, and can say "All checks pass" while one of those checks fails. Removing such a check to save there is permanent. Roll back the apps runtime and its socket proxy together. (analytics-1, socio-194)
+
 ## v0.78.0 (2026-12-25)
 
 Plugins that ask for the new notify permission can send notifications to the people who use them, and a push subscription can belong to a plugin's own app, so the Factory app gets Factory's notices on its own. This release adds one notifications migration (expand only).

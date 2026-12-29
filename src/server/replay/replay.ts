@@ -109,7 +109,13 @@ class Boundaries {
 }
 
 const digest = (row: StoredRunRow) =>
-    createHash('sha1').update(row.runId).update('\0').update(row.events).digest('base64');
+    createHash('sha1')
+        .update(row.runId)
+        .update('\0')
+        .update(row.events)
+        .update('\0')
+        .update(JSON.stringify(row.carried ?? []))
+        .digest('base64');
 
 interface CachedReplay extends ReplaySnapshot {
     /** The rows it covers, oldest first: each one's seq and a digest of its run id and events. */

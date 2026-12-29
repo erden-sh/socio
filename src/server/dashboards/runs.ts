@@ -21,6 +21,9 @@ import {
     type ReadDefinition,
 } from '@socio/shared/dashboards/definition';
 import { evaluateCheck, type CheckFigures, type DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
+import { comparedRange, comparedSteps } from '@socio/shared/dashboards/metric-compare';
+import type { MetricPlan } from '@socio/shared/dashboards/metric-expand';
+import { mergeMetricResults, type EarlierAnswers } from '@socio/shared/dashboards/metric-merge';
 import {
     blockSource,
     checkQuery,
@@ -33,18 +36,27 @@ import {
     type ResolveContext,
     type SourceQuery,
 } from '@socio/shared/dashboards/resolve';
-import { bucketsOf } from '@socio/shared/dataset-query/dates';
+import { bucketsOf, todayIn } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
-import { specSegments, type DateBucket, type ExactGroup, type QuerySpec } from '@socio/shared/dataset-query/spec';
+import {
+    specSegments,
+    type DateBucket,
+    type ExactGroup,
+    type QuerySpec,
+    type FigureMeasures,
+} from '@socio/shared/dataset-query/spec';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
 import type { DataReader, DataSpecsShape } from '../dataspace/contract.js';
+
+import type { MetricRuns, NotRun } from './metric-reads.js';
 
 /** How many of one run's queries go to the runner at once. */
 const PARALLEL = 4;
 
 /** What a query answered: a result, or why there is none. */
-type Answer = { status: 'ok'; result: SpecResult } | Exclude<BlockAnswer, { status: 'ok' }>;
+type Answered = { status: 'ok'; result: SpecResult };
+type Answer = Answered | NotRun;
 
 /** How a run's queries go: past the cache or not, and the time their relative dates resolve at. */
 export interface RunHow {
@@ -192,6 +204,54 @@ export function mergeResults(main: SpecResult, comparisons: SpecResult, bucket?:
         at: Math.min(main.at, comparisons.at),
         cached: main.cached && comparisons.cached,
     };
+}
+
+/** The dates a query over metrics is compared with, and which of them each step is: too many steps are refused by the reads, so it is asked after them. */
+interface Earlier {
+    range: EarlierAnswers['range'];
+    steps: () => EarlierAnswers['steps'];
+}
+
+/** What `plan` is compared with, its window's `$param` filled in; undefined for nothing, or for dates that haven't started. */
+function earlierOf(
+    def: ReadDefinition,
+    plan: MetricPlan,
+    values: ParamValues,
+    ctx: ResolveContext,
+    at: number,
+): Earlier | undefined {
+    const resolved = plan.compare && resolveBlockQuery(def as DashboardDefinition, plan.reads[0]!.query, values, ctx);
+    // One that doesn't resolve says why when it is read.
+    if (!resolved || !resolved.ok || resolved.spec.window === undefined) {
+        return undefined;
+    }
+    const { window, timeZone } = resolved.spec;
+    const today = todayIn((timeZone && ianaTimeZone(timeZone)) || 'UTC', at);
+    const range = comparedRange(window, plan.compare!, today);
+    return range
+        ? { range, steps: () => (plan.bucket ? comparedSteps(window, plan.compare!, plan.bucket, today) : new Map()) }
+        : undefined;
+}
+
+/**
+ * The figures of a query over metrics from what each of its reads answered, and
+ * then each again over the earlier dates; without all of them, why not.
+ */
+function mergedAnswer(plan: MetricPlan, answers: readonly Answer[], earlier: Earlier | undefined): Answer {
+    const refused = answers.filter((answer) => answer.status !== 'ok');
+    // Trying again helps with what failed, never with what they can't read.
+    const why = refused.find((answer) => answer.status === 'no_access') ?? refused[0];
+    const results = answers.flatMap((answer) => (answer.status === 'ok' ? [answer.result] : []));
+    return (
+        why ?? {
+            status: 'ok',
+            result: mergeMetricResults(
+                plan,
+                results.slice(0, plan.reads.length),
+                earlier && { range: earlier.range, steps: earlier.steps(), results: results.slice(plan.reads.length) },
+            ),
+        }
+    );
 }
 
 /** What narrows a query to a row: a group's value, a time bucket, or a segment's rules (`ExactGroup`). */
@@ -394,6 +454,8 @@ export class DashboardRuns {
             exact?: RowGroup[];
             /** One figure over the whole window: a check's side, whatever bucket it names. */
             whole?: boolean;
+            /** What the server says of a metric's measures. */
+            figure?: FigureMeasures;
         } = {},
     ): Promise<Answer> {
         const source = Object.hasOwn(def.sources, query.source) ? def.sources[query.source] : undefined;
@@ -418,6 +480,7 @@ export class DashboardRuns {
                     'dashboard',
                     how.at,
                     scope.exact,
+                    scope.figure,
                 );
                 if ('ok' in answer) {
                     return {
@@ -455,7 +518,11 @@ export class DashboardRuns {
         def: ReadDefinition,
         values: ParamValues,
         ctx: ResolveContext,
-        options: RunHow & { only?: readonly string[] },
+        options: RunHow & {
+            only?: readonly string[];
+            /** How the blocks over metrics run (`MetricReading.runs`). */
+            metrics?: MetricRuns | undefined;
+        },
     ): Promise<{ blocks: Record<string, BlockAnswer>; checks: DashboardCheckResult[] }> {
         const want = options.only
             ? needed(def, options.only)
@@ -471,8 +538,29 @@ export class DashboardRuns {
         }
         const checks = (def.checks ?? []).filter((c) => want.checks.has(c.name));
         const sides = checks.flatMap((check) => checkSideNames(check).map((side) => ({ check, side })));
+        // A block's queries: its own, or one per table its metrics read. All go to the runner alike, so a block
+        // over many metrics waits its turn like any other, and one that fails leaves the others' answers alone.
+        const queries = [...runs].map(([block, r]) => {
+            const metric = options.metrics?.get(block);
+            const plan = metric && 'reads' in metric ? metric : undefined;
+            const earlier = plan && earlierOf(def, plan, values, ctx, options.at);
+            const over = (window?: { between: [string, string] }) =>
+                (plan?.reads ?? []).map(({ query, figure }) => ({
+                    query: window ? { ...query, window } : query,
+                    scope: { figure },
+                }));
+            const reads = metric
+                ? [...over(), ...(earlier ? over({ between: [earlier.range.from, earlier.range.to] }) : [])]
+                : [{ query: r.query, scope: {} }];
+            return { for: r.for, reads, plan, earlier, notRun: plan ? undefined : (metric as NotRun | undefined) };
+        });
+        const read = queries.flatMap(({ reads }) => reads);
         const jobs = [
-            ...[...runs.values()].map((r) => () => this.query(who, def, r.query, values, ctx, options)),
+            ...read.map(
+                ({ query, scope }) =>
+                    () =>
+                        this.query(who, def, query, values, ctx, options, scope),
+            ),
             ...sides.map(
                 ({ check, side }) =>
                     () =>
@@ -482,12 +570,15 @@ export class DashboardRuns {
         const answers = await pooled(jobs, (job) => job());
 
         const blocks: Record<string, BlockAnswer> = {};
-        [...runs.values()].forEach((r, i) => {
-            for (const name of r.for) {
-                blocks[name] = answers[i]!;
+        let next = 0;
+        for (const { for: names, reads, plan, earlier, notRun } of queries) {
+            const mine = answers.slice(next, (next += reads.length));
+            const answer = notRun ?? (plan ? mergedAnswer(plan, mine, earlier) : mine[0]!);
+            for (const name of names) {
+                blocks[name] = answer;
             }
-        });
-        const sideAnswers = answers.slice(runs.size);
+        }
+        const sideAnswers = answers.slice(read.length);
         const results = checks.map((check) => {
             const mine = sides.flatMap((s, i) =>
                 s.check === check ? [{ side: s.side, answer: sideAnswers[i]! }] : [],

@@ -4,7 +4,8 @@
         "draft": "Draft",
         "empty": "No dashboards yet. Dashboards are made on the web.",
         "loading": "Loading dashboards…",
-        "offline": "Offline. Showing your dashboards as of {{time, datetime(month: short; day: numeric; hour: numeric; minute: 2-digit)}}."
+        "updated": "Updated {{time, datetime(month: short; day: numeric; hour: numeric; minute: 2-digit)}}",
+        "offline": "Offline. Updated {{time, datetime(month: short; day: numeric; hour: numeric; minute: 2-digit)}}."
     },
     "page": {
         "loading": "Opening the dashboard…",
@@ -38,6 +39,8 @@
     "run": {
         "source-unavailable": "This block reads data the server can’t read yet.",
         "query-failed": "Couldn’t read this block’s figures.",
+        "figure-gone": "What this block shows isn’t there any more. Open the dashboard on the web to choose something else.",
+        "figure-changed": "What these amounts are in has changed. They aren’t shown until the person who defined them confirms it.",
         "spec-problems": "This block’s query no longer fits its data. Open the dashboard on the web to fix it.",
         "table-missing": "The table this block reads is gone.",
         "timeout": "This block took too long to read. Pull to try again.",

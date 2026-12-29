@@ -14,17 +14,19 @@ import { readDashboardDefinition, type DashboardParam, type ReadDefinition } fro
 import { acceptParam, rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 
-import { type DashboardCopies, pairedRun, type StoredDashboard } from './dashboard-copies';
-import { type DashboardAction, type DashboardSource, DashboardSourceError } from './dashboard-source';
+import { createDashboardCopies, type DashboardCopies, pairedRun, type StoredDashboard } from './dashboard-copies';
+import { type DashboardAction, type DashboardSource, DashboardSourceError, unanswered } from './dashboard-source';
 
 // One dashboard while a screen shows it (CB-452), under Node:
 // - `open()` shows the stored copy at once (the definition, and the last run
 //   only when it ran with that definition's version), then reads the
-//   definition with its ETag (a 304 keeps the stored one), then runs. A run
+//   definition with its ETag (a 304 keeps the stored one), then runs. A
+//   refusal clears it from the screen and the disk in that step. A run
 //   isn't asked again when the stored one ran with the same choices less than
 //   `RUN_REUSE_MS` ago: the runs share a per-person limit with the data
 //   routes, so coming back to the screen doesn't spend it.
-// - Offline (no answer), the stored copy stays, with its run's time.
+// - Offline (no answer), the stored copy stays, with its run's time. `catchUp()`
+//   then does again what opening does, once the server answers (catch-up.ts).
 // - `refresh()` (pull to refresh) reads the definition again and runs with
 //   `fresh: true`, skipping the server's cache.
 // - `choose()` changes a parameter and runs again; the parameters kept for
@@ -43,16 +45,16 @@ import { type DashboardAction, type DashboardSource, DashboardSourceError } from
 //   the figures with the settings that made them. A choice shows in `asked`
 //   while its run is out; the run's answer makes it `params`, and a run that
 //   fails puts it back, so the settings never label figures of others.
-// - A Space the person lost (the copies' `dropSpace`) clears the screen at
-//   once, and an answer to a read begun before that drop is neither kept
-//   nor shown (`mark`, `droppedSince`).
+// - Every answer goes through the copies' `hear`, which alone says whether it
+//   stands (dashboard-decisions.ts); but a refused count or action isn't one
+//   about the dashboard (an older server has no such route). What it changes shows in that same step,
+//   on every reader of the dashboard (`onChange`), and one that settles
+//   nothing is asked for again.
 // - `ask()` and `act()` publish the dashboard, return it to draft, unshare or
 //   share it, online only and never queued. `ask` reads it again first, so the
 //   question is about what the server has now. What `act` is answered shows
-//   at once, and replaces the copy and the list's row (the copies' `replace`),
-//   even when the screen closed meanwhile; a read begun before it is dropped.
-//   A failed action reads the dashboard again, and only that read says
-//   whether it is still the person's: a refusal to an action never drops it.
+//   at once, even when the screen closed meanwhile. A failed action reads the
+//   dashboard again, and only that read says whether it is still the person's.
 // No React Native: tests/sync runs it under Node.
 
 /** A stored run with the same choices this recent is shown, not run again. */
@@ -60,7 +62,7 @@ export const RUN_REUSE_MS = 60_000;
 /** How long the person's choices settle before they are saved. */
 export const STATE_DEBOUNCE_MS = 800;
 
-/** How often an action reads a dashboard that others keep changing before it gives up. */
+/** How often something is asked again while its answers settle nothing. */
 const READ_AGAIN_TRIES = 3;
 
 /** A table row's detail, as the screen shows it. */
@@ -97,6 +99,8 @@ export interface DashboardReadState {
     /** The definition or run is being read. */
     readonly opening: boolean;
     readonly running: boolean;
+    /** Anything is out: a read, a run or a row's detail. */
+    readonly reading: boolean;
     /** The last read's or run's failure; what shows is the copy from before it. */
     readonly error: DashboardSourceError | null;
     /** The dashboard can't be read any more (gone, refused, the flag off): nothing shows. */
@@ -160,6 +164,15 @@ export interface DashboardReader {
     open(): Promise<void>;
     /** Reads the definition again and runs with `fresh: true`. */
     refresh(): Promise<void>;
+    /** Whether the last read or run, or an open row's detail, got no answer, with none out now. */
+    behind(): boolean;
+    /** How many outages are over: counts up once all of it is answered, by any read. */
+    outage(): number;
+    /**
+     * Reads and runs again as opening does, keeping the settings shown, or only the open rows when
+     * just they are behind; resolves with whether any of it still is.
+     */
+    catchUp(): Promise<boolean>;
     /** Changes a parameter: runs again, and saves it when it is kept for the person. */
     choose(name: string, value: ParamValue): void;
     /** Opens or closes a table row, reading its detail when it opens. */
@@ -181,8 +194,6 @@ export interface DashboardReaderOptions {
     /** Where copies are kept; null keeps nothing (the dev preview). */
     readonly copies: DashboardCopies | null;
     readonly id: string;
-    /** Where the person opened it from: its Space, null for a personal one; undefined when unknown (a link). */
-    readonly spaceId: string | null | undefined;
     readonly onError?: (error: unknown) => void;
     readonly now?: () => number;
     readonly setTimer?: (run: () => void, ms: number) => unknown;
@@ -199,17 +210,12 @@ const EMPTY: DashboardReadState = {
     from: 'none',
     opening: true,
     running: false,
+    reading: false,
     error: null,
     refused: null,
     open: {},
     details: {},
 };
-
-/**
- * Each workspace's list refusals, counted (by its copies, else its source): a list read begun before
- * one shows and keeps nothing, so an older answer never brings back a list the server refused.
- */
-const listLosses = new WeakMap<object, number>();
 
 /** The state save last queued for each dashboard, by its workspace's owner (its copies, else its source). */
 const saveQueues = new WeakMap<object, Map<string, Promise<void>>>();
@@ -265,7 +271,8 @@ const lost = (error: DashboardSourceError) =>
         error.code === DASHBOARD_ROUTE_CODES.flagsUnavailable);
 
 export function createDashboardReader(options: DashboardReaderOptions): DashboardReader {
-    const { source, copies, id } = options;
+    const { source, id } = options;
+    const copies = options.copies ?? createDashboardCopies();
     const onError = options.onError ?? (() => {});
     const now = options.now ?? Date.now;
     const setTimer = options.setTimer ?? ((run, ms) => setTimeout(run, ms));
@@ -274,9 +281,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     const listeners = new Set<() => void>();
     let closed = false;
     let opened: Promise<void> | null = null;
-    /** The stored copy as last kept, with its Space. */
+    /** What shows, as it is kept. */
     let stored: StoredDashboard | null = null;
-    let spaceId = options.spaceId;
     /** This visit's choices: once the person chooses, every setting as the sheet showed it, with the change. */
     let chosen: ParamValues = {};
     /** The tables whose open rows the person changed this visit: the server's state rules the rest. */
@@ -285,14 +291,49 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     let runs = 0;
     /** Each detail's latest read, by `detailKey`. */
     const detailReads = new Map<string, number>();
+    /** The details being read, each until it settles. */
+    const detailsOut = new Set<Promise<void>>();
+    /** What is out: reads, runs and details, each counted until all it started in turn has begun or ended. */
+    let out = 0;
+    /** The catch-up out, and whether a pull to refresh waits for it. */
+    let catching: Promise<void> | null = null;
+    let pulled = false;
+    /** The catch-up out took a pull to refresh over: every run it starts from then is fresh. */
+    let tookPull = false;
+    let outages = 0;
+    let wasLacking = false;
     let reads = 0;
     /** The state save waiting: parameters, and the tables whose open rows changed. */
     let pendingParams = false;
     const pendingOpen = new Set<string>();
     let saveTimer: unknown = null;
     /** Saves queue per workspace (its copies, else the source) and dashboard, across readers. */
-    const saveOwner: object = copies ?? source;
+    const saveOwner: object = options.copies ?? source;
 
+    /** Something shown got no answer: the dashboard, its run, or an open row's detail. */
+    const lacking = () =>
+        unanswered(state.error) ||
+        Object.values(state.details).some((detail) => detail.status === 'failed' && unanswered(detail.error));
+    /**
+     * Counts `work` as out until it ends. Only then, with nothing else out, is an outage over: what shows
+     * in between can lack nothing just because it was cleared to be read again.
+     */
+    async function whileOut<T>(work: () => Promise<T>): Promise<T> {
+        out += 1;
+        // No listener is called: nothing that shows has changed yet, and the next change carries it.
+        state = { ...state, reading: true };
+        try {
+            return await work();
+        } finally {
+            out -= 1;
+            if (out === 0) {
+                const now = lacking();
+                outages += wasLacking && !now ? 1 : 0;
+                wasLacking = now;
+                set({ reading: false });
+            }
+        }
+    }
     const set = (next: Partial<DashboardReadState>) => {
         if (closed) {
             return;
@@ -306,76 +347,57 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     const valuesFor = (def: ReadDefinition | null, dashboard: DashboardResponse | null) =>
         def === null ? {} : resolveParams(def, dashboard?.state?.params, chosen);
 
-    /** The drops and replacements so far, taken as a read begins. */
-    const mark = () => copies?.mark() ?? taken;
-    /** Whether an action replaced the dashboard after `since`: with no copies, one of this reader's. */
-    const replacedSince = (since: number) => (copies === null ? taken > since : copies.replacedSince(id, since));
-    /** Whether the dashboard's Space (`where`, else the one known) was dropped since `since`. */
-    const droppedSince = (since: number, where?: string | null) =>
-        copies !== null &&
-        ((where !== undefined && copies.droppedSince(where, since, id)) ||
-            copies.droppedSince(spaceId ?? null, since, id));
-    /** Changes as the dashboard is lost (`forget`): a read or write begun before it applies nothing. */
-    let generation = 0;
-    /** The version last read or kept here; 0 for none. */
-    const storedVersion = () => stored?.dashboard.dashboard.version ?? 0;
-    /** Changes as an action's answer shows (`take`): a definition read before it applies nothing. */
-    let taken = 0;
-
-    /**
-     * Whether the dashboard was lost since `gen`. A copy written meanwhile may have landed after the
-     * loss dropped it, so it goes again.
-     */
-    async function lostSince(gen: number) {
-        if (gen === generation) {
-            return false;
-        }
-        if (copies !== null && spaceId !== undefined) {
-            await copies.drop(spaceId, id).catch(onError);
-        }
-        return true;
-    }
-
     /** Versions a detail answered that the definition was read again for. */
     const refreshedFor = new Set<number>();
 
-    /** The dashboard is no longer the person's: nothing of it shows, and answers in flight are dropped. */
-    function forget(refused: DashboardSourceError) {
-        stored = null;
-        generation += 1;
-        runs += 1;
-        detailReads.clear();
-        set({ ...EMPTY, opening: false, refused });
-    }
-
-    /** The dashboard isn't the person's to read now (a refused read, run or detail): its copy goes too. */
-    async function lose(refused: DashboardSourceError) {
-        forget(refused);
-        // Counted and told: another reader of it (another tab) clears too, and keeps nothing begun before.
-        await copies?.lose(spaceId, id, refused).catch(onError);
-    }
+    const versionKnown = () => copies.known().dashboards.get(id)?.row.version;
+    /** Whether the server has answered for the dashboard since the app started, after `asked`. */
+    const heardSince = (asked: number) => (copies.known().dashboards.get(id)?.heard ?? 0) > asked;
+    /** The server answered something of the dashboard: false when that was asked before it was lost, then read again. */
+    const answered = (asked: number) => {
+        const { stands, again } = copies.hear({ kind: 'answered', id }, asked);
+        if (again) {
+            // Not waited for: a save's answer comes from the queue this read waits on.
+            void readWhole(false);
+        }
+        return stands;
+    };
 
     /**
-     * A refusal meaning the dashboard isn't the person's now, to a request begun at `gen`: it goes, even
-     * after this reader closed (its copy and every other reader of it; this screen only while open).
-     * False for any other failure, or one begun before an earlier loss. One to a request sent before
-     * `since`, when an action has gone through after it, is old news: the dashboard is read again instead.
+     * Hears a failure. Whether it refuses the dashboard, which then clears here and everywhere (`gone`), or is
+     * asked about again when that settles nothing (`again`).
      */
-    async function refused(failed: DashboardSourceError, gen: number, since: number) {
-        if (!lost(failed) || gen !== generation) {
+    function refused(failed: DashboardSourceError, asked: number): 'gone' | 'again' | false {
+        if (!lost(failed)) {
             return false;
         }
-        if (replacedSince(since)) {
-            // Not waited for: a save's refusal comes from the queue this read waits on.
-            void readAgain();
-            return true;
+        if (!copies.hear({ kind: 'refused', id }, asked, { refused: failed }).again) {
+            return 'gone';
         }
+        // Not waited for: a save's refusal comes from the queue this read waits on.
+        void readWhole(false);
+        return 'again';
+    }
+
+    const stopChanges = copies.onChange((change) => {
         if (closed) {
-            await copies?.lose(spaceId, id, failed).catch(onError);
-        } else {
-            await lose(failed);
+            return;
         }
-        return true;
+        if (change.lost.includes(id)) {
+            stored = null;
+            runs += 1;
+            detailReads.clear();
+            set({ ...EMPTY, opening: false, refused: change.refused });
+        } else if (change.by !== api && change.copy?.dashboard.dashboard.id === id) {
+            follow(change.copy);
+        }
+    });
+
+    /** Shows the dashboard as another reader heard it, unless this one shows that version. */
+    function follow(copy: StoredDashboard) {
+        if (copy.dashboard.dashboard.version !== state.dashboard?.dashboard.version) {
+            rerun(...take(copy));
+        }
     }
 
     /** The server's answer with this visit's toggled tables' open rows, as the screen shows them. */
@@ -393,63 +415,34 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                   },
               };
 
-    const spaceLost = () =>
-        new DashboardSourceError('refused', 'The Space was lost.', 403, DASHBOARD_ROUTE_CODES.forbidden);
-
-    const stopDrops =
-        copies?.onDropSpace((dropped) => {
-            if (closed) {
-                return;
-            }
-            if (dropped === null) {
-                // Every dashboard went (the workspace turned them off): as the refusal that dropped them.
-                forget(
-                    new DashboardSourceError(
-                        'refused',
-                        'Dashboards are off.',
-                        404,
-                        DASHBOARD_ROUTE_CODES.flagsUnavailable,
-                    ),
-                );
-            } else if (spaceId === dropped) {
-                forget(spaceLost());
-            }
-        }) ?? (() => {});
-
-    // Another reader of this dashboard was refused it: so is this one.
-    const stopLosses =
-        copies?.onLose((lost, refused) => {
-            if (!closed && lost === id && state.refused === null) {
-                forget(refused);
-            }
-        }) ?? (() => {});
-
-    /** Another reader's action changed this dashboard: this one shows it too. */
-    const stopReplaces =
-        copies?.onReplace((next, by) => {
-            if (!closed && by !== api && next.dashboard.dashboard.id === id) {
-                rerun(...take(next));
-            }
-        }) ?? (() => {});
+    /** A dashboard's answer as it is kept: this visit's toggles stay in it until their save lands, and the last run. */
+    const whole = (response: DashboardResponse, tag: string | null): StoredDashboard => ({
+        v: 1,
+        kind: 'dashboard',
+        dashboard: withToggled(response),
+        tag,
+        run: stored?.run ?? null,
+        asked: stored?.asked ?? null,
+        ranAt: stored?.ranAt ?? null,
+        storedAt: now(),
+    });
 
     /**
-     * Shows the dashboard as an action left it, dropping reads and runs begun before. Returns the
-     * settings that showed, for a run of the newer version to keep, and whether a run was out.
+     * Shows another version of the dashboard, dropping the runs begun before. Returns the settings that
+     * showed, for a run of it to keep, and whether a run was out.
      */
     function take(next: StoredDashboard): [shown: ParamValues | null, again: boolean] {
         const shown = state.run === null ? null : (state.asked ?? state.params);
         const again = state.running;
-        taken += 1;
         runs += 1;
         detailReads.clear();
         stored = {
             ...next,
             dashboard: withToggled(next.dashboard),
-            run: stored?.run ?? null,
-            asked: stored?.asked ?? null,
-            ranAt: stored?.ranAt ?? null,
+            run: next.run ?? stored?.run ?? null,
+            asked: next.run === null ? (stored?.asked ?? null) : next.asked,
+            ranAt: next.run === null ? (stored?.ranAt ?? null) : next.ranAt,
         };
-        spaceId = next.dashboard.dashboard.spaceId;
         show(stored.dashboard, stored.run, 'server');
         set({ opening: false, running: false, asked: null, error: null, refused: null, details: {} });
         return [shown, again];
@@ -467,69 +460,67 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }
     }
 
-    /** The newest version known of the dashboard, this reader's or another's. */
-    const newest = () => Math.max(copies?.newest(id) ?? 0, storedVersion());
-
     /**
-     * The server's answer to an action, or to a read for one begun at `since`: shown here, kept (even once
-     * this reader closed), and told to the list and the other readers. False, and nothing changes, when
-     * the dashboard was lost since or a newer version of it is known.
+     * Reads the dashboard, whole, again while its answers settle nothing, even once this reader closed.
+     * `callerRuns`: the caller runs what is `changed`; otherwise it is run here. `followed`: a newer version that
+     * another reader heard shows, and runs, instead. An error when it couldn't be read, or is lost.
      */
-    async function apply(response: DashboardResponse, tag: string | null, since: number): Promise<boolean> {
-        const { version, spaceId: where } = response.dashboard;
-        if (droppedSince(since, where) || newest() > version) {
-            return false;
-        }
-        const took = take({
-            v: 1,
-            kind: 'dashboard',
-            dashboard: response,
-            tag,
-            run: null,
-            asked: null,
-            ranAt: null,
-            storedAt: now(),
-        });
-        const writing = stored === null ? undefined : copies?.replace(stored, api);
-        rerun(...took);
-        await writing?.catch(onError);
-        return true;
-    }
+    const readWhole = (callerRuns: boolean) => whileOut(() => readDefinition(callerRuns));
 
-    /** Reads the dashboard again for an action, even once this reader closed. Returns why it couldn't. */
-    async function readAgain(): Promise<DashboardSourceError | null> {
-        // As `readDefinition`: a save still out lands first.
+    async function readDefinition(
+        callerRuns: boolean,
+    ): Promise<'changed' | 'unchanged' | 'followed' | DashboardSourceError> {
+        // A save still out (this reader's, or one a closed reader sent on leaving) lands first: read
+        // before it, the server answers the settings it replaces.
         await saveQueues
             .get(saveOwner)
             ?.get(id)
             ?.catch(() => {});
-        const gen = generation;
-        // An answer older than what an action or another screen learned meanwhile says nothing about now: ask again.
         for (let tries = 0; tries < READ_AGAIN_TRIES; tries += 1) {
-            const since = mark();
-            const took = taken;
+            const sent = stored;
+            const asked = copies.ask();
             try {
-                const read = await source.read(id, stored?.tag ?? null);
-                if (gen !== generation) {
-                    return state.refused ?? spaceLost();
+                const read = await source.read(id, sent?.tag ?? null);
+                // Unchanged is the copy whose tag was sent, with the settings it has by now.
+                const same = [copies.held(id), stored, sent].find((copy) => copy?.tag === sent?.tag);
+                const given = read.status === 'fresh' ? read : { response: same?.dashboard, tag: sent?.tag ?? null };
+                if (given.response === undefined) {
+                    throw new Error('Unchanged, with no copy to be.');
                 }
-                if (droppedSince(since, read.status === 'fresh' ? read.response.dashboard.spaceId : undefined)) {
-                    return spaceLost();
+                const next = whole(given.response, given.tag);
+                const { stands, lost } = copies.hearDashboard(next, asked, api);
+                if (lost.includes(id)) {
+                    return state.refused ?? new DashboardSourceError('refused', 'It was lost.');
                 }
-                if (read.status === 'fresh') {
-                    if (await apply(read.response, read.tag, since)) {
-                        return null;
+                if (!stands) {
+                    // Another reader heard a newer one, whole; else, or known only from the list, it is read again.
+                    const other = copies.held(id);
+                    if (other !== null && !closed && other.dashboard.dashboard.version === versionKnown()) {
+                        follow(other);
+                        return 'followed';
                     }
-                } else if (took === taken && newest() <= storedVersion()) {
-                    set({ from: 'server', error: null, refused: null });
-                    return null;
-                }
-            } catch (error) {
-                const failed = asError(error);
-                if (lost(failed) && gen === generation && replacedSince(since)) {
                     continue;
                 }
-                if (!(await refused(failed, gen, since)) && gen === generation) {
+                if (read.status === 'unchanged' && state.dashboard !== null) {
+                    set({ from: 'server', error: null, refused: null });
+                    return 'unchanged';
+                }
+                if (callerRuns) {
+                    stored = next;
+                    show(next.dashboard, next.run, 'server');
+                    set({ error: null, refused: null });
+                } else {
+                    const took = take(next);
+                    rerun(...took);
+                }
+                return 'changed';
+            } catch (error) {
+                const failed = asError(error);
+                if (lost(failed)) {
+                    if (copies.hear({ kind: 'refused', id }, asked, { refused: failed }).again) {
+                        continue;
+                    }
+                } else if (!heardSince(asked)) {
                     set({ error: failed });
                 }
                 return failed;
@@ -540,8 +531,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
 
     async function ask(action: DashboardAction): Promise<DashboardAsk> {
         const version = state.dashboard?.dashboard.version;
-        const failed = await readAgain();
-        if (failed !== null) {
+        const failed = await readWhole(false);
+        if (failed instanceof DashboardSourceError) {
             return { status: 'failed', error: failed };
         }
         /** The dashboard while it is still the one the person looks at, and theirs to act on. */
@@ -561,7 +552,9 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         let others: number | null;
         let withoutData = 0;
         try {
+            const since = copies.ask();
             const counted = othersOf(await source.audience(id, publishing ? 'published' : undefined));
+            answered(since);
             // An older server counts a draft's owner alone, and doesn't say so: that is no count.
             others = publishing && counted.others === 0 ? null : counted.others;
             withoutData = counted.withoutData;
@@ -582,28 +575,34 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
 
     async function gain(space: string) {
         try {
-            return othersOf(await source.audience(id, { space }));
+            const since = copies.ask();
+            const others = othersOf(await source.audience(id, { space }));
+            answered(since);
+            return others;
         } catch {
             return null;
         }
     }
 
     async function act(action: DashboardAction, baseVersion: number, to?: string): Promise<DashboardActOutcome> {
-        const since = mark();
+        const asked = copies.ask();
         try {
-            const response = await source.act(id, action, baseVersion, to);
             // The answer carries no ETag: the next read takes the dashboard whole.
-            if (!(await apply(response, null, since)) && !droppedSince(since, response.dashboard.spaceId)) {
+            const next = whole(await source.act(id, action, baseVersion, to), null);
+            const { stands, lost } = copies.hearDashboard(next, asked, api);
+            if (stands) {
+                rerun(...take(next));
+            } else if (!lost.includes(id)) {
                 // Changed again before the answer came: show what it is now.
-                await readAgain();
+                await readWhole(false);
             }
             return { status: 'done' };
         } catch (error) {
             const failure = asError(error);
             // The answer may have been lost after the server took it: the dashboard itself says.
-            const unread = await readAgain();
-            const now = stored?.dashboard.dashboard;
-            return unread === null && now !== undefined && isDone(now, action, to)
+            const read = await readWhole(false);
+            const now = copies.held(id)?.dashboard.dashboard;
+            return !(read instanceof DashboardSourceError) && now !== undefined && isDone(now, action, to)
                 ? { status: 'done' }
                 : { status: 'failed', error: failure };
         }
@@ -636,118 +635,10 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         });
     }
 
-    /** Keeps a copy read since `since`; false when its Space was dropped since (nothing kept). */
-    async function keep(next: StoredDashboard, since: number): Promise<boolean> {
-        if (copies === null || closed) {
-            stored = next;
-            return true;
-        }
-        const where = next.dashboard.dashboard.spaceId;
-        if (droppedSince(since, where)) {
-            return false;
-        }
-        stored = next;
-        try {
-            // `put` drops a copy from where it was, unless a newer one is kept already.
-            spaceId = where;
-            return await copies.put(where, id, next, since);
-        } catch (error) {
-            onError(error);
-            return true;
-        }
-    }
+    const run = (fresh: boolean, retried = false, shown: ParamValues | null = null) =>
+        whileOut(() => runNow(fresh, retried, shown));
 
-    /** The stored copy, and where it was looked for last. */
-    async function readStored(): Promise<{ copy: StoredDashboard | null; where: string | null | undefined }> {
-        let where = spaceId;
-        if (copies === null) {
-            return { copy: null, where };
-        }
-        try {
-            if (where === undefined) {
-                // A link names no Space: the stored list knows where it was.
-                const list = await copies.readList();
-                const row = list?.list.dashboards.find((summary) => summary.id === id);
-                // Not in it (a link's copy kept without a visit to the list): where the copy was kept.
-                where = row === undefined ? ((await copies.locate(id)) ?? null) : row.spaceId;
-            }
-            const copy = await copies.read(where, id);
-            // Opened from where it was before it moved (unshared since): its copy says where it is.
-            const at = copy === null ? await copies.locate(id) : undefined;
-            return at === undefined || at === where ? { copy, where } : { copy: await copies.read(at, id), where: at };
-        } catch (error) {
-            onError(error);
-            return { copy: null, where };
-        }
-    }
-
-    /** Reads the definition with the stored ETag. Returns whether it changed. */
-    async function readDefinition(): Promise<'changed' | 'unchanged' | 'failed'> {
-        const since = mark();
-        const gen = generation;
-        const took = taken;
-        // A save still out (this reader's, or one a closed reader sent on leaving) lands first: read
-        // before it, the server answers the settings it replaces. The stored copy already shows.
-        await saveQueues
-            .get(saveOwner)
-            ?.get(id)
-            ?.catch(() => {});
-        if (closed || gen !== generation) {
-            return 'failed';
-        }
-        try {
-            const read = await source.read(id, stored?.tag ?? null);
-            // Lost meanwhile (a refused run or detail), or an action's answer is as new: an answer to a read
-            // begun before applies nothing.
-            const newer = read.status === 'fresh' && read.response.dashboard.version > storedVersion();
-            if (closed || gen !== generation || (took !== taken && !newer)) {
-                return 'failed';
-            }
-            if (droppedSince(since, read.status === 'fresh' ? read.response.dashboard.spaceId : undefined)) {
-                forget(spaceLost());
-                return 'failed';
-            }
-            if (read.status === 'unchanged' && stored !== null) {
-                set({ from: 'server', error: null, refused: null });
-                return 'unchanged';
-            }
-            if (read.status === 'fresh') {
-                const run = stored?.run ?? null;
-                const next: StoredDashboard = {
-                    v: 1,
-                    kind: 'dashboard',
-                    // This visit's toggles stay in the copy until their save lands.
-                    dashboard: withToggled(read.response),
-                    tag: read.tag,
-                    run,
-                    asked: stored?.asked ?? null,
-                    ranAt: stored?.ranAt ?? null,
-                    storedAt: now(),
-                };
-                // Checked again after the write: the Space may have gone while it was kept.
-                if (!(await keep(next, since)) || droppedSince(since, read.response.dashboard.spaceId)) {
-                    forget(spaceLost());
-                    return 'failed';
-                }
-                if (closed || (await lostSince(gen)) || storedVersion() > read.response.dashboard.version) {
-                    return 'failed';
-                }
-                show(read.response, run, 'server');
-                set({ error: null, refused: null });
-                return 'changed';
-            }
-            return 'failed';
-        } catch (error) {
-            const failed = asError(error);
-            if ((await refused(failed, gen, since)) || closed || gen !== generation || took !== taken) {
-                return 'failed';
-            }
-            set({ error: failed });
-            return 'failed';
-        }
-    }
-
-    async function run(fresh: boolean, retried = false, shown: ParamValues | null = null): Promise<void> {
+    async function runNow(fresh: boolean, retried: boolean, shown: ParamValues | null): Promise<void> {
         const def = state.definition;
         const dashboard = state.dashboard;
         if (def === null || dashboard === null || closed) {
@@ -761,22 +652,20 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                   ? resolveParams(def, dashboard.state?.params, state.params, chosen)
                   : valuesFor(def, dashboard);
         const n = ++runs;
-        const since = mark();
-        const gen = generation;
+        const asked = copies.ask();
         set({ running: true, asked: sameValues(state.params, params) ? null : params });
         try {
             const answer = await source.run(id, { params: sentParams(params), ...(fresh ? { fresh: true } : {}) });
-            if (closed || n !== runs) {
-                return;
-            }
-            if (droppedSince(since)) {
-                forget(spaceLost());
+            if (!answered(asked) || closed || n !== runs) {
                 return;
             }
             if (answer.version !== state.dashboard?.dashboard.version) {
                 // Saved since the definition was read: read it again, once, then show the run if they agree.
-                if (!retried && (await readDefinition()) === 'changed') {
+                if (!retried && (await readWhole(true)) === 'changed') {
                     return run(fresh, true, shown ?? (fresh ? params : null));
+                }
+                if (n !== runs) {
+                    return;
                 }
                 putBack();
                 set({ running: false, asked: null });
@@ -795,7 +684,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             if (stored !== null) {
                 // The run's choices go into the copy's remembered state too (the save sends them),
                 // so a reopen offline shows these figures with these settings.
-                const next: StoredDashboard = {
+                stored = {
                     ...stored,
                     dashboard: withChoices(stored.dashboard, def, params),
                     run: answer,
@@ -803,28 +692,20 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                     ranAt: now(),
                     storedAt: now(),
                 };
-                if (!(await keep(next, since)) || droppedSince(since)) {
-                    forget(spaceLost());
-                    return;
-                }
-                if (await lostSince(gen)) {
-                    return;
-                }
+                copies.keep(stored, 'ran');
             }
             loadOpenDetails();
         } catch (error) {
             const failed = asError(error);
             // Refused for the dashboard: nothing of it shows or stays on the phone, with no read first,
             // even from a run a newer one superseded or a closed reader's (the refusal is the dashboard's).
-            if (await refused(failed, gen, since)) {
-                return;
-            }
+            const refusal = refused(failed, asked);
             // A closed reader's run takes no other failure: its rollback would save over a newer screen's.
-            if (closed || n !== runs) {
+            if (refusal === 'gone' || closed || n !== runs) {
                 return;
             }
             putBack();
-            set({ running: false, asked: null, error: failed });
+            set({ running: false, asked: null, ...(refusal === 'again' ? {} : { error: failed }) });
             // The run shown stays: its open rows read their details, so each settles (a failure with Retry).
             loadOpenDetails();
         }
@@ -860,16 +741,20 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             const present = new Set(answer.result.rows.map((row) => tableRowKey(answer.result, row, def.label.column)));
             for (const key of keys) {
                 if (present.has(key) && !detailReads.has(detailKey(block, key))) {
-                    void loadDetail(block, key);
+                    loadDetail(block, key);
                 }
             }
         }
     }
 
-    async function loadDetail(block: string, row: string) {
+    function loadDetail(block: string, row: string) {
+        const read = whileOut(() => readDetail(block, row)).finally(() => detailsOut.delete(read));
+        detailsOut.add(read);
+    }
+
+    async function readDetail(block: string, row: string) {
         const key = detailKey(block, row);
         const n = ++reads;
-        const gen = generation;
         detailReads.set(key, n);
         set({ details: { ...state.details, [key]: { status: 'loading' } } });
         const settle = (detail: RowDetail) => {
@@ -877,7 +762,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 set({ details: { ...state.details, [key]: detail } });
             }
         };
-        const since = mark();
+        const asked = copies.ask();
         const shown = state.run?.version;
         try {
             // The row is the shown run's: its detail runs with that run's values.
@@ -886,7 +771,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 row,
                 params: sentParams(state.run?.params ?? state.params),
             });
-            if (closed || detailReads.get(key) !== n || droppedSince(since)) {
+            if (!answered(asked) || closed || detailReads.get(key) !== n) {
                 return;
             }
             if (answer.version !== shown || answer.version !== state.run?.version) {
@@ -909,11 +794,13 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 set({ details });
                 // The settings shown, taken before the read: the run again keeps them, as a refresh does.
                 const shown = state.run !== null ? state.params : null;
-                if ((await readDefinition()) !== 'failed') {
-                    await run(false, false, shown);
+                const read = await readWhole(true);
+                if (read === 'changed' || read === 'unchanged') {
+                    // Within a recovery that took a pull to refresh over, this run replaces the pull's: fresh too.
+                    await run(tookPull, false, shown);
                 } else if (
                     !closed &&
-                    gen === generation &&
+                    state.refused === null &&
                     detailReads.get(key) === undefined &&
                     state.details[key] === undefined &&
                     (state.open[block] ?? []).includes(row)
@@ -935,7 +822,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         } catch (error) {
             const failed = asError(error);
             // Refused for the dashboard: it goes even when the row was closed or read again meanwhile.
-            if (await refused(failed, gen, since)) {
+            if (refused(failed, asked) === 'gone') {
                 return;
             }
             settle({ status: 'failed', error: failed });
@@ -972,17 +859,17 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }
         // One save at a time per dashboard, this reader's and any other's (a reopen while one is out),
         // in the order they were made: an older save never lands last.
-        const gen = generation;
         await queueSave(saveOwner, id, async () => {
-            const since = mark();
+            const asked = copies.ask();
             try {
                 // Remembering is a convenience: a failed save leaves the screen as it is,
                 await source.saveState(id, body);
+                answered(asked);
             } catch (error) {
                 const failed = asError(error);
                 // unless it says the dashboard isn't the person's now: then it goes, as on any refusal,
                 // even once the screen closed (a save flushed on leaving).
-                if (await refused(failed, gen, since)) {
+                if (refused(failed, asked)) {
                     return;
                 }
                 onError(error);
@@ -1002,44 +889,51 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 open: Object.fromEntries(Object.entries(state.open).map(([block, rows]) => [block, [...rows]])),
             },
         };
-        const gen = generation;
-        void keep({ ...stored, dashboard, storedAt: now() }, mark()).then(() => lostSince(gen));
+        stored = { ...stored, dashboard, storedAt: now() };
+        copies.keep(stored);
     }
 
     async function openNow() {
-        const since = mark();
-        const gen = generation;
-        const took = taken;
-        const { copy, where } = await readStored();
-        if (closed || gen !== generation) {
+        const copy = await copies.load(id);
+        if (closed || state.refused !== null) {
             return;
         }
-        // Another reader's action showed meanwhile: the copy read is from before it.
-        const older = took !== taken;
-        if (!older) {
-            spaceId = where;
-        }
-        if (copy !== null && !older && droppedSince(since, copy.dashboard.dashboard.spaceId)) {
-            // Its Space went while the copy was read: nothing of it shows.
-            forget(spaceLost());
-            return;
-        }
-        if (copy !== null && !older) {
+        if (copy !== null && state.dashboard === null) {
             stored = copy;
             show(copy.dashboard, copy.run, 'stored');
         }
-        const read = await readDefinition();
+        await readAndRun(null);
+    }
+
+    /** The definition from the server, then a run unless one ran just now with the settings: `shown`'s, or the saved ones. */
+    async function readAndRun(shown: ParamValues | null) {
+        const read = await readWhole(true);
+        // A pull to refresh while the definition was read is this read's: its run is the fresh one.
+        const fresh = pulled;
+        pulled = false;
         if (closed) {
             return;
         }
-        if (read === 'failed') {
+        if (read === 'followed') {
+            return;
+        }
+        if (read instanceof DashboardSourceError) {
             set({ opening: false });
             // The stored run's open rows read their details too, so each settles (offline: failed, with Retry).
             loadOpenDetails();
             return;
         }
         set({ opening: false });
-        const params = valuesFor(state.definition, state.dashboard);
+        if (fresh) {
+            tookPull = true;
+            await run(true, false, shown);
+            return;
+        }
+        const def = state.definition;
+        const params =
+            shown === null || def === null
+                ? valuesFor(def, state.dashboard)
+                : resolveParams(def, state.dashboard?.state?.params, shown, chosen);
         const recent =
             stored !== null &&
             state.run !== null &&
@@ -1047,11 +941,36 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             now() - stored.ranAt < RUN_REUSE_MS &&
             sameValues(stored.asked, params);
         if (recent) {
-            loadOpenDetails();
+            retryOpenDetails();
             return;
         }
-        await run(false);
+        await run(false, false, shown);
     }
+
+    /** The open rows, those that got no answer read again too: no run cleared them. */
+    function retryOpenDetails() {
+        for (const [key, detail] of Object.entries(state.details)) {
+            if (detail.status === 'failed' && unanswered(detail.error)) {
+                detailReads.delete(key);
+            }
+        }
+        loadOpenDetails();
+    }
+    async function recover() {
+        if (unanswered(state.error)) {
+            await readAndRun(settingsShown());
+        } else {
+            retryOpenDetails();
+        }
+        // The open rows' answers count too; one of a newer version reads and runs once more.
+        while (detailsOut.size > 0) {
+            await Promise.all(detailsOut);
+        }
+    }
+    const behind = () => out === 0 && !closed && lacking();
+    // The settings shown, taken before the read: a newer definition drops the run they label,
+    // and they still hold where the new definition takes them (`resolveParams` checks each).
+    const settingsShown = () => (state.run !== null ? state.params : null);
 
     const api: DashboardReader = {
         state: () => state,
@@ -1062,21 +981,45 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             };
         },
         open() {
-            opened ??= openNow().catch((error: unknown) => {
+            opened ??= whileOut(openNow).catch((error: unknown) => {
                 onError(error);
                 set({ opening: false, error: asError(error) });
             });
             return opened;
         },
         async refresh() {
-            await opened;
-            // The settings shown, taken before the read: a newer definition drops the run they label,
-            // and they still hold where the new definition takes them (`resolveParams` checks each).
-            const shown = state.run !== null ? state.params : null;
-            const read = await readDefinition();
-            if (read !== 'failed') {
-                await run(true, false, shown);
+            await whileOut(async () => {
+                await opened;
+                if (catching !== null) {
+                    // One at a time: the catch-up takes the pull over, unless its own run is out already.
+                    pulled = true;
+                    await catching;
+                    if (!pulled) {
+                        return;
+                    }
+                    pulled = false;
+                }
+                const shown = settingsShown();
+                const read = await readWhole(true);
+                if (read === 'changed' || read === 'unchanged') {
+                    await run(true, false, shown);
+                }
+            });
+        },
+        behind,
+        outage: () => outages,
+        async catchUp() {
+            if (behind()) {
+                const recovery = whileOut(recover);
+                catching = recovery.catch(() => {});
+                try {
+                    await recovery;
+                } finally {
+                    catching = null;
+                    tookPull = false;
+                }
             }
+            return !closed && lacking();
         },
         choose(name, value) {
             const def = state.definition;
@@ -1101,7 +1044,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             const open = { ...state.open, [block]: opening ? [...current, row] : current.filter((k) => k !== row) };
             if (opening) {
                 set({ open });
-                void loadDetail(block, row);
+                loadDetail(block, row);
             } else {
                 detailReads.delete(key);
                 const { [key]: _closed, ...details } = state.details;
@@ -1112,7 +1055,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             saveSoon();
         },
         retryRow(block, row) {
-            void loadDetail(block, row);
+            loadDetail(block, row);
         },
         ask,
         gain,
@@ -1126,9 +1069,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             closed = true;
             // Answers still out are dropped: a run's failure would put back and save older settings.
             runs += 1;
-            stopDrops();
-            stopLosses();
-            stopReplaces();
+            stopChanges();
             listeners.clear();
         },
     };
@@ -1153,91 +1094,65 @@ export const NO_DASHBOARD_LIST: DashboardListState = {
     error: null,
 };
 
+/** The list as it is known now, with how its last read went. */
+export function shownList(
+    copies: DashboardCopies,
+    read: Pick<DashboardListState, 'loading' | 'error'>,
+): DashboardListState {
+    const { list } = copies.known();
+    return list === null || list.rows === null
+        ? { ...NO_DASHBOARD_LIST, loading: read.loading, error: read.error ?? copies.listRefusal() }
+        : {
+              list: { schema: 1, dashboards: [...list.rows] },
+              storedAt: list.readAt,
+              from: list.asked === 0 ? 'stored' : 'server',
+              loading: read.loading,
+              error: read.error?.kind === 'refused' ? null : read.error,
+          };
+}
+
+/** Whether the list shown is offline: its last read got no list, for any reason but a refusal. */
+export const listOffline = ({ error }: Pick<DashboardListState, 'error'>): boolean =>
+    error !== null && error.kind !== 'refused';
+
 /**
- * Reads the Dashboards list: the stored copy at once (`onState`), then the server's, which is kept.
- * A refusal (the flag off, say) drops what showed; no answer keeps the stored copy with its time.
+ * Reads the Dashboards list: what is known of it at once (`onState`), then the server's, again while its
+ * answers settle nothing. A refusal (the flag off, say) drops what showed; no answer keeps the list
+ * with its time. `last` is the failure shown: it stays until this read is answered, so an offline
+ * list doesn't look current while it is read again.
  */
 export async function readDashboardList(
     source: Pick<DashboardSource, 'list'>,
-    copies: Pick<
-        DashboardCopies,
-        'readList' | 'putList' | 'keepListed' | 'dropList' | 'mark' | 'droppedSince' | 'current'
-    > | null,
+    copies: DashboardCopies,
     onState: (state: DashboardListState) => void,
-    options: {
-        readonly now?: () => number;
-        readonly onError?: (error: unknown) => void;
-        /** What shows now (a pull to refresh): kept when the read gets no answer, and the stored copy isn't read. */
-        readonly shown?: DashboardListState;
-    } = {},
+    options: { readonly now?: () => number; readonly last?: DashboardSourceError | null } = {},
 ): Promise<DashboardListState> {
     const now = options.now ?? Date.now;
-    const onError = options.onError ?? (() => {});
-    let state: DashboardListState = options.shown ?? NO_DASHBOARD_LIST;
-    const owner: object = copies ?? source;
-    const losses = listLosses.get(owner) ?? 0;
-    // Taken before anything is read: a Space dropped while the stored list or the server's is read stays gone.
-    const since = copies?.mark() ?? 0;
-    const superseded = () => (listLosses.get(owner) ?? 0) !== losses;
-    const set = (next: DashboardListState) => {
-        // Refused since this read began: what it read shows nothing.
-        if (superseded()) {
-            return;
-        }
-        // A dashboard an action changed since this read began shows as the action left it.
-        state = next.list === null || copies === null ? next : { ...next, list: copies.current(next.list, since) };
+    const show = (loading: boolean, error: DashboardSourceError | null = null) => {
+        const state = shownList(copies, { loading, error });
         onState(state);
+        return state;
     };
-    const kept = (list: DashboardListResponse) =>
-        copies === null
-            ? list
-            : { ...list, dashboards: list.dashboards.filter((row) => !copies.droppedSince(row.spaceId, since)) };
-    if (copies !== null && options.shown === undefined) {
-        const stored = await copies.readList().catch((error: unknown) => {
-            onError(error);
-            return null;
-        });
-        if (stored !== null) {
-            set({ list: kept(stored.list), storedAt: stored.storedAt, from: 'stored', loading: true, error: null });
+    await copies.ready;
+    show(true, options.last?.kind === 'refused' ? null : (options.last ?? null));
+    for (let tries = 0; tries < READ_AGAIN_TRIES; tries += 1) {
+        const asked = copies.ask();
+        try {
+            const { dashboards } = await source.list();
+            if (!copies.hear({ kind: 'list', rows: dashboards, readAt: now() }, asked).again) {
+                break;
+            }
+        } catch (error) {
+            const refused = asError(error);
+            if (!lost(refused)) {
+                // A list asked for later was answered: this one's failure is old.
+                return show(false, (copies.known().list?.asked ?? 0) > asked ? null : refused);
+            }
+            const all = refused.code === DASHBOARD_ROUTE_CODES.flagsUnavailable;
+            if (!copies.hear({ kind: 'list-refused', all }, asked, { refused }).again) {
+                break;
+            }
         }
     }
-    const asked = now();
-    try {
-        const answer = await source.list();
-        const at = now();
-        const list = kept(answer);
-        if (superseded()) {
-            return state;
-        }
-        set({ list, storedAt: at, from: 'server', loading: false, error: null });
-        await copies?.putList({ v: 1, kind: 'list', list, storedAt: at }, since).catch(onError);
-        const listed = copies?.current(answer, since).dashboards ?? [];
-        await copies?.keepListed(new Map(listed.map((row) => [row.id, row.spaceId])), asked).catch(onError);
-        if (copies !== null && superseded()) {
-            // A refusal came while it was written: it goes again.
-            await copies.dropList().catch(onError);
-        }
-    } catch (error) {
-        const failed = asError(error);
-        if (lost(failed)) {
-            listLosses.set(owner, (listLosses.get(owner) ?? 0) + 1);
-        }
-        if (copies !== null && lost(failed)) {
-            // Not the person's to see now: the stored list goes too, so an offline reopen shows none
-            // (and with the flag off, every dashboard's copy).
-            await copies.dropList(failed.code === DASHBOARD_ROUTE_CODES.flagsUnavailable).catch(onError);
-        }
-        if (lost(failed)) {
-            // This refusal is the newest word: it shows whatever began before it.
-            state = { ...NO_DASHBOARD_LIST, loading: false, error: failed };
-            onState(state);
-            return state;
-        }
-        set(
-            failed.kind === 'refused'
-                ? { ...NO_DASHBOARD_LIST, loading: false, error: failed }
-                : { ...state, loading: false, error: failed },
-        );
-    }
-    return state;
+    return show(false);
 }

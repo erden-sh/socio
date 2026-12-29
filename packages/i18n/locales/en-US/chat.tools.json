@@ -194,6 +194,23 @@
         "done": "Read",
         "none": "a metric"
     },
+    "query-metric": {
+        "running": "Working out",
+        "done": "Worked out",
+        "none": "a metric"
+    },
+    "try-metric": {
+        "running": "Trying a metric",
+        "done": "Tried a metric"
+    },
+    "define-metric": {
+        "running": "Drafting a metric",
+        "done": "Drafted a metric"
+    },
+    "propose-unit": {
+        "running": "Asking what a column holds:",
+        "done": "Asked what a column holds:"
+    },
     "list-views": {
         "running": "Listing views",
         "done": "Listed views",
@@ -224,6 +241,8 @@
         "done": "Uploaded to a Space",
         "files_one": "{{count, number}} file",
         "files_other": "{{count, number}} files",
+        "some_one": "{{stored, number}} of {{count, number}} file",
+        "some_other": "{{stored, number}} of {{count, number}} files",
         "none": "files"
     },
     "files-copy": {

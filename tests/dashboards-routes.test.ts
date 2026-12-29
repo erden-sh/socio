@@ -2096,12 +2096,88 @@ it('answers a save that changes nothing with a conflict when someone else saved 
     }
 });
 
-it('refuses a field of a save there isn’t yet, with the metrics flag as without it', async () => {
-    for (const metrics of [false, true]) {
-        const f = await fixture({ dashboards: true, metrics });
+it('says nothing of metrics without their flag, and gives who has it the fields a save then takes', async () => {
+    const path = '/dashboards/schema/1.json';
+    const off = await fixture();
+    const without = await off.alice(path);
+    expect(without.headers.get('cache-control')).toBe('private, max-age=3600');
+    expect(await without.text()).not.toMatch(/metric|comparedBecause/i);
+    const on = await fixture({ dashboards: true, metrics: true });
+    const withMetrics = await on.alice(path);
+    // Not kept past the flag, unlike the one everybody may have.
+    expect(withMetrics.headers.get('cache-control')).toBe('private, no-cache');
+    const schema = (await withMetrics.json()) as { properties: Record<string, unknown>; required: string[] };
+    expect(schema.properties.metrics).toMatchObject({ description: expect.stringContaining('version') });
+    expect(schema.required).not.toContain('metrics');
+    // `repick` is a field of a save only there, and `dashboard` of a check.
+    for (const [f, code] of [
+        [off, 'dashboards.bad_request'],
+        [on, 'dashboards.invalid'],
+    ] as const) {
         const definition = definitionOf(f.dataset.id);
         const id = await makeDraft(f, definition);
         const body = { baseVersion: 1, definition, repick: ['net_sales'] };
-        expect(await codeOf(f.alice(`/dashboards/${id}`, 'PUT', body), 400)).toBe('dashboards.bad_request');
+        expect(await codeOf(f.alice(`/dashboards/${id}`, 'PUT', body), 400)).toBe(code);
+        const check = await f.alice('/dashboards/validate', 'POST', { definition, dashboard: id });
+        expect([check.status, await check.json()]).toMatchObject(
+            f === on ? [200, { ok: true }] : [400, { code: 'dashboards.bad_request' }],
+        );
+        if (f === on) {
+            // The limit counts these checks like any other, and is answered as one.
+            for (let i = 1; i < DASHBOARD_LIMITS.validationsPerMinute; i++) {
+                await f.alice('/dashboards/validate', 'POST', { definition, dashboard: id });
+            }
+            const over = f.alice('/dashboards/validate', 'POST', { definition, dashboard: id });
+            expect(await codeOf(over, 429)).toBe('dataspace.query_rate_limited');
+        }
+    }
+});
+
+it('answers a dashboard anew when a metric it names changes, though the dashboard didn’t', async () => {
+    const f = await fixture({ dashboards: true, metrics: true });
+    const orders = {
+        schema: 1,
+        metric: 'orders',
+        label: 'Orders',
+        meaning: 'Orders paid.',
+        kind: 'flow',
+        source: { dataset: f.dataset.id, table: 'payments' },
+        time: { field: 'paid_on' },
+        measures: [{ name: 'n', op: 'count' }],
+        value: 'n',
+    };
+    await json(f.alice('/metrics', 'POST', { definition: orders }), 201);
+    const id = await makeDraft(f, {
+        schema: 1,
+        title: 'Orders',
+        sources: {},
+        metrics: { orders: { version: 1 } },
+        layout: { rows: [{ blocks: ['orders'] }] },
+        blocks: {
+            orders: {
+                type: 'tiles',
+                title: 'Orders',
+                query: { metric: 'orders', window: 'this_month' },
+                tiles: [{ measure: 'orders' }],
+            },
+        },
+    });
+    const read = async (form = '', tag?: string) => {
+        const answer = await f.alice(`/dashboards/${id}${form}`, 'GET', undefined, tag ? { 'If-None-Match': tag } : {});
+        return { status: answer.status, tag: answer.headers.get('etag')!, text: await answer.text() };
+    };
+    const [plain, whole] = [await read(), await read('?form=edit')];
+    expect(plain.tag).not.toBe(whole.tag);
+    expect(plain.text).toContain('orders:figure');
+    expect(whole.text).toContain('"query":{"metric":"orders"');
+    expect((await read('', plain.tag)).status).toBe(304);
+    expect((await read('?form=edit', whole.tag)).status).toBe(304);
+    await json(f.alice('/metrics/orders/discard', 'POST', { version: 1, baseRevision: 1 }));
+    for (const [form, tag] of [
+        ['', plain.tag],
+        ['?form=edit', whole.tag],
+    ] as const) {
+        const after = await read(form, tag);
+        expect([after.status, after.text]).toEqual([200, expect.stringContaining('"gone":true')]);
     }
 });

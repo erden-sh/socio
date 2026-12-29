@@ -141,6 +141,8 @@ export async function metricsWorld(
         socio,
         agent,
         dotId: dot.id,
+        engine: data.engine,
+        data,
         db: workspace.db,
     };
 }

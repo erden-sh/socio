@@ -191,6 +191,7 @@ it('makes what agents and socios write a draft for the person, within their reac
     await expect(make(f, refunds(f.sales), f.agent)).rejects.toMatchObject({
         status: 429,
         code: 'metrics.draft_limit',
+        extra: { params: { max: METRIC_API_LIMITS.agentDrafts } },
     });
     await make(f, refunds(f.sales));
 });

@@ -64,6 +64,8 @@ export interface DashboardRepository {
     get(id: string): Promise<StoredDashboard | undefined>;
     /** Live dashboards that are personal to `userId`, made for them, or in one of `spaceIds`. */
     candidates(userId: string, spaceIds: readonly string[]): Promise<StoredDashboardListing[]>;
+    /** These live dashboards as `get` answers each, in one read and no order. */
+    all(ids: readonly string[]): Promise<StoredDashboard[]>;
     /** The live drafts an agent or a socio made for `userId` (`createdFor`) that nobody ever published or deleted. */
     countAgentDrafts(userId: string): Promise<number>;
     /**
@@ -107,6 +109,8 @@ export interface DashboardRepository {
     ): Promise<boolean>;
     /** Soft-deleted; false when it was already gone. */
     remove(id: string, by: string, at: number): Promise<boolean>;
+    /** The ids of the metric versions that live published dashboards were saved over, each once. */
+    pinnedVersions(): Promise<string[]>;
     versions(id: string): Promise<DashboardVersion[]>;
     state(id: string, userId: string): Promise<(DashboardState & { updatedAt: number }) | undefined>;
     /** The person's state as `merge` makes it from the one before, read and written as one unit. */

@@ -27,6 +27,7 @@ import { Audit, Conversations, People, Socios, Spaces } from '../workspace/contr
 import {
     Data,
     DataConfig,
+    DataFields,
     DataSpecs,
     DataTableViews,
     DataspaceViews,
@@ -35,7 +36,7 @@ import {
 } from './contract.js';
 import { dataspaceViews } from './data-views.js';
 import { sharedSpecRunner } from './query-spec/run.js';
-import { declaredFields, describeSource, readerListing, readerSources } from './query-spec/sources.js';
+import { declaredFields, describeSource, fieldKinds, readerListing, readerSources } from './query-spec/sources.js';
 import { validateSpec } from './query-spec/validate.js';
 import { DataSpace, type DataSpaceOptions } from './space.js';
 import { DataSpaceInstance } from './tags.js';
@@ -156,10 +157,13 @@ export const DataSpecsLive = Layer.effect(
             listing: (reader) => readerListing(space, reader),
             readsDataset: (userId, id) => space.readsDataset(userId, id),
             activePeople: () => space.viewPeople().flatMap((person) => (person.active ? [person.id] : [])),
+            longestReadMs: () => space.longestReadMs(),
+            fieldKinds: (reader, id, table) => fieldKinds(space, reader, id, table),
             describe: (reader, id) => describeSource(space, reader, id),
             declaredFields: (reader, id, table) => declaredFields(space, reader, id, table),
-            run: (reader, body, surface, at, exact, zeroFilled) =>
-                sharedSpecRunner(space).run(reader, body, surface, 'person', at, exact, undefined, zeroFilled),
+            run: (reader, body, surface, at, exact, figure, signal) =>
+                sharedSpecRunner(space).run(reader, body, surface, 'person', at, exact, signal, figure),
+            scheduledReads: (asked) => space.scheduledReads(asked),
         };
     }),
 );
@@ -172,8 +176,27 @@ export const DataTableViewsLive = Layer.effect(
     }),
 );
 
+/** A table's field settings as a person (`DataFields`), over the data space. */
+export const DataFieldsLive = Layer.effect(
+    DataFields,
+    Effect.gen(function* () {
+        const space = yield* DataSpaceInstance;
+        return {
+            settings: (userId, id, table) => {
+                const { name, ownerName } = space.detailFor(userId, id, { counts: false }).dataset;
+                return {
+                    ...space.fieldSettingsFor(userId, id, table),
+                    name,
+                    ...(ownerName ? { manager: ownerName } : {}),
+                };
+            },
+            save: (userId, id, table, field, body) => space.saveFieldSetting(userId, id, table, field, body),
+        };
+    }),
+);
+
 /**
- * `Data`, `DataspaceViews`, `DataSpecs` and `DataTableViews`, over the one data space, which
+ * `Data`, `DataspaceViews`, `DataSpecs`, `DataFields` and `DataTableViews`, over the one data space, which
  * it also offers as the class (`DataSpaceInstance`).
  */
 export const DataLive = Layer.effect(
@@ -185,5 +208,6 @@ export const DataLive = Layer.effect(
     Layer.provideMerge(DataspaceViewsLive),
     Layer.provideMerge(DataSpecsLive),
     Layer.provideMerge(DataTableViewsLive),
+    Layer.provideMerge(DataFieldsLive),
     Layer.provideMerge(DataSpaceLive),
 );

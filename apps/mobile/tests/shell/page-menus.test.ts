@@ -147,6 +147,9 @@ describe('the move’s choices', () => {
             { id: 'eng', name: 'Eng', description: '', createdAt: 1 },
         ];
         expect(moveTargets(spaces, 'ops').map((space) => space.id)).toEqual(['eng']);
+        // Oldest first, whatever order the phone keeps them in.
+        const first = { ...spaces[0]!, id: 'zed', createdAt: 0 };
+        expect(moveTargets([...spaces, first], 'ops').map((space) => space.id)).toEqual(['zed', 'eng']);
         const rows = parentChoices(tree, 'ops', en);
         expect(rows.map((row) => [row.id, row.depth])).toEqual([
             ['notes', 0],

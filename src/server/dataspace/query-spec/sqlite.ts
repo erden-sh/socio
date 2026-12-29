@@ -155,6 +155,7 @@ export const SQLITE: Dialect = {
     textOf: (c) => textOf(c),
     isNumber: (c) => `typeof(${c}) IN ('integer', 'real')`,
     lower: (c) => `lower(${c})`,
+    lowerOnce: (c) => `lower(${c})`,
     binary: (c) => `${c} COLLATE BINARY`,
     endsWith: (low, p) => `length(${low}) >= length(${p}) AND substr(${low}, -length(${p})) = ${p}`,
     noItems: (c) => noItems(c),
