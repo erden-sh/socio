@@ -5,12 +5,12 @@ import {
     type DashboardListResponse,
     type DashboardResponse,
     type DashboardRunBody,
-    type DashboardRunResponse,
     type DashboardState,
     type DashboardSummary,
 } from '@socio/shared/dashboards/api';
 import { tableRowKey } from '@socio/shared/dashboards/blocks';
 import { readDashboardDefinition, type DashboardParam, type ReadDefinition } from '@socio/shared/dashboards/definition';
+import { keepFigures, type ShownRun } from '@socio/shared/dashboards/kept';
 import { acceptParam, rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 
@@ -82,7 +82,7 @@ export interface DashboardReadState {
     /** A definition this build can't read at all (a newer schema). */
     readonly unreadable: boolean;
     /** The run shown, always of `dashboard`'s version; null while none is. */
-    readonly run: DashboardRunResponse | null;
+    readonly run: ShownRun | null;
     /**
      * The settings that label what shows: the shown run's (what it ran with), else the defaults,
      * the person's state, then this visit's choices.
@@ -287,8 +287,17 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     let chosen: ParamValues = {};
     /** The tables whose open rows the person changed this visit: the server's state rules the rest. */
     const toggled = new Set<string>();
-    /** The latest run asked; an answer to an older one is dropped. */
+    /** The latest run asked; an answer to an older one is dropped, and its request canceled. */
     let runs = 0;
+    let running: AbortController | null = null;
+    /** Until the screen closes: what its rows' details are read for. */
+    const here = new AbortController();
+    const supersede = () => {
+        runs += 1;
+        running?.abort();
+        running = null;
+        return runs;
+    };
     /** Each detail's latest read, by `detailKey`. */
     const detailReads = new Map<string, number>();
     /** The details being read, each until it settles. */
@@ -385,7 +394,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }
         if (change.lost.includes(id)) {
             stored = null;
-            runs += 1;
+            supersede();
             detailReads.clear();
             set({ ...EMPTY, opening: false, refused: change.refused });
         } else if (change.by !== api && change.copy?.dashboard.dashboard.id === id) {
@@ -434,7 +443,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     function take(next: StoredDashboard): [shown: ParamValues | null, again: boolean] {
         const shown = state.run === null ? null : (state.asked ?? state.params);
         const again = state.running;
-        runs += 1;
+        supersede();
         detailReads.clear();
         stored = {
             ...next,
@@ -609,7 +618,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     }
 
     /** Shows a dashboard's answer, with its run when it ran with that version. */
-    function show(dashboard: DashboardResponse, run: DashboardRunResponse | null, from: 'stored' | 'server') {
+    function show(dashboard: DashboardResponse, run: ShownRun | null, from: 'stored' | 'server') {
         const definition = readDashboardDefinition(dashboard.dashboard.definition);
         const kept = dashboard.state?.open ?? {};
         const paired = pairedRun(run, dashboard.dashboard.version);
@@ -651,14 +660,17 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 : fresh && state.run !== null
                   ? resolveParams(def, dashboard.state?.params, state.params, chosen)
                   : valuesFor(def, dashboard);
-        const n = ++runs;
+        const n = supersede();
+        const { signal } = (running = new AbortController());
         const asked = copies.ask();
         set({ running: true, asked: sameValues(state.params, params) ? null : params });
         try {
-            const answer = await source.run(id, { params: sentParams(params), ...(fresh ? { fresh: true } : {}) });
+            const body = { params: sentParams(params), ...(fresh ? { fresh: true } : {}) };
+            const ran = await source.run(id, body, signal);
             if (!answered(asked) || closed || n !== runs) {
                 return;
             }
+            const answer = keepFigures(state.run, ran);
             if (answer.version !== state.dashboard?.dashboard.version) {
                 // Saved since the definition was read: read it again, once, then show the run if they agree.
                 if (!retried && (await readWhole(true)) === 'changed') {
@@ -766,11 +778,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         const shown = state.run?.version;
         try {
             // The row is the shown run's: its detail runs with that run's values.
-            const answer = await source.detail(id, {
-                block,
-                row,
-                params: sentParams(state.run?.params ?? state.params),
-            });
+            const params = sentParams(state.run?.params ?? state.params);
+            const answer = await source.detail(id, { block, row, params }, here.signal);
             if (!answered(asked) || closed || detailReads.get(key) !== n) {
                 return;
             }
@@ -938,6 +947,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             stored !== null &&
             state.run !== null &&
             stored.ranAt !== null &&
+            // Figures kept from before are asked for again.
+            state.run.kept === undefined &&
             now() - stored.ranAt < RUN_REUSE_MS &&
             sameValues(stored.asked, params);
         if (recent) {
@@ -1068,7 +1079,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             }
             closed = true;
             // Answers still out are dropped: a run's failure would put back and save older settings.
-            runs += 1;
+            supersede();
+            here.abort();
             stopChanges();
             listeners.clear();
         },

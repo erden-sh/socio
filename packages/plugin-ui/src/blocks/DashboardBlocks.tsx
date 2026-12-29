@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import type { BlockAnswer, DashboardRunResponse } from '@socio/shared/dashboards/api';
+import type { BlockAnswer, DashboardMetricsInfo } from '@socio/shared/dashboards/api';
 import { chartX, formatMoment, formatShare } from '@socio/shared/dashboards/blocks';
 import type { DashboardBlock, ReadDefinition, UnsupportedBlock } from '@socio/shared/dashboards/definition';
 import {
@@ -11,6 +11,7 @@ import {
     type DashboardCheckResult,
     type DashboardFigures,
 } from '@socio/shared/dashboards/evaluate';
+import { isNotNow, keptSince, type ShownRun } from '@socio/shared/dashboards/kept';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { dateTimeFormat } from '@socio/shared/locale';
 
@@ -18,6 +19,7 @@ import { BlockCard, BlockState, type BlockStatus } from './Block';
 import { BarChart, LineChart } from './ChartBlock';
 import { ChecksCard, StatusPill } from './Checks';
 import { DataTable } from './DataTable';
+import { ExplainButton } from './ExplainButton';
 import { Callout, Notes, TextBlock } from './Text';
 import { Tiles, type TileProps } from './Tiles';
 import './dashboard.css';
@@ -30,7 +32,7 @@ import './dashboard.css';
 export type BlockErrorText = (code: string | undefined, message: string | undefined) => string | undefined;
 
 /** A run's answer as the blocks draw it: a saved dashboard's has its `version`, an inline one's none. */
-export type DashboardAnswer = Omit<DashboardRunResponse, 'version'>;
+export type DashboardAnswer = Omit<ShownRun, 'version'>;
 
 /** What the blocks draw from: the definition, its run (absent while the first one loads) and what the page does. */
 export interface DashboardBlocksProps {
@@ -38,12 +40,24 @@ export interface DashboardBlocksProps {
     run?: DashboardAnswer;
     /** The run failed as a whole: every block says so, with a retry. */
     failed?: { message: string; retry: () => void };
+    /** Asks again, for a block that couldn't be read just now. */
+    onRetry?: () => void;
     /** A table row's nested table. */
     loadDetail: (block: string, row: SpecRow, label: string) => Promise<SpecResult>;
     open: Record<string, string[]>;
     onOpen: (block: string, keys: string[]) => void;
     /** A block's refusal in words; by default its English. */
     blockErrorText?: BlockErrorText;
+    /** How a figure is worked out: with it, each block over metrics has a small button that asks for it. */
+    explain?: { metrics: DashboardMetricsInfo; open: (asked: ExplainAsked) => void };
+}
+
+/** A block's figures someone asks about, and the button they used. */
+export interface ExplainAsked {
+    block: string;
+    /** The metrics to choose from, the first one shown. */
+    metrics: string[];
+    from: HTMLElement;
 }
 
 const englishOf: BlockErrorText = (_code, message) => message || undefined;
@@ -166,6 +180,25 @@ export function DashboardBlocks(props: DashboardBlocksProps) {
     );
 }
 
+/** Under a block whose figures are from before a refresh that couldn't read them. */
+function KeptNote({ at, retry }: { at: number; retry?: () => void }) {
+    const { t } = useTranslation(['blocks']);
+    const time = dateTimeFormat({ dateStyle: 'medium', timeStyle: 'short' }).format(at);
+    return (
+        <p className="block-note" data-slot="block-kept" role="status">
+            {t('blocks:state.kept', { time })}
+            {retry && (
+                <>
+                    {' '}
+                    <button type="button" className="block-link" onClick={retry}>
+                        {t('blocks:state.retry')}
+                    </button>
+                </>
+            )}
+        </p>
+    );
+}
+
 function OneBlock({
     name,
     block,
@@ -191,8 +224,27 @@ function OneBlock({
               ? {
                     status: 'error',
                     message: (props.blockErrorText ?? englishOf)(answer.code, answer.message),
+                    ...(isNotNow(answer.code) && props.onRetry ? { onRetry: props.onRetry } : {}),
                 }
               : undefined;
+    const keptAt = props.failed ? undefined : keptSince(name, block, props.run);
+    const kept = keptAt !== undefined && <KeptNote at={keptAt} {...(props.onRetry ? { retry: props.onRetry } : {})} />;
+    /** The button for the metrics among `columns`, a comparison's under its own metric; none without any. */
+    const corner = (label: string, columns: readonly string[]) => {
+        const { explain } = props;
+        const known = explain?.metrics.blocks[name] ?? [];
+        const metrics = [...new Set(columns.map((column) => column.split(':')[0]!))].filter((metric) => {
+            const is = explain?.metrics.names[metric];
+            return known.includes(metric) && !!is && !('gone' in is);
+        });
+        return explain && metrics.length
+            ? {
+                  corner: (
+                      <ExplainButton label={label} onOpen={(from) => explain.open({ block: name, metrics, from })} />
+                  ),
+              }
+            : {};
+    };
     const bindings = (markdown: string) => bindingsFor(markdown, figures);
     const versus = (column?: string) =>
         windowOf(column) && t('dashboards:page.vs', { window: versusOf(windowOf(column)) });
@@ -220,11 +272,13 @@ function OneBlock({
                         : {}),
                     ...(unverified ? { unverified: true } : {}),
                     ...(state ? { state } : {}),
+                    ...corner(tile.label, [tile.measure]),
                 };
             });
             return (
                 <div id={id} className="dashboard-block" data-block={name}>
                     <Tiles label={block.title} tiles={tiles} />
+                    {kept}
                 </div>
             );
         }
@@ -245,9 +299,14 @@ function OneBlock({
                         {...(block.bucket ? { bucket: block.bucket } : {})}
                         series={block.series}
                         {...(block.comparison ? { comparison: block.comparison } : {})}
+                        {...corner(
+                            block.title,
+                            block.series.map(({ column }) => column),
+                        )}
                         {...(block.type === 'bar' && block.stacked !== undefined ? { stacked: block.stacked } : {})}
                         {...(state ? { state } : {})}
                     />
+                    {kept}
                 </div>
             );
         }
@@ -271,6 +330,10 @@ function OneBlock({
                         }
                         label={block.label}
                         columns={block.columns}
+                        {...corner(
+                            block.title,
+                            block.columns.map(({ column }) => column),
+                        )}
                         {...(detail
                             ? {
                                   loadDetail: async (row: SpecRow) =>
@@ -282,6 +345,7 @@ function OneBlock({
                             : {})}
                         {...(state ? { state } : {})}
                     />
+                    {kept}
                 </div>
             );
         }
@@ -310,9 +374,11 @@ function OneBlock({
                         checks={checks}
                         {...(gaps.length ? { gaps } : {})}
                         {...(format ? { format } : {})}
-                        {...(props.run ? { now: props.run.at } : {})}
+                        // Results kept from before age while the page shows them.
+                        {...(props.run && !props.run.kept ? { now: props.run.at } : {})}
                         {...(state ? { state } : {})}
                     />
+                    {kept}
                 </div>
             );
         }
@@ -330,6 +396,7 @@ function OneBlock({
                         ) : (
                             <BlockState compact state={state ?? { status: 'loading' }} />
                         )}
+                        {kept}
                     </BlockCard>
                 </div>
             );
@@ -338,6 +405,7 @@ function OneBlock({
             return (
                 <div id={id} className="dashboard-block" data-block={name}>
                     <TextBlock label={block.title} text={block.markdown} bindings={bindings(block.markdown)} />
+                    {kept}
                 </div>
             );
         case 'callout':
@@ -348,12 +416,14 @@ function OneBlock({
                         lead={block.lead}
                         {...(block.markdown ? { text: block.markdown, bindings: bindings(block.markdown) } : {})}
                     />
+                    {kept}
                 </div>
             );
         case 'notes':
             return (
                 <section id={id} className="dashboard-block dashboard-notes" data-block={name} aria-label={block.title}>
                     <Notes text={block.markdown} bindings={bindings(block.markdown)} />
+                    {kept}
                 </section>
             );
         default:

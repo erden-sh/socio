@@ -68,6 +68,7 @@ interface Target {
     metric: string;
     version: number;
     versionId: string;
+    ownerUserId: string;
     /** The dataset and table it reads. */
     table: string;
 }
@@ -263,10 +264,21 @@ export class MetricSampler {
         return [...wanted].flatMap((versionId) => {
             const { metric, version } = published.get(versionId) ?? {};
             const level = (version?.definition as { kind?: unknown } | undefined)?.kind === 'balance';
-            return metric && version && level && this.ports.enabled(metric.ownerUserId)
-                ? [{ metric: metric.name, version: version.version, versionId, table: tableOf(version.definition) }]
-                : [];
+            if (!metric || !version || !level || !this.ports.enabled(metric.ownerUserId)) {
+                return [];
+            }
+            const { name, ownerUserId } = metric;
+            return [
+                { metric: name, version: version.version, versionId, ownerUserId, table: tableOf(version.definition) },
+            ];
         });
+    }
+
+    /** How many of a person's metrics are recorded each night with their access, as things stand. */
+    async recorded(userId: string): Promise<number> {
+        const theirs = (await this.targets()).filter(({ ownerUserId }) => ownerUserId === userId);
+        const uses = await this.ports.metrics.used({ kind: 'user', userId }, theirs, 'data');
+        return new Set(theirs.filter((_, i) => uses[i] && !uses[i].unitChanged).map(({ metric }) => metric)).size;
     }
 
     /** What its owner may read of it now; undefined once it is gone. */

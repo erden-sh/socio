@@ -62,6 +62,7 @@ function surface(stored: StoredHomeLayout, phone = false) {
             setPending: () => {},
             setSaid: () => {},
             setSelected: () => {},
+            editing: true,
             handlers: { add: () => {}, commit: doc.commit, label: () => 'Moved' },
         }).press;
         return null;

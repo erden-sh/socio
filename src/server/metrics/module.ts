@@ -11,6 +11,7 @@ import { DataFields, DataSpecs } from '../dataspace/contract.js';
 import { ErdenChecks } from '../erden/contract.js';
 import { Flags } from '../flags/contract.js';
 import type { ModuleContext, ServerModule } from '../modules/contract.js';
+import { Notifier } from '../notifications/contract.js';
 import { OperationsConfig } from '../operations/contract.js';
 import { WorkspaceSettings } from '../settings/contract.js';
 import { Audit, People } from '../workspace/contract.js';
@@ -18,8 +19,10 @@ import { Audit, People } from '../workspace/contract.js';
 import { metricReads, type MetricReads } from './agent-read.js';
 import { metricWrites, type MetricWrites } from './agent-write.js';
 import { ColumnUses, MetricPins } from './contract.js';
+import { SqliteLostAccess } from './infra/sqlite/lost-access.js';
 import { SqliteMetrics } from './infra/sqlite/metrics.js';
 import { SqliteMetricSamples } from './infra/sqlite/samples.js';
+import { LostAccess } from './lost-access.js';
 import { metricsSchema } from './migrations.js';
 import { metricRoutes } from './routes.js';
 import { MetricSampler } from './sampler.js';
@@ -69,6 +72,33 @@ export function metricsService({
     return service;
 }
 
+const notices = new WeakMap<DatabaseSync, LostAccess>();
+
+/** The one that tells owners of access they lost, on a workspace connection. */
+function lostAccess({ db, services, log }: Pick<ModuleContext, 'db' | 'services' | 'log'>): LostAccess {
+    let found = notices.get(db);
+    if (!found) {
+        const data = sqliteData(db);
+        const flags = services.get(Flags);
+        const notifier = services.get(Notifier);
+        const settings = services.get(WorkspaceSettings);
+        const { operations } = services.get(OperationsConfig);
+        found = new LostAccess({
+            metrics: metricsService({ db, services }),
+            repo: new SqliteMetrics(data),
+            samples: new SqliteMetricSamples(data),
+            told: new SqliteLostAccess(data),
+            specs: services.get(DataSpecs),
+            enabled: (userId) => flags.enabled('metrics', userId),
+            notify: (notice) => notifier.notifyFromApp(notice),
+            workspaceTimeZone: () => operationsSettingsView(settings.settings(), operations).timeZone,
+            log,
+        });
+        notices.set(db, found);
+    }
+    return found;
+}
+
 const samplers = new WeakMap<DatabaseSync, MetricSampler>();
 
 /** The one sampler on a workspace connection. */
@@ -94,6 +124,10 @@ function metricSampler({ db, services, log }: Pick<ModuleContext, 'db' | 'servic
     }
     return sampler;
 }
+
+/** How many of a person's metrics stop being recorded if they leave: a number alone, for admins who may not read them. */
+export const metricsRecorded = (context: Pick<ModuleContext, 'db' | 'services' | 'log'>) => (userId: string) =>
+    metricSampler(context).recorded(userId);
 
 /** The metric tools' work, for connected agents' and socios' tools alike. */
 export function metricAgentTools(context: Pick<ModuleContext, 'db' | 'services'>): MetricTools {
@@ -147,7 +181,12 @@ export const metricsModule: ServerModule = {
     release: (context) => metricSampler(context).stop(),
     tick: {
         everyMs: 60_000,
-        run: (context) => (context.services.get(Flags).anyone('metrics') ? metricSampler(context).tick() : undefined),
+        run: (context) =>
+            context.services.get(Flags).anyone('metrics')
+                ? metricSampler(context)
+                      .tick()
+                      .then(() => lostAccess(context).tick())
+                : undefined,
     },
     dotTools: (context, turn) => (offered(context, turn.userId) ? metricTools(metricAgentTools(context), turn) : []),
     capabilities: (context) => [

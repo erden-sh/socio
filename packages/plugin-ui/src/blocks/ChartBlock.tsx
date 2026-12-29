@@ -1,13 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import {
     chartModel,
+    chartNote,
     formatFigure,
     formatRatio,
-    partialDays,
-    type Bucket,
     type ChartInput,
+    type NoteText,
 } from '@socio/shared/dashboards/blocks';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 import { listFormat } from '@socio/shared/locale';
@@ -28,6 +28,7 @@ export interface ChartBlockProps extends ChartInput {
     state?: BlockStatus;
     /** Start on the table. */
     view?: 'chart' | 'table';
+    corner?: ReactNode;
     id?: string;
 }
 
@@ -87,11 +88,16 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
                   });
         },
     };
-    const lastPartial = model ? model.partial.lastIndexOf(true) : -1;
-    const days =
-        model && lastPartial >= 0 && props.bucket && result
-            ? partialDays(String(result.rows[lastPartial]?.values[props.x] ?? ''), result.today, props.bucket as Bucket)
-            : null;
+    const note = model && result ? chartNote(result, props, model) : null;
+    /** The note's words, its parts' first. */
+    const said = ({ key, values }: NoteText): string => {
+        const word = (value: string | number | NoteText) => (typeof value === 'object' ? said(value) : value);
+        const filled = Object.entries(values).map(([name, value]) => [
+            name,
+            Array.isArray(value) ? value.map(word) : word(value),
+        ]);
+        return String(t(`blocks:chart.${key}` as never, Object.fromEntries(filled) as never));
+    };
     const values = model ? model.series.flatMap((s) => s.values).filter((v): v is number => v !== null) : [];
     const summary = model
         ? [
@@ -125,6 +131,7 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
             title={props.title}
             description={props.description}
             actions={switcher}
+            corner={props.corner}
             state={state}
             footer={result?.truncated ? <TruncatedNote shown={result.rows.length} /> : undefined}
         >
@@ -146,17 +153,7 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
                                     </li>
                                 )}
                             </ul>
-                            {lastPartial >= 0 && (
-                                <p className="chart-partial-note">
-                                    {days
-                                        ? t('blocks:chart.partial-days', {
-                                              label: model.titles[lastPartial],
-                                              done: days.done,
-                                              count: days.total,
-                                          })
-                                        : t('blocks:chart.partial', { label: model.titles[lastPartial] })}
-                                </p>
-                            )}
+                            {note && <p className="chart-partial-note">{said(note)}</p>}
                         </div>
                     )}
                     {view === 'chart' ? (

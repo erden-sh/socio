@@ -45,6 +45,72 @@
     outline-offset: 2px;
 }
 
+/* "How it's worked out": quiet until the card is pointed at or the keyboard reaches it. */
+.block-actions {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+.block-explain {
+    position: relative;
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    border-radius: calc(var(--radius) - 4px);
+    color: var(--muted-foreground);
+    opacity: 0;
+    cursor: pointer;
+    transition: opacity 120ms;
+}
+.block-explain svg {
+    width: 16px;
+    height: 16px;
+}
+.data-block:hover .block-explain,
+.block-explain:focus-visible {
+    opacity: 1;
+}
+/* Not on touch, where a tap would leave it looking pressed. */
+@media (hover: hover) {
+    .block-explain:hover {
+        background: var(--muted);
+        color: var(--foreground);
+    }
+}
+@media (hover: none), (pointer: coarse) {
+    .block-explain {
+        opacity: 1;
+    }
+    /* The target is 44 px; what shows stays small. */
+    .block-explain::after {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 44px;
+        height: 44px;
+        content: '';
+        transform: translate(-50%, -50%);
+    }
+}
+.data-tile {
+    position: relative;
+}
+.data-tile > .block-explain {
+    position: absolute;
+    top: 13px;
+    right: 14px;
+    z-index: 1;
+}
+.data-tile:has(> .block-explain) .tile-label {
+    padding-right: 26px;
+}
+
 /* States: one plain sentence, an icon, never color alone. */
 .block-state p {
     display: flex;

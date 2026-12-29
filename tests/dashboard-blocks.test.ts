@@ -5,14 +5,18 @@ import {
     bucketLabel,
     change,
     chartModel,
+    chartNote,
     formatFigure,
     type FigureColumn,
-    partialDays,
+    rowPartial,
     tileFigure,
     worstStatus,
 } from '@socio/shared/dashboards/blocks';
 import { revenueByWeek, salesByMonth, salesTiles } from '@socio/shared/dashboards/fixtures';
 import { BLOCK_STEPS, PAGE_STEPS, niceTicks } from '@socio/shared/dashboards/scale';
+import { bucketCuts, bucketsOf } from '@socio/shared/dataset-query/dates';
+import type { BucketCut } from '@socio/shared/dataset-query/result';
+import type { DateBucket } from '@socio/shared/dataset-query/spec';
 
 // The headless half of dashboard blocks (CB-452): figures, changes, chart
 // series and check states from a query's result, the same for every client.
@@ -123,14 +127,6 @@ describe('figures', () => {
         expect(bucketLabel('2026-11-15', 'week', 'full')).toBe('Nov 15, 2026');
         expect(bucketLabel('West', undefined, 'full')).toBe('West');
     });
-
-    it('says how far a partial bucket has run', () => {
-        expect(partialDays('2026-12-01', '2026-12-02', 'month')).toEqual({ done: 2, total: 31 });
-        expect(partialDays('2026-11-29', '2026-12-02', 'week')).toEqual({ done: 4, total: 7 });
-        expect(partialDays('2026-10-01', '2026-12-02', 'quarter')).toEqual({ done: 63, total: 92 });
-        expect(partialDays('2024-01-01', '2024-12-31', 'year')).toEqual({ done: 366, total: 366 });
-        expect(partialDays('2026-12-02', '2026-12-02', 'day')).toBeNull();
-    });
 });
 
 describe('charts', () => {
@@ -182,6 +178,144 @@ describe('charts', () => {
             series: [{ column: 'revenue:previous_quarter', label: 'Previous quarter' }],
         });
         expect(other.partial.some(Boolean)).toBe(false);
+    });
+
+    it('counts the days of a bucket that the range or today cuts, at either end', () => {
+        const range = { from: '2026-09-30', to: '2026-12-28' };
+        const cut = (start: string, bucket: DateBucket, at: typeof range | null = range) =>
+            bucketCuts([{ start, range: at }], bucket, '2026-12-29')?.[0];
+        // Its week has today in it, but the range stops the day before.
+        expect(cut('2026-12-28', 'week')).toEqual({ days: 1, of: 7 });
+        expect(cut('2026-09-28', 'week')).toEqual({ days: 5, of: 7 });
+        expect(cut('2026-12-01', 'month')).toEqual({ days: 28, of: 31 });
+        expect(cut('2026-07-01', 'quarter')).toEqual({ days: 1, of: 92 });
+        expect(cut('2026-01-01', 'year')).toEqual({ days: 90, of: 365 });
+        expect(cut('2026-10-05', 'week')).toBeUndefined();
+        // Without a range only today cuts one, and it counts. Nothing cuts a day.
+        expect(cut('2026-12-28', 'week', null)).toEqual({ days: 2, of: 7 });
+        expect(cut('2026-12-29', 'day')).toBeUndefined();
+        // Days still to come don't count, and a period that hasn't begun isn't cut.
+        const ahead = { from: '2026-12-01', to: '2027-01-06' };
+        expect(cut('2026-12-28', 'week', ahead)).toEqual({ days: 2, of: 7 });
+        expect(cut('2027-01-04', 'week', ahead)).toBeUndefined();
+        const year = { from: '2026-12-10', to: '2027-12-31' };
+        const months = bucketsOf(year, 'month', '2026-12-29').map(({ start }) => cut(start, 'month', year));
+        expect(months).toEqual([{ days: 20, of: 31 }, ...Array.from({ length: 12 }, () => undefined)]);
+        // A range of whole periods that are over cuts nothing.
+        const whole = { from: '2026-07-01', to: '2026-09-30' };
+        for (const [start, bucket] of [
+            ['2026-07-01', 'month'],
+            ['2026-09-01', 'month'],
+            ['2026-07-01', 'quarter'],
+        ] as const) {
+            expect(cut(start, bucket, whole)).toBeUndefined();
+        }
+    });
+
+    it('takes whole months of other lengths for whole, and tells a whole one’s days only beside one that is cut', () => {
+        const month = (from: string, to: string) => ({ start: `${from.slice(0, 8)}01`, range: { from, to } });
+        const cuts = (own: ReturnType<typeof month>, then: ReturnType<typeof month>) =>
+            bucketCuts([own, { ...then, window: 'before' }], 'month', '2026-12-29');
+        expect(cuts(month('2026-02-01', '2026-02-28'), month('2024-02-01', '2024-02-29'))).toBeUndefined();
+        expect(cuts(month('2026-11-01', '2026-11-30'), month('2026-10-01', '2026-10-31'))).toBeUndefined();
+        expect(cuts(month('2026-12-01', '2026-12-29'), month('2025-12-01', '2025-12-31'))).toEqual([
+            { days: 29, of: 31 },
+            { window: 'before', days: 31, of: 31 },
+        ]);
+    });
+
+    it('marks a table’s row whose own period is cut, or whose earlier one counts other days', () => {
+        const days = (own: number, before: number, of = 7) =>
+            rowPartial({
+                values: {},
+                cut: [
+                    { days: own, of: 7 },
+                    { window: 'before', days: before, of },
+                ],
+            });
+        expect(days(2, 2)).toBe(true);
+        expect(days(7, 2)).toBe(true);
+        // As many days in both, though the earlier period has one more.
+        expect(days(7, 7, 8)).toBe(false);
+        expect(rowPartial({ values: {} })).toBe(false);
+        expect(rowPartial({ values: {}, partial: true })).toBe(true);
+    });
+
+    it('notes each cut column, and the earlier period beside it only where its days differ', () => {
+        const at = ['2026-09-28', '2026-10-05', '2026-12-28'];
+        type Days = [days: number, of?: number];
+        /** The note's words, in short: `rows` are each column's days, and those of the one before it. */
+        const note = (rows: ([own: Days, then: Days] | null)[], starts = at, partial?: true) => {
+            const result = {
+                columns: [
+                    { name: 'week', kind: 'date' as const, role: 'time' as const },
+                    { name: 'net', kind: 'number' as const, role: 'measure' as const },
+                    { name: 'before', kind: 'number' as const, role: 'measure' as const, window: 'previous_year' },
+                ],
+                rows: starts.map((week, i) => {
+                    const [own, then] = rows[i] ?? [];
+                    const cut: BucketCut[] | undefined = own &&
+                        then && [
+                            { days: own[0], of: own[1] ?? 7 },
+                            { window: 'previous_year', days: then[0], of: then[1] ?? 7 },
+                        ];
+                    return {
+                        values: { week, net: 1, before: 1 },
+                        ...(cut ? { cut } : {}),
+                        ...(i === 2 && partial ? { partial } : {}),
+                    };
+                }),
+            };
+            const input = {
+                x: 'week',
+                bucket: 'week' as const,
+                series: [{ column: 'net', label: 'Net' }],
+                comparison: { column: 'before', label: 'Last year' },
+            };
+            return chartNote(result, input, chartModel(result, input));
+        };
+        const part = (label: string, done: number) => ({ key: 'partial-part', values: { label, done, count: 7 } });
+        const both = (partial: object, earlier: object) => ({ key: 'note-both', values: { partial, earlier } });
+        const ends = { key: 'partial-list', values: { parts: [part('Sep 28', 5), part('Dec 28', 1)] } };
+        const last = { key: 'partial-days', values: { label: 'Dec 28, 2026', done: 1, count: 7 } };
+        const name = 'Last year';
+
+        // Both cut alike: nothing of the earlier ones.
+        expect(note([[[5], [5]], null, [[1], [1]]])).toEqual(ends);
+        expect(note([null, null, [[1], [7]]])).toEqual(
+            both(last, { key: 'earlier-whole', values: { name, count: 7 } }),
+        );
+        expect(note([null, null, [[1], [3]]])).toEqual(
+            both(last, { key: 'earlier-days', values: { name, done: 3, count: 7 } }),
+        );
+        expect(note([[[5], [7]], null, [[1], [4]]])).toEqual(
+            both(ends, { key: 'earlier-both', values: { name, days: ['7', '4'] } }),
+        );
+        // One of the two, or one that is whole itself, goes by its name.
+        const whole = { key: 'whole-part', values: { label: 'Dec 28', count: 7 } };
+        expect(note([[[5], [5]], null, [[1], [7]]])).toEqual(
+            both(ends, { key: 'earlier-list', values: { name, parts: [whole] } }),
+        );
+        expect(note([[[7], [2]], null, null])).toEqual({
+            key: 'earlier-list',
+            values: { name, parts: [{ key: 'partial-part', values: { label: 'Sep 28, 2026', done: 2, count: 7 } }] },
+        });
+        // Too many to name in two lines.
+        expect(
+            note([
+                [[5], [7]],
+                [[7], [6]],
+                [[1], [7]],
+            ]),
+        ).toEqual(both(ends, { key: 'earlier-more', values: { name, count: 3 } }));
+        expect(note([])).toBeNull();
+        // Two that share an axis label keep their years.
+        expect(note([[[5], [5]], null, [[1], [1]]], ['2025-12-28', ...at.slice(1)])!.values.parts).toEqual([
+            part('Dec 28, 2025', 5),
+            part('Dec 28, 2026', 1),
+        ]);
+        // An answer from before the days were told.
+        expect(note([], at, true)).toEqual({ key: 'partial', values: { label: 'Dec 28, 2026' } });
     });
 });
 
