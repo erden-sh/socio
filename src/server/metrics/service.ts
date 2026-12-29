@@ -40,7 +40,7 @@
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
 import { containsDay, todayIn, windowRange } from '@socio/shared/dataset-query/dates';
-import type { SpecResult } from '@socio/shared/dataset-query/result';
+import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import {
     coded,
     type DateBucket,
@@ -82,7 +82,8 @@ import {
     type MetricDefinition,
     type MetricKind,
 } from '@socio/shared/metrics/definition';
-import { metricQuery, ratioFigure, zeroFilledMeasures } from '@socio/shared/metrics/query';
+import { dividedFigure, readFigure, rowCounts, type Figure } from '@socio/shared/metrics/figure';
+import { metricQuery, zeroFilledMeasures } from '@socio/shared/metrics/query';
 import { checkMetricUnits, checkRatioParts, type MetricUnit, type ResolvedPart } from '@socio/shared/metrics/units';
 
 import {
@@ -209,6 +210,21 @@ const resolvedPart = ({
     version: standing.version,
 });
 const isPublished = (version: Pick<StoredMetricVersion, 'publishedAt'>) => version.publishedAt !== null;
+
+const unitChanged = () =>
+    new MetricError(
+        'What a column of this metric holds was changed since this version was saved, so its figures can’t be used until its owner publishes a new version.',
+        409,
+        METRIC_ROUTE_CODES.unitChanged,
+    );
+
+/** A whole number past 2^53 comes as its digits: the nearest number is close enough to look at. */
+const asNumber = (value: unknown) => {
+    const digits = typeof value === 'string' && /^-?\d+$/.test(value);
+    return typeof value === 'number' ? value : digits ? Number(value) : null;
+};
+const seriesOf = (steps: ReadonlyArray<{ from: string; figure: Figure }>) =>
+    steps.map(({ from, figure }) => ({ from, value: asNumber(figure.value) }));
 
 /** A figure asked for: over which days, by which steps, and when. */
 interface Asked {
@@ -727,6 +743,10 @@ export class Metrics implements MetricUsesShape {
         const reads = await this.reading(this.access(reader), def);
         const figures = await this.figures(reader, reads, how);
         const rows = def.kind === 'ratio' ? null : await this.rows(reader, def, how);
+        const after = await this.check(reader, def, { trying: true });
+        if (after.problems.length || canonicalJson(after.unit) !== canonicalJson(unit)) {
+            throw unitChanged();
+        }
         return { schema: METRICS_SCHEMA, unit, timeZone: this.ports.workspaceTimeZone(), at, ...figures, rows };
     }
 
@@ -757,11 +777,7 @@ export class Metrics implements MetricUsesShape {
         }
         const def = definitionOf(shown);
         if (!def || (await this.unitChange(access, shown))) {
-            throw new MetricError(
-                'What a column of this metric holds was changed since this version was saved, so its figures can’t be used until its owner publishes a new version.',
-                409,
-                METRIC_ROUTE_CODES.unitChanged,
-            );
+            throw unitChanged();
         }
         const at = this.now();
         const timeZone = this.ports.workspaceTimeZone();
@@ -776,6 +792,15 @@ export class Metrics implements MetricUsesShape {
             );
         }
         const { parts: _, ...figures } = await this.figures(reader, reads, how);
+        // The check a dashboard makes after its reads: one that changed or went meanwhile isn't what was read.
+        const use = { metric: name, version: shown.version, ...(shown.id ? { versionId: shown.id } : {}) };
+        const [still] = await this.used(reader, [use], 'data');
+        if (!still) {
+            throw notFound();
+        }
+        if (still.unitChanged) {
+            throw unitChanged();
+        }
         const partsLeaveOut = reads.flatMap(({ pin, definition: { exclude } }) =>
             pin && exclude?.length
                 ? [{ metric: pin.metric, version: pin.version, leavesOut: exclude.map(({ label }) => label) }]
@@ -826,24 +851,28 @@ export class Metrics implements MetricUsesShape {
     ): Promise<Pick<MetricTry, 'value' | 'parts' | 'series' | 'range'>> {
         const top = await this.figure(reader, first.definition, how);
         if (!second) {
-            return top;
+            const { whole, parts, steps, range } = top;
+            return { value: asNumber(whole.value), parts, ...(steps ? { series: seriesOf(steps) } : {}), range };
         }
         const bottom = await this.figure(reader, second.definition, how);
-        const over = (a: number | null, b: number | null) =>
-            ratioFigure(a, b, first.definition.kind as Exclude<MetricKind, 'ratio'>);
-        const below = new Map(bottom.series?.map((step) => [step.from, step.value]));
+        const over = (a: Figure, b: Figure) =>
+            dividedFigure(a, b, first.definition.kind as Exclude<MetricKind, 'ratio'>);
+        const below = new Map(bottom.steps?.map((step) => [step.from, step.figure]));
+        const none: Figure = { value: null, why: 'no_rows' };
         return {
-            value: over(top.value, bottom.value),
+            value: asNumber(over(top.whole, bottom.whole).value),
             parts: [
-                { name: first.pin!.metric, version: first.pin!.version, value: top.value },
-                { name: second.pin!.metric, version: second.pin!.version, value: bottom.value },
+                { name: first.pin!.metric, version: first.pin!.version, value: asNumber(top.whole.value) },
+                { name: second.pin!.metric, version: second.pin!.version, value: asNumber(bottom.whole.value) },
             ],
-            ...(top.series && bottom.series
+            ...(top.steps && bottom.steps
                 ? {
-                      series: top.series.map(({ from, value }) => ({
-                          from,
-                          value: over(value, below.get(from) ?? null),
-                      })),
+                      series: seriesOf(
+                          top.steps.map(({ from, figure }) => ({
+                              from,
+                              figure: over(figure, below.get(from) ?? none),
+                          })),
+                      ),
                   }
                 : {}),
             range: top.range ?? bottom.range,
@@ -854,10 +883,19 @@ export class Metrics implements MetricUsesShape {
     private async figure(reader: DataReader, def: MetricDefinition, { window, bucket, at }: Asked) {
         const query = metricQuery(def);
         const stepped = !!query.time && !!bucket;
+        const measures = query.measures ?? [];
+        const { counts, coarse } = rowCounts(measures, def.value!, new Set(measures.map(({ name }) => name)), [
+            query.filter,
+            query.source.verified,
+        ]);
+        const counted = { rows: counts.map(({ name }) => name), ...(coarse ? { coarse } : {}) };
+        const figure = (row: SpecRow['values'] | undefined) =>
+            readFigure(def.metric, def.kind as Exclude<MetricKind, 'ratio'>, counted, row);
         const result = await this.run(
             reader,
             {
                 ...query,
+                measures: [...measures, ...counts],
                 ...(query.time ? { time: { ...query.time, ...(bucket ? { bucket } : {}) }, window } : {}),
                 // The whole is the database's own, never the steps added up: a distinct count doesn't add up.
                 ...(stepped ? { totals: true } : {}),
@@ -868,22 +906,15 @@ export class Metrics implements MetricUsesShape {
         if (stepped && result.truncated) {
             throw tooManySteps();
         }
-        // A whole number past 2^53 comes as its digits: the nearest number is close enough to look at.
-        const number = (value: unknown) => {
-            const digits = typeof value === 'string' && /^-?\d+$/.test(value);
-            return typeof value === 'number' ? value : digits ? Number(value) : null;
-        };
-        const whole = (stepped ? result.totals : result.rows[0]?.values) ?? {};
+        const whole = (stepped ? result.totals : result.rows[0]?.values) ?? undefined;
         const time = result.columns.find((column) => column.role === 'time')?.name;
         return {
-            value: number(whole[def.metric]),
-            parts: (def.measures ?? []).map(({ name }) => ({ name, value: number(whole[name]) })),
+            whole: figure(whole),
+            parts: (def.measures ?? []).map(({ name }) => ({ name, value: asNumber(whole?.[name]) })),
             ...(stepped && time
                 ? {
-                      series: result.rows.flatMap(({ values }) =>
-                          typeof values[time] === 'string'
-                              ? [{ from: values[time], value: number(values[def.metric]) }]
-                              : [],
+                      steps: result.rows.flatMap(({ values }) =>
+                          typeof values[time] === 'string' ? [{ from: values[time], figure: figure(values) }] : [],
                       ),
                   }
                 : {}),

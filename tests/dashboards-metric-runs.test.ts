@@ -47,12 +47,21 @@ const PAYMENTS = [
     ['p4', '2025-11-04', 'North', 300, 'c3'],
     ['p5', '2025-11-04', 'North', 9999, 'c9', true],
     ['p6', '2025-10-04', 'East', 70, 'c2'],
-    ['g1', '2025-12-01', 'West', null, 'c1'],
+    ['a1', '2025-04-02', 'West', 100, 'c1'],
+    ['a2', '2025-05-02', 'West', null, 'c1'],
+    ['a3', '2025-06-02', 'West', 0, 'c1'],
+    ['a4', '2025-07-02', 'West', 100, 'c1'],
+    ['a5', '2025-08-02', 'West', 100, 'c1'],
+    ['a6', '2025-12-02', 'West', null, 'c1'],
 ].map(row);
 const REFUNDS = [
     ['r1', '2025-11-03', 'West', 200],
     ['r2', '2025-11-04', 'South', 50],
     ['r3', '2025-11-06', null, 10],
+    ['b2', '2025-05-02', 'West', 50],
+    ['b3', '2025-06-02', 'West', 50],
+    ['b4', '2025-07-02', 'West', 0],
+    ['b5', '2025-08-02', 'West', null],
 ].map(row);
 const NOVEMBER = { between: ['2025-11-01', '2025-11-30'] };
 
@@ -108,14 +117,14 @@ async function makeWorld() {
             body: JSON.stringify({ userId }),
         });
         const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
-        return async <T>(path: string, body?: unknown): Promise<T> => {
+        return async <T>(path: string, body?: unknown, refused?: number): Promise<T> => {
             const answer = await app.request(`/api${path}`, {
                 method: body === undefined ? 'GET' : 'POST',
                 headers: { cookie, 'Content-Type': 'application/json' },
                 ...(body === undefined ? {} : { body: JSON.stringify(body) }),
             });
             const text = await answer.text();
-            expect(answer.status, text.slice(0, 400)).toBeLessThan(300);
+            expect(refused ?? answer.ok, `${answer.status} ${text.slice(0, 400)}`).toBe(refused ? answer.status : true);
             return JSON.parse(text) as T;
         };
     };
@@ -315,11 +324,20 @@ it('gives who can’t read one of the metrics the blocks without it, and says wh
     expect(JSON.stringify(blocks)).not.toMatch(/260|0\.125/);
 });
 
+/** Refunds over sales for a month whose rows are all on its second day, and why it is empty. */
 it.each([
-    ['November', NOVEMBER, '2025-11-01..2025-11-30'],
-    ['days without any', { between: ['2025-09-01', '2025-09-30'] }, '2025-09-01..2025-09-30'],
-    ['a row without an amount', { between: ['2025-12-01', '2025-12-31'] }, '2025-12-01..2025-12-31'],
-])('agrees with try and query_metric: %s', async (_name, window, range) => {
+    ['days of every kind', 11, 260 / 2400, undefined],
+    ['no rows in either part', 9, null, 'no_rows'],
+    ['no refunds', 4, 0, undefined],
+    ['a refund of a real 0', 7, 0, undefined],
+    ['a refund without an amount', 8, null, 'no_amounts'],
+    ['no refunds, and a sale without an amount', 12, null, 'no_amounts'],
+    ['sales without an amount', 5, null, 'no_amounts'],
+    ['sales of a real 0', 6, null, 'no_divisor'],
+])('agrees with try and query_metric, whole and by day: %s', async (_name, month, rate, why) => {
+    const first = `2025-${String(month).padStart(2, '0')}-01`;
+    const last = new Date(Date.UTC(2025, month, 0)).toISOString().slice(0, 10);
+    const [window, range] = [{ between: [first, last] }, `${first}..${last}`];
     const blocks = Object.fromEntries(
         ALL.flatMap((metric) => [
             [metric, tiles({ metric, window })],
@@ -336,6 +354,12 @@ it.each([
         ]),
     );
     const answer = await run(f.alice, await f.make(blocks));
+    const { totals, totalsEmpty } = resultOf(answer, 'refund_rate');
+    expect([totals!.refund_rate, totalsEmpty?.refund_rate]).toEqual([rate, why]);
+    if (month !== 11) {
+        const { values, empty } = resultOf(answer, 'refund_rate_days').rows[1]!;
+        expect([values.refund_rate, empty?.refund_rate]).toEqual([rate, why]);
+    }
     for (const metric of ALL) {
         const whole = resultOf(answer, metric).totals![metric];
         const days = resultOf(answer, `${metric}_days`);
@@ -436,35 +460,65 @@ it('keeps the other blocks’ answers when one table is slow, then fails', async
     });
 });
 
-it('shows no figure in a unit its metric wasn’t saved with, also when it changes meanwhile', async () => {
+it('gives no figure in a unit its metric wasn’t saved with, wherever it is asked, also when it changes meanwhile', async () => {
     const window = { between: ['2025-11-01', '2025-11-28'] };
     const id = await f.make({
         refunds: tiles({ metric: 'refunds', window }),
         same: { ...tiles({ metric: 'refunds', window }), query: { block: 'refunds' } },
+        rate: tiles({ metric: 'refund_rate', window }),
         sales: tiles({ metric: 'sales', window }),
     });
-    const settle = (currency: string, baseVersion: number) =>
+    let said = 1;
+    const settle = (currency: string) =>
         f.data.saveFieldSetting('alice', f.refunds, 'refunds', 'amount', {
             schema: 1,
             kind: 'currency',
             settings: { currency, minorUnits: true },
-            baseVersion,
+            baseVersion: said++,
         });
-    const real = SpecRunner.prototype.run;
-    let once = false;
-    const during = vi.spyOn(SpecRunner.prototype, 'run').mockImplementation(async function (this: SpecRunner, ...args) {
-        const answer = await real.apply(this, args);
-        if (!once) {
-            once = true;
-            await settle('EUR', 1);
-        }
-        return answer;
-    });
+    /** What `ask` answers when the refunds turn into euros just after they are read. */
+    const meanwhile = async (ask: () => Promise<unknown>) => {
+        const real = SpecRunner.prototype.run;
+        let turned: Promise<unknown> | undefined;
+        const during = vi.spyOn(SpecRunner.prototype, 'run').mockImplementation(async function (
+            this: SpecRunner,
+            ...args
+        ) {
+            const answer = await real.apply(this, args);
+            await (turned ??= settle('EUR'));
+            return answer;
+        });
+        await ask();
+        during.mockRestore();
+        return async () => settle('USD');
+    };
     const changed = { status: 'error', code: 'dashboards.figure_changed' };
-    const expected = { refunds: changed, same: changed, sales: { result: { totals: { sales: 2400 } } } };
-    expect((await run(f.alice, id)).blocks).toMatchObject(expected);
-    during.mockRestore();
-    expect((await run(f.alice, id)).blocks).toMatchObject(expected);
-    await settle('USD', 2);
+    const shown = async () =>
+        expect((await run(f.alice, id)).blocks).toMatchObject({
+            refunds: changed,
+            same: changed,
+            rate: changed,
+            sales: { result: { totals: { sales: 2400 } } },
+        });
+    const back = await meanwhile(shown);
+    // And from then on.
+    await shown();
+    await back();
+    for (const metric of ['refunds', 'refund_rate']) {
+        const range = '2025-11-01..2025-11-27';
+        const asked = async () => {
+            const { code, value } = await f.agent('query_metric', { metric, range });
+            expect([code, value]).toEqual(['metrics.unit_changed', undefined]);
+        };
+        const undo = await meanwhile(asked);
+        await asked();
+        await undo();
+        const tried = () => f.alice('/metrics/try', { definition: f.definitions[metric], range: window }, 409);
+        if (metric === 'refunds') {
+            await (
+                await meanwhile(tried)
+            )();
+        }
+    }
     expect(resultOf(await run(f.alice, id), 'refunds').totals).toEqual({ refunds: 260 });
 });
