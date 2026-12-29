@@ -35,6 +35,7 @@ export const SYMBOLS = {
     bell: { sf: 'bell' },
     'bell-off': { sf: 'bell.slash' },
     bold: { sf: 'bold' },
+    'book-a': { sf: 'character.book.closed' },
     'book-open': { sf: 'book' },
     bot: { sf: null },
     brain: { sf: 'brain' },

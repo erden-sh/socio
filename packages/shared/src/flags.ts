@@ -222,8 +222,9 @@ export const FLAGS = [
         removeBy: '2027-06-30',
     },
     {
-        // The routes under `/api/erden/projects`. No screen yet, and nothing
-        // else reads a project. Off: they answer 404, as if they weren't there.
+        // The routes under `/api/erden/projects` and the web's Erden section.
+        // Nothing else reads a project. Off: they answer 404, as if they
+        // weren't there.
         key: 'erden-projects',
         title: 'Erden projects',
         description: 'Files kept in the workspace that say what its words mean, in a form other tools can read too.',

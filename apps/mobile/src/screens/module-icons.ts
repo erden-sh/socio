@@ -7,6 +7,7 @@ import type { SymbolName } from '../ui/symbols';
 // checks that each name the table uses maps to its lucide file's name.
 export const MODULE_ICONS: Readonly<Record<ModuleIconName, SymbolName>> = {
     AppWindow: 'app-window',
+    BookA: 'book-a',
     BookOpen: 'book-open',
     Bot: 'bot',
     CalendarClock: 'calendar-clock',
