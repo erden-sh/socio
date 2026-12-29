@@ -117,7 +117,8 @@ const TABLES: Record<string, string> = {
     inference_settings: 'settings',
     web_identity: 'settings',
     // CB-644: a computer's failed starts in a row, ended by a start that works; every start is in computer_audit.
-    dashboard_metrics: 'which metric versions a dashboard’s last save meant, replaced by the next; every definition stays in dashboard_versions',
+    dashboard_metrics:
+        'which metric versions a dashboard’s last save meant, replaced by the next; every definition stays in dashboard_versions',
     computer_start_failures: 'a run of failed starts, ended by a start that works; every start is in computer_audit',
     learning_container_pins: 'settings',
     domain_hosts: 'infrastructure state; domain_ops records the removal',
