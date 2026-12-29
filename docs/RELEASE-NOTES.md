@@ -29,6 +29,60 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Summary
+
+Dashboards can stop a publish when a check fails, go back to draft or out of their Space, and be edited with JSON and SQL highlighted. A new Home page is ready as early access, off until an admin turns it on, and chat messages now send from a plain-HTTP address.
+
+- Dashboard checks that can block publishing, including whether the data is up to date (socio-118)
+- Return a dashboard to draft, take it out of its Space, or share an existing one to a Space (socio-118)
+- Dashboard definitions edited with JSON and SQL highlighted (socio-210)
+- A new Home page as early access, off by default (socio-196)
+- Chat messages send from a plain-HTTP address (socio-196)
+
+### New
+
+- **Home (early access):** Home shows what waits on you, where you left off and what is coming up, with a box to ask your socio. Drag and stretch blocks, add more from a live gallery, switch to a free canvas, or tell your socio how you want it; it proposes and you keep. It is off by default: an admin turns it on in Settings, Early access (for everyone, roles or people). A person's layout is saved in their preferences only once they change it. (socio-196)
+
+- **Checks that block publishing:** a dashboard check can be set to block publishing when it fails (`onFail`). Two new kinds of check: whether the data is up to date (`fresh`) and the share of the data that has a problem (`share`). (socio-118)
+
+- **Return to draft, Unshare and share to a Space:** a published dashboard can go back to draft or be taken out of its Space, and an existing dashboard can be shared to a Space. (socio-118)
+
+- **Editing definitions:** the dashboard editor highlights JSON and SQL. About 1.4 MB (gzipped) of files load the first time someone opens the editor, not before. Dashboard definitions have a JSON Schema the server serves, and a definition's `$schema` line is accepted but never stored. (socio-210)
+
+### Changed
+
+- **Publishing:** publishing publishes the version the person saw, and says how many others a draft will reach, counting only people who can't already read its data. A publish with an invalid JSON body or a wrong `baseVersion` answers 400. (socio-118)
+
+- **Saving:** saving a dashboard without changing anything no longer makes a new version. (socio-118)
+
+- **For scripts:** saving (`PUT`) a dashboard whose checks have `onFail`, `share` or `fresh` needs `?form=edit`. (socio-118)
+
+- **Approvals** lists every pending request. (socio-196)
+
+- **Plugin services update start-first:** the new copy starts before the old one stops, and the update is logged once it is healthy. (socio-194)
+
+- The help page describes dashboard actions on the phone that arrive with Socio app 0.2.23. (socio-118)
+
+### Fixed
+
+- Chat messages send from a plain-HTTP address. (socio-196)
+
+- Rooms: tool results are matched to the turn that produced them.
+
+- A dashboard or view step a socio was refused shows in the chat as failed. (socio-118)
+
+- A failed request names its error, and a read while the database is locked answers 503. (socio-194)
+
+- A dashboard's breadcrumbs end with its title. (socio-212)
+
+### Upgrading
+
+- Six migrations, all additive, run once at the first start: pages 16 (a nullable `page_revisions.savedAt`), metrics 1 to 3, dashboards 4 (`dashboard_metrics`) and erden 1 (three tables). The release before runs on the same schema. No settings to add or change. (socio-118)
+
+- Feature flags: `home-now` is off by default; turn it on per site in Settings, Early access, or with `FEATURE_FLAGS=home-now=on` as the server default. `metrics` and `erden-projects` are in development: leave them off. With them off, their routes answer 404. (socio-196)
+
+- To roll back, roll back the apps runtime and its socket proxy together. (socio-194)
+
 ## v0.78.0 (2026-12-25)
 
 Plugins that ask for the new notify permission can send notifications to the people who use them, and a push subscription can belong to a plugin's own app, so the Factory app gets Factory's notices on its own. This release adds one notifications migration (expand only).
