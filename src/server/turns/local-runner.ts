@@ -1520,8 +1520,8 @@ export class LocalAgentRunner extends AgentRunner implements RunnerShape {
         return provenanceOf(this.runClaims(threadId));
     }
 
-    /** The run that made each of the thread's stored messages, by its key; '' for one two runs made (`makersOf`). */
-    messageMakers(threadId: string): Map<string, string> {
+    /** The runs that made each of the thread's stored messages, by its key (`makersOf`). */
+    messageMakers(threadId: string): Map<string, Set<string>> {
         return makersOf(this.runClaims(threadId));
     }
 
@@ -1534,7 +1534,7 @@ export class LocalAgentRunner extends AgentRunner implements RunnerShape {
      * as new and wrote down (its trace's `messages`: an approval's note,
      * which quotes the approved action's result, a tool's answer to the
      * run's open call). What a run's input carries is no claim: a replay
-     * leaves out a copy of a message another run made (`carriedCopies`), so
+     * leaves out a copy of a message only other runs made (`carriedCopies`), so
      * one carried again stays its maker's, and one only an input holds is
      * no one's. A snapshot's message takes the place of the stored one when
      * replayed: a snapshot in a run whose trigger differs from the maker's
@@ -1625,7 +1625,7 @@ export class LocalAgentRunner extends AgentRunner implements RunnerShape {
     }
 
     /**
-     * The messages each run's request carries that another run made
+     * The messages each run’s request carries that only other runs made
      * (`makersOf`), by run: what its replay leaves out (`replayableEvents`).
      */
     private carriedCopies(threadId: string): Map<string, string[]> {
@@ -1645,8 +1645,8 @@ export class LocalAgentRunner extends AgentRunner implements RunnerShape {
             if (typeof run !== 'string' || typeof message !== 'string') {
                 continue;
             }
-            const maker = makers.get(messageActorKey(message));
-            if (maker !== undefined && maker !== run) {
+            const by = makers.get(messageActorKey(message));
+            if (by && !by.has(run)) {
                 let list = copies.get(run);
                 if (!list) {
                     copies.set(run, (list = []));

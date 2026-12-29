@@ -418,8 +418,8 @@ export interface RunnerShape {
     runActor(runId: string): string;
     /** Whose turn produced each of the thread's stored tool results (CB-210), by each result's own message (`storedActor`). */
     toolActors(threadId: string): Map<string, string>;
-    /** The run that made each of the thread's stored messages, by its key (`messageActorKey`); '' for one two runs made. */
-    messageMakers(threadId: string): Map<string, string>;
+    /** The runs that made each of the thread's stored messages, by its key (`messageActorKey`). */
+    messageMakers(threadId: string): Map<string, Set<string>>;
     /**
      * For each of the threads with a run: when its latest turn that no
      * schedule started began, or 0 where every one was scheduled.

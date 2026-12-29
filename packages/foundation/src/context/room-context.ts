@@ -120,19 +120,21 @@ export function provenanceOf(claims: Iterable<RunClaim>): Map<string, string> {
 }
 
 /**
- * The run that made each message, by its key (`messageActorKey`), from runs'
- * `made` claims (`RunClaim`); '' when more than one run made it. A message
- * no run made has no entry.
+ * The runs that made each message, by its key (`messageActorKey`), from
+ * runs' `made` claims (`RunClaim`). A message no run made has no entry.
  */
-export function makersOf(claims: Iterable<RunClaim>): Map<string, string> {
-    const makers = new Map<string, string>();
+export function makersOf(claims: Iterable<RunClaim>): Map<string, Set<string>> {
+    const makers = new Map<string, Set<string>>();
     for (const { run, message, form } of claims) {
         if (form !== 'made') {
             continue;
         }
         const key = messageActorKey(message);
-        const maker = makers.get(key);
-        makers.set(key, maker === undefined || maker === run ? run : '');
+        let runs = makers.get(key);
+        if (!runs) {
+            makers.set(key, (runs = new Set()));
+        }
+        runs.add(run);
     }
     return makers;
 }

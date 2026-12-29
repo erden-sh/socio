@@ -190,7 +190,7 @@ function withStoredIds(runId: string, events: BaseEvent[]): BaseEvent[] {
  * rejects; the error ends the run. Each event is also brought up to AG-UI
  * 1.0 (`upgradeEvent`), and each message stored without an id gets its
  * own (`withStoredIds`). `row.carried` names the messages its request
- * carries that another run made (`LocalAgentRunner.carriedCopies`): they
+ * carries that only other runs made (`LocalAgentRunner.carriedCopies`): they
  * are left out of it, so what a replay shows under such an id is only ever
  * its maker's, whatever a copy holds.
  */

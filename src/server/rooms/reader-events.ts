@@ -60,7 +60,7 @@ const bare = (event: BaseEvent): BaseEvent => {
  * claim on it. A result or reasoning event goes out whole only when its
  * message is the reader's by that rule, and so does each message of a
  * run's input or a snapshot: an input never makes a message anyone's, and
- * its copy of one another run made is left out (`messageMakers`: what
+ * its copy of one only other runs made is left out (`messageMakers`: what
  * shows under that id is the maker's alone, as in a replay), and a
  * snapshot in a run whose trigger differs from the maker's makes what it
  * carries no one's. A run nobody is known to have started counts as no
@@ -188,8 +188,8 @@ export function readerFilter(reader: string, source: ReaderEventSource) {
                 }
                 const makers = source.messageMakers();
                 const kept = input.messages.filter((message) => {
-                    const maker = makers.get(messageActorKey(message.id));
-                    return maker === undefined || maker === run;
+                    const by = makers.get(messageActorKey(message.id));
+                    return !by || by.has(run);
                 });
                 return {
                     ...event,
