@@ -364,10 +364,12 @@ export type ExactGroup =
  *   value, so a day of sales without refunds has net sales, and the days add up to the total.
  *   With no value at all the figure stays empty. Any other derived measure is empty when a part is.
  * - `amounts`: the counts of a field that count only what a sum of it would read, not text that is no number.
+ * - `behind`: instead of the figure, the rows these base measures take, at most `limit` of them (`../metrics/rows-behind.ts`).
  */
 export interface FigureMeasures {
     zeroFilled?: readonly string[];
     amounts?: readonly string[];
+    behind?: { measures: readonly string[]; limit: number };
 }
 
 /** A spec's segments as a list, whichever form it used. */

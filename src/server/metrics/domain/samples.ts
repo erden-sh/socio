@@ -1,6 +1,5 @@
-import type { SpecCell } from '@socio/shared/dataset-query/result';
 import type { Figure } from '@socio/shared/metrics/figure';
-import type { MetricSampleState } from '@socio/shared/metrics/samples';
+import type { MetricSampleState, SampleGroup } from '@socio/shared/metrics/samples';
 
 /** Which sample: a version's, on a day, whole or by one split. */
 export interface SampleKey {
@@ -11,9 +10,6 @@ export interface SampleKey {
     /** The field it is split by; empty for the whole figure. */
     split: string;
 }
-
-/** A split's group and its figure. `other`: all the values that aren't among its field's choices, together; which and how many isn't kept. */
-export type SampleGroup = Figure & { group: SpecCell; other?: true };
 
 interface SampleRead extends SampleKey {
     /** The dataset it was read from: the sample goes when that is purged. */
