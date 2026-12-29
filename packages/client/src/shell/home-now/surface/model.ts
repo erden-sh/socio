@@ -98,8 +98,9 @@ export function useLayoutDoc(stored: StoredHomeLayout | undefined, onSettled: ()
         from: HomeLayout | null,
         touched: string[],
         moved: string[] = [],
+        seen: HomeLayout | null = store.layout,
     ) => {
-        const change = { base: from, next, touched, moved, seen: store.layout };
+        const change = { base: from, next, touched, moved, seen };
         setUndo({ label, change, stored: store.layout });
         store.commit(change);
     };
@@ -109,6 +110,7 @@ export function useLayoutDoc(stored: StoredHomeLayout | undefined, onSettled: ()
     return {
         doc,
         saved: !!layout,
+        stored: layout,
         state: store.state,
         dropped: store.dropped,
         retry: () => void store.flush(),
