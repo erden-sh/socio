@@ -5,13 +5,17 @@ import type { Conversation } from './types.js';
  * screen with no item of its own (home, chats, settings): the panel is
  * then a quick conversation with no item context.
  */
-export const ASK_CONTEXT_KINDS = ['page', 'issue', 'dataset', 'schedule', 'general'] as const;
+export const ASK_CONTEXT_KINDS = ['page', 'issue', 'dataset', 'schedule', 'general', 'home'] as const;
 export type AskContextKind = (typeof ASK_CONTEXT_KINDS)[number];
 
 /** A screen's item, as the panel asks for it (from the route's params). */
 export interface AskContextRef {
     kind: AskContextKind;
-    /** The page, issue (`CB-12`), dataset or schedule id; empty for `general`. */
+    /**
+     * The page, issue (`CB-12`), dataset or schedule id; empty for `general`
+     * and for `home`, the conversation behind Home's box that changes it
+     * (socio-196).
+     */
     id: string;
 }
 
@@ -54,4 +58,5 @@ export const askContextNoun: Record<AskContextKind, string> = {
     dataset: 'dataset',
     schedule: 'schedule',
     general: 'screen',
+    home: 'Home',
 };

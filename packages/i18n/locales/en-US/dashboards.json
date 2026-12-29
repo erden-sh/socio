@@ -46,6 +46,12 @@
         "published": "Published.",
         "draft": "Draft: only you can see it until you publish it.",
         "updated": "Updated <time></time>",
+        "updated-kept_one": "Updated {{time}}, {{count, number}} block from {{since}}. Too much was asked for at once.",
+        "updated-kept_other": "Updated {{time}}, {{count, number}} blocks from {{since}}. Too much was asked for at once.",
+        "updated-kept-later_one": "Updated {{time}}, {{count, number}} block from {{since}} or later. Too much was asked for at once.",
+        "updated-kept-later_other": "Updated {{time}}, {{count, number}} blocks from {{since}} or later. Too much was asked for at once.",
+        "kept": "Figures from {{since}}. Too much was asked for at once.",
+        "kept-later": "Figures from {{since}} or later. Too much was asked for at once.",
         "error": "Couldn’t load this dashboard.",
         "retry": "Try again",
         "run-error": "Couldn’t run this dashboard.",
@@ -262,5 +268,39 @@
         "count_other": "{{count, number}} other people in {{space}} will see it.",
         "without-data_one": "{{count, number}} of them can’t read all of its data.",
         "without-data_other": "{{count, number}} of them can’t read all of its data."
+    },
+    "explain": {
+        "how": "How it’s worked out",
+        "metric": "Figure",
+        "loading": "Working it out…",
+        "error": "Couldn’t work this out.",
+        "basis": {
+            "run_rate": "Run rate",
+            "pipeline": "Pipeline",
+            "booked": "Booked",
+            "billed": "Billed",
+            "collected": "Collected"
+        },
+        "as-of": "As of {{day}}",
+        "so-far": "{{days}}, so far",
+        "now": "This is now {{value}}.",
+        "now-shown": "This is now {{value}}. The dashboard shows it too.",
+        "now-empty": "This has changed: there is no figure now.",
+        "empty": {
+            "no_rows": "No figure: no rows count in this period.",
+            "no_amounts": "No figure: its rows have no amounts.",
+            "cut_short": "No figure: there was too much to read.",
+            "no_divisor": "No figure: there is nothing to divide by.",
+            "no_level": "No figure: nothing says how much there was.",
+            "no_dates": "No figure: its rows have no dates.",
+            "unknown": "No figure.",
+            "not_sampled": "No figure: how much there was then wasn’t recorded."
+        },
+        "missing_one": "{{label}}: {{count, number}} row has no amount, so it isn’t counted there.",
+        "missing_other": "{{label}}: {{count, number}} rows have no amount, so they aren’t counted there.",
+        "unchecked": "Some rows may have no amount. They weren’t counted.",
+        "owner": "Defined by",
+        "no-access": "You don’t have access to {{source}}, so there is no figure to show.",
+        "ask-owner": "{{name}} defined this figure. Ask them about access."
     }
 }

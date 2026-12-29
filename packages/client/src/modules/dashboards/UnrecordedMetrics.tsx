@@ -2,8 +2,7 @@ import { useId, useState } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { DashboardMetricsInfo } from '@socio/shared/dashboards/api';
-import type { ReadDefinition } from '@socio/shared/dashboards/definition';
-import { keptSince, type ShownRun } from '@socio/shared/dashboards/kept';
+import type { ShownRun } from '@socio/shared/dashboards/kept';
 import { dateTimeFormat } from '@socio/shared/locale';
 import type { UnrecordedMetric } from '@socio/shared/metrics/api';
 
@@ -12,16 +11,8 @@ import { Button } from '@/components/ui/button';
 /** The lines shown without asking: more would push the figures down for people who see them every day. */
 const LINES = 2;
 
-/**
- * Whether every block that shows a metric, or a ratio that divides it, got its
- * figures in this run: one that keeps those of an earlier run didn't.
- */
-function isRead(
-    metric: string,
-    { names, blocks, details }: DashboardMetricsInfo,
-    def: ReadDefinition,
-    run: ShownRun | undefined,
-) {
+/** Whether every block that shows a metric, or a ratio that divides it, got its figures in this run. */
+function isRead(metric: string, { names, blocks, details }: DashboardMetricsInfo, run: ShownRun | undefined) {
     const shows = (name: string) => {
         const info = names[name];
         return name === metric || (!!info && 'parts' in info && !!info.parts?.some((part) => part.metric === metric));
@@ -30,8 +21,7 @@ function isRead(
         // One only in the rows a block opens to isn't in the block's own answer.
         const mine = shown.filter((name) => shows(name) && !details?.[block]?.includes(name));
         const answer = mine.length ? run?.blocks[block] : undefined;
-        const drawn = def.blocks[block];
-        return answer ? [answer.status === 'ok' && !(drawn && keptSince(block, drawn, run))] : [];
+        return answer ? [answer.status === 'ok'] : [];
     });
     return answers.length > 0 && answers.every(Boolean);
 }
@@ -39,23 +29,22 @@ function isRead(
 /**
  * Which of a dashboard's metrics aren't recorded each night any more, since when
  * and why. The figures beside it are read as they are now, so it says first that
- * they are up to date, where they could be read. `run`: what the page shows.
+ * they are up to date, where they could be read. `run`: what the page shows; none
+ * while any of it is from before a refresh, which the page's header says.
  */
 export function UnrecordedMetrics({
     unrecorded,
     info,
-    def,
     run,
 }: {
     unrecorded: readonly [UnrecordedMetric, ...UnrecordedMetric[]];
     info: DashboardMetricsInfo;
-    def: ReadDefinition;
     run: ShownRun | undefined;
 }) {
     const { t } = useTranslation(['dashboards']);
     const [open, setOpen] = useState(false);
     const list = useId();
-    const read = unrecorded.every(({ metric }) => isRead(metric, info, def, run));
+    const read = unrecorded.every(({ metric }) => isRead(metric, info, run));
     const dayOf = ({ since }: UnrecordedMetric) =>
         dateTimeFormat({
             month: 'long',
