@@ -41,7 +41,8 @@ export function rowAmounts(read: Made, row: Pick<RowBehind, 'brings'>): RowAmoun
         (name) => read.measures.find((one) => one.name === name) ?? [],
     );
     const sums = added(read);
-    if (sums && used.length > 1) {
+    // Also one measure named twice, which the row brings twice.
+    if (sums && sums.length > 1) {
         const amounts = signed(sums, row);
         return [{ value: amounts.length ? addAmounts(amounts) : null, unit: used[0]!.unit }];
     }

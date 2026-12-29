@@ -219,7 +219,7 @@ export interface DashboardsPorts {
     /** Specs checked against live tables as a person (`DataSpecs`). */
     specs: DataSpecsShape;
     /** What a table's views title its rows by. Without it, the rows behind a figure have no names. */
-    views?: Pick<DataTableViewsShape, 'list' | 'get'>;
+    views?: Pick<DataTableViewsShape, 'list' | 'get' | 'fileNames'>;
     /** The metrics a definition may name, for the people who have them. Without it, nobody does. */
     metrics?: DashboardMetrics;
     /** The workspace's zone, for a definition in `workspace` time. */

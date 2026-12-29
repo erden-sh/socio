@@ -22,7 +22,7 @@ import { resolveBlockQuery, type ParamValues, type ResolveContext } from '@socio
 import type { SpecCell, SpecColumn, SpecResult } from '@socio/shared/dataset-query/result';
 import type { BaseMeasure, FilterNode } from '@socio/shared/dataset-query/spec';
 import type { FieldDisplay } from '@socio/shared/dataset-views/contract';
-import { cellItems } from '@socio/shared/dataset-views/format';
+import { cellDay, cellInstant, cellItems, formatCell } from '@socio/shared/dataset-views/format';
 import { resolveTitleField } from '@socio/shared/dataset-views/presentation';
 import { DATASET_VIEWS_SCHEMA } from '@socio/shared/dataset-views/schema';
 import { fitsQuery, readFigure } from '@socio/shared/metrics/figure';
@@ -106,7 +106,7 @@ export const readsBehind = ({ figures, reads }: MetricPlan, metric: string): Met
 
 /** The rows as they are shown: each by its title in the view of the table this person used last, else by its key. */
 export function explainedRows(
-    views: Pick<DataTableViewsShape, 'list' | 'get'> | undefined,
+    views: Pick<DataTableViewsShape, 'list' | 'get' | 'fileNames'> | undefined,
     who: DataReader,
     { definition }: ResolvedPart,
     { rows, total, truncated, users, timeZone, at }: RowsBehind,
@@ -127,18 +127,23 @@ export function explainedRows(
     });
     const title = fields.find((one) => one.field === titled && !one.isKey);
     const key = fields.filter((one) => one.isKey);
-    const blank = (value: SpecCell | undefined) => (value ?? '') === '' || (typeof value === 'string' && !value.trim());
-    const named = [...(title ? [title] : []), ...key].filter(({ kind }) => kind === 'person' || kind === 'people');
+    // As it is shown: an empty list, or what no client can show, names nothing.
+    const says = (values: Record<string, SpecCell>, one: FieldDisplay) =>
+        (values[one.field] ?? null) !== null && !!formatCell(values[one.field], one, { timeZone }).trim();
+    // The first that is a date, as the query takes it: text that is none doesn't date a row.
+    const dates = datedBy.flatMap((name) => fields.find((one) => one.field === name) ?? []);
+    const isDate = (value: SpecCell | undefined, { kind }: FieldDisplay) =>
+        (kind === 'date' ? cellDay(value) : cellInstant(value)) !== undefined;
     const people = new Set<string>();
+    const files = new Set<string>();
     const listed = rows.map(({ values, brings, counted }) => {
-        const names = title && !blank(values[title.field]) ? [title] : key;
-        const date = datedBy.find((name) => !blank(values[name]));
-        for (const { field } of named) {
-            if (names.some((one) => one.field === field)) {
-                cellItems(values[field]).forEach((id) => people.add(String(id)));
-            }
+        const names = title && says(values, title) ? [title] : key;
+        const date = dates.find((one) => isDate(values[one.field], one));
+        for (const { field, kind } of names) {
+            const named = kind === 'person' || kind === 'people' ? people : kind === 'file' ? files : undefined;
+            cellItems(named && values[field]).forEach((id) => named!.add(String(id)));
         }
-        const columns = [...names.map((one) => one.field), ...(date === undefined ? [] : [date])];
+        const columns = [...names, ...(date ? [date] : [])].map((one) => one.field);
         return { values: Object.fromEntries(columns.map((name) => [name, values[name] ?? null])), brings, counted };
     });
     const known = Object.entries(users ?? {}).filter(([id]) => people.has(id));
@@ -146,11 +151,12 @@ export function explainedRows(
         status: 'ok',
         ...(title ? { title: shown(title) } : {}),
         key: key.map(shown),
-        dates: datedBy.flatMap((name) => fields.filter((one) => one.field === name).map(shown)),
+        dates: dates.map(shown),
         rows: listed,
         total,
         truncated,
         ...(known.length ? { users: Object.fromEntries(known) } : {}),
+        ...(files.size ? { files: views!.fileNames(who, dataset, table, [...files]) } : {}),
         timeZone,
         at,
     };

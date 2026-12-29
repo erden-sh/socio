@@ -136,6 +136,8 @@ export interface ExplainedRows extends Pick<RowsBehind, 'total' | 'truncated' | 
     rows: ExplainedRow[];
     /** The people its titles and keys name, by id. */
     users?: SpecResult['users'];
+    /** The files its titles name, by id. */
+    files?: Record<string, { name: string }>;
 }
 
 /** The answer to `POST /dashboards/:id/explain/rows`: one read, so one line of the audit, per list. */

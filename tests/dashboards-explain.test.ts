@@ -57,6 +57,7 @@ async function world(stored = ROWS) {
         views: {
             list: (...asked) => f.data.tableViews.list(...asked),
             get: (...asked) => f.data.tableViews.get(...asked),
+            fileNames: (...asked) => f.data.tableViews.fileNames(...asked),
         },
         metrics: { on: () => flag.on, used: (...asked) => f.service.used(...asked), unrecorded: async () => [] },
         workspaceTimeZone: () => 'UTC',
@@ -193,23 +194,27 @@ it('lists the rows behind a figure, with their names, dates and amounts and noth
     expect(addsUp(made[0]!, listed)).toBe(true);
 });
 
+/** Alice opens a view of the payments that is titled by region, which makes it the last one used. */
+async function titledByRegion({ data, sales }: Awaited<ReturnType<typeof world>>) {
+    const views = data.tableViews;
+    const { view } = views.create('alice', sales, 'payments', {
+        schema: 1,
+        definition: {
+            ...{ schema: 1, dataset: sales, table: 'payments', name: 'By region', layout: 'table' },
+            ...{ visibility: 'personal', query: {}, fields: [{ field: 'kind' }], options: { titleField: 'region' } },
+        },
+    });
+    await views.rows('alice', sales, 'payments', view.id, { schema: 1 }, 'UTC');
+    await vi.waitFor(() =>
+        expect(views.list('alice', sales, 'payments', 1)).toMatchObject({ lastUsedViewId: view.id }),
+    );
+}
+
 it('names a row by the title of the view a person used last, and by its key when that is empty', async () => {
     const f = await world([...ROWS, row('p6', 'charge', 700, '2025-11-04', { region: ' ' })]);
     await published(f, f.net);
     const id = await f.make(['net_sales'], { metric: 'net_sales', window: NOVEMBER });
-    const views = f.data.tableViews;
-    const { view } = views.create('alice', f.sales, 'payments', {
-        schema: 1,
-        definition: {
-            ...{ schema: 1, dataset: f.sales, table: 'payments', name: 'By region', layout: 'table' },
-            ...{ visibility: 'personal', query: {}, fields: [{ field: 'kind' }], options: { titleField: 'region' } },
-        },
-    });
-    // Opening it is what makes it the last one used.
-    await views.rows('alice', f.sales, 'payments', view.id, { schema: 1 }, 'UTC');
-    await vi.waitFor(() =>
-        expect(views.list('alice', f.sales, 'payments', 1)).toMatchObject({ lastUsedViewId: view.id }),
-    );
+    await titledByRegion(f);
     const listed = (await f.rows(id, 'net_sales')) as ExplainedRows;
     expect(listed.title).toMatchObject({ field: 'region' });
     expect(listed.rows.map(({ values: { paid_on: _, ...names } }) => names)).toEqual([
@@ -218,6 +223,48 @@ it('names a row by the title of the view a person used last, and by its key when
         { region: 'south' },
         { region: 'north' },
     ]);
+});
+
+it('names a row by its key when its title is an empty list, and by a file’s name', async () => {
+    const stored = [
+        row('p1', 'charge', 100, '2025-11-02', { region: '[]' }),
+        row('p2', 'charge', 100, '2025-11-01', { region: '' }),
+    ];
+    const f = await world(stored);
+    await published(f, flowMetric(f.sales));
+    const id = await f.make(['gross_sales'], { metric: 'gross_sales', window: NOVEMBER });
+    await titledByRegion(f);
+    const names = async () => {
+        const listed = (await f.rows(id, 'gross_sales', { fresh: true })) as ExplainedRows;
+        return { names: listed.rows.map(({ values: { paid_on: _, ...rest } }) => rest), files: listed.files };
+    };
+    const options = [{ id: 'n', label: 'North', color: 'blue' }];
+    await f.declare(f.sales, 'region', { kind: 'multi_select', settings: { options } });
+    expect(await names()).toEqual({ names: [{ id: 'p1' }, { id: 'p2' }], files: undefined });
+    await f.declare(f.sales, 'region', { kind: 'file', settings: {} }, 1);
+    const body = async () => Buffer.from('%PDF-1.4');
+    const { file } = await f.data.uploadDatasetFile('alice', f.sales, { fileName: 'invoice.pdf', body });
+    const rows = [row('p3', 'charge', 100, '2025-11-03', { region: file.id })];
+    // Of a shared dataset the write would wait for approval.
+    await f.share(f.sales, false);
+    await f.data.write(f.socio, f.sales, { op: 'insert', table: 'payments', rows });
+    expect(await names()).toEqual({
+        names: [{ region: file.id }, { id: 'p1' }, { id: 'p2' }],
+        files: { [file.id]: { name: 'invoice.pdf' } },
+    });
+});
+
+it('dates a row as its figure does: by the first of its columns that holds a date', async () => {
+    const f = await world([
+        row('p1', 'charge', 100, '2025-11-01', { paid_on: 'unknown', made_on: '2025-11-02T00:00:00Z' }),
+    ]);
+    await published(f, flowMetric(f.sales, 'gross_sales', { time: { field: { coalesce: ['paid_on', 'made_on'] } } }));
+    const id = await f.make(['gross_sales'], { metric: 'gross_sales', window: NOVEMBER });
+    expect(await f.rows(id, 'gross_sales')).toMatchObject({
+        dates: [{ field: 'paid_on' }, { field: 'made_on' }],
+        rows: [{ values: { kind: 'charge', made_on: '2025-11-02T00:00:00Z' } }],
+    });
+    expect(((await f.rows(id, 'gross_sales')) as ExplainedRows).rows[0]!.values).not.toHaveProperty('paid_on');
 });
 
 it('gives a ratio’s two lists, one at a time, and neither to who can’t read both', async () => {
