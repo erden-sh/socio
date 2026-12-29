@@ -290,7 +290,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     const detailReads = new Map<string, number>();
     /** The details being read, each until it settles. */
     const detailsOut = new Set<Promise<void>>();
-    /** Whole reads out: opening, a refresh or a catch-up. */
+    /** What is out: reads, runs and details, each counted until all it started in turn has begun or ended. */
     let out = 0;
     /** The catch-up out, and whether a pull to refresh waits for it. */
     let catching: Promise<void> | null = null;
@@ -309,23 +309,28 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     const lacking = () =>
         unanswered(state.error) ||
         Object.values(state.details).some((detail) => detail.status === 'failed' && unanswered(detail.error));
-    const busy = () =>
-        out > 0 || state.running || Object.values(state.details).some((detail) => detail.status === 'loading');
-    /** Counts an outage once everything out has settled and nothing is lacking. */
-    function noteOutage() {
-        if (busy()) {
-            return;
+    /**
+     * Counts `work` as out until it ends. Only then, with nothing else out, is an outage over: what shows
+     * in between can lack nothing just because it was cleared to be read again.
+     */
+    async function whileOut<T>(work: () => Promise<T>): Promise<T> {
+        out += 1;
+        try {
+            return await work();
+        } finally {
+            out -= 1;
+            if (out === 0) {
+                const now = lacking();
+                outages += wasLacking && !now ? 1 : 0;
+                wasLacking = now;
+            }
         }
-        const now = lacking();
-        outages += wasLacking && !now ? 1 : 0;
-        wasLacking = now;
     }
     const set = (next: Partial<DashboardReadState>) => {
         if (closed) {
             return;
         }
         state = { ...state, ...next };
-        noteOutage();
         for (const listener of [...listeners]) {
             listener();
         }
@@ -452,7 +457,9 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
      * `callerRuns`: the caller runs what is `changed`; otherwise it is run here. `followed`: a newer version that
      * another reader heard shows, and runs, instead. An error when it couldn't be read, or is lost.
      */
-    async function readWhole(
+    const readWhole = (callerRuns: boolean) => whileOut(() => readDefinition(callerRuns));
+
+    async function readDefinition(
         callerRuns: boolean,
     ): Promise<'changed' | 'unchanged' | 'followed' | DashboardSourceError> {
         // A save still out (this reader's, or one a closed reader sent on leaving) lands first: read
@@ -620,7 +627,10 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         });
     }
 
-    async function run(fresh: boolean, retried = false, shown: ParamValues | null = null): Promise<void> {
+    const run = (fresh: boolean, retried = false, shown: ParamValues | null = null) =>
+        whileOut(() => runNow(fresh, retried, shown));
+
+    async function runNow(fresh: boolean, retried: boolean, shown: ParamValues | null): Promise<void> {
         const def = state.definition;
         const dashboard = state.dashboard;
         if (def === null || dashboard === null || closed) {
@@ -730,7 +740,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     }
 
     function loadDetail(block: string, row: string) {
-        const read = readDetail(block, row).finally(() => detailsOut.delete(read));
+        const read = whileOut(() => readDetail(block, row)).finally(() => detailsOut.delete(read));
         detailsOut.add(read);
     }
 
@@ -927,15 +937,6 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         await run(false, false, shown);
     }
 
-    async function reading(read: () => Promise<void>) {
-        out += 1;
-        try {
-            await read();
-        } finally {
-            out -= 1;
-            noteOutage();
-        }
-    }
     /** The open rows, those that got no answer read again too: no run cleared them. */
     function retryOpenDetails() {
         for (const [key, detail] of Object.entries(state.details)) {
@@ -945,7 +946,18 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }
         loadOpenDetails();
     }
-    const behind = () => !busy() && !closed && lacking();
+    async function recover() {
+        if (unanswered(state.error)) {
+            await readAndRun(settingsShown());
+        } else {
+            retryOpenDetails();
+        }
+        // The open rows' answers count too; one of a newer version reads and runs once more.
+        while (detailsOut.size > 0) {
+            await Promise.all(detailsOut);
+        }
+    }
+    const behind = () => out === 0 && !closed && lacking();
     // The settings shown, taken before the read: a newer definition drops the run they label,
     // and they still hold where the new definition takes them (`resolveParams` checks each).
     const settingsShown = () => (state.run !== null ? state.params : null);
@@ -959,14 +971,14 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             };
         },
         open() {
-            opened ??= reading(openNow).catch((error: unknown) => {
+            opened ??= whileOut(openNow).catch((error: unknown) => {
                 onError(error);
                 set({ opening: false, error: asError(error) });
             });
             return opened;
         },
         async refresh() {
-            await reading(async () => {
+            await whileOut(async () => {
                 await opened;
                 if (catching !== null) {
                     // One at a time: the catch-up takes the pull over, unless its own run is out already.
@@ -988,20 +1000,12 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         outage: () => outages,
         async catchUp() {
             if (behind()) {
-                if (unanswered(state.error)) {
-                    const read = reading(() => readAndRun(settingsShown()));
-                    catching = read.catch(() => {});
-                    try {
-                        await read;
-                    } finally {
-                        catching = null;
-                    }
-                } else {
-                    retryOpenDetails();
-                }
-                // The open rows' answers count too; one of a newer version may read and run once more.
-                while (detailsOut.size > 0) {
-                    await Promise.all(detailsOut);
+                const recovery = whileOut(recover);
+                catching = recovery.catch(() => {});
+                try {
+                    await recovery;
+                } finally {
+                    catching = null;
                 }
             }
             return !closed && lacking();

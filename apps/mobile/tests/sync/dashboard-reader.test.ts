@@ -80,6 +80,8 @@ function fakeSource(options: { version?: number } = {}) {
     let refuse: DashboardSourceError | null = null;
     let runVersion: number | null = null;
     let detailDown = false;
+    /** Holds details until let go. */
+    let holdDetail: Promise<void> | null = null;
     /** Holds definition reads until let go. */
     let holdRead: Promise<void> | null = null;
     let detailVersion: number | null = null;
@@ -127,6 +129,9 @@ function fakeSource(options: { version?: number } = {}) {
         },
         async detail(_id, body) {
             calls.detail.push(body);
+            if (holdDetail !== null) {
+                await holdDetail;
+            }
             if (offline || detailDown) {
                 throw new DashboardSourceError('offline', 'no answer');
             }
@@ -170,6 +175,17 @@ function fakeSource(options: { version?: number } = {}) {
             holdRun = new Promise<void>((resolve) => {
                 release = () => {
                     holdRun = null;
+                    resolve();
+                };
+            });
+            return release;
+        },
+        /** Holds details until the returned function is called. */
+        holdDetails: () => {
+            let release = () => {};
+            holdDetail = new Promise<void>((resolve) => {
+                release = () => {
+                    holdDetail = null;
                     resolve();
                 };
             });
@@ -582,6 +598,99 @@ describe('catching up after no answer', () => {
         expect(fake.calls.run).toHaveLength(2);
         expect(fake.calls.run[1]).toMatchObject({ fresh: true });
         expect(reader.state().run?.at).toBe(5_002);
+        reader.close();
+    });
+
+    it.each(['with the definition', 'alone'])(
+        'runs a pull made while an open row is read again, %s, after it and after the run its newer version asks for',
+        async (phase) => {
+            const { fake, reader, later } = await offlineReader({
+                dashboard: dashboard(3, { params: {}, open: { by_region: ['West'] } }),
+            });
+            fake.offline(false);
+            if (phase === 'alone') {
+                fake.detailDown(true);
+                await reader.catchUp();
+                fake.detailDown(false);
+                expect(reader.state().error).toBeNull();
+            }
+            const details = fake.calls.detail.length;
+            const release = fake.holdDetails();
+            const catching = reader.catchUp();
+            await vi.waitFor(() => expect(fake.calls.detail).toHaveLength(details + 1));
+            const reads = fake.calls.read.length;
+            const pulled = reader.refresh();
+            await new Promise((resolve) => setImmediate(resolve));
+            expect(fake.calls.read).toHaveLength(reads);
+            later(RUN_REUSE_MS);
+            fake.setVersion(4);
+            release();
+            await Promise.all([catching, pulled]);
+            expect(fake.calls.run.at(-1)).toMatchObject({ fresh: true });
+            expect(fake.calls.run.filter((body) => body.fresh === true)).toHaveLength(1);
+            expect(reader.state().run?.at).toBe(5_000 + fake.calls.run.length);
+            reader.close();
+        },
+    );
+
+    it('counts no outage as over while its rows are cleared to be read again and fail once more', async () => {
+        const { fake, reader } = await offlineReader({
+            dashboard: dashboard(3, { params: {}, open: { by_region: ['West'] } }),
+        });
+        const failed = () =>
+            vi.waitFor(() => expect(reader.state().details[detailKey('by_region', 'West')]?.status).toBe('failed'));
+        await failed();
+        // Opened again by hand, so it stays open over a newer definition.
+        reader.toggleRow('by_region', 'West');
+        reader.toggleRow('by_region', 'West');
+        await failed();
+        fake.offline(false);
+        fake.detailDown(true);
+        expect(await reader.catchUp()).toBe(true);
+        // A choice's run clears the rows, then reads them.
+        const runs = fake.calls.run.length;
+        reader.choose('channel', 'in_store');
+        await vi.waitFor(() => expect(fake.calls.run).toHaveLength(runs + 1));
+        await vi.waitFor(() => expect(reader.behind()).toBe(true));
+        expect(reader.outage()).toBe(0);
+        // So does a newer definition, read by a pull.
+        fake.setVersion(4);
+        await reader.refresh();
+        await vi.waitFor(() => expect(reader.behind()).toBe(true));
+        expect(reader.outage()).toBe(0);
+        // And a row's answer of a newer version, whose read again fails.
+        fake.detailDown(false);
+        fake.setDetailVersion(5);
+        const release = fake.holdDetails();
+        const catching = reader.catchUp();
+        await new Promise((resolve) => setImmediate(resolve));
+        fake.refuse(new DashboardSourceError('offline', 'no answer'));
+        release();
+        expect(await catching).toBe(true);
+        expect(reader.outage()).toBe(0);
+        // All of it answered: over, once.
+        fake.refuse(null);
+        fake.setDetailVersion(null);
+        expect(await reader.catchUp()).toBe(false);
+        expect(reader.outage()).toBe(1);
+        reader.close();
+    });
+
+    it('waits for a choice’s run and for a row’s own read', async () => {
+        const { fake, reader } = await offlineReader({
+            dashboard: dashboard(3, { params: {}, open: { by_region: ['West'] } }),
+        });
+        await vi.waitFor(() => expect(reader.behind()).toBe(true));
+        const runs = fake.holdRuns();
+        reader.choose('channel', 'in_store');
+        expect(reader.behind()).toBe(false);
+        runs();
+        await vi.waitFor(() => expect(reader.behind()).toBe(true));
+        const details = fake.holdDetails();
+        reader.retryRow('by_region', 'West');
+        expect(reader.behind()).toBe(false);
+        details();
+        await vi.waitFor(() => expect(reader.behind()).toBe(true));
         reader.close();
     });
 
