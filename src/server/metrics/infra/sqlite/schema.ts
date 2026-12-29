@@ -3,6 +3,8 @@ import { primaryKey, sqliteTable } from 'drizzle-orm/sqlite-core';
 import { int, json, ms, str } from '@socio/data/columns.sqlite';
 import type { MetricUnit } from '@socio/shared/metrics/units';
 
+import type { MetricParts } from '../../domain/repositories.js';
+
 /**
  * Metrics' tables on the data layer (CB-110), as `../../migrations.ts` makes
  * them: the typed mirror the repository queries. tests/metrics-store.test.ts
@@ -27,6 +29,7 @@ export const metricVersions = sqliteTable(
         publishedAt: ms(),
         publishedBy: str(),
         publishedRevision: int(),
+        id: str(),
     },
     (table) => [primaryKey({ columns: [table.metric, table.version] })],
 );
@@ -43,6 +46,7 @@ export const metricRevisions = sqliteTable(
         savedBy: str().notNull(),
         savedAt: ms().notNull(),
         savedVia: str(),
+        parts: json<MetricParts>(),
     },
     (table) => [primaryKey({ columns: [table.metric, table.revision] })],
 );

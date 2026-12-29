@@ -29,6 +29,11 @@ export function metricOwnership(db: DatabaseSync): MetricOwnershipShape {
         },
         transfer({ from, to }) {
             return transactionSync(db, 'transfer metrics', () => {
+                // A draft may come to mean something else: what its owner before saved over it meant theirs.
+                db.prepare(
+                    `UPDATE metric_versions SET id=lower(hex(randomblob(16))) WHERE publishedAt IS NULL
+                        AND metric IN (SELECT name FROM metrics WHERE ownerUserId=? AND ${PUBLISHED})`,
+                ).run(from);
                 const { changes } = db
                     .prepare(
                         `UPDATE metrics SET ownerUserId=?, updatedAt=?, revision=1+max(revision, coalesce((SELECT freed.revision
