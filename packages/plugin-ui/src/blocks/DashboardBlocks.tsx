@@ -12,7 +12,7 @@ import {
     type DashboardCheckResult,
     type DashboardFigures,
 } from '@socio/shared/dashboards/evaluate';
-import { isNotNow, keptSince, keptTime, type ShownRun } from '@socio/shared/dashboards/kept';
+import { isNotNow, keptNote, keptTime, type KeptNote, type ShownRun } from '@socio/shared/dashboards/kept';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { dateTimeFormat } from '@socio/shared/locale';
 
@@ -181,12 +181,12 @@ export function DashboardBlocks(props: DashboardBlocksProps) {
     );
 }
 
-/** Under a block with figures from before a refresh that couldn't read them: since when. The page says why, once. */
-function KeptNote({ at }: { at: number }) {
+/** Under a block that shows something from before a refresh that couldn't read it: since when. The page says why, once. */
+function KeptLine({ at, of }: KeptNote) {
     const { t } = useTranslation(['blocks']);
     return (
         <p className="block-note" data-slot="block-kept">
-            {t('blocks:state.kept', { time: keptTime(at) })}
+            {t(of === 'line' ? 'blocks:state.kept-line' : 'blocks:state.kept', { time: keptTime(at) })}
         </p>
     );
 }
@@ -219,8 +219,8 @@ function OneBlock({
                     ...(isNotNow(answer.code) && props.onRetry ? { onRetry: props.onRetry } : {}),
                 }
               : undefined;
-    const keptAt = props.failed ? undefined : keptSince(name, block, props.run);
-    const kept = keptAt !== undefined && <KeptNote at={keptAt} />;
+    const note = props.failed ? undefined : keptNote(name, block, props.run);
+    const kept = note && <KeptLine {...note} />;
     /** The button for the metrics among `columns`, a comparison's under its own metric; none without any. */
     const corner = (label: string, columns: readonly string[]) => {
         const { explain } = props;

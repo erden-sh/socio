@@ -61,6 +61,7 @@
         "no-access": "You can’t read {{source}}, so this block shows nothing.",
         "empty": "Nothing to show for this period.",
         "from": "From {{time}}",
+        "line-from": "Small line from {{time}}",
         "unsupported": "This kind of block shows only on the web for now.",
         "unverified": "Unverified",
         "unverified-line": "Includes figures that aren’t checked yet.",

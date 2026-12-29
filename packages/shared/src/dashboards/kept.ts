@@ -8,6 +8,7 @@
 import { dateTimeFormat } from '../locale.js';
 
 import { DASHBOARD_RUN_CODES, type DashboardRunResponse } from './api.js';
+import { figure, tileFigure } from './blocks.js';
 import {
     bindingRefs,
     parseBinding,
@@ -80,11 +81,13 @@ const sameParams = (a: object, b: object) => {
     return text(a) === text(b);
 };
 
-/** The other blocks and the checks whose figures a block shows. */
+/**
+ * The other blocks and the checks whose figures a block shows as its own
+ * words. Not the block a tile's small line is drawn from: the tile's figure
+ * is its own (`keptNote` says how old the line is).
+ */
 function quoted(block: DashboardBlock | UnsupportedBlock): { blocks: string[]; checks: string[] } {
     switch (block.type) {
-        case 'tiles':
-            return { blocks: block.tiles.flatMap(({ spark }) => (spark ? [spark.block] : [])), checks: [] };
         case 'checks':
             return { blocks: [], checks: [...block.checks, ...(block.gaps ?? [])] };
         case 'status':
@@ -114,7 +117,7 @@ function quoted(block: DashboardBlock | UnsupportedBlock): { blocks: string[]; c
 
 /**
  * Since when a block shows figures from before a refresh, its own or those it
- * quotes (a tile's small line, a text's figures, a list of checks); undefined
+ * quotes (a text's figures, a list of checks); undefined
  * when all it shows is from the run.
  */
 export function keptSince(
@@ -124,6 +127,44 @@ export function keptSince(
 ): number | undefined {
     const times = keptTimes(name, block, run?.kept);
     return times.length ? Math.min(...times) : undefined;
+}
+
+/** What the note under a block says: since when its figures are, or only the small lines its tiles draw. */
+export interface KeptNote {
+    at: number;
+    of: 'figures' | 'line';
+}
+
+/** The note under a block, if it shows anything from before a refresh. */
+export function keptNote(
+    name: string,
+    block: DashboardBlock | UnsupportedBlock,
+    run: Pick<ShownRun, 'blocks' | 'kept'> | null | undefined,
+): KeptNote | undefined {
+    const at = keptSince(name, block, run);
+    if (at !== undefined) {
+        return { at, of: 'figures' };
+    }
+    if (!run?.kept || block.type !== 'tiles') {
+        return undefined;
+    }
+    const { blocks, kept } = run;
+    const answerOf = (one: string) => {
+        const answer = Object.hasOwn(blocks, one) ? blocks[one] : undefined;
+        return answer?.status === 'ok' ? answer.result : undefined;
+    };
+    const own = answerOf(name);
+    const lines = block.tiles.flatMap(({ measure, spark }) => {
+        const from = spark && Object.hasOwn(kept.blocks, spark.block) ? answerOf(spark.block) : undefined;
+        // Drawn only under a figure, and through two points or more.
+        const drawn =
+            own &&
+            from &&
+            tileFigure(own, measure) !== null &&
+            from.rows.filter((row) => figure(row.values[spark!.measure]) !== null).length > 1;
+        return drawn ? [kept.blocks[spark!.block]!] : [];
+    });
+    return lines.length ? { at: Math.min(...lines), of: 'line' } : undefined;
 }
 
 /** When each older figure a block shows was read. */

@@ -442,6 +442,20 @@ describe('the blocks', () => {
                 .map(([name]) => name)
                 .sort(),
         ).toEqual(['checks', 'health', 'summary']);
+        // The tiles draw a small line from the months: that one is older, their figures aren't.
+        const months = salesRun.blocks.by_month!;
+        const withLine = structuredClone(months);
+        if (withLine.status === 'ok') {
+            withLine.result.rows.forEach((row, i) => (row.values.net = i));
+        }
+        const small = blocks({
+            ...salesRun,
+            blocks: { ...salesRun.blocks, by_month: withLine },
+            kept: { blocks: { by_month: NOW }, checks: {} },
+        } as DashboardRunResponse);
+        expect(byName(small, 'kpis').kept).toEqual(dashboards('block.line-from', { time: keptTime(NOW, NOW) }));
+        expect(byName(small, 'by_month').kept).toEqual(line);
+        expect(kept({ by_month: NOW }, {})).toEqual([['by_month', line]]);
         // Only when: why stands once, over the blocks.
         expect(en(line)).toMatch(/^From \d+:\d\d\s[AP]M$/);
     });

@@ -5,6 +5,7 @@
         "error_figure": "Couldn’t load this figure",
         "retry": "Try again",
         "kept": "From {{time}}",
+        "kept-line": "Small line from {{time}}",
         "no-access": "You don’t have access to {{source}}",
         "empty": "Nothing to show for this period",
         "truncated_one": "Showing the first {{count, number}} row. Totals count every row.",

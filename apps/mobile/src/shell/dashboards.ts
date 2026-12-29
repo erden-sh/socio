@@ -46,7 +46,7 @@ import {
     type DashboardCheckResult,
     type DashboardFigures,
 } from '@socio/shared/dashboards/evaluate';
-import { keptFigures, keptSince, keptTime, type ShownRun } from '@socio/shared/dashboards/kept';
+import { keptFigures, keptNote, keptTime, type ShownRun } from '@socio/shared/dashboards/kept';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { NAMED_WINDOWS, type QueryWindow, RELATIVE_UNITS, type RelativeUnit } from '@socio/shared/dataset-query/spec';
@@ -512,7 +512,7 @@ interface Base {
     readonly name: string;
     readonly title: string;
     readonly description: string | null;
-    /** Its figures are from before a refresh that couldn't read them. */
+    /** Its figures, or only its tiles' small lines, are from before a refresh that couldn't read them. */
     readonly kept: Words | null;
 }
 
@@ -682,7 +682,8 @@ function tilesView(
             unverified,
             highlight: tile.highlight === true,
             spark:
-                sparkResult && tile.spark
+                // Under a figure only, as on the web.
+                sparkResult && tile.spark && value !== null
                     ? sparkResult.rows.map((row) => figure(row.values[tile.spark!.measure]))
                     : null,
         };
@@ -906,12 +907,14 @@ function blockView(
     ran: boolean,
 ): BlockView | null {
     const { run } = input;
-    const since = keptSince(name, block, run);
+    const note = keptNote(name, block, run);
     const base = {
         name,
         title: block.title,
         description: 'description' in block && typeof block.description === 'string' ? block.description : null,
-        kept: since === undefined ? null : dashboards('block.from', { time: keptTime(since, input.now) }),
+        kept: note
+            ? dashboards(note.of === 'line' ? 'block.line-from' : 'block.from', { time: keptTime(note.at, input.now) })
+            : null,
     };
     const answer = run !== null && Object.hasOwn(run.blocks, name) ? run.blocks[name] : undefined;
     const failed: BlockState | null = input.failed !== null && !ran ? { kind: 'error', line: input.failed } : null;

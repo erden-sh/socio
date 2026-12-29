@@ -9,7 +9,7 @@ import {
     type DashboardDefinition,
 } from '@socio/shared/dashboards/definition';
 import { salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
-import { keepAll, keepFigures, keptFigures, keptSince, keptTime } from '@socio/shared/dashboards/kept';
+import { keepAll, keepFigures, keptFigures, keptNote, keptSince, keptTime } from '@socio/shared/dashboards/kept';
 
 import { DashboardRuns, refusalOf } from '../src/server/dashboards/runs.js';
 import { engineBusy } from '../src/server/dataspace/contract.js';
@@ -105,8 +105,8 @@ it('says a block is older than the run when what it quotes is', () => {
     expect(since(text('{{ tile.by_month.net }} of {{tile.by_region.net}}'))).toBe(3);
     expect(since(text('{{ tile.by_month.net }}, off by {{ check.match.difference }}'))).toBe(4);
     expect(since(text('{{ tile.other.net }} {{ check.other.left }}'))).toBeUndefined();
-    expect(since(tile('by_month'))).toBe(5);
-    expect(since(tile('other'))).toBeUndefined();
+    // A tile's small line leaves its figure as new as it is.
+    expect(since(tile('by_month'))).toBeUndefined();
     expect(since({ type: 'checks', checks: ['other'], gaps: ['match'] })).toBe(4);
     expect(since({ type: 'status', checks: ['match'] })).toBe(4);
     expect(since({ type: 'status', checks: ['other'] })).toBeUndefined();
@@ -155,6 +155,43 @@ it('counts the blocks people see with an older figure, those that quote one incl
     expect(figures({ gone: minute(5) })).toBeUndefined();
     const unplaced = { ...def, layout: { rows: [{ blocks: ['by_region'] }] } };
     expect(keptFigures(unplaced, { ...salesRun, kept: { blocks: { kpis: 1 }, checks: {} } })).toBeUndefined();
+});
+
+it('says how old a tile’s small line is only when it is drawn and the tile’s own figure is new', () => {
+    const def = readDashboardDefinition(salesDashboard)!;
+    const months = salesRun.blocks.by_month!;
+    // The fixture's months with the measure the tiles' small lines read.
+    const withLine = (points: number): BlockAnswer =>
+        months.status !== 'ok'
+            ? months
+            : {
+                  ...months,
+                  result: {
+                      ...months.result,
+                      rows: months.result.rows.map((row, i) => ({
+                          ...row,
+                          values: { ...row.values, net: i < points ? 100 + i : null },
+                      })),
+                  },
+              };
+    const shown = (by_month: BlockAnswer, kept: Record<string, number>, blocks = {}) => ({
+        ...salesRun,
+        at: 600_000,
+        blocks: { ...salesRun.blocks, by_month, ...blocks },
+        kept: { blocks: kept, checks: {} },
+    });
+    const note = (run: ReturnType<typeof shown>) => keptNote('kpis', def.blocks.kpis!, run);
+    // Drawn and older: the line alone. The chart it is from counts at the top, the tiles don't.
+    const drawn = shown(withLine(12), { by_month: 5 });
+    expect(note(drawn)).toEqual({ at: 5, of: 'line' });
+    expect(keptFigures(def, drawn)).toMatchObject({ count: 1 });
+    expect(keptNote('summary', def.blocks.summary!, drawn)).toBeUndefined();
+    // Not drawn: no measure for it, one point, or no figure over it.
+    expect(note(shown(months, { by_month: 5 }))).toBeUndefined();
+    expect(note(shown(withLine(1), { by_month: 5 }))).toBeUndefined();
+    expect(note(shown(withLine(12), { by_month: 5 }, { kpis: busy }))).toBeUndefined();
+    // The tiles' own figures older: that, by their own time.
+    expect(note(shown(withLine(12), { by_month: 5, kpis: 7 }))).toEqual({ at: 7, of: 'figures' });
 });
 
 it('says every figure is older only when none on the page is the run’s own', () => {

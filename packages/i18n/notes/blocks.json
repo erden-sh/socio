@@ -3,6 +3,7 @@
     "state.error": "A dashboard block's one-line message when its figures failed to load. The _figure form is on a single number tile.",
     "state.retry": "Link-style button under a block that failed to load; it asks for the figures again.",
     "state.kept": "Short note under a block of a dashboard that still shows earlier figures: when they were read. {{time}} is a time like \"12:37 PM\", with the date when it isn't today. The line under the dashboard's title says why.",
+    "state.kept-line": "Short note under a row of number tiles on a dashboard whose figures are new, but whose small trend lines (a little line chart under each figure) still show earlier ones: when those were read. {{time}} is a time like \"12:37 PM\", with the date when it isn't today.",
     "state.no-access": "Shown in place of a block's figures when the viewer can't read where they come from. {{source}} is the dataset's or source's name (data, not translated).",
     "state.empty": "Shown in place of a block's chart or table when its query returned nothing for the chosen period.",
     "state.truncated": "Note under a chart or table whose answer was cut short. {{count}} is how many rows are shown; the totals still include every row.",

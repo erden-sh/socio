@@ -272,6 +272,30 @@ it('keeps the figures through a refresh that finds the data busy, and says so on
     expect(line().parentElement!.textContent).not.toContain('Updated');
 });
 
+it('says which small line under new tiles is older, and leaves their figures alone', async () => {
+    const withLine = structuredClone(salesRun);
+    const months = withLine.blocks.by_month!;
+    if (months.status === 'ok') {
+        months.result.rows.forEach((row, i) => (row.values.net = i));
+    }
+    server.run = () => withLine;
+    render('/dashboards/db1');
+    const note = (name: string) =>
+        document.querySelector(`[data-block="${name}"] [data-slot="block-kept"]`)?.textContent ?? null;
+    await until(() => !!document.querySelector('[data-block="kpis"] .tile-spark'), 'the small line');
+    server.run = () => ({
+        ...withLine,
+        at: withLine.at + 60_000,
+        blocks: { ...withLine.blocks, by_month: { status: 'error', code: 'dataspace.analytics_busy' } },
+    });
+    act(() => [...document.querySelectorAll('button')].find((b) => /Refresh/.test(b.textContent ?? ''))!.click());
+    await until(() => note('by_month') !== null, 'the note');
+    expect(note('by_month')).toMatch(/^From /);
+    expect(note('kpis')).toMatch(/^Small line from /);
+    expect(note('summary')).toBeNull();
+    expect(document.querySelector('[data-slot="dashboard-kept"]')!.textContent).toContain(', 1 block from ');
+});
+
 const bob = {
     ...shell,
     workspace: { ...shell.workspace, user: { id: 'u-bob', name: 'Bob', role: 'member' } },

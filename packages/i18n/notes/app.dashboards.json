@@ -50,6 +50,7 @@
     "block.no-access": "Shown in a block of a dashboard whose data source the person isn't allowed to read; source is the data source's name.",
     "block.empty": "Shown in a chart or table of a dashboard when there are no figures in the chosen period.",
     "block.from": "Short note under a block of a dashboard that still shows earlier figures: when they were read. {{time}} is a time like \"12:37 PM\", with the date when it isn't today. The line under the dashboard's title says why.",
+    "block.line-from": "Short note under a row of number tiles on a dashboard whose figures are new, but whose small trend lines (a little line chart under each figure) still show earlier ones: when those were read. {{time}} is a time like \"12:37 PM\", with the date when it isn't today.",
     "block.unsupported": "Shown in a block of a dashboard that the phone app can't draw yet; it can be seen on the website.",
     "block.unverified": "Short badge on a dashboard's chart or figure when it includes figures that haven't been checked (reconciled) yet.",
     "block.unverified-line": "Line under a chart or table of a dashboard that includes figures not yet checked (reconciled).",
