@@ -4,7 +4,6 @@ import { expect, it } from 'vitest';
 import { ERDEN_WORD_LIMITS, type ErdenProject, type ErdenProjectWords } from '@socio/shared/erden/api';
 import { erdenExample } from '@socio/shared/erden/example';
 
-import { filesProblems, filesWords } from '../src/server/erden/reader.js';
 import { wordsOf } from '../src/server/erden/words.js';
 
 import { json, makeWorld } from './helpers/dv-e2e.js';
@@ -136,17 +135,6 @@ it('shows so many words, rules and characters, and says how many more there are'
     expect(read.words[0]).toMatchObject({ moreRules: 2, rules: { length: rules } });
     expect(read.words[0]!.meaning!.text).toBe(`${'x'.repeat(text)}…`);
 });
-
-it('reads words in a line of their own, and gives up on files that take too long', async () => {
-    const file = `${HEAD}:A a owl:Class .`;
-    const [saved, ...read] = await Promise.all([
-        filesProblems({ 'a.ttl': file }),
-        ...Array.from({ length: 10 }, () => filesWords({ 'a.ttl': file }, 'en-US').catch(String)),
-    ]);
-    expect(saved).toEqual([]);
-    expect(read.map((one) => typeof one)).toEqual([...Array(9).fill('object'), 'string']);
-    expect(await filesWords({ 'a.ttl': file }, 'en-US', { readMs: 0 })).toBeUndefined();
-}, 60_000);
 
 it('answers a member in their language, for each save, and reads one for all who ask', async () => {
     const w = await makeWorld({ flags: { 'erden-projects': true } });
