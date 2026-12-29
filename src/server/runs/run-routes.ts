@@ -41,6 +41,7 @@ export function runRoutes(views: RunsViewsShape, { audit }: RunRoutesDeps = {}) 
         once: 'always',
         filters: (c) => ({ ...served.get(c)?.room }),
     });
+    app.get('/runs/latest', async (c) => c.json(await views.latestRunsView(c.get('user').id)));
     app.get('/runs', (c) => {
         const filter = status.safeParse(c.req.query('status') || undefined);
         if (!filter.success) {

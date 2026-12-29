@@ -100,13 +100,16 @@ export interface StoredPageRevision {
     authorId: string | null;
     createdAt: number;
     replacedAt: number;
+    savedAt?: number;
 }
 
 /** A page's kept revisions. */
 export interface PageRevisionRepository {
     /** Who made the edit that kept the page's latest revision, and when. */
-    latest(pageId: string): Promise<{ authorId: string | null; replacedAt: number } | undefined>;
+    latest(pageId: string): Promise<{ id: number; authorId: string | null; replacedAt: number } | undefined>;
     insert(revision: StoredPageRevision): Promise<void>;
+    /** The revision's author saved again within its editing session. */
+    saved(id: number, at: number): Promise<void>;
 }
 
 /** A reviewed draft saved as a page, by the tool call that proposed it. */

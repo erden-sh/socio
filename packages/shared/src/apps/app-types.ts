@@ -251,6 +251,11 @@ export interface WorkspaceAppEntry {
     dotName: string;
     sharedSpaceName: string | null;
     owner: boolean;
+    /**
+     * When the app was made: its id is its name and socio, which a new app
+     * may take after it is deleted. Missing from an older server.
+     */
+    createdAt?: number;
 }
 
 /**

@@ -72,6 +72,11 @@ export interface RunTraceFound {
  */
 export interface RunsViewsShape {
     /**
+     * `GET /api/runs/latest`: when a turn last started in each of the
+     * viewer's live chats that has a recent one, for Home (socio-196).
+     */
+    readonly latestRunsView: (viewerId: string) => Promise<Record<string, number>>;
+    /**
      * `GET /api/runs`: the latest `limit` turns, newest first, leaving out
      * deleted conversations; with `own`, only the viewer's (members).
      */

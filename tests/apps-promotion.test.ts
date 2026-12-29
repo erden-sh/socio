@@ -1155,6 +1155,20 @@ describe('versions, retirement and the launcher', () => {
         expect((await entries('alice')).map((entry) => entry.name)).toEqual(['Tracker']);
     });
 
+    it('tells a new app from a deleted one that had its id, by when it was made (socio-196)', async () => {
+        const { f, id } = await promotedFixture();
+        const launcher = async () =>
+            ((await (await f.api('alice', '/workspace')).json()) as WorkspaceState).workspaceApps ?? [];
+        const [before] = await launcher();
+        expect(before!.createdAt).toBe(f.platform.apps.get(id)!.createdAt);
+        await f.api('alice', `/apps/${id}/delete`, 'POST', { data: 'keep' });
+        // Past the millisecond the first one was made in.
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        const again = await f.register();
+        expect(again.id).toBe(id);
+        expect(f.platform.apps.get(id)!.createdAt).toBeGreaterThan(before!.createdAt!);
+    });
+
     it('starts promoted apps again after either side restarts', async () => {
         const { f, id } = await promotedFixture();
         // The runtime restarted: it knows nothing.
