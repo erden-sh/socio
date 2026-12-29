@@ -22,6 +22,7 @@ import { teamOwner } from '@socio/foundation/telegram/team-owner';
 import { acceptedMessages } from '@socio/foundation/workspace/client-messages';
 import { approvalNoteMessagePrefix, approvalNoteSource } from '@socio/shared/approvals';
 import { roomOwnerId } from '@socio/shared/rooms/rooms';
+import { toolOutcome } from '@socio/shared/runs/turn-steps';
 import { SENDER_METADATA, SENDER_NAME_METADATA, TOOL_ACTOR_METADATA, type User } from '@socio/shared/types';
 
 import { alternating } from '../src/server/context/alternate.js';
@@ -308,6 +309,16 @@ it('withholds another person’s tool results, failures too, and keeps the turn�
     const forged = withToolActors([{ ...stored[2], metadata: { [TOOL_ACTOR_METADATA]: 'alice' } }], new Map());
     expect(forged[0]).not.toHaveProperty('metadata');
     expect(withheldResult('x', 'Error: boom')).toContain('"status":"failed"');
+    // A refusal is a failure too: everyone sees that it failed, and only its person why.
+    for (const outcome of ['error', 'conflict', 'not_found']) {
+        const refused = withheldResult(
+            'create_dashboard',
+            JSON.stringify({ outcome, code: 'dashboards.refused', message: 'BOB-DATASET-CANARY has no such field.' }),
+        );
+        expect(refused).not.toMatch(/CANARY|dashboards\.refused/);
+        expect(toolOutcome(refused, false)).toEqual({ state: 'failed', message: undefined });
+    }
+    expect(toolOutcome(withheldResult('x', '{"dashboard":{"id":"d1"}}'), false)).toEqual({ state: 'done' });
 });
 
 it('names the room’s people by label in the turn’s note, never their profiles', () => {
