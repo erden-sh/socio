@@ -455,7 +455,11 @@ export class DashboardRuns {
         def: ReadDefinition,
         values: ParamValues,
         ctx: ResolveContext,
-        options: RunHow & { only?: readonly string[] },
+        options: RunHow & {
+            only?: readonly string[];
+            /** What a block over metrics answers instead of running (`MetricReading.answers`). */
+            metrics?: ReadonlyMap<string, BlockAnswer> | undefined;
+        },
     ): Promise<{ blocks: Record<string, BlockAnswer>; checks: DashboardCheckResult[] }> {
         const want = options.only
             ? needed(def, options.only)
@@ -472,7 +476,11 @@ export class DashboardRuns {
         const checks = (def.checks ?? []).filter((c) => want.checks.has(c.name));
         const sides = checks.flatMap((check) => checkSideNames(check).map((side) => ({ check, side })));
         const jobs = [
-            ...[...runs.values()].map((r) => () => this.query(who, def, r.query, values, ctx, options)),
+            ...[...runs].map(
+                ([block, r]) =>
+                    async () =>
+                        options.metrics?.get(block) ?? this.query(who, def, r.query, values, ctx, options),
+            ),
             ...sides.map(
                 ({ check, side }) =>
                     () =>

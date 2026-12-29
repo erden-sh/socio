@@ -38,6 +38,7 @@ import { metricName, metricPin, type MetricDefinition } from '../metrics/definit
 import { keptRows } from '../metrics/query.js';
 import type { ResolvedPart } from '../metrics/units.js';
 
+import { updateDashboardBody } from './api.js';
 import {
     barBlock,
     blockQuery,
@@ -45,6 +46,7 @@ import {
     checksBlock,
     DASHBOARD_LIMITS,
     dashboardDefinition,
+    dashboardDefinitionJsonSchema,
     dashboardName,
     lineBlock,
     notesBlock,
@@ -152,6 +154,21 @@ export const metricDashboard = dashboardDefinition.extend({
     ),
 });
 export type MetricDashboard = z.infer<typeof metricDashboard>;
+
+/** The JSON Schema of what a save accepts from someone who has metrics: with or without them. */
+export const metricDashboardJsonSchema = () =>
+    dashboardDefinitionJsonSchema(metricDashboard.partial({ metrics: true }), {
+        metrics: 'The metrics the blocks name, each with its version; in a query, the metrics it shows side by side.',
+        metric: 'The metric to show, by its name in the dashboard’s "metrics".',
+        compare: 'Also show each figure for the dates before, or a year earlier, as "<metric>:previous".',
+        comparedBecause: 'Why the chart shows two kinds of money together.',
+    });
+
+/** A save from someone who has metrics. `repick`: names whose metric is gone, to mean what has that name and version now. */
+export const updateMetricDashboardBody = updateDashboardBody.extend({
+    repick: z.array(metricName).max(METRIC_REF_LIMITS.metrics).optional(),
+});
+export type UpdateMetricDashboardBody = z.infer<typeof updateMetricDashboardBody>;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
     !!value && typeof value === 'object' && !Array.isArray(value);

@@ -1,0 +1,411 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { RouterProvider } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+    defaultHomeLayout,
+    homeLayoutSaveSchema,
+    type HomeLayout,
+    type StoredHomeLayout,
+} from '@socio/shared/home/layout';
+import type { State, WorkspaceState } from '@socio/shared/types';
+
+import { createTestRouter } from './helpers/app-router';
+
+// The new Home (socio-196) as the shell mounts it with `home-now` on.
+vi.mock('@copilotkit/react-core/v2', () => ({
+    CopilotKitProvider: ({ children }: { children: unknown }) => children,
+    useRenderTool: () => {},
+}));
+
+declare global {
+    var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+
+const settings = {
+    name: 'Brain',
+    paused: false,
+    researchAllowed: false,
+    memoryAllowed: true,
+    rooms: { enabled: true },
+};
+const state = { settings, tasks: [], memories: [], mode: 'live', configured: true } as unknown as State;
+const workspace: WorkspaceState = {
+    user: { id: 'cam', name: 'Cam', role: 'member' },
+    spaces: [],
+    dots: [
+        {
+            id: 'd1',
+            spaceId: 's1',
+            spaceIds: ['s1'],
+            name: 'Sebas',
+            instructions: '',
+            researchAllowed: false,
+            memoryAllowed: false,
+            createdAt: 1,
+        },
+    ],
+    conversations: [],
+    archived: [],
+    setup: { model: true, voice: false, telegram: 'not_configured', missing: [] },
+    calls: [],
+    flags: { on: ['home-now'] } as unknown as WorkspaceState['flags'],
+};
+
+let invites: unknown[] = [];
+/** What the server has saved. */
+let stored: StoredHomeLayout | undefined;
+let saves: { expectedRevision: number; layout: HomeLayout | null }[] = [];
+/** How the next saves are refused, in turn. */
+let refusals: { status: number; code?: string }[] = [];
+/** A run's events, as the server streams them. */
+let events: unknown[] = [];
+let archived: string[] = [];
+
+const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+async function server(input: string, init?: RequestInit) {
+    const path = new URL(input, 'http://app.test').pathname;
+    const sent = init?.body ? JSON.parse(init.body as string) : undefined;
+    if (path === '/api/home/layout') {
+        saves.push(sent);
+        const refusal = refusals.shift();
+        if (refusal) {
+            return json({ error: 'Refused.', code: refusal.code }, refusal.status);
+        }
+        if (!homeLayoutSaveSchema.safeParse(sent).success) {
+            return json({ error: 'Invalid.', code: 'workspace.home_layout_invalid' }, 400);
+        }
+        if (sent.expectedRevision !== (stored?.revision ?? 0)) {
+            return json({ error: 'Stale.', code: 'workspace.home_layout_conflict' }, 409);
+        }
+        stored = { revision: sent.expectedRevision + 1, layout: sent.layout };
+        workspace.preferences = { dictation: null, home: stored };
+        return json(stored);
+    }
+    if (path === '/api/preferences') {
+        return json({ dictation: null, home: stored });
+    }
+    if (path === '/api/conversations') {
+        return json({ id: 'say', dotId: 'd1', ownerId: 'cam', title: sent.title, createdAt: 1 });
+    }
+    if (path === '/api/conversations/say') {
+        archived.push('say');
+        return json({});
+    }
+    if (path === '/api/copilotkit/agent/d1/run') {
+        return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''));
+    }
+    const answers: Record<string, unknown> = {
+        '/api/state': state,
+        '/api/workspace': workspace,
+        '/api/approvals': { pending: [] },
+        '/api/issues': { issues: [], users: {} },
+        '/api/runs/latest': {},
+        '/api/pages/recent': [],
+        '/api/rooms/invites': invites,
+        '/api/releases': { current: '0.7.0', releases: [] },
+        '/api/releases/seen': { lastSeen: '0.7.0' },
+    };
+    return path in answers ? json(answers[path]) : json({ error: 'Not found.' }, 404);
+}
+
+let root: Root;
+let host: HTMLElement;
+vi.setConfig({ testTimeout: 30_000 });
+
+beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    window.matchMedia = (query: string) =>
+        ({
+            matches: false,
+            media: query,
+            addEventListener: () => {},
+            removeEventListener: () => {},
+        }) as unknown as MediaQueryList;
+    vi.stubGlobal(
+        'ResizeObserver',
+        class {
+            constructor(private readonly callback: (entries: unknown[]) => void) {}
+            observe() {
+                this.callback([]);
+            }
+            unobserve() {}
+            disconnect() {}
+        },
+    );
+    // jsdom lays nothing out; the blocks are drawn once the page has a width.
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000);
+    vi.stubGlobal('fetch', server);
+    Element.prototype.scrollIntoView = () => {};
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+});
+afterEach(() => {
+    invites = [];
+    stored = undefined;
+    saves = [];
+    refusals = [];
+    events = [];
+    archived = [];
+    workspace.conversations = [];
+    delete workspace.preferences;
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+});
+
+async function until(check: () => boolean, what: string) {
+    for (const deadline = Date.now() + 15_000; Date.now() < deadline;) {
+        if (check()) {
+            return;
+        }
+        await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
+    throw new Error(`Timed out waiting for ${what}: ${document.body.textContent}`);
+}
+const find = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T & HTMLElement>(selector);
+const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
+async function press(selector: string) {
+    await until(() => !!find(selector), selector);
+    await act(async () => find(selector)!.click());
+}
+async function openHome() {
+    act(() => root.render(<RouterProvider router={createTestRouter('/')} />));
+    await until(() => !!find('[data-variant="now"] [data-block]'), 'Home');
+}
+const blocks = () => all('[data-block]').map((element) => element.dataset.type);
+const chatted = () => {
+    workspace.conversations = [{ id: 'c', dotId: 'd1', ownerId: 'cam', title: 'Old', createdAt: 1 }];
+};
+function saved(layout: HomeLayout) {
+    stored = { revision: 1, layout };
+    workspace.preferences = { dictation: null, home: stored };
+}
+const only = (widgets: HomeLayout['widgets']): HomeLayout => ({
+    version: 1,
+    mode: 'boxed',
+    widgets,
+    boxed: widgets.map(({ id }) => ({ id, span: 12 })),
+    canvas: null,
+});
+
+it('is the launcher it was where the flag is off', async () => {
+    const { flags } = workspace;
+    workspace.flags = { on: [] } as unknown as WorkspaceState['flags'];
+    act(() => root.render(<RouterProvider router={createTestRouter('/')} />));
+    await until(() => !!find('[data-slot="home-glance"]'), 'the launcher');
+    workspace.flags = flags;
+    expect(find('[data-variant="now"]')).toBeNull();
+    expect(find('[data-slot="home-say"]')).toBeNull();
+});
+
+describe('a new person', () => {
+    it('gets the ask box first, ideas that fill it, and shortcuts', async () => {
+        await openHome();
+        expect(find('[data-hero]')).not.toBeNull();
+        expect(blocks()).toEqual(['ask', 'shortcuts']);
+        expect(all('[data-slot="home-shortcut"]').length).toBeGreaterThan(1);
+        expect(find('[data-slot="home-say"]')).toBeNull();
+        const idea = find<HTMLButtonElement>('[data-block="ask"] [data-slot="home-suggestion"]')!;
+        act(() => idea.click());
+        expect(find<HTMLTextAreaElement>('#home-ask')!.value).toBe(idea.textContent);
+        expect(saves).toEqual([]);
+    });
+
+    it('still sees a Room invitation waiting on them', async () => {
+        invites = [{ roomId: 'r1', title: 'Launch', invitedByName: 'Bob', disclosureVersion: 1 }];
+        await openHome();
+        await until(() => blocks().includes('waiting'), 'the invitation');
+        expect(find('[data-block="waiting"]')!.textContent).toContain('Launch');
+    });
+});
+
+describe('saving', () => {
+    it('saves a removal at once, and Undo goes back to the live default', async () => {
+        chatted();
+        await openHome();
+        await press('[data-block="upcoming"] [aria-label="Remove Coming up"]');
+        await until(() => stored?.revision === 1, 'the save');
+        expect(stored!.layout!.widgets.map((widget) => widget.id)).not.toContain('upcoming');
+        await press('[data-action="take-back"]');
+        await until(() => stored?.revision === 2, 'the undo');
+        expect(stored!.layout).toBeNull();
+        expect(blocks()).toContain('upcoming');
+    });
+
+    it('keeps another tab’s change when this one was behind', async () => {
+        chatted();
+        await openHome();
+        // Another tab removed a block after this page was read.
+        const base = defaultHomeLayout();
+        stored = {
+            revision: 3,
+            layout: {
+                ...base,
+                widgets: base.widgets.filter((widget) => widget.id !== 'resume'),
+                boxed: base.boxed.filter((item) => item.id !== 'resume'),
+            },
+        };
+        await press('[data-block="upcoming"] [aria-label="Remove Coming up"]');
+        await until(() => stored!.revision === 4, 'the merged save');
+        expect(stored!.layout!.widgets.map((widget) => widget.id)).toEqual([
+            'ask',
+            'shortcuts',
+            'waiting',
+            'assigned-issues',
+        ]);
+        await until(() => !blocks().includes('resume'), 'the other tab’s change on screen');
+        expect(find('[role="alert"]')).toBeNull();
+    });
+
+    it('keeps a change that didn’t reach the server, and saves it on retry', async () => {
+        chatted();
+        await openHome();
+        refusals = [{ status: 500 }];
+        await press('[data-block="upcoming"] [aria-label="Remove Coming up"]');
+        await until(() => !!find('[data-action="retry-save"]'), 'the failure');
+        // Still off the page: the change is kept (a leaving block fades out first).
+        await until(() => !blocks().includes('upcoming'), 'the block gone');
+        await press('[data-action="retry-save"]');
+        await until(() => stored?.revision === 1, 'the retry');
+        await until(() => !find('[data-action="retry-save"]'), 'the alert gone');
+    });
+
+    it('doesn’t write over a Home from a later version', async () => {
+        chatted();
+        saved({ ...defaultHomeLayout(), version: 2 } as unknown as HomeLayout);
+        await openHome();
+        expect(find<HTMLButtonElement>('[data-action="add"]')!.disabled).toBe(true);
+        expect(document.body.textContent).toContain('saved by a newer version');
+        await press('[data-block="upcoming"] [aria-label="Remove Coming up"]');
+        expect(saves).toEqual([]);
+    });
+});
+
+describe('blocks for things', () => {
+    it('says a page that can’t be read is gone, and takes it off', async () => {
+        chatted();
+        saved(
+            only([
+                { id: 'page-a', type: 'page', config: { spaceId: 's9', pageId: 'p9' } },
+                { id: 'chat-a', type: 'chat', config: { threadId: 'nobody' } },
+                { id: 'space-a', type: 'space', config: { spaceId: 's9' } },
+            ]),
+        );
+        await openHome();
+        await until(() => all('[data-why="gone"]').length === 3, 'three clear states');
+        expect(document.body.textContent).toContain('It was removed, or you no longer have access.');
+        await press('[data-block="page-a"] [data-why="gone"] button');
+        await until(() => stored!.revision === 2, 'the save');
+        expect(stored!.layout!.widgets.map((widget) => widget.id)).toEqual(['chat-a', 'space-a']);
+    });
+
+    it('draws a link only for http and https, and fetches nothing for it', async () => {
+        chatted();
+        saved(
+            only([
+                { id: 'link-a', type: 'link', config: { url: 'https://docs.example.com/a', title: '' } },
+                { id: 'link-b', type: 'link', config: { url: 'javascript:alert(1)', title: 'No' } },
+            ]),
+        );
+        const asked: string[] = [];
+        vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
+            asked.push(input);
+            return server(input, init);
+        });
+        await openHome();
+        expect(all('[data-block] a[target="_blank"]').map((a) => a.getAttribute('href'))).toEqual([
+            'https://docs.example.com/a',
+        ]);
+        expect(asked.every((url) => url.startsWith('/'))).toBe(true);
+    });
+});
+
+it('lets the person choose which shortcuts show and how many', async () => {
+    chatted();
+    await openHome();
+    const menu = find('[data-block="shortcuts"] [aria-label="Shortcuts: options"]')!;
+    act(() => void menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    await until(() => all('[role="menuitem"]').length > 0, 'the menu');
+    await act(async () =>
+        all('[role="menuitem"]')
+            .find((item) => item.textContent === 'Choose shortcuts')!
+            .click(),
+    );
+    await until(() => !!find('[data-slot="home-chosen"] li'), 'the chooser');
+    const select = find<HTMLSelectElement>('[data-slot="home-shortcut-count"]')!;
+    await act(async () => {
+        select.value = '2';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const chosen = all('[data-slot="home-chosen"] li').map((item) => item.dataset.module!);
+    expect(chosen.length).toBeGreaterThan(2);
+    await press(`[data-slot="home-chosen"] li[data-module="${chosen[0]}"] button[aria-label^="Remove"]`);
+    await until(() => stored?.revision === 2, 'two saves');
+    expect(stored!.layout!.widgets.find((widget) => widget.id === 'shortcuts')!.config).toEqual({
+        count: 2,
+        items: chosen.slice(1).map((id) => ({ id })),
+    });
+    expect(all('[data-block="shortcuts"] [data-slot="home-shortcut"]')).toHaveLength(2);
+});
+
+describe('asking a socio', () => {
+    const proposed = [
+        { type: 'TOOL_CALL_START', toolCallId: 'c1', toolCallName: 'arrange_home' },
+        {
+            type: 'TOOL_CALL_RESULT',
+            toolCallId: 'c1',
+            content: JSON.stringify({ operations: [{ op: 'move', place: 'upcoming', to: 'top' }], saved: false }),
+        },
+        { type: 'TEXT_MESSAGE_CONTENT', delta: 'Coming up is first now.' },
+    ];
+    async function say(words: string) {
+        const box = find<HTMLInputElement>('[data-slot="home-say"] input')!;
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, words);
+            box.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await act(async () => {
+            box.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        });
+    }
+
+    it('shows the proposal and saves it only when kept', async () => {
+        chatted();
+        events = proposed;
+        await openHome();
+        await say('what is coming up goes first');
+        await until(() => !!find('[data-action="keep"]'), 'the proposal');
+        expect(saves).toEqual([]);
+        expect(archived).toEqual(['say']);
+        await press('[data-action="keep"]');
+        await until(() => stored?.revision === 1, 'the save');
+        expect(stored!.layout!.boxed[0]!.id).toBe('upcoming');
+    });
+
+    it('drops it on Undo', async () => {
+        chatted();
+        events = proposed;
+        await openHome();
+        await say('what is coming up goes first');
+        await press('[data-slot="home-say"] [data-action="undo"]');
+        expect(saves).toEqual([]);
+    });
+
+    it('says what the socio said when it proposed nothing, and when the run failed', async () => {
+        chatted();
+        events = [{ type: 'TEXT_MESSAGE_CONTENT', delta: 'I can’t change colors.' }];
+        await openHome();
+        await say('make it pink');
+        await until(() => document.body.textContent!.includes('I can’t change colors.'), 'the answer');
+        expect(find('[data-action="keep"]')).toBeNull();
+        events = [{ type: 'RUN_ERROR', message: 'x' }];
+        await say('again');
+        await until(() => document.body.textContent!.includes('That didn’t work.'), 'the failure');
+    });
+});

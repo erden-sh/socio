@@ -21,6 +21,7 @@ import { isLocalPage, PAGE_CREATE_KIND, PAGE_SAVE_REFUSALS } from '../sync/page-
 import { PAGES } from '../sync/pages';
 
 import { NEW_PAGE_LINE, pageTree, type TreeRow, UNTITLED_PAGE_LINE } from './space-library';
+import { byOldest } from './spaces';
 
 // A Space's New page and page menus: each page row's long-press menu, also its
 // accessibility actions (Move, Set or Change cover, Remove cover, Delete), the
@@ -334,9 +335,9 @@ export const moveLine = (subpages: number): Words =>
 /** The web's button: Move page, or Move pages with subpages (the page counts). */
 export const moveButton = (subpages: number): Words => pageDialogs('move.action', { count: subpages + 1 });
 
-/** The Spaces a page may go to: every other one the workspace lists, as it lists them. */
+/** The Spaces a page may go to: every other one, oldest first as the server lists them. */
 export const moveTargets = (spaces: readonly Space[], spaceId: string): Space[] =>
-    spaces.filter((space) => space.id !== spaceId);
+    spaces.filter((space) => space.id !== spaceId).sort(byOldest);
 
 /** Where in the chosen Space: the top, then each of its pages as the tree shows them all. */
 export function parentChoices(pages: readonly PageSummary[], spaceId: string, say: Say): TreeRow[] {

@@ -239,15 +239,21 @@ function planOf(
     return { reads, figures, splits, sort, ...(bucket ? { bucket } : {}), ...(compare ? { compare } : {}) };
 }
 
+/**
+ * A figure of a stand-in. No table has a column of this name (`:`), so a client that
+ * saved the expanded definition as its own is refused, never given a count under the metric's name.
+ */
+const standIn = (name: string): BaseMeasure => ({ name, op: 'sum', field: `${name}:figure` });
+
 /** The query clients get: what the block chose and the answer's columns, whatever it runs as. */
 function shownQuery({ window, filter }: MetricQueryForm, plan: MetricPlan | MetricsMissing): SourceQuery {
     if ('missing' in plan) {
-        return { source: plan.missing[0]! };
+        return { source: plan.missing[0]!, measures: plan.missing.map(standIn) };
     }
     const { reads, figures, splits, bucket } = plan;
     return {
         source: reads[0]!.query.source,
-        measures: figures.map(({ metric }) => ({ name: metric, op: 'count' })),
+        measures: figures.map(({ metric }) => standIn(metric)),
         ...(window === undefined ? {} : { window, time: { field: METRIC_TIME_COLUMN, ...(bucket ? { bucket } : {}) } }),
         ...(splits.length ? { groupBy: splits.map((field) => ({ field })) } : {}),
         ...(filter ? { filter } : {}),
