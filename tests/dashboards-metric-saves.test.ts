@@ -157,7 +157,9 @@ it('checks each block as it will run, and says where the author wrote what is wr
         { metrics: { gross_sales: { version: 1 }, refunds: { version: 1 }, refund_rate: { version: 1 } } },
     );
     expect(await f.dashboards.validate('alice', good)).toEqual({ ok: true, problems: [] });
-    expect((await create(f, good)).dashboard.version).toBe(1);
+    const saved = await create(f, good);
+    expect(saved.dashboard.version).toBe(1);
+    expect((await shown(f, saved)).metrics).toMatchObject({ details: { regions: ['gross_sales', 'refunds'] } });
     const wrong = structuredClone(good) as unknown as {
         blocks: { trend: Json; regions: { query: Json; columns: Json[] } };
     };
@@ -513,6 +515,34 @@ it('still draws the rest when a metric is gone, and says which one', async () =>
         code: 'dashboards.figure_gone',
     });
     expect((await f.dashboards.versions('alice', saved.dashboard.id)).versions).toMatchObject([{ version: 1 }]);
+});
+
+it('knows a metric that is only in a table’s detail from the table’s own column of the same name', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    const region = { column: 'region', label: 'Region' };
+    const board = dashboard(
+        {
+            regions: {
+                type: 'table',
+                title: 'By region',
+                query: {
+                    source: 'pay',
+                    groupBy: [{ field: 'region' }],
+                    measures: [{ name: 'gross_sales', op: 'count' }],
+                },
+                label: region,
+                columns: [{ column: 'gross_sales', label: 'Payments' }],
+                detail: { query: { metric: 'gross_sales', window: 'this_month', bucket: 'day' } },
+            },
+        },
+        {
+            sources: { pay: { dataset: f.sales, table: 'payments' } },
+            metrics: { gross_sales: { version: 1 } },
+        },
+    );
+    const of = { regions: ['gross_sales'] };
+    expect((await shown(f, await create(f, board))).metrics).toMatchObject({ blocks: of, details: of });
 });
 
 it('tells the owner and admins which of its metrics aren’t recorded any more, a ratio’s parts too', async () => {

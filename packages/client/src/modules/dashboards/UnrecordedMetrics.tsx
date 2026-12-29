@@ -18,7 +18,7 @@ const LINES = 2;
  */
 function isRead(
     metric: string,
-    { names, blocks }: DashboardMetricsInfo,
+    { names, blocks, details }: DashboardMetricsInfo,
     def: ReadDefinition,
     run: ShownRun | undefined,
 ) {
@@ -27,13 +27,11 @@ function isRead(
         return name === metric || (!!info && 'parts' in info && !!info.parts?.some((part) => part.metric === metric));
     };
     const answers = Object.entries(blocks).flatMap(([block, shown]) => {
-        const mine = shown.filter(shows);
+        // One only in the rows a block opens to isn't in the block's own answer.
+        const mine = shown.filter((name) => shows(name) && !details?.[block]?.includes(name));
         const answer = mine.length ? run?.blocks[block] : undefined;
         const drawn = def.blocks[block];
-        // A metric only in the rows a table opens to isn't in the table's own answer: nothing has read it yet.
-        const has = (name: string) =>
-            answer?.status === 'ok' && answer.result.columns.some((column) => column.name === name);
-        return answer ? [mine.every(has) && !(drawn && keptSince(block, drawn, run))] : [];
+        return answer ? [answer.status === 'ok' && !(drawn && keptSince(block, drawn, run))] : [];
     });
     return answers.length > 0 && answers.every(Boolean);
 }

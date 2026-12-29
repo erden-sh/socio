@@ -855,39 +855,23 @@ describe('metrics whose nightly history stopped', () => {
     const STOCK = { metric: 'stock', label: 'Stock', since: '2020-12-02' };
     const CREDIT = { metric: 'credit', label: 'Credit', since: '2020-12-05', why: 'failed' as const };
     /** Opens a dashboard on which these stopped; `kpis` and `trend` show them, `trend` through a ratio. */
-    const opened = (unrecorded: Array<typeof ORDERS | typeof STOCK | typeof CREDIT>, kpis = ['open_orders']) => {
+    const opened = (
+        unrecorded: Array<typeof ORDERS | typeof STOCK | typeof CREDIT>,
+        kpis = ['open_orders'],
+        details?: Record<string, string[]>,
+    ) => {
         const answer = stored(3);
         const names = { open_orders: metric, turnover: { ...metric, parts: [part('sales'), part('stock')] } };
-        const metrics = { names, blocks: { kpis, trend: ['turnover'] }, unrecorded };
+        const metrics = { names, blocks: { kpis, trend: ['turnover'] }, unrecorded, ...(details ? { details } : {}) };
         server.dashboard = () => ({ ...answer, dashboard: { ...answer.dashboard, metrics } });
         render('/dashboards/db1');
         return until(() => !!notice(), 'the notice');
     };
     const notice = () => document.querySelector('[data-slot="dashboard-unrecorded"]');
     const list = () => notice()!.querySelector('ul')!;
-    /** The run, with the metrics' own columns in the two blocks. */
-    const metricRun: DashboardRunResponse = {
-        ...salesRun,
-        blocks: Object.fromEntries(
-            Object.entries(salesRun.blocks).map(([name, answer]) => {
-                const mine = { kpis: ['open_orders', 'open_quotes'], trend: ['turnover'] }[name] ?? [];
-                const more = mine.map((column) => ({
-                    name: column,
-                    kind: 'number' as const,
-                    role: 'measure' as const,
-                }));
-                return answer.status === 'ok'
-                    ? [name, { ...answer, result: { ...answer.result, columns: [...answer.result.columns, ...more] } }]
-                    : [name, answer];
-            }),
-        ),
-    };
-    beforeEach(() => {
-        server.run = () => metricRun;
-    });
     const without = (block: string, answer: DashboardRunResponse['blocks'][string]) => () => ({
-        ...metricRun,
-        blocks: { ...metricRun.blocks, [block]: answer },
+        ...salesRun,
+        blocks: { ...salesRun.blocks, [block]: answer },
     });
 
     it('says first that a figure is up to date', async () => {
@@ -925,14 +909,21 @@ describe('metrics whose nightly history stopped', () => {
         await press();
         expect(notice()!.textContent).toMatch(/^The nightly history of Open orders stopped on/);
         // Read again, it is.
-        server.run = () => metricRun;
+        server.run = () => salesRun;
         await press();
         expect(notice()!.textContent).toContain('Open orders is up to date');
     });
 
     it('doesn’t say it of one that is only in the rows a table opens to', async () => {
-        await opened([CREDIT], ['open_orders', 'credit']);
+        await opened([CREDIT], ['open_orders', 'credit'], { kpis: ['credit'] });
         expect(notice()!.textContent).toMatch(/^The nightly history of Credit stopped on/);
+        act(() => root.render(null));
+        await opened([ORDERS], ['open_orders'], { trend: ['turnover'] });
+        expect(notice()!.textContent).toContain('Open orders is up to date');
+        // Through a ratio in those rows alone.
+        act(() => root.render(null));
+        await opened([STOCK], ['open_orders'], { trend: ['turnover'] });
+        expect(notice()!.textContent).toMatch(/^The nightly history of Stock stopped on/);
     });
 
     it('doesn’t say it of figures that were taken away for other settings', async () => {
@@ -942,7 +933,7 @@ describe('metrics whose nightly history stopped', () => {
         await press('basis', 'Accrual');
         await until(() => runs().length === 2, 'the run with the new setting');
         expect(notice()!.textContent).toMatch(/^The nightly history of Open orders stopped on/);
-        await act(async () => resolve({ ...metricRun, params: { ...metricRun.params, basis: 'accrual' } }));
+        await act(async () => resolve({ ...salesRun, params: { ...salesRun.params, basis: 'accrual' } }));
         await until(() => notice()!.textContent!.includes('is up to date'), 'the new figures');
     });
 
