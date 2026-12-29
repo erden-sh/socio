@@ -1,0 +1,213 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import type { CreateErdenProjectBody, ErdenProjectSummary } from '@socio/shared/erden/api';
+
+import { closeChangeChannel, refreshShown } from '../src/lib/change-channel';
+import { ProjectList } from '../src/modules/erden/ProjectList';
+import { ShellContext, type Shell } from '../src/shell/shell-context';
+
+// The page of Erden projects: the list with the archived ones, what a member doesn't
+// get, an empty workspace, and a new project.
+
+declare global {
+    var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+} as unknown as typeof ResizeObserver;
+
+const project = (id: string, name: string, over: Partial<ErdenProjectSummary> = {}): ErdenProjectSummary => ({
+    id,
+    name,
+    namespace: `https://example.com/${id}#`,
+    revision: 3,
+    createdAt: 1,
+    updatedAt: Date.UTC(2026, 10, 5, 12),
+    archivedAt: null,
+    ...over,
+});
+
+let projects: ErdenProjectSummary[];
+let sent: { path: string; body: unknown }[];
+let unread: boolean;
+let refusal: { status: number; body: object } | undefined;
+let host: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    Element.prototype.scrollIntoView ??= () => {};
+    Element.prototype.hasPointerCapture ??= () => false;
+    projects = [
+        project('p-words', 'Sales words'),
+        project('p-acme', 'Acme customers'),
+        project('p-old', 'Old words', { archivedAt: Date.UTC(2026, 10, 9, 12) }),
+    ];
+    sent = [];
+    refusal = undefined;
+    unread = false;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === 'POST') {
+            const body = JSON.parse(String(init.body)) as CreateErdenProjectBody;
+            sent.push({ path: url, body });
+            if (refusal) {
+                return Response.json(refusal.body, { status: refusal.status });
+            }
+            const [, id, action] = /projects\/([^/]+)\/(archive|restore)$/.exec(url) ?? [];
+            projects = action
+                ? projects.map((p) =>
+                      p.id === id ? { ...p, archivedAt: action === 'archive' ? Date.now() : null } : p,
+                  )
+                : [...projects, project('p-new', body.name, { namespace: body.namespace })];
+            return Response.json({});
+        }
+        if (unread) {
+            return Response.json({ error: 'Down.' }, { status: 503 });
+        }
+        const archived = url.endsWith('?archived=true');
+        return Response.json({ projects: projects.filter((p) => (p.archivedAt !== null) === archived) });
+    });
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+});
+afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    closeChangeChannel();
+    vi.unstubAllGlobals();
+});
+
+const show = async (role: 'admin' | 'member') => {
+    const shell = {
+        workspace: { user: { id: 'u-ada', name: 'Ada', role }, flags: { on: ['erden-projects'] } },
+    } as unknown as Shell;
+    const router = createMemoryRouter([
+        {
+            path: '/',
+            element: (
+                <ShellContext.Provider value={shell}>
+                    <ProjectList />
+                </ShellContext.Provider>
+            ),
+        },
+    ]);
+    await act(async () => root.render(<RouterProvider router={router} />));
+};
+const names = (slot: string) =>
+    [...host.querySelectorAll(`[data-slot="${slot}"] [data-slot="erden-project"] p:first-child`)].map(
+        (p) => p.textContent,
+    );
+const button = (name: string) =>
+    [...document.querySelectorAll('button')].find((b) => (b.ariaLabel ?? b.textContent)?.trim() === name);
+const click = (name: string) => act(async () => button(name)!.click());
+const type = (field: HTMLInputElement, value: string) =>
+    act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+const fields = () =>
+    [...document.querySelectorAll<HTMLInputElement>('[data-slot="erden-new-dialog"] input')].filter(
+        (input) => input.type !== 'checkbox',
+    );
+const choose = async (menu: string, item: string) => {
+    await act(async () => {
+        button(menu)!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+    });
+    const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent === item);
+    await act(async () => found!.click());
+};
+
+it('lists the projects by name, the archived ones apart, and says when each changed', async () => {
+    await show('member');
+    expect(names('erden-projects')).toEqual(['Acme customers', 'Sales words']);
+    expect(names('erden-archived')).toEqual(['Old words']);
+    expect(host.textContent).toContain('Changed Nov 5, 2026');
+    expect(host.textContent).toContain('Archived Nov 9, 2026');
+});
+
+it('gives a member nothing to press and says nothing of it', async () => {
+    await show('member');
+    expect(host.querySelectorAll('button')).toHaveLength(0);
+    expect(host.textContent).not.toMatch(/admin/i);
+    projects = [];
+    act(() => root.unmount());
+    root = createRoot(host);
+    await show('member');
+    expect(host.textContent).toContain('active customer');
+    expect(host.querySelectorAll('button')).toHaveLength(0);
+});
+
+it('starts a project with the example, under an address of its own', async () => {
+    projects = [project('p-1', 'Café words', { namespace: `https://${window.location.host}/erden/cafe-words#` })];
+    await show('admin');
+    await click('New project');
+    const [name, address] = fields();
+    await type(name!, 'Café words');
+    expect(address!.value).toBe(`https://${window.location.host}/erden/cafe-words-2#`);
+    await type(address!, 'https://example.com/words#');
+    await click('Create project');
+    expect(sent).toHaveLength(1);
+    const { files, ...rest } = sent[0]!.body as CreateErdenProjectBody;
+    expect(rest).toEqual({ name: 'Café words', namespace: 'https://example.com/words#' });
+    expect(Object.keys(files!)).toEqual(['customers.ttl', 'customers.shapes.ttl']);
+    expect(files!['customers.ttl']).toContain('@prefix : <https://example.com/words#> .');
+    expect(document.querySelector('[data-slot="erden-new-dialog"]')).toBeNull();
+    expect(names('erden-projects')).toHaveLength(2);
+});
+
+it('keeps what was written when an address can’t be used or the server refuses', async () => {
+    projects = [];
+    await show('admin');
+    await click('Start with a small example');
+    const [name, address] = fields();
+    await type(name!, 'Words');
+    await type(address!, 'http://example.com/words');
+    await click('Create project');
+    expect(sent).toHaveLength(0);
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain('has to start with https://');
+    await type(address!, 'https://example.com/words#');
+    refusal = { status: 409, body: { error: 'The workspace already has 100 projects.', code: 'erden.project_limit' } };
+    await click('Create project');
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain('100 projects');
+    expect(fields()[0]!.value).toBe('Words');
+});
+
+it('archives and restores a project, and says why it couldn’t', async () => {
+    await show('admin');
+    await choose('Actions for Acme customers', 'Archive');
+    expect(sent.at(-1)).toEqual({ path: '/api/erden/projects/p-acme/archive', body: { baseRevision: 3 } });
+    expect(names('erden-archived')).toEqual(['Acme customers', 'Old words']);
+    refusal = { status: 409, body: { error: 'Someone changed this project.', code: 'erden.conflict' } };
+    await choose('Actions for Old words', 'Restore');
+    expect(host.querySelector('[role="alert"]')!.textContent).toMatch(/Someone changed this project/);
+    expect(names('erden-archived')).toEqual(['Acme customers', 'Old words']);
+});
+
+it('shows what changed elsewhere when the tab comes back, and keeps the list when that can’t be read', async () => {
+    await show('member');
+    projects = [...projects.filter(({ id }) => id !== 'p-acme'), project('p-new', 'New words')];
+    await act(() => refreshShown());
+    expect(names('erden-projects')).toEqual(['New words', 'Sales words']);
+    unread = true;
+    await act(() => refreshShown());
+    expect(names('erden-projects')).toEqual(['New words', 'Sales words']);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+it('lets anyone try again when the list couldn’t be read', async () => {
+    unread = true;
+    await show('member');
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    unread = false;
+    await click('Try again');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(names('erden-projects')).toEqual(['Acme customers', 'Sales words']);
+});

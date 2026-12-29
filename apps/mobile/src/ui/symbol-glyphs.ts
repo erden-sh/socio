@@ -12,6 +12,7 @@ import AtSign from 'lucide-react-native/icons/at-sign';
 import BellIcon from 'lucide-react-native/icons/bell';
 import BellOff from 'lucide-react-native/icons/bell-off';
 import Bold from 'lucide-react-native/icons/bold';
+import BookA from 'lucide-react-native/icons/book-a';
 import BookOpen from 'lucide-react-native/icons/book-open';
 import Bot from 'lucide-react-native/icons/bot';
 import Brain from 'lucide-react-native/icons/brain';
@@ -177,6 +178,7 @@ export const GLYPHS: Readonly<Record<SymbolName, LucideIcon>> = {
     bell: BellIcon,
     'bell-off': BellOff,
     bold: Bold,
+    'book-a': BookA,
     'book-open': BookOpen,
     bot: Bot,
     brain: Brain,
