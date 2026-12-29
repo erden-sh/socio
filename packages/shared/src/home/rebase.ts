@@ -44,24 +44,20 @@ function merge<T extends Placed>(
     next: readonly T[],
     latest: readonly T[],
     touched: ReadonlySet<string>,
-    meant: ReadonlySet<string>,
+    meant: ReadonlySet<string> | undefined,
 ): T[] {
     const before = byId(base);
     const after = byId(next);
     const stored = byId(latest);
-    // A block meant to move did if it changed sides with another. One only resized or set up
-    // stays wherever it is now, though others moved past it.
+    // A change that says what it meant to move is taken at its word: the neighbors it went past
+    // may be ones it added or removed. Otherwise a touched block moved if it changed sides.
     const inBoth = (id: string) => before.has(id) && after.has(id) && stored.has(id);
     const was = base.map((item) => item.id).filter(inBoth);
     const now = next.map((item) => item.id).filter(inBoth);
     const earlier = new Map(was.map((id, index) => [id, index]));
-    const moved = new Set(
-        now.filter(
-            (id, index) =>
-                meant.has(id) &&
-                now.some((other, at) => other !== id && at < index !== earlier.get(other)! < earlier.get(id)!),
-        ),
-    );
+    const crossed = (id: string, index: number) =>
+        now.some((other, at) => other !== id && at < index !== earlier.get(other)! < earlier.get(id)!);
+    const moved = new Set(now.filter((id, index) => (meant ? meant.has(id) : touched.has(id) && crossed(id, index))));
     /** What the change did to this block itself, where it differs from before. */
     const mine = (item: T) =>
         touched.has(item.id) && !sameHome(before.get(item.id), after.get(item.id)) ? after.get(item.id) : undefined;
@@ -127,7 +123,7 @@ export function rebaseHome(change: HomeChange, latest: HomeLayout | null): HomeL
     const from = base ?? defaultHomeLayout();
     const onto = latest ?? defaultHomeLayout();
     const touched = new Set(change.touched);
-    const meant = new Set(change.moved ?? change.touched);
+    const meant = change.moved && new Set(change.moved);
     const widgets = fitting(
         merge(from.widgets, next.widgets, onto.widgets, touched, meant),
         new Set(onto.widgets.map((widget) => widget.id)),

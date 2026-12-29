@@ -13,6 +13,7 @@ import { dashboardGroups, listOfflineLine, sourceErrorLine } from '../shell/dash
 import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import { spacesQuery } from '../shell/queries';
 import { spaceList } from '../shell/spaces';
+import { withReplaced } from '../sync/dashboard-copies';
 import { type DashboardListState, NO_DASHBOARD_LIST, readDashboardList } from '../sync/dashboard-reader';
 import { createLiveDashboardSource } from '../sync/dashboard-source';
 import { AppSymbol, Banner, Screen, Text, ToneTile, usePullToRefresh } from '../ui';
@@ -20,11 +21,12 @@ import { AppSymbol, Banner, Screen, Text, ToneTile, usePullToRefresh } from '../
 import { MODULE_ICONS } from './module-icons';
 import { ListRow, Section, StatusBanners, useRememberScreen } from './shell-parts';
 
-// The Dashboards list (CB-452, viewing only): the `Dashboards` route at the
+// The Dashboards list (CB-452): the `Dashboards` route at the
 // web's `/dashboards`, pushed in the More tab while the workspace has the
 // `dashboards` flag. The person's own dashboards first, then one group per
 // Space they read, in the Spaces list's order, a draft marked. The stored list
-// shows at once and offline (with its time); a tap opens the dashboard.
+// shows at once and offline (with its time); a tap opens the dashboard. One
+// published, returned to draft or unshared on its own screen changes here too.
 
 const MODULE = moduleEntry(MODULE_IDS.dashboards);
 
@@ -51,6 +53,15 @@ function Dashboards() {
             live = false;
         };
     }, [source, copies]);
+    useEffect(
+        () =>
+            copies.onReplace(({ dashboard }) =>
+                setState((shown) =>
+                    shown.list === null ? shown : { ...shown, list: withReplaced(shown.list, dashboard.dashboard) },
+                ),
+            ),
+        [copies],
+    );
     const refreshControl = usePullToRefresh(() =>
         readDashboardList(source, copies, setState, { onError, shown: state }),
     );
