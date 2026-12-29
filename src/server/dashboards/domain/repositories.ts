@@ -64,8 +64,8 @@ export interface DashboardRepository {
     get(id: string): Promise<StoredDashboard | undefined>;
     /** Live dashboards that are personal to `userId`, made for them, or in one of `spaceIds`. */
     candidates(userId: string, spaceIds: readonly string[]): Promise<StoredDashboardListing[]>;
-    /** The definitions of these live dashboards, by id, in one read. */
-    definitions(ids: readonly string[]): Promise<Map<string, unknown>>;
+    /** These live dashboards as `get` answers each, in one read and no order. */
+    all(ids: readonly string[]): Promise<StoredDashboard[]>;
     /** The live drafts an agent or a socio made for `userId` (`createdFor`) that nobody ever published or deleted. */
     countAgentDrafts(userId: string): Promise<number>;
     /**

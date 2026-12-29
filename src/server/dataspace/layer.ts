@@ -183,7 +183,7 @@ export const DataFieldsLive = Layer.effect(
         const space = yield* DataSpaceInstance;
         return {
             settings: (userId, id, table) => {
-                const { name, ownerName } = space.detailFor(userId, id).dataset;
+                const { name, ownerName } = space.detailFor(userId, id, { counts: false }).dataset;
                 return {
                     ...space.fieldSettingsFor(userId, id, table),
                     name,

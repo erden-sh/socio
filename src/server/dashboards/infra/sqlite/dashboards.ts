@@ -77,18 +77,23 @@ export class SqliteDashboards implements DashboardRepository {
         return this.data.uow.run(work, { label });
     }
 
-    async get(id: string) {
-        const row = await this.db.select(columns).from(d).where(live(id)).get();
-        if (!row) {
-            return undefined;
-        }
-        const { metrics, ...dashboard } = row;
+    private stored({ metrics, ...dashboard }: { metrics: string; definition: unknown }) {
         const saved = JSON.parse(metrics) as SavedMetric[];
         return {
             ...dashboard,
             definition: withoutSchemaRef(dashboard.definition),
             ...(saved.length ? { metrics: saved } : {}),
         } as StoredDashboard;
+    }
+
+    async get(id: string) {
+        const row = await this.db.select(columns).from(d).where(live(id)).get();
+        return row && this.stored(row);
+    }
+
+    async all(ids: readonly string[]) {
+        const which = and(isNull(d.deletedAt), inArray(d.id, [...ids]));
+        return ids.length ? (await this.db.select(columns).from(d).where(which).all()).map(this.stored) : [];
     }
 
     /** The metrics the definition saved in this unit names, in place of those of the one before. */
@@ -115,17 +120,6 @@ export class SqliteDashboards implements DashboardRepository {
             .where(and(isNull(d.deletedAt), mine))
             .orderBy(asc(d.title), asc(d.id))
             .all()) as StoredDashboardListing[];
-    }
-
-    async definitions(ids: readonly string[]) {
-        const rows = ids.length
-            ? await this.db
-                  .select({ id: d.id, definition: d.definition })
-                  .from(d)
-                  .where(and(isNull(d.deletedAt), inArray(d.id, [...ids])))
-                  .all()
-            : [];
-        return new Map<string, unknown>(rows.map(({ id, definition }) => [id, definition]));
     }
 
     async countAgentDrafts(userId: string) {

@@ -510,3 +510,34 @@ it('still draws the rest when a metric is gone, and says which one', async () =>
     });
     expect((await f.dashboards.versions('alice', saved.dashboard.id)).versions).toMatchObject([{ version: 1 }]);
 });
+
+it('knows which dashboards read a column through a metric, for who sees them', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    await f.dashboards.create('alice', { definition: { ...sales(), title: 'Through a metric' } } as never);
+    await f.dashboards.create('alice', { definition: { ...plain(f.sales), title: 'Counts rows' } } as never);
+    const using = (userId: string, column: string, dataset = f.sales) =>
+        f.dashboards.using(userId, { dataset, table: 'payments', column });
+    // Its sum, its date, what it counts and what it leaves out; not what it only may be split by.
+    for (const column of ['amount_cents', 'paid_on', 'kind', 'is_test']) {
+        expect(await using('alice', column), column).toEqual(['Through a metric']);
+    }
+    expect(await using('alice', 'region')).toEqual([]);
+    expect(await using('alice', 'amount_cents', f.ledger)).toEqual([]);
+    expect(await using('bob', 'amount_cents')).toEqual([]);
+    const split = dashboard(
+        { sales: { ...tiles({ ...month, groupBy: ['region'] }, 'gross_sales'), type: 'table' } },
+        { metrics: { gross_sales: { version: 1 } } },
+    );
+    const { tiles: _tiles, ...table } = split.blocks.sales as Json;
+    const columns = {
+        label: { column: 'region', label: 'Region' },
+        columns: [{ column: 'gross_sales', label: 'Sales' }],
+    };
+    const definition = { ...split, title: 'Split', blocks: { sales: { ...table, ...columns } } };
+    await f.dashboards.create('alice', { definition } as never);
+    expect(await using('alice', 'region')).toEqual(['Split']);
+    // Without metrics, their dashboards aren't there.
+    f.flag.on = false;
+    expect(await using('alice', 'amount_cents')).toEqual([]);
+});

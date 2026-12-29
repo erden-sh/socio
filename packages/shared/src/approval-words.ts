@@ -202,9 +202,10 @@ export function checkApprovalWords(value: unknown): ApprovalWords | undefined {
                 ? (value as unknown as GoalSetWords)
                 : undefined;
         case 'column.unit':
-            return keysAre(v, ['dataset', 'table', 'column', 'kind', 'currency', 'minorUnits']) &&
+            return keysAre(v, ['dataset', 'table', 'column', 'kind', 'currency', 'minorUnits'], ['decimals']) &&
                 [v.dataset, v.table, v.column].every(isText) &&
                 typeof v.minorUnits === 'boolean' &&
+                (v.decimals === undefined || (isCount(v.decimals) && v.decimals <= 10)) &&
                 (v.kind === 'currency'
                     ? isText(v.currency) && /^[A-Z]{3}$/.test(v.currency)
                     : (v.kind === 'percent' || v.kind === 'number') && v.currency === null)

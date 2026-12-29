@@ -21,6 +21,7 @@ import { approvalsView } from '../src/server/approvals/views.js';
 import { DEFAULT_MOCK_USERS } from '../src/server/auth/config.js';
 import { LegacyModuleContext } from '../src/server/composition/base.js';
 import { dashboardsService } from '../src/server/dashboards/module.js';
+import { Flags } from '../src/server/flags/contract.js';
 import { metricAgentTools } from '../src/server/metrics/module.js';
 
 import { makeTestRuntime } from './helpers/test-runtime.js';
@@ -127,7 +128,7 @@ it('asks the person on a card, with a made-up number, and saves it as them once 
     const asked = await f.propose();
     expect(asked).toMatchObject({ status: 'pending_approval' });
     expect(f.field().version).toBe(0);
-    const view = await f.approvals.get(asked.id, 'alice');
+    const view = await f.approvals.get(asked.id, 'alice', { onCard: true });
     expect(view).toMatchObject({
         status: 'pending',
         summary: 'Say that “amount” in “Acme sales”, table “payments”, holds money in USD, stored in cents',
@@ -192,18 +193,18 @@ it('names on the card only dashboards its person sees now, stores none, and neve
     await f.dashboard('bob', 'Private to Bob', 'amount');
     const asked = await f.propose();
     const link = `/data/datasets/${f.dataset}?table=payments`;
-    const seen = (await f.approvals.get(asked.id, 'alice')).affects;
+    const seen = (await f.approvals.get(asked.id, 'alice', { onCard: true })).affects;
     expect(seen).toEqual({ link, dashboards: ['Sales by month'], more: 0 });
     for (const title of ['B', 'C', 'D', 'E', 'F', 'G']) {
         await f.dashboard('alice', title, 'amount');
     }
-    const { affects } = await f.approvals.get(asked.id, 'alice');
+    const { affects } = await f.approvals.get(asked.id, 'alice', { onCard: true });
     expect(affects!.dashboards).toHaveLength(5);
     expect(affects!.more).toBe(2);
     const stored = f.workspace.db.prepare('SELECT * FROM approval_requests').all();
     expect(JSON.stringify([asked, stored])).not.toMatch(/Sales by month|Private to Bob/);
     // A message can't show it, so it is decided in Socio.
-    const view = await f.approvals.get(asked.id, 'alice');
+    const view = await f.approvals.get(asked.id, 'alice', { onCard: true });
     expect(approvalNotice(view)).toContain('Decide on its card in Socio');
     await expect(f.approvals.decide(asked.id, 'alice', true, 'message')).rejects.toThrow('Decide on its card');
     // Once decided, it changes nothing more.
@@ -242,9 +243,49 @@ it('completes money that lacks its currency, and keeps its label and decimals', 
     const half = { schema: 1, kind: 'currency', label: 'Paid', settings: { decimals: 0 }, baseVersion: 0 };
     expect(await f.data.saveFieldSetting('alice', f.dataset, 'payments', 'amount', half)).toMatchObject({ ok: true });
     const asked = await f.propose();
+    // Its example is as the column will read, in both.
+    const view = await f.approvals.get(asked.id, 'alice');
+    expect(view.details[0]).toBe('A made-up example: a stored 1250 would read as $13.');
+    expect(approvalText(view, t, 'en-US').details).toEqual(view.details);
     expect(await f.approvals.decide(asked.id, 'alice', true)).toMatchObject({ status: 'approved' });
     const settings = { currency: 'USD', minorUnits: true, decimals: 0 };
     expect(f.field()).toMatchObject({ label: 'Paid', kind: 'currency', settings, version: 2 });
+});
+
+it('makes one card of the same question asked at once', async () => {
+    const f = await world();
+    const asked = await Promise.all([f.propose(), f.propose()]);
+    expect(asked.map((one) => one.status).sort()).toEqual(['pending_approval', 'waiting_for_approval']);
+    expect(asked[0].id).toBe(asked[1].id);
+    expect(await f.approvals.list('alice', { status: 'pending' })).toHaveLength(1);
+});
+
+it('says how a currency of thousandths is stored', async () => {
+    const f = await world();
+    const dinars = { schema: 1, kind: 'currency', settings: { currency: 'KWD', minorUnits: true }, baseVersion: 0 };
+    await f.data.saveFieldSetting('alice', f.dataset, 'payments', 'amount', dinars);
+    expect((await f.propose()).message).toContain('holds: money in KWD, stored in its smallest unit.');
+});
+
+it('counts no rows to ask or to save', async () => {
+    const f = await world();
+    const detail = vi.spyOn(f.data, 'detailFor');
+    await f.approvals.decide((await f.propose()).id, 'alice', true);
+    expect(detail).toHaveBeenCalled();
+    expect(detail.mock.calls.every(([, , options]) => options?.counts === false)).toBe(true);
+});
+
+it('changes nothing when the person could no longer change it back', async () => {
+    const f = await world();
+    const asked = await f.propose();
+    const flags = f.context.services.get(Flags);
+    const enabled = flags.enabled.bind(flags);
+    vi.spyOn(flags, 'enabled').mockImplementation(
+        (flag, userId) => flag !== 'datasets-in-spaces' && enabled(flag, userId),
+    );
+    const decided = await f.approvals.decide(asked.id, 'alice', true);
+    expect(decided).toMatchObject({ status: 'failed', outcome: expect.stringContaining('Nothing was changed') });
+    expect(f.field().version).toBe(0);
 });
 
 it('changes nothing when someone set the column meanwhile', async () => {

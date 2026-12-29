@@ -434,6 +434,17 @@ export class Dashboards {
 
     async list(who: string | DataReader, space?: string): Promise<DashboardListResponse> {
         const reader = readerOf(who);
+        return {
+            schema: DASHBOARDS_SCHEMA,
+            dashboards: (await this.listedFor(reader, space)).map((d): DashboardListItem => ({
+                ...this.summary(reader, d),
+                ...listedOutline(d.outline),
+            })),
+        };
+    }
+
+    /** What a list shows a reader. */
+    private async listedFor(reader: DataReader, space?: string): Promise<StoredDashboardListing[]> {
         const userId = reader.userId;
         const readable = this.ports.spaces
             .spaces()
@@ -444,28 +455,30 @@ export class Dashboards {
             space === undefined || space === 'none' ? readable : readable.filter((id) => id === space),
         );
         const metrics = this.hasMetrics(userId);
-        const shown = rows.filter(
+        return rows.filter(
             (d) =>
                 this.sees(reader, d) &&
                 (metrics || !d.outline.usesMetrics) &&
                 (space === undefined || (space === 'none' ? d.spaceId === null : d.spaceId === space)),
         );
-        return {
-            schema: DASHBOARDS_SCHEMA,
-            dashboards: shown.map((d: StoredDashboardListing): DashboardListItem => ({
-                ...this.summary(reader, d),
-                ...listedOutline(d.outline),
-            })),
-        };
     }
 
-    /** The titles of the dashboards the person sees with a query that names the column, by title. */
-    async using(userId: string, { dataset, table, column }: { dataset: string; table: string; column: string }) {
-        const read = (await this.list(userId)).dashboards.filter((one) => one.datasets?.includes(dataset));
-        const definitions = await this.ports.repo.definitions(read.map((one) => one.id));
-        return read
-            .filter((one) => usesColumn(definitions.get(one.id) ?? {}, dataset, table, column))
-            .map((one) => one.title);
+    /** The titles of the dashboards the person sees that read the column, themselves or through a metric, by title. */
+    async using(userId: string, at: { dataset: string; table: string; column: string }) {
+        const reader = readerOf(userId);
+        const listed = (await this.listedFor(reader)).filter(
+            ({ outline }) => outline.usesMetrics || listedOutline(outline).datasets?.includes(at.dataset),
+        );
+        const read = new Map((await this.ports.repo.all(listed.map((d) => d.id))).map((d) => [d.id, d]));
+        // Each metric once, however many dashboards name it.
+        const named = new Map([...read.values()].flatMap(savedMetrics).map((use) => [use.versionId, use]));
+        const found = (await this.ports.metrics?.used(reader, [...named.values()], 'dashboard')) ?? [];
+        const metrics = new Map([...named.keys()].map((id, i) => [id, found[i]?.metric]));
+        return listed.flatMap(({ id, title }) => {
+            const d = read.get(id);
+            const its = d ? savedMetrics(d).flatMap(({ versionId }) => metrics.get(versionId) ?? []) : [];
+            return d && usesColumn(d.definition, its, at) ? [title] : [];
+        });
     }
 
     /**

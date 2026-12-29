@@ -8,6 +8,8 @@ export interface ColumnUnit {
     currency: string | null;
     /** Money stored in the currency's smallest unit (cents). */
     minorUnits: boolean;
+    /** The digits after the point someone chose for it, which stay. */
+    decimals?: number;
 }
 
 const format = (currency: string, currencyDisplay: 'code' | 'name' = 'code') =>
@@ -35,10 +37,16 @@ export function unitSentence({
     return minorUnits ? (cents ? 'cents' : 'smallest') : cents ? 'not-cents' : 'units';
 }
 
+/** The field settings that say it: what an approval saves, and what its example is written with. */
+export const unitSettings = ({ kind, currency, minorUnits, decimals }: ColumnUnit) =>
+    kind === 'currency' && currency
+        ? { currency, ...(minorUnits ? { minorUnits } : {}), ...(decimals === undefined ? {} : { decimals }) }
+        : {};
+
 /** A made-up number as the column would store it, and as it would read: never one from the data. */
-export function unitExample({ kind, currency, minorUnits }: ColumnUnit, locale: string = APP_LOCALE) {
+export function unitExample({ kind, currency, minorUnits, decimals }: ColumnUnit, locale: string = APP_LOCALE) {
     const stored = kind === 'percent' ? 0.12 : 1250;
-    const settings = kind === 'currency' && currency ? { currency, ...(minorUnits ? { minorUnits } : {}) } : {};
+    const settings = unitSettings({ kind, currency, minorUnits, ...(decimals === undefined ? {} : { decimals }) });
     return {
         stored: String(stored),
         shown: formatCell(stored, { kind, fallback: 'number', settings }, { locale, timeZone: 'UTC' }),
@@ -62,10 +70,10 @@ const holds = (unit: ColumnUnit, money: string) =>
  * (`approvals.requests:column.*`).
  */
 export function columnUnitText(values: ColumnUnit & { dataset: string; table: string; column: string }) {
-    const { dataset, table, column, currency } = values;
+    const { dataset, table, column } = values;
     const { stored, shown } = unitExample(values);
     return {
-        summary: `Say that “${column}” in “${dataset}”, table “${table}”, holds ${holds(values, `money in ${currency}`)}`,
+        summary: `Say that “${column}” in “${dataset}”, table “${table}”, holds ${columnUnitHolds(values)}`,
         details: [
             `A made-up example: a stored ${stored} would read as ${shown}.`,
             'Figures from this column read differently at once, for everyone who sees them.',
@@ -73,6 +81,9 @@ export function columnUnitText(values: ColumnUnit & { dataset: string; table: st
         ],
     };
 }
+
+/** What a column someone set holds, in English: "money in USD, stored in cents". */
+export const columnUnitHolds = (unit: ColumnUnit) => holds(unit, `money in ${unit.currency}`);
 
 /** What a saved one came to, in English: "“amount” now reads as US dollars, stored in cents." */
 export const columnUnitOutcome = (values: ColumnUnit & { column: string }) =>
