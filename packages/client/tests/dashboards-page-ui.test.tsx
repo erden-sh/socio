@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router';
+import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
@@ -669,4 +670,31 @@ describe('sharing to a Space', () => {
         await until(() => title() === 'Acme sales', 'the page');
         expect(more()).toBeNull();
     });
+});
+
+it('publishes the version on screen, and shows the newest one instead when it changed', async () => {
+    const draft = (version: number, title?: string) => {
+        const answer = stored(version, title);
+        Object.assign(answer.dashboard, { status: 'draft', canPublish: true });
+        return answer;
+    };
+    server.dashboard = () => draft(3);
+    render('/dashboards/db1');
+    const publish = () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Publish')!;
+    await until(() => !!publish(), 'the page');
+    server.publish = () => Response.json({ error: 'x', code: 'dashboards.conflict' }, { status: 409 });
+    server.dashboard = () => draft(4, 'Acme sales (new)');
+    server.run = () => ({ ...salesRun, version: 4 });
+    const said = vi.spyOn(toast, 'error');
+    await act(async () => publish().click());
+    await until(() => title() === 'Acme sales (new)', 'the newest version');
+    expect(said).toHaveBeenCalledWith(expect.stringContaining('Someone changed this dashboard since you opened it.'));
+    said.mockRestore();
+    server.publish = () => Response.json(stored(5));
+    await act(async () => publish().click());
+    await until(() => loads().length === 3, 'the dashboard loaded again');
+    expect(requests.filter((r) => r.path.endsWith('/publish')).map((r) => r.body)).toEqual([
+        { baseVersion: 3 },
+        { baseVersion: 4 },
+    ]);
 });

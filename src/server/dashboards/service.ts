@@ -46,6 +46,7 @@ import {
     type DashboardVersionsResponse,
     type ShareDashboardBody,
     type MoveDashboardBody,
+    type PublishDashboardBody,
     type UpdateDashboardBody,
 } from '@socio/shared/dashboards/api';
 import {
@@ -852,11 +853,22 @@ export class Dashboards {
 
     /**
      * `POST /dashboards/:id/publish`: the person it is for makes a draft
-     * visible to the Space, once its blocking checks pass (`mustPass`).
+     * visible to the Space, once its blocking checks pass (`mustPass`). With
+     * `baseVersion`, only while it is still that version: what they looked at.
      */
-    async publish(userId: string, id: string): Promise<DashboardResponse> {
+    async publish(userId: string, id: string, { baseVersion }: PublishDashboardBody = {}): Promise<DashboardResponse> {
         const d = await this.editable(userId, id);
         if (d.status === 'draft') {
+            const conflict = async () =>
+                new DashboardError(
+                    'Someone saved this dashboard since you opened it. Check it, then publish again.',
+                    409,
+                    DASHBOARD_ROUTE_CODES.conflict,
+                    { current: (await this.read(userId, id)).answer.dashboard },
+                );
+            if (baseVersion !== undefined && baseVersion !== d.version) {
+                throw await conflict();
+            }
             // The same checks as a save, for this person now: a source may have changed since the draft was made.
             await this.mustPass(userId, id, this.valid(userId, d.definition));
             if (!(await this.ports.repo.publish(id, userId, this.now(), d.version))) {
@@ -865,12 +877,7 @@ export class Dashboards {
                     throw notFound();
                 }
                 if (now.status === 'draft') {
-                    throw new DashboardError(
-                        'Someone saved this dashboard since you opened it. Check it, then publish again.',
-                        409,
-                        DASHBOARD_ROUTE_CODES.conflict,
-                        { current: (await this.read(userId, id)).answer.dashboard },
-                    );
+                    throw await conflict();
                 }
             }
         }
@@ -960,18 +967,27 @@ export class Dashboards {
      * active people see it now, and how many of them can't read a dataset it
      * draws from (a plugin's source isn't counted: nobody reads those yet).
      * With `to`, a Space the person could share it to: the same, as if it were there.
+     * `published`: as if the person who may publish it had, where it is now.
      */
-    async audience(userId: string, id: string, to?: string): Promise<DashboardAudience> {
+    async audience(
+        userId: string,
+        id: string,
+        { to, published = false }: { to?: string | undefined; published?: boolean } = {},
+    ): Promise<DashboardAudience> {
         const stored = await this.visible(userId, id);
         if (to !== undefined) {
             this.inNoSpace(userId, stored);
             if (!this.mayMove(userId, stored, 'shared', to)) {
                 throw forbidden(MOVE_REFUSED.shared);
             }
-        } else if (!this.edits(userId, stored) && !this.mayMove(userId, stored, 'unshared')) {
+        } else if (!this.edits(userId, stored) && (published || !this.mayMove(userId, stored, 'unshared'))) {
             throw forbidden('You can see this dashboard but not change it.');
         }
-        const d = to === undefined ? stored : { ...stored, spaceId: to };
+        const d: StoredDashboard = {
+            ...stored,
+            ...(to === undefined ? {} : { spaceId: to }),
+            ...(published ? { status: 'published' as const } : {}),
+        };
         const people = this.ports.specs.activePeople().filter((person) => this.sees(person, d));
         const datasets = new Set(
             Object.values(readDashboardDefinition(d.definition)?.sources ?? {})

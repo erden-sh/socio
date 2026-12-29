@@ -5,7 +5,12 @@ import { toast } from 'sonner';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
 import { StatusPill, tableRowKey } from '@socio/plugin-ui/blocks';
-import type { DashboardDetailResponse, DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
+import {
+    DASHBOARD_ROUTE_CODES,
+    type DashboardDetailResponse,
+    type DashboardResponse,
+    type DashboardRunResponse,
+} from '@socio/shared/dashboards/api';
 import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
 import type { DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
 import { paramQueryKey, paramsFromQuery, paramsToQuery } from '@socio/shared/dashboards/params';
@@ -315,7 +320,7 @@ export function DashboardPage({ id }: { id: string }) {
         setPublishing(true);
         setFailing(undefined);
         const path = `/dashboards/${encodeURIComponent(id)}/publish`;
-        const answer = await send<DashboardResponse>(path, 'POST');
+        const answer = await send<DashboardResponse>(path, 'POST', { baseVersion: loaded?.dashboard.version });
         setPublishing(false);
         if (answer.ok) {
             postWrite(path);
@@ -323,6 +328,10 @@ export function DashboardPage({ id }: { id: string }) {
             load();
         } else if (answer.checks) {
             setFailing({ action: 'publish', checks: answer.checks });
+        } else if ('code' in answer.error && answer.error.code === DASHBOARD_ROUTE_CODES.conflict) {
+            // What they looked at isn't what is saved: the newest version, to look at before publishing it.
+            toast.error(t('dashboards:move.conflict'));
+            load();
         } else {
             toast.error(errorText(answer.error, t('dashboards:page.error')));
         }
