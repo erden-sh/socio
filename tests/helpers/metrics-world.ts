@@ -120,6 +120,7 @@ export async function metricsWorld(cleanup: Array<() => unknown>, rows: Array<Re
         agent,
         dotId: dot.id,
         engine: data.engine,
+        data,
         db: workspace.db,
     };
 }

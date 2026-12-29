@@ -26,7 +26,7 @@ import type { DataQueryOutcome, DataQueryRun } from '@socio/shared/operations/op
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
 import type { Turn } from '../analytics/line.js';
-import { readerOf, type DataReader } from '../contract.js';
+import { readerOf, type DataReader, type ScheduledReads } from '../contract.js';
 
 import { checkSpec, parseSpec, specFields } from './check.js';
 import {
@@ -98,8 +98,8 @@ export interface SpecRunSources {
         params: Array<string | number | null>,
         /** A plugin's page asking for the person (step 15), named in the audit. */
         plugin?: string,
-        /** Socio's own, on a schedule: named in the audit too. */
-        scheduled?: true,
+        /** Socio's own, on a schedule: the audit entry that covers it. */
+        scheduled?: ScheduledReads,
         /** Its place in the engine's line. */
         turn?: Turn,
     ): Promise<QueryResult & { datasetId: string }>;
@@ -302,6 +302,8 @@ const stopped = ({ reason }: AbortSignal) =>
 
 export class SpecRunner {
     private cache = new Map<string, Entry>();
+    /** Counts the scheduled runs, so no two are taken for the same. */
+    private scheduledRuns = 0;
     private running = new Map<string, Shared>();
     private budget: QueryBudget;
     private bytes = 0;
@@ -453,7 +455,8 @@ export class SpecRunner {
         const key = JSON.stringify([
             source.dataset,
             version,
-            scheduled ? { scheduled: userId } : userId,
+            // A scheduled run is shared with nobody: each read is checked against its own audit entry.
+            scheduled ? { scheduled: this.scheduledRuns++ } : userId,
             compiled.sql,
             compiled.params,
             compiled.plan,

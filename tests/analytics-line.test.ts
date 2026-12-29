@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorkerJob } from '../src/server/dataspace/analytics/ipc.js';
 import { Line, LINE_MAX, WAIT_MS, type Turn } from '../src/server/dataspace/analytics/line.js';
 import { DatasetAnalytics } from '../src/server/dataspace/analytics/process.js';
+import type { ScheduledReads } from '../src/server/dataspace/contract.js';
 import { SpecRunner } from '../src/server/dataspace/query-spec/run.js';
 
 import { specFixture } from './helpers/spec-fixture.js';
@@ -234,20 +235,28 @@ it('takes each read’s turn from who asks, and lets no person wait in their age
     const f = await specFixture(tables, {}, {}, { engine: 'duckdb' });
     cleanup.push(f.close);
     const turns: Turn[] = [];
+    const leave: unknown[] = [];
     const held: Array<() => void> = [];
     const runner = new SpecRunner({
         ...f.sources,
-        specAnalyticsQuery: async (who, id, sql, params, plugin, _scheduled, turn) => {
+        specAnalyticsQuery: async (who, id, sql, params, plugin, reads, turn) => {
             turns.push(turn!);
+            leave.push(reads);
             await new Promise<void>((resolve) => held.push(resolve));
             // Each at once: the line is tested above.
             return f.space.specAnalyticsQuery(who, id, sql, params, plugin);
         },
     });
     const spec = { source: { dataset: f.dataset.id, table: 't' }, measures: [{ name: 'n', op: 'count' }] };
-    const ask = (reader: Partial<{ agent: true; scheduled: true }>) =>
+    const ask = (reader: { agent?: true; scheduled?: ScheduledReads }) =>
         runner.run({ kind: 'user', userId: 'u_ana', ...reader }, { spec, fresh: true });
-    const asked = [ask({ agent: true }), ask({}), ask({}), ask({ scheduled: true })];
+    const scheduled = await f.space.scheduledReads({
+        userId: 'u_ana',
+        datasetId: f.dataset.id,
+        upTo: 1,
+        what: 'Test',
+    });
+    const asked = [ask({ agent: true }), ask({}), ask({}), ask({ scheduled })];
     await vi.waitFor(() => expect(held).toHaveLength(3));
     // The person's second read shares their first.
     expect(turns.map(({ of, asks }) => ({ of, asks }))).toEqual([
@@ -255,6 +264,8 @@ it('takes each read’s turn from who asks, and lets no person wait in their age
         { of: 'u_ana', asks: 'person' },
         { of: 'schedule', asks: 'schedule' },
     ]);
+    // The very object handed out: a copy covers no read.
+    expect(leave.map((reads) => reads === scheduled)).toEqual([false, false, true]);
     held.forEach((end) => end());
     expect((await Promise.all(asked)).map((answer) => 'rows' in answer && answer.rows[0]!.values)).toEqual(
         Array(4).fill({ n: 1 }),
