@@ -1,3 +1,4 @@
+import { randomUUID } from '@ag-ui/client';
 import type { Message, ToolCall } from '@ag-ui/core';
 import { CopilotChatToolCallsView, useRenderTool, useAgent, useCopilotKit } from '@copilotkit/react-core/v2';
 import { ArrowUp, Clock3, Link2, Square, X } from 'lucide-react';
@@ -644,7 +645,9 @@ export function Chat({
         // their references (never bytes):
         // the server resolves them for the model when the turn runs (CB-54).
         const message: Message = {
-            id: crypto.randomUUID(),
+            // Not `crypto.randomUUID`, which a plain-HTTP origin other than
+            // localhost doesn't have: sending failed there.
+            id: randomUUID(),
             role: 'user',
             content: refs.length
                 ? [

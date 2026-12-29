@@ -361,3 +361,13 @@ it('places a message not sent after the one it followed', () => {
     // One the agent shows is not shown twice.
     expect(ids(placeOutgoing(shown, [failed('b', 'a')]))).toEqual(['a', 'b', 'c']);
 });
+
+it('sends from a plain-HTTP origin, which has no crypto.randomUUID', async () => {
+    // Secure contexts only; an http:// address other than localhost lacks it.
+    vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    kit.run = async () => answer('Sent');
+    await open();
+    await send('From a LAN address');
+    await until(() => !!host.textContent?.includes('Sent'), 'the answer');
+    expect(kit.runs.at(-1)!.at(-1)).toMatchObject({ role: 'user', content: 'From a LAN address' });
+});
