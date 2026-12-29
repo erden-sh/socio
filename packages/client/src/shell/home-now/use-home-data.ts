@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { ApprovalsState, ApprovalView } from '@socio/shared/approvals';
 import type { IssueList, IssueSummary } from '@socio/shared/issues/issue-types';
@@ -22,6 +22,8 @@ type Read = keyof Values;
 /** The last read of a list: its value (kept when a later read fails) and whether that read failed. */
 type Results = { [Key in Read]?: { value?: Values[Key]; failed: boolean } };
 
+const EMPTY: Results = {};
+
 /**
  * The server lists Home's widgets need beyond what the shell already polls,
  * each the person's own view of an existing list, and only those a widget
@@ -33,7 +35,11 @@ export function useHomeData(
     needs: ReadonlySet<HomeSource>,
     invites: { loaded: boolean; failed: boolean },
 ) {
-    const [results, setResults] = useState<Results>({});
+    // Whose lists these are: an account switch starts again, with nothing of the one before.
+    const [held, setHeld] = useState<{ userId: string; results: Results }>({ userId, results: {} });
+    const results = held.userId === userId ? held.results : EMPTY;
+    /** The newest read of each list: an older one that answers late changes nothing. */
+    const newest = useRef<Partial<Record<Read, number>>>({});
     const [round, setRound] = useState(0);
     const retry = useCallback(() => setRound((value) => value + 1), []);
     const approvals = needs.has('approvals');
@@ -43,18 +49,21 @@ export function useHomeData(
 
     const load = useCallback(
         async <Key extends Read>(key: Key, read: () => Promise<Values[Key]>, live: () => boolean) => {
+            const turn = (newest.current[key] ?? 0) + 1;
+            newest.current[key] = turn;
+            const put = (next: (before: Results) => Results) => {
+                if (live() && newest.current[key] === turn) {
+                    setHeld((all) => ({ userId, results: next(all.userId === userId ? all.results : {}) }));
+                }
+            };
             try {
                 const value = await read();
-                if (live()) {
-                    setResults((before) => ({ ...before, [key]: { value, failed: false } }));
-                }
+                put((before) => ({ ...before, [key]: { value, failed: false } }));
             } catch {
-                if (live()) {
-                    setResults((before) => ({ ...before, [key]: { value: before[key]?.value, failed: true } }));
-                }
+                put((before) => ({ ...before, [key]: { value: before[key]?.value, failed: true } }));
             }
         },
-        [],
+        [userId],
     );
 
     // Once a visit: finding these reads through the person's chats and every

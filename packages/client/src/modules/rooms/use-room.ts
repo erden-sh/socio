@@ -85,6 +85,7 @@ export function useRoomInvites(
         const read = (reads.current += 1);
         if (!on) {
             setInvites([]);
+            setOutcome(undefined);
             return;
         }
         try {

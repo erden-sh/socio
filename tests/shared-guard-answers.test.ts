@@ -229,6 +229,7 @@ const GUARD_USES: Record<string, number> = {
     'src/server/inference/routes.ts': 3,
     'src/server/issues/routes.ts': 9,
     'src/server/learning/learning-routes.ts': 8,
+    'src/server/metrics/routes.ts': 3,
     'src/server/modules/contract.ts': 1,
     'src/server/modules/mount.ts': 3,
     'src/server/operator/operator-routes.ts': 3,
