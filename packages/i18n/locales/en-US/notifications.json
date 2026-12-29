@@ -41,6 +41,15 @@
                 "unknownError": "it kept failing"
             }
         },
+        "metrics": {
+            "lost-access": {
+                "title_one": "{{metric}} is no longer recorded",
+                "title_other": "{{count}} of your metrics are no longer recorded",
+                "message_one": "{{metrics, list}}: not saved each night any more, because you can’t read its data.",
+                "message_other": "{{metrics, list}}: not saved each night any more, because you can’t read their data.",
+                "message-more": "{{metrics, list(type: unit)}} and {{more}} more: not saved each night any more, because you can’t read their data."
+            }
+        },
         "update": {
             "days_one": "{{count}} day",
             "days_other": "{{count}} days",

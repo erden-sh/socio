@@ -160,5 +160,7 @@
     "now.menu.shorter": "Menu item: make the block shorter.",
     "now.gallery.full": "Shown in the Add panel when Home holds as many blocks as it can.",
     "now.proposal.partly": "The chat card after Keep, when some of the proposed changes no longer fit.",
-    "now.proposal.nothing": "The chat card after Keep, when none of the proposed changes apply any more."
+    "now.proposal.nothing": "The chat card after Keep, when none of the proposed changes apply any more.",
+    "now.edit": "Button: start changing the Home page (move, resize, add blocks).",
+    "now.done": "Button: stop changing the Home page."
 }

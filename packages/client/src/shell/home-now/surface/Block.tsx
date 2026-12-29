@@ -20,6 +20,7 @@ export function Block({
     natural,
     lifted,
     quick,
+    editing,
     children,
     onMeasure,
     ...rest
@@ -31,6 +32,8 @@ export function Block({
     lifted: boolean;
     /** A hand is on the page: make way briskly. */
     quick: boolean;
+    /** It can be picked up: its text isn't selected by a press. */
+    editing: boolean;
     children: ReactNode;
     onMeasure?: (height: number) => void;
 } & Omit<HTMLAttributes<HTMLDivElement>, 'onDrag' | 'onDragStart' | 'onDragEnd' | 'onAnimationStart'>) {
@@ -100,7 +103,8 @@ export function Block({
             }}
             // In classes, so that hover and focus can raise a block over its neighbors.
             className={cn(
-                'group/block @container rounded-xl select-none [-webkit-touch-callout:none]',
+                'group/block @container rounded-xl',
+                editing && 'cursor-grab select-none [-webkit-touch-callout:none]',
                 lifted ? 'z-30' : 'z-[1] hover:z-10 focus-within:z-10',
             )}
         >

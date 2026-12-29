@@ -174,7 +174,7 @@ function DeactivateDialogBody({
             />
         );
     }
-    const ends = impact ? alsoEnds(impact, first) : [];
+    const ends = impact ? alsoEnds(impact, first, recipient && firstName(recipient.name)) : [];
     const orphaned = impact?.keys.filter((key) => key.lastLiveKey) ?? [];
     // Each account once, for the "make a new key" links.
     const orphanedAccounts = [...new Map(orphaned.map((key) => [key.accountId, key.account])).entries()];
