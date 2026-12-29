@@ -17,7 +17,7 @@
  */
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import type { CellValue, DatasetDetail, QueryResult } from '@socio/shared/data-types';
-import { containsDay, type ClosedRange } from '@socio/shared/dataset-query/dates';
+import { bucketCuts, containsDay, type ClosedRange, type WindowBucket } from '@socio/shared/dataset-query/dates';
 import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow, SpecRunBody } from '@socio/shared/dataset-query/result';
 import type { FilterValue, SpecProblem, FigureMeasures } from '@socio/shared/dataset-query/spec';
@@ -816,7 +816,7 @@ export function shapeResult(
 
     /** Rows of one kind, merged across windows by their grouping (and bucket place, with comparison windows). */
     const pivot = (kind: number, dims: string[]): SpecRow[] => {
-        const out = new Map<string, SpecRow & { partialWindows: string[] }>();
+        const out = new Map<string, SpecRow & { partialWindows: string[]; buckets: WindowBucket[] }>();
         for (const row of raw.rows) {
             if (Number(row[index.get('c_kind')!]) !== kind) {
                 continue;
@@ -854,13 +854,20 @@ export function shapeResult(
                         values[suffix(m.name, j)] = null;
                     }
                 });
-                target = { values, partialWindows: [] };
+                target = { values, partialWindows: [], buckets: [] };
                 out.set(key, target);
             }
             if (plan.bucket && dims.includes('c_b')) {
                 target.values[suffix(timeName, w)] = bucket;
                 if (typeof bucket === 'string' && bucketPartial(bucket, plan.bucket, plan.today)) {
                     target.partialWindows.push(labels[w]!);
+                }
+                if (typeof bucket === 'string') {
+                    target.buckets.push({
+                        window: plan.comparison ? labels[w] : undefined,
+                        start: bucket,
+                        range: plan.windows[w]?.range ?? null,
+                    });
                 }
             }
             plan.measures.forEach((m, i) => {
@@ -871,9 +878,14 @@ export function shapeResult(
                 target.unverified = true;
             }
         }
-        return [...out.values()].map(({ partialWindows, ...row }) =>
-            partialWindows.length ? { ...row, partial: plan.comparison ? partialWindows : true } : row,
-        );
+        return [...out.values()].map(({ partialWindows, buckets, ...row }) => {
+            const cut = plan.bucket && bucketCuts(buckets, plan.bucket, plan.today);
+            return {
+                ...row,
+                ...(partialWindows.length ? { partial: plan.comparison ? partialWindows : true } : {}),
+                ...(cut ? { cut } : {}),
+            };
+        });
     };
     const dims = [...(plan.bucket ? ['c_b'] : []), ...plan.groups.map((_, i) => `c_g${i}`)];
     const rows = pivot(9, dims);

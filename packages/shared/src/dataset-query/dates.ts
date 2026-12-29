@@ -6,6 +6,7 @@
  * inclusive calendar dates (`YYYY-MM-DD`); `zoneStart` turns a date into
  * the instant it starts in a zone, for `datetime` fields.
  */
+import type { BucketCut } from './result.js';
 import type { DateBucket, DatePeriod, QueryWindow, RelativeUnit } from './spec.js';
 
 /** An inclusive range of calendar dates; `from: null` is all history. */
@@ -118,6 +119,34 @@ export function bucketEnd(date: string, bucket: DateBucket): string {
 /** Whether a range contains `today` (marked `partial`). */
 export const containsDay = (range: DateRange, day: string) =>
     (range.from === null || range.from <= day) && (range.to === null || day <= range.to);
+
+/** A bucket of one of a row's windows: its first day, and the window's dates (null: every day). */
+export interface WindowBucket {
+    window?: string | undefined;
+    start: string;
+    range: ClosedRange | null;
+}
+
+/**
+ * How many days count of each window's bucket in a row: those in the window, up to and including
+ * today. Undefined when the dates and today cut none of them, and for days, which nothing cuts.
+ */
+export function bucketCuts(
+    buckets: readonly WindowBucket[],
+    bucket: DateBucket,
+    today: string,
+): BucketCut[] | undefined {
+    const count = (from: string, to: string) =>
+        Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1);
+    const cuts = buckets.map(({ window, start, range }) => {
+        const end = bucketEnd(start, bucket);
+        const from = range && range.from > start ? range.from : start;
+        const to = [end, today, range?.to ?? end].sort()[0]!;
+        const cut = { ...(window === undefined ? {} : { window }), days: count(from, to), of: count(start, end) };
+        return { cut, short: cut.days < cut.of || containsDay({ from: start, to: end }, today) };
+    });
+    return bucket !== 'day' && cuts.some(({ short }) => short) ? cuts.map(({ cut }) => cut) : undefined;
+}
 
 /**
  * Every bucket from the one `range.from` falls in through the one
