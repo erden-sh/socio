@@ -6,6 +6,7 @@
  * A day has a value, a reason why it has none, or nothing at all when no
  * sample was tried (the server was down). It is never filled in afterwards.
  */
+import { addDays, type ClosedRange } from '../dataset-query/dates.js';
 import type { FieldKind } from '../dataset-query/kinds.js';
 
 /** The bounds of a day's samples. */
@@ -16,6 +17,8 @@ export const METRIC_SAMPLE_LIMITS = {
     splits: 5,
     /** After this many nights in a row in which a split's read ran out of time, it isn't tried again. */
     slowNights: 3,
+    /** A period's figure is its last sampled day's, if that is among this many days at its end: the 3rd never stands for a month. */
+    endDays: 7,
 } as const;
 
 /**
@@ -63,4 +66,44 @@ export function sampleSplits(
         sampled += 1;
         return sampled > METRIC_SAMPLE_LIMITS.splits ? { field, why: 'too_many_splits' } : { field };
     });
+}
+
+/** Why a level has no figure for a period. */
+export interface NotSampled {
+    /** How the last night of it that was tried went; absent when none was, at its end. */
+    why?: Exclude<MetricSampleState, 'taken'>;
+    /** The last day in it that was sampled: too long before its end to stand for it. */
+    last?: string;
+    /** For a period before it: the first day that was ever sampled. */
+    since?: string;
+}
+/** The day a level's past figure is from, or why there is none. */
+export type SampleNote = { sampledOn: string } | { notSampled: NotSampled };
+
+/**
+ * What stands for a level at the end of a period: its last sampled day, unless
+ * that is more than `METRIC_SAMPLE_LIMITS.endDays` before the end. `samples`:
+ * by day. `first`: the first day the level was ever sampled.
+ */
+export function sampleAtEnd<S extends { day: string; state: MetricSampleState }>(
+    samples: readonly S[],
+    { from, to }: ClosedRange,
+    first: string | undefined,
+): { sample?: S; note: SampleNote } {
+    const inside = samples.filter(({ day }) => day >= from && day <= to);
+    const near = addDays(to, 1 - METRIC_SAMPLE_LIMITS.endDays);
+    const sample = inside.findLast(({ state }) => state === 'taken');
+    if (sample && sample.day >= near) {
+        return { sample, note: { sampledOn: sample.day } };
+    }
+    const tried = inside.findLast(({ day }) => day >= near)?.state;
+    return {
+        note: {
+            notSampled: {
+                ...(tried && tried !== 'taken' ? { why: tried } : {}),
+                ...(sample ? { last: sample.day } : {}),
+                ...(first !== undefined && first > to ? { since: first } : {}),
+            },
+        },
+    };
 }

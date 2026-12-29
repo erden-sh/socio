@@ -18,6 +18,7 @@ import { DataSpecs, type DataColumnInput, type DataWriter } from '../../src/serv
 import { liveProblems } from '../../src/server/metrics/checks.js';
 import { formulaKey } from '../../src/server/metrics/formula.js';
 import { SqliteMetrics } from '../../src/server/metrics/infra/sqlite/metrics.js';
+import { SqliteMetricSamples } from '../../src/server/metrics/infra/sqlite/samples.js';
 import { Metrics } from '../../src/server/metrics/service.js';
 
 import { makeTestRuntime } from './test-runtime.js';
@@ -92,8 +93,10 @@ export async function metricsWorld(cleanup: Array<() => unknown>, rows: Array<Re
     const admins = new Set<string>();
     const audited: unknown[] = [];
     const specs = { ...live, activePeople: () => live.activePeople().filter((id) => !left.has(id)) };
+    const samples = new SqliteMetricSamples(sqliteData(workspace.db));
     const service = new Metrics({
         repo,
+        samples,
         specs,
         isAdmin: (userId) => admins.has(userId),
         audit: (entry) => audited.push(entry),
@@ -108,6 +111,7 @@ export async function metricsWorld(cleanup: Array<() => unknown>, rows: Array<Re
         service,
         specs,
         repo,
+        samples,
         sales,
         ledger,
         share,

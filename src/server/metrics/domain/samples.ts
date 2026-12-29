@@ -43,6 +43,10 @@ export interface SampleRepository {
     ofDay(day: string): Promise<StoredSample[]>;
     /** How a version's samples went before a day, whole or by one split, the latest first. */
     statesBefore(of: SampleKey): Promise<MetricSampleState[]>;
+    /** The first and the last day a version has a value for, whole or by one split, and the latest night tried; `from`, the first one tried. */
+    span(
+        of: Pick<SampleKey, 'versionId' | 'split'>,
+    ): Promise<{ first?: string; taken?: string; latest?: { from: string; day: string; state: MetricSampleState } }>;
     /** A version's samples, whole or by one split, from one day to another, both included, by day. */
     between(of: Pick<SampleKey, 'versionId' | 'split'>, from: string, to: string): Promise<StoredSample[]>;
 }

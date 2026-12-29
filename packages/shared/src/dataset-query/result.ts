@@ -44,10 +44,19 @@ export type SpecCell = string | number | boolean | null;
  * - `no_divisor`: a ratio with nothing to divide by.
  * - `no_dates`: a comparison with no dates to compare with, such as a February 29 a year earlier or a day still to come.
  * - `no_level`: a balance, or a ratio over one, with no row that says what it was.
+ * - `not_sampled`: a balance's past, or a ratio over one, that wasn't recorded at the end of these dates.
  *
  * An empty figure without one is empty for a reason the server can't tell.
  */
-export const EMPTY_REASONS = ['no_rows', 'no_amounts', 'cut_short', 'no_divisor', 'no_level', 'no_dates'] as const;
+export const EMPTY_REASONS = [
+    'no_rows',
+    'no_amounts',
+    'cut_short',
+    'no_divisor',
+    'no_level',
+    'no_dates',
+    'not_sampled',
+] as const;
 export type EmptyReason = (typeof EMPTY_REASONS)[number];
 /** By column: why each empty metric figure is. */
 export type EmptyFigures = Record<string, EmptyReason>;
