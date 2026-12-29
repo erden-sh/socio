@@ -468,6 +468,9 @@ interface RateScope {
     replaying: boolean;
 }
 
+/** How long after an analytical query's limit its process is killed, when interrupting it didn't stop it. */
+const ANALYTICS_KILL_MS = 5_000;
+
 export class DataSpace implements DataSpaceShape {
     /** The limits in force: an admin's, over the environment's, over the defaults. */
     get limits(): DataLimits {
@@ -5624,7 +5627,8 @@ export class DataSpace implements DataSpaceShape {
                     'dataspace.analytics_off',
                 );
             }
-            const result = await this.runAnalyticsQuery(row, sql, params, undefined, true);
+            // A scheduled read never queues, before people's or past its own time: it is tried again later.
+            const result = await this.runAnalyticsQuery(row, sql, params, undefined, true, !scheduled);
             this.audit(actor, 'analytics_query', 'ok', {
                 datasetId: row.id,
                 target: row.name,
@@ -5675,6 +5679,16 @@ export class DataSpace implements DataSpaceShape {
         });
         return out;
     }
+    /**
+     * The longest a scheduled spec's query may go on, on either engine (ms).
+     * It includes any wait: on analytical tables a scheduled one has none. An
+     * analytical one past its limit is interrupted, and if that doesn't stop it
+     * the analytics process is killed, with whatever else runs in it.
+     */
+    longestReadMs() {
+        const { queryTimeoutMs, analyticsQueryTimeoutMs } = this.limits;
+        return Math.max(queryTimeoutMs, analyticsQueryTimeoutMs + ANALYTICS_KILL_MS);
+    }
     /** One read-only DuckDB statement in the analytics process, under the analytical limits. */
     private runAnalyticsQuery(
         row: DatasetRow,
@@ -5682,6 +5696,7 @@ export class DataSpace implements DataSpaceShape {
         params: Array<string | number | boolean | null>,
         maxRows?: number,
         numbersAsDouble = false,
+        wait = true,
     ) {
         const limits = this.limits;
         return this.analytics.run<QueryResult>(
@@ -5698,8 +5713,12 @@ export class DataSpace implements DataSpaceShape {
                 timeoutMs: limits.analyticsQueryTimeoutMs,
                 ...this.duckCaps(row),
             },
-            // DuckDB's own interrupt first; the process is killed 5 s later.
-            { timeoutMs: limits.analyticsQueryTimeoutMs + 5_000, concurrency: limits.analyticsQueryConcurrency },
+            // DuckDB's own interrupt first; the process is killed `ANALYTICS_KILL_MS` later.
+            {
+                timeoutMs: limits.analyticsQueryTimeoutMs + ANALYTICS_KILL_MS,
+                concurrency: limits.analyticsQueryConcurrency,
+                wait,
+            },
         );
     }
     /**

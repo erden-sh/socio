@@ -284,6 +284,12 @@ export class FlagService implements FlagAdminShape {
         return this.evaluate(key, userId).enabled;
     }
 
+    /** Whether a flag is on for somebody: a role or a person a rule names, whoever has that now. */
+    anyone(key: FlagKey): boolean {
+        const flag = this.definition(key);
+        return !!flag && evaluateFlag(flag, this.layersOf(key, this.snapshot()), 'anyone', this.internal).enabled;
+    }
+
     /** The workspace's value when no role or person rule applies. */
     everyone(key: string): FlagEvaluation {
         const flag = this.definition(key);
