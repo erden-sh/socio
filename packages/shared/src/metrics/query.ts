@@ -17,7 +17,7 @@ import {
     type SpecProblem,
 } from '../dataset-query/spec.js';
 
-import type { MetricDefinition } from './definition.js';
+import type { MetricDefinition, MetricKind } from './definition.js';
 
 type Path = Array<string | number>;
 /** Conditions of which one must hold. */
@@ -208,4 +208,29 @@ export function metricQuery(def: MetricDefinition): Pick<QuerySpec, 'source' | '
         ...(filter ? { filter } : {}),
         measures: value === def.metric ? measures : [...measures, { name: def.metric, expr: value }],
     };
+}
+
+/**
+ * The measures of `metricQuery(def)` whose arithmetic counts a sum or a
+ * count over no rows as 0 (the compiler's `zeroFilled`): a day of sales
+ * without refunds has net sales. A query over a metric is run with these;
+ * without them such a day is blank, and the days don't add up to the total.
+ */
+export function zeroFilledMeasures(def: MetricDefinition): string[] {
+    return def.value === undefined || def.value === def.metric ? [] : [def.metric];
+}
+
+/**
+ * A ratio's figure from its two parts' figures, for one group or period:
+ * empty when there is nothing to divide by. A flow or a distinct count
+ * with no rows is 0, so a day of sales without refunds has a refund rate
+ * of 0; a balance with no figure has no sample, so it stays unknown.
+ */
+export function ratioFigure(
+    numerator: number | null,
+    denominator: number | null,
+    numeratorKind: Exclude<MetricKind, 'ratio'>,
+): number | null {
+    const top = numerator ?? (numeratorKind === 'balance' ? null : 0);
+    return top === null || !denominator ? null : top / denominator;
 }

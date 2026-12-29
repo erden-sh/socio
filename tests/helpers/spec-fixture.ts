@@ -182,6 +182,8 @@ function finish(
             params?: Record<string, never>;
             /** A dashboard row's detail narrowing (`CompileInput.exact`). */
             exact?: ExactGroup[];
+            /** The measures that are a metric's figure (`CompileInput.zeroFilled`). */
+            zeroFilled?: readonly string[];
         } = {},
     ) => {
         const answer = await runner.run(
@@ -196,6 +198,8 @@ function finish(
             'person',
             undefined,
             extra.exact,
+            undefined,
+            extra.zeroFilled,
         );
         if ('ok' in answer) {
             throw new Error(`Spec refused: ${JSON.stringify((answer as SpecRunRefusal).problems)}`);
