@@ -8,21 +8,49 @@
  * made it or whom an agent made it for; only they change, publish and archive
  * the metric. A metric someone can't see is answered as one that isn't there.
  */
-import type { z } from 'zod';
+import { z } from 'zod';
 
+import type { SpecProblem } from '../dataset-query/spec.js';
 import type { WriteVia } from '../dataspace/write-via.js';
 
-import type { METRICS_SCHEMA, MetricKind, metricPin, MoneyBasis } from './definition.js';
-import type { MetricUnit } from './units.js';
+import { METRICS_SCHEMA, metricPin, type MetricKind, type MoneyBasis } from './definition.js';
+import type { MetricUnit, UnitCheck } from './units.js';
 
 export type MetricPin = z.infer<typeof metricPin>;
+
+/** The bounds of the routes and of what agents make. */
+export const METRIC_API_LIMITS = {
+    /** Never-published metrics agents and socios may hold for one person; the person's own aren't counted. */
+    agentDrafts: 50,
+    /** Definitions one person may check a minute. */
+    validationsPerMinute: 60,
+} as const;
 
 /** The `code` of every refusal, beside its `error` text. */
 export const METRIC_ROUTE_CODES = {
     /** 404: no such metric or version, or one the person can't see. */
     notFound: 'metrics.not_found',
+    /** 403: the person sees it but isn't its owner. */
+    forbidden: 'metrics.forbidden',
+    /** 403: an agent or a socio tried to change a published version's wording, which everyone would see at once. */
+    draftsOnly: 'metrics.drafts_only',
+    /** 400: a definition with problems; `problems` lists them with their JSON paths. */
+    invalid: 'metrics.invalid',
+    /** 409: it changed since `baseRevision`; `current` is the metric now. */
+    conflict: 'metrics.conflict',
+    /** 409: a new meaning for a published version while the metric has a draft (`version`): change that one. */
+    draftExists: 'metrics.draft_exists',
+    /** 409: it is archived: restore it first. */
+    archived: 'metrics.archived',
+    /** 429: agents already hold `max` never-published metrics for the person. */
+    draftLimit: 'metrics.draft_limit',
+    /** 429: more than `max` definitions checked in a minute. */
+    checkLimit: 'metrics.check_limit',
 } as const;
 export type MetricRouteCode = (typeof METRIC_ROUTE_CODES)[keyof typeof METRIC_ROUTE_CODES];
+
+/** A definition's problem; `metric` names whose, where several are published together. */
+export type MetricProblem = SpecProblem & { metric?: string };
 
 /** One version, as the person asking sees it. */
 export interface MetricVersion {
@@ -75,3 +103,10 @@ export interface MetricResponse {
     /** The versions the person sees, newest first. */
     versions: MetricVersion[];
 }
+
+/** A new metric, or one to check: a definition with the name of the person's own metric is checked as a change of it. */
+export const createMetricBody = z.object({ definition: z.unknown() }).strict();
+export type CreateMetricBody = z.infer<typeof createMetricBody>;
+
+/** The unit of a definition that saves, or its problems. A refused save answers `metrics.invalid` with the same `problems`. */
+export type MetricValidation = UnitCheck;
