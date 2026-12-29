@@ -28,6 +28,8 @@ export interface Dialect {
     shown(c: string, type: string): string;
     /** `cellNumber`. */
     numberOf(c: string, type: string): string;
+    /** A number cell exactly, when `numberOf` rounds it (DuckDB's decimals): its digits as text. */
+    exactOf?(c: string, type: string): string | undefined;
     /** `cellDay`, as `YYYY-MM-DD` text. */
     dayOf(c: string, type: string): string;
     /**

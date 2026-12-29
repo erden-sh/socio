@@ -94,6 +94,7 @@ import {
     type Figure,
 } from '@socio/shared/metrics/figure';
 import { metricQuery } from '@socio/shared/metrics/query';
+import { behindFigure } from '@socio/shared/metrics/rows-behind';
 import type { MetricSampleState, SampleNote } from '@socio/shared/metrics/samples';
 import type { VersionedMetric } from '@socio/shared/metrics/turtle';
 import {
@@ -1143,28 +1144,16 @@ export class Metrics implements MetricUsesShape {
         };
     }
 
-    /** Some of the rows a metric reads, the newest first by its date, then by each date it falls back to. */
+    /** Some of the rows a metric counts, the newest first, then those without an amount. */
     private async rows(reader: DataReader, def: MetricDefinition, { window, at }: { window: QueryWindow; at: number }) {
-        const { source, filter, time } = metricQuery(def);
+        const { measures, ...query } = metricQuery(def);
         const { columns, rows } = await this.run(
             reader,
-            {
-                source,
-                ...(filter ? { filter } : {}),
-                ...(time ? { time, window } : {}),
-                ...(time
-                    ? {
-                          sort: (typeof time.field === 'string' ? [time.field] : time.field.coalesce).map((field) => ({
-                              field,
-                              dir: 'desc' as const,
-                              empty: 'last' as const,
-                          })),
-                      }
-                    : {}),
-            },
+            { ...query, measures: measures!, ...(query.time ? { window } : {}) },
             at,
+            behindFigure(def.value!, METRIC_API_LIMITS.triedRows),
         );
-        return { columns, items: rows.slice(0, METRIC_API_LIMITS.triedRows).map(({ values }) => values) };
+        return { columns, items: rows.map(({ values }) => values) };
     }
 
     private async run(reader: DataReader, spec: QuerySpec, at: number, figure?: FigureMeasures): Promise<SpecResult> {

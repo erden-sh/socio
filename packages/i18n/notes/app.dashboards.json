@@ -85,6 +85,7 @@
     "chart.summary": "What a screen reader says for a chart on a dashboard: its title, the series it draws (a list), what the horizontal axis is, and how many points.",
     "table.total": "Label of the total row at the bottom of a table on a dashboard.",
     "table.excluded": "Label of a row in a dashboard table holding figures not yet checked, which aren't counted in the total.",
+    "table.partial-row": "What a screen reader says for a table row's name where an asterisk marks a period that isn't whole: \"Dec 2026, partial\". {{label}} is the period.",
     "table.truncated": "Note under a table on a dashboard that shows only its first rows; the total still counts all of them.",
     "table.open": "What a screen reader says a table row on a dashboard does when tapped: it opens the row's breakdown.",
     "table.close": "What a screen reader says an open table row on a dashboard does when tapped: it hides the row's breakdown.",
