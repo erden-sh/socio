@@ -1345,7 +1345,7 @@ it('offers data:read only while the dashboards flag is on for the person, and it
 });
 
 it('has the metric tools only while metrics are on for the person, and says nothing of them otherwise', async () => {
-    const METRIC_TOOLS = ['list_metrics', 'read_metric', 'query_metric'];
+    const METRIC_TOOLS = ['list_metrics', 'read_metric', 'query_metric', 'try_metric'];
     /** Everything a connection tells its agent before a call, and what calling a tool by name answers. */
     const told = async (flags: Record<string, boolean>, scope = 'data:read docs:read') => {
         const b = await brain({ flags: { dashboards: true, ...flags } });
@@ -1391,7 +1391,16 @@ it('has the metric tools only while metrics are on for the person, and says noth
     const before = names(off.tools.body).map((tool) => tool.name);
     expect(names(on.tools.body).map((tool) => tool.name)).toEqual([...before, ...METRIC_TOOLS]);
     expect((await on.call('read_metric')).body).toContain('There is no such metric.');
-    await expectMetricCaller(on.call, { kind: 'user', userId: on.userId, agent: true });
+    // It may draft one only with the scope that lets it make drafts.
+    const drafts = await told({ metrics: true }, 'data:read dashboards:write');
+    expect(names(drafts.tools.body).map((tool) => tool.name)).toContain('define_metric');
+    expect(await on.call('define_metric')).toMatchObject({ status: 403 });
+    const grantId = expect.any(String) as string;
+    await expectMetricCaller(
+        drafts.call,
+        { kind: 'user', userId: drafts.userId, agent: true },
+        { kind: 'user', userId: drafts.userId, agent: { grantId } },
+    );
     // On, a connection that may not read data is told what it lacks, as for any tool; dashboards off hides them again.
     expect(await (await told({ metrics: true }, 'pages:read')).call('list_metrics')).toMatchObject({ status: 403 });
     const alone = await told({ metrics: true, dashboards: false }, 'pages:read');

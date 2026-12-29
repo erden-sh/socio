@@ -211,6 +211,9 @@ interface Reading {
     pin?: MetricPin;
 }
 
+/** Whether a balance is in it, whose value is only known now. */
+const hasLevel = (reads: readonly Reading[]) => reads.some(({ definition }) => definition.kind === 'balance');
+
 /** What a check is for, beyond the definition itself. */
 interface CheckFor {
     /** The metric it changes. */
@@ -725,7 +728,19 @@ export class Metrics {
         const reads = await this.reading(this.access(reader), def);
         const figures = await this.figures(reader, reads, how);
         const rows = def.kind === 'ratio' ? null : await this.rows(reader, def, how);
-        return { schema: METRICS_SCHEMA, unit, timeZone: this.ports.workspaceTimeZone(), at, ...figures, rows };
+        const { exclude, ...all } = def;
+        const whole = exclude?.length ? await this.figure(reader, all, { at, window: how.window }) : undefined;
+        const timeZone = this.ports.workspaceTimeZone();
+        return {
+            schema: METRICS_SCHEMA,
+            unit,
+            timeZone,
+            at,
+            ...figures,
+            ...(whole ? { withExcluded: whole.value } : {}),
+            ...(hasLevel(reads) ? { asOf: todayIn(timeZone, at) } : {}),
+            rows,
+        };
     }
 
     /**
@@ -765,7 +780,7 @@ export class Metrics {
         const timeZone = this.ports.workspaceTimeZone();
         const how = this.asked(body, at);
         const reads = await this.reading(access, def, shown.parts);
-        const asOf = reads.some(({ definition }) => definition.kind === 'balance') ? todayIn(timeZone, at) : undefined;
+        const asOf = hasLevel(reads) ? todayIn(timeZone, at) : undefined;
         if (asOf && (body.bucket || !containsDay(windowRange(how.window, asOf), asOf))) {
             throw new MetricError(
                 'This metric has a level in it, such as open orders, and only its value now is known. Ask for it without steps, and for a range that includes today or none.',

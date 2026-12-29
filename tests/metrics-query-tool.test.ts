@@ -105,7 +105,7 @@ it('says when it chose the dates, when they aren’t over, and when there is not
     expect(chosen).toMatchObject({ partial: true });
     expect(chosen).not.toHaveProperty('defaultRange');
     const none = await f.query(ALICE, 'gross_sales', { range: '2024-01-01..2024-01-31' });
-    expect(none).toMatchObject({ value: null, note: expect.stringMatching(/not zero/) });
+    expect(none).toMatchObject({ value: null, noValue: expect.stringMatching(/not zero/) });
     expect(none).not.toHaveProperty('shown');
 });
 

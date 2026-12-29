@@ -23,6 +23,7 @@ import type {
     AgentDataWrites,
     AgentDocsCatalog,
     AgentMetricReads,
+    AgentMetricWrites,
     AgentTokenResolver,
 } from './contract.js';
 import { AGENT_TOOL_SCOPES, agentMcpServer } from './mcp-tools.js';
@@ -110,8 +111,8 @@ export interface AgentMcpSources {
     readonly data?: AgentDataReads;
     /** The writing data tools' work (`dashboards:write`) and `list_views`; those tools are absent without it. */
     readonly writes?: AgentDataWrites;
-    /** The metric tools' reads (`data:read`), used only while their flags are on for the person. */
-    readonly metrics?: AgentMetricReads;
+    /** The metric tools' work (`data:read`, and `dashboards:write` to define one), used only while their flags are on for the person. */
+    readonly metrics?: AgentMetricReads & AgentMetricWrites;
 }
 
 /**

@@ -47,7 +47,13 @@ import {
     READ_IMAGES_MAX,
     READ_IMAGES_MAX_BYTES,
 } from './board.js';
-import type { AgentDataReads, AgentDataWrites, AgentDocsCatalog, AgentMetricReads } from './contract.js';
+import type {
+    AgentDataReads,
+    AgentDataWrites,
+    AgentDocsCatalog,
+    AgentMetricReads,
+    AgentMetricWrites,
+} from './contract.js';
 
 /** The scope each tool needs (CB-90); a grant lists only its own tools. */
 export const AGENT_TOOL_SCOPES = {
@@ -91,6 +97,8 @@ export const AGENT_TOOL_SCOPES = {
     list_metrics: 'data:read',
     read_metric: 'data:read',
     query_metric: 'data:read',
+    try_metric: 'data:read',
+    define_metric: 'dashboards:write',
 } as const satisfies Record<string, AgentScope>;
 export type AgentToolName = keyof typeof AGENT_TOOL_SCOPES;
 
@@ -274,8 +282,8 @@ export function agentMcpServer({
     data?: AgentDataReads;
     /** The writing data tools' work (`dashboards:write`) and `list_views`, CB-452 step 14b; none without it. */
     writes?: AgentDataWrites;
-    /** The metric tools' reads, only while their flags are on for the person: nothing names a metric without it. */
-    metrics?: AgentMetricReads;
+    /** The metric tools' work, only while their flags are on for the person: nothing names a metric without it. */
+    metrics?: AgentMetricReads & AgentMetricWrites;
     /** Whether the `dataset-views` flag is on for the person: the view tools are absent otherwise. */
     viewsOn?: boolean;
     /**
@@ -916,6 +924,16 @@ export function agentMcpServer({
     }
     if (metrics) {
         metricReadTools(tool, metrics, { kind: 'user', userId: person.id, agent: true });
+        const writer = { kind: 'user', userId: person.id, agent: { grantId: actor.grantId } } as const;
+        const { try_metric: tried, define_metric: define } = METRIC_TOOLS;
+        tool('try_metric', { description: tried.description, inputSchema: tried.input, annotations: READ }, (input) =>
+            metrics.try(writer, input),
+        );
+        tool(
+            'define_metric',
+            { description: define.description, inputSchema: define.input, annotations: WRITE },
+            (input) => metrics.define(writer, input),
+        );
     }
     contribute?.(server);
     return server;
