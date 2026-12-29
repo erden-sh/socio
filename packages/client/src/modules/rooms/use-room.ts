@@ -78,6 +78,8 @@ export function useRoomInvites(
     workspace: unknown,
 ) {
     const [invites, setInvites] = useState<RoomInvite[]>([]);
+    /** How the last read went; none yet: an empty list isn't known to be empty. */
+    const [outcome, setOutcome] = useState<'read' | 'failed'>();
     const reads = useRef(0);
     const load = useCallback(async () => {
         const read = (reads.current += 1);
@@ -89,13 +91,17 @@ export function useRoomInvites(
             const next = await roomsApi.invites();
             if (read === reads.current) {
                 setInvites(next);
+                setOutcome('read');
             }
         } catch {
             // The next workspace change reads them again.
+            if (read === reads.current) {
+                setOutcome('failed');
+            }
         }
     }, [on]);
     useEffect(() => {
         void load();
     }, [load, workspace]);
-    return { invites, reload: load };
+    return { invites, loaded: !on || !!outcome, failed: on && outcome === 'failed', reload: load };
 }

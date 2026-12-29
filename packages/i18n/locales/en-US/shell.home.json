@@ -24,5 +24,198 @@
     "empty": "Your first conversation will live here.",
     "empty-setup": "Set up text chat in Settings to start a conversation.",
     "whats-new": "What’s new",
-    "all-releases": "All releases"
+    "all-releases": "All releases",
+    "now": {
+        "greeting": "Hi, {{name}}",
+        "ask-label": "Ask {{socio}}",
+        "ask-placeholder": "Ask {{socio}} anything",
+        "ask-send": "Send",
+        "setup": "Set up text chat in Settings to ask a socio.",
+        "setup-member": "Text chat isn’t set up yet.",
+        "suggestions": "Suggestions",
+        "suggest": {
+            "help": "What can you help me with?",
+            "summarize": "Summarize what’s in {{space}}",
+            "draft": "Draft a page for {{space}}",
+            "schedule": "Set up a daily check for me"
+        },
+        "shortcuts": "Shortcuts",
+        "all": "All",
+        "all-more_one": "All · {{count, number}} more",
+        "all-more_other": "All · {{count, number}} more",
+        "all-title": "Everything you can open",
+        "unread_one": "{{count, number}} new turn",
+        "unread_other": "{{count, number}} new turns",
+        "chat": "Chat",
+        "page": "Page",
+        "room-kind": "Room",
+        "approval-kind": "Approval",
+        "invite-kind": "Room invitation",
+        "issue-kind": "Issue",
+        "untitled": "Untitled",
+        "quiet": "Nothing is waiting on you.",
+        "resume-empty": "Your recent chats and pages will show here.",
+        "assigned-empty": "No open issues are assigned to you.",
+        "upcoming-empty": "Nothing is scheduled.",
+        "more-approvals_one": "{{count, number}} more approval",
+        "more-approvals_other": "{{count, number}} more approvals",
+        "more-invites_one": "{{count, number}} more invitation",
+        "more-invites_other": "{{count, number}} more invitations",
+        "more-issues_one": "{{count, number}} more issue",
+        "more-issues_other": "{{count, number}} more issues",
+        "more-upcoming_one": "{{count, number}} more scheduled",
+        "more-upcoming_other": "{{count, number}} more scheduled",
+        "more-resume_one": "Show {{count, number}} more",
+        "more-resume_other": "Show {{count, number}} more",
+        "failed": "Some of this couldn’t load.",
+        "retry": "Try again",
+        "widget-failed": "This couldn’t load.",
+        "gone": "It was removed, or you no longer have access.",
+        "open-named": "Open {{name}}",
+        "no-pages": "No pages yet.",
+        "add": "Add",
+        "reset": "Reset to the default",
+        "newer": "Your Home was saved by a newer version of Socio, so it can’t be changed here.",
+        "save-failed": "Your Home couldn’t be saved. Your change is still here.",
+        "empty-home": "Your Home is empty. Add something.",
+        "place": {
+            "ask": {
+                "title": "Ask box",
+                "about": "Start a chat with your socio."
+            },
+            "shortcuts": {
+                "title": "Shortcuts",
+                "about": "Links to the places you choose."
+            },
+            "waiting": {
+                "title": "Waiting on you",
+                "about": "Approvals and Room invitations."
+            },
+            "resume": {
+                "title": "Pick up where you left off",
+                "about": "Recent chats, pages and unread Rooms."
+            },
+            "assigned-issues": {
+                "title": "Assigned to you",
+                "about": "Your open issues."
+            },
+            "upcoming": {
+                "title": "Coming up",
+                "about": "Your next scheduled runs."
+            },
+            "issue-chart": {
+                "title": "Your issues by status",
+                "about": "A small chart of your work."
+            },
+            "page": {
+                "title": "Page",
+                "about": "A page, kept in view."
+            },
+            "chat": {
+                "title": "Chat",
+                "about": "The latest of one chat."
+            },
+            "space": {
+                "title": "Space",
+                "about": "Its pages."
+            },
+            "link": {
+                "title": "Link",
+                "about": "Anywhere on the web."
+            }
+        },
+        "menu": {
+            "options": "{{name}}: options",
+            "third": "Third width",
+            "half": "Half width",
+            "two-thirds": "Two thirds",
+            "full": "Full width",
+            "left": "Move left",
+            "right": "Move right",
+            "up": "Move up",
+            "down": "Move down",
+            "earlier": "Move earlier",
+            "later": "Move later",
+            "rows_one": "Show {{count, number}}",
+            "rows_other": "Show {{count, number}}",
+            "remove": "Remove",
+            "remove-named": "Remove {{name}}",
+            "choose-shortcuts": "Choose shortcuts"
+        },
+        "size": {
+            "rows_one": "{{count, number}} row",
+            "rows_other": "{{count, number}} rows",
+            "width": "{{width, number}} wide",
+            "columns": "{{columns, number}} of 12"
+        },
+        "canvas": {
+            "zoom-in": "Zoom in",
+            "zoom-out": "Zoom out",
+            "fit": "Fit",
+            "percent": "{{percent, number}}%"
+        },
+        "mode": {
+            "group": "Layout",
+            "page": "Page",
+            "canvas": "Canvas"
+        },
+        "did": {
+            "added": "Added {{name}}",
+            "removed": "Removed {{name}}",
+            "moved": "Moved {{name}}",
+            "resized": "Resized {{name}}",
+            "changed": "Changed {{name}}",
+            "reset": "Reset",
+            "kept": "Kept",
+            "canvas": "Canvas",
+            "page-mode": "Page"
+        },
+        "gallery": {
+            "title": "Add to Home",
+            "drag": "Drag onto your Home",
+            "tap": "Tap + to add",
+            "close": "Close",
+            "add-named": "Add {{name}}",
+            "places": "Places",
+            "things": "Your things",
+            "link": "A link",
+            "link-address": "Link address",
+            "link-placeholder": "example.com/page",
+            "link-add": "Add",
+            "link-bad": "Enter a web address, like example.com."
+        },
+        "say": {
+            "label": "Tell {{socio}} how to arrange Home",
+            "placeholder": "Tell {{socio}} how you want Home…",
+            "arranging": "{{socio}} is arranging…",
+            "proposed": "Here is a change to your Home.",
+            "nothing": "Nothing on your Home changed.",
+            "failed": "That didn’t work. Try again.",
+            "keep": "Keep",
+            "undo": "Undo",
+            "ok": "OK"
+        },
+        "proposal": {
+            "title_one": "{{count, number}} proposed change to your Home",
+            "title_other": "{{count, number}} proposed changes to your Home",
+            "kept": "Your Home is changed.",
+            "failed": "Your Home couldn’t be saved.",
+            "open": "Open Home"
+        },
+        "chooser": {
+            "title": "Shortcuts",
+            "about": "Choose what shows and in what order. All always lists everything.",
+            "count": "How many show",
+            "count-all": "All chosen",
+            "count-option": "{{number, number}}",
+            "more": "Add",
+            "full": "At most {{count, number}}. Remove one to add another.",
+            "default": "Use the default list",
+            "earlier": "Move {{name}} earlier",
+            "later": "Move {{name}} later",
+            "remove": "Remove {{name}}",
+            "moved": "{{name}} is now {{position, number}} of {{total, number}}."
+        },
+        "did-not-fit": "Your Home is full, so that wasn’t added."
+    }
 }

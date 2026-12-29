@@ -43,7 +43,7 @@
     "apps": ["apps"],
     "apps:open": ["apps.open"],
     "shell:signed-out": ["shell.sign-in", "roles"],
-    "home": ["shell.home", "shell.dot-state", "modules.details"],
+    "home": ["shell.home", "shell.dot-state", "modules.details", "issues.terms"],
     "chat:thread": ["chat", "chat.trace", "chat.tools", "chat.menu"],
     "chat:dot": ["chat.composer", "chat.model", "chat.menu"],
     "chat:dot-home": ["chat.dot-home", "chat.menu", "shell.dot-state"],
