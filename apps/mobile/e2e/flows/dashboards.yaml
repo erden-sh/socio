@@ -43,6 +43,8 @@ name: dashboards
       text: '.*Acme sales.*'
     timeout: 30000
 - assertVisible:
+    id: dashboards-updated
+- assertVisible:
     id: dashboards-group-personal
 - assertVisible:
     text: '.*Ideas.*'

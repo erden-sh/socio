@@ -28,6 +28,7 @@ import type {
     ApprovalPolicyView,
     ApprovalsState,
     ApprovalStatus,
+    ApprovalAffects,
     ApprovalView,
     PendingApprovalResult,
 } from '@socio/shared/approvals';
@@ -125,6 +126,8 @@ export interface ApprovalHandler<P = unknown> {
      * and the person is not: an id to read more by. Socio's own words, no data.
      */
     forSocio?: (request: ApprovalRecord<P>) => string | undefined;
+    /** What a waiting request would touch, as its person sees it now (`ApprovalAffects`). */
+    affects?: (request: ApprovalRecord<P>) => Promise<ApprovalAffects>;
     /** Approved requests are used once through `consume` (see above). */
     consumable?: boolean;
     /**
