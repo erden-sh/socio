@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Context } from 'effect';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import type { AgentScope } from '@socio/shared/agents/scopes';
 
@@ -500,6 +500,45 @@ it('marks the buckets that are still filling', async () => {
     });
     expect(preview.value.rows).toHaveLength(2);
     expect(preview.value.partialRows).toEqual([1]);
+});
+
+it('says how many days count of a bucket the dates cut, at either end', async () => {
+    const f = await fixture();
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 11, 29, 15) });
+    try {
+        const days = await f.dataset(
+            'alice',
+            'Acme weeks',
+            ['2026-07-01', '2026-09-30', '2026-10-06', '2026-12-28'].map((day, id) => ({ id, amount: 1, day })),
+            [
+                { name: 'id', type: 'INTEGER', primaryKey: true },
+                { name: 'amount', type: 'REAL' },
+                { name: 'day', type: 'DATETIME' },
+            ],
+        );
+        const preview = async (bucket: string, between: [string, string]) => {
+            const { value } = await f.call('preview_query', {
+                spec: {
+                    source: { dataset: days, table: 'payments' },
+                    time: { field: 'day', bucket },
+                    window: { between },
+                    fill: false,
+                    measures: [{ name: 'total', op: 'sum', field: 'amount' }],
+                    timeZone: 'UTC',
+                },
+            });
+            return { rows: value.rows.length, partialRows: value.partialRows, partialDays: value.partialDays };
+        };
+        expect(await preview('week', ['2026-09-30', '2026-12-28'])).toEqual({
+            rows: 3,
+            partialRows: [0, 2],
+            partialDays: { 0: [{ days: 5, of: 7 }], 2: [{ days: 1, of: 7 }] },
+        });
+        // Whole periods, all over: nothing is marked.
+        expect(await preview('month', ['2026-07-01', '2026-10-31'])).toEqual({ rows: 3 });
+    } finally {
+        vi.useRealTimers();
+    }
 });
 
 it('keeps a dashboard comparison’s windows and which of them is still filling', async () => {

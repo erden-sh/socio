@@ -16,27 +16,38 @@ const PIECES =
 const TURN_MS = 8;
 
 /** What an address ends in, after the last `#` or `/`. */
-export const lastName = (iri: string) => /[^#/]*$/.exec(iri)![0];
+export const lastName = (iri: string) => iri.slice(Math.max(iri.lastIndexOf('#'), iri.lastIndexOf('/')) + 1);
 
-function nameOf(piece: string): string {
-    if (piece.startsWith('<')) {
-        return lastName(piece.slice(1, -1));
-    }
+/** Whether a statement ends with this piece: `\.` is a dot of its name. */
+const endsStatement = (piece: string) => piece.endsWith('.') && piece.at(-2) !== '\\';
+
+/** An address between its `<` and `>`, as it is meant. */
+const addressOf = (piece: string) =>
+    piece
+        .slice(1, -1)
+        .replace(/\\u([\dA-Fa-f]{4})|\\U([\dA-Fa-f]{8})/g, (_, short?: string, long?: string) =>
+            String.fromCodePoint(Math.min(Number.parseInt((short ?? long)!, 16), 0x10ffff)),
+        );
+
+/** A prefixed name after its prefix, as it is meant, or nothing. */
+function localName(piece: string): string {
     const colon = piece.indexOf(':');
-    return colon < 0
-        ? ''
-        : piece
-              .slice(colon + 1)
-              .replace(/\.+$/, '')
-              .replace(/\\(.)/g, '$1');
+    if (colon < 0) {
+        return '';
+    }
+    let end = piece.length;
+    while (end > colon + 1 && piece[end - 1] === '.' && piece[end - 2] !== '\\') {
+        end--;
+    }
+    return piece.slice(colon + 1, end).replace(/\\(.)/g, '$1');
 }
 
-/** Told of each piece; something to wait for when it has gone on long enough. */
+/** Told of each piece, and whether it is one that takes long: something to wait for when it has gone on long enough. */
 function turns() {
     let since = performance.now();
     let pieces = 0;
-    return () => {
-        if (++pieces % 500 || performance.now() - since <= TURN_MS) {
+    return (long = false) => {
+        if ((++pieces % 500 && !long) || performance.now() - since <= TURN_MS) {
             return undefined;
         }
         return setImmediate().then(() => {
@@ -46,38 +57,63 @@ function turns() {
 }
 
 /**
- * The names the files may declare, to tell a rule about a misspelled class from
- * one about a class that has nothing yet. Erden's own list has only what is an
- * `owl:Class`. In doubt a name is known: a note mustn't send someone after a
- * mistake that isn't there.
+ * Which of the `wanted` names the files know, to tell a rule about a misspelled class
+ * from one about a class that has nothing yet. Erden's own list has only what is an
+ * `owl:Class`. In doubt a name is known: a note mustn't send someone after a mistake
+ * that isn't there.
  *
- * Any name in the words, and among the rules one that something is said of: a target always ends its phrase.
+ * Any name in the words, and among the
+ * rules one that something is said of, as a target always ends its phrase.
  */
-export async function knownNames(files: Readonly<Record<string, string>>): Promise<Set<string>> {
+export async function knownNames(
+    files: Readonly<Record<string, string>>,
+    wanted: ReadonlySet<string>,
+): Promise<Set<string>> {
     const known = new Set<string>();
     const turn = turns();
-    for (const [file, turtle] of Object.entries(files)) {
+    for (const [file, turtle] of wanted.size ? Object.entries(files) : []) {
         if (!file.endsWith('.ttl')) {
             continue;
         }
         const rules = file.endsWith(ERDEN_SHAPES_SUFFIX);
+        /** Where a prefix's address goes on after its last `#` or `/`: the wanted names by what follows that. */
+        const byRest = new Map<string, Map<string, string>>();
+        const know = (piece: string) => {
+            const address = piece.startsWith('<');
+            const name = address ? addressOf(piece) : localName(piece);
+            const whole = address ? undefined : byRest.get(piece.slice(0, piece.indexOf(':') + 1))?.get(name);
+            for (const found of [lastName(name), whole]) {
+                if (found !== undefined && wanted.has(found)) {
+                    known.add(found);
+                }
+            }
+        };
+        /** The prefix a declaration is about, between its `@prefix` and its address. */
+        let declared: string | undefined;
         let before: string | undefined;
         for (const [piece] of turtle.matchAll(PIECES)) {
-            const others = turn();
+            // A prefix goes over all the wanted names.
+            const others = turn(declared !== undefined);
             if (others) {
                 await others;
             }
             if (piece.startsWith('#')) {
                 continue;
             }
+            if (declared !== undefined && piece.startsWith('<')) {
+                const tail = lastName(addressOf(piece));
+                const longer = tail ? [...wanted].filter((name) => name.startsWith(tail)) : [];
+                byRest.set(declared, new Map(longer.map((name) => [name.slice(tail.length), name])));
+            }
+            declared = before !== undefined && /^@?prefix$/i.test(before) ? piece : undefined;
             if (before !== undefined && !/^[;,()[\]{}.]/.test(piece)) {
-                known.add(nameOf(before));
+                know(before);
             }
             const named = !/^["';,()[\]{}]/.test(piece);
             if (named && !rules) {
-                known.add(nameOf(piece));
+                know(piece);
             }
-            before = named && !piece.endsWith('.') ? piece : undefined;
+            before = named && !endsStatement(piece) ? piece : undefined;
         }
     }
     return known;
@@ -124,16 +160,16 @@ export async function placesOf(
                 continue;
             }
             if (declares) {
-                prefixes.set(prefix!, piece.slice(1, -1));
+                prefixes.set(prefix!, addressOf(piece));
                 [declares, prefix, begins] = [false, undefined, true];
                 continue;
             }
             const colon = piece.indexOf(':');
             const address = piece.startsWith('<')
-                ? piece.slice(1, -1)
+                ? addressOf(piece)
                 : colon < 0 || /^["']/.test(piece)
                   ? undefined
-                  : (prefixes.get(piece.slice(0, colon + 1)) ?? '') + nameOf(piece);
+                  : (prefixes.get(piece.slice(0, colon + 1)) ?? '') + localName(piece);
             if (
                 address !== undefined &&
                 addresses.has(address) &&
@@ -144,7 +180,7 @@ export async function placesOf(
                 }
                 (begins ? said : named).set(address, { file, line });
             }
-            begins = piece.endsWith('.') && !/^["'<]/.test(piece);
+            begins = endsStatement(piece) && !/^["'<]/.test(piece);
         }
     }
     return new Map([...named, ...said]);
