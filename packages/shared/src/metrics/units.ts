@@ -136,9 +136,10 @@ export function checkMetricUnits(def: MetricDefinition, settings: readonly Field
  * A ratio's unit from the two metric versions it pins, or what is wrong
  * between them; a part that can't be found is left out. Like over like is
  * a percentage, money over anything else is that money (an average order),
- * and the rest is a plain number. A flow over a balance is fine
- * (sales per unit of stock): over a range, the flow is its sum and the
- * balance its last value.
+ * and the rest is a plain number. `shownAs` picks between the percentage
+ * and the number (3.2 orders per customer, not 320%). A flow over a
+ * balance is fine (sales per unit of stock): over a range, the flow is its
+ * sum and the balance its last value.
  */
 export function checkRatioParts(
     def: MetricDefinition,
@@ -190,9 +191,21 @@ export function checkRatioParts(
             );
         }
     }
+    if (def.shownAs && a?.unit === 'money' && b && b.unit !== 'money') {
+        problems.push(
+            coded(
+                '$.shownAs',
+                'shown_as_money',
+                'This ratio is an amount of money, so it’s shown as one: take "shownAs" out.',
+            ),
+        );
+    }
     if (problems.length || !a || !b) {
         return { ok: false, problems };
     }
-    const unit: MetricUnit = a.unit === b.unit ? { unit: 'percent' } : a.unit === 'money' ? a : { unit: 'number' };
+    const unit: MetricUnit =
+        a.unit === 'money' && b.unit !== 'money'
+            ? a
+            : { unit: def.shownAs ?? (a.unit === b.unit ? 'percent' : 'number') };
     return { ok: true, unit, problems: [] };
 }

@@ -120,6 +120,37 @@ describe('units', () => {
         expect(unit(number, count)).toEqual({ unit: 'number' });
     });
 
+    it('shows a ratio as its author says, unless it is money', () => {
+        const count: MetricUnit = { unit: 'count' };
+        const usd: MetricUnit = { unit: 'money', basis: 'collected', currency: 'USD', minorUnits: true };
+        const definition = passing(buyers);
+        const unit = (a: MetricUnit, b: MetricUnit, shownAs?: string) => {
+            const ratio = passing(refundRate, (d) => {
+                Object.assign(d.numerator, { metric: 'buyers', version: 1 });
+                Object.assign(d.denominator, { metric: 'buyers', version: 1 });
+                if (shownAs) {
+                    d.shownAs = shownAs;
+                }
+            });
+            const part = { definition, version: 1 };
+            const checked = checkRatioParts(ratio, {
+                numerator: { ...part, unit: a },
+                denominator: { ...part, unit: b },
+            });
+            return checked.ok ? checked.unit : checked.problems.map((p) => `${p.path} ${p.code}`);
+        };
+        // Orders per customer is 3.2, not 320%; a conversion rate needs no word.
+        expect(unit(count, count, 'number')).toEqual({ unit: 'number' });
+        expect(unit(count, count)).toEqual({ unit: 'percent' });
+        expect(unit({ unit: 'number' }, count, 'percent')).toEqual({ unit: 'percent' });
+        expect(unit(usd, usd, 'number')).toEqual({ unit: 'number' });
+        // An average order is money.
+        expect(unit(usd, count)).toEqual(usd);
+        for (const shownAs of ['percent', 'number']) {
+            expect(unit(usd, count, shownAs)).toEqual(['$.shownAs shown_as_money']);
+        }
+    });
+
     it('never sums a percentage', () => {
         const share: FieldSetting[] = [{ column: 'amount_cents', kind: 'percent' }];
         for (const make of [netSales, openOrders]) {
