@@ -391,17 +391,22 @@ describe('the blocks', () => {
         expect(health.kind === 'status' && en(health.pill)).toBe('1 check can’t run');
     });
 
-    it('words a share with its limit, or why it has none', () => {
+    it('words a share or a newest date with its limit, or why it has none', () => {
         const base = { name: 'a', label: 'Payments have a region', at: 0 };
         const share = { ...base, status: 'fail' as const, share: 14 / 124, max: 0.02, rows: 124, unmatched: 14 };
         expect(en(checkLine(share))).toBe('11.3% of 124 rows don’t meet this. The limit is 2%.');
         expect(en(checkLine({ ...share, whole: { value: 500 } }))).toBe(
             '11.3% of 500 doesn’t meet this. The limit is 2%.',
         );
-        const unknown = (reasonCode: 'nothing_to_check' | 'mixed_signs') =>
+        const unknown = (reasonCode: 'nothing_to_check' | 'mixed_signs' | 'no_dates') =>
             en(checkLine({ ...base, status: 'unknown', reasonCode }));
         expect(unknown('nothing_to_check')).toBe('There are no rows or amounts to check.');
         expect(unknown('mixed_signs')).toContain('negative');
+        expect(unknown('no_dates')).toBe('No row it checks has a date up to today.');
+        const fresh = { ...base, status: 'fail' as const, newest: '2026-12-26', limit: '2026-12-27', unmatched: 1 };
+        expect(en(checkLine(fresh))).toBe(
+            'The newest row is from Dec 26, 2026. It must be from Dec 27, 2026 or later.',
+        );
         const gaps = byName(
             blocks({ ...salesRun, checks: salesRun.checks.map((c) => ({ ...share, name: c.name, label: 'Gap' })) }),
             'checks',

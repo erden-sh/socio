@@ -28,6 +28,7 @@ import {
     isCalendarDate,
     NAMED_WINDOWS,
     queryWindow,
+    RELATIVE_UNITS,
     SPEC_NAME,
     specPath,
     type SpecProblem,
@@ -450,7 +451,21 @@ export const shareCheck = z
             .strict(),
     })
     .strict();
-export const dashboardCheck = z.union([compareCheck, countCheck, shareCheck]);
+/** Whether the newest value of a date field, up to today, is recent enough. */
+export const freshCheck = z
+    .object({
+        ...checkBase,
+        fresh: z
+            .object({
+                source: dashboardName,
+                field: z.unknown(),
+                within: z.object({ count: z.number().int().min(1).max(366), unit: z.enum(RELATIVE_UNITS) }).strict(),
+                filter: z.unknown().optional(),
+            })
+            .strict(),
+    })
+    .strict();
+export const dashboardCheck = z.union([compareCheck, countCheck, shareCheck, freshCheck]);
 export type DashboardCheck = z.infer<typeof dashboardCheck>;
 
 /** The checks that must pass before a definition goes live. */
@@ -458,9 +473,9 @@ export const blockingChecks = (def: Pick<DashboardDefinition, 'checks'>) =>
     (def.checks ?? []).filter((check) => check.onFail === 'block');
 
 /**
- * A check as clients from before `onFail` and `share` read it: they parse
+ * A check as clients from before `onFail`, `share` and `fresh` read it: they parse
  * checks strictly and drop one they don't know. `onFail` is left out, and a
- * `share` becomes a whole `count` check with its name and label. No client
+ * `share` or `fresh` becomes a whole `count` check with its name and label. No client
  * works out a check: the run answers its result, so the stand-in's `expect`
  * is only what the shape needs.
  */
@@ -468,16 +483,16 @@ function readerCheck(check: unknown): unknown {
     if (!check || typeof check !== 'object') {
         return check;
     }
-    const share = Object.hasOwn(check, 'share') ? (check as { share: unknown }).share : undefined;
-    if (!Object.hasOwn(check, 'onFail') && !share) {
-        return check;
+    const { onFail, share, fresh, ...rest } = check as Record<string, unknown>;
+    if (share) {
+        const { of: _of, max: _max, ...count } = share as Record<string, unknown>;
+        return { ...rest, count: { ...count, expect: { lte: 0 } } };
     }
-    const { onFail: _onFail, share: _share, ...rest } = check as Record<string, unknown>;
-    if (!share) {
-        return rest;
+    if (fresh) {
+        const { field, within: _within, ...count } = fresh as Record<string, unknown>;
+        return { ...rest, count: { ...count, where: { field, op: 'is_not_empty' }, expect: 'zero' } };
     }
-    const { of: _of, max: _max, ...count } = share as Record<string, unknown>;
-    return { ...rest, count: { ...count, expect: { lte: 0 } } };
+    return onFail === undefined ? check : rest;
 }
 
 /**
@@ -566,6 +581,7 @@ const INNER_FIELD_HELP: Record<string, string> = {
     visibleWhen: 'When the callout shows; always, without it.',
     showExcluded: 'Show the unverified figures left out of the total, as their own row.',
     share: 'How much of the data has a problem, as a share, and the most allowed.',
+    fresh: 'Whether the newest value of a date field is recent enough.',
     severity: '"info" lists the check under known gaps; it never fails the status.',
     onFail: '"block" stops publishing, and saves of a published dashboard, until the check passes; "mark" (the default) stops nothing.',
 };
@@ -580,6 +596,12 @@ const CHECK_FIELD_HELP: Record<string, Record<string, string>> = {
         filter: 'The rows to look at; all without it.',
         time: 'The date field the window reads.',
         window: 'The dates to look at; all without it.',
+    },
+    fresh: {
+        source: 'The source to read, by its name in "sources".',
+        field: 'A date, or date and time, field. Dates after today are ignored.',
+        within: 'How old the newest value may be. For a date, 1 day accepts today and yesterday; for a date and time, the same time yesterday or later.',
+        filter: 'The rows to look at; all without it.',
     },
 };
 /** Adds each field's words to every `properties` in the schema. `inner`: the words of the fields further in. */
@@ -1038,7 +1060,7 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
  * (`checks[i].compare.left`, `checks[i].count`) and `own`, which moves a
  * problem's path from the measures the query is made of to what the author
  * wrote: `measure` for a comparison, `where` (or the count) for a count,
- * `where` or `of` for a share. Undefined for a problem another measure of
+ * `where` or `of` for a share, `field` for a newest date. Undefined for a problem another measure of
  * the same query reports.
  */
 export function checkSides(check: DashboardCheck, i: number) {
@@ -1069,6 +1091,13 @@ export function checkSides(check: DashboardCheck, i: number) {
                         ? `${at}.of${rest}`
                         : undefined;
             }
+            if (side === 'fresh') {
+                // The time field reports a field that isn't a date; the measure, only one that isn't a name.
+                const path = problemPath
+                    .replace(`${at}.time.field`, `${at}.field`)
+                    .replace(`${at}.measures[0].field`, `${at}.field`);
+                return path.startsWith(`${at}.measures`) ? undefined : path;
+            }
             return problemPath.replace(`${at}.measures[0]`, `${at}.measure`);
         };
         return { side, path, own, query: checkQuery(check, side) };
@@ -1081,16 +1110,30 @@ export function bindingRefs(text: string): string[] {
 }
 
 /** The figures a check's binding can name. */
-export const CHECK_FIGURES = ['left', 'right', 'difference', 'tolerance', 'rows', 'unmatched', 'share', 'max'] as const;
+export const CHECK_FIGURES = [
+    'left',
+    'right',
+    'difference',
+    'tolerance',
+    'rows',
+    'unmatched',
+    'share',
+    'max',
+    'newest',
+    'limit',
+] as const;
 
 /** Figures for a message, in English (clients translate the codes): "left", "right" or "difference". */
 const figureList = (names: readonly string[]) =>
     listFormat({ type: 'disjunction' }, 'en-US').format(names.map((n) => `"${n}"`));
 
-/** The figures a check answers: a comparison's sides and difference, a count's rows, or a share, its limit and its rows. */
+/** The figures a check answers: a comparison's sides and difference, a count's rows, a share, its limit and its rows, or the newest date and the oldest allowed. */
 export function checkFigures(check: DashboardCheck): readonly string[] {
     if ('compare' in check) {
         return ['left', 'right', 'difference', 'tolerance'];
+    }
+    if ('fresh' in check) {
+        return ['newest', 'limit'];
     }
     return 'count' in check ? ['rows', 'unmatched'] : ['share', 'max', 'rows', 'unmatched'];
 }

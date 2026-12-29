@@ -4,6 +4,7 @@
  * block is unverified, whether a callout shows or a tile warns, and the
  * figures a text binds. Pure functions over the run's answers.
  */
+import { addUnits, offsetAt, todayIn, wallInstant } from '../dataset-query/dates.js';
 import type { SpecResult } from '../dataset-query/result.js';
 import { numberFormat } from '../locale.js';
 
@@ -11,6 +12,7 @@ import {
     columnOf,
     formatFigure,
     formatLimit,
+    formatMoment,
     formatShare,
     overLimit,
     tileFigure,
@@ -44,6 +46,9 @@ export interface CheckFigures {
     part?: number | null;
     lowest?: number | null;
     highest?: number | null;
+    /** A date field's newest value, as a day (`YYYY-MM-DD`) or an instant (ms), and the zone to read it in. */
+    newest?: string | number | null;
+    timeZone?: string;
 }
 
 /** The difference a comparison allows: the larger of `abs` and `rel` of the larger side. */
@@ -103,6 +108,15 @@ export function evaluateCheck(
                 : 'fail';
         return { ...base, status, left, right, difference, tolerance };
     }
+    if ('fresh' in check) {
+        if (typeof figures.newest === 'string' || typeof figures.newest === 'number') {
+            return { ...base, ...freshResult(check.fresh.within, figures.newest, figures.timeZone ?? 'UTC', at) };
+        }
+        // Its query failed, which the runner explains, or no row has a date.
+        return extra.reasonCode
+            ? unknown()
+            : { ...unknown(), reasonCode: 'no_dates', reason: 'No row it checks has a date up to today.' };
+    }
     const { rows, unmatched } = figures;
     if (typeof unmatched !== 'number' || !Number.isFinite(unmatched)) {
         return unknown();
@@ -157,6 +171,46 @@ function shareResult(
         rows,
         unmatched,
         ...(sum ? { whole: { value: whole, ...(column ? { column } : {}) } } : {}),
+    };
+}
+
+/** The earliest instant shown: dates are read from the year 100 on (a day in, so every zone shows that year). */
+const EARLIEST = Date.UTC(100, 0, 2);
+
+/** An instant as the zone's clock shows it, with its offset: `2026-12-26T21:35:00-05:00`. */
+function zonedTime(at: number, timeZone: string) {
+    const offset = offsetAt(at, timeZone);
+    const minutes = Math.round(Math.abs(offset) / 60_000);
+    const two = (n: number) => String(n).padStart(2, '0');
+    return `${new Date(at + offset).toISOString().slice(0, 19)}${offset < 0 ? '-' : '+'}${two(Math.floor(minutes / 60))}:${two(minutes % 60)}`;
+}
+
+/**
+ * Whether the newest value is within the limit, in the dashboard's zone. A
+ * day is compared by the calendar: within 1 day is today or yesterday. A
+ * date and time is compared with the clock time now, that many units back,
+ * from the start of that minute: people read both to the minute, so one that
+ * fails always reads as earlier than the limit.
+ */
+function freshResult(
+    { count, unit }: Extract<DashboardCheck, { fresh: unknown }>['fresh']['within'],
+    newest: string | number,
+    timeZone: string,
+    at: number,
+): Pick<DashboardCheckResult, 'status'> & Partial<DashboardCheckResult> {
+    const day = addUnits(todayIn(timeZone, at), unit, -count);
+    const oldest =
+        typeof newest === 'number' ? wallInstant(`${day}T${zonedTime(at, timeZone).slice(11, 16)}`, timeZone)! : day;
+    const pass = newest >= oldest;
+    // A number stored as a date can be any year: one before the calendar's text begins reads as its first.
+    const text = (value: string | number) =>
+        typeof value === 'number' ? zonedTime(Math.max(value, EARLIEST), timeZone) : value;
+    return {
+        status: pass ? 'pass' : 'fail',
+        newest: text(newest),
+        limit: text(oldest),
+        rows: 1,
+        unmatched: pass ? 0 : 1,
     };
 }
 
@@ -239,7 +293,9 @@ export function bindingsFor(markdown: string, answers: DashboardFigures): Record
             const check = checkOf(answers, rest[0]!);
             const field = rest[1] as (typeof CHECK_FIGURES)[number];
             const value = check && (CHECK_FIGURES as readonly string[]).includes(field) ? check[field] : undefined;
-            if (typeof value === 'number') {
+            if (typeof value === 'string') {
+                out[ref] = formatMoment(value);
+            } else if (typeof value === 'number') {
                 out[ref] =
                     field === 'rows' || field === 'unmatched'
                         ? numberFormat({ maximumFractionDigits: 0 }).format(value)

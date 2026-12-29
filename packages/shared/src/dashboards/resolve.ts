@@ -459,15 +459,17 @@ export function blockQueryProblems(
 }
 
 /** The queries a check needs, by name: a comparison's two, or the one its kind names. */
-export type CheckSideName = 'left' | 'right' | 'count' | 'share';
+export type CheckSideName = 'left' | 'right' | 'count' | 'share' | 'fresh';
 export const checkSideNames = (check: DashboardCheck): readonly CheckSideName[] =>
-    'compare' in check ? ['left', 'right'] : 'count' in check ? ['count'] : ['share'];
+    'compare' in check ? ['left', 'right'] : 'count' in check ? ['count'] : 'share' in check ? ['share'] : ['fresh'];
 
 /**
  * A check's side as a block query: one measure, named `value`; `rows` and
  * `unmatched` for a count. A share has both, and for a field's sum also the
  * `whole`, the `part` of it that matches, and the `lowest` and `highest`
- * amounts, which tell whether the amounts have one sign.
+ * amounts, which tell whether the amounts have one sign. A newest date is
+ * the latest up to today; its field is also the query's time field, which
+ * must be a date.
  */
 export function checkQuery(check: DashboardCheck, side: CheckSideName): SourceQuery {
     const reads = (c: { source: string; filter?: unknown; time?: unknown; window?: unknown }, measures: unknown[]) => ({
@@ -480,6 +482,11 @@ export function checkQuery(check: DashboardCheck, side: CheckSideName): SourceQu
     if ('compare' in check) {
         const s = check.compare[side === 'right' ? 'right' : 'left'];
         return reads(s, [{ name: 'value', ...s.measure }]);
+    }
+    if ('fresh' in check) {
+        const { field } = check.fresh;
+        const where = { field, op: 'on_or_before', value: 'today' };
+        return reads({ ...check.fresh, time: { field } }, [{ name: 'newest', op: 'max', field, where }]);
     }
     const c = 'count' in check ? check.count : check.share;
     const rows = [

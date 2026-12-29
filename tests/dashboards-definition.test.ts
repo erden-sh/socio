@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { dashboardDetailBody, dashboardRunBody, dashboardStateBody } from '@socio/shared/dashboards/api';
-import { formatLimit, formatShare } from '@socio/shared/dashboards/blocks';
+import { formatLimit, formatMoment, formatShare } from '@socio/shared/dashboards/blocks';
 import {
     DASHBOARD_SCHEMA_PATH,
     dashboardDefinitionJsonSchema,
@@ -1168,9 +1168,100 @@ describe('a share check', () => {
         expect(shape.properties.of.anyOf ?? shape.properties.of.oneOf).toContainEqual(
             expect.objectContaining({ required: ['op', 'field'] }),
         );
+        const { fresh } = kinds.find((k: Json) => k.properties.fresh).properties;
+        for (const [name, property] of Object.entries<Json>({ fresh, ...fresh.properties })) {
+            expect(property.description, name).toBeTruthy();
+        }
         // The words of a share's fields stay in it.
         const count = kinds.find((k: Json) => k.properties.count).properties.count;
         expect(count.properties.where.description).toBeUndefined();
         expect(shape.description).toContain('share');
+    });
+});
+
+describe('a fresh check', () => {
+    const check = (within: object, extra: object = {}) =>
+        ({
+            name: 'up_to_date',
+            label: 'Orders are up to date',
+            fresh: { source: 'orders', field: 'paid_on', within, ...extra },
+        }) as DashboardCheck;
+    const day = { count: 1, unit: 'day' };
+    const run = (within: object, newest: string | number | null, at: string, timeZone = 'America/New_York') =>
+        evaluateCheck(check(within), { newest, timeZone }, Date.parse(at));
+
+    it('is checked where the author wrote it', () => {
+        const paths = (c: DashboardCheck) =>
+            checkDashboardDefinition(json({ ...sales(), checks: [...sales().checks!, c] })).problems.map((p) => p.path);
+        expect(paths(check(day))).toEqual([]);
+        expect(new Set(paths(check(day, { field: 3 })))).toEqual(new Set(['$.checks[3].fresh.field']));
+        expect(new Set(paths(check(day, { field: { coalesce: ['a', 'b'] } })))).toEqual(
+            new Set(['$.checks[3].fresh.field']),
+        );
+        expect(paths(check({ count: 1, unit: 'hour' }))).toEqual(['$.checks[3].fresh.within.unit']);
+        expect(paths(check({ count: 0, unit: 'day' }))).toEqual(['$.checks[3].fresh.within.count']);
+    });
+
+    it('reads a date by the calendar, in the dashboard’s zone', () => {
+        // 03:00 UTC on the 28th is still the 27th in New York.
+        const at = '2026-12-28T03:00:00Z';
+        expect(run(day, '2026-12-26', at)).toMatchObject({ status: 'pass', newest: '2026-12-26', limit: '2026-12-26' });
+        expect(run(day, '2026-12-26', at, 'UTC')).toMatchObject({ status: 'fail', limit: '2026-12-27' });
+        expect(run({ count: 1, unit: 'month' }, '2026-02-28', '2026-03-31T12:00:00Z').status).toBe('pass');
+        expect(run({ count: 1, unit: 'quarter' }, '2026-09-27', '2026-12-28T12:00:00Z').status).toBe('fail');
+        // The result an older client draws as a count.
+        expect(run(day, '2026-12-25', at)).toMatchObject({ rows: 1, unmatched: 1 });
+        expect(run(day, '2026-12-26', at)).toMatchObject({ rows: 1, unmatched: 0 });
+    });
+
+    it('reads a date and time by the clock, across a clock change', () => {
+        const at = '2026-12-28T15:00:00Z';
+        expect(run(day, Date.parse('2026-12-27T15:00:00Z'), at)).toMatchObject({
+            status: 'pass',
+            newest: '2026-12-27T10:00:00-05:00',
+            limit: '2026-12-27T10:00:00-05:00',
+        });
+        expect(run(day, Date.parse('2026-12-27T14:59:59Z'), at).status).toBe('fail');
+        expect(run(day, -8.64e15, at)).toMatchObject({ status: 'fail', newest: expect.stringMatching(/^0100-01-01T/) });
+        // The limit is a whole minute, as people read it: what fails always reads as earlier.
+        const late = '2026-12-28T15:00:30.900Z';
+        expect(run(day, Date.parse('2026-12-27T15:00:00Z'), late)).toMatchObject({
+            status: 'pass',
+            limit: '2026-12-27T10:00:00-05:00',
+        });
+        const missed = run(day, Date.parse('2026-12-27T14:59:59.999Z'), late);
+        expect(missed.status).toBe('fail');
+        expect([missed.newest!, missed.limit!].map((time) => formatMoment(time).replace(/\u202f/g, ' '))).toEqual([
+            'Dec 27, 2026, 9:59 AM',
+            'Dec 27, 2026, 10:00 AM',
+        ]);
+        // 10:00 on March 8, 2026 is 23 hours after 10:00 on the 7th.
+        expect(run(day, 0, '2026-03-08T14:00:00Z').limit).toBe('2026-03-07T10:00:00-05:00');
+        expect(run(day, 0, at, 'Asia/Kolkata').limit).toBe('2026-12-27T20:30:00+05:30');
+    });
+
+    it('is unknown without a date, or for the reason its query gave', () => {
+        expect(run(day, null, '2026-12-28T15:00:00Z')).toMatchObject({ status: 'unknown', reasonCode: 'no_dates' });
+        expect(evaluateCheck(check(day), { newest: null }, 1, { reasonCode: 'no_access' }).reasonCode).toBe(
+            'no_access',
+        );
+    });
+
+    it('binds its dates, and goes to a reader as a whole count check', () => {
+        setActiveLocale('en-US');
+        const text = '{{ check.up_to_date.newest }}; {{ check.up_to_date.limit }}';
+        const figures = (result: ReturnType<typeof run>) =>
+            Object.values(bindingsFor(text, { results: {}, checks: [result] })).map((s) => s.replace(/\u202f/g, ' '));
+        const at = '2026-12-28T15:00:00Z';
+        expect(figures(run(day, '2026-12-25', at))).toEqual(['Dec 25, 2026', 'Dec 27, 2026']);
+        expect(figures(run(day, Date.parse(at), at))).toEqual(['Dec 28, 2026, 10:00 AM', 'Dec 27, 2026, 10:00 AM']);
+        const filter = { field: 'region', op: 'is_not_empty' };
+        const read = readerForm({ checks: [{ ...check(day, { filter }), onFail: 'block' }] }) as { checks: Json[] };
+        expect(read.checks[0]).toEqual({
+            name: 'up_to_date',
+            label: 'Orders are up to date',
+            count: { source: 'orders', filter, where: { field: 'paid_on', op: 'is_not_empty' }, expect: 'zero' },
+        });
+        expect(countCheck.omit({ onFail: true }).safeParse(read.checks[0]).success).toBe(true);
     });
 });

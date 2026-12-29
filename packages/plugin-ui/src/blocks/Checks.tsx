@@ -4,6 +4,7 @@ import { Trans, useTranslation } from '@socio/i18n/react';
 import {
     formatFigure,
     formatLimit,
+    formatMoment,
     formatShare,
     worstStatus,
     type CheckResult,
@@ -103,6 +104,16 @@ export function ChecksCard({
                                             }}
                                             components={{ b: <b /> }}
                                         />
+                                    ) : check.newest !== undefined && check.limit !== undefined ? (
+                                        <Trans
+                                            t={t}
+                                            i18nKey="blocks:checks.fresh"
+                                            values={{
+                                                newest: formatMoment(check.newest),
+                                                limit: formatMoment(check.limit),
+                                            }}
+                                            components={{ b: <b /> }}
+                                        />
                                     ) : check.share !== undefined && check.max !== undefined ? (
                                         <Trans
                                             t={t}
@@ -190,6 +201,8 @@ function reasonText(t: (key: string, options?: Record<string, unknown>) => strin
             return t('blocks:checks.reason_query_failed');
         case 'nothing_to_check':
             return t('blocks:checks.reason_nothing_to_check');
+        case 'no_dates':
+            return t('blocks:checks.reason_no_dates');
         case 'mixed_signs':
             return t('blocks:checks.reason_mixed_signs');
         default:

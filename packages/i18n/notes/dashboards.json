@@ -51,6 +51,7 @@
     "page.parameters": "Accessible name of the row of controls above a dashboard (period, basis, region …).",
     "page.gap": "An informational check under \"Known gaps\": the check's name and how many rows it found.",
     "page.gap-share": "An informational check under \"Known gaps\": the check's name and how much of the data it found, as a percentage.",
+    "page.gap-fresh": "An informational check under \"Known gaps\": the check's name and the date of the newest row, already formatted.",
     "page.vs": "After a change on a figure: \"↑ 8.6% vs previous year\". {{window}} is one of the versus.* words.",
     "window.ytd": "A period choice: from January 1 to today.",
     "window.previous_year": "A period choice: last calendar year.",
