@@ -42,6 +42,8 @@ export type StoredDashboardSummary = Omit<StoredDashboard, 'definition' | 'metri
 export interface StoredDashboardOutline {
     /** The definition's `description`. */
     description: unknown;
+    /** 1 when the definition names metrics. */
+    usesMetrics: unknown;
     /** The definition's `layout.rows`, as JSON text. */
     layout: unknown;
     /** Each block's `type` by its name, as a JSON object's text. */
@@ -58,7 +60,7 @@ export type DashboardMove = Exclude<DashboardEvent, 'published'>;
 
 /** Dashboards' storage (CB-452). Writes are units of work; every update names the version it starts from. */
 export interface DashboardRepository {
-    /** A live (not deleted) dashboard. */
+    /** A live (not deleted) dashboard, its definition without `$schema` (`withoutSchemaRef`). */
     get(id: string): Promise<StoredDashboard | undefined>;
     /** Live dashboards that are personal to `userId`, made for them, or in one of `spaceIds`. */
     candidates(userId: string, spaceIds: readonly string[]): Promise<StoredDashboardListing[]>;
@@ -74,13 +76,15 @@ export interface DashboardRepository {
     /**
      * The definition saved as `baseVersion + 1`, with its version row; false
      * when it is no longer at `baseVersion`, or, with `draftOnly`, no longer
-     * a draft (published since it was read).
+     * a draft (published since it was read). `unchanged`: the same definition
+     * again, under the same conditions, which makes no version; written only
+     * so that a `$schema` an unreleased build stored goes.
      */
     save(
         id: string,
         change: Pick<StoredDashboard, 'title' | 'definition' | 'metrics' | 'updatedBy' | 'updatedAt' | 'updatedVia'>,
         baseVersion: number,
-        options?: { draftOnly?: boolean },
+        options?: { draftOnly?: boolean; unchanged?: boolean },
     ): Promise<boolean>;
     /**
      * A draft published by `by` at `at` as version `baseVersion + 1` (a history

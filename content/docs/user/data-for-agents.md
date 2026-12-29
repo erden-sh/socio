@@ -154,7 +154,7 @@ A `datetime` field may be stored as a date and time, as milliseconds since 1970,
 
 ## The dashboard definition, schema 1
 
-A definition is JSON with `"schema": 1` and `"$schema": "/api/dashboards/schema/1.json"` (the JSON Schema this server serves; a save adds it when you leave it out, and an earlier definition without it still loads). Unknown keys are refused, and so is a block type or enum value this server doesn't know. A definition never holds rows or SQL.
+A definition is JSON with `"schema": 1`. Its JSON Schema is at `/api/dashboards/schema/1.json`; you may name that in `"$schema"`, but a saved dashboard leaves it out. Unknown keys are refused, and so is a block type or enum value this server doesn't know. A definition never holds rows or SQL.
 
 | Key           | Holds                                                                                           |
 | ------------- | ----------------------------------------------------------------------------------------------- |

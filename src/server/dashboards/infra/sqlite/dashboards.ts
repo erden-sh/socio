@@ -2,6 +2,7 @@ import { and, asc, count, desc, eq, inArray, isNotNull, isNull, or, sql, type SQ
 
 import type { SqliteData } from '@socio/data/open';
 import { DASHBOARD_EVENTS, type DashboardEvent, type DashboardState } from '@socio/shared/dashboards/api';
+import { withoutSchemaRef } from '@socio/shared/dashboards/definition';
 
 import {
     viaOf,
@@ -31,6 +32,8 @@ const { definition: _definition, ...summaryColumns } = {
     updatedVia: d.updatedVia,
     publishedAt: d.publishedAt,
 };
+/** The stored definition without a `$schema` (`withoutSchemaRef`). */
+const withoutRef = sql`json_remove(${d.definition}, ${'$."$schema"'})`;
 const columns = {
     ...summaryColumns,
     definition: d.definition,
@@ -45,6 +48,7 @@ const columns = {
  */
 const outlineColumns = {
     description: sql<unknown>`json_extract(${d.definition}, '$.description')`,
+    usesMetrics: sql<unknown>`json_type(${d.definition}, '$.metrics') IS NOT NULL`,
     layout: sql<unknown>`json_extract(${d.definition}, '$.layout.rows')`,
     // A block or source that isn't an object (a string, a number) has no type or dataset: json_each
     // answers it as its raw value, which isn't JSON text, so only an object's value is read.
@@ -80,7 +84,11 @@ export class SqliteDashboards implements DashboardRepository {
         }
         const { metrics, ...dashboard } = row;
         const saved = JSON.parse(metrics) as SavedMetric[];
-        return { ...dashboard, ...(saved.length ? { metrics: saved } : {}) } as StoredDashboard;
+        return {
+            ...dashboard,
+            definition: withoutSchemaRef(dashboard.definition),
+            ...(saved.length ? { metrics: saved } : {}),
+        } as StoredDashboard;
     }
 
     /** The metrics the definition saved in this unit names, in place of those of the one before. */
@@ -153,19 +161,22 @@ export class SqliteDashboards implements DashboardRepository {
             ...change
         }: Pick<StoredDashboard, 'title' | 'definition' | 'metrics' | 'updatedBy' | 'updatedAt' | 'updatedVia'>,
         baseVersion: number,
-        { draftOnly = false }: { draftOnly?: boolean } = {},
+        { draftOnly = false, unchanged = false }: { draftOnly?: boolean; unchanged?: boolean } = {},
     ) {
         return this.write('save dashboard', async () => {
             const version = baseVersion + 1;
             const { changes } = await this.db
                 .update(d)
-                .set({ ...change, version })
+                .set(unchanged ? { definition: change.definition } : { ...change, version })
                 .where(
                     and(live(id), eq(d.version, baseVersion), ...(draftOnly ? [eq(d.status, 'draft' as const)] : [])),
                 )
                 .run();
             if (Number(changes) === 0) {
                 return false;
+            }
+            if (unchanged) {
+                return true;
             }
             await this.keepMetrics(id, metrics);
             await this.db
@@ -204,7 +215,7 @@ export class SqliteDashboards implements DashboardRepository {
             const version = baseVersion + 1;
             const { changes } = await this.db
                 .update(d)
-                .set({ ...change, updatedAt: at, updatedBy: by, updatedVia: null, version })
+                .set({ ...change, definition: withoutRef, updatedAt: at, updatedBy: by, updatedVia: null, version })
                 .where(and(live(id), from, eq(d.version, baseVersion)))
                 .run();
             if (Number(changes) === 0) {

@@ -47,6 +47,7 @@ import {
     type ShareDashboardBody,
     type MoveDashboardBody,
     type PublishDashboardBody,
+    type UpdateDashboardBody,
 } from '@socio/shared/dashboards/api';
 import {
     blockingChecks,
@@ -54,7 +55,6 @@ import {
     DASHBOARD_BLOCK_TYPES,
     DASHBOARD_LIMITS,
     DASHBOARDS_SCHEMA,
-    withSchemaRef,
     checkSides,
     readDashboardDefinition,
     readerForm,
@@ -67,11 +67,7 @@ import {
     type MetricPlan,
     type MetricsMissing,
 } from '@socio/shared/dashboards/metric-expand';
-import {
-    usesMetrics,
-    type MetricDashboard,
-    type UpdateMetricDashboardBody,
-} from '@socio/shared/dashboards/metric-refs';
+import { usesMetrics, type MetricDashboard } from '@socio/shared/dashboards/metric-refs';
 import { rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
 import {
     blockSource,
@@ -111,7 +107,14 @@ import {
     type StoredDashboardOutline,
     type StoredDashboardSummary,
 } from './domain/repositories.js';
-import { authored, checkMetricSave, savedMetrics, withoutEmptyMetrics, type DashboardMetrics } from './metric-saves.js';
+import {
+    authored,
+    checkMetricSave,
+    sameMetrics,
+    savedMetrics,
+    withoutEmptyMetrics,
+    type DashboardMetrics,
+} from './metric-saves.js';
 import { DashboardRuns, detailProbes, detailProblems } from './runs.js';
 
 /** A refused request, answered as `{ error, code, … }` with `status`. */
@@ -199,11 +202,6 @@ export interface DashboardsPorts {
 interface Savable {
     definition: DashboardDefinition | MetricDashboard;
     metrics?: SavedMetric[];
-}
-/** What a save starts from: the metrics saved before, and the lost ones to choose again. */
-interface SaveOver {
-    saved?: readonly SavedMetric[];
-    repick?: readonly string[] | undefined;
 }
 
 /** JSON text the store answered, parsed; undefined for anything else. */
@@ -379,7 +377,8 @@ export class Dashboards {
     /** A dashboard the person sees, else a 404 (a dashboard they can't see is one that isn't there). */
     private async visible(who: string | DataReader, id: string) {
         const d = await this.ports.repo.get(id);
-        if (!d || !this.sees(who, d)) {
+        // Until a dashboard with metrics reads as a plain one, it isn't there without the flag.
+        if (!d || !this.sees(who, d) || (usesMetrics(d.definition) && !this.hasMetrics(readerOf(who).userId))) {
             throw notFound();
         }
         return d;
@@ -431,9 +430,11 @@ export class Dashboards {
             userId,
             space === undefined || space === 'none' ? readable : readable.filter((id) => id === space),
         );
+        const metrics = this.hasMetrics(userId);
         const shown = rows.filter(
             (d) =>
                 this.sees(reader, d) &&
+                (metrics || !d.outline.usesMetrics) &&
                 (space === undefined || (space === 'none' ? d.spaceId === null : d.spaceId === space)),
         );
         return {
@@ -500,16 +501,17 @@ export class Dashboards {
         return { ok: !problems.length, problems };
     }
 
+    /** What a save checks, over the metrics `saved` before: with the `metrics` flag a definition may name some. */
     private async checked(
         who: string | DataReader,
         written: unknown,
-        over: SaveOver = {},
+        saved: readonly SavedMetric[] = [],
     ): Promise<(Savable & { ok: true }) | { ok: false; problems: SpecProblem[] }> {
         const reader = readerOf(who);
         const metrics = this.hasMetrics(reader.userId) ? this.ports.metrics : undefined;
         const input = metrics ? withoutEmptyMetrics(written) : written;
         if (metrics && usesMetrics(input)) {
-            const checked = await checkMetricSave(metrics, reader, input, over);
+            const checked = await checkMetricSave(metrics, reader, input, saved);
             if (!checked.ok) {
                 return checked;
             }
@@ -523,8 +525,8 @@ export class Dashboards {
     }
 
     /** A definition that saves for this reader now, or `400 dashboards.invalid`. */
-    private async valid(who: string | DataReader, input: unknown, over?: SaveOver): Promise<Savable> {
-        const checked = await this.checked(who, input, over);
+    private async valid(who: string | DataReader, input: unknown, saved?: readonly SavedMetric[]): Promise<Savable> {
+        const checked = await this.checked(who, input, saved);
         if (!checked.ok) {
             throw invalid(checked.problems);
         }
@@ -846,7 +848,7 @@ export class Dashboards {
             spaceId,
             createdFor: draftsOnly(writer) ? userId : null,
             title: definition.title,
-            definition: withSchemaRef(definition),
+            definition,
             ...(metrics ? { metrics } : {}),
             version: 1,
             status: 'draft',
@@ -879,14 +881,14 @@ export class Dashboards {
      * socio changes drafts only (`403 dashboards.drafts_only`), and a draft
      * published while it worked is not changed: that is a conflict. A
      * published dashboard changes at once, so its blocking checks must pass
-     * on the new definition (`mustPass`). `partial`: the client was sent the
+     * on the new definition (`mustPass`). A save that changes nothing makes
+     * no version. `partial`: the client was sent the
      * reader's form (`readerForm`), so its save would lose what that leaves out.
-     * Only the person themself chooses a lost metric again (`repick`).
      */
     async update(
         who: string | DataWriter,
         id: string,
-        body: UpdateMetricDashboardBody,
+        body: UpdateDashboardBody,
         { partial = false }: { partial?: boolean } = {},
     ): Promise<DashboardResponse> {
         const writer = writerOf(who);
@@ -918,30 +920,29 @@ export class Dashboards {
         if (d.version !== body.baseVersion) {
             throw await conflict(d);
         }
-        if (body.repick?.length && (reader.kind !== 'user' || reader.agent || reader.plugin !== undefined)) {
-            throw forbidden('Only the person whose dashboard this is can choose a lost metric again.');
+        const { definition, metrics } =
+            d.status === 'published'
+                ? { definition: await this.validLive(reader, body.definition) }
+                : await this.valid(reader, body.definition, savedMetrics(d));
+        // Nothing changed, a `$schema` sent with it aside: no checks and no new version. Another version of a
+        // metric under the same name and number is a change.
+        const unchanged =
+            JSON.stringify(definition) === JSON.stringify(d.definition) && sameMetrics(metrics, savedMetrics(d));
+        if (d.status === 'published' && !unchanged) {
+            await this.mustPass(reader, id, definition as DashboardDefinition);
         }
-        let checked: Savable;
-        if (d.status === 'published') {
-            const definition = await this.validLive(reader, body.definition);
-            await this.mustPass(reader, id, definition);
-            checked = { definition };
-        } else {
-            checked = await this.valid(reader, body.definition, { saved: savedMetrics(d), repick: body.repick });
-        }
-        const { definition, metrics } = checked;
         const saved = await this.ports.repo.save(
             id,
             {
                 title: definition.title,
-                definition: withSchemaRef(definition),
+                definition,
                 ...(metrics ? { metrics } : {}),
                 updatedBy: userId,
                 updatedAt: this.now(),
                 updatedVia: writerVia(writer),
             },
             body.baseVersion,
-            { draftOnly: agent },
+            { draftOnly: agent, unchanged },
         );
         if (!saved) {
             const now = await this.ports.repo.get(id);
@@ -950,7 +951,12 @@ export class Dashboards {
             }
             throw await conflict(now);
         }
-        return (await this.read(reader, id)).answer;
+        const { answer } = await this.read(reader, id);
+        if (unchanged && answer.dashboard.version !== body.baseVersion) {
+            // Saved by someone else since: theirs is never answered as this save's.
+            throw await conflict(await this.visible(reader, id));
+        }
+        return answer;
     }
 
     /**

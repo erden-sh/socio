@@ -9,7 +9,7 @@
  * version it was saved over and no other. An id is never in a definition, in
  * an answer or in a request.
  */
-import { checkDashboardDefinition } from '@socio/shared/dashboards/definition';
+import { checkDashboardDefinition, withoutSchemaRef } from '@socio/shared/dashboards/definition';
 import { expandMetricDashboard, type ExpandedDashboard } from '@socio/shared/dashboards/metric-expand';
 import {
     checkMetricDashboard,
@@ -45,6 +45,11 @@ export function withoutEmptyMetrics(input: unknown): unknown {
     return none && !usesMetrics(rest) ? rest : input;
 }
 
+/** Whether two saves mean the same versions, in whatever order they are listed. */
+export const sameMetrics = (a: readonly SavedMetric[] = [], b: readonly SavedMetric[] = []): boolean =>
+    a.length === b.length &&
+    a.every(({ metric, versionId }) => b.some((m) => m.metric === metric && m.versionId === versionId));
+
 /** The versions a stored definition names, each with the id it was saved over: '' for one without, which no version has. */
 export function savedMetrics(d: Pick<StoredDashboard, 'definition' | 'metrics'>): SavedMetric[] {
     const named = (d.definition as Partial<MetricDashboard> | null)?.metrics ?? {};
@@ -61,20 +66,19 @@ export function savedMetrics(d: Pick<StoredDashboard, 'definition' | 'metrics'>)
  * - A new reference is to a metric whose data they read, in use, whose columns
  *   still say its unit. One they may not see is refused as one that isn't there.
  * - One saved before stays while it means the same version, also when that is
- *   archived. When it is gone, `repick` names it for the person to mean the
- *   version that has its name and number now, held to the rules of a new one.
+ *   archived. Once it is gone, what has its name and number since isn't it.
  */
 export async function checkMetricSave(
     { used }: DashboardMetrics,
     reader: DataReader,
     input: unknown,
-    { saved = [], repick = [] }: { saved?: readonly SavedMetric[]; repick?: readonly string[] },
+    saved: readonly SavedMetric[],
 ): Promise<MetricSave> {
     const form = checkMetricDashboard(input);
     if (!form.ok) {
         return form;
     }
-    const def = form.definition;
+    const def = withoutSchemaRef(form.definition);
     const problems: SpecProblem[] = [];
     const found = new Map<string, UsedMetric>();
     const find = async (uses: readonly MetricUse[], through: 'data' | 'dashboard') => {
@@ -84,7 +88,6 @@ export async function checkMetricSave(
     const params = ({ metric, version }: MetricUse) => ({ name: metric, version });
 
     const kept = saved.filter(({ metric, version }) => def.metrics[metric]?.version === version);
-    const again = new Set<string>();
     for (const { use, at, is } of await find(kept, 'dashboard')) {
         const { metric, version } = use;
         if (is?.reads) {
@@ -98,20 +101,13 @@ export async function checkMetricSave(
                     params(use),
                 ),
             );
-        } else if (repick.includes(metric)) {
-            again.add(metric);
         } else {
             const message = `Version ${version} of "${metric}" is gone: use another version or another metric.`;
             problems.push(coded(at, 'metric_gone', message, params(use)));
         }
     }
-    for (const name of new Set(repick.filter((n) => !again.has(n)))) {
-        const message = `"${name}" isn’t a metric this dashboard lost, so there is nothing to choose again.`;
-        problems.push(coded('$.metrics', 'metric_not_gone', message, { name }));
-    }
-
     const fresh = Object.entries(def.metrics)
-        .filter(([metric]) => again.has(metric) || !kept.some((k) => k.metric === metric))
+        .filter(([metric]) => !kept.some((k) => k.metric === metric))
         .map(([metric, { version }]) => ({ metric, version }));
     for (const { use, at, is } of await find(fresh, 'data')) {
         const { metric, version } = use;
