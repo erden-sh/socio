@@ -38,7 +38,13 @@ import {
 } from '@socio/shared/dashboards/resolve';
 import { bucketsOf, todayIn } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
-import { specSegments, type DateBucket, type ExactGroup, type QuerySpec } from '@socio/shared/dataset-query/spec';
+import {
+    specSegments,
+    type DateBucket,
+    type ExactGroup,
+    type QuerySpec,
+    type FigureMeasures,
+} from '@socio/shared/dataset-query/spec';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
 import type { DataReader, DataSpecsShape } from '../dataspace/contract.js';
@@ -448,8 +454,8 @@ export class DashboardRuns {
             exact?: RowGroup[];
             /** One figure over the whole window: a check's side, whatever bucket it names. */
             whole?: boolean;
-            /** The measures that are a metric's figure (`MetricRead.zeroFilled`). */
-            zeroFilled?: readonly string[];
+            /** What the server says of a metric's measures. */
+            figure?: FigureMeasures;
         } = {},
     ): Promise<Answer> {
         const source = Object.hasOwn(def.sources, query.source) ? def.sources[query.source] : undefined;
@@ -474,7 +480,7 @@ export class DashboardRuns {
                     'dashboard',
                     how.at,
                     scope.exact,
-                    scope.zeroFilled,
+                    scope.figure,
                 );
                 if ('ok' in answer) {
                     return {
@@ -539,9 +545,9 @@ export class DashboardRuns {
             const plan = metric && 'reads' in metric ? metric : undefined;
             const earlier = plan && earlierOf(def, plan, values, ctx, options.at);
             const over = (window?: { between: [string, string] }) =>
-                (plan?.reads ?? []).map(({ query, zeroFilled }) => ({
+                (plan?.reads ?? []).map(({ query, figure }) => ({
                     query: window ? { ...query, window } : query,
-                    scope: { zeroFilled },
+                    scope: { figure },
                 }));
             const reads = metric
                 ? [...over(), ...(earlier ? over({ between: [earlier.range.from, earlier.range.to] }) : [])]
