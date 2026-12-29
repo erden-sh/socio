@@ -12,6 +12,9 @@ import { MODULE_IDS } from '@socio/shared/modules';
  * - `dashboard_versions`: every saved version's definition, for the history.
  * - `dashboard_state`: each person's remembered parameters and open table
  *   rows, restored on any device.
+ * - `dashboard_metrics`: which version of each metric the current definition
+ *   names it was saved over. The definition says what it uses: a row it
+ *   doesn't bear out means nothing (an older release saves without them).
  */
 export const dashboardsSchema: SchemaSet = {
     id: MODULE_IDS.dashboards,
@@ -67,6 +70,17 @@ export const dashboardsSchema: SchemaSet = {
             name: 'publishing a draft is a history entry',
             // `published` for the version a person's publish made; NULL for a save.
             up: `ALTER TABLE dashboard_versions ADD COLUMN savedEvent TEXT;`,
+        },
+        {
+            version: 4,
+            name: 'the metric versions a dashboard was saved over',
+            up: `CREATE TABLE dashboard_metrics(
+        dashboardId TEXT NOT NULL,
+        metric TEXT NOT NULL,
+        version INTEGER NOT NULL CHECK(version > 0),
+        versionId TEXT NOT NULL,
+        PRIMARY KEY(dashboardId, metric)
+      );`,
         },
     ],
 };
