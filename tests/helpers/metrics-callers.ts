@@ -1,0 +1,42 @@
+import { expect, vi } from 'vitest';
+
+import { METRIC_TOOL_NAMES } from '@socio/shared/metrics/agent-tools';
+
+import { Metrics } from '../../src/server/metrics/service.js';
+
+/** Arguments that reach the service, for every metric tool: a new tool has to add its own. */
+const INPUTS: Record<(typeof METRIC_TOOL_NAMES)[number], object> = {
+    list_metrics: { words: 'sales' },
+    read_metric: { metric: 'net_sales' },
+};
+
+/**
+ * Calls every metric tool and holds each to its caller: the service gets the
+ * agent or the socio itself, never the person's bare id, which it would take
+ * for the person; and what only a person does, or only a dashboard asks, is
+ * never reached.
+ */
+export async function expectMetricCaller(call: (tool: string, input: object) => Promise<unknown>, caller: object) {
+    const taking = ['list', 'read', 'try', 'create', 'save', 'validate', 'discard'] as const;
+    // `used` believes its caller that the reader may see a dashboard (`through: 'dashboard'`), and shows
+    // what it says of a metric without the data: only the dashboard's own code, which checked, may ask it.
+    const personal = ['publish', 'preparePublish', 'archive', 'takeOver', 'versionId', 'used'] as const;
+    // The type has them all, so a method added to the service is put on one side or the other.
+    type Known = (typeof taking)[number] | (typeof personal)[number];
+    const all: Record<Exclude<keyof Metrics, Known>, never> = {};
+    expect(all).toEqual({});
+    const watched = taking.map((method) => vi.spyOn(Metrics.prototype, method));
+    const never = personal.map((method) => vi.spyOn(Metrics.prototype, method));
+    try {
+        for (const tool of METRIC_TOOL_NAMES) {
+            watched.forEach((spy) => spy.mockClear());
+            await call(tool, INPUTS[tool]);
+            const callers = watched.flatMap((spy) => spy.mock.calls.map(([who]) => who));
+            expect(callers.length, tool).toBeGreaterThan(0);
+            callers.forEach((who) => expect(who, tool).toEqual(caller));
+        }
+        never.forEach((spy) => expect(spy).not.toHaveBeenCalled());
+    } finally {
+        [...watched, ...never].forEach((spy) => spy.mockRestore());
+    }
+}
