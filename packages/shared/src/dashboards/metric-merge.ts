@@ -23,9 +23,16 @@
  * nothing, or the data may not go back that far.
  */
 import { bucketStart, type ClosedRange } from '../dataset-query/dates.js';
-import type { EmptyFigures, SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
+import type {
+    EmptyFigures,
+    MissingFigures,
+    SpecCell,
+    SpecColumn,
+    SpecResult,
+    SpecRow,
+} from '../dataset-query/result.js';
 import type { MeasureExpr, QuerySort } from '../dataset-query/spec.js';
-import { dividedFigure, readFigure, type Figure } from '../metrics/figure.js';
+import { amountsUnchecked, dividedFigure, readFigure, type Figure } from '../metrics/figure.js';
 import type { MetricUnit } from '../metrics/units.js';
 
 import type { MetricFigure, MetricPlan } from './metric-expand.js';
@@ -79,7 +86,7 @@ function cellsOf(
     results: readonly SpecResult[],
     values: ReadonlyArray<Values | undefined>,
     earlier: EarlierAnswers | undefined,
-): { values: Record<string, SpecCell>; empty?: EmptyFigures } {
+): { values: Record<string, SpecCell>; empty?: EmptyFigures; missing?: MissingFigures } {
     const { compare, figures } = plan;
     const none: Figure = { value: null, why: 'no_dates' };
     const before = earlier
@@ -90,9 +97,11 @@ function cellsOf(
         ...(compare ? before.map(([metric, figure]) => [`${metric}:${compare}`, figure] as const) : []),
     ];
     const empty = all.flatMap(([metric, { why }]) => (why ? [[metric, why] as const] : []));
+    const missing = all.flatMap(([metric, { missing }]) => (missing ? [[metric, missing] as const] : []));
     return {
         values: Object.fromEntries(all.map(([metric, { value }]) => [metric, value])),
         ...(empty.length ? { empty: Object.fromEntries(empty) } : {}),
+        ...(missing.length ? { missing: Object.fromEntries(missing) } : {}),
     };
 }
 
@@ -204,13 +213,14 @@ function mergeRows(
     const rows = [...found.values()].map((same): SpecRow => {
         const present = same.filter((part) => part !== undefined);
         const { at } = present[0]!;
-        const { values, empty } = cells(
+        const { values, empty, missing } = cells(
             at,
             same.map((part) => part?.row.values),
         );
         return {
             values: { ...Object.fromEntries(dims.map((dim, i) => [dim, at[i]!])), ...values },
             ...(empty ? { empty } : {}),
+            ...(missing ? { missing } : {}),
             ...(present.some(({ row }) => row.partial) ? { partial: true as const } : {}),
             ...(present.some(({ row }) => row.unverified) ? { unverified: true as const } : {}),
         };
@@ -316,6 +326,9 @@ export function mergeMetricResults(
         every.map((result) => result.totals ?? {}),
         earlier,
     );
+    const unchecked = plan.figures.filter((of) =>
+        ('read' in of ? [of.read] : [of.numerator, of.denominator]).some((i) => amountsUnchecked(plan.reads[i]!)),
+    );
     const { compare } = plan;
     // The words a client has for a query's own comparison of the same kind.
     const label = compare === 'previous' ? 'previous_period' : compare;
@@ -331,6 +344,8 @@ export function mergeMetricResults(
         rows: merged(({ rows }) => rows, dims, plan.sort),
         totals: totals.values,
         ...(totals.empty ? { totalsEmpty: totals.empty } : {}),
+        ...(totals.missing ? { totalsMissing: totals.missing } : {}),
+        ...(unchecked.length ? { amountsUnchecked: unchecked.map(({ metric }) => metric) } : {}),
         ...(subtotals.length ? { subtotals: Object.fromEntries(subtotals) as SpecResult['subtotals'] } : {}),
         ...(excluded.length
             ? {

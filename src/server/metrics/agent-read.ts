@@ -5,6 +5,7 @@
  * cut, and nothing a person's screen needs is in them.
  */
 import { DataError } from '@socio/foundation/dataspace/data-error';
+import type { EmptyReason } from '@socio/shared/dataset-query/result';
 import type { QueryWindow } from '@socio/shared/dataset-query/spec';
 import { formatCell } from '@socio/shared/dataset-views/format';
 import { APP_LOCALE } from '@socio/shared/locale';
@@ -131,9 +132,45 @@ export function askedRange(range: string | undefined): { range?: QueryWindow } |
           };
 }
 
+/** Why there is no value, for an agent to say. None of them is a zero. */
+const NO_VALUE: Record<EmptyReason, string> = {
+    no_rows: 'There is nothing to count in these days. That may be true, or the data may not cover them.',
+    no_amounts: 'There are rows, but what they add up to isn’t known: a part of this has no amount in any of its rows.',
+    cut_short: 'There were too many rows to read them all.',
+    no_divisor: 'There is nothing to divide by.',
+    no_level: 'No row says what the level is.',
+    no_dates: 'There are no such dates.',
+};
+/** What a figure leaves out because nobody entered an amount, or that it wasn't checked. */
+const lacking = ({ missing, amountsUnchecked }: Pick<MetricFigure, 'missing' | 'amountsUnchecked'>) => ({
+    ...(missing
+        ? {
+              rowsWithoutAmount: missing,
+              rowsNote: 'The figure leaves these rows out, as they have no amount. Say so beside it.',
+          }
+        : {}),
+    ...(amountsUnchecked
+        ? {
+              amountsNotChecked:
+                  'This metric has too many conditions to count the rows without an amount. There may be some.',
+          }
+        : {}),
+});
+
 /** A figure with what says which it is: its unit, its days, and its steps. `chosen`: the agent gave the range. */
 export function figure(
-    { value, series, range, timeZone, asOf }: Pick<MetricFigure, 'value' | 'series' | 'range' | 'timeZone' | 'asOf'>,
+    {
+        value,
+        empty,
+        series,
+        range,
+        timeZone,
+        asOf,
+        ...more
+    }: Pick<
+        MetricFigure,
+        'value' | 'empty' | 'missing' | 'amountsUnchecked' | 'series' | 'range' | 'timeZone' | 'asOf'
+    >,
     unit: MetricUnit,
     chosen: boolean,
 ) {
@@ -148,13 +185,28 @@ export function figure(
         value: amount(value, unit),
         unit: unit.unit === 'money' ? unit.currency : unit.unit,
         ...(value === null
-            ? { noValue: 'There is nothing to count here, or to divide by. That is not zero.' }
+            ? { noValue: `${empty ? NO_VALUE[empty] : 'Its rows don’t say why.'} It is not zero.` }
             : { shown: written(value, unit, timeZone) }),
+        ...lacking(more),
         ...(range && !chosen ? { defaultRange: true } : {}),
         ...range,
         ...(asOf ? { asOf } : {}),
         timeZone,
-        ...(series ? { steps: series.map((step) => [step.from.slice(0, 10), amount(step.value, unit)]) } : {}),
+        ...(series ? stepsOf(series, unit) : {}),
+    };
+}
+
+/** Each step by its first day; beside them, the ones that lack amounts, and why one is empty unless it only has no rows. */
+function stepsOf(series: NonNullable<MetricFigure['series']>, unit: MetricUnit) {
+    const day = (from: string) => from.slice(0, 10);
+    const why = series.flatMap(({ from, empty }) => (empty && empty !== 'no_rows' ? [[day(from), empty]] : []));
+    const without = series.flatMap(({ from, missing }) =>
+        missing ? [[day(from), missing.reduce((sum, { rows }) => sum + rows, 0)]] : [],
+    );
+    return {
+        steps: series.map((step) => [day(step.from), amount(step.value, unit)]),
+        ...(why.length ? { noValueInSteps: Object.fromEntries(why) as Record<string, EmptyReason> } : {}),
+        ...(without.length ? { rowsWithoutAmountInSteps: Object.fromEntries(without) as Record<string, number> } : {}),
     };
 }
 

@@ -22,7 +22,7 @@
  */
 import { z } from 'zod';
 
-import type { SpecColumn, SpecRow } from '../dataset-query/result.js';
+import type { EmptyReason, MissingAmounts, SpecColumn, SpecRow } from '../dataset-query/result.js';
 import { DATE_BUCKETS, queryWindow, type SpecProblem } from '../dataset-query/spec.js';
 import type { WriteVia } from '../dataspace/write-via.js';
 
@@ -265,7 +265,16 @@ export type QueryMetricBody = Pick<TryMetricBody, 'range' | 'bucket'> & { versio
 /** A saved metric's figure, with what a person needs to know what it is. */
 export interface MetricFigure extends Pick<
     MetricTry,
-    'value' | 'partsLeaveOut' | 'series' | 'range' | 'timeZone' | 'asOf' | 'at'
+    | 'value'
+    | 'empty'
+    | 'missing'
+    | 'amountsUnchecked'
+    | 'partsLeaveOut'
+    | 'series'
+    | 'range'
+    | 'timeZone'
+    | 'asOf'
+    | 'at'
 > {
     metric: MetricSummary;
 }
@@ -278,6 +287,12 @@ export interface MetricTry {
     schema: typeof METRICS_SCHEMA;
     unit: MetricUnit;
     value: number | null;
+    /** Why there is no value; absent when that can't be told. */
+    empty?: EmptyReason;
+    /** The rows without an amount that the value leaves out. */
+    missing?: MissingAmounts[];
+    /** Those couldn't be counted, so that none are named says nothing. */
+    amountsUnchecked?: true;
     /** The value if nothing were left out, for a definition with exclusions: what they change. */
     withExcluded?: number | null;
     /** What the value is made of: its measures by name, or a ratio's two metrics. */
@@ -285,7 +300,7 @@ export interface MetricTry {
     /** A ratio's parts that leave something out, by the versions counted: what the ratio itself leaves out. */
     partsLeaveOut?: Array<MetricPin & { leavesOut: string[] }>;
     /** With `bucket`: the figure of every step (`metrics.too_many_steps` when they are too many), by its first day. Not for a balance, or a ratio over one: they have no past. */
-    series?: Array<{ from: string; value: number | null }>;
+    series?: Array<{ from: string; value: number | null } & Pick<MetricTry, 'empty' | 'missing'>>;
     /** The days counted; null for a balance. */
     range: MetricRange | null;
     timeZone: string;

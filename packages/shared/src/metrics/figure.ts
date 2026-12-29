@@ -10,8 +10,11 @@
  *   without refunds has a refund rate of 0 (`ratioFigure`), and its net sales are
  *   its charges (`zeroFilledMeasures`).
  * - A level no row says isn't known either.
+ *
+ * Where only some rows hold no amount, a figure is what the others add up to,
+ * and says how many it lacks (`missing`).
  */
-import type { EmptyReason, SpecCell } from '../dataset-query/result.js';
+import type { EmptyReason, MissingAmounts, SpecCell } from '../dataset-query/result.js';
 import { QUERY_SPEC_LIMITS, type BaseMeasure, type MeasureExpr, type QueryMeasure } from '../dataset-query/spec.js';
 
 import { canonicalJson, exprMeasures, type MetricKind } from './definition.js';
@@ -21,6 +24,8 @@ import { ratioFigure } from './query.js';
 export interface Figure {
     value: SpecCell;
     why?: EmptyReason;
+    /** The amounts it lacks, by the measure that would add them up; none named where they weren't counted (`amountsUnchecked`). */
+    missing?: MissingAmounts[];
 }
 type PartKind = Exclude<MetricKind, 'ratio'>;
 
@@ -30,40 +35,54 @@ export interface CountedRows {
     rows: Readonly<Record<string, string>>;
     /** That one counts everything the query reads, not only what the measure adds up. */
     coarse?: true;
+    /** For each of the same measures, the one that counts its rows with an amount; absent when the query has no room for them. */
+    amounts?: Readonly<Record<string, string>>;
 }
+
+/** Whether a figure may lack amounts that nobody counted. */
+export const amountsUnchecked = ({ rows, amounts }: CountedRows) => !amounts && Object.keys(rows).length > 0;
 
 /** The figure in a row of a metric's own query; without the row, there was none to read, or it was among those cut. */
 export function readFigure(
     metric: string,
     kind: PartKind,
-    { rows, coarse }: CountedRows,
+    { rows, coarse, amounts }: CountedRows,
     row: Readonly<Record<string, SpecCell>> | undefined,
     truncated = false,
 ): Figure {
     if (!row && truncated) {
         return { value: null, why: 'cut_short' };
     }
+    const count = (name: string | undefined) => Number((name === undefined ? null : row?.[name]) ?? 0);
+    const lacks = Object.entries(amounts ?? {}).flatMap(([measure, name]) => {
+        const without = count(rows[measure]) - count(name);
+        return without > 0 ? [{ metric, measure, rows: without }] : [];
+    });
+    const missing = lacks.length ? { missing: lacks } : {};
     // The query's own arithmetic took such a sum for 0: it can't tell these rows from none.
     const unknown = Object.entries(rows).some(
-        ([measure, count]) => (row?.[measure] ?? null) === null && Number(row?.[count] ?? 0) > 0,
+        ([measure, name]) => (row?.[measure] ?? null) === null && count(name) > 0,
     );
     if (unknown) {
-        return { value: null, ...(coarse ? {} : { why: 'no_amounts' }) };
+        return { value: null, ...(coarse ? {} : { why: 'no_amounts' }), ...missing };
     }
     const value = row?.[metric] ?? null;
-    return value === null ? { value, why: kind === 'balance' ? 'no_level' : 'no_rows' } : { value };
+    return value === null ? { value, why: kind === 'balance' ? 'no_level' : 'no_rows' } : { value, ...missing };
 }
 
 /** A ratio from its two parts; `kind`, the numerator's. */
 export function dividedFigure(top: Figure, bottom: Figure, kind: PartKind): Figure {
+    const lacks = [...(top.missing ?? []), ...(bottom.missing ?? [])];
+    const missing = lacks.length ? { missing: lacks } : {};
     const unknown = [top, bottom].find(({ value, why }) => value === null && why !== 'no_rows');
     if (unknown) {
-        return unknown;
+        return { ...unknown, ...missing };
     }
     // A whole number past 2^53 comes as its digits; a ratio needs no more than a double of it.
     const [over, under] = [top, bottom].map(({ value }) => (value === null ? null : Number(value)));
     const value = ratioFigure(over!, under!, kind);
-    return value === null ? { value, why: over === null && under === null ? 'no_rows' : 'no_divisor' } : { value };
+    const why = over === null && under === null ? 'no_rows' : 'no_divisor';
+    return { value, ...(value === null ? { why } : {}), ...missing };
 }
 
 /** The conditions and values of every filter in `parts`, as a query's limits count them. */
@@ -91,6 +110,7 @@ function filterCost(parts: unknown): { conditions: number; values: number } {
  * one over rows without amounts is. Where counting each sum's own rows would
  * take the query past its limits, one count of all it reads: with some, an
  * empty sum is then taken for unknown, never for 0. `rows`: the count of each.
+ * `amounts`: a second count each, of the rows that hold an amount, if there is room for those too.
  */
 export function rowCounts(
     measures: readonly QueryMeasure[],
@@ -99,8 +119,8 @@ export function rowCounts(
     filters: unknown,
 ): CountedRows & { counts: BaseMeasure[] } {
     const used = new Set(exprMeasures(value).map(({ name }) => name));
-    const nameOf = (n: number) => {
-        let name = `rows_${n}`;
+    const nameOf = (n: number, of = 'rows') => {
+        let name = `${of}_${n}`;
         while (taken.has(name)) {
             name += '_';
         }
@@ -108,6 +128,8 @@ export function rowCounts(
     };
     const counts = new Map<string, BaseMeasure>();
     const rows: Record<string, string> = {};
+    const filled = new Map<string, BaseMeasure>();
+    const amounts: Record<string, string> = {};
     for (const m of measures) {
         if ('op' in m && used.has(m.name) && m.op !== 'count' && m.op !== 'count_distinct') {
             const of = { ...(m.where ? { where: m.where } : {}), ...(m.verified ? { verified: m.verified } : {}) };
@@ -115,15 +137,30 @@ export function rowCounts(
             const count = counts.get(key) ?? { name: nameOf(counts.size + 1), op: 'count', ...of };
             counts.set(key, count);
             rows[m.name] = count.name;
+            const held = { ...of, field: m.field! };
+            const amount = filled.get(canonicalJson(held)) ?? {
+                name: nameOf(filled.size + 1, 'amounts'),
+                op: 'count',
+                ...held,
+            };
+            filled.set(canonicalJson(held), amount);
+            amounts[m.name] = amount.name;
         }
     }
+    const fits = (more: readonly BaseMeasure[]) => {
+        const { conditions, values } = filterCost([measures, more, filters]);
+        return (
+            measures.length + more.length <= QUERY_SPEC_LIMITS.measures &&
+            conditions <= QUERY_SPEC_LIMITS.specConditions &&
+            values <= QUERY_SPEC_LIMITS.specValues
+        );
+    };
     const each = [...counts.values()];
-    const { conditions, values } = filterCost([measures, each, filters]);
-    const fits =
-        measures.length + each.length <= QUERY_SPEC_LIMITS.measures &&
-        conditions <= QUERY_SPEC_LIMITS.specConditions &&
-        values <= QUERY_SPEC_LIMITS.specValues;
-    if (fits) {
+    const both = [...each, ...filled.values()];
+    if (fits(both)) {
+        return { counts: both, rows, amounts };
+    }
+    if (fits(each)) {
         return { counts: each, rows };
     }
     const all = nameOf(1);

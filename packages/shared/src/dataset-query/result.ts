@@ -52,6 +52,16 @@ export type EmptyReason = (typeof EMPTY_REASONS)[number];
 /** By column: why each empty metric figure is. */
 export type EmptyFigures = Record<string, EmptyReason>;
 
+/** Rows a metric's figure would add up but for their amount, which nobody entered: the figure leaves them out. */
+export interface MissingAmounts {
+    /** The metric and its measure that lack them: a ratio's are its parts'. */
+    metric: string;
+    measure: string;
+    rows: number;
+}
+/** By column: the amounts each metric figure lacks. */
+export type MissingFigures = Record<string, MissingAmounts[]>;
+
 /** One row of a result. */
 export interface SpecRow {
     /** A view's row: its key (`rowKey`). */
@@ -59,6 +69,8 @@ export interface SpecRow {
     values: Record<string, SpecCell>;
     /** A metric query's: why its empty figures are. */
     empty?: EmptyFigures;
+    /** A metric query's: the amounts its figures lack. */
+    missing?: MissingFigures;
     /**
      * The row's bucket contains today. For windows with a bucket,
      * the labels of the windows whose bucket in this row does.
@@ -88,6 +100,10 @@ export interface SpecResult {
     totals: Record<string, SpecCell> | null;
     /** A metric query's: why its empty totals are. */
     totalsEmpty?: EmptyFigures;
+    /** A metric query's: the amounts its totals lack. */
+    totalsMissing?: MissingFigures;
+    /** A metric query's: the metrics whose missing amounts couldn't be counted, so that none are named says nothing. */
+    amountsUnchecked?: string[];
     /**
      * With two groupings (the time bucket counts as one), the totals by
      * each one alone: a total column and a total row. Keyed by the
