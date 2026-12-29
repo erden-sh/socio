@@ -11,6 +11,8 @@
  * `net:previous_year`) come back as one result, rows matched by their
  * groups.
  */
+import { isDeepStrictEqual } from 'node:util';
+
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { blockErrorCode, DASHBOARD_RUN_CODES, type BlockAnswer } from '@socio/shared/dashboards/api';
 import { columnOf, tableRowKey } from '@socio/shared/dashboards/blocks';
@@ -22,9 +24,10 @@ import {
 } from '@socio/shared/dashboards/definition';
 import { evaluateCheck, type CheckFigures, type DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
 import { isNotNow } from '@socio/shared/dashboards/kept';
-import { comparedRange, comparedSteps } from '@socio/shared/dashboards/metric-compare';
+import { comparedDates, comparedRange, comparedSteps, overlap } from '@socio/shared/dashboards/metric-compare';
 import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-expand';
 import { mergeMetricResults, type EarlierAnswers } from '@socio/shared/dashboards/metric-merge';
+import type { MetricComparison } from '@socio/shared/dashboards/metric-refs';
 import {
     blockSource,
     checkQuery,
@@ -37,13 +40,15 @@ import {
     type ResolveContext,
     type SourceQuery,
 } from '@socio/shared/dashboards/resolve';
-import { bucketCuts, bucketsOf, todayIn } from '@socio/shared/dataset-query/dates';
+import { bucketCuts, bucketEnd, bucketsOf, todayIn, type ClosedRange } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import {
     specSegments,
     type DateBucket,
     type ExactGroup,
+    type FilterNode,
     type QuerySpec,
+    type QueryWindow,
     type FigureMeasures,
 } from '@socio/shared/dataset-query/spec';
 import { behindFigure, ROWS_BEHIND_LIMIT, rowsBehind, type RowsBehind } from '@socio/shared/metrics/rows-behind';
@@ -253,8 +258,9 @@ export function mergeResults(main: SpecResult, comparisons: SpecResult, bucket?:
 /** The dates a query over metrics is compared with, and which of them each step is: too many steps are refused by the reads, so it is asked after them. */
 interface Earlier {
     range: EarlierAnswers['range'];
-    /** Each step's counterpart, by the plan's own steps or any other. */
-    steps: (bucket?: DateBucket) => EarlierAnswers['steps'];
+    steps: () => EarlierAnswers['steps'];
+    /** What is compared, and the day it is worked out on. */
+    of: { window: QueryWindow; compare: MetricComparison; today: string };
 }
 
 /** What `plan` is compared with, its window's `$param` filled in; undefined for nothing, or for dates that haven't started. */
@@ -271,13 +277,14 @@ function earlierOf(
         return undefined;
     }
     const { window, timeZone } = resolved.spec;
+    const { compare, bucket } = plan;
     const today = todayIn((timeZone && ianaTimeZone(timeZone)) || 'UTC', at);
-    const range = comparedRange(window, plan.compare!, today);
+    const range = comparedRange(window, compare!, today);
     return range
         ? {
               range,
-              steps: (bucket = plan.bucket) =>
-                  bucket ? comparedSteps(window, plan.compare!, bucket, today) : new Map(),
+              steps: () => (bucket ? comparedSteps(window, compare!, bucket, today) : new Map()),
+              of: { window, compare: compare!, today },
           }
         : undefined;
 }
@@ -321,20 +328,80 @@ interface ReadOf {
     scope: { figure?: FigureMeasures };
 }
 
-/** Everything a query over metrics reads: each of its reads, then each again over the earlier dates. */
-function readsOf({ reads }: MetricPlan, earlier: Earlier | undefined): ReadOf[] {
-    const over = (window?: { between: [string, string] }) =>
-        reads.map(({ query, figure }) => ({ query: window ? { ...query, window } : query, scope: { figure } }));
-    return [...over(), ...(earlier ? over({ between: [earlier.range.from, earlier.range.to] }) : [])];
+/** Everything a query over metrics reads: each of its reads, then each again over the earlier dates (`ranges`: over its own). */
+function readsOf(
+    { reads }: MetricPlan,
+    earlier: Earlier | undefined,
+    ranges: readonly ClosedRange[] = reads.flatMap(() => (earlier ? [earlier.range] : [])),
+): ReadOf[] {
+    return [
+        ...reads.map(({ query, figure }) => ({ query, scope: { figure } })),
+        ...ranges.map(({ from, to }, i) => ({
+            query: { ...reads[i]!.query, window: { between: [from, to] as [string, string] } },
+            scope: { figure: reads[i]!.figure },
+        })),
+    ];
 }
 
-/** A row's place among the earlier dates: its step, the one that is compared with; null when there is none. */
-function earlierPlace(place: RowGroup[], earlier: Earlier): RowGroup[] | null {
-    const out = place.map((group) => {
-        const value = 'time' in group ? earlier.steps(group.bucket).get(group.value) : undefined;
-        return 'time' in group ? (value ? { ...group, value } : null) : group;
-    });
-    return out.every((group) => group !== null) ? out : null;
+/** Whether a filter asks something of one of `fields`. */
+const asksOf = (node: FilterNode, fields: readonly string[]): boolean =>
+    'field' in node
+        ? fields.includes(node.field)
+        : ('all' in node ? node.all : node.any).some((one) => asksOf(one, fields));
+
+/** A row's place among the dates it is compared with: those dates, and what else places it. */
+interface EarlierPlace {
+    range: ClosedRange;
+    exact: RowGroup[];
+}
+
+/**
+ * Where a row stands among the dates `earlier`, for a read by the date
+ * `time`: what places the row by that date becomes the dates those days are
+ * compared with, and the rest stays as it is. When the table has the same
+ * comparison (`table`), its steps are the ones the row itself shows. Null
+ * when nothing stands beside the row, or nothing can say what does.
+ */
+function earlierPlace(
+    place: readonly RowGroup[],
+    time: string[],
+    earlier: Earlier,
+    table: Earlier | undefined,
+): EarlierPlace | null {
+    const { window, compare, today } = earlier.of;
+    const drawn = table && isDeepStrictEqual(table.of, earlier.of) ? table.steps() : undefined;
+    const beside = (start: string, bucket: DateBucket): ClosedRange | null => {
+        const step = drawn?.get(start);
+        return step === undefined
+            ? comparedDates(window, compare, { from: start, to: bucketEnd(start, bucket) }, today)
+            : step === null
+              ? null
+              : { from: step, to: bucketEnd(step, bucket) };
+    };
+    let range: ClosedRange | null = earlier.range;
+    const exact: RowGroup[] = [];
+    for (const group of place) {
+        if ('time' in group) {
+            range = overlap(range, beside(group.value, group.bucket));
+        } else if ('segment' in group) {
+            if (group.segment.rules.some(({ when }) => asksOf(when, time))) {
+                return null;
+            }
+            exact.push(group);
+        } else if (!time.includes(group.field)) {
+            exact.push(group);
+        } else if (time.length > 1 || typeof group.value !== 'string' || typeof group.bucket === 'object') {
+            return null;
+        } else {
+            // A date's groups are days, whatever hour it holds.
+            const bucket = group.bucket ?? 'day';
+            range = overlap(
+                range,
+                comparedDates(window, compare, { from: group.value, to: bucketEnd(group.value, bucket) }, today),
+            );
+        }
+    }
+    return range && { range, exact };
 }
 
 /** A query of a dashboard: as it is written, or what its metrics read. */
@@ -881,11 +948,18 @@ export class DashboardRuns {
             return 'no_detail';
         }
         const compared = earlierOf(def, opened, values, ctx, how.at);
-        const then = compared && places.map((place) => earlierPlace(place, compared));
-        // A step nothing earlier stands beside has nothing to compare with.
-        const earlier = then?.every((place) => place !== null) ? compared : undefined;
-        const at = [...places, ...(earlier ? (then as RowGroup[][]) : [])];
-        const answers = await Promise.all(readsOf(opened, earlier).map((one, i) => read(one, at[i]!)));
+        const then = compared
+            ? places.map((place, i) =>
+                  earlierPlace(place, timeFieldsOf(opened.reads[i]!.query as RowSpec) ?? [], compared, before),
+              )
+            : [];
+        // Without its dates for every read, the row has nothing to compare with.
+        const beside = then.every((place) => place !== null) ? then : [];
+        const ranges = beside.map(({ range }) => range);
+        const same = ranges.every((range) => isDeepStrictEqual(range, ranges[0]));
+        const earlier = compared && ranges.length ? { ...compared, ...(same ? { range: ranges[0]! } : {}) } : undefined;
+        const at = [...places, ...beside.map(({ exact }) => exact)];
+        const answers = await Promise.all(readsOf(opened, earlier, ranges).map((one, i) => read(one, at[i])));
         return mergedAnswer(opened, answers, earlier);
     }
 }

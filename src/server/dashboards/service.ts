@@ -23,6 +23,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
 import {
+    type BlockAnswer,
     AGENT_DRAFT_LIMITS,
     DASHBOARD_AGENT_CODES,
     DASHBOARD_PROBLEM_CODES,
@@ -152,6 +153,21 @@ const MOVE_REFUSED: Record<DashboardMove, string> = {
     unshared: 'Only its owner can take this dashboard out of its Space.',
     shared: 'Only its owner can share this dashboard, and only to a Space they edit.',
 };
+
+const noDetail = (block: string) =>
+    new DashboardError(`"${block}" has no detail for its rows.`, 400, DASHBOARD_ROUTE_CODES.noDetail, { block });
+/** A row's answer; refused when the row isn't there or opens to nothing. */
+function openedRow(answer: BlockAnswer | 'row_not_found' | 'no_detail', block: string): BlockAnswer {
+    if (answer === 'row_not_found') {
+        throw new DashboardError('That row isn’t in this table any more.', 404, DASHBOARD_ROUTE_CODES.rowNotFound, {
+            block,
+        });
+    }
+    if (answer === 'no_detail') {
+        throw noDetail(block);
+    }
+    return answer;
+}
 
 /**
  * The two queries of each table with a detail; one pair per read of a detail
@@ -1387,7 +1403,7 @@ export class Dashboards {
         const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone() };
         return {
             schema: DASHBOARDS_SCHEMA,
-            answer: await this.rowDetail(who, def, values, ctx, body, undefined, signal),
+            answer: openedRow(await this.rowDetail(who, def, values, ctx, body, undefined, signal), body.block),
         };
     }
 
@@ -1478,7 +1494,8 @@ export class Dashboards {
             const now = after?.get(part);
             return now && 'status' in now ? [now] : [];
         })[0];
-        return { schema: DASHBOARDS_SCHEMA, version: d.version, answer: refused ?? answer };
+        // Only then whether the row is there, which says something of the figures too.
+        return { schema: DASHBOARDS_SCHEMA, version: d.version, answer: refused ?? openedRow(answer, body.block) };
     }
 
     private async rowDetail(
@@ -1500,12 +1517,8 @@ export class Dashboards {
             );
         }
         const source = blockSource(def as DashboardDefinition, body.block);
-        const noDetail = () =>
-            new DashboardError(`"${body.block}" has no detail for its rows.`, 400, DASHBOARD_ROUTE_CODES.noDetail, {
-                block: body.block,
-            });
         if (block.type !== 'table' || !block.detail || !source) {
-            throw noDetail();
+            throw noDetail(body.block);
         }
         const [shown, opened] = [metrics?.get(source.block), metrics?.get(`${body.block}.detail`)];
         for (const run of [shown, opened]) {
@@ -1513,7 +1526,7 @@ export class Dashboards {
                 return run;
             }
         }
-        const answer = await this.runs.detail(
+        return this.runs.detail(
             who,
             def,
             {
@@ -1526,14 +1539,5 @@ export class Dashboards {
             ctx,
             { fresh: body.fresh ?? false, at: this.now(), signal },
         );
-        if (answer === 'row_not_found') {
-            throw new DashboardError('That row isn’t in this table any more.', 404, DASHBOARD_ROUTE_CODES.rowNotFound, {
-                block: body.block,
-            });
-        }
-        if (answer === 'no_detail') {
-            throw noDetail();
-        }
-        return answer;
     }
 }
