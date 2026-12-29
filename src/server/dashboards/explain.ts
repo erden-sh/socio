@@ -18,7 +18,7 @@ import { mergeMetricResults } from '@socio/shared/dashboards/metric-merge';
 import { bothFilters, type MetricQueryForm } from '@socio/shared/dashboards/metric-refs';
 import { resolveBlockQuery, type ParamValues, type ResolveContext } from '@socio/shared/dashboards/resolve';
 import type { SpecCell, SpecColumn, SpecResult } from '@socio/shared/dataset-query/result';
-import type { BaseMeasure } from '@socio/shared/dataset-query/spec';
+import type { BaseMeasure, FilterNode } from '@socio/shared/dataset-query/spec';
 import { fitsQuery, readFigure } from '@socio/shared/metrics/figure';
 import type { AmountUnit, ResolvedPart } from '@socio/shared/metrics/units';
 
@@ -60,7 +60,7 @@ const countIn = (row: Readonly<Record<string, SpecCell>>, name: string | undefin
     name === undefined ? null : Number(row[name] ?? 0);
 
 /** `read` over everything the block shows, and by measure what counts its rows. */
-function whole(read: MetricRead, measures: readonly BaseMeasure[]) {
+function whole(read: MetricRead, measures: readonly BaseMeasure[], verified: FilterNode | undefined) {
     const { groupBy: _, time, ...query } = read.query as MetricRead['query'] & { time?: { field: unknown } };
     const own = (query.measures ?? []) as BaseMeasure[];
     const taken = new Set(own.map(({ name }) => name));
@@ -76,7 +76,7 @@ function whole(read: MetricRead, measures: readonly BaseMeasure[]) {
                 count += '_';
             }
             const one: BaseMeasure = { name: count, op: 'count', ...of };
-            if (fitsQuery([...own, ...more, one], query.filter)) {
+            if (fitsQuery([...own, ...more, one], [query.filter, verified])) {
                 more.push(one);
                 counted.set(name, count);
             }
@@ -107,9 +107,12 @@ export async function explainFigure(
                   { place: figure.numerator, part: parts!.numerator, standing: used.parts[0]! },
                   { place: figure.denominator, part: parts!.denominator, standing: used.parts[1]! },
               ];
+    /** A source's own filter counts toward its queries' limits too. */
+    const verifiedOf = (read: MetricRead) =>
+        (def as DashboardDefinition).sources[read.query.source]?.verified as FilterNode | undefined;
     // The block's other metrics too: whether they have rows decides whether this one, without any, is 0.
     const wholes = plan.reads.map((read, i) =>
-        whole(read, mine.find(({ place }) => place === i)?.part.definition.measures ?? []),
+        whole(read, mine.find(({ place }) => place === i)?.part.definition.measures ?? [], verifiedOf(read)),
     );
     const ask = (read: MetricRead) => runs.query(who, def, read.query, values, ctx, how, { figure: read.figure });
     const answers = await Promise.all(wholes.map(({ read }) => ask(read)));
@@ -131,7 +134,7 @@ export async function explainFigure(
             }
             const counting: BaseMeasure[] = [...measures, { name, op: 'count' }];
             // More than one query may ask for, or too many exclusions to count each.
-            if (both.tooLong || i >= EXPLAIN_LIMITS.leftOut || !fitsQuery(counting, both.filter)) {
+            if (both.tooLong || i >= EXPLAIN_LIMITS.leftOut || !fitsQuery(counting, [both.filter, verifiedOf(read)])) {
                 out.push({ label, rows: null, value: null });
                 continue;
             }

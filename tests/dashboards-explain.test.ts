@@ -258,18 +258,39 @@ it('gives the block’s own words when there is no figure to explain', async () 
 
 it('still gives the figure of a metric with no room in its query for more counts', async () => {
     const f = await world();
-    const text = Array.from({ length: 48 }, (_, i) => `r${i}`);
-    const where = { any: [...text, 'north'].map((value) => ({ field: 'region', op: 'is', value })) };
-    const measures = Array.from({ length: 10 }, (_, i) => ({
-        ...{ name: `n${i}`, op: 'count_distinct', field: 'kind', where },
-    }));
-    const full = { kind: 'distinct', basis: undefined, measures, value: 'n0' };
-    await published(f, flowMetric(f.sales, 'kinds', full));
-    const id = await f.make(['kinds'], { metric: 'kinds', window: NOVEMBER });
-    const found = await f.figure(id, 'kinds');
-    expect(found.value).toBe(2);
-    const rows = found.reads[0]!.measures.map((one) => one.rows);
-    // Ten measures of 49 conditions leave room for none of another 49.
-    expect(rows).toEqual(Array.from({ length: 10 }, () => null));
-    expect(found.reads[0]!.leftOut).toEqual([{ label: 'Test orders', rows: 1, value: 1 }]);
+    const among = (n: number) => ({
+        any: Array.from({ length: n }, (_, i) => ({ field: 'region', op: 'is', value: i ? `r${i}` : 'north' })),
+    });
+    /** Ten measures of `each` conditions over a source verified by `verified`, of the 500 a query may have. */
+    const full = (name: string, each: number, verified: number, more: Json = {}) => {
+        const op = { op: 'count_distinct', field: 'kind', where: among(each) };
+        const def = flowMetric(f.sales, name, {
+            ...{ kind: 'distinct', basis: undefined, value: 'n0' },
+            measures: Array.from({ length: 10 }, (_, i) => ({ name: `n${i}`, ...op })),
+            ...more,
+        });
+        return { ...def, source: { ...def.source, ...(verified ? { verified: among(verified) } : {}) } };
+    };
+    const none = Array.from({ length: 10 }, () => null);
+    const counts = async (metric: string, filter?: Json) => {
+        const id = await f.make([metric], { metric, window: NOVEMBER, ...(filter ? { filter } : {}) });
+        const { value, reads } = await f.figure(id, metric);
+        return { value, rows: reads[0]!.measures.map(({ rows }) => rows), leftOut: reads[0]!.leftOut };
+    };
+    const tests = [{ label: 'Test orders', rows: 1, value: 1 }];
+    await published(f, full('kinds', 49, 0));
+    expect(await counts('kinds')).toEqual({ value: 2, rows: none, leftOut: tests });
+    // Only what the source is verified by takes it past.
+    await published(f, full('verified_kinds', 44, 50));
+    expect(await counts('verified_kinds')).toEqual({ value: 2, rows: none, leftOut: tests });
+    // The rows it leaves out take more conditions to find than the ones it keeps: 24 beside 6.
+    const pair = (id: string) => ({ all: ['id', 'raw'].map((field) => pick(field, id)) });
+    const pick = (field: string, id: string) =>
+        field === 'id' ? { field, op: 'is', value: id } : { field, op: 'is_empty' };
+    const exclude = [{ label: 'Three', when: { any: ['x', 'y', 'z'].map(pair) } }];
+    await published(f, full('paired_kinds', 44, 50, { exclude }));
+    expect(await counts('paired_kinds', { field: 'region', op: 'is_not', value: 'none' })).toEqual({
+        ...{ value: 2, rows: none },
+        leftOut: [{ label: 'Three', rows: null, value: null }],
+    });
 });
