@@ -227,5 +227,10 @@
         "open": "Open",
         "open-label": "Open {{title}}",
         "not-saved": "The dashboard wasn’t saved."
+    },
+    "publish": {
+        "title": "Publish this dashboard?",
+        "everyone": "Everyone in {{space}} will see it.",
+        "alone": "Only you will see it. It isn’t in a Space."
     }
 }

@@ -43,7 +43,7 @@ A check can be set to block publishing. When you choose **Publish**, Socio runs 
 
 The same checks run when you save a change to a dashboard that is already published, because the change shows at once. If one fails, nothing is saved and the published version stays as it was. Fix the data, or change the check in the definition. Drafts always save.
 
-To take back a dashboard you own, open the **⋯** menu on its page. Both choices ask first, and say how many people lose access:
+To take back a dashboard you own, open the **⋯** menu on its page, on the web or in Socio Mobile. Both choices ask first, and say how many people lose access:
 
 |                       | Return to draft                                          | Unshare       |
 | --------------------- | -------------------------------------------------------- | ------------- |
@@ -53,7 +53,7 @@ To take back a dashboard you own, open the **⋯** menu on its page. Both choice
 
 Its versions, its definition and the settings each person chose are kept. Once it is a draft again, agents and socios working for you can change it, as any draft of yours. You can share an unshared dashboard to a Space again.
 
-To share a dashboard that is only yours, choose **Share to a Space…** in the same menu and pick a Space you edit. It moves there with its versions and everyone's settings. Before you confirm, Socio says how many people gain access and how many of them can't read all of its data. A draft stays a draft: nobody else sees it until you publish it. A published dashboard shows to the Space at once, so its blocking checks must pass first, as when you publish. To move a dashboard from one Space to another, unshare it, then share it.
+To share a dashboard that is only yours, choose **Share to a Space…** in the same menu on the web and pick a Space you edit. It moves there with its versions and everyone's settings. Before you confirm, Socio says how many people gain access and how many of them can't read all of its data. A draft stays a draft: nobody else sees it until you publish it. A published dashboard shows to the Space at once, so its blocking checks must pass first, as when you publish. To move a dashboard from one Space to another, unshare it, then share it.
 
 Only the dashboard's owner sees these choices, and for a published one in a Space, only while they may edit that Space. The Space's other editors can still change or delete a published dashboard. Someone who opens a link to a dashboard they can no longer see is told there is no such dashboard. Socio Mobile removes its offline copy the next time that person opens it, or the list of dashboards, while online.
 
@@ -75,4 +75,4 @@ You edit a dashboard when you may edit it: your own, or one in a Space you edit.
 
 ## On your phone
 
-Socio Mobile opens the dashboards you can see, with the same settings, and keeps the last run to show offline. Dashboards are made on the web.
+Socio Mobile opens the dashboards you can see, with the same settings, and keeps the last run to show offline. You can also publish a draft, return a dashboard to draft and unshare it, with the same rules as on the web. Each asks first, and needs a connection. Dashboards are made, changed and shared to a Space on the web.

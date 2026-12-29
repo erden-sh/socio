@@ -1,0 +1,319 @@
+import { createElement as h, type ReactNode } from 'react';
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+    DASHBOARD_ROUTE_CODES,
+    type DashboardListResponse,
+    type DashboardResponse,
+    type DashboardSummary,
+} from '@socio/shared/dashboards/api';
+
+import type { StoredDashboard } from '../../src/sync/dashboard-copies';
+import type { DashboardReader, DashboardReadState } from '../../src/sync/dashboard-reader';
+import { DashboardSourceError } from '../../src/sync/dashboard-source';
+
+// Publish, Return to draft and Unshare as the screen offers them, rendered:
+// the ⋯ and Publish only for what the server says the person may do, each
+// confirmed in the system's own dialog on both platforms, which says who
+// loses or gains access, then a toast, or the checks to fix with their
+// figures. Then the Dashboards list under the screen, which follows. React
+// Native's views are host elements, its dialogs fakes; the reader is a fake
+// (tests/sync/dashboard-actions.test.ts has the real one).
+
+const native = vi.hoisted(() => ({
+    os: 'ios' as 'ios' | 'android',
+    alert: vi.fn(),
+    sheet: vi.fn(),
+    haptic: vi.fn(),
+    focused: true,
+}));
+const live = vi.hoisted(() => ({ scope: null as unknown }));
+
+vi.mock('react-native', () => {
+    const host =
+        (name: string) =>
+        (props: Record<string, unknown>): ReactNode =>
+            h(name, props);
+    return {
+        View: host('View'),
+        Pressable: host('Pressable'),
+        ScrollView: host('ScrollView'),
+        ActivityIndicator: host('ActivityIndicator'),
+        TextInput: host('TextInput'),
+        Platform: {
+            get OS() {
+                return native.os;
+            },
+        },
+        Alert: { alert: native.alert },
+        ActionSheetIOS: { showActionSheetWithOptions: native.sheet },
+        AccessibilityInfo: {},
+        useWindowDimensions: () => ({ width: 400, height: 800, fontScale: 1, scale: 2 }),
+    };
+});
+vi.mock('@react-native-menu/menu', () => ({ MenuView: 'MenuView' }));
+vi.mock('react-native-safe-area-context', () => ({
+    useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+vi.mock('@react-navigation/native', () => {
+    const navigation = { isFocused: () => native.focused, dispatch: vi.fn() };
+    return { useNavigation: () => navigation };
+});
+vi.mock('../../src/navigation/native-bar', () => ({ useNativeBar: () => {} }));
+vi.mock('../../src/navigation/tabs', () => ({ dashboardAction: vi.fn() }));
+vi.mock('../../src/platform/approval-feedback', () => ({ approvalFeedback: native.haptic }));
+vi.mock('../../src/screens/cover-aware-modal', () => ({ CoverAwareModal: 'CoverAwareModal' }));
+vi.mock('../../src/screens/chat-markdown', () => ({ MarkdownBlock: 'MarkdownBlock' }));
+vi.mock('../../src/screens/dashboard-chart', () => ({ DashboardChart: 'DashboardChart', Sparkline: 'Sparkline' }));
+vi.mock('../../src/screens/module-icons', () => ({ MODULE_ICONS: {} }));
+vi.mock('../../src/screens/shell-parts', () => ({
+    ListRow: 'ListRow',
+    Section: 'Section',
+    StatusBanners: 'StatusBanners',
+    useRememberScreen: () => {},
+}));
+vi.mock('../../src/i18n/use-t', async () => {
+    const { en } = await import('../helpers/words');
+    return { useSay: () => (line: Parameters<typeof en>[0]) => en(line) };
+});
+vi.mock('../../src/theme/scheme', () => ({
+    useScheme: () => 'light',
+    useColors: () => new Proxy({}, { get: () => '#000' }),
+}));
+vi.mock('../../src/ui', () => ({
+    AppSymbol: 'AppSymbol',
+    Banner: 'Banner',
+    Button: 'Button',
+    GlassSurface: 'GlassSurface',
+    Screen: 'Screen',
+    Text: 'Text',
+    ToneTile: 'ToneTile',
+    textMetrics: () => ({}),
+    usePullToRefresh: () => null,
+}));
+vi.mock('../../src/ui/announce', () => ({ announce: vi.fn() }));
+vi.mock('../../src/live', () => ({
+    useCollections: () => ({}),
+    useHasWorkspaceScope: () => true,
+    useWorkspaceScope: () => live.scope,
+    useLiveQuery: () => ({ data: [{ id: 'everyday', name: 'Everyday', createdAt: 1 }] }),
+}));
+
+const { useDashboardActions } = await import('../../src/screens/dashboard-actions');
+const { DashboardsScreen } = await import('../../src/screens/dashboards');
+
+const published: DashboardSummary = {
+    id: 'db1',
+    title: 'Acme sales',
+    spaceId: 'everyday',
+    ownerUserId: 'u1',
+    status: 'published',
+    version: 3,
+    updatedAt: 1,
+    canEdit: true,
+    canPublish: false,
+    canReturnToDraft: true,
+    canUnshare: true,
+};
+const { canReturnToDraft: _mayReturn, canUnshare: _mayUnshare, ...olderServer } = published;
+const draft: DashboardSummary = { ...olderServer, status: 'draft', canPublish: true };
+
+let renderer: ReactTestRenderer | undefined;
+beforeEach(() => {
+    native.os = 'ios';
+    native.focused = true;
+    for (const mock of [native.alert, native.sheet, native.haptic]) {
+        mock.mockReset();
+    }
+});
+afterEach(() => act(() => renderer?.unmount()));
+
+const settle = () => act(async () => {});
+const texts = (of: ReactTestInstance | undefined) =>
+    (of?.findAllByType('Text' as never) ?? []).map((text) => text.props.children as unknown);
+const byId = (testID: string) => renderer!.root.findAll((node) => node.props.testID === testID)[0];
+
+/** The screen's part this hook draws, over a fake reader. */
+function screen(dashboard: DashboardSummary, over: Partial<DashboardReader> = {}) {
+    const state = { dashboard: { dashboard }, unreadable: false, refused: null } as unknown as DashboardReadState;
+    const reader = {
+        state: () => state,
+        ask: vi.fn(async () => ({ status: 'ready' as const, dashboard, others: 3 })),
+        act: vi.fn(async () => ({ status: 'done' as const })),
+        ...over,
+    } as unknown as DashboardReader;
+    let own: ReturnType<typeof useDashboardActions> | undefined;
+    const Part = () => {
+        own = useDashboardActions(reader, state);
+        return h('Part', null, own.publish, own.toast);
+    };
+    act(() => {
+        renderer = create(h(Part));
+    });
+    return {
+        reader,
+        menu: () => own!.menu,
+        labels: () => own!.menu?.menu?.actions.map((action) => action.label) ?? null,
+        choose: async (name: string) => {
+            act(() => own!.menu!.menu!.onAction(name));
+            await settle();
+        },
+        publish: async () => {
+            act(() => (byId('dashboard-publish')!.props.onPress as () => void)());
+            await settle();
+        },
+    };
+}
+
+/** What iOS's action sheet was opened with, and a tap on one of its buttons. */
+const sheet = () => {
+    const [options, pick] = native.sheet.mock.lastCall as [Record<string, unknown>, (index: number) => void];
+    return { options, pick };
+};
+
+describe('what the screen offers', () => {
+    it('is only what the server says the person may do', () => {
+        expect(screen(published).labels()).toEqual(['Return to draft', 'Unshare from Everyday']);
+        expect(byId('dashboard-publish')).toBeUndefined();
+        const own = screen(draft);
+        expect(own.menu()).toBeNull();
+        expect(byId('dashboard-publish')!.props.label).toBe('Publish');
+        // 44 pt drawn, 48 to touch.
+        expect(byId('dashboard-publish')!.props.hitSlop).toEqual({ top: 2, bottom: 2 });
+    });
+
+    it('is nothing from an older server, or on a draft the person may not publish', () => {
+        expect(screen(olderServer).menu()).toBeNull();
+        expect(byId('dashboard-publish')).toBeUndefined();
+        screen({ ...draft, canPublish: false });
+        expect(byId('dashboard-publish')).toBeUndefined();
+    });
+});
+
+describe('the confirmation', () => {
+    it('says who loses access in iOS’s action sheet; Cancel does nothing', async () => {
+        const own = screen(published);
+        await own.choose('dashboard-unshare');
+        expect(sheet().options).toEqual({
+            title: 'Unshare from Everyday?',
+            message:
+                '3 people lose access: everyone in Everyday except you. It moves to your own list with its versions.',
+            options: ['Unshare', 'Cancel'],
+            cancelButtonIndex: 1,
+            destructiveButtonIndex: [],
+        });
+        act(() => sheet().pick(1));
+        await settle();
+        expect(own.reader.act).not.toHaveBeenCalled();
+        act(() => sheet().pick(0));
+        await settle();
+        expect(own.reader.act).toHaveBeenCalledWith('unshare', 3);
+        expect(native.haptic).toHaveBeenCalledWith('success');
+        expect(texts(byId('undo-toast'))).toEqual(['Unshared. It’s in your own list now.']);
+    });
+
+    it('says it in Android’s alert, with its action and Cancel, and Back cancels', async () => {
+        native.os = 'android';
+        const own = screen(published);
+        await own.choose('dashboard-draft');
+        const [title, message, buttons, options] = native.alert.mock.lastCall!;
+        expect([title, message]).toEqual([
+            'Return to draft?',
+            '3 people lose access: everyone in Everyday except you. It stays in Everyday, and you can publish it again.',
+        ]);
+        expect(buttons).toMatchObject([
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Return to draft', style: 'default' },
+        ]);
+        expect(options).toEqual({ cancelable: true });
+        act(() => (buttons as { onPress: () => void }[])[1]!.onPress());
+        await settle();
+        expect(own.reader.act).toHaveBeenCalledWith('draft', 3);
+    });
+
+    it('says who will see a draft once published, never a count of who sees it now', async () => {
+        await screen(draft).publish();
+        expect(sheet().options).toMatchObject({
+            title: 'Publish this dashboard?',
+            message: 'Everyone in Everyday will see it.',
+            options: ['Publish', 'Cancel'],
+        });
+        const personal = { ...draft, spaceId: null };
+        await screen(personal, {
+            ask: async () => ({ status: 'ready', dashboard: personal, others: 0 }),
+        }).publish();
+        expect(sheet().options.message).toBe('Only you will see it. It isn’t in a Space.');
+    });
+
+    it('isn’t shown offline, over a dashboard that changed, or once the person is elsewhere', async () => {
+        const error = new DashboardSourceError('offline', 'No answer.');
+        await screen(published, { ask: async () => ({ status: 'failed', error }) }).choose('dashboard-draft');
+        expect(texts(byId('undo-toast'))).toEqual([
+            'Couldn’t reach the server. Check your connection, then try again.',
+        ]);
+        expect(native.haptic).toHaveBeenCalledWith('error');
+        await screen(published, { ask: async () => ({ status: 'changed' }) }).choose('dashboard-draft');
+        expect(texts(byId('undo-toast'))).toEqual([
+            'Someone changed this dashboard since you opened it. Look at it again, then try again.',
+        ]);
+        native.focused = false;
+        await screen(published).choose('dashboard-draft');
+        expect(native.sheet).not.toHaveBeenCalled();
+    });
+});
+
+describe('a refused publish', () => {
+    it('lists the checks to fix with their figures, until the next try', async () => {
+        const checks = [
+            { name: 'match', label: 'Payouts match', status: 'fail' as const, at: 1, rows: 5, unmatched: 2 },
+        ];
+        const code = DASHBOARD_ROUTE_CODES.checksFailing;
+        const error = new DashboardSourceError('refused', 'x', 409, code, checks);
+        const own = screen(draft, { act: async () => ({ status: 'failed', error }) });
+        await own.publish();
+        act(() => sheet().pick(0));
+        await settle();
+        expect(byId('dashboard-not-published')!.props.children).toMatch(/^Not published\./);
+        expect(texts(byId('dashboard-block-failing'))).toEqual([
+            'Checks to fix',
+            'Payouts match',
+            'Failed. 5 rows checked, 2 unmatched.',
+        ]);
+        expect(byId('undo-toast')).toBeUndefined();
+        await own.publish();
+        expect(byId('dashboard-not-published')).toBeUndefined();
+    });
+});
+
+describe('the list under the screen', () => {
+    it('moves a dashboard to where an action left it', async () => {
+        const list: DashboardListResponse = { schema: 1, dashboards: [published] };
+        let replaced: (stored: StoredDashboard) => void = () => {};
+        live.scope = {
+            fetch: () => Promise.resolve(new Response(JSON.stringify(list))),
+            pages: {
+                dashboards: {
+                    mark: () => 0,
+                    droppedSince: () => false,
+                    current: (read: DashboardListResponse) => read,
+                    readList: async () => null,
+                    putList: async () => {},
+                    keepListed: async () => {},
+                    onReplace: (listener: typeof replaced) => {
+                        replaced = listener;
+                        return () => {};
+                    },
+                },
+            },
+        };
+        await act(async () => {
+            renderer = create(h(DashboardsScreen));
+        });
+        await expect.poll(() => byId('dashboards-group-space')).toBeDefined();
+        const dashboard = { ...draft, spaceId: null, definition: {} };
+        act(() => replaced({ dashboard: { dashboard } as DashboardResponse } as StoredDashboard));
+        expect(byId('dashboards-group-space')).toBeUndefined();
+        expect(byId('dashboards-group-personal')!.findByType('ListRow' as never).props.subtitle).toBe('Draft');
+    });
+});
