@@ -137,6 +137,19 @@ describe('replaying a change on a Home that changed meanwhile', () => {
         expect(ids(kept)).toEqual(['ask', 'shortcuts', 'resume', 'assigned-issues', 'upcoming']);
     });
 
+    test('a resize of a block that had no stored place is kept', () => {
+        const bare = { ...base, boxed: [] };
+        const theirs = {
+            ...bare,
+            widgets: bare.widgets.map((widget) =>
+                widget.id === 'waiting' ? { ...widget, config: { rows: 3 } } : widget,
+            ),
+        } as HomeLayout;
+        const own = { base, next: resized(base, 'resume', 40), touched: ['resume'], moved: [], seen: bare };
+        expect(rebaseHome(own, theirs)!.boxed).toEqual([expect.objectContaining({ id: 'resume', height: 40 })]);
+        expect(rebaseHome(own, removed(theirs, 'resume'))!.boxed).toEqual([]);
+    });
+
     test('a resize doesn’t undo a move of the same block made elsewhere', () => {
         const result = rebaseHome(change(resized(base, 'ask', 40), 'ask'), moved(base, 'ask', 5));
         expect([ids(result).at(-1), heightOf(result, 'ask')]).toEqual(['ask', 40]);
