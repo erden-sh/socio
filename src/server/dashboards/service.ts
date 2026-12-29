@@ -1434,8 +1434,9 @@ export class Dashboards {
     }
 
     /**
-     * What a figure of a block is explained from. `notRun`: why it has none,
-     * as its block says it; `settled`, after the reads, the same or their answer.
+     * What a figure of a block is explained from, or `notRun`: why there is
+     * none, as its block says it. `settled` takes what was read and gives it
+     * back, or that reason when there is one by then.
      */
     private async explaining(who: string | DataReader, id: string, body: DashboardExplainBody) {
         const { d, def, metrics, used, values, ctx } = await this.runnable(who, id, body.params);
