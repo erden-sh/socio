@@ -125,6 +125,8 @@ function ParamControl({
                         <button
                             key={option.value}
                             type="button"
+                            // A data-slot keeps style.css's base button off it, which paints every option as the chosen one.
+                            data-slot="dashboard-choice"
                             className={segment}
                             aria-pressed={option.value === current}
                             onClick={() => onChange(param.name, option.value)}

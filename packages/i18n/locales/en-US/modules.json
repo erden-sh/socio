@@ -21,7 +21,8 @@
         "operations": "Operations",
         "operator": "Platform",
         "ask": "Ask a socio",
-        "dashboards": "Dashboards"
+        "dashboards": "Dashboards",
+        "erden": "Erden"
     },
     "nav": {
         "activity": "Scheduled & activity",
