@@ -139,11 +139,11 @@ export function mayAct(dashboard: DashboardSummary, action: DashboardAction): bo
     }
 }
 
-/** The people of an audience but the person asking, and how many of those can't read all its data. */
-function othersOf({ people, withoutData }: DashboardAudience) {
-    const others = Math.max(0, people - 1);
-    return { others, withoutData: Math.min(typeof withoutData === 'number' ? withoutData : 0, others) };
-}
+/**
+ * An audience but the person asking: `people` counts them, `withoutData` only the others who can't
+ * read all its data.
+ */
+const othersOf = ({ people, withoutData }: DashboardAudience) => ({ others: Math.max(0, people - 1), withoutData });
 
 /** Whether a dashboard is as the action leaves it. */
 const isDone = (dashboard: DashboardSummary, action: DashboardAction, to: string | undefined) =>

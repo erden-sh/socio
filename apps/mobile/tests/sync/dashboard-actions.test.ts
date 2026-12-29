@@ -108,7 +108,8 @@ function server(start: DashboardSummary = PUBLISHED) {
             answer(as === undefined ? 'audience' : `audience ${as === 'published' ? as : as.space}`, () => ({
                 schema: 1 as const,
                 people,
-                withoutData: 1,
+                // Of the others, as the server counts them: never the person asking.
+                withoutData: Math.min(1, people - 1),
             })),
         async act(_id, action, baseVersion, to) {
             const name = `${action} ${baseVersion}`;

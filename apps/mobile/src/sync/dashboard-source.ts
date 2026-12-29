@@ -230,7 +230,7 @@ export function createLiveDashboardSource({ fetch, signal }: LiveDashboardSource
         async audience(id, as) {
             const path = DASHBOARD_PATHS.audience(id, as);
             const body = await request(path);
-            if (!isObject(body) || typeof body.people !== 'number') {
+            if (!isObject(body) || typeof body.people !== 'number' || typeof body.withoutData !== 'number') {
                 throw unreadable(path);
             }
             return body as unknown as DashboardAudience;
