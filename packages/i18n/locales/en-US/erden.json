@@ -14,7 +14,8 @@
         "more": "Actions for {{name}}",
         "archive": "Archive",
         "restore": "Restore",
-        "failed": "The projects couldn’t be read. Try again in a moment."
+        "failed": "The projects couldn’t be read. Try again in a moment.",
+        "again": "Try again"
     },
     "new": {
         "title": "New project",
@@ -65,7 +66,6 @@
         "rest": "What can’t be put in words is <files>shown in the files</files>.",
         "too-long": "Putting this project in words takes too long. Here are its files.",
         "failed": "The words couldn’t be read. Try again in a moment.",
-        "again": "Try again",
         "more_one": "{{count, number}} more word is in the files.",
         "more_other": "{{count, number}} more words are in the files.",
         "more-rules_one": "{{count, number}} more rule is in the files.",

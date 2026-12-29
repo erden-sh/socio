@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { CreateErdenProjectBody, ErdenProjectSummary } from '@socio/shared/erden/api';
 
+import { closeChangeChannel, refreshShown } from '../src/lib/change-channel';
 import { ProjectList } from '../src/modules/erden/ProjectList';
 import { ShellContext, type Shell } from '../src/shell/shell-context';
 
@@ -34,6 +35,7 @@ const project = (id: string, name: string, over: Partial<ErdenProjectSummary> = 
 
 let projects: ErdenProjectSummary[];
 let sent: { path: string; body: unknown }[];
+let unread: boolean;
 let refusal: { status: number; body: object } | undefined;
 let host: HTMLDivElement;
 let root: Root;
@@ -50,6 +52,7 @@ beforeEach(() => {
     ];
     sent = [];
     refusal = undefined;
+    unread = false;
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         if (init?.method === 'POST') {
@@ -66,6 +69,9 @@ beforeEach(() => {
                 : [...projects, project('p-new', body.name, { namespace: body.namespace })];
             return Response.json({ id: 'p-new' });
         }
+        if (unread) {
+            return Response.json({ error: 'Down.' }, { status: 503 });
+        }
         const archived = url.endsWith('?archived=true');
         return Response.json({ projects: projects.filter((p) => (p.archivedAt !== null) === archived) });
     });
@@ -76,6 +82,7 @@ beforeEach(() => {
 afterEach(() => {
     act(() => root.unmount());
     host.remove();
+    closeChangeChannel();
     vi.unstubAllGlobals();
 });
 
@@ -183,4 +190,25 @@ it('archives and restores a project, and says why it couldn’t', async () => {
     await choose('Actions for Old words', 'Restore');
     expect(host.querySelector('[role="alert"]')!.textContent).toMatch(/Someone changed this project/);
     expect(names('erden-archived')).toEqual(['Acme customers', 'Old words']);
+});
+
+it('shows what changed elsewhere when the tab comes back, and keeps the list when that can’t be read', async () => {
+    await show('member');
+    projects = [...projects.filter(({ id }) => id !== 'p-acme'), project('p-new', 'New words')];
+    await act(() => refreshShown());
+    expect(names('erden-projects')).toEqual(['New words', 'Sales words']);
+    unread = true;
+    await act(() => refreshShown());
+    expect(names('erden-projects')).toEqual(['New words', 'Sales words']);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+it('lets anyone try again when the list couldn’t be read', async () => {
+    unread = true;
+    await show('member');
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    unread = false;
+    await click('Try again');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(names('erden-projects')).toEqual(['Acme customers', 'Sales words']);
 });

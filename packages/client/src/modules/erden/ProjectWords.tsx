@@ -62,7 +62,7 @@ export function ProjectWords({
                         setTries(tries + 1);
                     }}
                 >
-                    {t('erden:words.again')}
+                    {t('erden:list.again')}
                 </Button>
             </div>
         );

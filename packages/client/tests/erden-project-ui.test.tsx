@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { ErdenProjectWords } from '@socio/shared/erden/api';
 
+import { closeChangeChannel, refreshShown } from '../src/lib/change-channel';
 import { tokenLines } from '../src/lib/code-lines';
 import { ProjectPage } from '../src/modules/erden/ProjectPage';
 
@@ -48,6 +49,8 @@ const WORDS: ErdenProjectWords['words'] = {
 let words: () => Response;
 let refusal: Response | undefined;
 let archivedAt: number | null;
+let now: Record<string, string>;
+let newest: number;
 let host: HTMLDivElement;
 let root: Root;
 let router: ReturnType<typeof createMemoryRouter>;
@@ -57,6 +60,8 @@ beforeEach(() => {
     refusal = undefined;
     words = () => Response.json({ revision: 3, words: WORDS });
     archivedAt = null;
+    now = NOW;
+    newest = 3;
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
         const url = new URL(String(input), 'https://socio.example.com');
         if (url.pathname.endsWith('/words')) {
@@ -70,7 +75,7 @@ beforeEach(() => {
                 ],
             });
         }
-        const revision = Number(url.searchParams.get('revision') ?? 3);
+        const revision = Number(url.searchParams.get('revision') ?? newest);
         return (
             refusal ??
             Response.json({
@@ -78,12 +83,12 @@ beforeEach(() => {
                 name: 'Acme words',
                 namespace: 'https://example.com/words#',
                 revision,
-                latestRevision: 3,
+                latestRevision: newest,
                 createdAt: 1,
                 updatedAt: 1,
                 archivedAt,
                 canEdit: false,
-                files: revision === 3 ? NOW : { 'words.ttl': ':Pencil a :Thing .\n' },
+                files: revision === newest ? now : { 'words.ttl': ':Pencil a :Thing .\n' },
             })
         );
     });
@@ -94,6 +99,7 @@ beforeEach(() => {
 afterEach(() => {
     act(() => root.unmount());
     host.remove();
+    closeChangeChannel();
     vi.unstubAllGlobals();
 });
 
@@ -229,6 +235,40 @@ it('says what a project that isn’t there is, with a way to the list', async ()
     await show();
     expect(host.querySelector('[role="alert"]')!.textContent).toBe('There is no such project.');
     expect(host.querySelector('a[href="/erden"]')).not.toBeNull();
+});
+
+it('shows a newer save when the tab comes back, and keeps what it shows when that can’t be read', async () => {
+    await show();
+    now = { 'words.ttl': ':Ink a :Thing .\n' };
+    await act(() => refreshShown());
+    expect(lines()).toEqual([':Ink a :Thing .\n']);
+    refusal = Response.json({ error: 'Down.' }, { status: 503 });
+    await act(() => refreshShown());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(lines()).toEqual([':Ink a :Thing .\n']);
+});
+
+it('tries again when the project couldn’t be read', async () => {
+    refusal = Response.json({ error: 'Down.' }, { status: 503 });
+    await show();
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    refusal = undefined;
+    await press('Try again');
+    expect(lines()).toHaveLength(3);
+});
+
+it('puts a newer save in words when the tab comes back', async () => {
+    let many = 1;
+    words = () => Response.json({ revision: newest, words: { ...WORDS, words: WORDS!.words.slice(0, many) } });
+    await show('/erden/p1');
+    expect(host.querySelectorAll('[data-slot="erden-word"]')).toHaveLength(1);
+    many = 3;
+    await act(() => refreshShown());
+    // The same save: its words never change, and aren't asked for again.
+    expect(host.querySelectorAll('[data-slot="erden-word"]')).toHaveLength(1);
+    newest = 4;
+    await act(() => refreshShown());
+    expect(host.querySelectorAll('[data-slot="erden-word"]')).toHaveLength(3);
 });
 
 it('splits tokens at every line, however it ends', () => {
