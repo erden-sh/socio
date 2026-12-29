@@ -121,6 +121,15 @@ export function snap(rect: Rect, others: readonly Rect[], reach: number): { x: n
     return { x: along('x'), y: along('y'), guides };
 }
 
+/** The zoom the canvas goes between. */
+export const ZOOM = { least: 0.25, most: 2 };
+
+/** The camera that shows all of `all` in a view so big, with room around it, at full size at most. */
+export function fitCamera(all: Rect, width: number, height: number) {
+    const z = Math.max(ZOOM.least, Math.min(1, (width - 96) / all.w, (height - 110) / all.h));
+    return { x: (width - all.w * z) / 2 - all.x * z, y: 24 - all.y * z, z };
+}
+
 export function bounds(rects: readonly Rect[]): Rect {
     if (!rects.length) {
         return { x: 0, y: 0, w: 1, h: 1 };

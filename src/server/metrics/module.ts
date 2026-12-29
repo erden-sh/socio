@@ -3,10 +3,13 @@ import type { DatabaseSync } from 'node:sqlite';
 import { sqliteData } from '@socio/data/open';
 
 import { DataSpecs } from '../dataspace/contract.js';
+import { Flags } from '../flags/contract.js';
 import type { ModuleContext, ServerModule } from '../modules/contract.js';
+import { Audit, People } from '../workspace/contract.js';
 
 import { SqliteMetrics } from './infra/sqlite/metrics.js';
 import { metricsSchema } from './migrations.js';
+import { metricRoutes } from './routes.js';
 import { Metrics } from './service.js';
 
 const built = new WeakMap<DatabaseSync, Metrics>();
@@ -15,11 +18,23 @@ const built = new WeakMap<DatabaseSync, Metrics>();
 export function metricsService({ db, services }: Pick<ModuleContext, 'db' | 'services'>): Metrics {
     let service = built.get(db);
     if (!service) {
-        service = new Metrics({ repo: new SqliteMetrics(sqliteData(db)), specs: services.get(DataSpecs) });
+        const people = services.get(People);
+        const audit = services.get(Audit);
+        service = new Metrics({
+            repo: new SqliteMetrics(sqliteData(db)),
+            specs: services.get(DataSpecs),
+            isAdmin: (userId) =>
+                !people.isDeactivated(userId) &&
+                people.users().some((user) => user.id === userId && user.role === 'admin'),
+            audit: (entry) => audit.audit(entry),
+        });
         built.set(db, service);
     }
     return service;
 }
 
-/** Metrics: their tables. Nothing answers over HTTP yet. */
-export const metricsModule: ServerModule = { ...metricsSchema };
+/** Metrics: their tables and `/api/metrics`, behind the `metrics` flag. */
+export const metricsModule: ServerModule = {
+    ...metricsSchema,
+    routes: (context) => metricRoutes(metricsService(context), context.services.get(Flags)),
+};

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
 import { api, ApiError } from '../../../lib/api';
 import { useShell } from '../../shell-context';
@@ -8,51 +8,91 @@ export type Resource<T> =
     | { status: 'loading' | 'gone' | 'failed'; value?: undefined; retry: () => void }
     | { status: 'ready'; value: T; retry: () => void };
 
-/** The last read of each, per person: a block shows it while it reads again. */
-const cache = new Map<string, unknown>();
+/** How often a shown page, chat or Space is read again. */
+const REFRESH_MS = 30_000;
 
-export function useResource<T>(path: string): Resource<T> {
+interface Entry {
+    status: 'loading' | 'gone' | 'failed' | 'ready';
+    /** The last read that worked: shown while it is read again, dropped once it is gone. */
+    value?: unknown;
+}
+
+/** Every block of one thing, per person, shows the same: the newest read's answer. */
+const entries = new Map<string, Entry>();
+const newest = new Map<string, number>();
+const listeners = new Map<string, Set<() => void>>();
+
+function put(key: string, entry: Entry) {
+    entries.set(key, entry);
+    listeners.get(key)?.forEach((listener) => listener());
+}
+
+/** Drops what was read, for every block showing it: it is no longer theirs to see. */
+function forget(key: string) {
+    newest.set(key, (newest.get(key) ?? 0) + 1);
+    put(key, { status: 'gone' });
+}
+
+async function read(key: string, path: string) {
+    const turn = (newest.get(key) ?? 0) + 1;
+    newest.set(key, turn);
+    let entry: Entry;
+    try {
+        entry = { status: 'ready', value: await api<unknown>(path) };
+    } catch (error) {
+        const gone = error instanceof ApiError && (error.status === 403 || error.status === 404);
+        entry = gone ? { status: 'gone' } : { status: 'failed', value: entries.get(key)?.value };
+    }
+    // An answer that a later read, or a loss of access, has overtaken counts for nothing.
+    if (newest.get(key) === turn) {
+        put(key, entry);
+    }
+}
+
+/**
+ * One thing a block shows, read when it appears, then again with the
+ * workspace, on focus and on a timer. `reachable` is what the workspace
+ * itself says: false, and nothing read before is kept.
+ */
+export function useResource<T>(path: string, reachable: boolean): Resource<T> {
     const { workspace } = useShell();
     const key = `${workspace.user.id} ${path}`;
-    const [round, setRound] = useState(0);
-    const [read, setRead] = useState<{ key: string; status: 'gone' | 'failed' | 'ready'; value?: T }>();
+    const subscribe = useCallback(
+        (listener: () => void) => {
+            const set = listeners.get(key) ?? new Set();
+            listeners.set(key, set.add(listener));
+            return () => void set.delete(listener);
+        },
+        [key],
+    );
+    const entry = useSyncExternalStore(
+        subscribe,
+        () => entries.get(key),
+        () => undefined,
+    );
     useEffect(() => {
-        let live = true;
-        api<T>(path).then(
-            (value) => {
-                cache.set(key, value);
-                if (live) {
-                    setRead({ key, status: 'ready', value });
-                }
-            },
-            (error: unknown) => {
-                const gone = error instanceof ApiError && (error.status === 403 || error.status === 404);
-                // What they may no longer read is not kept, or shown again.
-                if (gone) {
-                    cache.delete(key);
-                }
-                if (live) {
-                    setRead({ key, status: gone ? 'gone' : 'failed' });
-                }
-            },
-        );
+        if (!reachable) {
+            forget(key);
+            return undefined;
+        }
+        const again = () => void read(key, path);
+        again();
+        const timer = setInterval(again, REFRESH_MS);
+        window.addEventListener('focus', again);
         return () => {
-            live = false;
+            clearInterval(timer);
+            window.removeEventListener('focus', again);
         };
-    }, [key, path, round]);
+    }, [key, path, reachable, workspace]);
     const retry = () => {
-        setRead(undefined);
-        setRound((value) => value + 1);
+        put(key, { status: 'loading' });
+        void read(key, path);
     };
-    const current = read?.key === key ? read : undefined;
-    if (current?.status === 'gone') {
+    if (!reachable) {
         return { status: 'gone', retry };
     }
-    if (current?.status === 'ready') {
-        return { status: 'ready', value: current.value!, retry };
+    if (entry?.status === 'ready') {
+        return { status: 'ready', value: entry.value as T, retry };
     }
-    const known = cache.get(key) as T | undefined;
-    return known === undefined
-        ? { status: current?.status ?? 'loading', retry }
-        : { status: 'ready', value: known, retry };
+    return { status: entry?.status ?? 'loading', retry };
 }

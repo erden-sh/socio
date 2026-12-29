@@ -964,7 +964,7 @@ export class Dashboards {
 
     /**
      * `GET /dashboards/:id/audience`, for someone who may change it: how many
-     * active people see it now, and how many of them can't read a dataset it
+     * active people see it now, and how many of the others can't read a dataset it
      * draws from (a plugin's source isn't counted: nobody reads those yet).
      * With `to`, a Space the person could share it to: the same, as if it were there.
      * `published`: as if the person who may publish it had, where it is now.
@@ -994,8 +994,9 @@ export class Dashboards {
                 .map((source) => (source as { dataset?: unknown } | null)?.dataset)
                 .filter((dataset) => typeof dataset === 'string'),
         );
-        const withoutData = people.filter((person) =>
-            [...datasets].some((dataset) => !this.ports.specs.readsDataset(person, dataset)),
+        const withoutData = people.filter(
+            (person) =>
+                person !== userId && [...datasets].some((dataset) => !this.ports.specs.readsDataset(person, dataset)),
         );
         return { schema: DASHBOARDS_SCHEMA, people: people.length, withoutData: withoutData.length };
     }

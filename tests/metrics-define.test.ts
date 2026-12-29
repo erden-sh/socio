@@ -7,6 +7,8 @@ import { afterEach, expect, it } from 'vitest';
 
 import { METRIC_API_LIMITS } from '@socio/shared/metrics/api';
 
+import type { MetricError } from '../src/server/metrics/service.js';
+
 import {
     flowMetric as flow,
     make,
@@ -148,6 +150,22 @@ it('refuses a taken name in the same words, whether or not the person sees who h
     expect(await f.service.validate('bob', { ...refunds(f.sales), metric: 'gross_sales' })).toEqual(draft);
     // Its owner checks a change of it.
     expect((await f.service.validate('alice', flow(f.sales))).ok).toBe(true);
+    // Whatever became of it, and whether or not he reads its data: never whose it is, nor what state it is in.
+    const { problems } = draft;
+    await f.service.archive('alice', 'gross_sales', { baseRevision: 2 });
+    await make(f, flow(f.ledger, 'hidden_draft'));
+    await published(f, flow(f.ledger, 'hidden_sales', { exclude: [] }));
+    for (const metric of ['gross_sales', 'hidden_draft', 'hidden_sales']) {
+        const definition = { ...refunds(f.sales), metric };
+        expect(await f.service.validate('bob', definition), metric).toEqual({ ok: false, problems });
+        const refused = (await f.service.create('bob', { definition }).catch((e: unknown) => e)) as MetricError;
+        expect(refused, metric).toMatchObject({
+            status: 400,
+            code: 'metrics.invalid',
+            message: 'This metric has problems.',
+        });
+        expect(refused.extra, metric).toEqual({ problems });
+    }
 });
 
 it('makes what agents and socios write a draft for the person, within their reach and up to a limit', async () => {
