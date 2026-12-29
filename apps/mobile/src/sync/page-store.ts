@@ -9,7 +9,7 @@ import { keptPage, keptSpace, LAST_SCREEN_KEY, pageScreen } from '../shell/last-
 
 import { type BoundedItem, type BoundedStore, createBoundedStore } from './bounded-kind';
 import { mirrorCollection } from './collections';
-import { createDashboardCopies, type DashboardCopies } from './dashboard-copies';
+import { createDashboardCopies, type DashboardCopies, type StoredDashboard } from './dashboard-copies';
 import { createDatasetViews, type DatasetViews } from './dataset-views';
 import { HttpError, httpError } from './errors';
 import { type Outbox, UNSENT_GONE } from './outbox';
@@ -116,6 +116,8 @@ export interface PagesStore {
     body(spaceId: string, pageId: string): BoundedItem<Page>;
     /** Reads a page's Space and body from disk alone, kept until its first `use()`. */
     preload(spaceId: string, pageId: string): Promise<BoundedItem<Page>>;
+    /** A dashboard's copy from disk; null without one, or when the person has left its Space. */
+    preloadDashboard(id: string): Promise<StoredDashboard | null>;
     /** Opening a page online: the Space's list first (a 304 with no change), then the body if its revision moved. */
     open(spaceId: string, pageId: string): Promise<PageOpen>;
     /** Calls `listener` with each page found moved. Returns the unsubscribe. */
@@ -526,6 +528,14 @@ export function createPagesStore(options: PagesStoreOptions): PagesStore {
         async preload(spaceId, pageId) {
             const [item] = await Promise.all([bodies.preload(pageBodyKey(spaceId, pageId)), space(spaceId).loaded]);
             return item;
+        },
+        async preloadDashboard(id) {
+            const copy = await dashboards.load(id);
+            const spaceId = copy?.dashboard.dashboard.spaceId ?? null;
+            // `opening`'s rule, for a copy it hasn't come to yet.
+            const left =
+                spaceId !== null && cache.meta(WORKSPACE_SNAPSHOT) !== null && !cache.rows(SPACES).has(spaceId);
+            return left ? null : copy;
         },
         async open(spaceId, pageId) {
             const list = await space(spaceId).pull();

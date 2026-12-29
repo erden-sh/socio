@@ -55,6 +55,9 @@ it('never waits behind other analytical queries on a schedule, so that time hold
     const [running, waiting] = [ask(), ask()];
     await expect(ask(scheduled)).rejects.toMatchObject({ status: 429, code: 'dataspace.analytics_busy' });
     expect(f.space.analytics.status()).toMatchObject({ running: 1, queued: 1 });
+    // Nothing was read, so its entry stays the only one.
+    const lines = () => f.space.auditFor('u_ana', { datasetId: f.dataset.id }).filter((e) => e.actorKind === 'system');
+    expect(lines()).toMatchObject([{ action: 'scheduled_reads' }]);
     await Promise.all([running, waiting]);
     expect((await ask(scheduled)).rows).toEqual([[5]]);
 }, 60_000);

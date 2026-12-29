@@ -9,11 +9,22 @@ import { useSay } from '../i18n/use-t';
 import { dashboards } from '../i18n/words';
 import { useHasWorkspaceScope, useWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
-import { dashboardBlocks, type ParamRow, paramRows, runLine, sourceErrorLine, windowPick } from '../shell/dashboards';
+import { useFirstFrameWithData } from '../platform/cold-start';
+import {
+    dashboardBlocks,
+    type ParamRow,
+    paramRows,
+    runLine,
+    sourceErrorLine,
+    staleNotice,
+    windowPick,
+} from '../shell/dashboards';
+import { dashboardScreen } from '../shell/last-screen';
 import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import { createDashboardReader, type DashboardReader, type DashboardReadState } from '../sync/dashboard-reader';
 import { createLiveDashboardSource } from '../sync/dashboard-source';
 import { AppSymbol, Banner, Button, Screen, Text, usePullToRefresh } from '../ui';
+import { useAnnouncement } from '../ui/use-announcement';
 
 import { useDashboardActions } from './dashboard-actions';
 import { DashboardBlock } from './dashboard-blocks';
@@ -21,7 +32,8 @@ import { CustomWindow } from './dashboard-window';
 import { DateField } from './dataset-date-field';
 import { useOpenLink } from './open-link';
 import { useRouteSheet } from './route-sheet';
-import { StatusBanners } from './shell-parts';
+import { StatusBanners, useRememberScreen } from './shell-parts';
+import { useCatchUp } from './use-catch-up';
 
 // One dashboard (CB-452): the `Dashboard` route at the web's
 // `/dashboards/:id`, pushed from the Dashboards list. Its blocks stacked in
@@ -53,6 +65,7 @@ const NOTHING: DashboardReadState = {
     from: 'none',
     opening: true,
     running: false,
+    reading: false,
     error: null,
     refused: null,
     open: {},
@@ -85,6 +98,10 @@ function Dashboard({ id }: { id: string }) {
     const say = useSay();
     const openLink = useOpenLink();
     const { reader, state } = useDashboardReader(id);
+    // Lost, it isn't the last screen any more: the next start opens the list.
+    useRememberScreen(state.refused === null ? dashboardScreen(id) : 'Dashboards');
+    // The app can start on it (`restoreDashboardAction`): then its first frame is the one timed, not Home's.
+    useFirstFrameWithData('Dashboard', state.dashboard !== null);
     const [settings, setSettings] = useState(false);
     const definition = state.definition;
     const parameters = definition?.parameters ?? [];
@@ -112,6 +129,11 @@ function Dashboard({ id }: { id: string }) {
         ],
     });
     const refreshControl = usePullToRefresh(() => reader?.refresh() ?? Promise.resolve());
+    useCatchUp({
+        behind: () => reader?.behind() ?? false,
+        outage: () => reader?.outage() ?? 0,
+        read: () => reader?.catchUp() ?? Promise.resolve(false),
+    });
     // The chips label the figures shown (the shown run's settings); the sheet shows a choice whose run is out.
     const rows = paramRows(parameters, state.params);
     const choices = paramRows(parameters, state.asked ?? state.params);
@@ -147,6 +169,13 @@ function Dashboard({ id }: { id: string }) {
                   now: Date.now(),
               });
     const line = runLine(state);
+    // Said once as the figures stop being current; the line itself is no live region, so a new time isn't said.
+    const [held, setHeld] = useState<ReturnType<typeof staleNotice>>(null);
+    const notice = staleNotice(held, state);
+    if (notice !== held) {
+        setHeld(notice);
+    }
+    useAnnouncement(notice === null ? undefined : say(notice.line), { onAppear: true, shown: false });
     const actions = {
         toggleRow: (block: string, row: string) => reader?.toggleRow(block, row),
         retryRow: (block: string, row: string) => reader?.retryRow(block, row),

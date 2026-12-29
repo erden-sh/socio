@@ -78,7 +78,7 @@ export function metricWrites(service: Service) {
         const found: string[] = [];
         if (problems.some(({ code }) => UNIT_CODES.has(code ?? ''))) {
             found.push(
-                'What a column holds is set on its dataset’s page, by someone who manages the dataset. Ask the person; don’t guess it.',
+                'What a column holds is set on its dataset’s page, by someone who manages the dataset. Ask the person what it is; don’t guess it. Then ask for it with propose_unit.',
             );
         }
         for (const { path, code } of problems) {

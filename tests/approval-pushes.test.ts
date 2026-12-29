@@ -629,3 +629,27 @@ it('renders an approval push with its text, or only "<socio> needs you" under th
         expect(`${rendered.title} ${rendered.body}`).not.toMatch(/Prices|dataset|approval/i);
     }
 });
+
+it('pushes a request without working out what it would touch: only its card shows that', async () => {
+    const f = await setup();
+    const affects = vi.fn(async () => ({ link: '/data/datasets/d1', dashboards: [], more: 0 }));
+    f.platform.approvals.register({
+        capability: 'test.touch',
+        label: 'Touch it',
+        description: 'Touches something.',
+        execute: () => 'Touched.',
+        affects,
+    });
+    const { id } = await f.platform.approvals.request({
+        userId: 'alice',
+        dotId: f.dot.id,
+        capability: 'test.touch',
+        summary: 'Touch it',
+        payload: {},
+    });
+    await vi.waitFor(() => expect(f.received('alice')).toHaveLength(1));
+    await settle();
+    expect(affects).not.toHaveBeenCalled();
+    await f.platform.approvals.get(id, 'alice', { onCard: true });
+    expect(affects).toHaveBeenCalledTimes(1);
+});

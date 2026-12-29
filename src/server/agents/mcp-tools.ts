@@ -100,6 +100,8 @@ export const AGENT_TOOL_SCOPES = {
     try_metric: 'data:read',
     // It answers with the draft's figure, so it reads as well.
     define_metric: ['data:read', 'dashboards:write'],
+    // Its answer says what a column holds, so it reads as well.
+    propose_unit: ['data:read', 'dashboards:write'],
 } as const satisfies Record<string, AgentScope | readonly AgentScope[]>;
 export type AgentToolName = keyof typeof AGENT_TOOL_SCOPES;
 /** Every scope a tool needs: one that needs two is not there with only one of them. */
@@ -936,6 +938,11 @@ export function agentMcpServer({
             'define_metric',
             { description: define.description, inputSchema: define.input, annotations: WRITE },
             (input) => metrics.define(writer, input),
+        );
+        const { propose_unit: unit } = METRIC_TOOLS;
+        // It only says where the person sets it: nothing is written or asked for them.
+        tool('propose_unit', { description: unit.description, inputSchema: unit.input, annotations: READ }, (input) =>
+            metrics.proposeUnit({ kind: 'user', userId: person.id, agent: true }, input),
         );
     }
     contribute?.(server);

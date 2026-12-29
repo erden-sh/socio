@@ -1131,6 +1131,14 @@ fake server and a real `cache.db` (`node:sqlite`):
   (signed out, another workspace), the copies hear, tell and write nothing. A copy whose
   removal the app was killed before is still on disk at the next start: it shows until the server
   answers, and a refusal clears it.
+  **After no answer** (or a 5xx; for the list, any failure but a refusal, as its line says) the list and an open dashboard read again by themselves as soon as the
+  server answers anything (`useCatchUp`, `catch-up.ts`: the scheduler's `onAnswered`), only in view, one read
+  at a time (a pull to refresh meanwhile joins it), and less often while that read alone keeps failing, until
+  that outage ends. An open row that got no answer is read again too. A dashboard does what opening does, so a
+  run under `RUN_REUSE_MS` old isn't repeated. Over the list one line always says when it was read
+  ("Updated …", "Offline. Updated …"), in place, so the rows don't move as it changes: keep both short. It
+  is no live region; going offline is announced once, a new time never. A dashboard's
+  own line does the same (`staleNotice`: once per outage, however often it is read again). `tests/sync/catch-up.test.ts`.
   Offline the last run shows with its time, and with the settings it ran with: a run's choices go
   into the copy's remembered state. The settings chips label the figures shown (`params`, the shown
   run's); a choice whose run is out is `asked`, which the settings sheet shows, and a run that fails
@@ -2306,8 +2314,11 @@ Account sheet is a root stack route over them:
   the app's symbol of that name in `src/screens/module-icons.ts` (its SF Symbol on iOS).
 - **Each screen keeps itself as the workspace's last screen** (`useRememberScreen`, the scope's `kv`; a
   private chat too; a page as `Page/<spaceId>/<pageId>`, `pageScreen`; a Space's library as
-  `Space/<spaceId>`, `spaceScreen`; an issue as `Issue/<key>`, `issueScreen`), and Home opens the kept
-  one over itself once per scope (`last-screen.ts`). They draw "Reconnecting…" while the server is away
+  `Space/<spaceId>`, `spaceScreen`; an issue as `Issue/<key>`, `issueScreen`; a dashboard as
+  `Dashboard/<id>`, `dashboardScreen`), and Home opens the kept
+  one over itself once per scope (`last-screen.ts`). A dashboard opens in More over its list, marking the first frame, and only
+  while the phone has its copy, else the list opens; one refused as it shows says so there, and the
+  list is the last screen from then. They draw "Reconnecting…" while the server is away
   (with the session banners, `StatusBanners`), and a placeholder when no scope is open (no workspace, or
   one that didn't open).
 - **The first run** (`src/shell/first-run.ts`): once both shell rows have come and the chat

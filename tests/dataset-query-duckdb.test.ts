@@ -15,7 +15,7 @@ import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 
 import { DUCKDB } from '../src/server/dataspace/query-spec/duckdb.js';
-import type { SpecQueryTiming } from '../src/server/dataspace/query-spec/run.js';
+import { SpecRunner, type SpecQueryTiming } from '../src/server/dataspace/query-spec/run.js';
 
 import { PART_COLUMN, specFixture, type SpecTable } from './helpers/spec-fixture.js';
 
@@ -1074,3 +1074,48 @@ describe('analytical tables through the compiler only (decision 5)', () => {
         expect(JSON.stringify(timings)).not.toMatch(/u_ben|u_ana|charge/);
     });
 });
+
+it('folds the letters A to Z alone, as SQLite does, in every character there is', async () => {
+    const instance = await DuckDBInstance.create(':memory:');
+    const connection = await instance.connect();
+    try {
+        // Each code point, NUL too, alone and between letters after a NUL (the surrogates are no characters):
+        // ASCII and other texts in one column.
+        for (const text of ['chr(i)', "'A' || chr(0) || chr(i) || 'Z'"]) {
+            const alone = "translate(x, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')";
+            const all = await connection.runAndReadAll(
+                `SELECT count(*) AS n, count(*) FILTER (WHERE ${DUCKDB.lower('x', 'TEXT')} IS DISTINCT FROM ${alone}) AS differ
+                 FROM (SELECT ${text} AS x FROM (SELECT CAST(range AS INTEGER) AS i FROM range(0, 1114112)) WHERE i NOT BETWEEN 55296 AND 57343)`,
+            );
+            expect(all.getRows()).toEqual([[1_112_064n, 0n]]);
+        }
+        const none = await connection.runAndReadAll(
+            `SELECT ${DUCKDB.lower("''", 'TEXT')}, ${DUCKDB.lower('CAST(NULL AS VARCHAR)', 'TEXT')}, ${DUCKDB.lower('12', 'INTEGER')}`,
+        );
+        expect(none.getRows()).toEqual([['', null, '12']]);
+    } finally {
+        connection.closeSync();
+        instance.closeSync();
+    }
+}, 60_000);
+
+it('writes the people a sort goes by no more often than their two sort keys need', async () => {
+    const people = Array.from({ length: 200 }, (_, i) => ({ id: `u_${i}`, name: `Example ${i}` }));
+    const f = await specFixture([TABLE([{ payer: 'u_1' }])], { now: () => NOW }, {}, { engine: 'duckdb' });
+    let statement = '';
+    const runner = new SpecRunner({
+        ...f.sources,
+        specPeople: () => people,
+        specAnalyticsQuery: (who, id, sql, params) => {
+            statement = sql;
+            return f.space.specAnalyticsQuery(who, id, sql, params);
+        },
+    });
+    try {
+        const source = { dataset: f.dataset.id, table: 'payments' };
+        await runner.run('u_ana', { spec: { source, sort: [{ field: 'payer', dir: 'asc' }] } });
+        expect(statement.split('WHEN $').length - 1).toBe(2 * people.length);
+    } finally {
+        f.close();
+    }
+}, 60_000);

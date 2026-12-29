@@ -129,6 +129,17 @@ it('shows an access card: platform facts first, the socio’s words as inert tex
     expect(app.compareDocumentPosition(quote) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
+it('says what the request would change on a structured card too', () => {
+    const affects = { link: '/data/datasets/d1', dashboards: ['Sales'], more: 0 };
+    mount(<ApprovalCard id="ap1" initial={view({ affects })} />);
+    expect(host!.textContent).toContain('Dashboards you see that use it: Sales.');
+    expect(host!.querySelector('a[href="/data/datasets/d1"]')).not.toBeNull();
+    act(() => root!.unmount());
+    host!.remove();
+    mount(<ApprovalCard id="ap1" initial={view({ affects: null })} />);
+    expect(host!.textContent).toContain('Couldn’t check which dashboards use it.');
+});
+
 it('keeps Allow off until the full parameters are opened, then allows', async () => {
     const action: AppActionCard = {
         kind: 'app_action',

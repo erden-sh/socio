@@ -17,7 +17,8 @@ import { DashboardSourceError } from '../../src/sync/dashboard-source';
 // the ⋯ and Publish only for what the server says the person may do, each
 // confirmed in the system's own dialog on both platforms, which says who
 // loses or gains access, then a toast, or the checks to fix with their
-// figures. Then the Dashboards list under the screen, which follows. React
+// figures. Then the Dashboards list under the screen, which follows, and both
+// screens reading again by themselves after an outage. React
 // Native's views are host elements, its dialogs fakes; the reader is a fake
 // (tests/sync/dashboard-actions.test.ts has the real one).
 
@@ -61,9 +62,18 @@ vi.mock('@react-navigation/native', () => {
     const navigation = { isFocused: () => native.focused, dispatch: vi.fn() };
     return { useNavigation: () => navigation };
 });
-const bar = vi.hoisted(() => ({ right: [] as { id: string; menu?: { onAction: (name: string) => void } }[] }));
+const bar = vi.hoisted(() => ({
+    title: '',
+    right: [] as { id: string; menu?: { onAction: (name: string) => void } }[],
+}));
+const last = vi.hoisted(() => ({ screen: '' }));
+const timed = vi.hoisted(() => ({ frames: [] as [string, boolean][] }));
+vi.mock('../../src/platform/cold-start', () => ({
+    useFirstFrameWithData: (screen: string, hasData: boolean) => timed.frames.push([screen, hasData]),
+}));
 vi.mock('../../src/navigation/native-bar', () => ({
-    useNativeBar: (shown: { right?: typeof bar.right }) => {
+    useNativeBar: (shown: { title: string; right?: typeof bar.right }) => {
+        bar.title = shown.title;
         bar.right = shown.right ?? [];
     },
 }));
@@ -79,7 +89,8 @@ vi.mock('../../src/screens/route-sheet', () => ({
         }
     },
 }));
-vi.mock('../../src/ui/use-announcement', () => ({ useAnnouncement: () => {} }));
+const said = vi.hoisted(() => ({ lines: [] as string[] }));
+vi.mock('../../src/navigation/screen-focus', () => ({ useScreenFocused: () => native.focused }));
 vi.mock('../../src/screens/open-link', () => ({ useOpenLink: () => () => {} }));
 vi.mock('../../src/screens/dataset-date-field', () => ({ DateField: 'DateField' }));
 vi.mock('../../src/screens/dashboard-window', () => ({ CustomWindow: 'CustomWindow' }));
@@ -93,7 +104,9 @@ vi.mock('../../src/screens/shell-parts', () => ({
     ListRow: 'ListRow',
     Section: 'Section',
     StatusBanners: 'StatusBanners',
-    useRememberScreen: () => {},
+    useRememberScreen: (screen: string) => {
+        last.screen = screen;
+    },
 }));
 vi.mock('../../src/i18n/use-t', async () => {
     const { en } = await import('../helpers/words');
@@ -103,6 +116,7 @@ vi.mock('../../src/theme/scheme', () => ({
     useScheme: () => 'light',
     useColors: () => new Proxy({}, { get: () => '#000' }),
 }));
+const pull = vi.hoisted(() => ({ refresh: (): Promise<unknown> => Promise.resolve() }));
 vi.mock('../../src/ui', () => ({
     AppSymbol: 'AppSymbol',
     Banner: 'Banner',
@@ -112,9 +126,12 @@ vi.mock('../../src/ui', () => ({
     Text: 'Text',
     ToneTile: 'ToneTile',
     textMetrics: () => ({}),
-    usePullToRefresh: () => null,
+    usePullToRefresh: (refresh: typeof pull.refresh) => {
+        pull.refresh = refresh;
+        return null;
+    },
 }));
-vi.mock('../../src/ui/announce', () => ({ announce: vi.fn() }));
+vi.mock('../../src/ui/announce', () => ({ announce: (line: string) => said.lines.push(line) }));
 vi.mock('../../src/live', () => ({
     useCollections: () => ({}),
     useHasWorkspaceScope: () => true,
@@ -376,7 +393,11 @@ describe('a screen that goes to another dashboard', () => {
             return { reader, answer: () => waiting.shift()!({ status: 'ready', dashboard, others: 3 }) };
         };
         const [a, b] = [make('a'), make('b')];
-        live.scope = { fetch: vi.fn(), pages: { dashboards: null } };
+        live.scope = {
+            fetch: vi.fn(),
+            pages: { dashboards: null },
+            scheduler: { onAnswered: () => () => {} },
+        };
         const at = (id: string) =>
             h(DashboardScreen, { route: { params: { id } } } as unknown as Parameters<typeof DashboardScreen>[0]);
         const unshare = () => act(() => bar.right[0]!.menu!.onAction('dashboard-unshare'));
@@ -425,6 +446,56 @@ describe('a refused publish', () => {
     });
 });
 
+describe('a dashboard lost while it shows', () => {
+    it('leaves no title, in the bar or for a screen reader, and is no longer the last screen', async () => {
+        const kept = { dashboard: { dashboard: published }, params: {}, asked: null, run: null, open: {}, details: {} };
+        const definition = { title: published.title, blocks: {}, layout: { rows: [] } };
+        const open = { ...kept, definition, error: null, refused: null, running: false, unreadable: false };
+        const error = new DashboardSourceError('refused', 'x', 404, DASHBOARD_ROUTE_CODES.notFound);
+        const lost = { ...open, dashboard: null, definition: null, error, refused: error };
+        let state: object = { ...open, dashboard: null, definition: null };
+        const listeners = new Set<() => void>();
+        readers.set('db1', {
+            state: () => state,
+            subscribe: (listener: () => void) => {
+                listeners.add(listener);
+                return () => listeners.delete(listener);
+            },
+            open: async () => {},
+            close: () => {},
+        });
+        live.scope = {
+            fetch: vi.fn(),
+            pages: { dashboards: null },
+            scheduler: { onAnswered: () => () => {} },
+        };
+        await act(async () => {
+            renderer = create(
+                h(DashboardScreen, { route: { params: { id: 'db1' } } } as unknown as Parameters<
+                    typeof DashboardScreen
+                >[0]),
+            );
+        });
+        // A start onto it is timed by its own first frame, once its copy is drawn.
+        expect(timed.frames.at(-1)).toEqual(['Dashboard', false]);
+        act(() => {
+            state = open;
+            listeners.forEach((listener) => listener());
+        });
+        expect(timed.frames.at(-1)).toEqual(['Dashboard', true]);
+        expect(bar.title).toBe('Acme sales');
+        expect(last.screen).toBe('Dashboard/db1');
+        act(() => {
+            state = lost;
+            listeners.forEach((listener) => listener());
+        });
+        expect(byId('dashboard-refused')).toBeDefined();
+        expect(bar).toEqual({ title: 'Dashboards', right: [] });
+        expect(last.screen).toBe('Dashboards');
+        expect(JSON.stringify(renderer!.toJSON())).not.toContain('Acme sales');
+    });
+});
+
 describe('the list under the screen', () => {
     it('moves a dashboard to where an action left it', async () => {
         const list: DashboardListResponse = { schema: 1, dashboards: [published] };
@@ -432,6 +503,7 @@ describe('the list under the screen', () => {
         live.scope = {
             fetch: () => Promise.resolve(new Response(JSON.stringify(list))),
             pages: { dashboards: copies },
+            scheduler: { onAnswered: () => () => {} },
         };
         await act(async () => {
             renderer = create(h(DashboardsScreen));
@@ -442,5 +514,179 @@ describe('the list under the screen', () => {
         act(() => void copies.hearDashboard(copy, copies.ask()));
         expect(byId('dashboards-group-space')).toBeUndefined();
         expect(byId('dashboards-group-personal')!.findByType('ListRow' as never).props.subtitle).toBe('Draft');
+    });
+
+    /** The list over a server that can go away; `answered` is the scheduler hearing any answer. */
+    async function openList({ online, status = 200 }: { online: boolean; status?: number }) {
+        const copies = createDashboardCopies();
+        copies.hear({ kind: 'stored-list', rows: [], readAt: Date.UTC(2026, 11, 2, 15) }, 0);
+        const listeners = new Set<() => void>();
+        const server = { online, reads: 0, status, held: undefined as Promise<void> | undefined };
+        live.scope = {
+            fetch: async () => {
+                server.reads += 1;
+                await server.held;
+                if (!server.online) {
+                    throw new TypeError('Network request failed');
+                }
+                return new Response(JSON.stringify({ schema: 1, dashboards: [published] }), { status: server.status });
+            },
+            pages: { dashboards: copies },
+            scheduler: {
+                onAnswered: (listener: () => void) => {
+                    listeners.add(listener);
+                    return () => listeners.delete(listener);
+                },
+            },
+        };
+        said.lines = [];
+        await act(async () => {
+            renderer = create(h(DashboardsScreen));
+        });
+        const answered = () => act(async () => listeners.forEach((listener) => listener()));
+        return { server, answered, listeners };
+    }
+
+    it.each(['ios', 'android'] as const)('reads again by itself once the server answers (%s)', async (os) => {
+        native.os = os;
+        const { server, answered } = await openList({ online: false });
+        await expect.poll(() => byId('dashboards-offline')).toBeDefined();
+        const offline = byId('dashboards-offline')!.props.children as string;
+        expect(offline).toMatch(/^Offline\. Updated Dec 2, .*\.$/u);
+        expect(said.lines).toEqual([offline]);
+        server.online = true;
+        await answered();
+        await expect.poll(() => byId('dashboards-updated')).toBeDefined();
+        expect(byId('dashboards-offline')).toBeUndefined();
+        expect(byId('dashboards-updated')!.props.children).toMatch(/^Updated /u);
+        expect(byId('dashboards-group-space')).toBeDefined();
+        // The new time is not said, and no live region says it either.
+        expect(said.lines).toEqual([offline]);
+        expect(byId('dashboards-updated')!.props.accessibilityLiveRegion).toBeUndefined();
+        const { reads } = server;
+        await answered();
+        expect(server.reads).toBe(reads);
+    });
+
+    it('catches up after any failure its line calls offline', async () => {
+        const { server, answered } = await openList({ online: true, status: 429 });
+        await expect.poll(() => byId('dashboards-offline')).toBeDefined();
+        server.status = 200;
+        await answered();
+        await expect.poll(() => byId('dashboards-updated')).toBeDefined();
+        expect(byId('dashboards-offline')).toBeUndefined();
+    });
+
+    it('shares one read between catching up and a pull to refresh', async () => {
+        const { server, answered } = await openList({ online: false });
+        await expect.poll(() => byId('dashboards-offline')).toBeDefined();
+        server.online = true;
+        let release = () => {};
+        server.held = new Promise<void>((resolve) => (release = resolve));
+        await answered();
+        expect(server.reads).toBe(2);
+        let pulled: Promise<unknown> | undefined;
+        await act(async () => void (pulled = pull.refresh()));
+        await act(async () => {
+            release();
+            await pulled;
+        });
+        expect(server.reads).toBe(2);
+        expect(byId('dashboards-updated')).toBeDefined();
+    });
+
+    it('says offline once while its reads keep failing', async () => {
+        const { server, answered } = await openList({ online: false });
+        await expect.poll(() => byId('dashboards-offline')).toBeDefined();
+        await answered();
+        await expect.poll(() => server.reads).toBe(2);
+        expect(byId('dashboards-offline')).toBeDefined();
+        expect(said.lines).toHaveLength(1);
+    });
+
+    it('does not read under another screen', async () => {
+        native.focused = false;
+        const { listeners } = await openList({ online: false });
+        expect(listeners.size).toBe(0);
+    });
+});
+
+describe('an open dashboard', () => {
+    it('tells a screen reader once that its figures are offline, over tries that fail again', async () => {
+        const run = { at: Date.UTC(2026, 11, 2, 15), version: 3, blocks: {}, params: {} };
+        const settled = {
+            ...{ dashboard: { dashboard: published }, params: {}, asked: null, run, open: {}, details: {} },
+            definition: { title: published.title, blocks: {}, layout: { rows: [] } },
+            ...{ error: null, refused: null, running: false, reading: false, unreadable: false },
+        };
+        let state: object = settled;
+        const listeners = new Set<() => void>();
+        readers.set('db1', {
+            state: () => state,
+            subscribe: (listener: () => void) => {
+                listeners.add(listener);
+                return () => listeners.delete(listener);
+            },
+            open: async () => {},
+            close: () => {},
+        });
+        live.scope = {
+            fetch: vi.fn(),
+            pages: { dashboards: null },
+            scheduler: { onAnswered: () => () => {} },
+        };
+        const show = (next: object) =>
+            act(() => {
+                state = { ...settled, ...next };
+                listeners.forEach((listener) => listener());
+            });
+        said.lines = [];
+        await act(async () => {
+            renderer = create(h(DashboardScreen, { route: { params: { id: 'db1' } } } as never));
+        });
+        expect(said.lines).toEqual([]);
+        const error = new DashboardSourceError('offline', 'x');
+        show({ error });
+        const line = byId('dashboard-offline')!.props.children as string;
+        expect(said.lines).toEqual([line]);
+        show({ reading: true });
+        show({ reading: true, running: true });
+        show({ error });
+        expect(said.lines).toEqual([line]);
+        // Answered, with a new time: not said. The next outage is.
+        show({ run: { ...run, at: run.at + 3_600_000 } });
+        expect(said.lines).toHaveLength(1);
+        show({ error, run: { ...run, at: run.at + 3_600_000 } });
+        expect(said.lines).toHaveLength(2);
+    });
+
+    it.each([true, false])('catches up when the server answers, only if it is behind (%s)', async (behind) => {
+        const listeners = new Set<() => void>();
+        const state = { dashboard: null, definition: null, params: {}, asked: null, run: null, open: {}, details: {} };
+        const catchUp = vi.fn(async () => false);
+        const shown = { ...state, unreadable: false, refused: null, error: null, running: false };
+        readers.set('db1', {
+            state: () => shown,
+            subscribe: () => () => {},
+            open: async () => {},
+            close: () => {},
+            behind: () => behind,
+            outage: () => 0,
+            catchUp,
+        });
+        live.scope = {
+            pages: { dashboards: createDashboardCopies() },
+            scheduler: {
+                onAnswered: (listener: () => void) => {
+                    listeners.add(listener);
+                    return () => listeners.delete(listener);
+                },
+            },
+        };
+        await act(async () => {
+            renderer = create(h(DashboardScreen, { route: { params: { id: 'db1' } } } as never));
+        });
+        await act(async () => listeners.forEach((listener) => listener()));
+        expect(catchUp).toHaveBeenCalledTimes(behind ? 1 : 0);
     });
 });

@@ -9,7 +9,6 @@ import type { WhenRead } from '@socio/foundation/turns/define-tool';
 import type { EmptyReason, MissingAmounts } from '@socio/shared/dataset-query/result';
 import type { QueryWindow } from '@socio/shared/dataset-query/spec';
 import { formatCell } from '@socio/shared/dataset-views/format';
-import { APP_LOCALE } from '@socio/shared/locale';
 import {
     METRIC_UNTRUSTED,
     type ListMetricsInput,
@@ -17,6 +16,7 @@ import {
     type ReadMetricInput,
 } from '@socio/shared/metrics/agent-tools';
 import { METRIC_ROUTE_CODES, type MetricFigure, type MetricSummary } from '@socio/shared/metrics/api';
+import { currencyDigits } from '@socio/shared/metrics/column-unit';
 import { RANGE_EXAMPLES, rangeWindow } from '@socio/shared/metrics/range-text';
 import type { AmountUnit, MetricUnit } from '@socio/shared/metrics/units';
 import type { ToolRefusal } from '@socio/shared/runs/tool-outcomes';
@@ -45,10 +45,6 @@ const unitWords = (unit: MetricUnit) =>
     unit.unit !== 'money' ? unit.unit : unit.minorUnits ? `${unit.currency}, stored in minor units` : unit.currency;
 /** Which kind of money: its definition's, or for a ratio that is an amount, its part's. */
 export const basisOf = ({ unit }: Pick<MetricSummary, 'unit'>) => (unit.unit === 'money' ? { basis: unit.basis } : {});
-
-/** A currency's code, and the digits its amounts have after the point. */
-const currencyDigits = (currency: string) =>
-    new Intl.NumberFormat(APP_LOCALE, { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2;
 
 /** A figure as an agent may repeat it: dollars, never the cents a column holds. Whole: only `shown` is rounded. */
 const amount = (value: number | null, unit: MetricUnit) =>

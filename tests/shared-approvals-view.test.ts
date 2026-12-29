@@ -28,14 +28,17 @@ it('keeps Approve off until long details are opened', () => {
 });
 
 it('lets only the card allow actions, access beyond read and coding', () => {
-    expect(decidedOnCard(undefined)).toBe(false);
-    expect(decidedOnCard(null)).toBe(false);
-    expect(decidedOnCard(card({ kind: 'app_access', access: 'read' }))).toBe(false);
-    expect(decidedOnCard(card({ kind: 'app_access', access: 'write' }))).toBe(true);
-    expect(decidedOnCard(card({ kind: 'app_access', access: 'act' }))).toBe(true);
-    expect(decidedOnCard(card({ kind: 'app_action' }))).toBe(true);
-    expect(decidedOnCard(card({ kind: 'coding_session' }))).toBe(true);
-    expect(decidedOnCard(card({ kind: 'coding_runtime' }))).toBe(true);
+    expect(decidedOnCard({})).toBe(false);
+    expect(decidedOnCard({ card: null })).toBe(false);
+    expect(decidedOnCard({ card: card({ kind: 'app_access', access: 'read' }) })).toBe(false);
+    expect(decidedOnCard({ card: card({ kind: 'app_access', access: 'write' }) })).toBe(true);
+    expect(decidedOnCard({ card: card({ kind: 'app_access', access: 'act' }) })).toBe(true);
+    expect(decidedOnCard({ card: card({ kind: 'app_action' }) })).toBe(true);
+    expect(decidedOnCard({ card: card({ kind: 'coding_session' }) })).toBe(true);
+    expect(decidedOnCard({ card: card({ kind: 'coding_runtime' }) })).toBe(true);
+    // So is one whose card says what it changes, or that this couldn't be checked.
+    expect(decidedOnCard({ affects: { link: '/data/datasets/d1', dashboards: [], more: 0 } })).toBe(true);
+    expect(decidedOnCard({ affects: null })).toBe(true);
 });
 
 it('says the socio carries on while its continuation waits or runs', () => {

@@ -28,6 +28,7 @@ import type {
     ApprovalPolicyView,
     ApprovalsState,
     ApprovalStatus,
+    ApprovalAffects,
     ApprovalView,
     PendingApprovalResult,
 } from '@socio/shared/approvals';
@@ -125,6 +126,8 @@ export interface ApprovalHandler<P = unknown> {
      * and the person is not: an id to read more by. Socio's own words, no data.
      */
     forSocio?: (request: ApprovalRecord<P>) => string | undefined;
+    /** What a waiting request would touch, as its person sees it now (`ApprovalAffects`). */
+    affects?: (request: ApprovalRecord<P>) => Promise<ApprovalAffects>;
     /** Approved requests are used once through `consume` (see above). */
     consumable?: boolean;
     /**
@@ -348,6 +351,11 @@ export interface ApprovalsShape extends ApprovalActivity {
     readonly requestBound: <P>(
         input: ApprovalInput<P> & { binding: { digest: string; bindingId: string } },
     ) => Promise<ApprovalOutcome | BoundApproval>;
+    /** `request`, unless one that is the `same` already waits for this person and socio: calls at once make one card. */
+    readonly requestOnce: <P>(
+        input: ApprovalInput<P>,
+        same: (payload: P) => boolean,
+    ) => Promise<ApprovalOutcome | BoundApproval>;
     readonly findPending: <P>(
         userId: string,
         dotId: string,
@@ -372,7 +380,8 @@ export interface ApprovalsShape extends ApprovalActivity {
         capability: string,
     ) => Promise<Array<{ id: string; payload: P; outcome: string | null; decidedAt: number | null }>>;
     readonly decide: (id: string, userId: string, approve: boolean, from?: 'app' | 'message') => Promise<ApprovalView>;
-    readonly get: (id: string, userId: string) => Promise<ApprovalView>;
+    /** `onCard`: read to be drawn as its card, so with what it would touch (`affects`), which costs a look; else that is null. */
+    readonly get: (id: string, userId: string, options?: { onCard?: boolean }) => Promise<ApprovalView>;
     readonly list: (
         userId: string,
         filter?: {
@@ -381,6 +390,8 @@ export interface ApprovalsShape extends ApprovalActivity {
             limit?: number;
             /** Only requests an auto review looked at. */
             auto?: boolean;
+            /** As `get`'s. */
+            onCard?: boolean;
         },
     ) => Promise<ApprovalView[]>;
     readonly auditFor: (userId: string, limit?: number) => Promise<ApprovalAuditEntry[]>;

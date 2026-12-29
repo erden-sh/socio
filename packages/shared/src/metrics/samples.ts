@@ -19,7 +19,8 @@ export const METRIC_SAMPLE_LIMITS = {
  * - `unit_changed`: what its columns hold changed since the version was published.
  * - `owner_left`: it is read as its owner, who is no longer an active person.
  * - `owner_no_access`: its owner can't read its data any more.
- * - `failed`: its query didn't run or didn't finish.
+ * - `timed_out`: its query ran out of time; it isn't tried again that night.
+ * - `failed`: its query didn't run, or ended for another reason.
  */
 export const METRIC_SAMPLE_STATES = [
     'taken',
@@ -27,6 +28,7 @@ export const METRIC_SAMPLE_STATES = [
     'unit_changed',
     'owner_left',
     'owner_no_access',
+    'timed_out',
     'failed',
 ] as const;
 export type MetricSampleState = (typeof METRIC_SAMPLE_STATES)[number];

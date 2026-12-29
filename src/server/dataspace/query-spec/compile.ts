@@ -281,7 +281,7 @@ class FieldRefs {
         /** A column's base type (`baseColumnType`). */
         readonly typeOf: (name: string) => string,
         /** The type a column is cast to as it is read (`Dialect.wholeNumbers`). */
-        private castOf: (name: string) => string | undefined = () => undefined,
+        readonly castOf: (name: string) => string | undefined = () => undefined,
     ) {}
     private entry(name: string) {
         let e = this.used.get(name);
@@ -648,7 +648,7 @@ class Compiler {
                         ? `(CASE ${text} ${people.map((p) => `WHEN ${this.b.bind(p.id)} THEN ${this.b.bind(p.name)}`).join(' ')} ELSE ${text} END)`
                         : text;
                 const keyed = (key: string) => `(CASE WHEN ${blank} THEN NULL ELSE ${key} END)${d}`;
-                return [emptyLast(blank), keyed(dl.lower(name, 'TEXT')), keyed(dl.binary(name))];
+                return [emptyLast(blank), keyed(dl.lowerOnce(name)), keyed(dl.binary(name))];
             }
             default: {
                 // Text, ids: numbers before text, then text as NOCASE and code points.
@@ -851,6 +851,16 @@ class Compiler {
         };
     }
 
+    /** `q0`'s condition: the rows near the days read, when nothing in the answer counts any other. */
+    private near: string | undefined;
+    private setNear(range: DateRange) {
+        const [name, ...fallbacks] = this.timeFields();
+        // With fallback dates the answer also counts the rows that have none.
+        if (name !== undefined && !fallbacks.length && !this.refs.castOf(name)) {
+            this.near = this.d.nearDays?.(`t.${identifier(name, 'column')}`, this.refs.typeOf(name), range);
+        }
+    }
+
     private head(where: string) {
         const t = identifier(this.input.table.name, 'table');
         const keys = this.keyColumns();
@@ -864,7 +874,7 @@ class Compiler {
         }
         const { q0, q1, q2 } = this.refs.layers((ms) => this.zoneOffset(ms));
         return [
-            `q0 AS (SELECT ${[...keyCols, ...q0].join(', ')} FROM ${t} AS t)`,
+            `q0 AS (SELECT ${[...keyCols, ...q0].join(', ')} FROM ${t} AS t${this.near ? ` WHERE ${this.near}` : ''})`,
             `q1 AS (SELECT ${['*', ...q1].join(', ')} FROM q0)`,
             `q2 AS (SELECT ${['*', ...q2].join(', ')} FROM q1 WHERE ${where})`,
             `q3 AS (SELECT ${['*', ...this.q3].join(', ')} FROM q2)`,
@@ -1380,6 +1390,7 @@ class Compiler {
               }
             : { from: null, to: null };
         this.setSpan(this.wholeSpan() ? { from: null, to: null } : sourceRange);
+        this.setNear(sourceRange);
         const g = groups.map((_, i) => `c_g${i}`);
         const blocks: string[] = [];
         const selects: string[] = [];

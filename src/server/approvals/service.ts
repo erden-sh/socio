@@ -283,7 +283,7 @@ export class ApprovalService implements ApprovalsShape {
         return guidance;
     }
     async request<P>(input: ApprovalInput<P>): Promise<ApprovalOutcome> {
-        return (await this.file(input, false)) as ApprovalOutcome;
+        return (await this.file(input)) as ApprovalOutcome;
     }
     /**
      * `request` for a consumable capability, except that a request bound to
@@ -297,9 +297,29 @@ export class ApprovalService implements ApprovalsShape {
             binding: { digest: string; bindingId: string };
         },
     ): Promise<ApprovalOutcome | BoundApproval> {
-        return this.file(input, true);
+        const { bindingId, digest } = input.binding;
+        return this.file(input, (now) => this.repos.requests.bound(bindingId, digest, now));
     }
-    private async file<P>(input: ApprovalInput<P>, reuseBound: boolean): Promise<ApprovalOutcome | BoundApproval> {
+    /**
+     * `request`, unless one of this kind that is the `same` already waits
+     * for this person and socio: that one is answered. Looked up as
+     * `requestBound` does, so calls at once make one card.
+     */
+    async requestOnce<P>(
+        input: ApprovalInput<P>,
+        same: (payload: P) => boolean,
+    ): Promise<ApprovalOutcome | BoundApproval> {
+        return this.file(input, async (now) =>
+            (await this.repos.requests.pending(input.userId, input.dotId, input.capability)).find(
+                (row) => row.expiresAt > now && same(row.payload as P),
+            ),
+        );
+    }
+    /** `earlier`: a request to answer instead of filing one, asked for inside the inserting unit of work. */
+    private async file<P>(
+        input: ApprovalInput<P>,
+        earlier?: (now: number) => Promise<ApprovalRequest | undefined>,
+    ): Promise<ApprovalOutcome | BoundApproval> {
         const handler = this.handlers.get(input.capability);
         if (!handler) {
             throw new Error(`No approval handler for "${input.capability}".`);
@@ -321,11 +341,9 @@ export class ApprovalService implements ApprovalsShape {
         // the request, its audit and a bypass's approval.
         const filed = await this.uow.run(
             async () => {
-                if (reuseBound && input.binding) {
-                    const found = await this.repos.requests.bound(input.binding.bindingId, input.binding.digest, now);
-                    if (found) {
-                        return { found };
-                    }
+                const found = await earlier?.(now);
+                if (found) {
+                    return { found };
                 }
                 const { limit } = input;
                 if (
@@ -860,7 +878,7 @@ export class ApprovalService implements ApprovalsShape {
         // A capability with a card (CB-232) is decided on that card only.
         // Its notice has no buttons, but button data is unsigned: a forged
         // press is refused here, either way.
-        if (from === 'message' && handler?.card) {
+        if (from === 'message' && (handler?.card || handler?.affects)) {
             throw new ApprovalError('Decide on its card in Socio.', 409, 'approvals.decide_in_socio');
         }
         if (row.status === 'pending' && row.expiresAt <= Date.now()) {
@@ -981,12 +999,12 @@ export class ApprovalService implements ApprovalsShape {
         }
         return this.view((await this.row(id))!);
     }
-    async get(id: string, userId: string): Promise<ApprovalView> {
+    async get(id: string, userId: string, { onCard = false }: { onCard?: boolean } = {}): Promise<ApprovalView> {
         const row = await this.row(id);
         if (!row || row.userId !== userId) {
             throw new ApprovalError('Approval request not found.', 404, 'approvals.not_found');
         }
-        return this.view(row);
+        return this.view(row, onCard);
     }
     async list(
         userId: string,
@@ -996,6 +1014,8 @@ export class ApprovalService implements ApprovalsShape {
             limit?: number;
             /** Only requests an auto review looked at. */
             auto?: boolean;
+            /** As `get`'s. */
+            onCard?: boolean;
         } = {},
     ): Promise<ApprovalView[]> {
         await this.expire();
@@ -1008,7 +1028,7 @@ export class ApprovalService implements ApprovalsShape {
                     ? Number.MAX_SAFE_INTEGER
                     : Math.min(filter.limit ?? 100, 500),
         });
-        return Promise.all(rows.map((row) => this.view(row)));
+        return Promise.all(rows.map((row) => this.view(row, filter.onCard)));
     }
     auditFor(userId: string, limit = 200): Promise<ApprovalAuditEntry[]> {
         return this.repos.audit.forUser(userId, Math.min(limit, 1000));
@@ -1254,7 +1274,8 @@ export class ApprovalService implements ApprovalsShape {
                 !!this.handlers.get(row.capability)?.undo,
         };
     }
-    private async view(row: ApprovalRequest): Promise<ApprovalView> {
+    /** `onCard`: for its card, which shows what costs a look at more than the request (`affects`). */
+    private async view(row: ApprovalRequest, onCard = false): Promise<ApprovalView> {
         return {
             id: row.id,
             dotId: row.dotId,
@@ -1286,7 +1307,17 @@ export class ApprovalService implements ApprovalsShape {
                   }
                 : null,
             ...this.cardOf(row),
+            ...(await this.affectsOf(row, onCard)),
         };
+    }
+    /** What a waiting request would touch, for its person now; null when that can't be told, or no card shows it. */
+    private async affectsOf(row: ApprovalRequest, onCard: boolean): Promise<Pick<ApprovalView, 'affects'>> {
+        const affects = row.status === 'pending' ? this.handlers.get(row.capability)?.affects : undefined;
+        try {
+            return affects ? { affects: onCard ? await affects(this.record(row)) : null } : {};
+        } catch {
+            return { affects: null };
+        }
     }
     /** A capability's card and review state (CB-232), when it has them. */
     private cardOf(row: ApprovalRequest): Partial<ApprovalView> {
