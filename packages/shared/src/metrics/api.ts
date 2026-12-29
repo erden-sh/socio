@@ -8,6 +8,7 @@
  * - `GET /metrics` (`listMetricsQuery`): the metrics the person sees, a page at a time.
  * - `GET /metrics/:name`, with `?version=`: one, with its versions.
  * - `POST /metrics/validate` (`createMetricBody`): a definition's problems, or its unit.
+ * - `POST /metrics/try` (`tryMetricBody`): a definition's figures and a few of its rows, unsaved.
  * - `POST /metrics` (`createMetricBody`), `PUT /metrics/:name` (`saveMetricBody`),
  *   `POST /metrics/:name/publish` (`publishMetricBody`), and
  *   `POST /metrics/:name/archive` and `/restore` (`archiveMetricBody`).
@@ -21,7 +22,8 @@
  */
 import { z } from 'zod';
 
-import type { SpecProblem } from '../dataset-query/spec.js';
+import type { SpecColumn, SpecRow } from '../dataset-query/result.js';
+import { DATE_BUCKETS, queryWindow, type SpecProblem } from '../dataset-query/spec.js';
 import type { WriteVia } from '../dataspace/write-via.js';
 
 import {
@@ -46,6 +48,8 @@ export const METRIC_API_LIMITS = {
     listed: 100,
     /** Characters of the words a list is searched for. */
     words: 200,
+    /** The rows a try shows, newest first. */
+    triedRows: 10,
     /** The wordings one version answers, newest first. */
     wordings: 50,
 } as const;
@@ -222,3 +226,31 @@ export type ArchiveMetricBody = z.infer<typeof archiveMetricBody>;
 
 /** The unit of a definition that saves, or its problems. A refused save answers `metrics.invalid` with the same `problems`. */
 export type MetricValidation = UnitCheck;
+
+export const tryMetricBody = z
+    .object({
+        definition: z.unknown(),
+        /** The days it counts, in the workspace's zone; the last 90 when absent. A balance is its value now, whatever this says. */
+        range: queryWindow.optional(),
+        /** Its figure for each step of the range too. */
+        bucket: z.enum(DATE_BUCKETS).optional(),
+    })
+    .strict();
+export type TryMetricBody = z.infer<typeof tryMetricBody>;
+
+/** A definition run as the person asking. Null figures: nothing to add up, or nothing to divide by. */
+export interface MetricTry {
+    schema: typeof METRICS_SCHEMA;
+    unit: MetricUnit;
+    value: number | null;
+    /** What the value is made of: its measures by name, or a ratio's two metrics. */
+    parts: Array<{ name: string; version?: number; value: number | null }>;
+    /** With `bucket`: the figure of each step, by its first day. Not for a balance, or a ratio over one: they have no past. */
+    series?: Array<{ from: string; value: number | null }>;
+    /** The days counted; null for a balance. */
+    range: { from: string; to: string } | null;
+    timeZone: string;
+    /** Some of the rows it reads, exclusions left out; null for a ratio, whose two metrics have their own. */
+    rows: { columns: SpecColumn[]; items: Array<SpecRow['values']> } | null;
+    at: number;
+}
