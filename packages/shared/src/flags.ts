@@ -194,6 +194,19 @@ export const FLAGS = [
         issue: 'CB-452',
     },
     {
+        // The metrics routes under `/api/metrics`. No screen yet, and no
+        // dashboard uses a metric yet. Off: the routes answer 404, as if
+        // they weren't there.
+        key: 'metrics',
+        title: 'Metrics',
+        description:
+            'Numbers defined once for the workspace, such as net sales, with their versions, so every dashboard shows the same figure.',
+        stage: 'dev',
+        default: false,
+        owner: 'server',
+        removeBy: '2027-06-30',
+    },
+    {
         // CB-452: the dashboards routes under `/api/dashboards` and the
         // web's Dashboards section. On by default; an admin may turn it off.
         // Off: the routes answer 404, as if they weren't there.

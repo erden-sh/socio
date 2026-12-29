@@ -52,14 +52,29 @@ export class LayoutStore {
 
     /** A newer copy read elsewhere (the workspace poll). */
     adopt(stored: StoredHomeLayout | undefined) {
-        if (stored && stored.revision > this.server.revision) {
-            this.server = stored;
-            if (isNewer(stored)) {
-                this.pending = [];
-                this.state = 'newer';
-            }
+        if (stored && this.take(stored)) {
+            this.settleNewer();
             this.changed();
         }
+    }
+
+    /** Keeps the newest revision seen: an answer that arrives late never replaces a later one. */
+    private take(stored: StoredHomeLayout): boolean {
+        if (stored.revision <= this.server.revision) {
+            return false;
+        }
+        this.server = stored;
+        return true;
+    }
+
+    /** A Home from a later version is only read: nothing is left to save over it. */
+    private settleNewer(): boolean {
+        if (!isNewer(this.server)) {
+            return false;
+        }
+        this.pending = [];
+        this.state = 'newer';
+        return true;
     }
 
     commit(change: HomeChange) {
@@ -80,17 +95,29 @@ export class LayoutStore {
         this.state = 'saving';
         this.changed();
         let attempts = 0;
-        while (this.pending.length) {
+        // Read again after every wait: a newer copy may have arrived meanwhile.
+        while (this.pending.length && !this.settleNewer()) {
+            const change = this.pending[0]!;
             try {
-                const change = this.pending[0]!;
                 const next = rebaseHome(change, this.server.layout);
-                this.server = await this.io.save(this.server.revision, next);
+                this.take(await this.io.save(this.server.revision, next));
+                // Saved, whatever has been read since.
+                this.pending = this.pending.filter((one) => one !== change);
                 this.dropped ||= droppedBy(change, next).length > 0;
-                this.pending.shift();
                 attempts = 0;
             } catch (error) {
+                if (this.settleNewer()) {
+                    break;
+                }
                 attempts += 1;
                 const code = codeOf(error);
+                // Refused as it is: it can never be saved, and must not hold up what follows.
+                if (code === 'workspace.home_layout_invalid') {
+                    this.pending = this.pending.filter((one) => one !== change);
+                    this.dropped = true;
+                    attempts = 0;
+                    continue;
+                }
                 if (code === 'workspace.home_layout_newer') {
                     this.pending = [];
                     this.state = 'newer';
@@ -99,13 +126,8 @@ export class LayoutStore {
                 if (code === 'workspace.home_layout_conflict' && attempts < ATTEMPTS) {
                     const latest = await this.io.read().catch(() => undefined);
                     if (latest) {
-                        this.server = latest;
-                        if (!isNewer(latest)) {
-                            continue;
-                        }
-                        this.pending = [];
-                        this.state = 'newer';
-                        break;
+                        this.take(latest);
+                        continue;
                     }
                 }
                 this.state = 'failed';

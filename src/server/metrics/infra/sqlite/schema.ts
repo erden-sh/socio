@@ -47,4 +47,14 @@ export const metricRevisions = sqliteTable(
     (table) => [primaryKey({ columns: [table.metric, table.revision] })],
 );
 
-export const metricTables = [metrics, metricVersions, metricRevisions] as const;
+export const metricFreedNames = sqliteTable(
+    'metric_freed_names',
+    {
+        name: str().notNull(),
+        ownerUserId: str().notNull(),
+        revision: int().notNull(),
+    },
+    (table) => [primaryKey({ columns: [table.name, table.ownerUserId] })],
+);
+
+export const metricTables = [metrics, metricVersions, metricRevisions, metricFreedNames] as const;
