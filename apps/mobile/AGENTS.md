@@ -135,7 +135,11 @@ A root native stack, with a native stack per tab, in `src/navigation/`:
   memory forms, the diff) calls `useRouteSheet(content | null, onDismiss)` (`screens/route-sheet.tsx`) with
   its title, title-row buttons and body; `navigation/route-sheets.ts` hands that to the `Sheet` route (the
   medium detent alone, a short list) or `TallSheet` (medium, then large: `tall`), which draws it with the
-  system's grabber and swipe down. The screen keeps its state; null closes the sheet, and a swipe calls
+  system's grabber and swipe down. On iOS either opens at full height when its content doesn't fit the
+  medium detent (`fitsMedium`, measured, whatever the text size or the list's length), and grows to it when
+  its content does; Android's scrolls to its end at medium. On iOS it keeps the keyboard's height under its
+  content (`useKeyboardHeight`), at any height and text size, and a field in it that grows with its text leaves
+  the scrolling to the sheet (`InSheet`). The screen keeps its state; null closes the sheet, and a swipe calls
   `onDismiss`. A compose screen (File an issue, New Space, New room) is `pageSheet()`: iOS's page sheet, a modal
   on Android, its own bar padded by `pageSheetTopInset`; while it holds a draft, React Navigation's
   `usePreventRemove` makes Cancel, the swipe and Back ask first, and its own replace (File, Create) passes.

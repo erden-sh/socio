@@ -1,7 +1,6 @@
 import { StackActions, useNavigation } from '@react-navigation/native';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, useWindowDimensions, View, type ViewInstance } from 'react-native';
-import { KeyboardController, KeyboardEvents } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { characterFor, type LocalId } from '@socio/shared/mascot';
@@ -21,6 +20,7 @@ import type { SymbolName } from './symbols';
 import { Text } from './text';
 import { ToneTile } from './tone-tile';
 import { useAnnouncement } from './use-announcement';
+import { useKeyboardHeight } from './use-keyboard-height';
 
 // A screen with nothing to show (the web's EmptyPage and LibraryEmpty):
 // a Local, or a module's tile where the web draws an icon ("No pages yet"), a
@@ -213,20 +213,9 @@ export interface EmptyFill {
 }
 
 /**
- * The keyboard an empty state centers above (CB-552): its height from keyboard-controller's
- * will-show and will-hide events, at the start of the keyboard's travel.
+ * The keyboard an empty state centers above (CB-552), from the start of its travel.
  */
 export function useEmptyFill(searchTab: boolean): EmptyFill {
-    const [keyboard, setKeyboard] = useState(() =>
-        KeyboardController.isVisible() ? (KeyboardController.state()?.height ?? 0) : 0,
-    );
-    useEffect(() => {
-        const show = KeyboardEvents.addListener('keyboardWillShow', (event) => setKeyboard(event.height));
-        const hide = KeyboardEvents.addListener('keyboardWillHide', () => setKeyboard(0));
-        return () => {
-            show.remove();
-            hide.remove();
-        };
-    }, []);
+    const keyboard = useKeyboardHeight();
     return useMemo(() => ({ keyboard, searchTab }), [keyboard, searchTab]);
 }
