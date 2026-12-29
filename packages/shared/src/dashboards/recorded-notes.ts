@@ -4,15 +4,24 @@
  * client's words (`recorded.<key>`) and what fills them, so web and phone say the same.
  */
 import { bucketEnd, bucketStart, type ClosedRange } from '../dataset-query/dates.js';
-import type { RecordedFigures, SpecResult } from '../dataset-query/result.js';
+import type { RecordedFigures, SpecResult, SpecRow } from '../dataset-query/result.js';
 import { dateTimeFormat } from '../locale.js';
 import { METRIC_SAMPLE_LIMITS, type NotSampled, type SampleNote } from '../metrics/samples.js';
+
+import type { Bucket } from './blocks.js';
 
 export interface RecordedText {
     key: string;
     values: Record<string, string | number | RecordedText | (string | RecordedText)[]>;
 }
 const text = (key: string, values: RecordedText['values'] = {}): RecordedText => ({ key, values });
+
+/** The most periods or groups one note names; the rest are counted. */
+const MOST_NAMED = 3;
+const atMost = (names: readonly (string | RecordedText)[]) =>
+    names.length > MOST_NAMED + 1
+        ? [...names.slice(0, MOST_NAMED), text('more', { count: names.length - MOST_NAMED })]
+        : [...names];
 
 const utc = (day: string) => Date.parse(`${day.slice(0, 10)}T00:00:00Z`);
 /** A day as text, with its year when that isn't today's: "November 28". */
@@ -129,5 +138,136 @@ export function tileRecorded(
                           : text('against-none', { reason: reason(before.notSampled, earlier) }),
               }
             : {}),
+    };
+}
+
+export interface RecordedColumn {
+    column: string;
+    label: string;
+    /**
+     * Its cells show the day beside the figure, where the days differ (true), or the
+     * figure itself isn't shown, only what comes of it (false); by default a note lists the days.
+     */
+    dated?: boolean;
+}
+export interface RecordedNotes {
+    notes: RecordedText[];
+    /** Every figure is of one day, which a note says: its cells needn't. */
+    oneDay: boolean;
+}
+
+/** The notes under a chart or a table: each reason once, with the columns and rows it is of where it isn't all of them. */
+export function recordedNotes(
+    result: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'totalsRecorded' | 'ungrouped' | 'window' | 'today'>,
+    shown: {
+        columns: readonly RecordedColumn[];
+        rowName: (row: SpecRow, index: number) => string;
+        bucket?: Bucket;
+        split?: string;
+        /** What the total row is called, where there is one. */
+        total?: string;
+    },
+): RecordedNotes {
+    const { today, window, totals } = result;
+    const time = result.columns.find(({ role }) => role === 'time')?.name;
+    const all: ClosedRange | undefined = window && { from: window.from, to: window.to };
+    const rows = result.rows.map((row, i) => {
+        const start = time === undefined ? null : row.values[time];
+        const line = { name: shown.rowName(row, i), values: row.values, recorded: row.recorded, range: all };
+        if (typeof start !== 'string' || !shown.bucket) {
+            return line;
+        }
+        const step = { from: start.slice(0, 10), to: bucketEnd(start.slice(0, 10), shown.bucket) };
+        const range = {
+            from: window && step.from < window.from ? window.from : step.from,
+            to: window && step.to > window.to ? window.to : step.to,
+        };
+        return { ...line, range, period: periodName(step) };
+    });
+    const lines: ((typeof rows)[number] & { period?: string | undefined })[] = [
+        ...rows,
+        ...(totals && shown.total !== undefined
+            ? [{ name: shown.total, values: totals, recorded: result.totalsRecorded, range: all }]
+            : []),
+    ];
+    const columns = [...new Map(shown.columns.map((one) => [one.column, one])).values()];
+    const labels = new Set(columns.map(({ label }) => label));
+    /** The figures of another day than their last that no cell says it of: recorded then, or using one that was. */
+    const early: { key: 'on-list' | 'uses-list'; name: string; day: string; shown: boolean }[] = [];
+    /** What is said of the day of each figure shown; nothing of one of its dates' last, or of no level. */
+    const days = new Map<string, RecordedText | undefined>();
+    const reasons = new Map<string, { note: NotSampled; columns: Set<string>; lines: Set<number> }>();
+    const add = (note: NotSampled, column: string, line?: number) => {
+        const { last: _, ...cause } = note;
+        const key = JSON.stringify(cause);
+        const one = reasons.get(key) ?? { note, columns: new Set(), lines: new Set() };
+        one.columns.add(column);
+        if (line !== undefined) {
+            one.lines.add(line);
+        }
+        reasons.set(key, one);
+    };
+    for (const { column, label, dated } of columns) {
+        const without = result.ungrouped?.[column];
+        if (without && 'notSampled' in without) {
+            add(without.notSampled, label);
+        }
+        for (const [i, { name, values, recorded }] of lines.entries()) {
+            const note = recorded?.[column];
+            if (note && 'notSampled' in note) {
+                add(note.notSampled, label, i);
+                continue;
+            }
+            if (note && !dated) {
+                const day = recordedDay(note.sampledOn, today);
+                early.push({ key: note.ofPart ? 'uses-list' : 'on-list', name, day, shown: dated === undefined });
+            }
+            if (dated !== false && typeof values[column] === 'number') {
+                const said = note && onText(note, today);
+                days.set(JSON.stringify(said ?? null), said);
+            }
+        }
+    }
+    const reasonText = ({
+        note,
+        columns: of,
+        lines: at,
+    }: {
+        note: NotSampled;
+        columns: Set<string>;
+        lines: Set<number>;
+    }) => {
+        const inRows = [...at].filter((i) => i < rows.length);
+        // The total is empty as the last of its rows is: named only when it is alone in that.
+        const some = (inRows.length ? inRows : [...at]).map((i) => lines[i]!);
+        const partly = inRows.length === rows.length ? [] : some;
+        const { last, ...cause } = note;
+        const range = some.length === 1 ? some[0]!.range : all;
+        return notSampledText(last && some.length < 2 ? { ...cause, last } : cause, {
+            today,
+            ...(range ? { range } : {}),
+            ...(shown.split === undefined ? {} : { split: shown.split }),
+            periods: atMost(partly.flatMap(({ period }) => period ?? [])),
+            others: atMost([
+                ...(of.size < labels.size ? of : []),
+                ...partly.flatMap(({ name, period }) => (period ? [] : [name])),
+            ]),
+        });
+    };
+    const dated = [...days.values()].flatMap((said) => said ?? []);
+    const oneDay = days.size === 1 && dated.length === 1;
+    const listed = (key: 'on-list' | 'uses-list') => {
+        const some = early.filter((one) => one.key === key && !(oneDay && one.shown));
+        const parts = new Map(some.map(({ name, day }) => [`${name} ${day}`, text('on-part', { name, day })]));
+        return parts.size ? [text(key, { parts: atMost([...parts.values()]) })] : [];
+    };
+    return {
+        oneDay,
+        notes: [
+            ...(oneDay ? dated : dated.length && columns.some((one) => one.dated) ? [text('small-date')] : []),
+            ...listed('on-list'),
+            ...listed('uses-list'),
+            ...[...reasons.values()].map(reasonText),
+        ],
     };
 }

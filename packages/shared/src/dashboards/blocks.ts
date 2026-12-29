@@ -7,6 +7,8 @@
 import type { BucketCut, SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
 import { dateTimeFormat, numberFormat } from '../locale.js';
 
+import { recordedDay, sampledOn } from './recorded-notes.js';
+
 /** A figure as a number: numbers only; anything else is no figure. */
 export const figure = (value: SpecCell | undefined): number | null =>
     typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -262,6 +264,18 @@ export function bucketLabel(value: SpecCell, bucket: Bucket | undefined, size: '
     }
 }
 
+/** A row's label: its bucket or value, or `otherLabel` for the values that aren't choices, whose cell is empty too. */
+export const rowLabel = (
+    row: Pick<SpecRow, 'values' | 'other'>,
+    column: string,
+    bucket: Bucket | undefined,
+    size: 'short' | 'full',
+    otherLabel = '',
+): string => {
+    const value = row.values[column] ?? null;
+    return row.other && value === null ? otherLabel : bucketLabel(value, bucket, size);
+};
+
 /** A chart's series as a block names it: a measure column and its label. */
 export interface SeriesInput {
     column: string;
@@ -277,11 +291,15 @@ export interface ChartInput {
     series: SeriesInput[];
     /** A comparison window's column (`net:previous_year`), drawn in gray. */
     comparison?: SeriesInput;
+    /** What the values that aren't among a field's choices are called, together (`SpecRow.other`). */
+    otherLabel?: string;
 }
 
 export interface ChartSeries {
     label: string;
     values: (number | null)[];
+    /** The day each figure is from, short, where it isn't its period's last ("Nov 28"); absent when none is. */
+    days?: (string | undefined)[];
 }
 
 /** What a bar or line chart draws, from one result. */
@@ -322,17 +340,30 @@ export const rowPartial = (row: SpecRow) => {
 };
 
 /** The series, labels and markers a chart draws from `result`. */
-export function chartModel(result: Pick<SpecResult, 'columns' | 'rows'>, input: ChartInput): ChartModel {
+export function chartModel(
+    result: Pick<SpecResult, 'columns' | 'rows'> & { today?: string },
+    input: ChartInput,
+): ChartModel {
     const rows = result.rows;
     const column = columnOf(result, input.series[0]?.column ?? '');
-    const values = (name: string) => rows.map((row) => figure(row.values[name]));
+    const seriesOf = ({ column: name, label }: SeriesInput): ChartSeries => {
+        const days = rows.map(({ recorded }) => {
+            const day = sampledOn(recorded, name);
+            return day && recordedDay(day, result.today ?? day, 'short');
+        });
+        return {
+            label,
+            values: rows.map((row) => figure(row.values[name])),
+            ...(days.some(Boolean) ? { days } : {}),
+        };
+    };
+    const labels = (size: 'short' | 'full') =>
+        rows.map((row) => rowLabel(row, input.x, input.bucket, size, input.otherLabel));
     return {
-        labels: rows.map((row) => bucketLabel(row.values[input.x] ?? null, input.bucket, 'short')),
-        titles: rows.map((row) => bucketLabel(row.values[input.x] ?? null, input.bucket, 'full')),
-        series: input.series.map((series) => ({ label: series.label, values: values(series.column) })),
-        ...(input.comparison
-            ? { comparison: { label: input.comparison.label, values: values(input.comparison.column) } }
-            : {}),
+        labels: labels('short'),
+        titles: labels('full'),
+        series: input.series.map(seriesOf),
+        ...(input.comparison ? { comparison: seriesOf(input.comparison) } : {}),
         // A bar is its own window's: one whose comparison alone is cut is whole.
         partial: rows.map((row) => isShort(rowCut(row, column?.window)) || runsNow(row, column?.window)),
         unverified: rows.map((row) => row.unverified === true),

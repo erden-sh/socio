@@ -4,17 +4,19 @@ import { useTranslation } from '@socio/i18n/react';
 import {
     chartModel,
     chartNote,
+    columnOf,
     spokenNote,
     formatFigure,
     formatRatio,
     type ChartInput,
-    type NoteText,
 } from '@socio/shared/dashboards/blocks';
+import { recordedNotes } from '@socio/shared/dashboards/recorded-notes';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 import { listFormat } from '@socio/shared/locale';
 
 import { BlockCard, Mark, TruncatedNote, useBlockWords, type BlockStatus } from './Block';
 import { SeriesSwatch } from './patterns';
+import { DatedFigure, RecordedLines, useNoteWords } from './Recorded';
 import { SeriesChart, type TooltipWords } from './SeriesChart';
 
 export interface ChartBlockProps extends ChartInput {
@@ -22,7 +24,8 @@ export interface ChartBlockProps extends ChartInput {
     description?: string;
     /** What the x axis is, for the table's first column and the summary ("Month"). */
     xLabel: string;
-    result?: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'truncated' | 'today'>;
+    result?: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'truncated' | 'today'> &
+        Partial<Pick<SpecResult, 'totalsRecorded' | 'ungrouped' | 'window'>>;
     /** Bars: stacked (the default) or side by side. */
     stacked?: boolean;
     /** Instead of the chart: loading, an error, no access, or nothing to show. */
@@ -46,6 +49,9 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
     const { t, i18n } = useTranslation(['blocks', 'charts']);
     const [view, setView] = useState(props.view ?? 'chart');
     const { result } = props;
+    const said = useNoteWords('chart');
+    const saidRecorded = useNoteWords('recorded');
+    const otherLabel = t('blocks:recorded.other-values');
     // The model's bucket labels are in the reader's locale, so it's rebuilt when that changes.
     const model = useMemo(
         () =>
@@ -55,16 +61,29 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
                       bucket: props.bucket,
                       series: props.series,
                       comparison: props.comparison,
+                      otherLabel,
                   })
                 : undefined,
         // oxlint-disable-next-line react/exhaustive-deps -- the labels follow the locale.
-        [result, props.x, props.bucket, props.series, props.comparison, i18n.language],
+        [result, props.x, props.bucket, props.series, props.comparison, otherLabel, i18n.language],
     );
     if (!useBlockWords()) {
         return null;
     }
+    const { notes: recorded, oneDay } =
+        result && model
+            ? recordedNotes(result, {
+                  columns: [...props.series, ...(props.comparison ? [props.comparison] : [])],
+                  rowName: (_, i) => model.titles[i]!,
+                  ...(props.bucket ? { bucket: props.bucket } : {}),
+                  ...(columnOf(result, props.x)?.role === 'group' ? { split: props.xLabel } : {}),
+              })
+            : { notes: [], oneDay: false };
     const state: BlockStatus | undefined =
-        props.state ?? (model && !model.labels.length ? { status: 'empty' } : undefined);
+        props.state ??
+        (model && !model.labels.length
+            ? { status: 'empty', ...(recorded[0] ? { message: saidRecorded(recorded[0]) } : {}) }
+            : undefined);
     const format = (value: number) => formatFigure(value, model?.column);
     const words: TooltipWords = {
         total: t('blocks:chart.total'),
@@ -90,15 +109,6 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
         },
     };
     const note = model && result ? chartNote(result, props, model) : null;
-    /** The note's words, its parts' first. */
-    const said = ({ key, values }: NoteText): string => {
-        const word = (value: string | number | NoteText) => (typeof value === 'object' ? said(value) : value);
-        const filled = Object.entries(values).map(([name, value]) => [
-            name,
-            Array.isArray(value) ? value.map(word) : word(value),
-        ]);
-        return String(t(`blocks:chart.${key}` as never, Object.fromEntries(filled) as never));
-    };
     const noteWords = note ? said(note) : '';
     const spoken = spokenNote(noteWords);
     const values = model ? model.series.flatMap((s) => s.values).filter((v): v is number => v !== null) : [];
@@ -183,9 +193,11 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
                             totals={result?.totals ?? null}
                             seriesColumns={props.series.map((s) => s.column)}
                             comparisonColumn={props.comparison?.column}
+                            dated={!oneDay}
                             format={format}
                         />
                     )}
+                    <RecordedLines notes={recorded} />
                 </>
             )}
         </BlockCard>
@@ -200,6 +212,7 @@ function ChartTable({
     totals,
     seriesColumns,
     comparisonColumn,
+    dated,
     format,
 }: {
     title: string;
@@ -208,6 +221,8 @@ function ChartTable({
     totals: Record<string, unknown> | null;
     seriesColumns: string[];
     comparisonColumn?: string;
+    /** Beside its figures, the day each was recorded, where that isn't its period's last. */
+    dated: boolean;
     format: (value: number) => string;
 }) {
     const { t } = useTranslation(['blocks']);
@@ -256,10 +271,17 @@ function ChartTable({
                             </th>
                             {model.series.map((s, si) => (
                                 <td key={si} data-numeric>
-                                    {show(s.values[i])}
+                                    <DatedFigure figure={show(s.values[i])} day={dated ? s.days?.[i] : undefined} />
                                 </td>
                             ))}
-                            {model.comparison && <td data-numeric>{show(model.comparison.values[i])}</td>}
+                            {model.comparison && (
+                                <td data-numeric>
+                                    <DatedFigure
+                                        figure={show(model.comparison.values[i])}
+                                        day={dated ? model.comparison.days?.[i] : undefined}
+                                    />
+                                </td>
+                            )}
                             {several && <td data-numeric>{show(rowTotal(i))}</td>}
                         </tr>
                     ))}

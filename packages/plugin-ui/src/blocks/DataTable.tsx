@@ -3,21 +3,23 @@ import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 're
 
 import { useTranslation } from '@socio/i18n/react';
 import {
-    bucketLabel,
     change,
     columnOf,
     figure,
     formatFigure,
     formatRatio,
+    rowLabel,
     rowPartial,
     tableRowKey,
     type Better,
     type Bucket,
 } from '@socio/shared/dashboards/blocks';
+import { recordedDay, recordedNotes, sampledOn, type RecordedNotes } from '@socio/shared/dashboards/recorded-notes';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { numberFormat } from '@socio/shared/locale';
 
 import { BlockCard, BlockState, Mark, TruncatedNote, useBlockWords, type BlockStatus } from './Block';
+import { DatedFigure, RecordedLines, useNoteWords } from './Recorded';
 
 export interface TableColumn {
     /** The result's column. */
@@ -33,7 +35,15 @@ export interface TableColumn {
     better?: Better;
 }
 
-type TableResult = Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'excluded' | 'truncated'>;
+type TableResult = Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'excluded' | 'truncated'> &
+    Partial<Pick<SpecResult, 'totalsRecorded' | 'ungrouped' | 'window' | 'today'>>;
+type LabelColumn = TableColumn & { bucket?: Bucket };
+type CellOf = (
+    source: TableResult,
+    row: Pick<SpecRow, 'values' | 'recorded'>,
+    column: TableColumn,
+    dated: boolean,
+) => ReactNode;
 
 export interface DataTableProps {
     title: string;
@@ -117,11 +127,37 @@ export function DataTable(props: DataTableProps) {
         }
         // oxlint-disable-next-line react/exhaustive-deps -- load is this render's; what to load follows the rows and keys.
     }, [result, expanded, label.column]);
+    const said = useNoteWords('recorded');
     if (!words) {
         return null;
     }
+    const labelOf = (row: SpecRow, column: LabelColumn) =>
+        rowLabel(row, column.column, column.bucket, 'full', t('blocks:recorded.other-values'));
+    /** What is to be said of the levels' past figures in `source`, whose rows `of` labels. */
+    const notesOf = ({ today, ...source }: TableResult, of: LabelColumn, total?: string): RecordedNotes =>
+        today === undefined
+            ? { notes: [], oneDay: false }
+            : recordedNotes(
+                  { ...source, today },
+                  {
+                      columns: columns.flatMap(({ column, label, show, comparison }) => [
+                          { column, label, dated: show !== 'change' && show !== 'share' },
+                          ...(show === 'change' && comparison ? [{ column: comparison, label, dated: false }] : []),
+                      ]),
+                      rowName: (row) => labelOf(row, of),
+                      ...(of.bucket ? { bucket: of.bucket } : {}),
+                      ...(columnOf(source, of.column)?.role === 'group' ? { split: of.label } : {}),
+                      ...(total === undefined ? {} : { total }),
+                  },
+              );
+    const { notes: recorded, oneDay } = result
+        ? notesOf(result, label, t('blocks:table.total'))
+        : { notes: [], oneDay: false };
     const state: BlockStatus | undefined =
-        props.state ?? (result && !result.rows.length ? { status: 'empty' } : undefined);
+        props.state ??
+        (result && !result.rows.length
+            ? { status: 'empty', ...(recorded[0] ? { message: said(recorded[0]) } : {}) }
+            : undefined);
 
     const toggle = (row: SpecRow, key: string) => {
         const open = expanded.includes(key);
@@ -137,7 +173,8 @@ export function DataTable(props: DataTableProps) {
         }
     };
 
-    const cell = (source: TableResult, row: Pick<SpecRow, 'values'>, column: TableColumn): ReactNode => {
+    /** `dated`: with the day its figure was recorded, where that isn't its period's last. */
+    const cell: CellOf = (source, row, column, dated) => {
         const spec = columnOf(source, column.column);
         const value = figure(row.values[column.column]);
         if (column.show === 'change') {
@@ -173,10 +210,17 @@ export function DataTable(props: DataTableProps) {
             );
         }
         const raw = row.values[column.column];
-        return value !== null ? formatFigure(value, spec) : raw === null || raw === undefined ? '—' : String(raw);
+        if (value === null) {
+            return raw === null || raw === undefined ? '—' : String(raw);
+        }
+        const day = dated ? sampledOn(row.recorded, column.column) : undefined;
+        return (
+            <DatedFigure
+                figure={formatFigure(value, spec)}
+                day={day && recordedDay(day, source.today ?? day, 'short')}
+            />
+        );
     };
-    const labelOf = (row: SpecRow, column: TableColumn & { bucket?: Bucket }) =>
-        bucketLabel(row.values[column.column] ?? null, column.bucket, 'full');
 
     return (
         <BlockCard
@@ -244,7 +288,7 @@ export function DataTable(props: DataTableProps) {
                                                     key={column.label}
                                                     data-numeric={column.show !== 'share' || undefined}
                                                 >
-                                                    {cell(result, row, column)}
+                                                    {cell(result, row, column, !oneDay)}
                                                 </td>
                                             ))}
                                         </tr>
@@ -255,6 +299,8 @@ export function DataTable(props: DataTableProps) {
                                                 columns={columns}
                                                 label={props.detailLabel}
                                                 parentLabel={label}
+                                                labelOf={labelOf}
+                                                notesOf={notesOf}
                                                 cell={cell}
                                                 span={columns.length + 1}
                                                 onRetry={() => load(row, key)}
@@ -270,7 +316,17 @@ export function DataTable(props: DataTableProps) {
                                         <td key={column.label} data-numeric={column.show !== 'share' || undefined}>
                                             {column.show === 'share'
                                                 ? ''
-                                                : cell(result, { values: result.totals! }, column)}
+                                                : cell(
+                                                      result,
+                                                      {
+                                                          values: result.totals!,
+                                                          ...(result.totalsRecorded
+                                                              ? { recorded: result.totalsRecorded }
+                                                              : {}),
+                                                      },
+                                                      column,
+                                                      !oneDay,
+                                                  )}
                                         </td>
                                     ))}
                                 </tr>
@@ -298,6 +354,7 @@ export function DataTable(props: DataTableProps) {
                     </table>
                 </div>
             )}
+            <RecordedLines notes={recorded} />
         </BlockCard>
     );
 }
@@ -308,6 +365,8 @@ function DetailRows({
     columns,
     label,
     parentLabel,
+    labelOf,
+    notesOf,
     cell,
     span,
     onRetry,
@@ -315,13 +374,25 @@ function DetailRows({
     id: string;
     detail: Detail;
     columns: TableColumn[];
-    label: (TableColumn & { bucket?: Bucket }) | undefined;
-    parentLabel: TableColumn & { bucket?: Bucket };
-    cell: (source: TableResult, row: Pick<SpecRow, 'values'>, column: TableColumn) => ReactNode;
+    label: LabelColumn | undefined;
+    parentLabel: LabelColumn;
+    labelOf: (row: SpecRow, column: LabelColumn) => string;
+    notesOf: (source: TableResult, of: LabelColumn) => RecordedNotes;
+    cell: CellOf;
     span: number;
     onRetry: () => void;
 }) {
     const { t } = useTranslation(['blocks']);
+    const said = useNoteWords('recorded');
+    // Without a label of its own, the detail is labeled by its first column that isn't a figure.
+    const named: LabelColumn = label ?? {
+        ...parentLabel,
+        column:
+            (detail.status === 'ready' && detail.result.columns.find((column) => column.role !== 'measure')?.name) ||
+            parentLabel.column,
+    };
+    const { notes: recorded, oneDay } =
+        detail.status === 'ready' ? notesOf(detail.result, named) : { notes: [], oneDay: false };
     if (detail.status !== 'ready' || !detail.result.rows.length) {
         return (
             <tr data-detail data-detail-last id={id}>
@@ -333,7 +404,7 @@ function DetailRows({
                                 ? { status: 'loading' }
                                 : detail.status === 'error'
                                   ? { status: 'error', onRetry }
-                                  : { status: 'empty' }
+                                  : { status: 'empty', ...(recorded[0] ? { message: said(recorded[0]) } : {}) }
                         }
                     />
                 </td>
@@ -341,11 +412,7 @@ function DetailRows({
         );
     }
     const { rows, truncated } = detail.result;
-    // Without a label of its own, the detail is labeled by its first column that isn't a figure.
-    const named: TableColumn & { bucket?: Bucket } = label ?? {
-        ...parentLabel,
-        column: detail.result.columns.find((column) => column.role !== 'measure')?.name ?? parentLabel.column,
-    };
+    const more = truncated || recorded.length > 0;
     return (
         <>
             {rows.map((row, index) => (
@@ -353,26 +420,27 @@ function DetailRows({
                     key={row.key ?? index}
                     id={index === 0 ? id : undefined}
                     data-detail
-                    data-detail-last={(!truncated && index === rows.length - 1) || undefined}
+                    data-detail-last={(!more && index === rows.length - 1) || undefined}
                 >
                     <th scope="row">
                         <span className="row-label">
-                            {bucketLabel(row.values[named.column] ?? null, named.bucket, 'full')}
+                            {labelOf(row, named)}
                             {rowPartial(row) && <Mark tone="partial">{t('blocks:mark.partial')}</Mark>}
                             {row.unverified && <Mark tone="warning">{t('blocks:mark.unverified')}</Mark>}
                         </span>
                     </th>
                     {columns.map((column) => (
                         <td key={column.label} data-numeric={column.show !== 'share' || undefined}>
-                            {column.show === 'share' ? '' : cell(detail.result, row, column)}
+                            {column.show === 'share' ? '' : cell(detail.result, row, column, !oneDay)}
                         </td>
                     ))}
                 </tr>
             ))}
-            {truncated && (
+            {more && (
                 <tr data-detail data-detail-last>
                     <td colSpan={span}>
-                        <TruncatedNote shown={rows.length} />
+                        {truncated && <TruncatedNote shown={rows.length} />}
+                        <RecordedLines notes={recorded} />
                     </td>
                 </tr>
             )}
