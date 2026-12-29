@@ -104,6 +104,8 @@ describe('what a save accepts', () => {
 
     it('holds each kind to its own arithmetic', () => {
         expect(refused(openOrders, (d) => (d.time = { field: 'placed_on' }))).toEqual(['$.time balance_time']);
+        expect(refused(openOrders, (d) => (d.sample = 'hourly'))).toEqual(['$.sample sample_daily']);
+        passing(openOrders, (d) => delete d.sample);
         expect(refused(openOrders, (d) => delete d.value)).toEqual(['$.value part_needed']);
         expect(refused(buyers, (d) => (d.measures[0].op = 'count'))).toEqual(['$.measures[0].op distinct_op']);
         expect(refused(buyers, (d) => (d.value = { add: ['buyers', 'buyers'] }))).toContain('$.value distinct_value');
@@ -199,7 +201,7 @@ it('needs a new version only when what it counts changes', () => {
     expect(meaningChanged(before, reversed(before))).toBe(false);
     expect(
         changed((d) => {
-            Object.assign(d, { label: 'Sales', meaning: 'Net.', better: 'up', sample: 'hourly' });
+            Object.assign(d, { label: 'Sales', meaning: 'Net.', better: 'up', sample: 'daily' });
             d.exclude[0].label = 'Tests';
         }),
     ).toBe(false);
