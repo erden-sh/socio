@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 
-import { HOME_STEP, type HomeLayout, type HomeWidgetType } from '@socio/shared/home/layout';
+import { HOME_STEP, HOME_WIDGET_LIMIT, type HomeLayout, type HomeWidgetType } from '@socio/shared/home/layout';
 
 import { LISTS, listHeight, NATURAL, PLACES, ROW, rowsFit } from './blocks';
 import { boxedDoc, canvasDoc } from './documents';
@@ -52,6 +52,8 @@ export interface SurfaceNow {
 const HOLD_MS = 380;
 const DWELL_MS = 90;
 export const FOLDED = 60;
+/** The tallest a boxed block can be stored. */
+const TALLEST = 200 * HOME_STEP;
 /** The least a block can be, in px. */
 const minHeight = (type: string) => (LISTS.has(type) ? listHeight(1) : type === 'link' ? 72 : 136);
 
@@ -94,12 +96,19 @@ export function useGesture({
      * block on Home or of one coming from the gallery. A mouse starts after a
      * few pixels; a finger after holding still, so the page still scrolls.
      */
-    const press = (event: React.PointerEvent, id: string | undefined, edge?: Edge, incoming?: NewBlock) => {
+    const press = (
+        event: React.PointerEvent,
+        id: string | undefined,
+        edge?: Edge,
+        incoming?: NewBlock,
+        /** By the block's grip, which sits where content is never dragged from. */
+        grip?: boolean,
+    ) => {
         if (event.button !== 0 || active.current) {
             return;
         }
         const target = event.target as HTMLElement;
-        if (!edge && !incoming && target.closest('textarea, input, select, [data-nodrag]')) {
+        if (!edge && !incoming && !grip && target.closest('textarea, input, select, [data-nodrag]')) {
             return;
         }
         run.current?.();
@@ -116,7 +125,7 @@ export function useGesture({
         }
         const origin = { x: event.clientX, y: event.clientY };
         let last = origin;
-        let session: ReturnType<typeof begin> | undefined;
+        let session: ReturnType<typeof begin>;
         let frame = 0;
 
         function begin() {
@@ -126,6 +135,10 @@ export function useGesture({
             let blockId = id!;
             let start: Rect;
             let others = now.resting.order;
+            // Removed elsewhere while it was held, or no room for one more.
+            if (incoming ? base.widgets.length >= HOME_WIDGET_LIMIT : !now.resting.rects.has(blockId)) {
+                return undefined;
+            }
             if (incoming) {
                 blockId = freeId(base, incoming.type);
                 const span = PLACES[incoming.type]!.span;
@@ -186,6 +199,12 @@ export function useGesture({
         const update = () => {
             const s = session!;
             const now = live.current;
+            // Another tab's removals reach a gesture in hand: its own block ends it.
+            if (!incoming && !now.resting.rects.has(s.id)) {
+                cancel();
+                return;
+            }
+            s.others = s.others.filter((o) => now.resting.rects.has(o.id));
             const world = toWorld(last.x, last.y);
             if (!edge) {
                 const free = { ...s.start, x: world.x - s.grab.x, y: world.y - s.grab.y };
@@ -230,7 +249,11 @@ export function useGesture({
                 const widest = now.canvas ? 2000 : east ? now.width - s.start.x : s.start.x + s.start.w;
                 const least = now.canvas ? 220 : 3 * column + 2 * GAP;
                 const w = Math.max(least, Math.min(widest, s.start.w + (east ? dx : west ? -dx : 0)));
-                const h = south && !NATURAL.has(s.type) ? Math.max(minHeight(s.type), s.start.h + dy) : s.start.h;
+                const most = now.canvas ? 10_000 : TALLEST;
+                const h =
+                    south && !NATURAL.has(s.type)
+                        ? Math.max(minHeight(s.type), Math.min(most, s.start.h + dy))
+                        : s.start.h;
                 const rect = { x: west ? s.start.x + s.start.w - w : s.start.x, y: s.start.y, w, h };
                 const span = Math.max(3, Math.min(COLUMNS, Math.round((w + GAP) / (column + GAP))));
                 const rows = Math.min(20, rowsFit(h + ROW / 2));
@@ -277,6 +300,10 @@ export function useGesture({
         const start = () => {
             session = begin();
             clearTimeout(hold);
+            if (!session) {
+                cancel();
+                return;
+            }
             if (touch) {
                 navigator.vibrate?.(8);
                 setSelected(session.id);
@@ -309,7 +336,7 @@ export function useGesture({
             cancelAnimationFrame(frame);
             window.removeEventListener('pointermove', move);
             window.removeEventListener('pointerup', up);
-            window.removeEventListener('pointercancel', cancel);
+            window.removeEventListener('pointercancel', lost);
             window.removeEventListener('keydown', escape);
             document.body.style.userSelect = '';
             document.body.style.cursor = '';
@@ -324,12 +351,21 @@ export function useGesture({
             setGesture(undefined);
             setPending(undefined);
         };
+        // Only the pointer that began it releases or loses it.
+        const lost = (e: PointerEvent) => {
+            if (e.pointerId === event.pointerId) {
+                cancel();
+            }
+        };
         const escape = (e: KeyboardEvent) => {
             if (e.key === 'Escape') {
                 cancel();
             }
         };
-        const up = () => {
+        const up = (e: PointerEvent) => {
+            if (e.pointerId !== event.pointerId) {
+                return;
+            }
             const s = session;
             cleanup();
             if (!s?.gesture) {
@@ -393,7 +429,7 @@ export function useGesture({
         };
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerup', up);
-        window.addEventListener('pointercancel', cancel);
+        window.addEventListener('pointercancel', lost);
         window.addEventListener('keydown', escape);
         run.current = cancel;
         if (edge) {

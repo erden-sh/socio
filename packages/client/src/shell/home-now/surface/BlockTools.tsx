@@ -20,6 +20,8 @@ export interface Nudge {
     column?: -1 | 1;
     span?: number;
     rows?: number;
+    /** A step taller or shorter, for a block that isn't a list. */
+    taller?: -1 | 1;
     x?: number;
     y?: number;
 }
@@ -142,6 +144,17 @@ export function BlockToolbar({
                                     {label}
                                 </DropdownMenuItem>
                             ))}
+                        </>
+                    )}
+                    {!LISTS.has(type) && !NATURAL.has(type) && (
+                        <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem onSelect={() => onNudge({ taller: 1 })}>
+                                {t('shell.home:now.menu.taller')}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => onNudge({ taller: -1 })}>
+                                {t('shell.home:now.menu.shorter')}
+                            </DropdownMenuItem>
                         </>
                     )}
                     {LISTS.has(type) && (

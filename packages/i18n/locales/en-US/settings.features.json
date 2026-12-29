@@ -129,6 +129,10 @@
             "title": "Data source timings",
             "description": "Operations → Health shows how long dataset queries take, how often they fail and which sources are slowest, per engine."
         },
+        "metrics": {
+            "title": "Metrics",
+            "description": "Numbers defined once for the workspace, such as net sales, with their versions, so every dashboard shows the same figure."
+        },
         "dashboards": {
             "title": "Dashboards",
             "description": "Dashboards of tiles, charts, tables and checks over your datasets, kept for yourself or shared in a Space."

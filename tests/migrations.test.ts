@@ -675,7 +675,8 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         ['memory_episodes', 0],
         // CB-133: reactions on a Dot's messages (chat 3), given as people use chats.
         ['message_reactions', 0],
-        // Metrics, their versions and every save (metrics 1).
+        // Metrics, their versions and every save (metrics 1 and 2).
+        ['metric_freed_names', 0],
         ['metric_revisions', 0],
         ['metric_versions', 0],
         ['metrics', 0],

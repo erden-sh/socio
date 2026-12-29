@@ -38,7 +38,15 @@ interface Credentials {
     servers: { origin: string }[];
     dashboards?: Record<
         string,
-        { personalId: string; draftId: string; spaceDashboardId: string; spaceId: string; ordersDatasetId: string }
+        {
+            personalId: string;
+            draftId: string;
+            spaceDashboardId: string;
+            ownSpaceDashboardId: string;
+            failingDraftId: string;
+            spaceId: string;
+            ordersDatasetId: string;
+        }
     >;
 }
 
@@ -91,8 +99,10 @@ describe.skipIf(seeded === undefined)('dashboards against a seeded server', () =
         const personal = groups[0]!.rows;
         expect(personal.find((row) => row.id === seeded!.personalId)?.draft).toBe(false);
         expect(personal.find((row) => row.id === seeded!.draftId)?.draft).toBe(true);
-        expect(groups[1]!.rows.map((row) => row.id)).toEqual([seeded!.spaceDashboardId]);
-        expect((await copies.readList())?.list.dashboards).toHaveLength(3);
+        expect(groups[1]!.rows.map((row) => row.id).sort()).toEqual(
+            [seeded!.spaceDashboardId, seeded!.ownSpaceDashboardId, seeded!.failingDraftId].sort(),
+        );
+        expect((await copies.readList())?.list.dashboards).toHaveLength(5);
     });
 
     it('reads a dashboard with its ETag (a 304 the second time), runs it, and keeps both', async () => {
@@ -193,6 +203,58 @@ describe.skipIf(seeded === undefined)('dashboards against a seeded server', () =
         expect(payouts?.kind === 'tiles' && payouts.state?.kind).toBe('no-access');
         const kpis = views.find((view) => view.name === 'kpis');
         expect(kpis?.kind === 'tiles' && kpis.state).toBeNull();
+        reader.close();
+    });
+
+    it('publishes Ada’s draft and returns it to draft, on the screen, in its copy and in the list', async () => {
+        const { source, copies } = await setup();
+        await readDashboardList(source, copies, () => {});
+        const reader = createDashboardReader({ source, copies, id: seeded!.draftId, spaceId: null });
+        await reader.open();
+        for (const [action, status] of [
+            ['publish', 'published'],
+            ['draft', 'draft'],
+        ] as const) {
+            const asked = await reader.ask(action);
+            expect(asked).toMatchObject({ status: 'ready', others: 0 });
+            const version = asked.status === 'ready' ? asked.dashboard.version : 0;
+            expect(await reader.act(action, version)).toEqual({ status: 'done' });
+            expect(reader.state().dashboard?.dashboard.status).toBe(status);
+            expect((await copies.read(null, seeded!.draftId))?.dashboard.dashboard.status).toBe(status);
+            const row = (await copies.readList())?.list.dashboards.find((item) => item.id === seeded!.draftId);
+            expect(row?.status).toBe(status);
+        }
+        // Ada isn't the owner of the Space's one: she may do neither, and the server says so.
+        const team = await source.read(seeded!.spaceDashboardId, null);
+        const shared = team.status === 'fresh' ? team.response.dashboard : null;
+        expect([shared?.canReturnToDraft, shared?.canUnshare]).toEqual([undefined, undefined]);
+        const refused = await source.act(seeded!.spaceDashboardId, 'unshare', shared!.version).catch((e: unknown) => e);
+        expect(refused).toMatchObject({ kind: 'refused', code: DASHBOARD_ROUTE_CODES.forbidden });
+        reader.close();
+    });
+
+    it('counts who loses the Space’s dashboard of Ada’s, returns it to draft and publishes it again', async () => {
+        const { source, copies } = await setup();
+        const { ownSpaceDashboardId: id, spaceId } = seeded!;
+        const reader = createDashboardReader({ source, copies, id, spaceId });
+        await reader.open();
+        const asked = await reader.ask('draft');
+        expect(asked.status === 'ready' && asked.others).toBeGreaterThan(0);
+        expect(await reader.act('draft', reader.state().dashboard!.dashboard.version)).toEqual({ status: 'done' });
+        expect(await reader.act('publish', reader.state().dashboard!.dashboard.version)).toEqual({ status: 'done' });
+        expect(reader.state().dashboard?.dashboard).toMatchObject({ status: 'published', canUnshare: true });
+        reader.close();
+    });
+
+    it('is refused a draft whose blocking check fails, with the check’s figures', async () => {
+        const { source, copies } = await setup();
+        const { failingDraftId: id, spaceId } = seeded!;
+        const reader = createDashboardReader({ source, copies, id, spaceId });
+        await reader.open();
+        const outcome = await reader.act('publish', reader.state().dashboard!.dashboard.version);
+        const [check] = outcome.status === 'failed' ? outcome.error.checks : [];
+        expect(check).toMatchObject({ label: 'Every order has a region', status: 'fail', unmatched: 7 });
+        expect(reader.state().dashboard?.dashboard.status).toBe('draft');
         reader.close();
     });
 

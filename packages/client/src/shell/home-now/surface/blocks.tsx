@@ -14,11 +14,13 @@ import { createContext, memo, useContext, useState, type ReactNode } from 'react
 import { Link } from 'react-router';
 
 import { useTranslation } from '@socio/i18n/react';
+import { contentText } from '@socio/shared/chat/content-text';
 import { HOME_WIDGET_CONFIGS } from '@socio/shared/home/layout';
 import { issuePath } from '@socio/shared/issues/issue-board';
 import { ISSUE_STATUSES, issueKey } from '@socio/shared/issues/issue-types';
 import { MODULE_IDS } from '@socio/shared/modules';
 import { isRoom } from '@socio/shared/rooms/room-view';
+import { messageAuthor } from '@socio/shared/runs/socio-fields';
 
 import { Mascot } from '../../../locals/Mascot';
 import { useApprovalText } from '../../../modules/approvals/request-words';
@@ -329,15 +331,18 @@ function ListBlock({ type, height, scroll }: { type: string; height: number; scr
     const { rows, empty } = useListRows(type, () => setReviewing(true));
     const fits = rowsFit(height);
     const hidden = rows.slice(fits);
+    // As tall as a block gets: the rest is reached by scrolling in it.
+    const [opened, setOpened] = useState(false);
+    const scrolls = scroll || (opened && !!hidden.length);
     return (
         <Card title={placeText(type).title}>
             {/* On the canvas the block scrolls inside itself; on the page it is cut at a whole row. */}
             <ul
-                data-scroll={scroll || undefined}
-                className={cn('min-h-0 px-1.5', scroll ? 'overflow-y-auto overscroll-contain' : 'overflow-hidden')}
+                data-scroll={scrolls || undefined}
+                className={cn('min-h-0 px-1.5', scrolls ? 'overflow-y-auto overscroll-contain' : 'overflow-hidden')}
                 style={{ height: fits * ROW }}
             >
-                {(scroll ? rows : rows.slice(0, fits)).map((row) => (
+                {(scrolls ? rows : rows.slice(0, fits)).map((row) => (
                     <li key={row.key}>{row.node}</li>
                 ))}
                 {!rows.length && (
@@ -351,7 +356,9 @@ function ListBlock({ type, height, scroll }: { type: string; height: number; scr
                 className="mt-auto flex shrink-0 items-center gap-3 px-4 text-xs text-muted-foreground"
                 style={{ height: FOOT, marginBottom: PAD }}
             >
-                {moreOf(type, hidden).map((more) =>
+                {/* Part of the list didn't load: what shows isn't all there is. */}
+                {!!rows.length && failed(type) && <span role="alert">{t('shell.home:now.failed')}</span>}
+                {moreOf(type, scrolls && type === 'resume' ? [] : hidden).map((more) =>
                     more.to ? (
                         <Link key={more.label} to={more.to} className="underline-offset-4 hover:underline">
                             {more.label}
@@ -362,7 +369,14 @@ function ListBlock({ type, height, scroll }: { type: string; height: number; scr
                             type="button"
                             data-slot="home-more-button"
                             className="underline-offset-4 hover:underline"
-                            onClick={() => (type === 'resume' ? grow?.(Math.min(rows.length, 12)) : setReviewing(true))}
+                            onClick={() => {
+                                if (type !== 'resume') {
+                                    setReviewing(true);
+                                    return;
+                                }
+                                setOpened(true);
+                                grow?.(Math.min(rows.length, 12));
+                            }}
                         >
                             {more.label}
                         </button>
@@ -421,8 +435,10 @@ const Fade = ({ children }: { children: ReactNode }) => (
 );
 function PageBlock({ id, spaceId, pageId }: { id: string; spaceId: string; pageId: string }) {
     const placeText = usePlaceText();
+    const { workspace } = useShell();
     const page: Resource<{ title: string; content: string }> = useResource(
         `/spaces/${encodeURIComponent(spaceId)}/pages/${encodeURIComponent(pageId)}`,
+        workspace.spaces.some((item) => item.id === spaceId),
     );
     if (page.status !== 'ready') {
         return <Unavailable id={id} title={placeText('page').title} status={page.status} retry={page.retry} />;
@@ -436,35 +452,55 @@ function PageBlock({ id, spaceId, pageId }: { id: string; spaceId: string; pageI
     );
 }
 
+/** The last few things said: people and socios, not a turn's inner steps. */
+export function saidIn(messages: readonly { id: string; role: string; content?: unknown }[]) {
+    return messages
+        .filter((message) => message.role === 'user' || message.role === 'assistant')
+        .map((message) => {
+            const author = messageAuthor(message);
+            // In a Room, another person's words are not the reader's own.
+            const mine = message.role === 'user' && (!author || !!author.you);
+            const who = message.role === 'user' && !mine ? author?.name : undefined;
+            return { id: message.id, mine, who, text: plain(contentText(message.content)).trim() };
+        })
+        .filter((message) => message.text)
+        .slice(-6);
+}
+
 function ChatBlock({ id, threadId }: { id: string; threadId: string }) {
     const { workspace } = useShell();
     const placeText = usePlaceText();
     const chat = [...workspace.conversations, ...(workspace.archived ?? [])].find((item) => item.id === threadId);
+    // Gone from their chats is gone here, whatever was read before.
     const transcript: Resource<{ messages?: { id: string; role: string; content?: unknown }[] }> = useResource(
         `/conversations/${encodeURIComponent(threadId)}/transcript`,
+        !!chat,
     );
-    // Gone from their chats is gone here, whatever was read before.
-    const status = chat ? transcript.status : 'gone';
     if (!chat || transcript.status !== 'ready') {
-        return <Unavailable id={id} title={placeText('chat').title} status={status} retry={transcript.retry} />;
+        return (
+            <Unavailable
+                id={id}
+                title={placeText('chat').title}
+                status={transcript.status === 'ready' ? 'gone' : transcript.status}
+                retry={transcript.retry}
+            />
+        );
     }
-    const said = (transcript.value.messages ?? [])
-        .filter((m) => typeof m.content === 'string' && m.content.trim())
-        .slice(-6);
     return (
         <Card title={chat.title} icon={MessageSquare} to={`/chats/${encodeURIComponent(threadId)}`}>
             <div className="flex min-h-0 flex-1 flex-col justify-end gap-2 overflow-hidden px-4 pb-3">
-                {said.map((message) => (
+                {saidIn(transcript.value.messages ?? []).map((message) => (
                     <p
                         key={message.id}
                         className={cn(
                             'line-clamp-3 shrink-0 rounded-lg px-3 py-1.5 text-sm',
-                            message.role === 'user'
+                            message.mine
                                 ? 'ml-8 self-end bg-primary text-primary-foreground'
                                 : 'mr-8 self-start bg-muted',
                         )}
                     >
-                        {plain(message.content as string)}
+                        {message.who && <span className="block text-xs text-muted-foreground">{message.who}</span>}
+                        {message.text}
                     </p>
                 ))}
             </div>
@@ -479,9 +515,10 @@ function SpaceBlock({ id, spaceId }: { id: string; spaceId: string }) {
     const space = workspace.spaces.find((item) => item.id === spaceId);
     const tree: Resource<{ id: string; title: string }[]> = useResource(
         `/spaces/${encodeURIComponent(spaceId)}/page-tree`,
+        !!space,
     );
-    const status = space ? tree.status : 'gone';
     if (!space || tree.status !== 'ready') {
+        const status = tree.status === 'ready' ? 'gone' : tree.status;
         return <Unavailable id={id} title={placeText('space').title} status={status} retry={tree.retry} />;
     }
     return (
@@ -536,6 +573,8 @@ function IssueChart() {
     const { issues } = useContext(BlockData);
     const placeText = usePlaceText();
     const terms = useIssueTerms();
+    const { failed } = useContext(BlockData);
+    const { t } = useTranslation(['shell.home']);
     const bars = ISSUE_STATUSES.map((status) => ({
         status,
         n: issues.filter((issue) => issue.status === status).length,
@@ -543,7 +582,16 @@ function IssueChart() {
     const most = Math.max(1, ...bars.map((bar) => bar.n));
     return (
         <Card title={placeText('issue-chart').title} icon={CircleDot} to="/issues">
-            <div className="flex min-h-0 flex-1 items-stretch gap-2 px-4 pb-3">
+            {failed('issue-chart') && (
+                <p role="alert" className="px-4 pb-1 text-xs text-muted-foreground">
+                    {t('shell.home:now.widget-failed')}
+                </p>
+            )}
+            {/* Nothing read at all: no bars of zeros that look like an answer. */}
+            <div
+                hidden={failed('issue-chart') && !issues.length}
+                className="flex min-h-0 flex-1 items-stretch gap-2 px-4 pb-3"
+            >
                 {bars.map((bar) => (
                     <div key={bar.status} className="flex min-w-0 flex-1 flex-col justify-end gap-1 text-center">
                         <span className="text-xs tabular-nums">{bar.n}</span>

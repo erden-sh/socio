@@ -75,6 +75,7 @@ function Preview({
 }
 
 export function Gallery({
+    full,
     available,
     placed,
     pages,
@@ -83,6 +84,8 @@ export function Gallery({
     onAdd,
     onClose,
 }: {
+    /** Home holds as many blocks as it can. */
+    full: boolean;
     /** The places they may have. */
     available: readonly HomeWidgetType[];
     /** The types already on Home. */
@@ -128,7 +131,8 @@ export function Gallery({
                         <Preview
                             key={`${block.type}${JSON.stringify(block.config)}`}
                             block={block}
-                            onBring={(event) => onBring(event, block)}
+                            // On a phone a finger on the list scrolls it: adding is the + button.
+                            onBring={(event) => !phone && onBring(event, block)}
                             onAdd={() => onAdd(block)}
                         />
                     ))}
@@ -162,6 +166,11 @@ export function Gallery({
                 </Button>
             </header>
             <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] content-start gap-4 overflow-x-hidden overflow-y-auto p-3">
+                {full && (
+                    <p role="alert" className="text-sm text-muted-foreground">
+                        {t('shell.home:now.gallery.full')}
+                    </p>
+                )}
                 {group(
                     t('shell.home:now.gallery.places'),
                     places.map((type) => ({ type })),

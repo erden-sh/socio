@@ -3,7 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import { HOME_STEP, type HomeLayout } from '@socio/shared/home/layout';
+import { HOME_STEP, HOME_WIDGET_LIMIT, type HomeLayout } from '@socio/shared/home/layout';
 
 import { Block, SPRING } from './Block';
 import { BlockBody, Grow, listHeight, LISTS, NATURAL, PLACES } from './blocks';
@@ -23,6 +23,10 @@ export interface SurfaceHandle {
     bring: (event: React.PointerEvent, block: NewBlock) => void;
     add: (block: NewBlock) => void;
 }
+
+/** One press of Taller or Shorter, within what a block may be. */
+const heightStep = (type: string, height: number, way: -1 | 1) =>
+    Math.max(type === 'link' ? 72 : 136, Math.min(200 * HOME_STEP, height + way * 80));
 
 export function Surface({
     doc,
@@ -60,14 +64,19 @@ export function Surface({
 
     useLayoutEffect(() => {
         const element = view.current!;
-        const observer = new ResizeObserver(() =>
+        const measure = () =>
             setSize({
                 width: element.clientWidth,
                 height: window.innerHeight - element.getBoundingClientRect().top - 12,
-            }),
-        );
+            });
+        const observer = new ResizeObserver(measure);
         observer.observe(element);
-        return () => observer.disconnect();
+        // The canvas fills the window: a shorter one changes nothing about the element itself.
+        window.addEventListener('resize', measure);
+        return () => {
+            observer.disconnect();
+            window.removeEventListener('resize', measure);
+        };
     }, []);
 
     /** The document with what is being brought in from the gallery. */
@@ -122,6 +131,10 @@ export function Surface({
     const add = (block: NewBlock) => {
         const now = live.current;
         const from = now.materialized();
+        if (from.widgets.length >= HOME_WIDGET_LIMIT) {
+            setSaid(t('shell.home:now.gallery.full'));
+            return;
+        }
         const id = freeId(from, block.type);
         const next = {
             ...from,
@@ -135,6 +148,8 @@ export function Surface({
             const w = PLACES[block.type]!.span * 80;
             const rect = { x: all.x + all.w + GAP, y: all.y, w, h: PLACES[block.type]!.h };
             commit(canvasDoc(next, now.items, now.canvasRect, { id, rect }), label, from, [id]);
+            // Beside everything else, which may be out of view.
+            setTimeout(fit, 250);
             return;
         }
         commit(next, label, from, [id]);
@@ -199,7 +214,7 @@ export function Surface({
                 x: at.x + (change.x ?? 0),
                 y: at.y + (change.y ?? 0),
                 w: change.span ? change.span * 80 : at.w,
-                h: change.rows ? listHeight(change.rows) : at.h,
+                h: change.rows ? listHeight(change.rows) : change.taller ? heightStep(type, at.h, change.taller) : at.h,
             };
             commit(canvasDoc(now.shownDoc, now.items, now.canvasRect, { id, rect }), label, from, [id]);
         } else {
@@ -208,7 +223,11 @@ export function Surface({
             const item = { ...order[index]! };
             item.span = change.span ?? item.span;
             item.x = Math.max(0, Math.min(COLUMNS - item.span, (item.x ?? 0) + (change.column ?? 0) * 3));
-            item.h = change.rows ? listHeight(change.rows) : item.h;
+            item.h = change.rows
+                ? listHeight(change.rows)
+                : change.taller
+                  ? heightStep(type, item.h, change.taller)
+                  : item.h;
             order.splice(index, 1);
             let to = index + (change.order ?? 0);
             // A step that changes nothing on screen (the next one is in another column) goes one further.
@@ -223,7 +242,7 @@ export function Surface({
             }
             order.splice(Math.max(0, Math.min(order.length, to)), 0, item);
             order = pack(order, now.width, now.phone).order;
-            const resized = change.rows ? { id, height: item.h / HOME_STEP } : undefined;
+            const resized = change.rows || change.taller ? { id, height: item.h / HOME_STEP } : undefined;
             const reordered = change.order || change.column ? [id] : [];
             commit(boxedDoc(now.shownDoc, order, now.phone, resized), label, from, [id], reordered);
         }
@@ -383,7 +402,7 @@ export function Surface({
                                         phone={phone}
                                         index={index}
                                         count={resting.order.length}
-                                        onGrip={(event) => press(event, item.id)}
+                                        onGrip={(event) => press(event, item.id, undefined, undefined, true)}
                                         onNudge={(change) => nudge(item.id, change)}
                                         onRemove={() => remove(item.id)}
                                         onChoose={type === 'shortcuts' ? () => onChooseShortcuts(item.id) : undefined}
