@@ -1,0 +1,106 @@
+/**
+ * Reads a project's files in a process of its own (`files-main.ts`), never on
+ * the server's thread: a 256 KB file can keep the parser busy for minutes. The
+ * process has none of the server's environment and a limit on its memory, and
+ * is killed when it is too slow. The file it was at is then refused.
+ */
+import { fork } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import { coded, specPath, type SpecProblem } from '@socio/shared/dataset-query/spec';
+
+/** For all of a save's files: ordinary ones at the size limit take well under a second. */
+const READ_MS = 5_000;
+/** For the process to start, on a busy machine. */
+const START_MS = 30_000;
+const MEMORY_MB = 256;
+/** Saves that may wait: one is read at a time. */
+const WAITING = 8;
+
+/** Too many saves wait to be read. */
+export class ReaderBusy extends Error {}
+
+/** The process's entry: built JS, or the source under tsx. */
+function entry() {
+    const built = fileURLToPath(new URL('./files-main.js', import.meta.url));
+    return existsSync(built) ? built : fileURLToPath(new URL('./files-main.ts', import.meta.url));
+}
+
+export interface ReadOptions {
+    /** For all the files, from when the first is begun. */
+    readMs?: number;
+    /** How the process ended: with an answer, stopped for its time, or by itself, as it does when out of memory. */
+    ended?: (how: 'answered' | 'slow' | 'died') => void;
+}
+
+let last: Promise<unknown> = Promise.resolve();
+/** The save being read, and those that wait. */
+let taken = 0;
+
+/** Every problem of these files, once it is their turn. */
+export async function filesProblems(files: Record<string, string>, options: ReadOptions = {}): Promise<SpecProblem[]> {
+    if (!Object.keys(files).length) {
+        return [];
+    }
+    if (taken > WAITING) {
+        throw new ReaderBusy();
+    }
+    taken++;
+    const mine = last.then(() => read(files, options)).finally(() => taken--);
+    last = mine.catch(() => undefined);
+    return mine;
+}
+
+/** The process, waiting for its files. `errors`: what becomes of what it prints as it fails. */
+export function startReader(errors: 'ignore' | 'pipe' = 'ignore') {
+    const path = entry();
+    return fork(path, [], {
+        execArgv: [`--max-old-space-size=${MEMORY_MB}`, ...(path.endsWith('.ts') ? ['--import', 'tsx'] : [])],
+        // Never the server's environment: it holds the platform's secrets.
+        env: {},
+        stdio: ['ignore', 'ignore', errors, 'ipc'],
+    });
+}
+
+function read(files: Record<string, string>, { readMs = READ_MS, ended }: ReadOptions): Promise<SpecProblem[]> {
+    return new Promise((resolve, reject) => {
+        const child = startReader();
+        let at: string | undefined;
+        let slow = false;
+        const stop = () => {
+            slow = true;
+            child.kill('SIGKILL');
+        };
+        let timer = setTimeout(stop, START_MS);
+        const end = (settle: () => void) => {
+            clearTimeout(timer);
+            child.kill('SIGKILL');
+            settle();
+        };
+        child.on('message', (message: { file: string } | { problems: SpecProblem[] }) => {
+            if ('problems' in message) {
+                child.removeAllListeners('exit');
+                ended?.('answered');
+                return end(() => resolve(message.problems));
+            }
+            if (at === undefined) {
+                clearTimeout(timer);
+                timer = setTimeout(stop, readMs);
+            }
+            at = message.file;
+        });
+        child.once('error', (error) => end(() => reject(error)));
+        child.once('exit', () => {
+            ended?.(slow ? 'slow' : 'died');
+            end(() => {
+                if (at === undefined) {
+                    return reject(new Error('The process that reads Erden files didn’t start.'));
+                }
+                const message = `${at} takes too long to read: make it simpler, or split it.`;
+                resolve([coded(specPath(['files', at]), 'turtle_too_complex', message, { file: at })]);
+            });
+        });
+        child.send(files, (error) => error && end(() => reject(error)));
+    });
+}
