@@ -364,6 +364,7 @@ export interface CheckResult {
         | 'no_access'
         | 'source_unavailable'
         | 'rate_limited'
+        | 'busy'
         | 'query_failed'
         | 'nothing_to_check'
         | 'mixed_signs'

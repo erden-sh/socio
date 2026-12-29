@@ -5,6 +5,7 @@ import {
     type DashboardResponse,
     type DashboardRunResponse,
 } from '@socio/shared/dashboards/api';
+import type { ShownRun } from '@socio/shared/dashboards/kept';
 import type { ParamValues } from '@socio/shared/dashboards/resolve';
 
 import type { SqlConnection } from '../data';
@@ -59,7 +60,7 @@ export interface StoredDashboard {
     /** Its ETag, for If-None-Match. */
     readonly tag: string | null;
     /** The last run, at whatever definition version it ran (`run.version`). */
-    readonly run: DashboardRunResponse | null;
+    readonly run: ShownRun | null;
     /** The parameters the phone asked that run with (the person's choices), to tell a run of other ones. */
     readonly asked: ParamValues | null;
     /** When the phone stored the run, by its own clock: the rate limit's "ran just now". */
