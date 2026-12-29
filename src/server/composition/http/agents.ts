@@ -12,6 +12,7 @@ import { dashboardDataReads, dashboardDataWrites } from '../../dashboards/module
 import { Flags } from '../../flags/contract.js';
 import { SqliteBoardService } from '../../issues/layer.js';
 import type { AppEdge } from '../../main.js';
+import { metricAgentReads } from '../../metrics/module.js';
 import { LegacyAgentGrants } from '../agents.js';
 import { LegacyModuleContext, LegacyWorkspace } from '../base.js';
 import { LegacyPlugins } from '../plugins.js';
@@ -40,6 +41,8 @@ export function mountAgentMcp(app: Hono<AppEnv>, edge: AppEdge, origin: string |
         data: dashboardDataReads(context),
         // The writing ones (`dashboards:write`, step 14b) and list_views: drafts for the person.
         writes: dashboardDataWrites(context),
+        // The metric tools' reads (`data:read`), behind their own flag.
+        metrics: metricAgentReads(context),
         get agentTokens() {
             return Context.get(services, AgentTokens);
         },

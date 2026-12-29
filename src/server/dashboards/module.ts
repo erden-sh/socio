@@ -10,6 +10,7 @@ import { compactAgentDocs, DATA_DOCS_PATH, DATA_SHORT_DOCS_PATH } from '@socio/s
 
 import { DataSpecs, DataTableViews } from '../dataspace/contract.js';
 import { Flags } from '../flags/contract.js';
+import { MetricUses } from '../metrics/contract.js';
 import type { ModuleContext, ServerModule } from '../modules/contract.js';
 import { OperationsConfig } from '../operations/contract.js';
 import { Plugins } from '../plugins/contract.js';
@@ -46,6 +47,10 @@ export function dashboardsService({ db, services }: Pick<ModuleContext, 'db' | '
                 socioReads: (threadId, spaceId, dotId) => conversations.socioReads(threadId, spaceId, dotId),
             },
             specs: services.get(DataSpecs),
+            metrics: {
+                on: (userId) => services.get(Flags).enabled('metrics', userId),
+                used: (...asked) => services.get(MetricUses).used(...asked),
+            },
             workspaceTimeZone: () =>
                 operationsSettingsView(
                     services.get(WorkspaceSettings).settings(),
