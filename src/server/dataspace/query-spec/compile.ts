@@ -648,7 +648,7 @@ class Compiler {
                         ? `(CASE ${text} ${people.map((p) => `WHEN ${this.b.bind(p.id)} THEN ${this.b.bind(p.name)}`).join(' ')} ELSE ${text} END)`
                         : text;
                 const keyed = (key: string) => `(CASE WHEN ${blank} THEN NULL ELSE ${key} END)${d}`;
-                return [emptyLast(blank), keyed(dl.lower(name, 'TEXT')), keyed(dl.binary(name))];
+                return [emptyLast(blank), keyed(dl.lowerOnce(name)), keyed(dl.binary(name))];
             }
             default: {
                 // Text, ids: numbers before text, then text as NOCASE and code points.
