@@ -84,6 +84,8 @@ export const METRIC_ROUTE_CODES = {
     notItsDraft: 'metrics.not_its_draft',
     /** 429: agents already hold `max` never-published metrics for the person. */
     draftLimit: 'metrics.draft_limit',
+    /** 400: a definition tried over a range with more steps than one answer holds. */
+    tooManySteps: 'metrics.too_many_steps',
     /** 429: more than `max` definitions checked in a minute. */
     checkLimit: 'metrics.check_limit',
 } as const;
@@ -238,19 +240,26 @@ export const tryMetricBody = z
     .strict();
 export type TryMetricBody = z.infer<typeof tryMetricBody>;
 
-/** A definition run as the person asking. Null figures: nothing to add up, or nothing to divide by. */
+/**
+ * A definition run as the person asking. Null figures: nothing to add up, or
+ * nothing to divide by. A whole number past 2^53 is the nearest one a number holds.
+ */
 export interface MetricTry {
     schema: typeof METRICS_SCHEMA;
     unit: MetricUnit;
     value: number | null;
     /** What the value is made of: its measures by name, or a ratio's two metrics. */
     parts: Array<{ name: string; version?: number; value: number | null }>;
-    /** With `bucket`: the figure of each step, by its first day. Not for a balance, or a ratio over one: they have no past. */
+    /** With `bucket`: the figure of every step (`metrics.too_many_steps` when they are too many), by its first day. Not for a balance, or a ratio over one: they have no past. */
     series?: Array<{ from: string; value: number | null }>;
     /** The days counted; null for a balance. */
     range: { from: string; to: string } | null;
     timeZone: string;
-    /** Some of the rows it reads, exclusions left out; null for a ratio, whose two metrics have their own. */
+    /**
+     * Some of the rows it reads, exclusions left out; null for a ratio, whose two
+     * metrics have their own. The newest first by its date; where that has others
+     * to fall back to, the rows without it come after, by the next date.
+     */
     rows: { columns: SpecColumn[]; items: Array<SpecRow['values']> } | null;
     at: number;
 }

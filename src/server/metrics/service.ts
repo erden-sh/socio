@@ -708,7 +708,18 @@ export class Metrics {
             at,
             zeroFilledMeasures(def),
         );
-        const number = (value: unknown) => (typeof value === 'number' ? value : null);
+        if (stepped && result.truncated) {
+            throw new MetricError(
+                'This range has too many steps to show them all. Choose a shorter range or longer steps.',
+                400,
+                METRIC_ROUTE_CODES.tooManySteps,
+            );
+        }
+        // A whole number past 2^53 comes as its digits: the nearest number is close enough to look at.
+        const number = (value: unknown) => {
+            const digits = typeof value === 'string' && /^-?\d+$/.test(value);
+            return typeof value === 'number' ? value : digits ? Number(value) : null;
+        };
         const whole = (stepped ? result.totals : result.rows[0]?.values) ?? {};
         const time = result.columns.find((column) => column.role === 'time')?.name;
         return {
@@ -727,7 +738,7 @@ export class Metrics {
         };
     }
 
-    /** Some of the rows a metric reads, the newest first when it has a date. */
+    /** Some of the rows a metric reads, the newest first by its date, then by each date it falls back to. */
     private async rows(reader: DataReader, def: MetricDefinition, { window, at }: { window: QueryWindow; at: number }) {
         const { source, filter, time } = metricQuery(def);
         const { columns, rows } = await this.run(
@@ -736,7 +747,15 @@ export class Metrics {
                 source,
                 ...(filter ? { filter } : {}),
                 ...(time ? { time, window } : {}),
-                ...(typeof time?.field === 'string' ? { sort: [{ field: time.field, dir: 'desc' as const }] } : {}),
+                ...(time
+                    ? {
+                          sort: (typeof time.field === 'string' ? [time.field] : time.field.coalesce).map((field) => ({
+                              field,
+                              dir: 'desc' as const,
+                              empty: 'last' as const,
+                          })),
+                      }
+                    : {}),
             },
             at,
         );

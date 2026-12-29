@@ -121,3 +121,46 @@ it('runs as the person asking: a name or formula in use is fine, data they canâ€
     const many = Array.from({ length: 60 }, () => f.service.try('bob', { definition: {} }).catch((e) => e.code));
     expect(await Promise.all(many)).toContain('metrics.check_limit');
 });
+
+it('refuses a range with more steps than it can show, and never leaves some out', async () => {
+    const f = await fixture();
+    await make(f, flow(f.sales));
+    await make(f, refunds(f.sales));
+    const range = { between: ['2025-01-01', '2026-12-31'] as [string, string] };
+    for (const definition of [net(f.sales), rate()]) {
+        const tooMany = { status: 400, code: 'metrics.too_many_steps' };
+        await expect(f.service.try('alice', { definition, range, bucket: 'day' })).rejects.toMatchObject(tooMany);
+        expect((await f.service.try('alice', { definition, range, bucket: 'month' })).series).toHaveLength(24);
+        expect((await f.service.try('alice', { definition, range })).value).not.toBeNull();
+    }
+});
+
+it('shows a whole number too large for JavaScript as the nearest one, not as none', async () => {
+    const big = 9_007_199_254_740_992;
+    const f = await metricsWorld(cleanup, [
+        row('p1', 'charge', big, '2026-11-01'),
+        row('p2', 'charge', big, '2026-11-02'),
+        row('p3', 'refund', big, '2026-11-02'),
+    ]);
+    const tried = await f.service.try('alice', { definition: flow(f.sales), range: NOVEMBER, bucket: 'day' });
+    expect(tried).toMatchObject({ value: 2 * big, parts: [{ name: 'charges', value: 2 * big }] });
+    expect(steps(tried.series)!.slice(0, 2)).toEqual([
+        ['2026-11-01', big],
+        ['2026-11-02', big],
+    ]);
+    await make(f, flow(f.sales));
+    await make(f, refunds(f.sales));
+    expect((await f.service.try('alice', { definition: rate(), range: NOVEMBER })).value).toBe(0.5);
+});
+
+it('samples the newest rows first by the metricâ€™s date, then by the one it falls back to', async () => {
+    const f = await metricsWorld(cleanup, [
+        row('a_old', 'charge', 1, '2026-11-01'),
+        row('b_none', 'charge', 1, '2026-11-01', { paid_on: null, made_on: '2026-11-03T12:00:00Z' }),
+        row('c_none', 'charge', 1, '2026-11-01', { paid_on: null, made_on: '2026-11-04T12:00:00Z' }),
+        row('z_new', 'charge', 1, '2026-11-02'),
+    ]);
+    const definition = flow(f.sales, 'gross_sales', { time: { field: { coalesce: ['paid_on', 'made_on'] } } });
+    const { rows } = await f.service.try('alice', { definition, range: NOVEMBER });
+    expect(rows!.items.map((item) => item.id)).toEqual(['z_new', 'a_old', 'c_none', 'b_none']);
+});

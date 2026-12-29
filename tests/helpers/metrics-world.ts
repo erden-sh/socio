@@ -31,6 +31,7 @@ export const METRIC_COLUMNS: DataColumnInput[] = [
     { name: 'region', type: 'TEXT' },
     { name: 'is_test', type: 'BOOLEAN' },
     { name: 'paid_on', type: 'DATETIME' },
+    { name: 'made_on', type: 'DATETIME' },
 ];
 
 export async function metricsWorld(cleanup: Array<() => unknown>, rows: Array<Record<string, unknown>> = []) {
