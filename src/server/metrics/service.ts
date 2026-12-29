@@ -776,9 +776,15 @@ export class Metrics implements MetricUsesShape {
             );
         }
         const { parts: _, ...figures } = await this.figures(reader, reads, how);
+        const partsLeaveOut = reads.flatMap(({ pin, definition: { exclude } }) =>
+            pin && exclude?.length
+                ? [{ metric: pin.metric, version: pin.version, leavesOut: exclude.map(({ label }) => label) }]
+                : [],
+        );
         return {
             metric: await this.summary(access, metric, shown),
             ...figures,
+            ...(partsLeaveOut.length ? { partsLeaveOut } : {}),
             timeZone,
             at,
             ...(asOf ? { asOf } : {}),
