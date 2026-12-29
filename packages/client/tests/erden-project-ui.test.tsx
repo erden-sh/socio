@@ -132,8 +132,9 @@ it('says first what the words mean, all of it in view', async () => {
     expect(said[0]!.querySelector('h3 [lang]')!.getAttribute('lang')).toBe('es');
     expect(said[1]!.querySelector('h3')!.className).toContain('text-muted-foreground');
     const text = host.querySelector('[data-slot="erden-words"]')!.textContent;
-    expect(text).toContain('What is said of themprice');
+    expect(text).toContain('Details about themprice');
     expect(text).toContain('1 more word is in the files.');
+    expect(host.textContent).not.toContain('https://example.com/words#');
     expect(host.querySelector('[data-slot="erden-words"] details, [data-slot="erden-words"] [hidden]')).toBeNull();
 });
 
@@ -174,6 +175,7 @@ it('shows a file a line at a time, and goes to another', async () => {
         'words.shapes.ttl',
     ]);
     expect(lines()).toEqual([':Pen a :Thing .\n', ':Pen :says """one\n', 'two""" .\n']);
+    expect(host.textContent).toContain('Its words are under https://example.com/words#');
     await press('words.shapes.ttl');
     expect(router.state.location.search).toBe('?file=words.shapes.ttl');
     expect(lines()).toEqual([':Rule a :Shape .\n']);

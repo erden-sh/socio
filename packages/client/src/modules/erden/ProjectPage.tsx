@@ -176,7 +176,7 @@ export function ProjectPage({ id }: { id: string }) {
                                 )}
                             </>
                         )}
-                        {known && (
+                        {known && asked && (
                             <p className="text-xs text-muted-foreground">
                                 {t('erden:project.address')}{' '}
                                 <span className="font-mono wrap-anywhere">{known.namespace}</span>

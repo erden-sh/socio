@@ -60,7 +60,7 @@
         "also": "Also defined in <file/>",
         "rules": "Rules",
         "from": "from <word/>",
-        "properties": "What is said of them",
+        "properties": "Details about them",
         "none": "The files of this project declare no words yet.",
         "rest": "What can’t be put in words is <files>shown in the files</files>.",
         "too-long": "Putting this project in words takes too long. Here are its files.",
