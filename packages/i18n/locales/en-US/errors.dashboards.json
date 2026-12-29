@@ -11,6 +11,7 @@
     "in_another_space": "This dashboard is already in a Space. Unshare it first, then share it to another one.",
     "invalid": "This dashboard has problems.",
     "no_detail": "This table’s rows have no detail to open.",
+    "no_metric": "This block doesn’t show that figure any more. Refresh the dashboard.",
     "not_found": "There is no such dashboard.",
     "query_failed": "This block’s query didn’t run. Try again in a moment.",
     "reload_to_edit": "Copy your changes, reload this page, then make them again: this page is too old to edit this dashboard.",

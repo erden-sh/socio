@@ -61,6 +61,7 @@ import {
     type DashboardDefinition,
     type ReadDefinition,
 } from '@socio/shared/dashboards/definition';
+import type { DashboardExplainBody, DashboardExplainResponse } from '@socio/shared/dashboards/explain';
 import {
     planColumns,
     type ExpandedDashboard,
@@ -71,6 +72,8 @@ import {
     usesMetrics,
     type MetricDashboard,
     type UpdateMetricDashboardBody,
+    metricQueries,
+    queryMetrics,
 } from '@socio/shared/dashboards/metric-refs';
 import { rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
 import {
@@ -111,6 +114,7 @@ import {
     type StoredDashboardOutline,
     type StoredDashboardSummary,
 } from './domain/repositories.js';
+import { explainedMetric, explainFigure } from './explain.js';
 import { readMetrics, type MetricRuns } from './metric-reads.js';
 import {
     authored,
@@ -556,6 +560,7 @@ export class Dashboards {
         return {
             def: readDashboardDefinition(reading?.expanded.definition ?? definition),
             metrics: reading?.runs,
+            used: reading?.used,
         };
     }
 
@@ -1262,14 +1267,14 @@ export class Dashboards {
     /** A dashboard the person sees, its definition as read, and the values it runs with. */
     private async runnable(who: string | DataReader, id: string, params: Record<string, unknown> | undefined) {
         const d = await this.visible(who, id);
-        const { def, metrics } = await this.readable(who, d);
+        const { def, metrics, used } = await this.readable(who, d);
         if (!def) {
             throw notFound();
         }
         const state = await this.ports.repo.state(id, readerOf(who).userId);
         const values = resolveParams(def, state?.params, params);
         const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone() };
-        return { d, def, metrics, values, ctx };
+        return { d, def, metrics, used, values, ctx };
     }
 
     /**
@@ -1386,6 +1391,47 @@ export class Dashboards {
             throw invalid([{ path: '$', message: 'This definition can’t be read.' }]);
         }
         return def;
+    }
+
+    /**
+     * `POST /dashboards/:id/explain`: how one figure of a block is worked
+     * out, over all the block shows, for whoever may open the dashboard.
+     */
+    async explain(who: string | DataReader, id: string, body: DashboardExplainBody): Promise<DashboardExplainResponse> {
+        const { d, def, metrics, used, values, ctx } = await this.runnable(who, id, body.params);
+        const source = blockSource(def as DashboardDefinition, body.block);
+        const written = metricQueries((d.definition as DashboardDefinition).blocks).find(
+            ({ block, path }) => block === source?.block && !path.includes('detail', 2),
+        );
+        const run = source && metrics?.get(source.block);
+        if (!run || !written || !queryMetrics(written.query).includes(body.metric)) {
+            throw new DashboardError(
+                `The block "${body.block}" doesn't show "${body.metric}".`,
+                400,
+                DASHBOARD_ROUTE_CODES.noMetric,
+                { block: body.block, metric: body.metric },
+            );
+        }
+        const metric = used?.get(body.metric);
+        const answered = (answer: DashboardExplainResponse['answer']): DashboardExplainResponse => ({
+            schema: DASHBOARDS_SCHEMA,
+            version: d.version,
+            metric: metric ? explainedMetric(metric.standing, metric.metric) : null,
+            answer,
+        });
+        if ('status' in run || !metric) {
+            return answered('status' in run ? run : { status: 'error', code: DASHBOARD_RUN_CODES.figureGone });
+        }
+        const answer = await explainFigure(
+            this.runs,
+            this.ports.specs,
+            readerOf(who),
+            { def, values, ctx, plan: run, query: written.query, metric: body.metric, used: metric },
+            { fresh: body.fresh ?? false, at: this.now() },
+        );
+        // As `run` checks after its reads: a unit, or an access, that changed meanwhile gives no figure.
+        const after = (await this.readable(who, d)).metrics?.get(source.block);
+        return answered(after && 'status' in after ? after : answer);
     }
 
     /**

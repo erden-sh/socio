@@ -34,6 +34,7 @@
         "too-large": "This dashboard is too large to open here.",
         "unknown-block": "This dashboard changed. Pull to read it again.",
         "no-detail": "This row has no detail to show.",
+        "no-metric": "This block doesn’t show that figure any more. Pull to read it again.",
         "row-not-found": "This row isn’t in the latest figures. Pull to read them again."
     },
     "run": {
