@@ -16,15 +16,6 @@ import {
  * for. Nothing is saved: the person sees the proposal and keeps it or not,
  * and keeping replays the operations on their Home as it is then.
  */
-/** The blocks as the page reads them: down the column, or top to bottom and left to right on the canvas. */
-function asRead({ mode, widgets, boxed, canvas }: HomeLayout) {
-    const shown =
-        mode === 'canvas' && canvas ? canvas.toSorted((one, other) => one.y - other.y || one.x - other.x) : boxed;
-    const at = new Map(shown.map((item, index) => [item.id, index]));
-    const of = (id: string) => at.get(id) ?? shown.length;
-    return widgets.toSorted((one, other) => of(one.id) - of(other.id)).map(({ id, type }) => ({ id, type }));
-}
-
 export function arrangeHomeTool(home: (userId: string) => StoredHomeLayout | undefined, turn: DotTurn) {
     /** The Home as this turn's proposals have it so far: a later call builds on an earlier one. */
     let draft: HomeLayout | undefined;
@@ -39,7 +30,8 @@ export function arrangeHomeTool(home: (userId: string) => StoredHomeLayout | und
             'assigned-issues, upcoming, issue-chart. Other blocks are named by the ids this tool returns.',
             'You cannot place things side by side or at an exact spot, change colors or text, choose which shortcuts',
             'show, or add pages, chats or links: say so plainly when asked, and never claim a change that the result',
-            "does not list as applied. The result's `places` lists the blocks in the order they read after the change.",
+            'does not list as applied. An operation listed as applied is done as asked: `places` only names the',
+            'blocks on Home, in no particular order, so do not judge a position from it.',
         ].join(' '),
         parameters: z.object({ operations: z.array(homeOpSchema).min(1).max(12) }),
         execute: async ({ operations }) => {
@@ -54,7 +46,7 @@ export function arrangeHomeTool(home: (userId: string) => StoredHomeLayout | und
                 operations: (proposed = [...proposed, ...applied]),
                 refused,
                 mode: layout.mode,
-                places: asRead(layout),
+                places: layout.widgets.map(({ id, type }) => ({ id, type })),
                 saved: false,
             };
         },

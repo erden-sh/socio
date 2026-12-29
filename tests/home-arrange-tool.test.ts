@@ -68,17 +68,3 @@ it('builds a later call in the same turn on what an earlier one proposed', async
     // The whole proposal, so a chat's latest card stands on its own.
     expect(wider.operations).toMatchObject([{ op: 'add' }, { op: 'width' }]);
 });
-
-it.each(['boxed', 'canvas'] as const)('lists the blocks in the order a %s Home reads after a move', async (mode) => {
-    const layout = defaultHomeLayout();
-    layout.mode = mode;
-    if (mode === 'canvas') {
-        layout.canvas = layout.boxed.map((item, index) => ({ id: item.id, x: 0, y: index * 260, w: 480, h: 240 }));
-    }
-    const tool = hooks({ stored: { revision: 1, layout } })
-        .tools(turn())
-        .find((one) => one.name === 'arrange_home')!;
-    const call = tool.execute as (args: unknown) => Promise<{ places: { id: string }[] }>;
-    const { places } = await call({ operations: [{ op: 'move', place: 'resume', to: 'bottom' }] });
-    expect(places.at(-1)!.id).toBe('resume');
-});
