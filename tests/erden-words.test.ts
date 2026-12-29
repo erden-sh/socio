@@ -46,6 +46,23 @@ it('leaves nothing for the files when words say it all', () => {
     });
 });
 
+it('says so whenever it leaves something for the files', () => {
+    const pen = ':Pen a owl:Class ; rdfs:label "pen" .';
+    const rule = 'sh:targetClass :Pen ; sh:message "Writes."';
+    const rest = (more: string) => words({ 'a.ttl': pen, 'a.shapes.ttl': more }).rest;
+    expect(rest(`:R ${rule} ; sh:nodeKind sh:IRI .`)).toBe(false);
+    expect(rest(`:R ${rule} ; sh:or ( :A :B ) .`)).toBe(true);
+    expect(rest(`:R ${rule} . :S sh:targetClass :Ink ; sh:message "Flows." .`)).toBe(true);
+    expect(rest(`:R ${rule} . :Pen rdfs:comment "${'x'.repeat(ERDEN_WORD_LIMITS.text + 1)}" .`)).toBe(true);
+    expect(rest(`:Pen rdfs:subClassOf ${Array.from({ length: 21 }, (_, i) => `:K${i}`).join(', ')} .`)).toBe(true);
+});
+
+it('cuts no character in two', () => {
+    const text = `${'x'.repeat(ERDEN_WORD_LIMITS.text - 1)}😀`;
+    const [word] = words({ 'a.ttl': `:A a owl:Class ; rdfs:comment "${text}" .` }).words;
+    expect(word!.meaning!.text).toBe(`${'x'.repeat(ERDEN_WORD_LIMITS.text - 1)}…`);
+});
+
 it('takes the reader’s language, then the same elsewhere, English, none, and any', () => {
     const label = (locale: string, ...labels: string[]) =>
         words({ 'a.ttl': `:A a owl:Class ; rdfs:label ${labels.join(', ')} .` }, locale).words[0]!.label;
