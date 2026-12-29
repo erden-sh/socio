@@ -29,6 +29,7 @@ const native = vi.hoisted(() => ({
     focused: true,
 }));
 const live = vi.hoisted(() => ({ scope: null as unknown }));
+const readers = vi.hoisted(() => new Map<string, unknown>());
 
 vi.mock('react-native', () => {
     const host =
@@ -60,7 +61,20 @@ vi.mock('@react-navigation/native', () => {
     const navigation = { isFocused: () => native.focused, dispatch: vi.fn() };
     return { useNavigation: () => navigation };
 });
-vi.mock('../../src/navigation/native-bar', () => ({ useNativeBar: () => {} }));
+const bar = vi.hoisted(() => ({ right: [] as { id: string; menu?: { onAction: (name: string) => void } }[] }));
+vi.mock('../../src/navigation/native-bar', () => ({
+    useNativeBar: (shown: { right?: typeof bar.right }) => {
+        bar.right = shown.right ?? [];
+    },
+}));
+vi.mock('../../src/sync/dashboard-reader', async (original) => ({
+    ...(await original<typeof import('../../src/sync/dashboard-reader')>()),
+    createDashboardReader: ({ id }: { id: string }) => readers.get(id),
+}));
+vi.mock('../../src/screens/route-sheet', () => ({ useRouteSheet: () => {} }));
+vi.mock('../../src/screens/open-link', () => ({ useOpenLink: () => () => {} }));
+vi.mock('../../src/screens/dataset-date-field', () => ({ DateField: 'DateField' }));
+vi.mock('../../src/screens/dashboard-window', () => ({ CustomWindow: 'CustomWindow' }));
 vi.mock('../../src/navigation/tabs', () => ({ dashboardAction: vi.fn() }));
 vi.mock('../../src/platform/approval-feedback', () => ({ approvalFeedback: native.haptic }));
 vi.mock('../../src/screens/cover-aware-modal', () => ({ CoverAwareModal: 'CoverAwareModal' }));
@@ -101,6 +115,7 @@ vi.mock('../../src/live', () => ({
 }));
 
 const { useDashboardActions } = await import('../../src/screens/dashboard-actions');
+const { DashboardScreen } = await import('../../src/screens/dashboard');
 const { DashboardsScreen } = await import('../../src/screens/dashboards');
 
 const published: DashboardSummary = {
@@ -260,6 +275,61 @@ describe('the confirmation', () => {
         native.focused = false;
         await screen(published).choose('dashboard-draft');
         expect(native.sheet).not.toHaveBeenCalled();
+    });
+});
+
+describe('a screen that goes to another dashboard', () => {
+    it('leaves nothing of the first one: no question, no action, no toast', async () => {
+        const make = (id: string) => {
+            const dashboard = { ...published, id };
+            const state = {
+                dashboard: { dashboard },
+                definition: { title: id, blocks: {}, layout: { rows: [] } },
+                params: {},
+                asked: null,
+                run: null,
+                error: null,
+                refused: null,
+                open: {},
+                details: {},
+                running: true,
+            };
+            const waiting: ((asked: unknown) => void)[] = [];
+            const reader = {
+                state: () => state,
+                subscribe: () => () => {},
+                open: async () => {},
+                close: () => {},
+                ask: () => new Promise((resolve) => waiting.push(resolve)),
+                act: vi.fn(async () => ({ status: 'done' })),
+            };
+            readers.set(id, reader);
+            return { reader, answer: () => waiting.shift()!({ status: 'ready', dashboard, others: 3 }) };
+        };
+        const [a, b] = [make('a'), make('b')];
+        live.scope = { fetch: vi.fn(), pages: { dashboards: null } };
+        const at = (id: string) =>
+            h(DashboardScreen, { route: { params: { id } } } as unknown as Parameters<typeof DashboardScreen>[0]);
+        const unshare = () => act(() => bar.right[0]!.menu!.onAction('dashboard-unshare'));
+        await act(async () => {
+            renderer = create(at('a'));
+        });
+        // Counted for the first, once the second shows.
+        unshare();
+        await act(async () => renderer!.update(at('b')));
+        a.answer();
+        await settle();
+        expect(native.sheet).not.toHaveBeenCalled();
+        expect(byId('undo-toast')).toBeUndefined();
+        // Asked about the second, answered once the first shows again.
+        unshare();
+        b.answer();
+        await settle();
+        expect(native.sheet).toHaveBeenCalledTimes(1);
+        await act(async () => renderer!.update(at('a')));
+        act(() => sheet().pick(0));
+        await settle();
+        expect(b.reader.act).not.toHaveBeenCalled();
     });
 });
 

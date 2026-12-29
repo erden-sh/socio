@@ -79,6 +79,10 @@ export function useDashboardActions(
         setBusy(null);
     };
     const go = async (action: DashboardAction, version: number) => {
+        // The question stayed up while the screen went to another dashboard, or closed.
+        if (!live.current) {
+            return;
+        }
         setBusy(action);
         const outcome = await reader!.act(action, version);
         if (!live.current) {
