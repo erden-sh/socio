@@ -225,6 +225,16 @@ it('asks nobody who can’t set it, and says why', async () => {
     });
 });
 
+it('completes money that lacks its currency, and keeps its label and decimals', async () => {
+    const f = await world();
+    const half = { schema: 1, kind: 'currency', label: 'Paid', settings: { decimals: 0 }, baseVersion: 0 };
+    expect(await f.data.saveFieldSetting('alice', f.dataset, 'payments', 'amount', half)).toMatchObject({ ok: true });
+    const asked = await f.propose();
+    expect(await f.approvals.decide(asked.id, 'alice', true)).toMatchObject({ status: 'approved' });
+    const settings = { currency: 'USD', minorUnits: true, decimals: 0 };
+    expect(f.field()).toMatchObject({ label: 'Paid', kind: 'currency', settings, version: 2 });
+});
+
 it('changes nothing when someone set the column meanwhile', async () => {
     const f = await world();
     const asked = await f.propose();

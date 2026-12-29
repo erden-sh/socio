@@ -188,12 +188,15 @@ export class ColumnUnits {
         if (now && now.version !== baseVersion) {
             throw new Error(`Someone changed “${column}” since this was asked. Nothing was changed.`);
         }
+        // Money someone set without its currency keeps the decimals they chose.
+        const decimals = kind === 'currency' && now?.kind === kind ? now.settings.decimals : undefined;
+        const kept = decimals === undefined ? {} : { decimals };
         const saved = await this.ports.fields.save(userId, dataset, table, column, {
             schema: DATASET_VIEWS_SCHEMA,
             kind,
             // A label someone gave it stays.
             ...(now && baseVersion > 0 ? { label: now.label } : {}),
-            settings: settingsOf(payload),
+            settings: { ...kept, ...settingsOf(payload) },
             baseVersion,
         });
         if (!saved.ok) {
