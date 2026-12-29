@@ -97,6 +97,7 @@ import {
 } from '../dataspace/contract.js';
 
 import { liveProblems } from './checks.js';
+import type { MetricStanding, MetricUse, MetricUsesShape, PublishPin, UsedMetric } from './contract.js';
 import {
     MetricMoved,
     type MetricParts,
@@ -197,6 +198,16 @@ function keptParts(base: StoredMetricVersion, def: MetricDefinition): Partial<Me
     }
     return kept;
 }
+/** A ratio's part, in the unit it was saved with. */
+const resolvedPart = ({
+    definition,
+    unit,
+    standing,
+}: Omit<ResolvedPart, 'version'> & { standing: MetricStanding }) => ({
+    definition,
+    unit,
+    version: standing.version,
+});
 const isPublished = (version: Pick<StoredMetricVersion, 'publishedAt'>) => version.publishedAt !== null;
 
 /** A figure asked for: over which days, by which steps, and when. */
@@ -232,16 +243,7 @@ interface Checked {
     parts?: MetricParts;
 }
 
-/** A version something is published with: a draft at the revision checked, or one already published. */
-export interface PublishPin extends MetricPin {
-    /** What `Metrics.versionId` said it was when it was pinned: another version since is answered as none. */
-    versionId?: string;
-    baseRevision?: number;
-    /** What is published now already uses it, so an archived metric stays allowed. */
-    inUse?: boolean;
-}
-
-export class Metrics {
+export class Metrics implements MetricUsesShape {
     private now: () => number;
     private validations = new RateLimits(METRIC_API_LIMITS.validationsPerMinute, 60_000);
 
@@ -1156,6 +1158,74 @@ export class Metrics {
             throw notFound();
         }
         return id;
+    }
+
+    // Uses ---------------------------------------------------------------------
+
+    async used(
+        who: string | DataReader,
+        uses: readonly MetricUse[],
+        through: 'data' | 'dashboard',
+    ): Promise<Array<UsedMetric | undefined>> {
+        const access = this.access(who);
+        return Promise.all(
+            uses.map(async (use) => {
+                const found = await this.usable(access, use, use.versionId);
+                const reads = !!found && (await this.sees(access, found.metric, found.version));
+                if (!found || (through === 'data' && !reads)) {
+                    return undefined;
+                }
+                const { definition, unit, version, standing } = found;
+                const parts = [];
+                for (const pin of 'parts' in found.data ? found.data.parts : []) {
+                    const part = await this.usable(access, pin, pin.id);
+                    if (!part || part.definition.kind === 'ratio') {
+                        return undefined;
+                    }
+                    parts.push(part);
+                }
+                const [numerator, denominator] = parts;
+                return {
+                    standing,
+                    metric: {
+                        definition,
+                        unit,
+                        version: version.version,
+                        ...(numerator && denominator
+                            ? { parts: { numerator: resolvedPart(numerator), denominator: resolvedPart(denominator) } }
+                            : {}),
+                    },
+                    parts: parts.map((part) => part.standing),
+                    archived: found.metric.archivedAt !== null,
+                    reads,
+                    ...(reads && (await this.unitChange(access, version)) ? { unitChanged: true as const } : {}),
+                };
+            }),
+        );
+    }
+
+    /** The version a use means, when this server can read its definition and it isn't someone else's draft. */
+    private async usable(access: Access, pin: MetricPin, id?: string | null) {
+        const found = await this.pinned(access, pin, id);
+        const definition = definitionOf(found?.version);
+        const data = dataOf(found?.version);
+        const versionId = found?.version.id;
+        if (!found || !definition || !data || !versionId) {
+            return undefined;
+        }
+        const { metric, version } = found;
+        const published = isPublished(version);
+        if (!published && metric.ownerUserId !== access.reader.userId) {
+            return undefined;
+        }
+        const standing: MetricStanding = {
+            metric: metric.name,
+            version: version.version,
+            versionId,
+            ownerUserId: metric.ownerUserId,
+            published,
+        };
+        return { metric, version, definition, data, unit: version.unit, standing };
     }
 
     /** One draft published by its owner; one already published is answered as it is. */

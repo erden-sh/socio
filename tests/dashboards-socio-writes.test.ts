@@ -154,7 +154,7 @@ it('makes and patches a draft dashboard for the person, naming the socio, within
     expect((await f.dashboards.list('alice')).dashboards).toHaveLength(1);
 });
 
-it('patches a dashboard already at the size limit, its $schema aside, and still refuses a larger one', async () => {
+it('patches a dashboard already at the size limit, and still refuses a larger one', async () => {
     const f = await fixture();
     const granted = await f.dataset('Acme sales', true);
     const notes = Array.from({ length: 14 }, (_, i) => `note_${i}`);

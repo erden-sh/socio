@@ -496,6 +496,11 @@ export const REFERENCES: Reference[] = [
     history('metric_versions', 'publishedBy', 'users'),
     history('metric_revisions', 'savedBy', 'users'),
     owns('metric_freed_names', 'ownerUserId', 'users'),
+    // An Erden project is the workspace's: every admin edits it, so it stays
+    // for the others, with its saves naming who made them.
+    history('erden_projects', 'createdBy', 'users'),
+    history('erden_projects', 'archivedBy', 'users'),
+    history('erden_project_saves', 'savedBy', 'users'),
     // A dataset's attachment namespace (CB-451) goes with its dataset; who
     // uploaded each file is history (the file itself is its owner's).
     owns('data_dataset_files', 'datasetId', 'datasets'),
