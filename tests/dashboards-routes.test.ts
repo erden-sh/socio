@@ -1562,6 +1562,70 @@ it('sends clients from before onFail every check, and refuses the save that woul
     await json(f.alice(`/dashboards/${id}?form=edit`, 'PUT', { ...body, baseVersion: 2 }));
 });
 
+/** The runnable dashboard with a share check in place of `every_kind`. */
+const sharing = (datasetId: string, share: Record<string, unknown>, onFail?: string) => {
+    const d = gated(datasetId);
+    d.checks[1] = {
+        name: 'every_kind',
+        label: 'Every payment has a kind',
+        ...(onFail ? { onFail } : {}),
+        share: { source: 'payments', where: { field: 'kind', op: 'is_empty' }, ...share },
+    };
+    return d;
+};
+
+it('works out a share of rows or of a sum, and blocks publishing on it', async () => {
+    const f = await fixture();
+    const id = await makeDraft(f, sharing(f.dataset.id, { of: { op: 'count' }, max: 0.1 }, 'block'));
+    const refused = async () => (await json<Refusal>(f.alice(`/dashboards/${id}/publish`, 'POST'), 409)).checks;
+    // Nothing to check isn't a pass.
+    expect(await refused()).toMatchObject([{ status: 'unknown', reasonCode: 'nothing_to_check' }]);
+    await f.seed(PAYMENTS);
+    expect(await refused()).toMatchObject([{ status: 'fail', share: 1 / 6, max: 0.1, rows: 6, unmatched: 1 }]);
+    const preview = async (share: Record<string, unknown>) => {
+        const draft = await makeDraft(f, sharing(f.dataset.id, share));
+        return (await json<Run>(f.alice(`/dashboards/${draft}/run`, 'POST', {}))).checks[1];
+    };
+    const sum = { of: { op: 'sum', field: 'amount' }, max: 0.1 };
+    expect(await preview(sum)).toMatchObject({ status: 'pass', share: 4 / 49, whole: { value: 49 }, unmatched: 1 });
+    const thisYear = { time: { field: 'paid_on' }, window: { between: [`${YEAR}-01-01`, `${YEAR}-12-31`] } };
+    expect(await preview({ ...sum, ...thisYear })).toMatchObject({ status: 'fail', share: 4 / 39 });
+    await f.seed([{ id: 'p7', amount: -4, kind: null, paid_on: `${YEAR}-01-14` }]);
+    expect(await preview(sum)).toMatchObject({ status: 'unknown', reasonCode: 'mixed_signs' });
+    const charges = { filter: { field: 'amount', op: 'gt', value: 0 } };
+    expect(await preview({ ...sum, ...charges })).toMatchObject({ status: 'pass', share: 4 / 49 });
+    // One amount no division shows beside another still stops a limit of none.
+    const only = { filter: { field: 'id', op: 'starts_with', value: 'z' } };
+    await f.seed([
+        { id: 'z1', amount: 1e308, kind: 'card', paid_on: `${YEAR}-01-14` },
+        { id: 'z2', amount: 1e-100, kind: null, paid_on: `${YEAR}-01-14` },
+    ]);
+    const strict = await makeDraft(f, sharing(f.dataset.id, { ...sum, ...only, max: 0 }, 'block'));
+    await json(f.alice(`/dashboards/${strict}/publish`, 'POST'), 409);
+    // A sum of text is refused once, at the field's place.
+    const text = sharing(f.dataset.id, { of: { op: 'sum', field: 'kind' }, max: 0.1 });
+    const checked = await json<DashboardValidation>(f.alice('/dashboards/validate', 'POST', { definition: text }));
+    expect(checked.problems.map((p) => p.path)).toEqual(['$.checks[1].share.of.op']);
+});
+
+it('sends a share as a count to clients that don’t ask for the whole definition, and refuses their save', async () => {
+    const f = await fixture();
+    // Without `onFail`, so only the kind differs.
+    const id = await makeDraft(f, sharing(f.dataset.id, { of: { op: 'count' }, max: 0.1 }));
+    const read = await json<DashboardResponse>(f.alice(`/dashboards/${id}`));
+    const { checks } = read.dashboard.definition as { checks: unknown[] };
+    expect(countCheck.safeParse(checks[1]).data).toMatchObject({ name: 'every_kind', count: { source: 'payments' } });
+    const body = { baseVersion: 1, definition: read.dashboard.definition };
+    expect((await json<Refusal>(f.alice(`/dashboards/${id}`, 'PUT', body), 409)).code).toBe(
+        'dashboards.reload_to_edit',
+    );
+    const whole = await json<DashboardResponse>(f.alice(`/dashboards/${id}?form=edit`));
+    expect((whole.dashboard.definition as { checks: unknown[] }).checks[1]).toHaveProperty('share.max', 0.1);
+    await json(
+        f.alice(`/dashboards/${id}?form=edit`, 'PUT', { baseVersion: 1, definition: whole.dashboard.definition }),
+    );
+});
+
 /** A dashboard of Alice's (an admin, so an editor) in the Space, published at version 2. */
 async function shared(f: Awaited<ReturnType<typeof fixture>>, definition: unknown = definitionOf(f.dataset.id)) {
     const id = await makeDraft(f, definition, f.spaceId);

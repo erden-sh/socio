@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { BlockAnswer, DashboardRunResponse } from '@socio/shared/dashboards/api';
-import { chartX } from '@socio/shared/dashboards/blocks';
+import { chartX, formatShare } from '@socio/shared/dashboards/blocks';
 import type { DashboardBlock, ReadDefinition, UnsupportedBlock } from '@socio/shared/dashboards/definition';
 import {
     bindingsFor,
@@ -288,9 +288,16 @@ function OneBlock({
         case 'checks': {
             const checks = checksOf(block.checks, figures.checks);
             const gaps = checksOf(block.gaps ?? [], figures.checks).flatMap((check) =>
-                typeof check.unmatched === 'number'
-                    ? [t('dashboards:page.gap', { label: check.label, count: check.unmatched })]
-                    : [],
+                check.share !== undefined && check.max !== undefined
+                    ? [
+                          t('dashboards:page.gap-share', {
+                              label: check.label,
+                              share: formatShare(check.share, check.max),
+                          }),
+                      ]
+                    : typeof check.unmatched === 'number'
+                      ? [t('dashboards:page.gap', { label: check.label, count: check.unmatched })]
+                      : [],
             );
             const format = checks.find((check) => check.format)?.format;
             return (
