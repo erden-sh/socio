@@ -3,12 +3,15 @@
  * (`Dialect.nearDays`), which must never change an answer: here the same
  * specs over random rows, with that condition and without.
  */
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 
 import { DUCKDB } from '../src/server/dataspace/query-spec/duckdb.js';
 import { SpecRunner } from '../src/server/dataspace/query-spec/run.js';
 
 import { specFixture } from './helpers/spec-fixture.js';
+
+// Real queries, dozens a test: a slow computer needs its time.
+vi.setConfig({ testTimeout: 120_000 });
 
 const NOW = Date.UTC(2026, 10, 20, 15);
 /** Zones as far from UTC as there are, half and quarter hours, and clocks that change (by half an hour, too). */
@@ -165,7 +168,7 @@ it('gives the same answers over random dates, zones, windows and groupings', asy
         // A balance since the start still ends with the last day shown.
         expect(near).toBe(true);
     }
-}, 120_000);
+});
 
 it('leaves alone what counts rows of other days, or whose dates aren’t stored as dates', async () => {
     const window = { between: ['2026-11-01', '2026-11-30'] };
