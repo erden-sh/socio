@@ -1,6 +1,4 @@
-// Must stay first: see packages/foundation/src/no-vendor-telemetry.ts.
-import '../no-vendor-telemetry.js';
-import { defineTool as define, type ToolDefinition } from '@copilotkit/runtime/v2';
+import type { ToolDefinition } from '@copilotkit/runtime/v2';
 import type { z } from 'zod';
 
 import type { ToolOutcome } from '@socio/shared/runs/tool-outcomes';
@@ -25,6 +23,8 @@ export function defineTool<Input extends z.ZodType, const Answer>(
         execute: (input: z.output<Input>) => Promise<Answer>;
     } & ([Unlisted<Answer>] extends [never] ? unknown : { unlistedOutcome: Unlisted<Answer> }),
 ): ToolDefinition<Input> {
-    // The runtime names the same input through Standard Schema, which a generic Zod type can't be matched to.
-    return define(tool as unknown as Parameters<typeof define<Input>>[0]);
+    // What the runtime's own makes of it, without loading the runtime here. Its type names the same
+    // input through Standard Schema, which a generic Zod type can't be matched to.
+    const { name, description, parameters, execute } = tool;
+    return { name, description, parameters, execute } as unknown as ToolDefinition<Input>;
 }

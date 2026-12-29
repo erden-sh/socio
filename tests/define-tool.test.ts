@@ -2,9 +2,11 @@
  * Socio's `defineTool`: a tool answers only with outcomes the chat's list of
  * steps can read. The unknown words below are checked by the compiler.
  */
+import '@socio/foundation/no-vendor-telemetry';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { defineTool as runtimeTool } from '@copilotkit/runtime/v2';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -40,8 +42,7 @@ it('is what every socio tool on the server is defined with', () => {
     expect(around).toEqual([]);
 });
 
-it('opts out of the runtime’s telemetry before it loads the runtime', () => {
-    const imports = readFileSync('packages/foundation/src/turns/define-tool.ts', 'utf8').match(/^import .*$/gm);
-    expect(imports?.[0]).toContain('no-vendor-telemetry');
-    expect(process.env.COPILOTKIT_TELEMETRY_DISABLED).toBe('true');
+it('makes what the runtime’s own makes', () => {
+    const config = { ...tool, execute: async () => ({ outcome: 'filed' as const }) };
+    expect(defineTool(config)).toEqual(runtimeTool(config));
 });
