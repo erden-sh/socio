@@ -75,6 +75,14 @@
         "hours": "{{hours, relativetime(range: hour; style: narrow)}}",
         "date": "{{at, datetime}}"
     },
+    "affects": {
+        "dashboards": "Dashboards you see that use it: {{titles}}.",
+        "more_one": "Dashboards you see that use it: {{titles}} and {{count, number}} more.",
+        "more_other": "Dashboards you see that use it: {{titles}} and {{count, number}} more.",
+        "none": "No dashboard you can see uses it.",
+        "unknown": "Couldn’t check which dashboards use it. Reload to try again.",
+        "column": "See the column"
+    },
     "request": {
         "crumb": "Approvals",
         "crumb-request": "Request",

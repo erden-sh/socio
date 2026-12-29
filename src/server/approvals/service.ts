@@ -860,7 +860,7 @@ export class ApprovalService implements ApprovalsShape {
         // A capability with a card (CB-232) is decided on that card only.
         // Its notice has no buttons, but button data is unsigned: a forged
         // press is refused here, either way.
-        if (from === 'message' && handler?.card) {
+        if (from === 'message' && (handler?.card || handler?.affects)) {
             throw new ApprovalError('Decide on its card in Socio.', 409, 'approvals.decide_in_socio');
         }
         if (row.status === 'pending' && row.expiresAt <= Date.now()) {
@@ -1286,7 +1286,17 @@ export class ApprovalService implements ApprovalsShape {
                   }
                 : null,
             ...this.cardOf(row),
+            ...(await this.affectsOf(row)),
         };
+    }
+    /** What a waiting request would touch, for its person now; null when that can't be told. */
+    private async affectsOf(row: ApprovalRequest): Promise<Pick<ApprovalView, 'affects'>> {
+        const affects = row.status === 'pending' ? this.handlers.get(row.capability)?.affects : undefined;
+        try {
+            return affects ? { affects: await affects(this.record(row)) } : {};
+        } catch {
+            return { affects: null };
+        }
     }
     /** A capability's card and review state (CB-232), when it has them. */
     private cardOf(row: ApprovalRequest): Partial<ApprovalView> {
