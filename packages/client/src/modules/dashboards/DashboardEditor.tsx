@@ -31,7 +31,6 @@ import { Textarea } from '@/components/ui/textarea';
 
 /** A new dashboard's starting text: the smallest definition that saves. */
 const STARTER = `{
-  "$schema": "/api/dashboards/schema/1.json",
   "schema": 1,
   "title": "New dashboard",
   "sources": {},
