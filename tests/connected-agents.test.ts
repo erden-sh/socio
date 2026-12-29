@@ -1345,7 +1345,7 @@ it('offers data:read only while the dashboards flag is on for the person, and it
 });
 
 it('has the metric tools only while metrics are on for the person, and says nothing of them otherwise', async () => {
-    const METRIC_TOOLS = ['list_metrics', 'read_metric'];
+    const METRIC_TOOLS = ['list_metrics', 'read_metric', 'query_metric'];
     /** Everything a connection tells its agent before a call, and what calling a tool by name answers. */
     const told = async (flags: Record<string, boolean>, scope = 'data:read docs:read') => {
         const b = await brain({ flags: { dashboards: true, ...flags } });

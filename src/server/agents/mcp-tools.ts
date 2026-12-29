@@ -90,6 +90,7 @@ export const AGENT_TOOL_SCOPES = {
     update_view: 'dashboards:write',
     list_metrics: 'data:read',
     read_metric: 'data:read',
+    query_metric: 'data:read',
 } as const satisfies Record<string, AgentScope>;
 export type AgentToolName = keyof typeof AGENT_TOOL_SCOPES;
 
@@ -943,12 +944,15 @@ function metricReadTools(
     metrics: AgentMetricReads,
     reader: Parameters<AgentMetricReads['list']>[0],
 ) {
-    const { list_metrics: list, read_metric: read } = METRIC_TOOLS;
+    const { list_metrics: list, read_metric: read, query_metric: query } = METRIC_TOOLS;
     tool('list_metrics', { description: list.description, inputSchema: list.input, annotations: READ }, (input) =>
         metrics.list(reader, input),
     );
     tool('read_metric', { description: read.description, inputSchema: read.input, annotations: READ }, (input) =>
         metrics.read(reader, input),
+    );
+    tool('query_metric', { description: query.description, inputSchema: query.input, annotations: READ }, (input) =>
+        metrics.query(reader, input),
     );
 }
 

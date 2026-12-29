@@ -66,6 +66,7 @@ export const READ_ONLY_TEXT_CALL_TOOLS: ReadonlySet<string> = new Set([
     'list_views',
     'list_metrics',
     'read_metric',
+    'query_metric',
 ]);
 
 /** What the model gets for a call of another tool written as text: it did not run. */

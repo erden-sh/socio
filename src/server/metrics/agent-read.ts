@@ -5,8 +5,17 @@
  * cut, and nothing a person's screen needs is in them.
  */
 import { DataError } from '@socio/foundation/dataspace/data-error';
-import { METRIC_UNTRUSTED, type ListMetricsInput, type ReadMetricInput } from '@socio/shared/metrics/agent-tools';
-import type { MetricSummary } from '@socio/shared/metrics/api';
+import type { QueryWindow } from '@socio/shared/dataset-query/spec';
+import { formatCell } from '@socio/shared/dataset-views/format';
+import { APP_LOCALE } from '@socio/shared/locale';
+import {
+    METRIC_UNTRUSTED,
+    type ListMetricsInput,
+    type QueryMetricInput,
+    type ReadMetricInput,
+} from '@socio/shared/metrics/agent-tools';
+import { METRIC_ROUTE_CODES, type MetricFigure, type MetricSummary } from '@socio/shared/metrics/api';
+import { RANGE_EXAMPLES, rangeWindow } from '@socio/shared/metrics/range-text';
 import type { MetricUnit } from '@socio/shared/metrics/units';
 
 import type { DataReader } from '../dataspace/contract.js';
@@ -20,6 +29,8 @@ export const LISTED_TEXT = 240;
 const LISTED_LABEL = 80;
 /** The exclusions a list names of one metric. */
 const LISTED_EXCLUSIONS = 5;
+/** The most steps one answer has: a year of days. */
+export const STEPS = 366;
 
 const cut = (text: string, most: number) => {
     const letters = [...text];
@@ -30,11 +41,43 @@ const cut = (text: string, most: number) => {
 const unitWords = (unit: MetricUnit) =>
     unit.unit !== 'money' ? unit.unit : unit.minorUnits ? `${unit.currency}, stored in minor units` : unit.currency;
 /** Which kind of money: its definition's, or for a ratio that is an amount, its part's. */
-const basisOf = ({ unit }: MetricSummary) => (unit.unit === 'money' ? { basis: unit.basis } : {});
+const basisOf = ({ unit }: Pick<MetricSummary, 'unit'>) => (unit.unit === 'money' ? { basis: unit.basis } : {});
+
+/** A currency's code, and the digits its amounts have after the point. */
+const currencyDigits = (currency: string) =>
+    new Intl.NumberFormat(APP_LOCALE, { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2;
+
+/** A figure as an agent may repeat it: dollars, never the cents a column holds. Whole: only `shown` is rounded. */
+const amount = (value: number | null, unit: MetricUnit) =>
+    value !== null && unit.unit === 'money' && unit.minorUnits ? value / 10 ** currencyDigits(unit.currency) : value;
+/** The same as a dashboard writes it. */
+const written = (value: number, unit: MetricUnit, timeZone: string) =>
+    formatCell(
+        value,
+        {
+            fallback: 'number',
+            ...(unit.unit === 'money'
+                ? { kind: 'currency', settings: { currency: unit.currency, minorUnits: unit.minorUnits } }
+                : {
+                      kind: unit.unit === 'percent' ? 'percent' : 'number',
+                      settings: unit.unit === 'percent' ? { decimals: 1 } : {},
+                  }),
+        },
+        { timeZone },
+    );
+
+/** The labels of what a metric leaves out, the first few of them. */
+function leavesOut({ leavesOut: labels }: Pick<MetricSummary, 'leavesOut'>) {
+    if (!labels?.length) {
+        return {};
+    }
+    const more = labels.length - LISTED_EXCLUSIONS;
+    const first = labels.slice(0, LISTED_EXCLUSIONS).map((label) => cut(label, LISTED_LABEL));
+    return { leavesOut: more > 0 ? [...first, `and ${more} more`] : first };
+}
 
 /** What tells one metric from another: its words, what it counts by, and what it leaves out. */
 function listed(m: MetricSummary) {
-    const more = (m.leavesOut?.length ?? 0) - LISTED_EXCLUSIONS;
     return {
         metric: m.metric,
         version: m.version,
@@ -45,19 +88,19 @@ function listed(m: MetricSummary) {
         ...basisOf(m),
         unit: unitWords(m.unit),
         ...(m.datedBy ? { datedBy: m.datedBy } : {}),
-        ...(m.leavesOut
-            ? {
-                  leavesOut: [
-                      ...m.leavesOut.slice(0, LISTED_EXCLUSIONS).map((label) => cut(label, LISTED_LABEL)),
-                      ...(more > 0 ? [`and ${more} more`] : []),
-                  ],
-              }
-            : {}),
+        ...leavesOut(m),
         ...(m.ratioOf ? { ratioOf: m.ratioOf.map(({ metric, version }) => `${metric} v${version}`) } : {}),
     };
 }
 
 const REFUSED = [400, 403, 404, 409, 413, 429];
+
+/** An error the agent can act on, in the shape every tool refuses in. */
+const refusal = (error: MetricError | DataError) => ({
+    outcome: error.status === 404 ? 'not_found' : error.status === 409 ? 'conflict' : 'error',
+    ...(error.code ? { code: error.code } : {}),
+    message: error.message,
+});
 
 /** The work's answer, or a refusal the agent can act on; anything else is the tool's own failure. */
 async function answered(work: () => Promise<object>) {
@@ -67,16 +110,55 @@ async function answered(work: () => Promise<object>) {
         if (!(error instanceof MetricError || error instanceof DataError) || !REFUSED.includes(error.status)) {
             throw error;
         }
-        return {
-            outcome: error.status === 404 ? 'not_found' : error.status === 409 ? 'conflict' : 'error',
-            ...(error.code ? { code: error.code } : {}),
-            message: error.message,
-            untrusted: METRIC_UNTRUSTED,
-        };
+        return { ...refusal(error), untrusted: METRIC_UNTRUSTED };
     }
 }
 
-export function metricReads(service: Pick<Metrics, 'list' | 'read'>) {
+/** The window a range's text names, none for none; or why it can't be read. */
+function askedRange(range: string | undefined): { range?: QueryWindow } | { refused: object } {
+    if (range === undefined) {
+        return {};
+    }
+    const window = rangeWindow(range);
+    return window
+        ? { range: window }
+        : {
+              refused: {
+                  outcome: 'error',
+                  code: METRIC_ROUTE_CODES.badRequest,
+                  message: `“${cut(range, 40)}” isn’t a range of days. Write one such as ${RANGE_EXAMPLES}, with days that exist and the first day first.`,
+              },
+          };
+}
+
+/** A figure with what says which it is: its unit, its days, and its steps. `chosen`: the agent gave the range. */
+function figure(
+    { value, series, range, timeZone, asOf }: Pick<MetricFigure, 'value' | 'series' | 'range' | 'timeZone' | 'asOf'>,
+    unit: MetricUnit,
+    chosen: boolean,
+) {
+    if (series && series.length > STEPS) {
+        throw new MetricError(
+            `This is ${series.length} steps, and an answer has at most ${STEPS}. Ask for longer steps or a shorter range.`,
+            400,
+            METRIC_ROUTE_CODES.tooManySteps,
+        );
+    }
+    return {
+        value: amount(value, unit),
+        unit: unit.unit === 'money' ? unit.currency : unit.unit,
+        ...(value === null
+            ? { noValue: 'There is nothing to count here, or to divide by. That is not zero.' }
+            : { shown: written(value, unit, timeZone) }),
+        ...(range && !chosen ? { defaultRange: true } : {}),
+        ...range,
+        ...(asOf ? { asOf } : {}),
+        timeZone,
+        ...(series ? { steps: series.map((step) => [step.from.slice(0, 10), amount(step.value, unit)]) } : {}),
+    };
+}
+
+export function metricReads(service: Pick<Metrics, 'list' | 'read' | 'query'>) {
     return {
         list: (reader: DataReader, { words, ...filter }: ListMetricsInput) =>
             answered(async () => {
@@ -134,6 +216,40 @@ export function metricReads(service: Pick<Metrics, 'list' | 'read'>) {
                     // Every one the reader sees, newest first.
                     published: versions.filter((v) => v !== draft).map((v) => v.version),
                     ...(draft ? { draftVersion: draft.version } : {}),
+                };
+            }),
+        query: (reader: DataReader, { metric: name, version, range, by }: QueryMetricInput) =>
+            answered(async () => {
+                const asked = askedRange(range);
+                if ('refused' in asked) {
+                    return asked.refused;
+                }
+                const body = {
+                    ...(version ? { version } : {}),
+                    ...asked,
+                    ...(by ? { bucket: by } : {}),
+                };
+                const found = await service.query(reader, name, body);
+                const { metric } = found;
+                return {
+                    metric: metric.metric,
+                    version: metric.version,
+                    ...(metric.status === 'draft' ? { draft: true } : {}),
+                    ...(metric.archivedAt !== undefined ? { archived: true } : {}),
+                    label: cut(metric.label, LISTED_LABEL),
+                    meaning: cut(metric.meaning, LISTED_TEXT),
+                    ...basisOf(metric),
+                    ...leavesOut(metric),
+                    ...(found.partsLeaveOut
+                        ? {
+                              partsLeaveOut: found.partsLeaveOut.map((part) => ({
+                                  metric: part.metric,
+                                  version: part.version,
+                                  ...leavesOut(part),
+                              })),
+                          }
+                        : {}),
+                    ...figure(found, metric.unit, !!asked.range),
                 };
             }),
     };

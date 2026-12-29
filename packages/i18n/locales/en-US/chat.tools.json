@@ -194,6 +194,11 @@
         "done": "Read",
         "none": "a metric"
     },
+    "query-metric": {
+        "running": "Working out",
+        "done": "Worked out",
+        "none": "a metric"
+    },
     "list-views": {
         "running": "Listing views",
         "done": "Listed views",

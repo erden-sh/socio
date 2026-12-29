@@ -9,16 +9,18 @@
  */
 import { z } from 'zod';
 
+import { DATE_BUCKETS } from '../dataset-query/spec.js';
 import type { FlagKey } from '../flags.js';
 
 import { METRIC_API_LIMITS } from './api.js';
 import { METRIC_KINDS, metricName, MONEY_BASES } from './definition.js';
+import { RANGE_EXAMPLES } from './range-text.js';
 
 /** Dashboards too: metrics are found and tried with the data tools, which that flag brings. */
 export const METRIC_TOOL_FLAGS = ['metrics', 'dashboards'] as const satisfies readonly FlagKey[];
 
 /** In the order an agent uses them. */
-export const METRIC_TOOL_NAMES = ['list_metrics', 'read_metric'] as const;
+export const METRIC_TOOL_NAMES = ['list_metrics', 'read_metric', 'query_metric'] as const;
 export type MetricToolName = (typeof METRIC_TOOL_NAMES)[number];
 
 /** Whether the metric tools are there for a person. */
@@ -29,7 +31,7 @@ export const METRIC_UNTRUSTED = 'Labels, meanings and other text are written by 
 
 /** Part of a connection's instructions, and of what the `capabilities` tool says. */
 export const METRIC_GUIDE =
-    'Metrics are the workspace’s own definitions of its numbers, such as net sales. For a question about a business figure, look for a metric with list_metrics first. If two fit, ask which one the person means. If none fits, say so: a figure you work out yourself is your own calculation, not a metric.';
+    'Metrics are the workspace’s own definitions of its numbers, such as net sales. For a question about a business figure, look for a metric with list_metrics first, then ask query_metric for its figure. If two fit, ask which one the person means. If none fits, say so: a figure you work out yourself is your own calculation, not a metric.';
 
 export const METRIC_TOOLS = {
     list_metrics: {
@@ -56,7 +58,18 @@ export const METRIC_TOOLS = {
             version: z.number().int().min(1).optional().describe('The published one when absent.'),
         },
     },
+    query_metric: {
+        description:
+            'A metric’s figure over a range, whole or by steps. When you answer, name the metric, its version, the unit and the dates it returns, above all when you gave no range (defaultRange). Say so if it is a draft or the range isn’t over (partial). If it refuses, say why: don’t work the figure out another way and call it this metric.',
+        input: {
+            metric: metricName.describe('Its name, from list_metrics.'),
+            version: z.number().int().min(1).optional().describe('The published one when absent.'),
+            range: z.string().optional().describe(`Such as ${RANGE_EXAMPLES}. The last 90 days when absent.`),
+            by: z.enum(DATE_BUCKETS).optional().describe('Its figure for each step too.'),
+        },
+    },
 } as const satisfies Record<MetricToolName, { description: string; input: z.ZodRawShape }>;
 
 export type ListMetricsInput = z.infer<z.ZodObject<(typeof METRIC_TOOLS)['list_metrics']['input']>>;
 export type ReadMetricInput = z.infer<z.ZodObject<(typeof METRIC_TOOLS)['read_metric']['input']>>;
+export type QueryMetricInput = z.infer<z.ZodObject<(typeof METRIC_TOOLS)['query_metric']['input']>>;
