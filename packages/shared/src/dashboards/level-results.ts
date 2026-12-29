@@ -62,6 +62,9 @@ export interface LevelKnown {
     live?: ReadResult;
 }
 
+/** The days a figure is asked for, and the last one of the step they are of. */
+type Period = ClosedRange & { end: string };
+
 /** The step's column. No measure or field can have the name. */
 const STEP = 'level:step';
 const missing = (note: SampleNote): ReadRow => ({ values: {}, figure: { value: null, why: 'not_sampled' }, note });
@@ -76,12 +79,15 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         return live;
     }
     const names = splits.map(({ name }) => name);
-    /** The sample a period stands on; its day is said only when it isn't the period's last. */
-    const sampled = ({ samples, first }: LevelSamples, period: ClosedRange) => {
+    /**
+     * The sample a period stands on. Its day is said unless it is the last of the
+     * whole step (`end`): "November" of a range that ends on the 15th is of the 15th.
+     */
+    const sampled = ({ samples, first }: LevelSamples, { end, ...period }: Period) => {
         const { sample, note } = sampleAtEnd(samples, period, first);
-        return { sample, ...('sampledOn' in note && note.sampledOn === period.to ? {} : { note }) };
+        return { sample, ...('sampledOn' in note && note.sampledOn === end ? {} : { note }) };
     };
-    const wholeAt = (period: ClosedRange): ReadRow => {
+    const wholeAt = (period: Period): ReadRow => {
         if (live && containsDay(period, today)) {
             return live.total ?? { values: live.totals ?? {} };
         }
@@ -95,7 +101,7 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         return sample ? { values: {}, figure: sample.figure!, ...(note ? { note } : {}) } : missing(note!);
     };
     /** A period's groups, or what stands for each of them. */
-    const groupsAt = (period: ClosedRange): { rows: ReadRow[] } | { absent: ReadRow } => {
+    const groupsAt = (period: Period): { rows: ReadRow[] } | { absent: ReadRow } => {
         if (live && containsDay(period, today)) {
             return { rows: live.rows };
         }
@@ -118,6 +124,7 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
             : { absent: missing(note!) };
     };
 
+    const all: Period = { ...range, end: range.to };
     // A step the range cuts short is the level at the last day asked for.
     const periods = bucket
         ? bucketsOf(range, bucket, today).flatMap(({ start, end, partial }) =>
@@ -129,12 +136,13 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
                             period: {
                                 from: start < range.from ? range.from : start,
                                 to: end > range.to ? range.to : end,
+                                end,
                             },
                             partial,
                         },
                     ],
           )
-        : [{ step: '', period: range, partial: false }];
+        : [{ step: '', period: all, partial: false }];
     const placed = (row: ReadRow, { step, partial }: (typeof periods)[number]): ReadRow => ({
         ...row,
         values: { ...row.values, ...(bucket ? { [STEP]: step } : {}) },
@@ -166,9 +174,9 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         const last = found.at(-1)?.groups;
         ungroupedNote = known.size || !last || 'rows' in last ? undefined : last.absent.note;
     }
-    const total = wholeAt(range);
+    const total = wholeAt(all);
     const byGroup = (name: string): ReadRow[] => {
-        const groups = groupsAt(range);
+        const groups = groupsAt(all);
         return names.length > 1 ? (live?.subtotals?.[name] ?? []) : 'rows' in groups ? groups.rows : [];
     };
     const usesLive = !!live && needsLive(asked);

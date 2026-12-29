@@ -101,6 +101,15 @@ it('draws each month at its end, says a day that isn’t its last, and today’s
         { open: 100 },
         { open: { sampledOn: '2026-11-28' } },
     ]);
+    // A month the dates end in the middle of is of their last day, which is said; one they start in isn't.
+    const mid = alone(levelResult(asked('2026-10-28', '2026-11-28', { bucket: 'month' }), { whole: NIGHTS }), {
+        bucket: 'month',
+    });
+    expect(mid.rows).toEqual([
+        { values: { time: '2026-10-01', open: 80 } },
+        { values: { time: '2026-11-01', open: 100 }, recorded: { open: { sampledOn: '2026-11-28' } } },
+    ]);
+    expect(mid).not.toHaveProperty('totalsRecorded');
     // Days still to come aren't drawn.
     const days = levelResult(asked('2026-12-09', '2026-12-12', { bucket: 'day' }), { whole: NIGHTS, live });
     expect(alone(days, { bucket: 'day' }).rows.map(({ values }) => values.time)).toEqual(['2026-12-09', '2026-12-10']);
