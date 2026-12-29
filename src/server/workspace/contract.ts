@@ -21,6 +21,7 @@ import type { OwnedList, TransferParties, TransferTally } from '@socio/shared/au
 import type { HistoryPage } from '@socio/shared/chat/chat-history';
 import type { ReplyReportsState } from '@socio/shared/chat/reply-reports';
 import type { ClientFlags } from '@socio/shared/flags';
+import type { HomeLayout, StoredHomeLayout } from '@socio/shared/home/layout';
 import type { ModelChoice } from '@socio/shared/inference';
 import type { LocalId } from '@socio/shared/mascot';
 import type { PluginLauncherEntry } from '@socio/shared/plugins/plugins';
@@ -230,6 +231,17 @@ export interface PeopleShape {
     migrateLegacyOwner(legacyOwnerId: string, userId: string): number;
     /** The person's own preferences, with defaults for what they never set. */
     preferences(userId: string): UserPreferences;
+    /**
+     * Saves the person's Home layout (socio-196) when `expectedRevision` is
+     * the stored one's (0: none yet); null goes back to the default.
+     * `conflict` when it has moved on, `newer` when the stored one is from a
+     * later version of Socio, which is never overwritten.
+     */
+    saveHomeLayout(
+        userId: string,
+        expectedRevision: number,
+        layout: HomeLayout | null,
+    ): StoredHomeLayout | 'conflict' | 'newer';
     /** Saves the preferences given over the stored ones; returns them all. */
     setPreferences(userId: string, patch: Partial<UserPreferences>): UserPreferences;
     /** The newest release the person has seen in What's new (CB-166). */
