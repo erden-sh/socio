@@ -174,3 +174,6 @@ export const problems = async (work: Promise<unknown>) => {
     return error.extra!.problems!.map((p) => `${p.path} ${p.code}`);
 };
 export const NOT_FOUND = { status: 404, code: 'metrics.not_found', message: 'There is no such metric.', extra: {} };
+/** The owner's publish of a draft, as the service checks it. */
+export const publishMetric = (f: MetricsWorld, name: string, version: number, baseRevision: number) =>
+    f.service.publish('alice', name, { version, baseRevision });
