@@ -12,6 +12,7 @@ export const TOOL_OUTCOMES = {
     already_watching: 'done',
     cancelled: 'done',
     commented: 'done',
+    created: 'done',
     edited: 'done',
     filed: 'done',
     merged: 'done',
@@ -48,11 +49,14 @@ export type ToolRefusal = {
 }[ToolOutcome];
 
 /** The `status` of an answer that did nothing: `denied` is an approval's, by the automatic review. */
-const REFUSED_STATUSES: readonly unknown[] = ['error', 'failed', 'denied', 'refused'];
+const REFUSED_STATUSES = ['error', 'failed', 'denied', 'refused'] as const;
+export type RefusedStatus = (typeof REFUSED_STATUSES)[number];
+/** The `status` of an answer whose approval was given, so what it asked for is done. */
+export type ApprovedStatus = 'approved' | 'created' | 'saved';
 
 /** Whether an answer says that its tool did nothing, by its `outcome` or its `status`. */
 export const refusedAnswer = ({ outcome, status }: { outcome?: unknown; status?: unknown }): boolean =>
-    REFUSED_STATUSES.includes(status) ||
+    REFUSED_STATUSES.some((refused) => refused === status) ||
     (typeof outcome === 'string' &&
         Object.hasOwn(TOOL_OUTCOMES, outcome) &&
         TOOL_OUTCOMES[outcome as ToolOutcome] === 'refused');

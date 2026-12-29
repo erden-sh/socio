@@ -6,7 +6,7 @@ import '@socio/foundation/no-vendor-telemetry';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { defineTool as runtimeTool } from '@copilotkit/runtime/v2';
+import { defineTool as runtimeTool, type ToolDefinition } from '@copilotkit/runtime/v2';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -14,51 +14,93 @@ import { defineTool, type OutsideAnswer } from '@socio/foundation/turns/define-t
 
 const tool = { name: 'file_it', description: 'Files it.', parameters: z.object({ title: z.string() }) };
 
-it('takes the outcomes on the list, free text, and answers without one', async () => {
+/** Where tools are used: only here does an answer the list lacks fail to compile. */
+const uses = (...tools: ToolDefinition[]) => tools.map((one) => one.name);
+const act = (one: ToolDefinition, title: string) => one.execute!({ title });
+
+/** A tool's usual helper: the work's answer, or the error the agent can act on. */
+const attempt = async <const Answer>(work: () => Answer | Promise<Answer>) => {
+    try {
+        return await work();
+    } catch {
+        return { error: 'Not filed.', code: 'http_403' };
+    }
+};
+const row: { rows: number[]; note?: string } = { rows: [1] };
+const word = async (): Promise<{ outcome: 'filed' | 'forbidden' }> => ({ outcome: 'filed' });
+
+it('takes the outcomes on the list, an approval’s text, and answers without one', async () => {
     const filed = defineTool({
         ...tool,
         execute: async ({ title }) =>
             title ? { outcome: 'filed', title } : { outcome: 'forbidden', message: 'It needs a title.' },
     });
-    expect(await filed.execute!({ title: '' })).toEqual({ outcome: 'forbidden', message: 'It needs a title.' });
-    const approved: { status: 'approved'; outcome: string } = { status: 'approved', outcome: 'Shared the page.' };
-    expect(defineTool({ ...tool, execute: async () => approved }).name).toBe('file_it');
-    expect(defineTool({ ...tool, execute: async () => ({ rows: [] }) }).name).toBe('file_it');
-    expect(defineTool({ ...tool, execute: async () => 'Filed.' }).name).toBe('file_it');
+    expect(await act(filed, '')).toEqual({ outcome: 'forbidden', message: 'It needs a title.' });
+    const approval = { status: 'denied', outcome: 'Too wide.' } as
+        | { status: 'approved'; outcome: string }
+        | { status: 'denied'; outcome: string };
+    const page: unknown = { title: 'Acme' };
+    expect(
+        uses(
+            defineTool({ ...tool, execute: async () => approval }),
+            defineTool({ ...tool, execute: async () => ({ rows: [] }) }),
+            defineTool({ ...tool, execute: async () => row }),
+            defineTool({ ...tool, execute: async () => 'Filed.' }),
+            // What comes from outside Socio is said to.
+            defineTool({ ...tool, execute: async () => page as OutsideAnswer }),
+        ),
+    ).toHaveLength(5);
+});
+
+it('reads an answer through the helper that catches its errors', async () => {
+    const kept = defineTool({
+        ...tool,
+        execute: ({ title }) => attempt(async () => ({ outcome: 'filed', title })),
+    });
+    expect(await act(kept, 'A')).toEqual({ outcome: 'filed', title: 'A' });
+    const plain = defineTool({ ...tool, execute: () => attempt(() => row) });
+    expect(uses(plain, defineTool({ ...tool, execute: () => attempt(word) }))).toHaveLength(2);
 });
 
 it('refuses, when compiled, a word the list lacks', () => {
     // @ts-expect-error -- `nope` is on no side of TOOL_OUTCOMES
-    defineTool({ ...tool, execute: async () => ({ outcome: 'nope', message: 'Not filed.' }) });
+    uses(defineTool({ ...tool, execute: async () => ({ outcome: 'nope', message: 'Not filed.' }) }));
     // @ts-expect-error -- one of its answers is
-    defineTool({ ...tool, execute: async ({ title }) => (title ? { outcome: 'filed' } : { outcome: 'nope' }) });
+    uses(defineTool({ ...tool, execute: async ({ title }) => ({ outcome: title ? 'filed' : 'nope' }) }));
+    // @ts-expect-error -- in a helper with an answer of its own for errors
+    uses(defineTool({ ...tool, execute: () => attempt(async () => ({ outcome: 'nope' })) }));
+    // @ts-expect-error -- the same, its type kept by hand
+    uses(defineTool({ ...tool, execute: () => attempt(async () => ({ outcome: 'nope' as const })) }));
 });
 
-it('refuses, when compiled, an answer whose words the type lost on the way', async () => {
+it('refuses, when compiled, an answer whose words the type lost on the way', () => {
     const helper = async () => ({ outcome: 'nope', message: 'Not filed.' });
     // @ts-expect-error -- a helper's word is any text
-    defineTool({ ...tool, execute: helper });
+    uses(defineTool({ ...tool, execute: helper }));
+    // @ts-expect-error -- in the helper that catches too
+    uses(defineTool({ ...tool, execute: () => attempt(helper) }));
     const erased = async (work: () => unknown) => work();
     // @ts-expect-error -- around `execute`, a helper that answers `unknown`
-    defineTool({ ...tool, execute: () => erased(() => ({ outcome: 'nope' })) });
+    uses(defineTool({ ...tool, execute: () => erased(() => ({ outcome: 'nope' })) }));
+    const some = async (): Promise<object> => ({ outcome: 'nope' });
+    // @ts-expect-error -- an object that doesn't say its fields
+    uses(defineTool({ ...tool, execute: some }));
+    // @ts-expect-error -- in the helper that catches too
+    uses(defineTool({ ...tool, execute: () => attempt(some) }));
     const record: Record<string, unknown> = { outcome: 'nope' };
     // @ts-expect-error -- fields of any name and type
-    defineTool({ ...tool, execute: async () => record });
-    const denied: { status: 'approved' | 'denied'; outcome: string } = { status: 'denied', outcome: 'Denied.' };
-    // @ts-expect-error -- only an approved action's outcome is free text
-    defineTool({ ...tool, execute: async () => denied });
+    uses(defineTool({ ...tool, execute: async () => record }));
+    const pending: { status: 'approved' | 'pending'; outcome: string } = { status: 'pending', outcome: 'Waits.' };
+    // @ts-expect-error -- a status that says neither done nor refused leaves its text unread
+    uses(defineTool({ ...tool, execute: async () => pending }));
+});
 
-    // One that keeps the type is read as the answer itself.
-    const kept = async <Answer>(work: () => Answer | Promise<Answer>) => work();
-    const word = async (): Promise<{ outcome: 'filed' | 'forbidden' }> => ({ outcome: 'filed' });
-    expect(await defineTool({ ...tool, execute: () => kept(word) }).execute!({ title: 'A' })).toEqual({
-        outcome: 'filed',
-    });
-    // @ts-expect-error -- so its unknown word is found
-    defineTool({ ...tool, execute: () => kept(async () => ({ outcome: 'nope' as const })) });
-    // What comes from outside Socio is said to.
-    const page: unknown = { title: 'Acme' };
-    expect(defineTool({ ...tool, execute: async () => page as OutsideAnswer }).name).toBe('file_it');
+it('never casts the result, which would skip the check', () => {
+    const files = readdirSync('src/server', { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts'));
+    const casts = files.filter((file) =>
+        /\bas ToolDefinition\b(?!\[)/.test(readFileSync(join('src/server', file), 'utf8')),
+    );
+    expect(casts).toEqual([]);
 });
 
 it('is what every socio tool on the server is defined with', () => {

@@ -670,7 +670,7 @@ export class CodingSessions implements SessionsShape {
              */
             account?: string;
         },
-    ): Promise<Record<string, unknown>> {
+    ) {
         const { actors, approvals, workspace } = this.parts;
         const personId = turn.userId;
         const socioId = turn.dot.id;
@@ -815,7 +815,7 @@ export class CodingSessions implements SessionsShape {
                     }),
         );
         if (waiting) {
-            return waiting as unknown as Record<string, unknown>;
+            return waiting;
         }
         const thread = workspace.thread(turn.threadId);
         const correlationId = newCodingCorrelation();
@@ -907,7 +907,7 @@ export class CodingSessions implements SessionsShape {
                   }
                 : { status: 'refused', error: outcome.outcome };
         }
-        return outcome as unknown as Record<string, unknown>;
+        return outcome;
     }
 
     /**

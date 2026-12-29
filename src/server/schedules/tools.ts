@@ -35,7 +35,7 @@ export const JOB_TOOL_NAMES = [
 /** How long `job_run` waits for a short run before answering "running". */
 const RUN_WAIT_MS = 20_000;
 
-async function attempt<Answer>(turn: DotTurn, work: () => Answer | Promise<Answer>) {
+async function attempt<const Answer>(turn: DotTurn, work: () => Answer | Promise<Answer>) {
     turn.check();
     try {
         return await work();
@@ -220,15 +220,16 @@ Work that may outlast one timeout (crawling or enriching many items) must set un
             }),
             execute: ({ jobId }) =>
                 attempt(turn, async () => {
-                    const status = await longRuns.status(userId, jobId, dotId);
-                    return (
-                        status ?? {
-                            status: 'not_started',
-                            message: (await jobs.job(userId, jobId, dotId)).untilDone
-                                ? 'This job hasn’t run yet.'
-                                : 'This job runs once per start, not until done: job_list and job_logs show its runs.',
-                        }
-                    );
+                    // Apart from the answer's own fields: a job that failed is not a look at it that did.
+                    const longRun = await longRuns.status(userId, jobId, dotId);
+                    return longRun
+                        ? { longRun }
+                        : {
+                              status: 'not_started',
+                              message: (await jobs.job(userId, jobId, dotId)).untilDone
+                                  ? 'This job hasn’t run yet.'
+                                  : 'This job runs once per start, not until done: job_list and job_logs show its runs.',
+                          };
                 }),
         }),
         defineTool({

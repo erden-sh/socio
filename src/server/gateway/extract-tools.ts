@@ -60,6 +60,6 @@ export function extractTools(sources: GatewaySources, turn: DotTurn): ToolDefini
                 turn.check();
                 return gitGatewayOf(sources).extractions.request(turn, data);
             },
-        }) as unknown as ToolDefinition,
+        }),
     ];
 }

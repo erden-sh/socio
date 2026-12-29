@@ -54,7 +54,7 @@ export function appTools(apps: AppsService, turn: DotTurn): ToolDefinition[] {
     if (!apps.enabled) {
         return [];
     }
-    const attempt = async <Answer>(work: () => Answer | Promise<Answer>) => {
+    const attempt = async <const Answer>(work: () => Answer | Promise<Answer>) => {
         turn.check();
         try {
             return await work();

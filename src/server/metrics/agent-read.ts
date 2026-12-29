@@ -17,6 +17,7 @@ import {
 import { METRIC_ROUTE_CODES, type MetricFigure, type MetricSummary } from '@socio/shared/metrics/api';
 import { RANGE_EXAMPLES, rangeWindow } from '@socio/shared/metrics/range-text';
 import type { AmountUnit, MetricUnit } from '@socio/shared/metrics/units';
+import type { ToolRefusal } from '@socio/shared/runs/tool-outcomes';
 
 import type { DataReader } from '../dataspace/contract.js';
 
@@ -96,14 +97,14 @@ function listed(m: MetricSummary) {
 const REFUSED = [400, 403, 404, 409, 413, 429];
 
 /** An error the agent can act on, in the shape every tool refuses in. */
-export const refusal = (error: MetricError | DataError) => ({
+export const refusal = (error: MetricError | DataError): { outcome: ToolRefusal; code?: string; message: string } => ({
     outcome: error.status === 404 ? 'not_found' : error.status === 409 ? 'conflict' : 'error',
     ...(error.code ? { code: error.code } : {}),
     message: error.message,
 });
 
 /** The work's answer, or a refusal the agent can act on; anything else is the tool's own failure. */
-export async function answered(work: () => Promise<object>) {
+export async function answered<Answer extends object>(work: () => Promise<Answer>) {
     try {
         return { ...(await work()), untrusted: METRIC_UNTRUSTED };
     } catch (error) {
@@ -115,7 +116,9 @@ export async function answered(work: () => Promise<object>) {
 }
 
 /** The window a range's text names, none for none; or why it can't be read. */
-export function askedRange(range: string | undefined): { range?: QueryWindow } | { refused: object } {
+export function askedRange(
+    range: string | undefined,
+): { range?: QueryWindow } | { refused: { outcome: ToolRefusal; code: string; message: string } } {
     if (range === undefined) {
         return {};
     }

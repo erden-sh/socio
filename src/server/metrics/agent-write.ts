@@ -186,7 +186,7 @@ export function metricWrites(service: Service) {
                 const name = String(definition.metric);
                 if ((version === undefined) !== (baseRevision === undefined)) {
                     return {
-                        outcome: 'error',
+                        outcome: 'error' as const,
                         code: METRIC_ROUTE_CODES.badRequest,
                         message: 'To change a metric, send both version and baseRevision: read_metric has them.',
                     };
@@ -197,7 +197,7 @@ export function metricWrites(service: Service) {
                         // Only their owner is told a revision.
                         if ((await seen(reader, name))?.revision !== undefined) {
                             return {
-                                outcome: 'conflict',
+                                outcome: 'conflict' as const,
                                 code: METRIC_ROUTE_CODES.conflict,
                                 message: `The person already has “${name}”. To change it, send the version and the revision (as baseRevision) from read_metric.`,
                             };

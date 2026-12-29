@@ -58,7 +58,7 @@ export function sessionTools(
     const harnessWords = harnesses
         .map((harness) => `${harness.id} (${harness.label}${harness.personalPlans ? '' : ', not on a personal plan'})`)
         .join(', ');
-    const attempt = async <Answer>(tool: string, work: () => Promise<Answer>) => {
+    const attempt = async <const Answer>(tool: string, work: () => Promise<Answer>) => {
         turn.check();
         try {
             return await work();
@@ -226,5 +226,5 @@ export function sessionTools(
             parameters: z.object({ session: sessionField }).strict(),
             execute: (input) => attempt('coding_stop', () => service.stop(turn, input)),
         }),
-    ].map((tool) => tool as unknown as ToolDefinition);
+    ];
 }

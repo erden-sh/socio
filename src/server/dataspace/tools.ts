@@ -80,7 +80,7 @@ const rows = z
 const param = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 
 /** A DataError goes back to the model as a result it can act on. */
-async function attempt<Answer>(turn: DotTurn, work: () => Answer | Promise<Answer>) {
+async function attempt<const Answer>(turn: DotTurn, work: () => Answer | Promise<Answer>) {
     turn.check();
     try {
         return await work();
