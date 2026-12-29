@@ -359,6 +359,31 @@ describe('charts', () => {
         expect(swatch.style.strokeDasharray).toBe(compared.style.strokeDasharray);
     });
 
+    it('marks a table’s row whose comparison alone is cut', () => {
+        const compared = result(
+            [
+                { name: 'week', kind: 'date', role: 'time' },
+                { name: 'net', kind: 'number', role: 'measure' },
+            ],
+            [
+                {
+                    values: { week: '2025-11-03', net: 5 },
+                    cut: [
+                        { days: 7, of: 7 },
+                        { window: 'previous_period', days: 2, of: 7 },
+                    ],
+                },
+                { values: { week: '2025-11-10', net: 6 } },
+            ],
+        );
+        const label = { column: 'week', label: 'Week', bucket: 'week' as const };
+        const view = render(
+            <DataTable title="Net" result={compared} label={label} columns={[{ column: 'net', label: 'Net' }]} />,
+        );
+        const rows = [...view.querySelectorAll('tbody tr')].map((row) => row.textContent!.includes('Partial'));
+        expect(rows).toEqual([true, false]);
+    });
+
     it('names both ends of a range that cuts its weeks, and hatches each', () => {
         const cut = result(
             [

@@ -8,12 +8,13 @@ import {
     chartNote,
     formatFigure,
     type FigureColumn,
+    rowPartial,
     tileFigure,
     worstStatus,
 } from '@socio/shared/dashboards/blocks';
 import { revenueByWeek, salesByMonth, salesTiles } from '@socio/shared/dashboards/fixtures';
 import { BLOCK_STEPS, PAGE_STEPS, niceTicks } from '@socio/shared/dashboards/scale';
-import { bucketCuts } from '@socio/shared/dataset-query/dates';
+import { bucketCuts, bucketsOf } from '@socio/shared/dataset-query/dates';
 import type { BucketCut } from '@socio/shared/dataset-query/result';
 import type { DateBucket } from '@socio/shared/dataset-query/spec';
 
@@ -193,10 +194,13 @@ describe('charts', () => {
         // Without a range only today cuts one, and it counts. Nothing cuts a day.
         expect(cut('2026-12-28', 'week', null)).toEqual({ days: 2, of: 7 });
         expect(cut('2026-12-29', 'day')).toBeUndefined();
-        // Days still to come don't count.
+        // Days still to come don't count, and a period that hasn't begun isn't cut.
         const ahead = { from: '2026-12-01', to: '2027-01-06' };
         expect(cut('2026-12-28', 'week', ahead)).toEqual({ days: 2, of: 7 });
-        expect(cut('2027-01-04', 'week', ahead)).toEqual({ days: 0, of: 7 });
+        expect(cut('2027-01-04', 'week', ahead)).toBeUndefined();
+        const year = { from: '2026-12-10', to: '2027-12-31' };
+        const months = bucketsOf(year, 'month', '2026-12-29').map(({ start }) => cut(start, 'month', year));
+        expect(months).toEqual([{ days: 20, of: 31 }, ...Array.from({ length: 12 }, () => undefined)]);
         // A range of whole periods that are over cuts nothing.
         const whole = { from: '2026-07-01', to: '2026-09-30' };
         for (const [start, bucket] of [
@@ -218,6 +222,23 @@ describe('charts', () => {
             { days: 29, of: 31 },
             { window: 'before', days: 31, of: 31 },
         ]);
+    });
+
+    it('marks a table’s row whose own period is cut, or whose earlier one counts other days', () => {
+        const days = (own: number, before: number, of = 7) =>
+            rowPartial({
+                values: {},
+                cut: [
+                    { days: own, of: 7 },
+                    { window: 'before', days: before, of },
+                ],
+            });
+        expect(days(2, 2)).toBe(true);
+        expect(days(7, 2)).toBe(true);
+        // As many days in both, though the earlier period has one more.
+        expect(days(7, 7, 8)).toBe(false);
+        expect(rowPartial({ values: {} })).toBe(false);
+        expect(rowPartial({ values: {}, partial: true })).toBe(true);
     });
 
     it('notes each cut column, and the earlier period beside it only where its days differ', () => {
