@@ -20,13 +20,13 @@ import {
 } from '@socio/shared/erden/api';
 
 import type { ErdenProjectChange, ErdenProjectRepository, StoredErdenProject } from './domain/repositories.js';
-import { fileProblem } from './files.js';
+import { filesProblems, ReaderBusy } from './reader.js';
 
 /** A refused request, answered as `{ error, code, … }` with `status`. */
 export class ErdenProjectError extends Error {
     constructor(
         message: string,
-        readonly status: 400 | 403 | 404 | 409 | 413,
+        readonly status: 400 | 403 | 404 | 409 | 413 | 429,
         readonly code: ErdenProjectCode,
         readonly extra: Record<string, unknown> = {},
     ) {
@@ -107,7 +107,8 @@ export class ErdenProjects {
                 ERDEN_PROJECT_CODES.badRequest,
             );
         }
-        this.checked(files, files);
+        this.sized(files);
+        await this.readable(files);
         const id = randomUUID();
         await this.ports.repo.together(async () => {
             const max = ERDEN_PROJECT_LIMITS.projects;
@@ -133,6 +134,11 @@ export class ErdenProjects {
             ...change
         }: { baseRevision: number; name?: string | undefined; files: Record<string, string | null> },
     ): Promise<ErdenProject> {
+        await this.found(id);
+        this.editor(userId);
+        // Read before the unit of work, which waits for nothing but the database.
+        this.sized(change.files);
+        await this.readable(change.files);
         await this.changed(userId, id, baseRevision, async (project) => {
             if (project.archivedAt !== null) {
                 throw new ErdenProjectError(
@@ -142,7 +148,7 @@ export class ErdenProjects {
                 );
             }
             const before = await this.ports.repo.files(id, baseRevision);
-            this.checked(change.files, { ...before, ...change.files });
+            this.sized({ ...before, ...change.files });
             const files = Object.fromEntries(
                 Object.entries(change.files).filter(([path, text]) => text !== (before[path] ?? null)),
             );
@@ -187,13 +193,12 @@ export class ErdenProjects {
         });
     }
 
-    /** Refuses new text that can't be kept, or a project (`all`) too big with it. */
-    private checked(files: Record<string, string | null>, all: Record<string, string | null>) {
-        const kept = Object.values(all).filter((text) => text !== null);
-        const sizes = kept.map((text) => Buffer.byteLength(text));
+    /** Refuses a project, or a change of one, too big to keep. */
+    private sized(files: Record<string, string | null>) {
+        const sizes = Object.values(files).flatMap((text) => (text === null ? [] : Buffer.byteLength(text)));
         const { files: most, fileBytes, bytes } = ERDEN_PROJECT_LIMITS;
         if (
-            kept.length > most ||
+            sizes.length > most ||
             sizes.some((size) => size > fileBytes) ||
             sizes.reduce((sum, size) => sum + size, 0) > bytes
         ) {
@@ -204,9 +209,21 @@ export class ErdenProjects {
                 { files: most, fileKb: fileBytes / 1024, kb: bytes / 1024 },
             );
         }
-        const problems = Object.entries(files).flatMap(([path, text]) =>
-            text === null ? [] : (fileProblem(path, text) ?? []),
-        );
+    }
+
+    /** Refuses new text a project can't have (`files.ts`), with every problem of it. */
+    private async readable(files: Record<string, string | null>) {
+        const texts = Object.entries(files).filter((file): file is [string, string] => file[1] !== null);
+        const problems = await filesProblems(Object.fromEntries(texts)).catch((error: unknown) => {
+            if (error instanceof ReaderBusy) {
+                throw new ErdenProjectError(
+                    'Other projects are being saved. Try again in a moment.',
+                    429,
+                    ERDEN_PROJECT_CODES.busy,
+                );
+            }
+            throw error;
+        });
         if (problems.length) {
             throw new ErdenProjectError('This project has problems.', 400, ERDEN_PROJECT_CODES.invalid, { problems });
         }

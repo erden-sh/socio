@@ -15,6 +15,7 @@ import {
 
 import { fileProblem } from '../src/server/erden/files.js';
 import { SqliteErdenProjects } from '../src/server/erden/infra/sqlite/projects.js';
+import { filesProblems } from '../src/server/erden/reader.js';
 import { ErdenProjects } from '../src/server/erden/service.js';
 import { ANALYTICS_SHAPES, ANALYTICS_VOCABULARY } from '../src/server/erden/vocabulary.js';
 
@@ -154,9 +155,52 @@ it('says which file can’t be read, and where', async () => {
     const files = { 'a.ttl': word('a'), 'b.ttl': `${word('b')}:c a` };
     await expect(create('alice', { files })).rejects.toMatchObject({
         code: 'erden.invalid',
-        extra: { problems: [{ file: 'b.ttl', line: 3, code: 'syntax' }] },
+        extra: {
+            // One shape for every checker's problems: `SpecProblem`.
+            problems: [
+                {
+                    path: '$.files["b.ttl"]',
+                    code: 'turtle_syntax',
+                    message: 'Line 3 of b.ttl isn’t Turtle that can be read.',
+                    params: { file: 'b.ttl', line: 3 },
+                },
+            ],
+        },
     });
 });
+
+const digits = (bytes: number) => `<a:> <a:> ${'1'.repeat(bytes)}`;
+
+it('stops reading a file that would take minutes, and the server carries on meanwhile', async () => {
+    const { service, create, save } = world();
+    const { id } = await create();
+    let longest = 0;
+    let before = performance.now();
+    const beat = setInterval(() => {
+        longest = Math.max(longest, performance.now() - before);
+        before = performance.now();
+    }, 10);
+    const hostile = { 'b.ttl': word('b'), 'slow.ttl': digits(ERDEN_PROJECT_LIMITS.fileBytes - 10) };
+    const refused = save(id, { baseRevision: 1, files: hostile }).catch((error: unknown) => error);
+    expect(await refused).toMatchObject({
+        code: 'erden.invalid',
+        extra: { problems: [{ path: '$.files["slow.ttl"]', code: 'turtle_too_complex' }] },
+    });
+    clearInterval(beat);
+    // The parser itself would hold the thread for all of it.
+    expect(longest).toBeLessThan(1_000);
+    expect((await service.read('alice', id)).revision).toBe(1);
+    expect(await refusal(save(id, { baseRevision: 1, files: { 'b.ttl': word('c') } }))).toBe('done');
+}, 40_000);
+
+it('refuses a file that needs too much memory, and saves beyond those that may wait', async () => {
+    const base = 'b/'.repeat(64 * 1024);
+    const up = `@base <http://a/${base}> .\n<> <> <>${',<../a>'.repeat(15_000)}.`;
+    expect(await filesProblems({ 'a.ttl': up }, 20_000)).toMatchObject([{ code: 'turtle_too_complex' }]);
+    const all = await Promise.all(Array.from({ length: 10 }, () => filesProblems({ 'a.ttl': '' }).catch(String)));
+    expect(all.filter((answer) => Array.isArray(answer))).toHaveLength(8);
+    expect(await filesProblems({ 'a.ttl': '' })).toEqual([]);
+}, 60_000);
 
 const OWL = 'http://www.w3.org/2002/07/owl#';
 it.each([
@@ -175,13 +219,13 @@ it.each([
         '@prefix sh: <http://www.w3.org/ns/shacl#> . [] sh:jsLibrary [ sh:jsLibraryURL "https://example.com/a.js" ] .',
     ],
 ])('takes no file with %s', (_, text) => {
-    expect(fileProblem('a.ttl', text)).toMatchObject({ file: 'a.ttl', code: 'outside' });
+    expect(fileProblem('a.ttl', text)).toMatchObject({ path: '$.files["a.ttl"]', code: 'turtle_outside' });
 });
 
 it('takes ordinary words and rules, and the name of an import in a sentence', () => {
     expect(fileProblem('a.ttl', ANALYTICS_VOCABULARY)).toBeUndefined();
     // Socio's own rules use queries, which it alone may write.
-    expect(fileProblem('a.shapes.ttl', ANALYTICS_SHAPES)).toMatchObject({ code: 'outside' });
+    expect(fileProblem('a.shapes.ttl', ANALYTICS_SHAPES)).toMatchObject({ code: 'turtle_outside' });
     const rule = `@prefix sh: <http://www.w3.org/ns/shacl#> . @prefix : <https://example.com/words#> .
         :Rule a sh:NodeShape ; sh:targetClass :Word ; sh:property [ sh:path :of ; sh:minCount 1 ; sh:pattern "[a-z]" ] .`;
     expect(fileProblem('a.shapes.ttl', rule)).toBeUndefined();

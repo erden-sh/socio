@@ -62,14 +62,6 @@ export interface ErdenProjectSave {
     savedAt: number;
 }
 
-/** What is wrong with one file. */
-export interface ErdenFileProblem {
-    file: string;
-    line?: number;
-    code: 'syntax' | 'outside';
-    message: string;
-}
-
 export const ERDEN_PROJECT_CODES = {
     badRequest: 'erden.bad_request',
     notFound: 'erden.not_found',
@@ -79,5 +71,6 @@ export const ERDEN_PROJECT_CODES = {
     invalid: 'erden.invalid',
     tooMany: 'erden.too_many',
     tooLarge: 'erden.too_large',
+    busy: 'erden.busy',
 } as const;
 export type ErdenProjectCode = (typeof ERDEN_PROJECT_CODES)[keyof typeof ERDEN_PROJECT_CODES];
