@@ -7,6 +7,7 @@ import { chatModule } from './chat/module';
 import { dashboardsModule } from './dashboards/module';
 import { dataModule } from './dataspace/module';
 import { dotsModule } from './dots/module';
+import { erdenModule } from './erden/module';
 import { helpModule } from './help/module';
 import { issuesModule } from './issues/module';
 import { learningModule } from './learning/module';
@@ -40,6 +41,7 @@ export const clientModules: readonly ClientModule[] = [
     memoriesModule,
     dataModule,
     dashboardsModule,
+    erdenModule,
     mediaModule,
     approvalsModule,
     appsModule,

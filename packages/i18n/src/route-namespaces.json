@@ -93,6 +93,7 @@
     "dashboards:dashboard": ["dashboards", "blocks", "charts"],
     "dashboards:new": ["dashboards"],
     "dashboards:edit": ["dashboards"],
+    "erden": ["erden"],
     "data:dataset": ["dataspace", "dataspace.dataset"],
     "media": ["media"],
     "operator": ["operator"],

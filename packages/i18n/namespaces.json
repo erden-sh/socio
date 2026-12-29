@@ -257,7 +257,7 @@
     },
     "erden": {
         "label": "Erden projects",
-        "where": "The Erden page: the projects that say what a workspace’s words and numbers mean, and what a check of one found: problems, and notes on what the check passed over."
+        "where": "The Erden page: the projects that say what a workspace’s words mean, and what a check of one found: problems, and notes on what the check passed over."
     },
     "errors.access": {
         "label": "Errors · Admin only",
