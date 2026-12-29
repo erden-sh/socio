@@ -28,9 +28,15 @@ describe.skipIf(NO_ERDEN)('the example', () => {
     it('passes with nothing to note', async () => {
         expect(await check(erdenExample(namespace))).toMatchObject({ code: 0, findings: [], undeclared: [] });
     });
-    it('fails once its customer isn’t active', async () => {
-        const files = erdenExample(namespace);
-        files['customers.ttl'] = files['customers.ttl']!.replace('LastOrder 12', 'LastOrder 120');
-        expect((await check(files)).findings.join()).toContain('An active customer bought something');
+    it('fails when its customer’s last order is too old, or missing', async () => {
+        for (const [from, to] of [
+            [':daysSinceLastOrder 12 .', ':daysSinceLastOrder 120 .'],
+            ['"Acme" ;\n    :daysSinceLastOrder 12 .', '"Acme" .'],
+        ] as const) {
+            const files = erdenExample(namespace);
+            expect(files['customers.ttl']).toContain(from);
+            files['customers.ttl'] = files['customers.ttl']!.replace(from, to);
+            expect((await check(files)).findings.join()).toContain('An active customer has a last order');
+        }
     });
 });

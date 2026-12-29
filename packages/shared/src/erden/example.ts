@@ -14,7 +14,7 @@ const WORDS = (namespace: string) => `@prefix : <${namespace}> .
 :ActiveCustomer a owl:Class ;
     rdfs:subClassOf :Customer ;
     rdfs:label "active customer"@en ;
-    rdfs:comment "A customer who bought something in the last 90 days."@en .
+    rdfs:comment "A customer who still buys from us."@en .
 
 :daysSinceLastOrder a owl:DatatypeProperty ;
     rdfs:label "days since the last order"@en ;
@@ -39,7 +39,7 @@ const RULES = (namespace: string) => `@prefix : <${namespace}> .
         sh:path :daysSinceLastOrder ;
         sh:minCount 1 ;
         sh:maxInclusive 90 ;
-        sh:message "An active customer bought something in the last 90 days."
+        sh:message "An active customer has a last order, at most 90 days ago."
     ] .
 `;
 
