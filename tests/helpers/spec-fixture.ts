@@ -39,6 +39,8 @@ export interface SpecTable {
     columns: Array<{ name: string; type: ColumnType; primaryKey?: boolean; analyticalType?: string }>;
     rows: Array<Record<string, unknown>>;
     settings?: FieldSetting[];
+    /** The DATE or TIMESTAMP column its analytical copy is partitioned by, never empty; `PART_COLUMN` when absent. */
+    partitionBy?: string;
 }
 
 /** A stored cell: lists as JSON text, booleans as 0 or 1. */
@@ -86,12 +88,13 @@ export async function specFixture(
             const columns = table.columns.map((c) => ({
                 name: c.name,
                 type: c.analyticalType ?? ANALYTICAL_TYPES[c.type] ?? c.type,
+                ...(c.name === table.partitionBy ? { notNull: true } : {}),
             }));
             space.engine.createAnalyticalTable(path, {
                 table: table.name,
                 kind: 'analytical',
                 columns: [...columns, { name: PART_COLUMN, type: 'DATE', notNull: true }],
-                partitionBy: { column: PART_COLUMN, grain: 'month' },
+                partitionBy: { column: table.partitionBy ?? PART_COLUMN, grain: 'month' },
             });
             const declared = space.engine.analyticalTable(path, table.name)!;
             const body = join(dir, `${table.name}.ndjson`);
