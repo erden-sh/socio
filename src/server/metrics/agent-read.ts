@@ -14,7 +14,7 @@ import {
     type QueryMetricInput,
     type ReadMetricInput,
 } from '@socio/shared/metrics/agent-tools';
-import { METRIC_ROUTE_CODES, type MetricSummary, type MetricTry } from '@socio/shared/metrics/api';
+import { METRIC_ROUTE_CODES, type MetricFigure, type MetricSummary } from '@socio/shared/metrics/api';
 import { RANGE_EXAMPLES, rangeWindow } from '@socio/shared/metrics/range-text';
 import type { MetricUnit } from '@socio/shared/metrics/units';
 
@@ -137,7 +137,7 @@ export function askedRange(range: string | undefined): { range?: QueryWindow } |
 
 /** A figure with what says which it is: its unit, its days, and its steps. `chosen`: the agent gave the range. */
 export function figure(
-    { value, series, range, timeZone, asOf }: Pick<MetricTry, 'value' | 'series' | 'range' | 'timeZone' | 'asOf'>,
+    { value, series, range, timeZone, asOf }: Pick<MetricFigure, 'value' | 'series' | 'range' | 'timeZone' | 'asOf'>,
     unit: MetricUnit,
     chosen: boolean,
 ) {
