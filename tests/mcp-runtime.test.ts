@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import { toolOutcome } from '@socio/shared/runs/turn-steps';
 
+import { continuationNote } from '../src/server/approvals/continue.js';
 import { sqliteApprovals } from '../src/server/approvals/services.js';
 import { McpConnections } from '../src/server/mcp/connections.js';
 import { McpConnectionRepository } from '../src/server/mcp/infra/sqlite/repository.js';
@@ -186,6 +187,10 @@ it('fails an approval by the tool’s own error flag, never by its text', async 
         const view = await f.approvals.decide(pending.id, 'alice', true);
         expect(view.status).toBe(isError ? 'failed' : 'approved');
         expect(view.outcome).toContain(isError ? 'The external tool answered with an error.' : 'completed');
+        // The person reads a sentence; the socio also gets where the result is.
+        expect(view.outcome).not.toContain(pending.call_id);
+        const [told] = await f.approvals.readyToContinue('thread');
+        expect(continuationNote([told!])).toContain(`read call ${pending.call_id} with read_mcp_call_result`);
         // What the tool said is in the saved result only, and reading it is no failure.
         expect(view.outcome).not.toContain('order 7');
         const saved = f.runtime.result('alice', f.dot.id, pending.call_id);

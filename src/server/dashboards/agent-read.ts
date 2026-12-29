@@ -1,5 +1,3 @@
-import { DataError } from '@socio/foundation/dataspace/data-error';
-import { errorParamsOf } from '@socio/foundation/http/error-body';
 /**
  * The read-only data tools' work (CB-452, step 13), without a transport:
  * connected agents' MCP tools (`data:read`) and, next, socios' tools call
@@ -11,6 +9,8 @@ import { errorParamsOf } from '@socio/foundation/http/error-body';
  * query preview at `PREVIEW_ROWS` rows, and every preview at
  * `PREVIEW_BYTES` of JSON, long text cut first, then rows.
  */
+import { DataError } from '@socio/foundation/dataspace/data-error';
+import { errorParamsOf } from '@socio/foundation/http/error-body';
 import type { WhenRead } from '@socio/foundation/turns/define-tool';
 import { FORMAT_HELP } from '@socio/shared/dashboards/agent-docs';
 import {

@@ -86,6 +86,52 @@ export function toolOutcome(result: string | undefined, live: boolean): { state:
     return { state: 'done' };
 }
 
+/** What went wrong in a turn's steps, for the one line they fold to. Nothing here says why. */
+export interface TurnTrouble {
+    /** Tool steps that failed. */
+    failed: number;
+    /** Files a finished turn's uploads left out of a Space, though the steps are done. */
+    filesMissing: number;
+}
+
+/**
+ * How many of a turn's steps failed and, once it finished, how many files its
+ * uploads left out: a file that a later upload of the turn stored isn't
+ * missing. A step that stored none of its files failed, and counts as that.
+ */
+export function turnTrouble(steps: readonly TraceStep[], live: boolean): TurnTrouble {
+    let failed = 0;
+    const missing = new Set<string>();
+    for (const step of steps) {
+        if (step.kind !== 'tool') {
+            continue;
+        }
+        const { state } = toolOutcome(step.result, live);
+        failed += state === 'failed' ? 1 : 0;
+        if (live || state !== 'done' || step.call.function.name !== 'space_media_upload') {
+            continue;
+        }
+        const result = fieldsOf(parseJson(step.result));
+        // Only an upload that ended says how many it stored: one that waits, or whose result is withheld, says nothing.
+        if (
+            typeof result.uploaded !== 'number' ||
+            String(result.status ?? '').startsWith('waiting') ||
+            result.status === 'pending_approval'
+        ) {
+            continue;
+        }
+        const args = fieldsOf(parseJson(step.call.function.arguments));
+        const paths = (list: unknown) =>
+            (Array.isArray(list) ? list : []).flatMap((file) => {
+                const { path } = fieldsOf(file);
+                return typeof path === 'string' ? [JSON.stringify([args.spaceId, args.pageId ?? null, path])] : [];
+            });
+        paths(args.files).forEach((file) => missing.delete(file));
+        paths(result.missing).forEach((file) => missing.add(file));
+    }
+    return { failed, filesMissing: missing.size };
+}
+
 /** How long a span took, in ms, when both ends are known. */
 export const spanMs = (span: Span) =>
     span.start !== undefined && span.end !== undefined ? Math.max(0, span.end - span.start) : undefined;

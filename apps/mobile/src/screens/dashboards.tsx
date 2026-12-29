@@ -13,6 +13,7 @@ import { dashboardGroups, listLine, sourceErrorLine } from '../shell/dashboards'
 import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import { spacesQuery } from '../shell/queries';
 import { spaceList } from '../shell/spaces';
+import { createSharedRead } from '../sync/catch-up';
 import {
     type DashboardListState,
     listOffline,
@@ -53,20 +54,19 @@ function Dashboards() {
     const [source] = useState(() => createLiveDashboardSource({ fetch: scope.fetch, signal: scope.signal }));
     const [state, setState] = useState<DashboardListState>(NO_DASHBOARD_LIST);
     const copies = scope.pages.dashboards;
+    // Opening, a pull and catching up share one read: a second one would only ask the same again.
+    const [shared] = useState(() => createSharedRead<DashboardListState>());
     useEffect(() => {
-        let live = true;
-        void readDashboardList(source, copies, (next) => live && setState(next));
-        return () => {
-            live = false;
-        };
-    }, [source, copies]);
+        void shared(() => readDashboardList(source, copies, setState));
+    }, [shared, source, copies]);
     useEffect(() => copies.onChange(() => setState((shown) => shownList(copies, shown))), [copies]);
-    const readAgain = () => readDashboardList(source, copies, setState, { last: state.error });
+    const readAgain = () => shared(() => readDashboardList(source, copies, setState, { last: state.error }));
     const refreshControl = usePullToRefresh(readAgain);
-    useCatchUp(
-        () => !state.loading && listOffline(state),
-        async () => listOffline(await readAgain()),
-    );
+    useCatchUp({
+        behind: () => !state.loading && listOffline(state),
+        outage: () => state.storedAt ?? 0,
+        read: async () => listOffline(await readAgain()),
+    });
     const groups = state.list === null ? [] : dashboardGroups(state.list.dashboards, spaceList(spaces));
     const refused = state.error?.kind === 'refused' ? state.error : null;
     const offline = listOffline(state);

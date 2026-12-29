@@ -99,7 +99,7 @@ export interface DashboardReadState {
     /** The definition or run is being read. */
     readonly opening: boolean;
     readonly running: boolean;
-    /** A whole read is out, its run included: opening, a refresh or a catch-up. */
+    /** Anything is out: a read, a run or a row's detail. */
     readonly reading: boolean;
     /** The last read's or run's failure; what shows is the copy from before it. */
     readonly error: DashboardSourceError | null;
@@ -164,9 +164,14 @@ export interface DashboardReader {
     open(): Promise<void>;
     /** Reads the definition again and runs with `fresh: true`. */
     refresh(): Promise<void>;
-    /** Whether the last read or run got no answer, with none out now. */
+    /** Whether the last read or run, or an open row's detail, got no answer, with none out now. */
     behind(): boolean;
-    /** Reads and runs again as opening does, keeping the settings shown; resolves with `behind()`. */
+    /** How many outages are over: counts up once all of it is answered, by any read. */
+    outage(): number;
+    /**
+     * Reads and runs again as opening does, keeping the settings shown, or only the open rows when
+     * just they are behind; resolves with whether any of it still is.
+     */
     catchUp(): Promise<boolean>;
     /** Changes a parameter: runs again, and saves it when it is kept for the person. */
     choose(name: string, value: ParamValue): void;
@@ -286,6 +291,17 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     let runs = 0;
     /** Each detail's latest read, by `detailKey`. */
     const detailReads = new Map<string, number>();
+    /** The details being read, each until it settles. */
+    const detailsOut = new Set<Promise<void>>();
+    /** What is out: reads, runs and details, each counted until all it started in turn has begun or ended. */
+    let out = 0;
+    /** The catch-up out, and whether a pull to refresh waits for it. */
+    let catching: Promise<void> | null = null;
+    let pulled = false;
+    /** The catch-up out took a pull to refresh over: every run it starts from then is fresh. */
+    let tookPull = false;
+    let outages = 0;
+    let wasLacking = false;
     let reads = 0;
     /** The state save waiting: parameters, and the tables whose open rows changed. */
     let pendingParams = false;
@@ -294,6 +310,30 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     /** Saves queue per workspace (its copies, else the source) and dashboard, across readers. */
     const saveOwner: object = options.copies ?? source;
 
+    /** Something shown got no answer: the dashboard, its run, or an open row's detail. */
+    const lacking = () =>
+        unanswered(state.error) ||
+        Object.values(state.details).some((detail) => detail.status === 'failed' && unanswered(detail.error));
+    /**
+     * Counts `work` as out until it ends. Only then, with nothing else out, is an outage over: what shows
+     * in between can lack nothing just because it was cleared to be read again.
+     */
+    async function whileOut<T>(work: () => Promise<T>): Promise<T> {
+        out += 1;
+        // No listener is called: nothing that shows has changed yet, and the next change carries it.
+        state = { ...state, reading: true };
+        try {
+            return await work();
+        } finally {
+            out -= 1;
+            if (out === 0) {
+                const now = lacking();
+                outages += wasLacking && !now ? 1 : 0;
+                wasLacking = now;
+                set({ reading: false });
+            }
+        }
+    }
     const set = (next: Partial<DashboardReadState>) => {
         if (closed) {
             return;
@@ -425,7 +465,9 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
      * `callerRuns`: the caller runs what is `changed`; otherwise it is run here. `followed`: a newer version that
      * another reader heard shows, and runs, instead. An error when it couldn't be read, or is lost.
      */
-    async function readWhole(
+    const readWhole = (callerRuns: boolean) => whileOut(() => readDefinition(callerRuns));
+
+    async function readDefinition(
         callerRuns: boolean,
     ): Promise<'changed' | 'unchanged' | 'followed' | DashboardSourceError> {
         // A save still out (this reader's, or one a closed reader sent on leaving) lands first: read
@@ -593,7 +635,10 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         });
     }
 
-    async function run(fresh: boolean, retried = false, shown: ParamValues | null = null): Promise<void> {
+    const run = (fresh: boolean, retried = false, shown: ParamValues | null = null) =>
+        whileOut(() => runNow(fresh, retried, shown));
+
+    async function runNow(fresh: boolean, retried: boolean, shown: ParamValues | null): Promise<void> {
         const def = state.definition;
         const dashboard = state.dashboard;
         if (def === null || dashboard === null || closed) {
@@ -696,13 +741,18 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             const present = new Set(answer.result.rows.map((row) => tableRowKey(answer.result, row, def.label.column)));
             for (const key of keys) {
                 if (present.has(key) && !detailReads.has(detailKey(block, key))) {
-                    void loadDetail(block, key);
+                    loadDetail(block, key);
                 }
             }
         }
     }
 
-    async function loadDetail(block: string, row: string) {
+    function loadDetail(block: string, row: string) {
+        const read = whileOut(() => readDetail(block, row)).finally(() => detailsOut.delete(read));
+        detailsOut.add(read);
+    }
+
+    async function readDetail(block: string, row: string) {
         const key = detailKey(block, row);
         const n = ++reads;
         detailReads.set(key, n);
@@ -746,7 +796,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 const shown = state.run !== null ? state.params : null;
                 const read = await readWhole(true);
                 if (read === 'changed' || read === 'unchanged') {
-                    await run(false, false, shown);
+                    // Within a recovery that took a pull to refresh over, this run replaces the pull's: fresh too.
+                    await run(tookPull, false, shown);
                 } else if (
                     !closed &&
                     state.refused === null &&
@@ -857,6 +908,9 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     /** The definition from the server, then a run unless one ran just now with the settings: `shown`'s, or the saved ones. */
     async function readAndRun(shown: ParamValues | null) {
         const read = await readWhole(true);
+        // A pull to refresh while the definition was read is this read's: its run is the fresh one.
+        const fresh = pulled;
+        pulled = false;
         if (closed) {
             return;
         }
@@ -870,6 +924,11 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             return;
         }
         set({ opening: false });
+        if (fresh) {
+            tookPull = true;
+            await run(true, false, shown);
+            return;
+        }
         const def = state.definition;
         const params =
             shown === null || def === null
@@ -882,32 +941,33 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             now() - stored.ranAt < RUN_REUSE_MS &&
             sameValues(stored.asked, params);
         if (recent) {
-            // An open row that failed is read again too: no run clears it.
-            for (const [key, detail] of Object.entries(state.details)) {
-                if (detail.status === 'failed') {
-                    detailReads.delete(key);
-                }
-            }
-            loadOpenDetails();
+            retryOpenDetails();
             return;
         }
         await run(false, false, shown);
     }
 
-    /** Reads out: opening, a refresh or a catch-up. */
-    let out = 0;
-    async function reading(read: () => Promise<void>) {
-        out += 1;
-        // No listener is called: nothing that shows has changed yet, and the next change carries it.
-        state = { ...state, reading: true };
-        try {
-            await read();
-        } finally {
-            out -= 1;
-            set({ reading: out > 0 });
+    /** The open rows, those that got no answer read again too: no run cleared them. */
+    function retryOpenDetails() {
+        for (const [key, detail] of Object.entries(state.details)) {
+            if (detail.status === 'failed' && unanswered(detail.error)) {
+                detailReads.delete(key);
+            }
+        }
+        loadOpenDetails();
+    }
+    async function recover() {
+        if (unanswered(state.error)) {
+            await readAndRun(settingsShown());
+        } else {
+            retryOpenDetails();
+        }
+        // The open rows' answers count too; one of a newer version reads and runs once more.
+        while (detailsOut.size > 0) {
+            await Promise.all(detailsOut);
         }
     }
-    const behind = () => out === 0 && !state.running && !closed && unanswered(state.error);
+    const behind = () => out === 0 && !closed && lacking();
     // The settings shown, taken before the read: a newer definition drops the run they label,
     // and they still hold where the new definition takes them (`resolveParams` checks each).
     const settingsShown = () => (state.run !== null ? state.params : null);
@@ -921,15 +981,24 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             };
         },
         open() {
-            opened ??= reading(openNow).catch((error: unknown) => {
+            opened ??= whileOut(openNow).catch((error: unknown) => {
                 onError(error);
                 set({ opening: false, error: asError(error) });
             });
             return opened;
         },
         async refresh() {
-            await opened;
-            await reading(async () => {
+            await whileOut(async () => {
+                await opened;
+                if (catching !== null) {
+                    // One at a time: the catch-up takes the pull over, unless its own run is out already.
+                    pulled = true;
+                    await catching;
+                    if (!pulled) {
+                        return;
+                    }
+                    pulled = false;
+                }
                 const shown = settingsShown();
                 const read = await readWhole(true);
                 if (read === 'changed' || read === 'unchanged') {
@@ -938,11 +1007,19 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             });
         },
         behind,
+        outage: () => outages,
         async catchUp() {
             if (behind()) {
-                await reading(() => readAndRun(settingsShown()));
+                const recovery = whileOut(recover);
+                catching = recovery.catch(() => {});
+                try {
+                    await recovery;
+                } finally {
+                    catching = null;
+                    tookPull = false;
+                }
             }
-            return unanswered(state.error);
+            return !closed && lacking();
         },
         choose(name, value) {
             const def = state.definition;
@@ -967,7 +1044,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             const open = { ...state.open, [block]: opening ? [...current, row] : current.filter((k) => k !== row) };
             if (opening) {
                 set({ open });
-                void loadDetail(block, row);
+                loadDetail(block, row);
             } else {
                 detailReads.delete(key);
                 const { [key]: _closed, ...details } = state.details;
@@ -978,7 +1055,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             saveSoon();
         },
         retryRow(block, row) {
-            void loadDetail(block, row);
+            loadDetail(block, row);
         },
         ask,
         gain,

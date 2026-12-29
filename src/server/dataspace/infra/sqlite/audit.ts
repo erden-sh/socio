@@ -10,4 +10,12 @@ export class SqliteDataAudit extends SqliteRepository implements DataAuditLog {
             this.db.insert(dataAudit).values(entry).run();
         });
     }
+    async recordNow(entry: DataAuditRecord) {
+        if (this.data.uow.active) {
+            throw new Error('An audit entry that must last can’t be stored inside a transaction.');
+        }
+        await this.write('data audit', async () => {
+            this.db.insert(dataAudit).values(entry).run();
+        });
+    }
 }

@@ -112,6 +112,7 @@ vi.mock('../../src/theme/scheme', () => ({
     useScheme: () => 'light',
     useColors: () => new Proxy({}, { get: () => '#000' }),
 }));
+const pull = vi.hoisted(() => ({ refresh: (): Promise<unknown> => Promise.resolve() }));
 vi.mock('../../src/ui', () => ({
     AppSymbol: 'AppSymbol',
     Banner: 'Banner',
@@ -121,7 +122,10 @@ vi.mock('../../src/ui', () => ({
     Text: 'Text',
     ToneTile: 'ToneTile',
     textMetrics: () => ({}),
-    usePullToRefresh: () => null,
+    usePullToRefresh: (refresh: typeof pull.refresh) => {
+        pull.refresh = refresh;
+        return null;
+    },
 }));
 vi.mock('../../src/ui/announce', () => ({ announce: (line: string) => said.lines.push(line) }));
 vi.mock('../../src/live', () => ({
@@ -506,10 +510,11 @@ describe('the list under the screen', () => {
         const copies = createDashboardCopies();
         copies.hear({ kind: 'stored-list', rows: [], readAt: Date.UTC(2026, 11, 2, 15) }, 0);
         const listeners = new Set<() => void>();
-        const server = { online, reads: 0, status };
+        const server = { online, reads: 0, status, held: undefined as Promise<void> | undefined };
         live.scope = {
             fetch: async () => {
                 server.reads += 1;
+                await server.held;
                 if (!server.online) {
                     throw new TypeError('Network request failed');
                 }
@@ -559,6 +564,24 @@ describe('the list under the screen', () => {
         await answered();
         await expect.poll(() => byId('dashboards-updated')).toBeDefined();
         expect(byId('dashboards-offline')).toBeUndefined();
+    });
+
+    it('shares one read between catching up and a pull to refresh', async () => {
+        const { server, answered } = await openList({ online: false });
+        await expect.poll(() => byId('dashboards-offline')).toBeDefined();
+        server.online = true;
+        let release = () => {};
+        server.held = new Promise<void>((resolve) => (release = resolve));
+        await answered();
+        expect(server.reads).toBe(2);
+        let pulled: Promise<unknown> | undefined;
+        await act(async () => void (pulled = pull.refresh()));
+        await act(async () => {
+            release();
+            await pulled;
+        });
+        expect(server.reads).toBe(2);
+        expect(byId('dashboards-updated')).toBeDefined();
     });
 
     it('says offline once while its reads keep failing', async () => {
@@ -637,6 +660,7 @@ describe('an open dashboard', () => {
             open: async () => {},
             close: () => {},
             behind: () => behind,
+            outage: () => 0,
             catchUp,
         });
         live.scope = {

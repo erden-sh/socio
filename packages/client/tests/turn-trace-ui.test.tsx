@@ -98,6 +98,35 @@ const toggle = (details: HTMLDetailsElement) =>
     });
 const step = (view: HTMLElement, tool: string) => view.querySelector<HTMLDetailsElement>(`[data-tool="${tool}"]`)!;
 
+it('says on the folded line that files are missing, after a failure', () => {
+    const call = (id: string, name: string, args: object) => ({
+        id,
+        type: 'function' as const,
+        function: { name, arguments: JSON.stringify(args) },
+    });
+    const files = ['logo.png', 'notes.txt', 'old.png'].map((path) => ({ path }));
+    const missing = files.slice(1).map((file) => ({ ...file, error: 'Not an image.' }));
+    const view = render([
+        { id: 'u1', role: 'user', content: 'Import these.' },
+        {
+            id: 'a1',
+            role: 'assistant',
+            content: '',
+            toolCalls: [call('c1', 'space_media_upload', { spaceId: 's1', files }), call('c2', 'data_query', {})],
+        },
+        {
+            id: 't1',
+            role: 'tool',
+            toolCallId: 'c1',
+            content: JSON.stringify({ uploaded: 1, reused: 0, failed: 2, missing }),
+        },
+        { id: 't2', role: 'tool', toolCallId: 'c2', content: JSON.stringify({ error: 'No such table.' }) },
+        { id: 'a2', role: 'assistant', content: 'One of the three is there.' },
+    ] as Message[]);
+    expect(trace(view).open).toBe(false);
+    expect(trace(view).querySelector('summary')!.textContent).toBe('Worked through 2 steps· 1 failed· 2 files missing');
+});
+
 it('sums up a stored turn in one folded line, and lists its steps in order with verbs and times (CB-72)', async () => {
     const { messages, times } = await history();
     const view = render(messages, { times });
