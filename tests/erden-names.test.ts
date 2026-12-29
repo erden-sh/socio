@@ -30,12 +30,23 @@ it('knows among the rules only what something is said of', async () => {
     ]);
 });
 
+it('knows a name as it is meant, not as it is written', async () => {
+    const said = String.raw`@prefix p: <https://example.com/x#v1-> .
+        :a\/Slash a :T . :a\#Hash a :T . :Dot\. a :T . p:Tail a :T . <https://example.com/x#Caf\u00e9> a :T .
+        :End a owl:Class.`;
+    const names = ['Slash', 'Hash', 'Dot.', 'v1-Tail', 'Café', 'End'];
+    for (const file of ['w.ttl', 'r.shapes.ttl']) {
+        expect(await among(file, said, ...names), file).toEqual(names);
+    }
+});
+
 it('holds the server for a moment only, on the biggest project there is', async () => {
     const lines = (line: string) => line.repeat(Math.floor((256 * 1024) / line.length));
     const files = {
         'names.ttl': lines(':a :b :c .\n'),
         'comments.ttl': `:a # x\n${lines('#\n')} a :b .`,
         'strings.ttl': `:a :b """${lines('" \\" x ')}""" .`,
+        'long.ttl': `<https://example.com/${'x'.repeat(100_000)}/> a :b . :a${'.'.repeat(100_000)}b a :b .`,
         'rules.shapes.ttl': lines(':R sh:targetClass :Produkt ; a sh:NodeShape .\n'),
     };
     let last = performance.now();
