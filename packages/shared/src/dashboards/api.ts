@@ -11,9 +11,12 @@
  *   form: a check's result in a run carries every figure it draws.
  * - `POST /dashboards` (`createDashboardBody`), `PUT /dashboards/:id`
  *   (`updateDashboardBody`, `409 dashboards.conflict` with the current one
- *   when `baseVersion` is behind), `POST /dashboards/:id/publish`,
+ *   when `baseVersion` is behind), `POST /dashboards/:id/publish`
+ *   (`publishDashboardBody`, or no body),
  *   `POST /dashboards/:id/draft` and `POST /dashboards/:id/unshare` (`moveDashboardBody`),
- *   `GET /dashboards/:id/audience` (`DashboardAudience`),
+ *   `POST /dashboards/:id/share` into a Space (`shareDashboardBody`),
+ *   `GET /dashboards/:id/audience` (`DashboardAudience`; `?space=<id>`: as if it were shared there;
+ *   `?as=published`: as if it were published where it is),
  *   `DELETE /dashboards/:id`, `GET /dashboards/:id/versions`.
  * - `POST /dashboards/validate`: a definition's problems, with JSON paths.
  * - `POST /dashboards/:id/run` (`dashboardRunBody`): each block's answer
@@ -67,6 +70,8 @@ export const DASHBOARD_ROUTE_CODES = {
     checksFailing: 'dashboards.checks_failing',
     /** 409: a save from a client that wasn't sent the checks whole; the person reloads and edits again. */
     reloadToEdit: 'dashboards.reload_to_edit',
+    /** 409: sharing a dashboard that is in another Space; its owner unshares it first. */
+    inAnotherSpace: 'dashboards.in_another_space',
     /** 413: a body over the definition's size limit. */
     tooLarge: 'dashboards.too_large',
     /** 400: a run or detail naming a block the definition doesn't have. */
@@ -188,6 +193,8 @@ export interface DashboardSummary {
     canReturnToDraft?: true;
     /** Set when the person may take it out of its Space (`POST /dashboards/:id/unshare`). */
     canUnshare?: true;
+    /** Set when it is the person's own, in no Space: they may share it to any Space they edit (`POST /dashboards/:id/share`). */
+    canShare?: true;
 }
 
 /**
@@ -251,14 +258,32 @@ export type CreateDashboardBody = z.infer<typeof createDashboardBody>;
 export const updateDashboardBody = z.object({ baseVersion: z.number().int().min(1), definition: z.unknown() }).strict();
 export type UpdateDashboardBody = z.infer<typeof updateDashboardBody>;
 
+/**
+ * Publishing a draft: the version the person saw. One that is behind answers
+ * `409 dashboards.conflict` with the dashboard now, and publishes nothing. Without
+ * it, or with no body at all, the draft is published as it is saved now.
+ */
+export const publishDashboardBody = z.object({ baseVersion: z.number().int().min(1).optional() });
+export type PublishDashboardBody = z.infer<typeof publishDashboardBody>;
+
 /** Returning a dashboard to draft, or unsharing it: the version the person saw. */
 export const moveDashboardBody = z.object({ baseVersion: z.number().int().min(1) }).strict();
 export type MoveDashboardBody = z.infer<typeof moveDashboardBody>;
 
-/** `GET /dashboards/:id/audience`, for someone who may change the dashboard: counts, never names. */
+/** Sharing a dashboard to a Space the person edits. */
+export const shareDashboardBody = moveDashboardBody.extend({ spaceId: z.string().min(1).max(64) });
+export type ShareDashboardBody = z.infer<typeof shareDashboardBody>;
+
+/**
+ * `GET /dashboards/:id/audience`, for someone who may change the dashboard: counts, never names.
+ * - `?space=<id>`: as if its owner shared it to that Space, which they edit. A draft still counts only them.
+ * - `?as=published`: for the person who may publish the draft, as if it were published where it is, in
+ *   its Space or in none. A published one answers as it does without it.
+ * The two together answer `400 dashboards.bad_request`.
+ */
 export interface DashboardAudience {
     schema: typeof DASHBOARDS_SCHEMA;
-    /** The active people whose access lets them see it now, the person asking included. */
+    /** The active people whose access lets them see it (now, or as asked), the person asking included. */
     people: number;
     /** Those of them who can't read at least one dataset it draws from. */
     withoutData: number;
@@ -286,8 +311,8 @@ export interface DashboardValidation {
  */
 export type DashboardVia = WriteVia;
 
-/** A draft published, a published dashboard returned to draft, or one taken out of its Space. */
-export const DASHBOARD_EVENTS = ['published', 'returned_to_draft', 'unshared'] as const;
+/** A draft published, a published dashboard returned to draft, one taken out of its Space, or one shared to a Space. */
+export const DASHBOARD_EVENTS = ['published', 'returned_to_draft', 'unshared', 'shared'] as const;
 export type DashboardEvent = (typeof DASHBOARD_EVENTS)[number];
 
 export interface DashboardVersion {

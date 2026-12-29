@@ -29,6 +29,7 @@
         "conflict": "Someone changed this dashboard. Pull to read it again.",
         "checks-failing": "Some of this dashboard’s checks must pass first. Open it on the web to see them.",
         "reload-to-edit": "Open this dashboard on the web to edit it.",
+        "in-another-space": "This dashboard is already in a Space. Unshare it on the web first.",
         "too-large": "This dashboard is too large to open here.",
         "unknown-block": "This dashboard changed. Pull to read it again.",
         "no-detail": "This row has no detail to show.",

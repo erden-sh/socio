@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router';
+import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
@@ -92,7 +93,7 @@ beforeEach(() => {
         if (url.pathname.endsWith('/publish')) {
             return server.publish();
         }
-        if (url.pathname.endsWith('/draft') || url.pathname.endsWith('/unshare')) {
+        if (/\/(draft|unshare|share)$/.test(url.pathname)) {
             return server.move();
         }
         if (url.pathname.endsWith('/audience')) {
@@ -585,4 +586,115 @@ describe('the ⋯ menu', () => {
         await until(() => title() === 'Acme sales', 'the page');
         expect(more()).toBeNull();
     });
+});
+
+describe('sharing to a Space', () => {
+    const inSpaces = (...spaces: object[]) => ({ ...shell, workspace: { ...shell.workspace, spaces } }) as Shell;
+    const sales = { id: 's1', name: 'Sales', access: 'editor' };
+    const support = { id: 's2', name: 'Support', access: 'editor' };
+    const reads = { id: 's3', name: 'Finance', access: 'reader' };
+    const more = () => document.querySelector<HTMLButtonElement>('button[aria-label="More actions"]');
+    const dialog = () => document.querySelector('[data-slot="dashboard-share"]');
+    const share = () => [...dialog()!.querySelectorAll('button')].find((b) => b.textContent === 'Share')!;
+    const counts = () => requests.filter((r) => r.path.endsWith('/audience')).map((r) => r.search);
+    const press = (at: HTMLElement, key: string) =>
+        act(async () => {
+            at.focus();
+            at.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+        });
+    const show = (as: Shell, change: Partial<DashboardResponse['dashboard']> = {}) => {
+        Element.prototype.hasPointerCapture ??= () => false;
+        Element.prototype.scrollIntoView ??= () => {};
+        const answer = stored(3);
+        Object.assign(answer.dashboard, { canShare: true, ...change });
+        server.dashboard = () => answer;
+        render('/dashboards/db1', as);
+    };
+    const open = async () => {
+        await until(() => !!more(), 'the menu');
+        await press(more()!, 'Enter');
+        const item = () =>
+            [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+                (i) => i.textContent === 'Share to a Space…',
+            );
+        await until(() => !!item(), 'the item');
+        await act(async () => item()!.click());
+        await until(() => !!dialog(), 'the dialog');
+    };
+
+    it('asks for a Space the person edits, says who gains access, and lists the checks that stop it', async () => {
+        server.audience = () => Response.json({ schema: 1, people: 12, withoutData: 3 });
+        show(inSpaces(sales, support, reads));
+        await open();
+        expect(share().disabled).toBe(true);
+        expect(counts()).toEqual([]);
+        await press(dialog()!.querySelector<HTMLElement>('[role="combobox"]')!, 'Enter');
+        const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+        await until(() => options().length > 0, 'the Spaces');
+        expect(options().map((o) => o.textContent)).toEqual(['Sales', 'Support']);
+        await press(options()[1]!, 'Enter');
+        await until(() => !share().disabled, 'the count');
+        expect(counts()).toEqual(['?space=s2']);
+        expect(dialog()!.textContent).toContain('11 people gain access: everyone else in Support.');
+        expect(dialog()!.textContent).toContain('3 of them can’t read all of its data.');
+        server.move = () =>
+            Response.json(
+                {
+                    error: 'x',
+                    code: 'dashboards.checks_failing',
+                    checks: [{ name: 'region', label: 'Has a region', status: 'unknown', at: 1 }],
+                },
+                { status: 409 },
+            );
+        await act(async () => share().click());
+        const failing = () => document.querySelector('[data-slot="dashboard-failing-checks"]');
+        await until(() => !!failing(), 'the failing checks');
+        expect(failing()!.textContent).toContain('Not shared.');
+        expect(failing()!.textContent).toContain('Has a region');
+        expect(requests.filter((r) => r.path.endsWith('/share'))).toMatchObject([
+            { path: '/api/dashboards/db1/share', body: { baseVersion: 3, spaceId: 's2' } },
+        ]);
+    });
+
+    it('picks the only Space there is, and says nobody gains access to a draft yet', async () => {
+        show(inSpaces(sales, reads), { status: 'draft' });
+        await open();
+        expect(dialog()!.textContent).toContain('Nobody gains access yet. It’s a draft, so Sales sees it once');
+        expect(counts()).toEqual([]);
+        await act(async () => share().click());
+        await until(() => loads().length === 2, 'the dashboard loaded again');
+    });
+
+    it('offers nothing to someone who edits no Space', async () => {
+        show(inSpaces(reads));
+        await until(() => title() === 'Acme sales', 'the page');
+        expect(more()).toBeNull();
+    });
+});
+
+it('publishes the version on screen, and shows the newest one instead when it changed', async () => {
+    const draft = (version: number, title?: string) => {
+        const answer = stored(version, title);
+        Object.assign(answer.dashboard, { status: 'draft', canPublish: true });
+        return answer;
+    };
+    server.dashboard = () => draft(3);
+    render('/dashboards/db1');
+    const publish = () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Publish')!;
+    await until(() => !!publish(), 'the page');
+    server.publish = () => Response.json({ error: 'x', code: 'dashboards.conflict' }, { status: 409 });
+    server.dashboard = () => draft(4, 'Acme sales (new)');
+    server.run = () => ({ ...salesRun, version: 4 });
+    const said = vi.spyOn(toast, 'error');
+    await act(async () => publish().click());
+    await until(() => title() === 'Acme sales (new)', 'the newest version');
+    expect(said).toHaveBeenCalledWith(expect.stringContaining('Someone changed this dashboard since you opened it.'));
+    said.mockRestore();
+    server.publish = () => Response.json(stored(5));
+    await act(async () => publish().click());
+    await until(() => loads().length === 3, 'the dashboard loaded again');
+    expect(requests.filter((r) => r.path.endsWith('/publish')).map((r) => r.body)).toEqual([
+        { baseVersion: 3 },
+        { baseVersion: 4 },
+    ]);
 });

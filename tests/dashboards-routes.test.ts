@@ -1793,3 +1793,186 @@ it('lets only its owner do either, and an owner who no longer edits the Space on
     const back = await json<DashboardResponse>(f.bob(`/dashboards/${id}/unshare`, 'POST', { baseVersion: 2 }));
     expect(back.dashboard).toMatchObject({ spaceId: null, status: 'draft', canEdit: true });
 });
+
+it('shares an unshared dashboard to a Space again, keeping its versions, definition and everyone’s settings', async () => {
+    const f = await fixture();
+    const id = await shared(f);
+    await json(f.bob(`/dashboards/${id}/state`, 'PUT', { params: { measure: 'id' } }));
+    const own = await json<DashboardResponse>(f.alice(`/dashboards/${id}/unshare`, 'POST', { baseVersion: 2 }));
+    expect(own.dashboard).toMatchObject({ canShare: true });
+    const ask = `/dashboards/${id}/audience?space=${f.spaceId}`;
+    expect(await json(f.alice(ask))).toEqual({ schema: 1, people: 2, withoutData: 1 });
+    expect(await json(f.alice(`/dashboards/${id}/audience`))).toMatchObject({ people: 1 });
+    expect(await codeOf(f.bob(ask), 404)).toBe('dashboards.not_found');
+
+    const share = (baseVersion: number, spaceId = f.spaceId) =>
+        f.alice(`/dashboards/${id}/share`, 'POST', { baseVersion, spaceId });
+    expect(await json(share(2), 409)).toMatchObject({ code: 'dashboards.conflict', current: { version: 3 } });
+    expect(await codeOf(f.alice(`/dashboards/${id}/share`, 'POST', { baseVersion: 3 }), 400)).toBe(
+        'dashboards.bad_request',
+    );
+    const back = await json<DashboardResponse>(share(3));
+    expect(back.dashboard).toMatchObject({ spaceId: f.spaceId, status: 'published', version: 4, canUnshare: true });
+    expect(back.dashboard).not.toHaveProperty('canShare');
+    expect(back.dashboard.definition).toEqual(own.dashboard.definition);
+    const bobs = await json<DashboardResponse>(f.bob(`/dashboards/${id}`));
+    expect(bobs.state?.params).toEqual({ measure: 'id' });
+    // A second click changes nothing; another Space is refused, saying to unshare first.
+    expect((await json<DashboardResponse>(share(3))).dashboard.version).toBe(4);
+    const other = f.workspace.createSpace('Other', '').id;
+    expect(await json(share(4, other), 409)).toMatchObject({
+        code: 'dashboards.in_another_space',
+        error: expect.stringContaining('Unshare it first'),
+    });
+    expect(await codeOf(f.alice(`/dashboards/${id}/audience?space=${other}`), 409)).toBe('dashboards.in_another_space');
+    // Bob reads it; it isn't his to share.
+    expect(await codeOf(f.bob(`/dashboards/${id}/share`, 'POST', { baseVersion: 4, spaceId: other }), 403)).toBe(
+        'dashboards.forbidden',
+    );
+    const { versions } = await json<DashboardVersionsResponse>(f.alice(`/dashboards/${id}/versions`));
+    expect(versions.map((v) => v.event)).toEqual(['shared', 'unshared', 'published', undefined]);
+});
+
+it('shares only to a Space the owner edits, and a draft stays theirs alone until they publish it', async () => {
+    const f = await fixture();
+    const id = await makeDraft(f, definitionOf(f.dataset.id));
+    f.db.prepare(`UPDATE dashboards SET ownerUserId='bob' WHERE id=?`).run(id);
+    const share = (spaceId: string) => f.bob(`/dashboards/${id}/share`, 'POST', { baseVersion: 1, spaceId });
+    // One he only reads and one that isn't there answer alike, for the count too.
+    for (const spaceId of [f.spaceId, 'no-such-space']) {
+        const refused = await json(share(spaceId), 403);
+        expect(refused).toMatchObject({ code: 'dashboards.forbidden' });
+        expect(await json(f.bob(`/dashboards/${id}/audience?space=${spaceId}`), 403)).toEqual(refused);
+    }
+    await f.workspace.spaceAccess.setRole(f.spaceId, 'alice', 'bob', 'editor');
+    expect(await json(f.bob(`/dashboards/${id}/audience?space=${f.spaceId}`))).toMatchObject({ people: 1 });
+    // A draft may have problems (Bob can't read its dataset): publishing is what checks it.
+    expect((await json<DashboardResponse>(share(f.spaceId))).dashboard).toMatchObject({
+        spaceId: f.spaceId,
+        status: 'draft',
+        canPublish: true,
+    });
+    expect(await codeOf(f.alice(`/dashboards/${id}`), 404)).toBe('dashboards.not_found');
+});
+
+it('shares a published dashboard only while it is valid for its owner and its blocking checks pass', async () => {
+    const f = await fixture();
+    await f.seed([PAYMENTS[0]!]);
+    const id = await makeDraft(f, gated(f.dataset.id, 'block'));
+    await json(f.alice(`/dashboards/${id}/publish`, 'POST'));
+    const share = (baseVersion: number) =>
+        f.alice(`/dashboards/${id}/share`, 'POST', { baseVersion, spaceId: f.spaceId });
+    await f.seed([PAYMENTS[1]!, PAYMENTS[2]!, PAYMENTS[3]!].map((row) => ({ ...row, kind: null })));
+    const refused = await json<Refusal>(share(2), 409);
+    expect(refused.code).toBe('dashboards.checks_failing');
+    expect(refused.checks).toHaveLength(1);
+    expect(await codeOf(f.bob(`/dashboards/${id}`), 404)).toBe('dashboards.not_found');
+    f.db.exec(`UPDATE dashboards SET definition = json_remove(definition, '$.checks[1].onFail')`);
+
+    // Not a source its owner can't read any more.
+    f.db.exec(`UPDATE dashboards SET definition = json_set(definition, '$.sources.payments.dataset', 'gone')`);
+    expect(await codeOf(share(2), 400)).toBe('dashboards.invalid');
+    f.db
+        .prepare(`UPDATE dashboards SET definition = json_set(definition, '$.sources.payments.dataset', ?)`)
+        .run(f.dataset.id);
+    await json(share(2));
+    await json(f.bob(`/dashboards/${id}`));
+});
+
+it('refuses a share whose owner stopped editing the Space, or whose dashboard was saved, while its checks ran', async () => {
+    const f = await fixture();
+    await f.seed([PAYMENTS[0]!]);
+    const id = await makeDraft(f, gated(f.dataset.id, 'block'));
+    await json(f.alice(`/dashboards/${id}/publish`, 'POST'));
+    const share = (baseVersion: number) =>
+        f.alice(`/dashboards/${id}/share`, 'POST', { baseVersion, spaceId: f.spaceId });
+    const real = DashboardRuns.prototype.run;
+    const during = (work: () => Promise<unknown>) => {
+        const spy = vi.spyOn(DashboardRuns.prototype, 'run').mockImplementationOnce(async function (
+            this: DashboardRuns,
+            ...args
+        ) {
+            const answer = await real.apply(this, args);
+            await work();
+            return answer;
+        });
+        cleanup.push(() => spy.mockRestore());
+    };
+    const edits = vi.spyOn(f.workspace.spaceAccess, 'canEdit');
+    cleanup.push(() => edits.mockRestore());
+    during(async () => edits.mockReturnValue(false));
+    expect(await codeOf(share(2), 403)).toBe('dashboards.forbidden');
+    edits.mockRestore();
+    during(async () => {
+        f.db.prepare('UPDATE dashboards SET version=3 WHERE id=?').run(id);
+    });
+    expect(await codeOf(share(2), 409)).toBe('dashboards.conflict');
+    expect((await json<DashboardResponse>(f.alice(`/dashboards/${id}`))).dashboard.spaceId).toBeNull();
+});
+
+it('publishes only the version the person saw, before any check runs, and as saved when none is named', async () => {
+    const f = await fixture();
+    const id = await makeDraft(f, gated(f.dataset.id, 'block'), f.spaceId);
+    await json(
+        f.alice(`/dashboards/${id}?form=edit`, 'PUT', {
+            baseVersion: 1,
+            definition: { ...gated(f.dataset.id, 'block'), title: 'Changed' },
+        }),
+    );
+    const ran = vi.spyOn(DashboardRuns.prototype, 'run');
+    cleanup.push(() => ran.mockRestore());
+    const publish = (body?: unknown) => f.alice(`/dashboards/${id}/publish`, 'POST', body);
+    const behind = await json<{ current: DashboardResponse['dashboard'] }>(publish({ baseVersion: 1 }), 409);
+    expect(behind).toMatchObject({
+        code: 'dashboards.conflict',
+        current: { version: 2, status: 'draft', title: 'Changed' },
+    });
+    // In the form this client reads.
+    expect(JSON.stringify(behind.current.definition)).not.toContain('onFail');
+    for (const wrong of [{ baseVersion: 0 }, { baseVersion: '2' }, { baseVersion: null }, '{"baseVersion": 2', ' \n']) {
+        expect(await codeOf(publish(wrong), 400)).toBe('dashboards.bad_request');
+    }
+    expect(ran).not.toHaveBeenCalled();
+    expect((await json<DashboardResponse>(f.alice(`/dashboards/${id}`))).dashboard.status).toBe('draft');
+
+    await f.seed([PAYMENTS[0]!]);
+    const published = await json<DashboardResponse>(publish({ baseVersion: 2 }));
+    expect(published.dashboard).toMatchObject({ status: 'published', version: 3 });
+    // A retry whose answer was lost: already published, as for the other moves.
+    expect((await json<DashboardResponse>(publish({ baseVersion: 2 }))).dashboard.version).toBe(3);
+    // Without a version: no body, an empty one, or one with something else in it.
+    for (const body of [undefined, {}, { note: 'x' }]) {
+        const draft = await makeDraft(f, definitionOf(f.dataset.id));
+        const answer = await json<DashboardResponse>(f.alice(`/dashboards/${draft}/publish`, 'POST', body));
+        expect(answer.dashboard).toMatchObject({ status: 'published', version: 2 });
+    }
+});
+
+it('counts who would see a draft once published where it is, for the person who may publish it', async () => {
+    const f = await fixture();
+    const id = await makeDraft(f, definitionOf(f.dataset.id), f.spaceId);
+    const ask = (query: string, dashboard = id) => `/dashboards/${dashboard}/audience${query}`;
+    expect(await json(f.alice(ask('')))).toEqual({ schema: 1, people: 1, withoutData: 0 });
+    expect(await json(f.alice(ask('?as=published')))).toEqual({ schema: 1, people: 2, withoutData: 1 });
+    expect(await codeOf(f.bob(ask('?as=published')), 404)).toBe('dashboards.not_found');
+    for (const query of [
+        `?as=published&space=${f.spaceId}`,
+        '?as=published&space=',
+        '?as=published&space',
+        '?as=draft',
+        '?as=',
+    ]) {
+        expect(await codeOf(f.alice(ask(query)), 400), query).toBe('dashboards.bad_request');
+    }
+    // In no Space, publishing shows it to nobody else.
+    const own = await makeDraft(f, definitionOf(f.dataset.id));
+    expect(await json(f.alice(ask('?as=published', own)))).toEqual({ schema: 1, people: 1, withoutData: 0 });
+    // Its owner, once they only read the Space, can't publish it there.
+    f.db.prepare(`UPDATE dashboards SET ownerUserId='bob' WHERE id=?`).run(id);
+    expect(await json(f.bob(ask('')))).toMatchObject({ people: 1 });
+    expect(await codeOf(f.bob(ask('?as=published')), 403)).toBe('dashboards.forbidden');
+    // Once published: the same as without it, and still not for someone who only reads it.
+    const live = await shared(f);
+    expect(await json(f.alice(ask('?as=published', live)))).toEqual(await json(f.alice(ask('', live))));
+    expect(await codeOf(f.bob(ask('?as=published', live)), 403)).toBe('dashboards.forbidden');
+});

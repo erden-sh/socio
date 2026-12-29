@@ -387,6 +387,10 @@
         "label": "Errors · Memories",
         "where": "Error messages on the Memories page and its dialogs: a socio’s memories, episodes and profile."
     },
+    "errors.metrics": {
+        "label": "Errors · Metrics",
+        "where": "Error messages on metrics, the numbers a workspace defines once: checking, saving, publishing and archiving them."
+    },
     "errors.notifications": {
         "label": "Errors · Notifications",
         "where": "Error messages in Settings › Notifications, such as turning on push notifications in this browser or removing a device, and when in-app notices are marked as seen."

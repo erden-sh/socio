@@ -35,7 +35,7 @@ Times are read in the workspace's time zone unless the dashboard sets its own.
 
 ## Drafts and publishing
 
-A new dashboard starts as a **draft**: "only you can see it until you publish it". Open it, check the figures, and choose **Publish**. A published dashboard in a Space is visible to everyone who can read that Space.
+A new dashboard starts as a **draft**: "only you can see it until you publish it". Open it, check the figures, and choose **Publish**. If the draft was changed since you opened it, by an agent for example, nothing is published: the page shows the new version for you to check first. A published dashboard in a Space is visible to everyone who can read that Space.
 
 A check compares two figures, counts rows, or works out what share of the data has a problem: "11.3% of 124 rows don't meet this. The limit is 2%." It can also say whether the data is up to date: "The newest row is from Dec 26, 2026. It must be from Dec 27, 2026 or later." A share with nothing to look at, or no date to go by, is shown as unable to run, not as passed.
 
@@ -51,7 +51,9 @@ To take back a dashboard you own, open the **⋯** menu on its page. Both choice
 | **Where it is**       | Still in the Space                                       | Your own list |
 | **Status**            | Draft: its blocking checks run when you publish it again | Unchanged     |
 
-Its versions, its definition and the settings each person chose are kept. Once it is a draft again, agents and socios working for you can change it, as any draft of yours. An unshared dashboard can't be moved back into a Space: to share it again, copy its definition into a new dashboard there.
+Its versions, its definition and the settings each person chose are kept. Once it is a draft again, agents and socios working for you can change it, as any draft of yours. You can share an unshared dashboard to a Space again.
+
+To share a dashboard that is only yours, choose **Share to a Space…** in the same menu and pick a Space you edit. It moves there with its versions and everyone's settings. Before you confirm, Socio says how many people gain access and how many of them can't read all of its data. A draft stays a draft: nobody else sees it until you publish it. A published dashboard shows to the Space at once, so its blocking checks must pass first, as when you publish. To move a dashboard from one Space to another, unshare it, then share it.
 
 Only the dashboard's owner sees these choices, and for a published one in a Space, only while they may edit that Space. The Space's other editors can still change or delete a published dashboard. Someone who opens a link to a dashboard they can no longer see is told there is no such dashboard. Socio Mobile removes its offline copy the next time that person opens it, or the list of dashboards, while online.
 

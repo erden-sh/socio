@@ -24,6 +24,7 @@
     "route.conflict": "Shown when someone else changed the dashboard at the same moment; pulling down reads it again.",
     "route.checks-failing": "Shown when a dashboard can't be published or changed because some of its checks (tests of its data) fail. The phone app doesn't publish, so people rarely see it.",
     "route.reload-to-edit": "Shown when this app version can't save changes to a dashboard. The phone app doesn't edit dashboards, so people rarely see it.",
+    "route.in-another-space": "Shown when a dashboard can't be shared to a Space because it is in another one. The phone app doesn't share dashboards, so people rarely see it.",
     "route.too-large": "Shown when a dashboard is too big for the phone app to open.",
     "route.unknown-block": "Shown when the app asked about a part (block) of a dashboard that no longer exists because the dashboard changed.",
     "route.no-detail": "Shown when a table row on a dashboard has no breakdown (detail) to open.",

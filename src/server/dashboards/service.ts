@@ -14,6 +14,7 @@
  *   agent made it for, else its owner), who publishes it.
  * - Only its owner returns a published dashboard to draft or takes it out of
  *   its Space (`mayMove`), so neither ever hides it from the person doing it.
+ *   Only its owner shares one in no Space, to a Space they edit.
  * Seeing a dashboard never grants its data: each block runs as the
  * viewer (12c).
  */
@@ -43,7 +44,9 @@ import {
     type DashboardSummary,
     type DashboardValidation,
     type DashboardVersionsResponse,
+    type ShareDashboardBody,
     type MoveDashboardBody,
+    type PublishDashboardBody,
     type UpdateDashboardBody,
 } from '@socio/shared/dashboards/api';
 import {
@@ -90,6 +93,7 @@ import {
 import { columnProblems, type QueryAnswer } from './columns.js';
 import {
     viaOf,
+    type DashboardMove,
     type DashboardRepository,
     type StoredDashboard,
     type StoredDashboardListing,
@@ -114,6 +118,13 @@ const notFound = () => new DashboardError('There is no such dashboard.', 404, DA
 const forbidden = (message: string) => new DashboardError(message, 403, DASHBOARD_ROUTE_CODES.forbidden);
 const invalid = (problems: SpecProblem[]) =>
     new DashboardError('This dashboard has problems.', 400, DASHBOARD_ROUTE_CODES.invalid, { problems });
+
+/** Why a person may not move a dashboard. */
+const MOVE_REFUSED: Record<DashboardMove, string> = {
+    returned_to_draft: 'Only its owner can return this dashboard to draft.',
+    unshared: 'Only its owner can take this dashboard out of its Space.',
+    shared: 'Only its owner can share this dashboard, and only to a Space they edit.',
+};
 
 /** The open rows kept per table block. */
 const OPEN_ROWS = 200;
@@ -275,6 +286,7 @@ export class Dashboards {
             canPublish: canEdit && d.status === 'draft',
             ...(this.mayMove(who, d, 'returned_to_draft') ? { canReturnToDraft: true as const } : {}),
             ...(this.mayMove(who, d, 'unshared') ? { canUnshare: true as const } : {}),
+            ...(this.mayMove(who, d, 'shared') ? { canShare: true as const } : {}),
         };
     }
 
@@ -283,15 +295,20 @@ export class Dashboards {
      * Space. Its owner alone: a draft and a personal dashboard are seen only by
      * them, so another editor would lose it too. What a Space sees they change
      * only while they edit it; a draft nobody else sees they may always take
-     * back, even where they no longer edit. Never an agent or a socio.
+     * back, even where they no longer edit. They share one in no Space only
+     * to a Space they edit (`to`; without it, whether it could be shared at
+     * all). Never an agent or a socio.
      */
-    private mayMove(who: string | DataReader, d: StoredDashboardSummary, move: 'returned_to_draft' | 'unshared') {
+    private mayMove(who: string | DataReader, d: StoredDashboardSummary, move: DashboardMove, to?: string) {
         const reader = readerOf(who);
         if (reader.kind !== 'user' || reader.agent || reader.plugin !== undefined) {
             return false;
         }
         if (reader.userId !== d.ownerUserId || reader.userId !== forWhom(d) || !this.sees(reader, d)) {
             return false;
+        }
+        if (move === 'shared') {
+            return d.spaceId === null && (to === undefined || this.ports.spaces.editsSpace(reader.userId, to));
         }
         return move === 'unshared'
             ? d.spaceId !== null && (d.status === 'draft' || this.edits(reader, d))
@@ -384,7 +401,7 @@ export class Dashboards {
                   .digest('base64url')
                   .slice(0, 16)
             : '-';
-        const rights = [summary.canEdit, summary.canReturnToDraft, summary.canUnshare]
+        const rights = [summary.canEdit, summary.canReturnToDraft, summary.canUnshare, summary.canShare]
             .map((may) => (may ? 1 : 0))
             .join('');
         const etag = `W/"${[d.id, d.version, d.status, stateTag, rights].join('.')}"`;
@@ -836,11 +853,22 @@ export class Dashboards {
 
     /**
      * `POST /dashboards/:id/publish`: the person it is for makes a draft
-     * visible to the Space, once its blocking checks pass (`mustPass`).
+     * visible to the Space, once its blocking checks pass (`mustPass`). With
+     * `baseVersion`, only while it is still that version: what they looked at.
      */
-    async publish(userId: string, id: string): Promise<DashboardResponse> {
+    async publish(userId: string, id: string, { baseVersion }: PublishDashboardBody = {}): Promise<DashboardResponse> {
         const d = await this.editable(userId, id);
         if (d.status === 'draft') {
+            const conflict = async () =>
+                new DashboardError(
+                    'Someone saved this dashboard since you opened it. Check it, then publish again.',
+                    409,
+                    DASHBOARD_ROUTE_CODES.conflict,
+                    { current: (await this.read(userId, id)).answer.dashboard },
+                );
+            if (baseVersion !== undefined && baseVersion !== d.version) {
+                throw await conflict();
+            }
             // The same checks as a save, for this person now: a source may have changed since the draft was made.
             await this.mustPass(userId, id, this.valid(userId, d.definition));
             if (!(await this.ports.repo.publish(id, userId, this.now(), d.version))) {
@@ -849,12 +877,7 @@ export class Dashboards {
                     throw notFound();
                 }
                 if (now.status === 'draft') {
-                    throw new DashboardError(
-                        'Someone saved this dashboard since you opened it. Check it, then publish again.',
-                        409,
-                        DASHBOARD_ROUTE_CODES.conflict,
-                        { current: (await this.read(userId, id)).answer.dashboard },
-                    );
+                    throw await conflict();
                 }
             }
         }
@@ -877,27 +900,62 @@ export class Dashboards {
         return this.move(userId, id, 'unshared', body.baseVersion);
     }
 
-    private async move(userId: string, id: string, move: 'returned_to_draft' | 'unshared', baseVersion: number) {
-        const moved = (d: StoredDashboard) => (move === 'unshared' ? d.spaceId === null : d.status === 'draft');
+    /**
+     * `POST /dashboards/:id/share`: the owner's dashboard, in no Space, moves
+     * into one they edit. A draft stays theirs alone until they publish it. A
+     * published one the Space sees at once, so it goes through what publishing
+     * does: valid for the owner now, its blocking checks passing.
+     */
+    share(userId: string, id: string, body: ShareDashboardBody): Promise<DashboardResponse> {
+        return this.move(userId, id, 'shared', body.baseVersion, body.spaceId);
+    }
+
+    /** Refuses to share a dashboard that is in a Space: straight from one to another isn't a move there is. */
+    private inNoSpace(userId: string, d: StoredDashboard) {
+        if (d.spaceId !== null && this.mayMove(userId, d, 'unshared')) {
+            throw new DashboardError(
+                'This dashboard is already in a Space. Unshare it first, then share it to another one.',
+                409,
+                DASHBOARD_ROUTE_CODES.inAnotherSpace,
+            );
+        }
+    }
+
+    private async move(userId: string, id: string, move: DashboardMove, baseVersion: number, to?: string) {
+        const moved = (d: StoredDashboard) =>
+            move === 'returned_to_draft' ? d.status === 'draft' : d.spaceId === (to ?? null);
+        const conflict = async () =>
+            new DashboardError(
+                'Someone changed this dashboard since you opened it. Check it, then try again.',
+                409,
+                DASHBOARD_ROUTE_CODES.conflict,
+                { current: (await this.read(userId, id)).answer.dashboard },
+            );
         const d = await this.visible(userId, id);
         // Already so (a second click, a retry): the dashboard as it is, as publishing answers.
         if (!moved(d)) {
-            if (!this.mayMove(userId, d, move)) {
-                throw forbidden(
-                    move === 'unshared'
-                        ? 'Only its owner can take this dashboard out of its Space.'
-                        : 'Only its owner can return this dashboard to draft.',
-                );
+            const allowed = (now: StoredDashboard) => {
+                if (!this.mayMove(userId, now, move, to)) {
+                    throw forbidden(MOVE_REFUSED[move]);
+                }
+            };
+            if (move === 'shared') {
+                this.inNoSpace(userId, d);
             }
-            if (!(await this.ports.repo.move(id, move, userId, this.now(), baseVersion))) {
+            allowed(d);
+            if (move === 'shared' && d.status === 'published') {
+                // The checks run on the definition read here, so it has to be the version the move names.
+                if (d.version !== baseVersion) {
+                    throw await conflict();
+                }
+                await this.mustPass(userId, id, this.valid(userId, d.definition));
+                // They take a while: the person may no longer edit the Space.
+                allowed(d);
+            }
+            if (!(await this.ports.repo.move(id, move, userId, this.now(), baseVersion, to))) {
                 const now = await this.visible(userId, id);
                 if (!moved(now)) {
-                    throw new DashboardError(
-                        'Someone changed this dashboard since you opened it. Check it, then try again.',
-                        409,
-                        DASHBOARD_ROUTE_CODES.conflict,
-                        { current: (await this.read(userId, id)).answer.dashboard },
-                    );
+                    throw await conflict();
                 }
             }
         }
@@ -908,12 +966,28 @@ export class Dashboards {
      * `GET /dashboards/:id/audience`, for someone who may change it: how many
      * active people see it now, and how many of them can't read a dataset it
      * draws from (a plugin's source isn't counted: nobody reads those yet).
+     * With `to`, a Space the person could share it to: the same, as if it were there.
+     * `published`: as if the person who may publish it had, where it is now.
      */
-    async audience(userId: string, id: string): Promise<DashboardAudience> {
-        const d = await this.visible(userId, id);
-        if (!this.edits(userId, d) && !this.mayMove(userId, d, 'unshared')) {
+    async audience(
+        userId: string,
+        id: string,
+        { to, published = false }: { to?: string | undefined; published?: boolean } = {},
+    ): Promise<DashboardAudience> {
+        const stored = await this.visible(userId, id);
+        if (to !== undefined) {
+            this.inNoSpace(userId, stored);
+            if (!this.mayMove(userId, stored, 'shared', to)) {
+                throw forbidden(MOVE_REFUSED.shared);
+            }
+        } else if (!this.edits(userId, stored) && (published || !this.mayMove(userId, stored, 'unshared'))) {
             throw forbidden('You can see this dashboard but not change it.');
         }
+        const d: StoredDashboard = {
+            ...stored,
+            ...(to === undefined ? {} : { spaceId: to }),
+            ...(published ? { status: 'published' as const } : {}),
+        };
         const people = this.ports.specs.activePeople().filter((person) => this.sees(person, d));
         const datasets = new Set(
             Object.values(readDashboardDefinition(d.definition)?.sources ?? {})

@@ -1,0 +1,11 @@
+{
+    "archived": "This metric is archived. Restore it first.",
+    "check_limit": "Too many metric checks: at most {{max, number}} a minute. Wait a minute, then try again.",
+    "conflict": "Someone changed this metric since you opened it. Read it again, then make your change.",
+    "draft_exists": "This metric already has a draft, version {{version, number}}: change that one.",
+    "draft_limit": "You already have {{max, number}} draft metrics made by agents. Publish or archive some first, then try again.",
+    "drafts_only": "Agents change drafts only, and everyone sees this wording at once: ask the person to change it.",
+    "forbidden": "Only its owner can change this metric.",
+    "invalid": "This metric has problems.",
+    "not_found": "There is no such metric."
+}

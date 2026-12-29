@@ -14,6 +14,7 @@ import { messageText } from '@socio/foundation/turns/media-parts';
 import { UPGRADE_ENV, type UpgradeEnv, type VoiceShape } from '@socio/foundation/voice/voice-shape';
 import { isSupportedLocale } from '@socio/i18n/registry';
 import { ERROR_CODE } from '@socio/shared/api-error';
+import { homeLayoutSaveSchema } from '@socio/shared/home/layout';
 import type { ModelChoice } from '@socio/shared/inference';
 import { modelChoiceInput } from '@socio/shared/inference/model-choice-input';
 import { learningContainerIdSchema, validateLearningSettings } from '@socio/shared/learning';
@@ -96,7 +97,7 @@ export interface WorkspaceRoutesDeps {
         SociosShape,
         'dot' | 'createDot' | 'updateDot' | 'companyDots' | 'unarchiveDot' | 'personalDotCount' | 'canUseDot'
     > &
-        Pick<PeopleShape, 'users' | 'preferences' | 'setPreferences'> &
+        Pick<PeopleShape, 'users' | 'preferences' | 'saveHomeLayout' | 'setPreferences'> &
         Pick<SpacesShape, 'readsSpace' | 'renameSpace' | 'deleteSpace' | 'deletedSpaces' | 'restoreSpace'> &
         Pick<
             ConversationsShape,
@@ -895,6 +896,34 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
             );
         }
         return c.json(platform.workspace.setPreferences(c.get('user').id, data.data));
+    });
+    // The one way a Home layout is written (socio-196): whole, checked, and
+    // only over the revision it was made from.
+    app.put('/home/layout', async (c) => {
+        const data = homeLayoutSaveSchema.safeParse(await c.req.json().catch(() => null));
+        if (!data.success) {
+            return c.json({ error: 'That isn’t a valid Home layout.', code: 'workspace.home_layout_invalid' }, 400);
+        }
+        const { expectedRevision, layout } = data.data;
+        const saved = platform.workspace.saveHomeLayout(c.get('user').id, expectedRevision, layout);
+        if (saved === 'newer') {
+            return c.json(
+                {
+                    error: 'Your Home was saved by a newer version of Socio, so it can’t be changed here.',
+                    code: 'workspace.home_layout_newer',
+                },
+                409,
+            );
+        }
+        return saved === 'conflict'
+            ? c.json(
+                  {
+                      error: 'Your Home changed somewhere else.',
+                      code: 'workspace.home_layout_conflict',
+                  },
+                  409,
+              )
+            : c.json(saved);
     });
     // Dictation on the server (CB-101): a recording's bytes in, its text out.
     app.post(

@@ -47,6 +47,10 @@ export class SqliteMetrics implements MetricRepository {
         return this.data.uow.run(work, { label });
     }
 
+    together<T>(work: () => Promise<T>) {
+        return this.write('check and save metric', work);
+    }
+
     async get(name: string) {
         const metric = await this.db.select().from(m).where(named(name)).get();
         if (!metric) {

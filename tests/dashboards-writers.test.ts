@@ -304,7 +304,12 @@ it('offers no agent or socio a move, and stops counting a draft the person once 
         expect(read).not.toHaveProperty('canReturnToDraft');
         expect(read).not.toHaveProperty('canUnshare');
     }
-    const draft = await f.service.returnToDraft('alice', dashboard.id, { baseVersion: 2 });
+    await f.service.unshare('alice', dashboard.id, { baseVersion: 2 });
+    expect((await f.service.read('alice', dashboard.id)).answer.dashboard.canShare).toBe(true);
+    for (const reader of readers) {
+        expect((await f.service.read(reader, dashboard.id)).answer.dashboard).not.toHaveProperty('canShare');
+    }
+    const draft = await f.service.returnToDraft('alice', dashboard.id, { baseVersion: 3 });
     expect(draft.dashboard).toMatchObject({ status: 'draft', createdFor: 'alice' });
     expect(await f.repo.countAgentDrafts('alice')).toBe(0);
 });
