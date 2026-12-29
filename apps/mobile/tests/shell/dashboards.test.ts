@@ -19,10 +19,12 @@ import {
     salesRun,
 } from '@socio/shared/dashboards/definition-fixtures';
 import { result, salesByMonth } from '@socio/shared/dashboards/fixtures';
+import type { Space } from '@socio/shared/types';
 
 import { BUNDLED } from '../../src/i18n/bundled';
 import { createAppI18n } from '../../src/i18n/instance';
 import { say, type Line, type Translate } from '../../src/i18n/words';
+import { editedSpaces } from '../../src/shell/dashboard-actions';
 import {
     answerState,
     boundMarkdown,
@@ -683,4 +685,13 @@ it('shows a share a text binds, on the definition a reader gets', () => {
     const run = { ...salesRun, checks: [...salesRun.checks, share] };
     const summary = byName(blocks(run, { definition: def }), 'summary');
     expect(summary.kind === 'text' && summary.markdown).toBe('Without a region: **11\\.3\\%**.');
+});
+
+describe('the Spaces a dashboard can be shared to', () => {
+    it('are the ones the person edits, oldest first as on the web, whatever order the phone keeps them in', () => {
+        const space = (id: string, createdAt: number, access: Space['access'] = 'editor') =>
+            ({ id, name: id, createdAt, access }) as Space;
+        const kept = [space('b', 3), space('a', 3), space('zed', 1), space('read', 2, 'reader'), space('mid', 2)];
+        expect(editedSpaces(kept).map(({ id }) => id)).toEqual(['zed', 'mid', 'a', 'b']);
+    });
 });
