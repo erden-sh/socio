@@ -164,10 +164,13 @@ function OpenDashboard({ id }: { id: string }) {
     /** Another date range was chosen, and its figures aren't here yet. */
     const awaitingRange = useRef(false);
 
+    /** The latest read of the dashboard itself; an older one, or one from before the page was cleared, changes nothing. */
+    const loads = useRef(0);
     /** Figures never outlive the person's access: the page is as if opened without it. */
     const lose = useCallback((error: unknown) => {
         // A run still out is for a page that is gone.
         latest.current += 1;
+        loads.current += 1;
         asking.current?.abort();
         awaitingRange.current = false;
         reloadedFor.current = undefined;
@@ -184,8 +187,12 @@ function OpenDashboard({ id }: { id: string }) {
         // The person and sign-in the dashboard was opened in: its "Recently viewed" entry is theirs.
         const askedBy = personRef.current;
         const askedIn = listPrefsSession();
+        const n = ++loads.current;
         api<DashboardResponse>(`/dashboards/${encodeURIComponent(id)}`).then(
             (answer) => {
+                if (n !== loads.current) {
+                    return;
+                }
                 // First in the list's "Recently viewed", only while the page is open for the person
                 // who opened it, in the same sign-in: never after a sign-out or under the next person.
                 if (mounted.current && personRef.current === askedBy && listPrefsSession() === askedIn) {
@@ -197,6 +204,9 @@ function OpenDashboard({ id }: { id: string }) {
                 setOpen(answer.state?.open ?? {});
             },
             (error: unknown) => {
+                if (n !== loads.current) {
+                    return;
+                }
                 if (lostAccess(error)) {
                     lose(error);
                     return;
@@ -214,12 +224,13 @@ function OpenDashboard({ id }: { id: string }) {
     /** A row or a metric was refused: that one may be gone, or the whole dashboard, which only reading it tells. */
     const checkAccess = (error: unknown) => {
         if (lostAccess(error)) {
+            const n = loads.current;
             api<DashboardResponse>(
                 `/dashboards/${encodeURIComponent(id)}`,
                 'GET',
                 undefined,
                 here.current?.signal,
-            ).catch((refused: unknown) => lostAccess(refused) && lose(refused));
+            ).catch((refused: unknown) => n === loads.current && lostAccess(refused) && lose(refused));
         }
     };
 

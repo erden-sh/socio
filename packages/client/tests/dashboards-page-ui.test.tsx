@@ -473,6 +473,48 @@ it('clears the figures when the dashboard, loaded again, may not be read any mor
     await until(() => !!document.querySelector('[data-block="by_region"] button.block-fold'), 'the table again');
 });
 
+const press = (text: string) =>
+    act(() => [...document.querySelectorAll('button')].find((one) => one.textContent!.includes(text))!.click());
+
+it('ignores a load from before access was lost, however late it answers', async () => {
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] button.block-fold'), 'the table');
+    let release!: (value: DashboardResponse) => void;
+    server.dashboard = () => new Promise((resolve) => (release = resolve));
+    // Another version's detail loads the dashboard again.
+    server.detail = () => ({ ...salesDetail, version: 4 });
+    await openRow();
+    await until(() => loads().length === 2, 'the load');
+    server.run = () => refusal(403) as never;
+    press('Refresh');
+    await until(gone, 'the page cleared');
+    await act(async () => release(stored(3)));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(gone()).toBe(true);
+    expect(document.body.textContent).not.toContain('Acme sales');
+    expect(runs()).toHaveLength(2);
+});
+
+it('ignores a question about access from before the page came back', async () => {
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] button.block-fold'), 'the table');
+    let release!: (value: Response) => void;
+    server.dashboard = () => new Promise((resolve) => (release = resolve));
+    server.detail = () => refusal(404);
+    await openRow();
+    await until(() => loads().length === 2, 'the question');
+    server.run = () => refusal(403) as never;
+    press('Refresh');
+    await until(gone, 'the page cleared');
+    server.dashboard = () => stored(3);
+    server.run = () => salesRun;
+    press('Try again');
+    await until(() => !!document.querySelector('[data-block="by_region"] button.block-fold'), 'the page back');
+    await act(async () => release(refusal(403)));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(gone()).toBe(false);
+});
+
 it('asks a row’s detail with the settings its totals were run with', async () => {
     // The server filled in a remembered period this page didn't send.
     server.run = () => ({ ...salesRun, params: { basis: 'accrual', period: 'ytd', channel: 'online' } });
