@@ -192,7 +192,7 @@ export interface DashboardCopies {
      * other dashboard kept before then is no longer the person's (deleted, returned to draft, unshared),
      * so each is lost (`lose`) though the person never opens it again. One it names in another place
      * (shared to a Space, or unshared) is still theirs: only the copy from where it was goes. It stops
-     * once the list is `old` (a newer one was answered), asked again before each copy goes.
+     * once the list is `old` (a newer one was answered), asked again before each dashboard goes.
      */
     keepListed(listed: ReadonlyMap<string, string | null>, asked: number, old?: () => boolean): Promise<void>;
     /** Calls `listener` with each dashboard lost, as the loss begins. */
@@ -427,19 +427,22 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
             for (const listener of [...loseListeners]) {
                 listener(id, refused);
             }
-            const gone = await copiesOf(id);
+            // Forgotten before anything waits: what is kept from here on was read since the loss, and stays.
             const at = placed.get(id);
-            if (at !== undefined) {
-                gone.add(at);
-            }
-            if (spaceId !== undefined) {
-                gone.add(dashboardCopyKey(spaceId, id));
-            }
             placed.delete(id);
             replaced.delete(id);
             versions.delete(id);
+            const gone = new Set(at === undefined ? [] : [at]);
+            if (spaceId !== undefined) {
+                gone.add(dashboardCopyKey(spaceId, id));
+            }
+            for (const key of await copiesOf(id)) {
+                gone.add(key);
+            }
             for (const key of gone) {
-                await store.dropPrefix(key);
+                if (placed.get(id) !== key) {
+                    await store.dropPrefix(key);
+                }
             }
         },
         async keepListed(listed, asked, old = () => false) {
@@ -448,9 +451,14 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
                 if (id === null || (listed.has(id) && listed.get(id) === spaceOfKey(key))) {
                     continue;
                 }
+                const since = drops;
                 const stored = checkDashboard(await value(key));
                 if (old()) {
                     return;
+                }
+                // Changed or answered for while its copy was read: it is the person's, and that copy is old.
+                if (copies.replacedSince(id, since) || copies.heardSince(id, since)) {
+                    continue;
                 }
                 // Kept since the list was asked for: made or shared meanwhile, so the list may not know it.
                 if (stored === null || stored.storedAt >= asked) {

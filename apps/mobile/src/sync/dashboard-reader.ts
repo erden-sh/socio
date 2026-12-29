@@ -1309,12 +1309,18 @@ export async function readDashboardList(
                 ?.keepListed(new Map(listed.map((row) => [row.id, row.spaceId])), asked, () => newer() !== null)
                 .catch(onError);
         }
-        if (copies !== null && superseded()) {
+        if (copies !== null && superseded() && newer() === null) {
             // A refusal came while it was written: it goes again.
             await copies.dropList().catch(onError);
         }
     } catch (error) {
         const failed = asError(error);
+        const other = reads.answered;
+        if (newer() !== null || (failed.kind !== 'refused' && other !== null && other.at > began)) {
+            // Another read was answered meanwhile: what showed before it never comes back, and a refusal
+            // of one asked before it is old.
+            return await showAnswered(failed);
+        }
         if (lost(failed)) {
             listLosses.set(owner, (listLosses.get(owner) ?? 0) + 1);
         }
@@ -1328,11 +1334,6 @@ export async function readDashboardList(
             state = { ...NO_DASHBOARD_LIST, loading: false, error: failed };
             onState(state);
             return state;
-        }
-        const other = reads.answered;
-        if (failed.kind !== 'refused' && other !== null && other.at > began) {
-            // Another read was answered meanwhile: what showed before it never comes back.
-            return await showAnswered(failed);
         }
         set(
             failed.kind === 'refused'

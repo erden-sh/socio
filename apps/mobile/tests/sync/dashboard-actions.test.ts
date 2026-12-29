@@ -8,6 +8,7 @@ import {
 } from '@socio/shared/dashboards/api';
 import { salesDashboard, salesDetail, salesRun } from '@socio/shared/dashboards/definition-fixtures';
 
+import type { SqlConnection } from '../../src/data';
 import type { AuthedFetch } from '../../src/net/authed-fetch';
 import { createDashboardCopies, type DashboardCopies } from '../../src/sync/dashboard-copies';
 import { createDashboardReader, type DashboardReader, readDashboardList } from '../../src/sync/dashboard-reader';
@@ -229,7 +230,7 @@ async function setup(start?: DashboardSummary) {
         };
         return { copies: slow, started, release };
     };
-    return { ...fake, copies, reader, restart, slowReads };
+    return { ...fake, db: s.db, copies, reader, restart, slowReads };
 }
 
 const shown = (reader: DashboardReader) => reader.state().dashboard!.dashboard;
@@ -423,6 +424,84 @@ describe('answers that cross', () => {
         expect(await s.copies.read(SPACE, 'db1')).not.toBeNull();
     });
 
+    /** The phone's store after a restart, whose next read of `rows` on disk waits, once `hold` is called. */
+    async function heldStore(s: Awaited<ReturnType<typeof setup>>) {
+        await s.copies.flush();
+        let wait: { sql: RegExp; begun: () => void; held: Promise<void> } | null = null;
+        const db: SqlConnection = new Proxy(s.db, {
+            get(target, name) {
+                const member = Reflect.get(target, name, target) as unknown;
+                if (typeof member !== 'function') {
+                    return member;
+                }
+                return async (...args: unknown[]) => {
+                    const answer = await (member as (...a: unknown[]) => Promise<unknown>).apply(target, args);
+                    if (wait !== null && typeof args[0] === 'string' && wait.sql.test(args[0])) {
+                        const { begun, held } = wait;
+                        wait = null;
+                        begun();
+                        await held;
+                    }
+                    return answer;
+                };
+            },
+        });
+        const copies = createDashboardCopies({ db, fetch: noFetch });
+        cleanups.push(() => copies.close());
+        const hold = (sql: RegExp) => {
+            let release = () => {};
+            const held = new Promise<void>((resolve) => (release = resolve));
+            const begun = new Promise<void>((resolve) => (wait = { sql, begun: resolve, held }));
+            return { begun, release: () => release() };
+        };
+        return { copies, hold };
+    }
+    const KEYS = /SELECT DISTINCT key FROM rows/;
+
+    it('keeps a dashboard read again while the copies of its loss are still being found', async () => {
+        const s = await setup();
+        const { copies, hold } = await heldStore(s);
+        const reader = await s.reader(copies);
+        const finding = hold(KEYS);
+        const losing = copies.lose(SPACE, 'db1', new DashboardSourceError('refused', 'x', 404));
+        await finding.begun;
+        await reader.refresh();
+        finding.release();
+        await losing;
+        expect(shown(reader).version).toBe(3);
+        expect((await copies.read(SPACE, 'db1'))?.dashboard.dashboard.version).toBe(3);
+        expect(copies.newest('db1')).toBe(3);
+    });
+
+    it.each(['an action', 'a read'])(
+        'keeps a dashboard %s answered for while a list’s clearing read its copy',
+        async (by) => {
+            const s = await setup();
+            await s.reader();
+            // After a restart the clearing reads the copy from disk.
+            const { copies, hold } = await heldStore(s);
+            const kept = (await s.copies.read(SPACE, 'db1'))!;
+            const reading = hold(/SELECT(?! DISTINCT key).* FROM rows/s);
+            const clearing = copies.keepListed(new Map(), now());
+            let acting: Promise<void> | undefined;
+            await reading.begun;
+            if (by === 'an action') {
+                const { dashboard } = kept.dashboard;
+                const next = { ...kept.dashboard, dashboard: { ...dashboard, version: 4 } };
+                acting = copies.replace({ ...kept, dashboard: next });
+            } else {
+                copies.hear('db1');
+            }
+            const mark = copies.mark();
+            reading.release();
+            await clearing;
+            await acting;
+            // Not lost: nothing was counted since.
+            expect(copies.droppedSince(SPACE, mark - 1, 'db1')).toBe(false);
+            expect((await copies.read(SPACE, 'db1'))?.dashboard.dashboard.version).toBe(by === 'an action' ? 4 : 3);
+        },
+    );
+
     it.each(['answered late', 'not answered'])(
         'never goes back to the second of three lists when the first is %s',
         async (first) => {
@@ -478,6 +557,30 @@ describe('answers that cross', () => {
             expect(versions.filter((version) => version !== undefined)).toEqual([5, 6, 6]);
         },
     );
+
+    it('keeps a list answered after an older read of it that is refused late', async () => {
+        const s = await setup();
+        const { source, waiting } = lists();
+        let refuse = () => {};
+        const refused = {
+            list: () =>
+                new Promise<DashboardListResponse>((_, reject) => {
+                    refuse = () =>
+                        reject(new DashboardSourceError('refused', 'x', 404, DASHBOARD_ROUTE_CODES.flagsUnavailable));
+                }),
+        };
+        const reader = await s.reader();
+        const older = readDashboardList(refused, s.copies, () => {}, { now });
+        const newer = readDashboardList(source, s.copies, () => {}, { now });
+        await expect.poll(() => waiting.length).toBe(1);
+        waiting[0]!([PUBLISHED]);
+        await newer;
+        refuse();
+        expect(await older).toMatchObject({ error: null, list: { dashboards: [{ id: 'db1' }] } });
+        expect((await s.copies.readList())?.list.dashboards).toHaveLength(1);
+        expect(shown(reader).version).toBe(3);
+        expect(await s.copies.read(SPACE, 'db1')).not.toBeNull();
+    });
 
     it('asks again when the dashboard was read elsewhere while a read was being refused', async () => {
         const s = await setup();
