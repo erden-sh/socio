@@ -78,8 +78,10 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-const show = async (role: 'admin' | 'member', on: string[] = ['erden-projects']) => {
-    const shell = { workspace: { user: { id: 'u-ada', name: 'Ada', role }, flags: { on } } } as unknown as Shell;
+const show = async (role: 'admin' | 'member') => {
+    const shell = {
+        workspace: { user: { id: 'u-ada', name: 'Ada', role }, flags: { on: ['erden-projects'] } },
+    } as unknown as Shell;
     const router = createMemoryRouter([
         {
             path: '/',
@@ -134,15 +136,6 @@ it('gives a member nothing to press and says nothing of it', async () => {
     await show('member');
     expect(host.textContent).toContain('active customer');
     expect(host.querySelectorAll('button')).toHaveLength(0);
-});
-
-it('says where metrics are only to who has them', async () => {
-    await show('member');
-    expect(host.textContent).not.toMatch(/metrics/i);
-    act(() => root.unmount());
-    root = createRoot(host);
-    await show('member', ['erden-projects', 'metrics']);
-    expect(host.textContent).toContain('Metrics are defined elsewhere');
 });
 
 it('starts a project with the example, under an address of its own', async () => {

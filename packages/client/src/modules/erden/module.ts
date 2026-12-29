@@ -5,7 +5,7 @@ import { MODULE_IDS } from '@socio/shared/modules';
 import type { ClientModule } from '../types';
 
 /**
- * Erden: the projects that say what a workspace's words and numbers mean.
+ * Erden: the projects that say what a workspace's words mean.
  * Everyone reads them and admins change them. Behind the `erden-projects`
  * flag; the server answers its routes only while the flag is on.
  */

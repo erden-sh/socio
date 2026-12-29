@@ -1,6 +1,6 @@
 {
     "title": "Erden",
-    "subtitle": "What your workspace’s words and numbers mean.",
+    "subtitle": "What your workspace’s words mean.",
     "empty": {
         "title": "No projects yet",
         "line": "A project writes down what your words mean, so that everyone means the same by them. For example, an “active customer”: someone who bought something in the last 90 days, or anyone with an account?",
@@ -14,7 +14,6 @@
         "more": "Actions for {{name}}",
         "archive": "Archive",
         "restore": "Restore",
-        "metrics": "Metrics are defined elsewhere, not in these projects.",
         "failed": "The projects couldn’t be read. Try again in a moment."
     },
     "new": {
