@@ -28,7 +28,7 @@ const endsStatement = (piece: string) => piece.endsWith('.') && piece.at(-2) !==
 const addressOf = (piece: string) =>
     piece
         .slice(1, -1)
-        .replace(/\\u([\da-f]{4})|\\U([\da-f]{8})/gi, (_, short?: string, long?: string) =>
+        .replace(/\\u([\dA-Fa-f]{4})|\\U([\dA-Fa-f]{8})/g, (_, short?: string, long?: string) =>
             String.fromCodePoint(Math.min(Number.parseInt((short ?? long)!, 16), 0x10ffff)),
         );
 

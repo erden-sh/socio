@@ -33,8 +33,9 @@ it('knows among the rules only what something is said of', async () => {
 it('knows a name as it is meant, not as it is written', async () => {
     const said = String.raw`@prefix p: <https://example.com/x#v1-> .
         :a\/Slash a :T . :a\#Hash a :T . :Dot\. a :T . p:Tail a :T . <https://example.com/x#Caf\u00e9> a :T .
+        <https://example.com/x#\U0001F600> a :T .
         :End a owl:Class.`;
-    const names = ['Slash', 'Hash', 'Dot.', 'v1-Tail', 'Café', 'End'];
+    const names = ['Slash', 'Hash', 'Dot.', 'v1-Tail', 'Café', '😀', 'End'];
     for (const file of ['w.ttl', 'r.shapes.ttl']) {
         expect(await among(file, said, ...names), file).toEqual(names);
     }
