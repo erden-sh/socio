@@ -65,6 +65,7 @@ import {
 import type { FilterOp } from '@socio/shared/dataset-query/operators';
 import {
     specSegments,
+    type BaseMeasure,
     type DateBucket,
     type DerivedMeasure,
     type ExactGroup,
@@ -234,6 +235,8 @@ export interface Plan {
     baseMeasures: number[];
     /** A page's rows end with this many sort values (`CompileInput.page`). */
     orderTerms?: number;
+    /** The rows behind these base measures (`FigureMeasures.behind`). */
+    behind?: string[];
 }
 
 export interface CompiledSpec {
@@ -392,7 +395,8 @@ class Compiler {
             (name) => casts.get(name),
         );
         this.segments = specSegments(this.spec);
-        this.measures = this.spec.measures ?? [];
+        const behind = input.figure?.behind?.measures;
+        this.measures = (this.spec.measures ?? []).filter((m) => !behind || ('op' in m && behind.includes(m.name)));
         for (const m of this.measures) {
             this.byName.set(m.name, m);
         }
@@ -820,6 +824,9 @@ class Compiler {
     // Compile ------------------------------------------------------------------------
 
     compile(): CompiledSpec {
+        if (this.input.figure?.behind) {
+            return this.compileBehind(this.input.figure.behind.limit);
+        }
         return this.aggregate ? this.compileAggregate() : this.compileRows();
     }
 
@@ -861,14 +868,17 @@ class Compiler {
         }
     }
 
-    private head(where: string) {
+    /** `keyed`: with each row's key. */
+    private head(where: string, keyed = true) {
         const t = identifier(this.input.table.name, 'table');
         const keys = this.keyColumns();
         const rowid = this.input.page?.rowid;
         // A page goes by the table's rowid alias: a column may be named rowid.
         const keyCols = keys.length
             ? keys.map((k, i) => `t.${identifier(k, 'column')} AS k${i}`)
-            : [`${rowid ? `t.${identifier(rowid, 'column')}` : this.d.rowKey} AS k0`];
+            : keyed
+              ? [`${rowid ? `t.${identifier(rowid, 'column')}` : this.d.rowKey} AS k0`]
+              : [];
         if (keys.length && rowid) {
             keyCols.push(`t.${identifier(rowid, 'column')} AS k_r`);
         }
@@ -916,6 +926,24 @@ class Compiler {
 
     // A view: rows ----------------------------------------------------------------------
 
+    /** The fields a row shows, in column order. */
+    private shownFields(): SpecField[] {
+        const shown = [...this.input.fields.values()].filter(
+            (f) => f.nameable && f.kind !== 'blob' && f.baseKind !== 'blob',
+        );
+        for (const f of shown) {
+            this.refs.raw(f.name);
+        }
+        return shown;
+    }
+    private shownColumns(shown: SpecField[]): string[] {
+        return shown.map((f) => {
+            const raw = this.refs.raw(f.name);
+            const cell = this.d.shown(raw, this.refs.typeOf(f.name));
+            return cell === raw ? raw : `${cell} AS ${raw}`;
+        });
+    }
+
     private compileRows(): CompiledSpec {
         const spec = this.spec;
         const span = this.input.page;
@@ -926,12 +954,7 @@ class Compiler {
             // A filter is 1 or 0, never null: NOT leaves out exactly its rows.
             ...(span?.skip ? [`NOT ${this.filter(span.skip)}`] : []),
         ]);
-        const shown = [...this.input.fields.values()].filter(
-            (f) => f.nameable && f.kind !== 'blob' && f.baseKind !== 'blob',
-        );
-        for (const f of shown) {
-            this.refs.raw(f.name);
-        }
+        const shown = this.shownFields();
         this.timeColumns();
         const range = spec.window ? windowRange(spec.window, this.today) : null;
         this.setSpan(this.wholeSpan() ? { from: null, to: null } : (range ?? { from: null, to: null }));
@@ -963,13 +986,7 @@ class Compiler {
         }
         const select = [
             ...(keys.length ? keys.map((_, i) => `k${i}`) : ['k0']),
-            ...(page?.keysOnly
-                ? []
-                : shown.map((f) => {
-                      const raw = this.refs.raw(f.name);
-                      const cell = this.d.shown(raw, this.refs.typeOf(f.name));
-                      return cell === raw ? raw : `${cell} AS ${raw}`;
-                  })),
+            ...(page?.keysOnly ? [] : this.shownColumns(shown)),
             ...groups.map((_, i) => `c_g${i}`),
             ...segmentCols.map((_, i) => `c_s${this.segments.findIndex((s) => s.name === segmentCols[i]!.name)}`),
             ...(page ? [] : ['count(*) OVER () AS c_n']),
@@ -1012,6 +1029,86 @@ class Compiler {
                 verified: false,
                 baseMeasures: [],
                 ...(page ? { orderTerms: order.length } : {}),
+            },
+        };
+    }
+
+    /**
+     * The rows behind a figure (`FigureMeasures.behind`): its query's own
+     * dates, filter and narrowing, and of those the rows one of its measures
+     * takes, verified as it needs them. Those that bring it something first.
+     */
+    private compileBehind(limit: number): CompiledSpec {
+        const { spec, d } = this;
+        const where = and([...(spec.filter ? [this.filter(spec.filter)] : []), ...this.exactConditions()]);
+        const shown = this.shownFields();
+        this.timeColumns();
+        const range = spec.window ? windowRange(spec.window, this.today) : null;
+        this.setSpan(this.wholeSpan() ? { from: null, to: null } : (range ?? { from: null, to: null }));
+        this.setNear(range ?? { from: null, to: null });
+        this.measureColumns();
+        const verified = this.hasVerified();
+        const measures = this.measures.filter((m): m is BaseMeasure => 'op' in m);
+        const exact = measures.map((m, i) => {
+            const sums = m.field && m.op !== 'count' && m.op !== 'count_distinct';
+            const digits = sums && d.exactOf?.(this.refs.raw(m.field!), this.refs.typeOf(m.field!));
+            return sums ? digits || `c_val${i}` : '1';
+        });
+        const taken = measures.map((_, i) => and([`c_in${i}`, ...(verified ? [`c_ok${i}`] : [])]));
+        const brings = or(measures.map((_, i) => and([taken[i]!, `c_val${i} IS NOT NULL`])));
+        const [only] = measures;
+        const extreme = measures.length === 1 && (only!.op === 'min' || only!.op === 'max') ? only!.op : undefined;
+        // By the amount as it is stored where `c_val0` rounds it: `q4`'s own column, not the rounded one shown under its name.
+        const amount = extreme && exact[0] !== 'c_val0' ? `q4.${this.refs.raw(only!.field!)}` : 'c_val0';
+        const keys = this.keyColumns();
+        // An analytical table's rows have no key, and numbering them all would only cost time.
+        const key = keys.length ? keys.map((_, i) => `k${i}`) : d.engine === 'sqlite' ? ['k0'] : [];
+        const order = [
+            '(CASE WHEN c_has THEN 0 ELSE 1 END)',
+            ...(extreme ? [`${amount}${extreme === 'max' ? ' DESC' : ''}`] : []),
+            ...(this.timeFields().length ? ['c_t DESC'] : []),
+            ...this.timeFields().flatMap((name) => this.fieldSort(name, 'desc')),
+            ...key,
+        ];
+        // How many there are: DuckDB counts them by themselves, since beside the rows it would hold every
+        // column of each of them; SQLite beside the rows, since it would read the table twice.
+        const apart = d.engine === 'duckdb';
+        const select = [
+            ...key,
+            ...this.shownColumns(shown),
+            ...measures.flatMap((_, i) => [
+                `CASE WHEN ${taken[i]} THEN 1 ELSE 0 END AS c_y${i}`,
+                `CASE WHEN ${taken[i]} AND c_val${i} IS NOT NULL THEN ${exact[i]} END AS c_a${i}`,
+            ]),
+            ...(apart
+                ? ['c_n', 'c_c']
+                : ['count(*) OVER () AS c_n', 'count(CASE WHEN c_has THEN 1 END) OVER () AS c_c']),
+        ];
+        const head = this.head(where, !!key.length);
+        const from = apart
+            ? 'q4, (SELECT count(*) AS c_n, count(CASE WHEN c_has THEN 1 END) AS c_c FROM q4) AS n'
+            : 'q4';
+        const sql = `WITH ${head.join(',\n')},\nq4 AS ${apart ? 'NOT MATERIALIZED ' : ''}(SELECT *, ${brings} AS c_has FROM q3 WHERE ${and([this.inRange(range), or(taken)])})\nSELECT ${select.join(', ')} FROM ${from} ORDER BY ${order.map(d.orderTerm).join(', ')} LIMIT ${this.b.bind(limit)}`;
+        return {
+            sql,
+            params: this.b.params,
+            plan: {
+                mode: 'rows',
+                engine: d.engine,
+                today: this.today,
+                timeZone: this.zone,
+                sourceRange: range ?? { from: null, to: null },
+                fields: shown.map((f) => ({ name: f.name, kind: f.kind, ...unitOf(f) })),
+                keys,
+                groups: [],
+                measures: [],
+                windows: range ? [{ label: windowLabel(spec.window!), range }] : [],
+                comparison: false,
+                totals: true,
+                subtotals: false,
+                verified,
+                baseMeasures: [],
+                behind: measures.map((m) => m.name),
             },
         };
     }

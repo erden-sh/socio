@@ -222,7 +222,15 @@ function UnverifiedTag({ testID }: { testID: string }) {
  * don't wrap either), so a narrow column never breaks a word in the middle; its Unverified tag goes
  * under it, so the tag never squeezes the name (#349).
  */
-function RowLabel(props: { label: string; variant: 'subheadline' | 'footnote'; unverified: boolean; testID: string }) {
+function RowLabel(props: {
+    label: string;
+    variant: 'subheadline' | 'footnote';
+    /** Its period isn't whole: an asterisk, which a screen reader says as a word. */
+    partial: boolean;
+    unverified: boolean;
+    testID: string;
+}) {
+    const say = useSay();
     return (
         <View className="min-w-0 flex-1 items-start">
             <Text
@@ -231,8 +239,11 @@ function RowLabel(props: { label: string; variant: 'subheadline' | 'footnote'; u
                 ellipsizeMode="tail"
                 className="self-stretch"
                 testID={`${props.testID}-label`}
+                accessibilityLabel={
+                    props.partial ? say(dashboards('table.partial-row', { label: props.label })) : undefined
+                }
             >
-                {props.label}
+                {props.partial ? `${props.label}*` : props.label}
             </Text>
             {props.unverified ? <UnverifiedTag testID={`${props.testID}-unverified`} /> : null}
         </View>
@@ -299,6 +310,7 @@ function Detail(props: { detail: DetailView; name: string; row: string; actions:
                         <RowLabel
                             label={row.label}
                             variant="footnote"
+                            partial={row.partial}
                             unverified={row.unverified}
                             testID={`dashboard-detail-${props.name}-${row.key}`}
                         />
@@ -363,7 +375,8 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
                                 />
                             ) : null}
                             <RowLabel
-                                label={row.partial ? `${row.label}*` : row.label}
+                                label={row.label}
+                                partial={row.partial}
                                 variant="subheadline"
                                 unverified={row.unverified}
                                 testID={`dashboard-row-${name}-${row.key}`}

@@ -171,6 +171,7 @@ export const DUCKDB: Dialect = {
     rowKey: 'row_number() OVER ()',
     // Decimals as numbers, as SQLite answers them, never DuckDB's exact text.
     shown: (c, type) => (type === 'DECIMAL' || type === 'NUMERIC' ? `CAST(${c} AS DOUBLE)` : c),
+    exactOf: (c, type) => (type === 'DECIMAL' || type === 'NUMERIC' ? `CAST(${c} AS VARCHAR)` : undefined),
     numberOf(c, type) {
         if (type === 'INTEGER' || type === 'REAL') {
             return c;
