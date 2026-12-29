@@ -129,14 +129,12 @@ function List({ read, answer, first }: { read: ExplainedRead; answer: ExplainedR
             next.current = undefined;
         }
     }, [shown]);
-    const { rows, truncated } = answer;
+    const { rows, truncated, total } = answer;
     const amounts = rows.some((row) => rowAmounts(read, row).length > 0);
     if (!rows.length) {
         return <p className="explain-quiet">{t('dashboards:explain.rows.none')}</p>;
     }
     const counted = rows.filter((row) => row.counted).length;
-    // The server may not say how many there are in all.
-    const total = answer.total as ExplainedRows['total'] | undefined;
     const value = formatExact(read.value, unitColumn(read.unit));
     // Of all there are: the rows without an amount come last, so a list that is cut may show none.
     const without = !amounts ? 0 : truncated ? (total ? total.rows - total.counted : 0) : rows.length - counted;
