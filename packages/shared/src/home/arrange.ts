@@ -106,6 +106,8 @@ export function arrangeHome(layout: HomeLayout, ops: readonly HomeOp[]): HomeArr
         // isn't known here: before a move there, each gets a place below the rest.
         const moving = op.op === 'move' && layout.mode === 'canvas' && !!canvas?.length;
         const filled: string[] = [];
+        // What a refusal goes back to.
+        const start = { boxed, canvas };
         if (moving) {
             const has = new Set(canvas!.map((one) => one.id));
             const unplaced = boxed.filter(
@@ -113,7 +115,7 @@ export function arrangeHome(layout: HomeLayout, ops: readonly HomeOp[]): HomeArr
             );
             const x = Math.min(...canvas!.map((one) => one.x));
             let y = Math.max(...canvas!.map((one) => one.y + one.h)) + CANVAS_GAP;
-            if (unplaced.length && !holds(y + unplaced.length * (CANVAS_HEIGHT + CANVAS_GAP))) {
+            if (unplaced.length && !holds(y + (unplaced.length - 1) * (CANVAS_HEIGHT + CANVAS_GAP))) {
                 refused.push({ op, why: 'no-room' });
                 continue;
             }
@@ -151,7 +153,7 @@ export function arrangeHome(layout: HomeLayout, ops: readonly HomeOp[]): HomeArr
                         ? Math.min(...others.map((o) => o.y)) - mine.h - CANVAS_GAP
                         : Math.max(...others.map((o) => o.y + o.h)) + CANVAS_GAP;
                 if (!holds(y)) {
-                    boxed = was.boxed;
+                    ({ boxed, canvas } = start);
                     refused.push({ op, why: 'no-room' });
                     continue;
                 }
@@ -160,6 +162,7 @@ export function arrangeHome(layout: HomeLayout, ops: readonly HomeOp[]): HomeArr
             }
         }
         if (op.op !== 'remove' && sameHome(clean(was), clean({ boxed, canvas }))) {
+            ({ boxed, canvas } = start);
             refused.push({ op, why: 'unchanged' });
             continue;
         }

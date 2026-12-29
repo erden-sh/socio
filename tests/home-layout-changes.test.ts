@@ -288,3 +288,20 @@ test.each([
     const at = places.find((one) => one.id === id)!.y;
     expect(to === 'top' ? at < Math.min(...rest) : at > Math.max(...rest)).toBe(true);
 });
+
+test('a refused canvas move leaves the canvas as it was, whatever else applied', () => {
+    const page = defaultHomeLayout();
+    // Everything sits so low that there is no room under it for the blocks without a place.
+    const layout: HomeLayout = {
+        ...page,
+        mode: 'canvas',
+        canvas: [{ id: 'waiting', x: 0, y: 9_700, w: 480, h: 240 }],
+    };
+    const result = arrangeHome(layout, [
+        { op: 'width', place: 'waiting', columns: 8 },
+        { op: 'move', place: 'resume', to: 'bottom' },
+    ]);
+    expect(result.refused).toMatchObject([{ why: 'no-room' }]);
+    expect(result.layout.canvas).toEqual([{ id: 'waiting', x: 0, y: 9_700, w: 640, h: 240 }]);
+    expect(result.touched).toEqual(['waiting']);
+});
