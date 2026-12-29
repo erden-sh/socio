@@ -255,6 +255,10 @@
         "label": "Emails · Sign-in and account email",
         "where": "The emails Socio sends about the reader's account: sign-in links and codes, links to open the workspace in the app, password resets, invitations, confirming an email address, and the notices and codes for adding Google or Apple sign-in."
     },
+    "erden": {
+        "label": "Erden projects",
+        "where": "The Erden page: the projects that say what a workspace’s words and numbers mean, and what a check of one found: problems, and notes on what the check passed over."
+    },
     "errors.access": {
         "label": "Errors · Admin only",
         "where": "The message shown when a member asks for something only admins may do, in Settings, Platform, Spaces, People and other admin screens, as a toast or inline error."
