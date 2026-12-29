@@ -274,6 +274,51 @@ describe('an unsaved dashboard, tried', () => {
         expect(await codes(f.dashboards.preview('alice', naming('gross_sales')))).toEqual(onPage);
         expect(onPage.join()).not.toContain('metric_missing');
     });
+
+    it('gives no figure to who loses metrics while it is read, saved or not', async () => {
+        const f = await fixture(paid);
+        await published(f, flow(f.sales));
+        const region = { metric: 'gross_sales', window, groupBy: ['region'] };
+        const table = {
+            type: 'table',
+            title: 'Regions',
+            query: region,
+            label: { column: 'region', label: 'Region' },
+            columns: [{ column: 'gross_sales' }],
+            detail: { query: { metric: 'gross_sales', window, bucket: 'day' } },
+        };
+        const { id } = (await create(f, dashboard({ one: table }, { metrics: { gross_sales: { version: 1 } } })))
+            .dashboard;
+        const real = f.specs.run;
+        const during = async (ask: () => Promise<unknown>) => {
+            f.flag.on = true;
+            let reads = 0;
+            f.specs.run = async (...asked) => {
+                const answer = await real(...asked);
+                reads++;
+                f.flag.on = false;
+                return answer;
+            };
+            const error = await ask().then(
+                (answer) => answer,
+                (e: unknown) => e,
+            );
+            f.specs.run = real;
+            expect(reads).toBeGreaterThan(0);
+            return error;
+        };
+        const gone = { status: 404, message: 'There is no such dashboard.' };
+        expect(await during(() => f.dashboards.run('alice', id, {}))).toMatchObject(gone);
+        for (const row of ['["West"]', '["Nowhere"]']) {
+            expect(await during(() => f.dashboards.detail('alice', id, { block: 'one', row }))).toMatchObject(gone);
+        }
+        const explained = () => f.dashboards.explain('alice', id, { block: 'one', metric: 'gross_sales' });
+        expect(await during(explained)).toMatchObject(gone);
+        const unsaved = () => f.dashboards.preview('alice', naming('gross_sales'));
+        const refusedNow = await during(unsaved);
+        expect(refusedNow).toMatchObject({ code: 'dashboards.invalid' });
+        expect(refusedNow).toEqual(await unsaved().catch((e: unknown) => e));
+    });
 });
 
 it('keeps an archived metric where it was, and takes it nowhere new', async () => {

@@ -1335,7 +1335,7 @@ export class Dashboards {
             version: d.version,
             params: values,
             timeZone: dashboardTimeZone(def, ctx),
-            blocks: metrics ? await this.stillShown(who, def, d, blocks) : blocks,
+            blocks: metrics ? this.stillShown(def, blocks, await this.afterReads(who, d)) : blocks,
             checks,
             ...this.draftsOf(who, used),
             at,
@@ -1343,16 +1343,29 @@ export class Dashboards {
     }
 
     /**
-     * The answers of a run over metrics, once it has read them. A figure is in the
-     * unit its metric was saved with: one that changed, or went, while it ran isn't shown.
+     * How the metrics of `d` run once its reads are done: a unit, or an access, that
+     * changed meanwhile gives no figure. One who lost metrics altogether is answered
+     * as they are from then on: by `refuse`, or as if the dashboard weren't there.
      */
-    private async stillShown(
+    private async afterReads(
         who: string | DataReader,
-        def: ReadDefinition,
         d: Pick<StoredDashboard, 'definition' | 'metrics'>,
+        refuse: () => unknown = () => undefined,
+    ): Promise<MetricRuns | undefined> {
+        const { metrics } = await this.readable(who, d);
+        if (!this.hasMetrics(readerOf(who).userId)) {
+            refuse();
+            throw notFound();
+        }
+        return metrics;
+    }
+
+    /** A run's answers, but for the blocks whose metrics `after` refuses. */
+    private stillShown(
+        def: ReadDefinition,
         blocks: DashboardRunResponse['blocks'],
-    ): Promise<DashboardRunResponse['blocks']> {
-        const { metrics: after } = await this.readable(who, d);
+        after: MetricRuns | undefined,
+    ): DashboardRunResponse['blocks'] {
         return Object.fromEntries(
             Object.entries(blocks).map(([name, answer]) => {
                 const now = after?.get(blockSource(def as DashboardDefinition, name)!.block);
@@ -1421,11 +1434,12 @@ export class Dashboards {
             signal: how.signal,
             metrics: reading?.metrics,
         });
+        const after = saved && (await this.afterReads(who, saved, () => this.inline(who, input, onPage)));
         return {
             schema: DASHBOARDS_SCHEMA,
             params: values,
             timeZone: dashboardTimeZone(def, ctx),
-            blocks: saved ? await this.stillShown(who, def, saved, blocks) : blocks,
+            blocks: saved ? this.stillShown(def, blocks, after) : blocks,
             checks,
             ...this.draftsOf(who, reading?.used),
             at,
@@ -1514,8 +1528,7 @@ export class Dashboards {
                 how,
             ),
         );
-        // As `run` checks after its reads: a unit, or an access, that changed meanwhile gives no figure.
-        const after = (await this.readable(who, d)).metrics?.get(source.block);
+        const after = (await this.afterReads(who, d))?.get(source.block);
         return answered(after && 'status' in after ? after : answer);
     }
 
@@ -1532,8 +1545,7 @@ export class Dashboards {
     ): Promise<DashboardDetailResponse> {
         const { d, def, metrics, values, ctx } = await this.runnable(who, id, body.params);
         const answer = await this.rowDetail(who, def, values, ctx, body, metrics, signal);
-        // As `run` checks after its reads: a unit, or an access, that changed meanwhile gives no figure.
-        const after = metrics && (await this.readable(who, d)).metrics;
+        const after = metrics && (await this.afterReads(who, d));
         const parts = [blockSource(def as DashboardDefinition, body.block)!.block, `${body.block}.detail`];
         const refused = parts.flatMap((part) => {
             const now = after?.get(part);
