@@ -20,6 +20,11 @@ export interface MetricNamespaces {
     vocabulary: string;
 }
 
+/** A metric to write, with its version where two versions of one metric are written: a ratio may divide them. */
+export interface VersionedMetric extends ResolvedMetric {
+    version?: number;
+}
+
 const CLASSES: Record<MetricKind, string> = {
     flow: 'an:Flow',
     balance: 'an:Balance',
@@ -55,8 +60,12 @@ function iri(text: string): string {
     return `<${text}>`;
 }
 
-/** The metrics as one Turtle file, in the order of their names. */
-export function metricsTurtle(metrics: readonly ResolvedMetric[], ns: MetricNamespaces): string {
+/**
+ * The metrics as one Turtle file, in the order of their names. Where one metric
+ * is there in two versions, each is named with its version (`refunds-v2`, which
+ * no metric's own name can be).
+ */
+export function metricsTurtle(metrics: readonly VersionedMetric[], ns: MetricNamespaces): string {
     if (!/^[a-z][a-z0-9_]*$/.test(ns.prefix) || ns.prefix === 'an' || ns.prefix === 'rdfs') {
         throw new Error('A prefix is lowercase letters, digits and _, and not "an" or "rdfs".');
     }
@@ -66,6 +75,12 @@ export function metricsTurtle(metrics: readonly ResolvedMetric[], ns: MetricName
         }
         return `${ns.prefix}:${name}`;
     };
+    const versions = new Map<string, Set<number | undefined>>();
+    for (const { definition, version } of metrics) {
+        versions.set(definition.metric, (versions.get(definition.metric) ?? new Set()).add(version));
+    }
+    const pinned = (name?: string, version?: number) =>
+        named(name) + (version !== undefined && (versions.get(name ?? '')?.size ?? 0) > 1 ? `-v${version}` : '');
     const prefixes: Array<[string, string]> = [
         [ns.prefix, ns.metrics],
         ['an', ns.vocabulary],
@@ -73,21 +88,28 @@ export function metricsTurtle(metrics: readonly ResolvedMetric[], ns: MetricName
     ];
     const seen = new Set<string>();
     const blocks = [...metrics]
-        .sort((a, b) => (a.definition.metric < b.definition.metric ? -1 : 1))
-        .map(({ definition, unit }) => {
+        .sort((a, b) =>
+            a.definition.metric === b.definition.metric
+                ? (a.version ?? 0) - (b.version ?? 0)
+                : a.definition.metric < b.definition.metric
+                  ? -1
+                  : 1,
+        )
+        .map(({ definition, unit, version }) => {
             const { metric, label, meaning, kind, basis: _, comparedBecause, ...rest } = definition;
-            if (seen.has(metric)) {
+            const subject = pinned(metric, version);
+            if (seen.has(subject)) {
                 throw new Error(`Two metrics are named "${metric}".`);
             }
-            seen.add(metric);
+            seen.add(subject);
             const lines = [
-                `${named(metric)} a ${CLASSES[kind]}`,
+                `${subject} a ${CLASSES[kind]}`,
                 `rdfs:label ${turtleString(label)}`,
                 `an:meaning ${turtleString(meaning)}`,
                 ...(kind === 'ratio'
                     ? [
-                          `an:numerator ${named(rest.numerator?.metric)}`,
-                          `an:denominator ${named(rest.denominator?.metric)}`,
+                          `an:numerator ${pinned(rest.numerator?.metric, rest.numerator?.version)}`,
+                          `an:denominator ${pinned(rest.denominator?.metric, rest.denominator?.version)}`,
                       ]
                     : []),
                 ...(comparedBecause === undefined ? [] : [`an:comparedBecause ${turtleString(comparedBecause)}`]),
