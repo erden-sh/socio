@@ -5,7 +5,9 @@
 # table by region; a region's row opens to its categories (POST detail).
 # The settings sheet changes Basis to Accrual and the dashboard runs again
 # with it. "Team sales" shows its Payouts block as one Ada can't read
-# (no_access) beside the orders' blocks. dashboards-offline.yaml goes on
+# (no_access) beside the orders' blocks. Her draft "Ideas" is published and
+# returned to draft, so a rerun finds it a draft; "Space orders" says who would lose it;
+# "Order quality" can't be published, its failing check listed. dashboards-offline.yaml goes on
 # from here with the servers stopped.
 appId: ${APP_ID}
 name: dashboards
@@ -146,3 +148,119 @@ name: dashboards
 - assertVisible:
     text: '.*can’t read payouts.*'
 - takeScreenshot: dashboards-no-access
+# The draft "Ideas", in no Space: Publish asks first (Cancel keeps it a draft), then Return to draft from ⋯.
+- runFlow: common/back.yaml
+- extendedWaitUntil:
+    visible:
+      text: '.*Ideas.*'
+    timeout: 30000
+- tapOn:
+    text: '.*Ideas.*'
+- extendedWaitUntil:
+    visible:
+      id: dashboard-publish
+    timeout: 30000
+- assertVisible:
+    id: dashboard-draft
+- tapOn:
+    id: dashboard-publish
+- extendedWaitUntil:
+    visible:
+      text: 'Publish this dashboard\?'
+    timeout: 30000
+- assertVisible:
+    text: '.*Only you will see it.*'
+- takeScreenshot: dashboards-publish-asks
+- tapOn: 'Cancel'
+- assertVisible:
+    id: dashboard-draft
+- tapOn:
+    id: dashboard-publish
+- extendedWaitUntil:
+    visible:
+      text: 'Publish this dashboard\?'
+    timeout: 30000
+# The dialog's Publish, not the screen's above it.
+- tapOn:
+    text: '(?i)^Publish$'
+    below:
+      text: '.*Only you will see it.*'
+- extendedWaitUntil:
+    notVisible:
+      id: dashboard-draft
+    timeout: 30000
+- takeScreenshot: dashboards-published
+- tapOn: 'More actions'
+- extendedWaitUntil:
+    visible: 'Return to draft'
+    timeout: 5000
+- takeScreenshot: dashboards-menu
+- tapOn: 'Return to draft'
+- extendedWaitUntil:
+    visible:
+      text: 'Return to draft\?'
+    timeout: 30000
+- assertVisible:
+    text: '.*Nobody loses access.*'
+- takeScreenshot: dashboards-draft-asks
+- tapOn:
+    text: '(?i)^Return to draft$'
+- extendedWaitUntil:
+    visible:
+      id: dashboard-draft
+    timeout: 30000
+# "Space orders", Ada's own in the Space: ⋯ asks, naming who loses access; Cancel keeps it.
+- runFlow: common/back.yaml
+- extendedWaitUntil:
+    visible:
+      text: '.*Space orders.*'
+    timeout: 30000
+- tapOn:
+    text: '.*Space orders.*'
+- extendedWaitUntil:
+    visible:
+      id: dashboard-tile-kpis-0-value
+    timeout: 30000
+- tapOn: 'More actions'
+- extendedWaitUntil:
+    visible: 'Unshare from A only'
+    timeout: 5000
+- tapOn: 'Unshare from A only'
+- extendedWaitUntil:
+    visible:
+      text: '.*2 people lose access: everyone in A only except you.*'
+    timeout: 30000
+- takeScreenshot: dashboards-unshare-asks
+- tapOn: 'Cancel'
+# "Order quality": its blocking check fails, so Publish lists it with its figures and it stays a draft.
+- runFlow: common/back.yaml
+- extendedWaitUntil:
+    visible:
+      text: '.*Order quality.*'
+    timeout: 30000
+- tapOn:
+    text: '.*Order quality.*'
+- extendedWaitUntil:
+    visible:
+      id: dashboard-publish
+    timeout: 30000
+- tapOn:
+    id: dashboard-publish
+- extendedWaitUntil:
+    visible:
+      text: '.*Everyone in A only will see it.*'
+    timeout: 30000
+- takeScreenshot: dashboards-publish-space-asks
+- tapOn:
+    text: '(?i)^Publish$'
+    below:
+      text: '.*Everyone in A only will see it.*'
+- extendedWaitUntil:
+    visible:
+      id: dashboard-not-published
+    timeout: 30000
+- assertVisible:
+    text: '.*Failed. 730 rows checked, 7 unmatched.*'
+- assertVisible:
+    id: dashboard-draft
+- takeScreenshot: dashboards-failing-checks

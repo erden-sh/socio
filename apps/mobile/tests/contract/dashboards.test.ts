@@ -224,6 +224,11 @@ describe.skipIf(seeded === undefined)('dashboards against a seeded server', () =
             const row = (await copies.readList())?.list.dashboards.find((item) => item.id === seeded!.draftId);
             expect(row?.status).toBe(status);
         }
+        // A version the person wasn't asked about is never published.
+        const behind = await source.act(seeded!.draftId, 'publish', 1).catch((e: unknown) => e);
+        expect(behind).toMatchObject({ kind: 'refused', code: DASHBOARD_ROUTE_CODES.conflict });
+        await reader.refresh();
+        expect(reader.state().dashboard?.dashboard.status).toBe('draft');
         // Ada isn't the owner of the Space's one: she may do neither, and the server says so.
         const team = await source.read(seeded!.spaceDashboardId, null);
         const shared = team.status === 'fresh' ? team.response.dashboard : null;

@@ -48,6 +48,9 @@ test('Fit shows the whole of a wide or tall canvas', () => {
     for (const all of [
         { x: -500, y: 0, w: 2000, h: 300 },
         { x: 0, y: -400, w: 300, h: 2000 },
+        // As far apart as a stored layout may be.
+        { x: -10_000, y: 0, w: 30_000, h: 300 },
+        { x: 0, y: -10_000, w: 300, h: 30_000 },
     ]) {
         const { x, y, z } = fitCamera(all, 960, 700);
         expect(z).toBeLessThan(0.55);
@@ -140,6 +143,52 @@ describe('saving, one change at a time', () => {
         answers.shift()!();
         await settle();
         expect([store.state, store.layout]).toEqual(['newer', null]);
+    });
+
+    test('a later version adopted while a conflict is read stays protected', async () => {
+        let answer = () => {};
+        const store = new LayoutStore(
+            undefined,
+            {
+                save: async () => {
+                    throw Object.assign(new Error('stale'), { code: 'workspace.home_layout_conflict' });
+                },
+                read: () => new Promise((_, reject) => (answer = () => reject(new Error('offline')))),
+                settled: () => {},
+            },
+            () => {},
+        );
+        store.commit(moveFirst('upcoming'));
+        await settle();
+        store.adopt(newer(9, { ...defaultHomeLayout(), version: 2 } as unknown as HomeLayout));
+        answer();
+        await settle();
+        expect(store.state).toBe('newer');
+    });
+
+    test('changes made by one person are never sent after another signs in', async () => {
+        let epoch = 1;
+        const sent: number[] = [];
+        let answer = () => {};
+        const store = new LayoutStore(
+            undefined,
+            {
+                save: (revision, layout) => {
+                    sent.push(revision);
+                    return new Promise((resolve) => (answer = () => resolve(newer(revision + 1, layout))));
+                },
+                read: async () => undefined,
+                settled: () => {},
+                epoch: () => epoch,
+            },
+            () => {},
+        );
+        store.commit(moveFirst('upcoming'));
+        store.commit(moveFirst('resume'));
+        epoch = 2;
+        answer();
+        await settle();
+        expect(sent).toEqual([0]);
     });
 
     test('a change the server refuses as it is doesn’t hold up what follows', async () => {

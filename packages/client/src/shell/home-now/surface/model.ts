@@ -11,6 +11,7 @@ import { rebaseHome, sameHome, type HomeChange } from '@socio/shared/home/rebase
 import type { UserPreferences } from '@socio/shared/voice/dictation';
 
 import { api } from '../../../lib/api';
+import { ownerEpoch } from '../../owner';
 
 import { LayoutStore } from './store';
 
@@ -80,6 +81,7 @@ export function useLayoutDoc(stored: StoredHomeLayout | undefined, onSettled: ()
                         api<StoredHomeLayout>('/home/layout', 'PUT', { expectedRevision, layout }),
                     read: async () => (await api<UserPreferences>('/preferences')).home,
                     settled: onSettled,
+                    epoch: ownerEpoch,
                 },
                 redraw,
             ),
