@@ -7,6 +7,8 @@
  * sample was tried (the server was down). It is never filled in afterwards.
  */
 import type { FieldKind } from '../dataset-query/kinds.js';
+import type { SpecCell } from '../dataset-query/result.js';
+import type { MeasureExpr, QueryMeasure } from '../dataset-query/spec.js';
 
 /** The bounds of a day's samples. */
 export const METRIC_SAMPLE_LIMITS = {
@@ -21,7 +23,7 @@ export const METRIC_SAMPLE_LIMITS = {
 /**
  * How a sample went. Only `taken` has a figure; the others say why there is none:
  * - `too_many_groups`: a split with more than `METRIC_SAMPLE_LIMITS.groups` groups.
- * - `other_values`: a split with a value that isn't one of its field's choices, which may be a name or free text.
+ * - `other_values`: a split with a value that isn't one of its field's choices, which may be a name or free text, of a figure that doesn't add up (`addedUp`).
  * - `unit_changed`: what its columns hold changed since the version was published.
  * - `owner_left`: it is read as its owner, who is no longer an active person.
  * - `owner_no_access`: its owner can't read its data any more.
@@ -63,4 +65,91 @@ export function sampleSplits(
         sampled += 1;
         return sampled > METRIC_SAMPLE_LIMITS.splits ? { field, why: 'too_many_splits' } : { field };
     });
+}
+
+/** A number, and how far it may be from what the query would give for all the rows at once. */
+interface Near {
+    n: number;
+    off: number;
+}
+/** Twice what one step of arithmetic may round by. */
+const rounding = (size: number) => 2 * Number.EPSILON * size;
+/** Close enough to keep: within a billionth of itself, or a millionth, and not past what a number holds exactly. */
+const isClose = ({ n, off }: Near) =>
+    Math.abs(n) <= Number.MAX_SAFE_INTEGER && off <= Math.max(1e-6, Math.abs(n) * 1e-9);
+
+/** Amounts added up with what each step rounds away added back, as both engines do. */
+function sumOf(amounts: readonly number[]): Near {
+    let [sum, lost, size] = [0, 0, 0];
+    for (const n of amounts) {
+        const next = sum + n;
+        lost += Math.abs(sum) >= Math.abs(n) ? sum - next + n : n - next + sum;
+        sum = next;
+        size += Math.abs(n);
+    }
+    // Each amount is a group's sum, rounded already: the larger they are, the more is lost where they cancel out.
+    return { n: sum + lost, off: size > Number.MAX_SAFE_INTEGER ? Infinity : rounding(size) };
+}
+
+/** What an expression comes to, step by step as a query works it out. */
+function near(expr: MeasureExpr, amountOf: (measure: string) => Near): Near {
+    if (typeof expr !== 'object') {
+        return typeof expr === 'string' ? amountOf(expr) : { n: expr, off: 0 };
+    }
+    const [op, args] = Object.entries(expr)[0] as [string, MeasureExpr[]];
+    return args
+        .map((arg) => near(arg, amountOf))
+        .reduce((a, b) => {
+            const [x, y] = [Math.abs(a.n), Math.abs(b.n)];
+            const [n, off] =
+                op === 'add' || op === 'sub'
+                    ? [op === 'add' ? a.n + b.n : a.n - b.n, a.off + b.off]
+                    : op === 'mul'
+                      ? [a.n * b.n, x * b.off + y * a.off]
+                      : [a.n / b.n, (a.off + (x / y) * b.off) / y];
+            return { n, off: off + rounding(Math.abs(n)) };
+        });
+}
+
+/**
+ * Several groups' rows of a level's own query as the one row it would give for
+ * them together: each sum and count added up, then what is worked out from those.
+ * Undefined where that can't be told: a measure that is neither a sum nor a count,
+ * amounts that come as text, or ones so large beside what they come to that
+ * rounding may show in it (`isClose`).
+ */
+export function addedUp(
+    rows: ReadonlyArray<Readonly<Record<string, SpecCell>>>,
+    measures: readonly QueryMeasure[],
+): Record<string, SpecCell> | undefined {
+    const all: Record<string, SpecCell> = {};
+    const sums = new Map<string, Near>();
+    const cellsOf = (name: string) => rows.map((row) => row[name] ?? null).filter((cell) => cell !== null);
+    for (const m of measures) {
+        if (!('op' in m)) {
+            continue;
+        }
+        const cells = cellsOf(m.name);
+        const numbers = cells.filter((cell) => typeof cell === 'number');
+        const sum = sumOf(numbers);
+        if ((m.op !== 'sum' && m.op !== 'count') || numbers.length < cells.length || !isClose(sum)) {
+            return undefined;
+        }
+        sums.set(m.name, sum);
+        // Nothing to add up isn't 0, as in the query.
+        all[m.name] = cells.length ? sum.n : null;
+    }
+    for (const m of measures) {
+        if ('running' in m) {
+            return undefined;
+        }
+        if ('expr' in m) {
+            const value = near(m.expr, (name) => sums.get(name) ?? { n: 0, off: Infinity });
+            if (!isClose(value)) {
+                return undefined;
+            }
+            all[m.name] = cellsOf(m.name).length ? value.n : null;
+        }
+    }
+    return all;
 }
