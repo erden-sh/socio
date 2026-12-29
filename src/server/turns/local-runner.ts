@@ -1752,9 +1752,13 @@ export class LocalAgentRunner extends AgentRunner implements RunnerShape {
         return runRefRecorder(this.db, runId, threadId);
     }
 
-    /** Where a turn keeps its tool calls' provider data, in `agent_runs.toolCallExtras`. */
+    /**
+     * Where a turn keeps its tool calls' provider data, in
+     * `agent_runs.toolCallExtras`: read back only by the same run or a
+     * later one for the same person (`runActor`).
+     */
     toolCallExtras(runId: string, threadId: string): ToolCallExtrasStore {
-        return runToolCallExtras(this.db, runId, threadId);
+        return runToolCallExtras(this.db, runId, threadId, () => this.runActor(runId));
     }
 
     /**
