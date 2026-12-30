@@ -6,6 +6,7 @@
  * against the sources' live fields as the person saving; and (12c)
  * running it as the viewer, a table row's detail included.
  */
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,6 +24,8 @@ import type {
 } from '@socio/shared/dashboards/api';
 import {
     compareCheck,
+    dashboardDefinition,
+    readDashboardDefinition,
     countCheck,
     DASHBOARD_LIMITS,
     DASHBOARD_SCHEMA_PATH as SCHEMA_PATH,
@@ -35,7 +38,7 @@ import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboar
 import { dashboardTables } from '../src/server/dashboards/infra/sqlite/schema.js';
 import { DashboardRuns } from '../src/server/dashboards/runs.js';
 
-import { V0_78_0 } from './helpers/dashboard-releases.js';
+import { unreadIn0780, V0_78_0 } from './helpers/dashboard-releases.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
 
 const cleanup: Array<() => unknown> = [];
@@ -938,15 +941,374 @@ it('answers no_access for a source the viewer can’t read, and leaves its check
     await json(f.alice(`/dashboards/${id}/publish`, 'POST'));
     // Bob reads the Space but not Alice's scratch: seeing the dashboard never grants its data.
     const run = await json<Run>(f.bob(`/dashboards/${id}/run`, 'POST', {}));
-    expect(run.blocks.kpis).toEqual({ status: 'no_access', source: 'payments' });
-    expect(run.blocks.by_kind).toEqual({ status: 'no_access', source: 'payments' });
+    expect(run.blocks.kpis).toEqual({ status: 'no_access', source: 'Totals' });
+    expect(run.blocks.by_kind).toEqual({ status: 'no_access', source: 'By kind' });
     expect(run.checks.map((c) => [c.name, c.status])).toEqual([
         ['sums_match', 'unknown'],
         ['every_kind', 'unknown'],
     ]);
-    expect(run.checks[0]!.reason).toContain('payments');
+    expect(run.checks[0]!.reason).toBe('You don’t have access to the data this check reads.');
+    expect(JSON.stringify(run)).not.toContain('payments');
     const detail = await json<Detail>(f.bob(`/dashboards/${id}/detail`, 'POST', { block: 'by_kind', row: '["card"]' }));
-    expect(detail.answer).toEqual({ status: 'no_access', source: 'payments' });
+    expect(detail.answer).toEqual({ status: 'no_access', source: 'By kind' });
+});
+
+it('sends someone who can’t read the data none of how its blocks are worked out, and lets who may change it save it whole', async () => {
+    const f = await fixture();
+    await f.seed(PAYMENTS);
+    const own = f.workspace.db
+        .prepare("SELECT id FROM data_datasets WHERE ownerUserId = 'bob' AND deletedAt IS NULL")
+        .get() as { id: string } | undefined;
+    const theirs = own?.id ?? (await json<DatasetView>(f.bob('/data/datasets', 'POST', { name: 'Bob’s' }), 201)).id;
+    const kind = { field: 'kind', op: 'is', value: 'card' };
+    const query = {
+        source: 'payments',
+        measures: [
+            { name: 'amount', op: 'sum', field: 'amount', where: kind },
+            { name: 'share', op: 'count' },
+        ],
+        groupBy: [{ field: 'kind' }],
+        filter: { all: [kind, { field: 'amount', op: 'gt', value: 12345 }] },
+        sort: [{ field: 'amount', dir: 'desc' }],
+        limit: 7,
+    };
+    const table = {
+        ...{ type: 'table', title: 'By kind of payment', description: 'What came in.', query },
+        label: { column: 'kind', label: 'Kind' },
+        columns: [{ column: 'amount', label: 'Received', show: 'share' }],
+        detail: {
+            query: { ...query, groupBy: [{ field: 'booked_on' }] },
+            label: { column: 'booked_on', label: 'Day' },
+        },
+    };
+    const definition = {
+        schema: 1,
+        title: 'Payments',
+        sources: { payments: { dataset: f.dataset.id, table: 'payments' }, notes: { dataset: theirs, table: 'notes' } },
+        layout: {
+            rows: [
+                { blocks: ['kinds', 'chart'] },
+                { blocks: ['again', 'total', 'low', 'text'] },
+                { blocks: ['checks', 'mine'] },
+            ],
+        },
+        checks: [
+            {
+                name: 'match',
+                label: 'Both sides match',
+                onFail: 'mark',
+                compare: {
+                    left: { source: 'payments', measure: { op: 'sum', field: 'amount' }, filter: kind },
+                    right: { source: 'payments', measure: { op: 'count' } },
+                },
+            },
+            {
+                name: 'few',
+                label: 'Few without a day',
+                share: { source: 'payments', of: { op: 'count' }, where: kind, max: 0.25 },
+            },
+        ],
+        blocks: {
+            kinds: table,
+            chart: {
+                type: 'bar',
+                title: 'In a chart',
+                xLabel: 'Kind',
+                x: 'kind',
+                query,
+                series: [{ column: 'amount', label: 'Received' }],
+            },
+            again: { ...table, title: 'The same again', query: { block: 'kinds' }, detail: undefined },
+            total: {
+                type: 'tiles',
+                title: 'Total',
+                query: { ...query, groupBy: undefined, sort: undefined, limit: undefined },
+                tiles: [
+                    {
+                        measure: 'amount',
+                        label: 'All of it',
+                        warnWhen: {
+                            any: [
+                                { measure: 'total.amount', lt: 98765 },
+                                { check: 'match', is: 'fail' },
+                            ],
+                        },
+                    },
+                    { measure: 'share', label: 'Beside his', warnWhen: { measure: 'mine.n', gt: 55555 } },
+                ],
+            },
+            low: {
+                type: 'callout',
+                title: 'Low',
+                tone: 'warning',
+                lead: 'This is low.',
+                visibleWhen: { measure: 'total.amount', lt: 98765 },
+            },
+            text: {
+                type: 'text',
+                title: 'About',
+                markdown: 'Checked every Monday: {{ tile.total.amount }}, {{ tile.mine.n }}.',
+            },
+            checks: { type: 'checks', title: 'Checks', checks: ['match', 'few'] },
+            // One he reads, with a line and a warning from ones he can't, and a warning of its own.
+            mine: {
+                type: 'tiles',
+                title: 'His own',
+                query: { source: 'notes', measures: [{ name: 'n', op: 'count' }] },
+                tiles: [
+                    {
+                        ...{ measure: 'n', label: 'Notes', spark: { block: 'chart', measure: 'amount' } },
+                        warnWhen: {
+                            any: [
+                                { measure: 'total.amount', gt: 98765 },
+                                { measure: 'mine.n', gt: 3 },
+                            ],
+                        },
+                    },
+                ],
+            },
+        },
+    };
+    const saved = JSON.parse(JSON.stringify(definition)) as typeof definition;
+    // Placed in the store: what a save checks isn't what this is about.
+    const id = await shared(f);
+    f.db.prepare('UPDATE dashboards SET definition=? WHERE id=?').run(JSON.stringify(saved), id);
+
+    const read = (who: typeof f.bob, form = '') => json<DashboardResponse>(who(`/dashboards/${id}${form}`));
+    const alices = await read(f.alice);
+    expect(alices.dashboard.definition).toMatchObject({ sources: saved.sources, blocks: saved.blocks });
+    expect(alices.dashboard).not.toHaveProperty('locked');
+
+    const bobs = await read(f.bob);
+    expect(bobs.dashboard.locked).toEqual(['kinds', 'chart', 'again', 'total']);
+    const run = await json<Run>(f.bob(`/dashboards/${id}/run`, 'POST', {}));
+    const list = await json<DashboardListResponse>(f.bob('/dashboards'));
+    expect(list.dashboards.find((d) => d.id === id)?.datasets).toEqual([theirs]);
+    const told = JSON.stringify([
+        bobs,
+        await read(f.bob, '?form=edit'),
+        run,
+        list,
+        await json(f.bob(`/dashboards/${id}/versions`)),
+    ]);
+    for (const word of [
+        f.dataset.id,
+        '"payments"',
+        '"kind"',
+        '"amount"',
+        'card',
+        '12345',
+        '98765',
+        '55555',
+        'total.amount',
+        'booked_on',
+        '0.25',
+    ]) {
+        expect(told, word).not.toContain(word);
+    }
+    // Its author's words, its layout and what it holds of data he reads are as they were.
+    const shown = bobs.dashboard.definition as typeof definition;
+    expect(shown.layout).toEqual(saved.layout);
+    expect(shown.sources).toEqual({ notes: saved.sources.notes, hidden: { dataset: 'hidden', table: 'hidden' } });
+    expect(shown.blocks.text.markdown).toBe('Checked every Monday: {{ tile.total.c1 }}, {{ tile.mine.n }}.');
+    const [his] = saved.blocks.mine.tiles;
+    expect(shown.blocks.mine).toEqual({
+        ...saved.blocks.mine,
+        tiles: [
+            {
+                ...his,
+                spark: { block: 'chart', measure: 'c1' },
+                warnWhen: { any: [{ measure: 'total.c1', eq: 0 }, his!.warnWhen.any[1]] },
+            },
+        ],
+    });
+    expect(shown.blocks.kinds).toMatchObject({
+        ...{ type: 'table', title: 'By kind of payment', description: 'What came in.' },
+        label: { label: 'Kind' },
+        columns: [{ label: 'Received' }],
+    });
+    // Every client reads it: whole by today's rules for a block and a check, and by an older release's.
+    const drawn = readDashboardDefinition(shown)!;
+    expect(Object.values(drawn.blocks).map(({ type }) => type)).toEqual([
+        'table',
+        'bar',
+        'table',
+        'tiles',
+        'callout',
+        'text',
+        'checks',
+        'tiles',
+    ]);
+    expect(drawn.checks?.map(({ name, label }) => [name, label])).toEqual([
+        ['match', 'Both sides match'],
+        ['few', 'Few without a day'],
+    ]);
+    expect(dashboardDefinition.safeParse(shown).error?.issues).toBeUndefined();
+    expect(V0_78_0.safeParse(shown).success).toBe(true);
+    expect(unreadIn0780(shown)).toEqual([]);
+
+    // Once she shares the data, he gets it all, whatever his browser kept.
+    const tag = (await f.bob(`/dashboards/${id}`)).headers.get('etag')!;
+    expect((await f.bob(`/dashboards/${id}`, 'GET', undefined, { 'If-None-Match': tag })).status).toBe(304);
+    f.db.prepare('UPDATE data_datasets SET sharedSpaceId=? WHERE id=?').run(f.spaceId, f.dataset.id);
+    const after = await f.bob(`/dashboards/${id}`, 'GET', undefined, { 'If-None-Match': tag });
+    expect((await json<DashboardResponse>(after)).dashboard.definition).toMatchObject({ blocks: saved.blocks });
+    f.db.prepare('UPDATE data_datasets SET sharedSpaceId=NULL WHERE id=?').run(f.dataset.id);
+
+    // Someone who may change it gets it whole, in both forms: a save of anything less would lose the rest.
+    await f.workspace.spaceAccess.setRole(f.spaceId, 'alice', 'bob', 'editor');
+    for (const form of ['', '?form=edit']) {
+        const { dashboard } = await read(f.bob, form);
+        expect(dashboard.definition).toMatchObject({ sources: saved.sources, blocks: saved.blocks });
+        expect(dashboard).not.toHaveProperty('locked');
+    }
+    // And what others get can't be saved over it.
+    const save = (form: string) => f.bob(`/dashboards/${id}${form}`, 'PUT', { baseVersion: 2, definition: shown });
+    expect(await codeOf(save('?form=edit'), 400)).toBe('dashboards.invalid');
+    expect(await codeOf(save(''), 409)).toBe('dashboards.reload_to_edit');
+});
+
+it('says nothing of the side of a check someone reads when they can’t read the other', async () => {
+    const f = await fixture();
+    await f.seed(PAYMENTS);
+    const other = (await json<DatasetView>(f.alice('/data/datasets', 'POST', { name: 'Hers' }), 201)).id;
+    f.db.prepare('UPDATE data_datasets SET sharedSpaceId=? WHERE id=?').run(f.spaceId, f.dataset.id);
+    const side = (source: string) => ({ source, measure: { op: 'sum', field: 'amount' } });
+    const definition = {
+        ...definitionOf(f.dataset.id),
+        sources: {
+            payments: { dataset: f.dataset.id, table: 'payments' },
+            closed: { dataset: other, table: 'payments' },
+        },
+        checks: [
+            ['open', 'payments', 'payments'],
+            ['right', 'payments', 'closed'],
+            ['left', 'closed', 'payments'],
+        ].map(([name, left, right]) => ({
+            ...{ name, label: `Sums match, ${name}` },
+            compare: { left: side(left!), right: side(right!), tolerance: { abs: 1 } },
+        })),
+    };
+    const id = await shared(f);
+    f.db.prepare('UPDATE dashboards SET definition=? WHERE id=?').run(JSON.stringify(definition), id);
+    const { checks } = await json<Run>(f.bob(`/dashboards/${id}/run`, 'POST', {}));
+    const [open, ...closed] = checks;
+    expect(closed).toHaveLength(2);
+    // He reads that side: its figure is there when nothing else is in the check.
+    expect(open).toMatchObject({ status: 'pass', left: expect.any(Number) });
+    for (const check of closed) {
+        expect(check).toEqual({
+            ...{ name: check.name, label: check.label, at: expect.any(Number) },
+            ...{ status: 'unknown', left: null, right: null },
+            reason: 'You don’t have access to the data this check reads.',
+            reasonCode: 'no_access',
+            reasonParams: { source: check.label },
+        });
+    }
+});
+
+it('answers anew to a copy kept from before a server left out what someone can’t read', async () => {
+    const f = await fixture();
+    await f.seed(PAYMENTS);
+    // One an older server sent as it is stored, and one it sent in the form for readers.
+    const marked = definitionOf(f.dataset.id, {
+        checks: [
+            {
+                ...{ name: 'some', label: 'There are some', onFail: 'mark' },
+                count: { source: 'payments', where: { field: 'kind', op: 'is_empty' }, expect: 'zero' },
+            },
+        ],
+    });
+    for (const [definition, form] of [
+        [definitionOf(f.dataset.id), ''],
+        [marked, '.read'],
+    ] as const) {
+        const id = await shared(f, definition);
+        const { version } = (await json<DashboardResponse>(f.bob(`/dashboards/${id}`))).dashboard;
+        let kept = '';
+        for (const saves of [false, true]) {
+            if (saves) {
+                await json(f.bob(`/dashboards/${id}/state`, 'PUT', { open: { by_kind: ['["card"]'] } }));
+            }
+            // Its tag as that server wrote it: the dashboard, the version, the status, the state and his rights.
+            const { params, open: rows } = JSON.parse(
+                JSON.stringify(
+                    f.db
+                        .prepare(
+                            'SELECT parameters AS params, open FROM dashboard_state WHERE dashboardId=? AND userId=?',
+                        )
+                        .get(id, 'bob') ?? {},
+                ),
+            ) as { params?: string; open?: string };
+            const state = params
+                ? createHash('sha256')
+                      .update(JSON.stringify([JSON.parse(params), JSON.parse(rows!)]))
+                      .digest('base64url')
+                      .slice(0, 16)
+                : '-';
+            kept = `W/"${id}.${version}.published.${state}.0000${form}"`;
+            const answer = await f.bob(`/dashboards/${id}`, 'GET', undefined, { 'If-None-Match': kept });
+            const { dashboard } = await json<DashboardResponse>(answer);
+            expect(dashboard.locked).toContain('kpis');
+            expect(JSON.stringify(dashboard)).not.toContain(f.dataset.id);
+        }
+        // It is that server's tag: to who reads the data, a copy sent as it is stored is still the same.
+        f.db.prepare('UPDATE data_datasets SET sharedSpaceId=? WHERE id=?').run(f.spaceId, f.dataset.id);
+        const again = await f.bob(`/dashboards/${id}`, 'GET', undefined, { 'If-None-Match': kept });
+        expect(again.status).toBe(form ? 200 : 304);
+        expect(again.headers.get('etag')!.startsWith(kept.replace(/(\.read)?"$/, ''))).toBe(true);
+        f.db.prepare('UPDATE data_datasets SET sharedSpaceId=NULL WHERE id=?').run(f.dataset.id);
+    }
+});
+
+it('keeps the rows someone had open in a table they can’t read now, and doesn’t send their keys', async () => {
+    const f = await fixture();
+    await f.seed(PAYMENTS);
+    const id = await shared(f);
+    const share = (spaceId: string | null) =>
+        f.db.prepare('UPDATE data_datasets SET sharedSpaceId=? WHERE id=?').run(spaceId, f.dataset.id);
+    const save = (body: object) => json<DashboardState>(f.bob(`/dashboards/${id}/state`, 'PUT', body));
+    const read = async () => (await json<DashboardResponse>(f.bob(`/dashboards/${id}`))).state;
+    share(f.spaceId);
+    expect(await save({ open: { by_kind: ['["card"]'] } })).toMatchObject({ open: { by_kind: ['["card"]'] } });
+    share(null);
+    expect((await read())!.open).toEqual({});
+    expect((await save({ params: { measure: 'id' } })).open).toEqual({});
+    // Nor once the table is gone, or something else has its name; it may be back.
+    const store = (definition: object) =>
+        f.db.prepare('UPDATE dashboards SET definition=? WHERE id=?').run(JSON.stringify(definition), id);
+    const whole = definitionOf(f.dataset.id);
+    const { by_kind: _, ...others } = whole.blocks;
+    const layout = { rows: [{ blocks: ['kpis'] }] };
+    for (const blocks of [others, { ...others, by_kind: { type: 'text', title: 'Kinds', markdown: 'None.' } }]) {
+        for (const space of [null, f.spaceId]) {
+            share(space);
+            store({ ...whole, layout, blocks });
+            expect((await read())!.open).toEqual({});
+        }
+    }
+    store(whole);
+    expect((await read())!.open).toEqual({ by_kind: ['["card"]'] });
+});
+
+it('sends a check’s own form again once someone may read its data, whatever copy they kept', async () => {
+    const f = await fixture();
+    await f.seed(PAYMENTS);
+    const few = { source: 'payments', of: { op: 'count' }, where: { field: 'kind', op: 'is_empty' }, max: 0.25 };
+    const id = await shared(f);
+    // Only a check reads the data: no block is locked.
+    const definition = {
+        ...{ schema: 1, title: 'Checks', sources: { payments: { dataset: f.dataset.id, table: 'payments' } } },
+        layout: { rows: [{ blocks: ['checks'] }] },
+        checks: [{ name: 'few', label: 'Few without a kind', share: few }],
+        blocks: { checks: { type: 'checks', title: 'Checks', checks: ['few'] } },
+    };
+    f.db.prepare('UPDATE dashboards SET definition=? WHERE id=?').run(JSON.stringify(definition), id);
+    const kept = (await f.bob(`/dashboards/${id}`)).headers.get('etag')!;
+    const again = () => f.bob(`/dashboards/${id}`, 'GET', undefined, { 'If-None-Match': kept });
+    expect((await again()).status).toBe(304);
+    f.db.prepare('UPDATE data_datasets SET sharedSpaceId=? WHERE id=?').run(f.spaceId, f.dataset.id);
+    expect((await again()).status).toBe(200);
 });
 
 it('runs a window with its comparison windows as two specs, merged into one result', async () => {
