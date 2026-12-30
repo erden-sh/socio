@@ -214,6 +214,7 @@ function Reading(props: {
                                 onSelect={props.setPart}
                                 accessibilityLabel={say(erden('project.views'))}
                                 testID="erden-parts"
+                                stacks
                             />
                         )}
                         {part === 'words' && file !== undefined ? (
