@@ -13,7 +13,8 @@ import {
     type DashboardFigures,
 } from '@socio/shared/dashboards/evaluate';
 import { isNotNow, keptNote, keptTime, type KeptNote, type ShownRun } from '@socio/shared/dashboards/kept';
-import { blockHasWindow, checkDates, checksOtherDates } from '@socio/shared/dashboards/range';
+import { checksOtherDates } from '@socio/shared/dashboards/range';
+import { blockDatesLine, checkDatesLine } from '@socio/shared/dashboards/range-lines';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { dateTimeFormat } from '@socio/shared/locale';
 
@@ -21,7 +22,6 @@ import { BlockCard, BlockState, type BlockStatus } from './Block';
 import { BarChart, LineChart } from './ChartBlock';
 import { ChecksCard, StatusPill } from './Checks';
 import { DataTable } from './DataTable';
-import { DatesNote, QuotedDatesNote } from './DatesNote';
 import { ExplainButton } from './ExplainButton';
 import { useRangeWords } from './range-words';
 import { RecordedZone } from './Recorded';
@@ -208,7 +208,7 @@ function OneBlock({
     figures: DashboardFigures;
 }): ReactNode {
     const versusOf = useVersusWords();
-    const rangeWords = useRangeWords();
+    const saidRange = useRangeWords();
     const { t } = useTranslation(['dashboards']);
     const id = `block-${name}`;
     const answer: BlockAnswer | undefined = props.run?.blocks[name];
@@ -227,24 +227,21 @@ function OneBlock({
                 }
               : undefined;
     const note = props.failed ? undefined : keptNote(name, block, props.run);
-    // A level has no dates to say: a metric's query without a window is one.
-    const dateless = (of: string) => !!props.explain?.metrics.blocks[of] && !blockHasWindow(props.def, of);
-    const dated = props.dates && result && !dateless(name);
-    const quoted = props.dates && props.run && !props.failed && 'markdown' in block ? block.markdown : undefined;
+    const params = props.run?.params ?? {};
+    const dates =
+        props.dates && props.run && !props.failed
+            ? blockDatesLine(props.def, name, params, figures, props.explain?.metrics.blocks)
+            : undefined;
     /** Under the block: whose dates, since when it is from, and whose days its levels are recorded by. */
     const kept = (
         <>
             {result?.recordedZone && !props.failed && (
                 <RecordedZone timeZone={result.recordedZone} today={result.today} />
             )}
-            {dated && <DatesNote def={props.def} name={name} params={props.run?.params ?? {}} figures={figures} />}
-            {quoted && (
-                <QuotedDatesNote
-                    def={props.def}
-                    refs={Object.keys(bindingsFor(quoted, figures))}
-                    params={props.run?.params ?? {}}
-                    dateless={dateless}
-                />
+            {dates && (
+                <p className="block-note" data-slot="block-dates">
+                    {saidRange(dates)}
+                </p>
             )}
             {note && <KeptLine {...note} />}
         </>
@@ -371,11 +368,8 @@ function OneBlock({
         }
         case 'checks': {
             const checks = checksOf(block.checks, figures.checks).map((check) => {
-                const written = props.dates && props.def.checks?.find(({ name: one }) => one === check.name);
-                const dates = written && checkDates(props.def, written, props.run?.params ?? {});
-                return dates && dates !== 'range'
-                    ? { ...check, dates: t('dashboards:dates.check', { dates: rangeWords.within(dates) }) }
-                    : check;
+                const covers = props.dates && checkDatesLine(props.def, check.name, params);
+                return covers ? { ...check, dates: saidRange(covers) } : check;
             });
             const gaps = checksOf(block.gaps ?? [], figures.checks).flatMap((check) =>
                 check.newest !== undefined
