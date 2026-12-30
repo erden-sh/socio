@@ -392,27 +392,9 @@ describe('the router process’s memory', { timeout: 120_000 }, () => {
 
     it('never holds a context’s credential or key, only sealed bytes', async () => {
         dir = mkdtempSync(join(tmpdir(), 'app-browser-heap-'));
-        const free = createServer();
-        await new Promise<void>((resolve) => free.listen(0, '127.0.0.1', resolve));
-        const port = (free.address() as AddressInfo).port;
-        await new Promise((resolve) => free.close(resolve));
-        child = spawn(
-            process.execPath,
-            ['--heapsnapshot-signal=SIGUSR2', `--diagnostic-dir=${dir}`, '--import', 'tsx', 'src/app-browser/main.ts'],
-            {
-                env: {
-                    PATH: process.env.PATH,
-                    HOME: process.env.HOME,
-                    PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? '',
-                    APP_BROWSER_SECRET: SECRET,
-                    APP_BROWSER_UPSTREAM: upstream,
-                    APP_BROWSER_PORT: String(port),
-                    APP_BROWSER_MAX: '1',
-                },
-                stdio: 'ignore',
-            },
-        );
-        const base = `http://127.0.0.1:${port}`;
+        const router = startRouter(dir);
+        child = router.child;
+        const base = `http://127.0.0.1:${await router.port}`;
         const call = (method: string, path: string, body?: unknown) =>
             fetch(`${base}${path}`, {
                 method,
@@ -422,10 +404,7 @@ describe('the router process’s memory', { timeout: 120_000 }, () => {
                 },
                 ...(body === undefined ? {} : { body: JSON.stringify(body) }),
             });
-        await vi.waitFor(async () => expect((await fetch(`${base}/healthz`)).ok).toBe(true), {
-            timeout: 60_000,
-            interval: 250,
-        });
+        expect((await fetch(`${base}/healthz`)).ok).toBe(true);
         const contextId = randomUUID();
         const opened = (await (
             await call('POST', '/contexts', {
@@ -469,3 +448,56 @@ describe('the router process’s memory', { timeout: 120_000 }, () => {
         expect(openSealed(workerKeyPair(), contextId, sealed)).toBeUndefined();
     });
 });
+
+/**
+ * Starts the router on a port it picks itself (`APP_BROWSER_PORT=0`) and
+ * resolves `port` with the one it says it listens on. A port picked here and
+ * handed over could be taken by another test's server in between: the router
+ * then failed to listen (its output ignored), and the test waited its 60 s
+ * for a router that had already exited, or spoke to that other server.
+ * Rejects, with the router's output, if it exits or says nothing within 60 s
+ * (its self-test starts Chromium first).
+ */
+function startRouter(dir: string) {
+    const child = spawn(
+        process.execPath,
+        ['--heapsnapshot-signal=SIGUSR2', `--diagnostic-dir=${dir}`, '--import', 'tsx', 'src/app-browser/main.ts'],
+        {
+            env: {
+                PATH: process.env.PATH,
+                HOME: process.env.HOME,
+                PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? '',
+                APP_BROWSER_SECRET: SECRET,
+                APP_BROWSER_UPSTREAM: upstream,
+                APP_BROWSER_PORT: '0',
+                APP_BROWSER_MAX: '1',
+            },
+            stdio: ['ignore', 'pipe', 'pipe'],
+        },
+    );
+    let text = '';
+    const output = () => text.slice(-4_000) || '(none)';
+    const port = new Promise<number>((resolve, reject) => {
+        const timer = setTimeout(
+            () => reject(new Error(`The router didn't listen within 60 s; its output: ${output()}`)),
+            60_000,
+        );
+        const read = (chunk: Buffer) => {
+            text += chunk.toString();
+            const listening = /App browser listening on 127\.0\.0\.1:(\d+)/.exec(text);
+            if (listening) {
+                clearTimeout(timer);
+                resolve(Number(listening[1]));
+            }
+        };
+        child.stdout!.on('data', read);
+        child.stderr!.on('data', read);
+        child.once('exit', (code, signal) => {
+            clearTimeout(timer);
+            reject(new Error(`The router exited (${signal ?? code}) before it listened; its output: ${output()}`));
+        });
+    });
+    // Only the test's await reports it.
+    port.catch(() => undefined);
+    return { child, port };
+}

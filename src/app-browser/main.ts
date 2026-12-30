@@ -78,11 +78,15 @@ async function main() {
         process.exit(1);
     }
     router.watch();
-    serve({
-        fetch: router.app().fetch,
-        hostname: config.host,
-        port: config.port,
-    });
+    serve(
+        {
+            fetch: router.app().fetch,
+            hostname: config.host,
+            port: config.port,
+        },
+        // The port it listens on: with APP_BROWSER_PORT=0, the one the system picked.
+        (info) => console.log(`App browser listening on ${config.host}:${info.port}`),
+    );
     const stop = () => void router.stop().finally(() => process.exit(0));
     process.on('SIGTERM', stop);
     process.on('SIGINT', stop);
