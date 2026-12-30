@@ -124,6 +124,10 @@ export function recordedTexts(figure: ExplainedFigure): ExplainText[] {
     ];
 }
 
+/** Whether its dates still go on. They did when an earlier answer was drawn (`partial`), and may be over by now. */
+export const isSoFar = ({ range, timeZone }: ExplainedFigure, now: number): boolean =>
+    !!range?.partial && range.to.slice(0, 10) >= todayIn(timeZone, now);
+
 /** Whether it is the figure by now: not one with a level that was recorded, or that no record says any more. */
 export const isOfNow = ({ reads, empty }: ExplainedFigure): boolean =>
     empty !== 'not_sampled' && !reads.some(({ recorded }) => recorded);

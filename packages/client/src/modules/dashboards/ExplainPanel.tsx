@@ -23,6 +23,7 @@ import {
     hasRecorded,
     isOfNow,
     isPlainRead,
+    isSoFar,
     lackingTexts,
     noFigureText,
     sameFigure,
@@ -416,7 +417,11 @@ function Figure({
             ) : (
                 <p className="explain-figure">{text}</p>
             )}
-            {days && <p className="explain-quiet">{range.partial ? t('dashboards:explain.so-far', { days }) : days}</p>}
+            {days && (
+                <p className="explain-quiet">
+                    {isSoFar(figure, Date.now()) ? t('dashboards:explain.so-far', { days }) : days}
+                </p>
+            )}
             {/* Beside a period too: a ratio may divide what a period had by what there is on a day. */}
             {asOf && <p className="explain-quiet">{t('dashboards:explain.as-of', { day: formatMoment(asOf) })}</p>}
             {why && <p className="explain-note">{said(why)}</p>}

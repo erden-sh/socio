@@ -191,6 +191,7 @@ afterEach(() => {
     act(() => root.unmount());
     document.body.innerHTML = '';
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
 });
 
 async function until(check: () => boolean, what: string) {
@@ -646,6 +647,7 @@ it('says why a figure is empty, and what the server refuses, with a way to try a
 
 it('says which day a level is from, that a period isn’t over, and which rows lack an amount', async () => {
     server.explain = () => explained(figure({ range: null, asOf: '2025-12-01' }));
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2025-11-30T12:00:00Z'));
     await page();
     await open();
     await until(() => panel()!.textContent!.includes('As of Dec 1, 2025'), 'the day');
@@ -673,6 +675,14 @@ it('says which day a level is from, that a period isn’t over, and which rows l
         table + 1,
         table + 2,
     ]);
+    // Once the day is over they aren't still going on, though they were when the page was loaded.
+    await escape();
+    await until(() => !panel(), 'the panel closed');
+    vi.mocked(Date.now).mockReturnValue(Date.parse('2025-12-01T12:00:00Z'));
+    await open();
+    await until(() => panel()!.textContent!.includes('As of Dec 1, 2025'), 'the figure once more');
+    expect(panel()!.textContent).toContain(formatDays('2025-11-01', '2025-11-30'));
+    expect(panel()!.textContent).not.toContain('so far');
     // Without arithmetic, under the reason there is none.
     await escape();
     await until(() => !panel(), 'the panel closed');
