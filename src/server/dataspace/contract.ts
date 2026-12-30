@@ -50,6 +50,7 @@ import type {
     SpecValidateBody,
     SpecValidation,
     FigureMeasures,
+    FirstGroups,
 } from '@socio/shared/dataset-query/spec';
 import type {
     ViewDefinitionResponse,
@@ -1079,6 +1080,7 @@ export interface DataSpecsShape {
      * measures. `signal`: aborted, it answers with the signal's reason and
      * its query stops once nobody else waits for it.
      * `patient`: one of many a person asked for by opening a dashboard.
+     * `first`: only the first of the groups, and what the others come to (`FirstGroups`).
      */
     run(
         reader: string | DataReader,
@@ -1089,6 +1091,7 @@ export interface DataSpecsShape {
         figure?: FigureMeasures,
         signal?: AbortSignal,
         patient?: PatientRead,
+        first?: FirstGroups,
     ): Promise<SpecResult | { ok: false; problems: SpecProblem[] }>;
     /**
      * Leave to read a dataset on a schedule with a person's access, for a
