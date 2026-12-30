@@ -5,11 +5,12 @@
  * phone say the same.
  */
 import { addDays, todayIn } from '../dataset-query/dates.js';
+import type { SpecCell } from '../dataset-query/result.js';
 import type { FilterNode } from '../dataset-query/spec.js';
 import { dateTimeFormat, listFormat } from '../locale.js';
 import type { MetricUnit } from '../metrics/units.js';
 
-import { formatFigure } from './blocks.js';
+import { exactFigure, figure, formatFigure, isRounded } from './blocks.js';
 import { figureLines, measureLabel, unitColumn } from './explain-lines.js';
 import type { ExplainedFigure, ExplainedRead, ExplainedRecorded } from './explain.js';
 import { daysBetween, notSampledText, recordedDay, zoneName, type RecordedText } from './recorded-notes.js';
@@ -57,16 +58,25 @@ function aloneText(text: RecordedText): ExplainText {
 }
 
 /**
- * Whether two figures are the same: they read the same, and whole amounts are equal. Sums of
- * fractions may differ in their last digits by the order they were added in, never in what is shown.
+ * Whether two figures are the same: they read the same, and whole amounts are equal, to their last
+ * digit. Sums of fractions may differ in their last digits by the order they were added in, never in what
+ * is shown; so may numbers past 2^53, which are rounded.
  */
-export const sameFigure = (a: number | null | undefined, b: number | null, unit: MetricUnit): boolean =>
-    a === b ||
-    (typeof a === 'number' &&
-        b !== null &&
-        !(Number.isInteger(a) && Number.isInteger(b)) &&
-        Math.abs(a - b) <= 1e-12 * Math.max(Math.abs(a), Math.abs(b)) &&
-        formatFigure(a, unitColumn(unit)) === formatFigure(b, unitColumn(unit)));
+export function sameFigure(a: SpecCell | undefined, b: SpecCell, unit: MetricUnit): boolean {
+    const [x, y] = [exactFigure(a), exactFigure(b)];
+    if (a === undefined || x === null || y === null) {
+        return a !== undefined && x === y;
+    }
+    const isExact = (value: number | bigint) => typeof value === 'bigint' || Number.isInteger(value);
+    if (isExact(x) && isExact(y) && !isRounded(x) && !isRounded(y)) {
+        return BigInt(x) === BigInt(y);
+    }
+    const [m, n] = [Number(x), Number(y)];
+    return (
+        Math.abs(m - n) <= 1e-12 * Math.max(Math.abs(m), Math.abs(n)) &&
+        formatFigure(figure(a), unitColumn(unit)) === formatFigure(figure(b), unitColumn(unit))
+    );
+}
 
 /** Whether a part is one sum or count, which a ratio's own arithmetic says all of. */
 export function isPlainRead(read: ExplainedRead): boolean {

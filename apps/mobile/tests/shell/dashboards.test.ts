@@ -137,6 +137,20 @@ describe('the blocks', () => {
         expect(callout).toMatchObject({ kind: 'callout', tone: 'warning', lead: "Payouts don't match orders yet." });
     });
 
+    it('shows a tile’s whole number past 2^53, which comes as its digits', () => {
+        const kpis = salesRun.blocks.kpis;
+        if (kpis?.status !== 'ok') {
+            throw new Error('No tiles.');
+        }
+        const totals = { ...kpis.result.totals, orders: '9007199254740993' };
+        const run = {
+            ...salesRun,
+            blocks: { ...salesRun.blocks, kpis: { ...kpis, result: { ...kpis.result, totals } } },
+        };
+        const view = byName(blocks(run), 'kpis');
+        expect(view.kind === 'tiles' && view.tiles[1]).toMatchObject({ value: '9010T', empty: false });
+    });
+
     it('draws the tiles: figure in its currency, change, comparison, highlight, sparkline and warnings', () => {
         const kpis = byName(blocks(salesRun), 'kpis');
         expect(kpis.kind).toBe('tiles');
