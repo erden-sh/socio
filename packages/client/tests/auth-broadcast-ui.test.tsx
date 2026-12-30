@@ -17,6 +17,13 @@ vi.mock('@copilotkit/react-core/v2', () => ({
     CopilotKitProvider: ({ children }: { children: unknown }) => children,
 }));
 
+/** Each time the tab loaded its address again: what was on screen by then. */
+const loads: string[] = [];
+vi.mock('../src/shell/chunk-reload', async (original) => ({
+    ...(await original<object>()),
+    reloadWhenUp: () => void loads.push(document.body.textContent ?? ''),
+}));
+
 declare global {
     var IS_REACT_ACT_ENVIRONMENT: boolean;
 }
@@ -128,6 +135,8 @@ beforeEach(() => {
     heard = [];
     other.addEventListener('message', (event) => heard.push((event as MessageEvent).data));
     requests = [];
+    loads.length = 0;
+    sessionStorage.clear();
     signedIn = true;
     role = 'admin';
     vi.stubGlobal('fetch', async (input: string) => {
@@ -329,4 +338,70 @@ it('tells the other tabs when it signs out and in itself', async () => {
     await until(() => signedInAs('Bob'), 'the shell for bob');
     await until(() => heard.includes('signed-in'), 'signed-in posted');
     expect(heard).toEqual(['signed-out', 'signed-in']);
+    // Signing out and in here is no change under an open page.
+    expect(loads).toEqual([]);
+});
+
+it('takes the page down and loads its address again when another account signed in in another tab', async () => {
+    const router = open('/runs');
+    await until(() => /Recent turns across the team/.test(text()), 'Runs');
+    role = 'member';
+    await wait(3000);
+    await until(() => loads.length === 1, 'the load');
+    // Nothing of the page is left by then, nor anything of it that asks whether to leave.
+    expect(loads[0]).not.toContain('Recent turns');
+    expect(loads[0]).not.toContain('Alice');
+    expect(shellShown()).toBe(false);
+    expect(router.state.location.pathname).toBe('/runs');
+});
+
+it('does the same when the loaders bring the other account', async () => {
+    const router = open('/runs');
+    await until(() => /Recent turns across the team/.test(text()), 'Runs');
+    role = 'member';
+    await act(async () => router.revalidate());
+    await until(() => loads.length === 1, 'the load');
+    expect(loads[0]).not.toContain('Recent turns');
+    expect(shellShown()).toBe(false);
+});
+
+it('loads once when the answer goes back and forth, and starts over each time', async () => {
+    open('/');
+    await until(() => signedInAs('Alice'), 'the shell');
+    // The load itself is only noted here, so the tab goes on as one that has just loaded.
+    for (const next of ['member', 'admin', 'member', 'admin', 'member'] as const) {
+        role = next;
+        await wait(3000);
+        await wait(3000);
+        await until(() => signedInAs(next === 'admin' ? 'Alice' : 'Bob'), `the shell for ${next}`);
+    }
+    expect(loads).toHaveLength(1);
+});
+
+it('leaves the page alone for the same person: a new session, other rights, a server that is away', async () => {
+    let rights: Role = 'admin';
+    let away = false;
+    vi.stubGlobal('fetch', async (input: string) => {
+        if (away) {
+            throw new TypeError('Failed to fetch');
+        }
+        const path = new URL(input, 'http://app.test').pathname;
+        const same = workspace('admin');
+        const [status, body] =
+            path === '/api/workspace' ? [200, { ...same, user: { ...same.user, role: rights } }] : respond(path);
+        return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+    });
+    open('/');
+    await until(() => signedInAs('Alice'), 'the shell');
+    other.postMessage('signed-in');
+    await wait(3000);
+    rights = 'member';
+    await wait(3000);
+    away = true;
+    await wait(3000);
+    away = false;
+    await wait(3000);
+    expect(shellShown()).toBe(true);
+    expect(signedInAs('Alice')).toBe(true);
+    expect(loads).toEqual([]);
 });

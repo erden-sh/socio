@@ -16,6 +16,7 @@ import { legacyLocationPath, setAppNavigator } from '../modules/pages/page-navig
 import { recordNavigation, recordRoute } from '../modules/settings/performance/recorder';
 import { unlock, unlockError } from '../views/unlock';
 
+import { loadForAccount } from './account-change';
 import { AppShell } from './AppShell';
 import { forgetSessionMemory, onAuthEvent, postAuthEvent } from './auth-channel';
 import { authSession } from './auth-client';
@@ -86,7 +87,8 @@ export function App() {
         action: '',
     });
     const error = visibleNotice(notices);
-    const [gate, setGate] = useState<'sign-in' | undefined>(() => fromLoader(data).gate);
+    /** `other-account`: another one signed in in this browser, and the page the last one had open is gone. */
+    const [gate, setGate] = useState<'sign-in' | 'other-account' | undefined>(() => fromLoader(data).gate);
     // Drafts less than a day old, asked about before signing out (CB-171).
     const [unsent, setUnsent] = useState<{ owner: string; scopes: string[] }>();
     // New loader data (a revalidation after sign-in or sign-out) replaces
@@ -94,15 +96,16 @@ export function App() {
     const [loaded, setLoaded] = useState(data);
     if (loaded !== data) {
         const next = fromLoader(data);
+        const other = !!workspace && !!next.workspace && next.workspace.user.id !== workspace.user.id;
         setLoaded(data);
-        setState(next.state);
-        setWorkspace(next.workspace);
+        setState(other ? undefined : next.state);
+        setWorkspace(other ? undefined : next.workspace);
         setOwner(next.workspace?.user.id);
         // The warning is about the person it was opened for.
         if (unsent && unsent.owner !== next.workspace?.user.id) {
             setUnsent(undefined);
         }
-        setGate(next.gate);
+        setGate(other ? 'other-account' : next.gate);
     }
     // Better Auth's methods once signed in (the account menu); none for mock.
     const [methods, setMethods] = useState<SignInMethods>();
@@ -141,6 +144,26 @@ export function App() {
         tags.forget();
         forgetSessionMemory();
     }, [tags]);
+    // Another account (account-change.ts). By now the page is down, and with it
+    // its "Leave this page?", so nothing keeps the last person's work on screen.
+    // On a one-time link, the sign-in screen goes on by itself.
+    const link = oneTimeLink(location);
+    const changing = useRef(false);
+    useEffect(() => {
+        if (gate !== 'other-account') {
+            changing.current = false;
+            return;
+        }
+        if (changing.current) {
+            return;
+        }
+        changing.current = true;
+        dropSession();
+        setGate('other-account');
+        if (link || !loadForAccount()) {
+            void revalidate();
+        }
+    }, [gate, link, dropSession, revalidate]);
     useEffect(() => {
         if (userId) {
             void authSession()
@@ -181,9 +204,11 @@ export function App() {
             }
             refreshApplied.current = revision;
             // Another account signed in in this browser (a sign-in link opened
-            // in another tab): the pages' loader data is the previous user's.
+            // in another tab): the page and its data are the previous person's.
             if (w !== UNCHANGED && shownUser.current && shownUser.current !== w.data.user.id) {
-                void revalidate();
+                dropSession();
+                setGate('other-account');
+                return;
             }
             if (s !== UNCHANGED) {
                 setState(s.data);
