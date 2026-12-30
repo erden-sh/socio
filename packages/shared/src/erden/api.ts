@@ -19,8 +19,23 @@ export const ERDEN_PROJECT_LIMITS = {
     saves: 50,
 } as const;
 
+/** What is shown of a project's words. The files have the rest. */
+export const ERDEN_WORD_LIMITS = {
+    words: 500,
+    /** Rules of one word, and what it is a kind of. */
+    rules: 20,
+    /** Characters of a meaning, a label or a rule, and of a name beside another word. */
+    text: 1000,
+    name: 100,
+} as const;
+
 /** Rules are kept apart from words by their name: Erden reads each its own way. */
 export const ERDEN_SHAPES_SUFFIX = '.shapes.ttl';
+
+const rulesLast = (file: string) => (file.endsWith(ERDEN_SHAPES_SUFFIX) ? `1${file}` : `0${file}`);
+/** The files' names as they are read: the words before the rules about them. */
+export const erdenFilesInOrder = (files: Readonly<Record<string, string>>) =>
+    Object.keys(files).sort((a, b) => (rulesLast(a) < rulesLast(b) ? -1 : 1));
 
 const name = z.string().trim().min(1).max(120);
 /** One folder of Turtle files: `products.ttl`, `products.shapes.ttl`. */
@@ -93,6 +108,43 @@ export interface ErdenProjectCheck {
     notes: SpecProblem[];
 }
 
+/** Text of a project, with the language its file says it is in, if any. */
+export interface ErdenText {
+    text: string;
+    lang?: string;
+}
+/** Another word, by its label or its short name, and its place in `words` when it is shown. */
+export interface ErdenWordRef extends ErdenText {
+    word?: number;
+}
+export interface ErdenWord {
+    kind: 'class' | 'property';
+    /** What its address ends in. */
+    name: string;
+    label?: ErdenText;
+    meaning?: ErdenText;
+    /** Where else it is defined, with each label and meaning in the same language that isn't the one shown. */
+    also: { file: string; labels: ErdenText[]; meanings: ErdenText[] }[];
+    kindOf: ErdenWordRef[];
+    /** Places in `rules`. `from`: the broader word the rule is about. */
+    rules: { rule: number; from?: ErdenWordRef }[];
+    moreRules: number;
+}
+/** What a project's files say in words, in the reader's language where they have it. */
+export interface ErdenWords {
+    /** Classes, then properties, each as the files have them. */
+    words: ErdenWord[];
+    rules: ErdenText[];
+    moreWords: number;
+    /** Whether the files say more than words can. */
+    rest: boolean;
+}
+export interface ErdenProjectWords {
+    revision: number;
+    /** Null: reading them takes too long. */
+    words: ErdenWords | null;
+}
+
 export const ERDEN_PROJECT_CODES = {
     badRequest: 'erden.bad_request',
     notFound: 'erden.not_found',
@@ -103,6 +155,7 @@ export const ERDEN_PROJECT_CODES = {
     projectLimit: 'erden.project_limit',
     tooLarge: 'erden.too_large',
     busy: 'erden.busy',
+    wordsBusy: 'erden.words_busy',
     saveLimit: 'erden.save_limit',
     checkBusy: 'erden.check_busy',
     checkLimit: 'erden.check_limit',

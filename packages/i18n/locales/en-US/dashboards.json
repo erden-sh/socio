@@ -112,6 +112,15 @@
         "last-year_other": "Last {{count, number}} years"
     },
     "dates": {
+        "check": "Covers {{dates}}",
+        "block": "Its own dates: {{dates}}",
+        "block-all": "All dates",
+        "block-own": "Its own dates",
+        "block-mixed": "Figures with their own dates",
+        "checked": "Checked",
+        "checked-for": "Checked for {{dates, list}}",
+        "all": "all dates",
+        "own": "dates of its own",
         "ytd": "the year to date",
         "previous_year": "last year",
         "trailing_12_months": "the last 12 months",
@@ -309,6 +318,10 @@
         "without-data_one": "{{count, number}} of them can’t read all of its data.",
         "without-data_other": "{{count, number}} of them can’t read all of its data."
     },
+    "reach": {
+        "no-access": "You can’t see all its data yourself, so we can’t say who else can.",
+        "shared-area": "Some of its data is in a socio’s shared area, so we can’t say who else can read it."
+    },
     "explain": {
         "how": "How it’s worked out",
         "metric": "Figure",
@@ -340,10 +353,9 @@
         "missing_other": "{{label}}: {{count, number}} rows have no amount, so they aren’t counted there.",
         "unchecked": "Some rows may have no amount. They weren’t counted.",
         "owner": "Defined by",
-        "no-data": "You don’t have access to the data behind this figure, so it isn’t shown.",
-        "formula-hidden": "You can see the formula once you have access to its data.",
+        "no-data": "You don’t have access to the data behind this figure, so the figure and its formula aren’t shown.",
+        "no-data-owner": "You don’t have access to the data behind this figure, so the figure and its formula aren’t shown. {{name}} defined it; ask them about access.",
         "version": "Version",
-        "ask-owner": "{{name}} defined this figure. Ask them about access.",
         "line_one": "{{label}} ({{count, number}} row)",
         "line_other": "{{label}} ({{count, number}} rows)",
         "divided-by": "Divided by {{label}}",

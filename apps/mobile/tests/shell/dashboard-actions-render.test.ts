@@ -287,6 +287,18 @@ describe('the confirmation', () => {
             '3 other people in Everyday will see it. 1 of them can’t read all of its data.',
         );
         await screen(draft, {
+            ask: async () => ({ status: 'ready', dashboard: draft, others: 3, withoutData: 'no_access' }),
+        }).publish();
+        expect(sheet().options.message).toBe(
+            '3 other people in Everyday will see it. You can’t see all its data yourself, so we can’t say who else can.',
+        );
+        await screen(draft, {
+            ask: async () => ({ status: 'ready', dashboard: draft, others: 3, withoutData: 'shared_area' }),
+        }).publish();
+        expect(sheet().options.message).toBe(
+            '3 other people in Everyday will see it. Some of its data is in a socio’s shared area, so we can’t say who else can read it.',
+        );
+        await screen(draft, {
             ask: async () => ({ status: 'ready', dashboard: draft, others: null, withoutData: 0 }),
         }).publish();
         expect(sheet().options).toMatchObject({
