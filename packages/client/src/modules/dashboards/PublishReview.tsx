@@ -20,6 +20,7 @@ import { useErrorText } from '../../i18n/error-text';
 import { api, ApiError } from '../../lib/api';
 import { postWrite } from '../../lib/change-channel';
 import { useCrumbTitle } from '../../shell/crumb-title';
+import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 import { usePeopleNames } from '../dataspace/views/people';
 
@@ -59,6 +60,12 @@ async function readBoth(path: string): Promise<Loaded> {
  * changes marked.
  */
 export function PublishReview({ id }: { id: string }) {
+    // Another person in the shell starts over, as on the dashboard's own page.
+    const person = useShell().workspace.user.id;
+    return <Review key={person} id={id} />;
+}
+
+function Review({ id }: { id: string }) {
     const { t } = useTranslation(['dashboards']);
     const errorText = useErrorText(['dashboards']);
     const say = useProblemLine();
@@ -108,9 +115,14 @@ export function PublishReview({ id }: { id: string }) {
     }, [path, navigate]);
     /** The page is left: what is still being read is for nobody. */
     const leave = useCallback(() => void latest.current++, []);
+    const left = useRef(false);
     useEffect(() => {
+        left.current = false;
         void load();
-        return leave;
+        return () => {
+            left.current = true;
+            leave();
+        };
     }, [load, leave]);
     useEffect(() => {
         if (refused) {
@@ -160,6 +172,11 @@ export function PublishReview({ id }: { id: string }) {
         });
         if (answer.ok) {
             postWrite(`${path}/publish`);
+        }
+        if (left.current) {
+            return;
+        }
+        if (answer.ok) {
             toast.success(t('dashboards:page.published'));
             await navigate(path, { replace: true });
             return;

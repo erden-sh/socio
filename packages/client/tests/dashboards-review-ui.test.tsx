@@ -140,15 +140,17 @@ const open = async () => {
         ],
         { initialEntries: ['/dashboards/db1/review'] },
     );
+    draw(router);
+    return router;
+};
+const draw = (router: ReturnType<typeof createMemoryRouter>, as: Shell = shell) =>
     act(() =>
         root.render(
-            <ShellContext.Provider value={shell}>
+            <ShellContext.Provider value={as}>
                 <RouterProvider router={router} />
             </ShellContext.Provider>,
         ),
     );
-    return router;
-};
 const part = (slot: string) => document.querySelector(`[data-slot="${slot}"]`);
 const text = (slot: string) => part(slot)?.textContent ?? '';
 const button = (label: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === label);
@@ -446,4 +448,17 @@ it('says of the one part someone may read that the ratio divides by it', async (
     await until(() => text('review-new').includes('Refund rate'), 'the ratio');
     expect(text('review-new')).toContain('Divided by Gross sales');
     expect(text('review-new')).not.toContain('Refunds');
+});
+
+it('shows another person in the shell nothing of what the one before looked over', async () => {
+    const router = await open();
+    await until(() => document.body.textContent!.includes('Net sales'), 'the review');
+    // What they may read isn't known yet.
+    server.review = () => new Promise(() => undefined) as never;
+    draw(router, {
+        ...shell,
+        workspace: { ...shell.workspace, user: { ...shell.workspace!.user, id: 'u-bob' } },
+    } as Shell);
+    expect(document.body.textContent).not.toContain('Net sales');
+    expect(part('explain-panel')).toBeNull();
 });
