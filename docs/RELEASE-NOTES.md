@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.81.0 (2026-12-30)
 
 Dashboards and views that count by a date and time load several times faster. Publishing a dashboard now asks first and says who will see it, the date range offers this and last quarter, and a plugin's good backup is no longer turned down on a busy server.
 
