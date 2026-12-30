@@ -327,7 +327,7 @@ describe('what needs the person, More and the banners in another language', () =
                 expect(say(en, moduleNavLine(entry, admin)), entry.id).not.toContain('modules:');
             }
         }
-        expect(MORE_ITEMS.length).toBe(9);
+        expect(MORE_ITEMS.length).toBe(10);
     });
 });
 

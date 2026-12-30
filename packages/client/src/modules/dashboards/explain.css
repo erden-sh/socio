@@ -239,3 +239,54 @@
 .explain-code [data-token='mark'] {
     color: var(--muted-foreground);
 }
+.explain-copy {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+}
+.explain-steps {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.explain-steps li {
+    border-bottom: 1px solid var(--border);
+}
+.explain-steps li > button {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    justify-content: flex-start;
+    width: 100%;
+    min-height: 36px;
+    padding: 7px 0;
+    border: 0;
+    background: none;
+    text-align: start;
+    cursor: pointer;
+}
+.explain-steps li > button svg {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    color: var(--muted-foreground);
+}
+.explain-steps li > button[aria-expanded='true'] svg {
+    transform: rotate(90deg);
+}
+.explain-sql {
+    margin-bottom: 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--card);
+}
+@media (pointer: coarse) {
+    .explain-steps li > button {
+        min-height: 44px;
+    }
+    .explain-copy button {
+        width: 44px;
+        height: 44px;
+    }
+}

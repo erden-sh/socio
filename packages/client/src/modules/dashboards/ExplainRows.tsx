@@ -5,7 +5,6 @@ import { BlockState } from '@socio/plugin-ui/blocks';
 import { DASHBOARD_RUN_CODES } from '@socio/shared/dashboards/api';
 import { formatExact } from '@socio/shared/dashboards/blocks';
 import type {
-    DashboardExplainRowsBody,
     DashboardExplainRowsResponse,
     ExplainedField,
     ExplainedRead,
@@ -14,34 +13,19 @@ import type {
 } from '@socio/shared/dashboards/explain';
 import { unitColumn } from '@socio/shared/dashboards/explain-lines';
 import { addsUp, rowAmounts, rowDay } from '@socio/shared/dashboards/explain-rows';
-import type { ParamValues } from '@socio/shared/dashboards/resolve';
 import type { FieldDisplay, ViewFile, ViewUser } from '@socio/shared/dataset-views/contract';
 
 import { useErrorText } from '../../i18n/error-text';
 import { useInlinedOrOnDemand } from '../../i18n/on-demand';
-import { api, ApiError } from '../../lib/api';
+import { ApiError } from '../../lib/api';
 import { useCellText } from '../dataspace/views/ViewTable';
+
+import { useExplained, type FigureAsked } from './explain-asked';
 
 /** The rows shown at first, and with each "Show more": they are all read at once. */
 const STEP = 50;
 /** Shown at first of each of a ratio's two lists, so that the second is near. */
 const FIRST_OF_TWO = 10;
-
-/** What to ask for rows with: what the figure above them was asked with. */
-export interface RowsAsked {
-    dashboardId: string;
-    body: Pick<DashboardExplainRowsBody, 'block' | 'metric' | 'detail'> & { params: ParamValues };
-    /** The panel is open; while it slides away its rows stay, and nothing is asked for. */
-    open: boolean;
-    /** The dashboard's version the figure is of. */
-    version: number;
-    /** The dashboard, or what this person may see of it, has changed since: the figure is asked for again. */
-    onStale: () => void;
-    /** The server refused them: the page checks that the dashboard may still be read. */
-    onRefused: (error: unknown) => void;
-}
-
-type Answer = DashboardExplainRowsResponse['answer'] | { failure: unknown };
 
 /** The rows one read of the figure is made of. Asked for when they show, and no longer once they don't. */
 export function ExplainRows({
@@ -50,7 +34,7 @@ export function ExplainRows({
     at,
     ofTwo = false,
 }: {
-    asked: RowsAsked;
+    asked: FigureAsked;
     read: ExplainedRead;
     at: 0 | 1;
     ofTwo?: boolean;
@@ -58,44 +42,7 @@ export function ExplainRows({
     const { t } = useTranslation(['dashboards', 'dataspace.views']);
     const ready = useInlinedOrOnDemand(['dataspace.views']);
     const errorText = useErrorText(['dashboards', 'dataspace']);
-    const [answer, setAnswer] = useState<Answer>();
-    const [tries, setTries] = useState(0);
-    const { dashboardId, open, version } = asked;
-    const body = JSON.stringify({ ...asked.body, read: at });
-    const latest = useRef(asked);
-    latest.current = asked;
-    useEffect(() => {
-        if (!open) {
-            return;
-        }
-        setAnswer(undefined);
-        const ended = new AbortController();
-        api<DashboardExplainRowsResponse>(
-            `/dashboards/${encodeURIComponent(dashboardId)}/explain/rows`,
-            'POST',
-            JSON.parse(body),
-            ended.signal,
-        ).then(
-            (response) => {
-                if (ended.signal.aborted) {
-                    return;
-                }
-                setAnswer(response.answer);
-                if (response.version !== version || response.answer.status === 'no_access') {
-                    latest.current.onStale();
-                }
-            },
-            (failure: unknown) => {
-                if (!ended.signal.aborted) {
-                    setAnswer({ failure });
-                    latest.current.onRefused(failure);
-                }
-            },
-        );
-        return () => ended.abort();
-    }, [open, dashboardId, body, version, tries]);
-
-    const again = () => setTries((n) => n + 1);
+    const { answer, again } = useExplained<DashboardExplainRowsResponse>(asked, 'rows', at);
     if (!answer || !ready) {
         return (
             <div className="explain-waiting" aria-busy="true">
