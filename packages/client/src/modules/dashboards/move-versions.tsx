@@ -12,6 +12,7 @@ import {
 } from '@socio/shared/dashboards/api';
 import { formatMoment } from '@socio/shared/dashboards/blocks';
 import type { DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
+import { metricQueries, queryMetrics } from '@socio/shared/dashboards/metric-refs';
 import type { SpecProblem } from '@socio/shared/dataset-query/spec';
 
 import { useErrorText } from '../../i18n/error-text';
@@ -36,6 +37,18 @@ export const newerIn = (dashboard: Dashboard) =>
             : [],
     );
 const idOf = ({ path, code }: SpecProblem) => `${path} ${code ?? ''}`;
+/**
+ * Whether a problem that is there with none of `movable` moved, and with all of them, is there whatever is chosen: it
+ * is, where its place depends on one of them at most. With two, moving one alone may be what mends it.
+ */
+function isAlways({ path }: SpecProblem, { blocks }: Written, movable: readonly string[]): boolean {
+    const [, where, name = ''] = /^\$\.(blocks|metrics)\.(\w+)/.exec(path) ?? [];
+    if (where !== 'blocks') {
+        return where === 'metrics';
+    }
+    const named = metricQueries({ [name]: blocks[name] }).flatMap(({ query }) => queryMetrics(query));
+    return movable.filter((metric) => named.includes(metric)).length <= 1;
+}
 
 /** The definition with these metrics at those versions. */
 const movedTo = (definition: Written, versions: Record<string, number>): Written => ({
@@ -69,7 +82,9 @@ export function useMoveVersions(
     const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
     /** What keeps it from being saved whatever is moved. */
     const [stuck, setStuck] = useState<SpecProblem[]>([]);
-    const [refused, setRefused] = useState<{
+    /** Why the choice `of` these versions can't be saved, or wasn't: said of no other choice. */
+    const [refusal, setRefusal] = useState<{
+        of: string;
         checks?: DashboardCheckResult[];
         problems?: SpecProblem[];
         /** Before it was tried. */
@@ -97,7 +112,7 @@ export function useMoveVersions(
         setTicked(new Set());
         setStuck([]);
         // What was refused is of what they had ticked; that the page is another now stays said.
-        setRefused((was) => (was?.refreshed ? was : undefined));
+        setRefusal((was) => (was?.refreshed ? was : undefined));
         if (!written || newest === '{}') {
             return;
         }
@@ -108,22 +123,21 @@ export function useMoveVersions(
                 return;
             }
             // Moving may be what mends it, such as after a unit changed.
-            const after = await problemsOf(movedTo(written, JSON.parse(newest) as Record<string, number>));
+            const versions = JSON.parse(newest) as Record<string, number>;
+            const after = await problemsOf(movedTo(written, versions));
             const moved = new Set(after.map(idOf));
             if (!gone) {
-                setStuck(asIs.filter((problem) => moved.has(idOf(problem))));
+                setStuck(
+                    asIs.filter(
+                        (problem) => moved.has(idOf(problem)) && isAlways(problem, written, Object.keys(versions)),
+                    ),
+                );
             }
         })();
         return () => {
             gone = true;
         };
     }, [written, newest, problemsOf]);
-    useEffect(() => {
-        if (refused && !refused.ahead) {
-            alert.current?.focus();
-        }
-    }, [refused]);
-
     const versions = Object.fromEntries(
         [...ticked].flatMap((metric) => {
             const one = compared[metric];
@@ -131,21 +145,38 @@ export function useMoveVersions(
         }),
     );
     const chosen = JSON.stringify(versions);
+    const refused = refusal?.of === chosen ? refusal : undefined;
     useEffect(() => {
+        if (refused && !refused.ahead) {
+            alert.current?.focus();
+        }
+    }, [refused]);
+    /** The choice by now, for an answer that comes later than a render. */
+    const latest = useRef(chosen);
+    useEffect(() => {
+        latest.current = chosen;
+    }, [chosen]);
+    /** Ends the check of the choice before a save: the save's own answer is the newer one. */
+    const endCheck = useRef<() => void>(undefined);
+    useEffect(() => {
+        // A choice made again is checked again.
+        setRefusal((was) => (was?.ahead && was.of !== chosen ? undefined : was));
         if (!written || chosen === '{}') {
             return;
         }
         let gone = false;
         // Once they stop ticking: a person has so many checks a minute.
         const soon = setTimeout(() => {
-            void problemsOf(movedTo(written, JSON.parse(chosen) as Record<string, number>)).then(
-                (problems) => !gone && problems.length > 0 && setRefused({ problems, ahead: true }),
-            );
+            void problemsOf(movedTo(written, JSON.parse(chosen) as Record<string, number>)).then((problems) => {
+                if (!gone) {
+                    setRefusal(problems.length ? { of: chosen, problems, ahead: true } : undefined);
+                }
+            });
         }, 400);
-        return () => {
+        return (endCheck.current = () => {
             gone = true;
             clearTimeout(soon);
-        };
+        });
     }, [chosen, written, problemsOf]);
 
     const tick = (metric: string, is: boolean) => {
@@ -155,13 +186,13 @@ export function useMoveVersions(
             next[is ? 'add' : 'delete'](metric);
             return next;
         });
-        setRefused(undefined);
     };
     const save = async () => {
         const path = `/dashboards/${encodeURIComponent(id!)}`;
         const { signal } = showing.current!;
+        endCheck.current?.();
         setBusy(true);
-        setRefused(undefined);
+        setRefusal(undefined);
         const answer = await send<DashboardResponse>(`${path}?${DASHBOARD_EDIT_FORM}`, 'PUT', {
             baseVersion: dashboard!.version,
             definition: movedTo(written!, versions),
@@ -175,18 +206,13 @@ export function useMoveVersions(
             return;
         }
         const { checks, problems, error } = answer;
-        if (signal.aborted) {
-            // Its reasons are of what the page showed then.
-            toast.error(errorText(error, t('dashboards.newer:save-error')));
-            setBusy(false);
-            return;
-        }
-        if ('code' in error && error.code === DASHBOARD_ROUTE_CODES.conflict) {
-            setRefused({ refreshed: true });
+        if (!signal.aborted && 'code' in error && error.code === DASHBOARD_ROUTE_CODES.conflict) {
+            setRefusal({ of: '{}', refreshed: true });
             await reload();
-        } else if (checks || problems) {
-            setRefused({ ...(checks ? { checks } : {}), ...(problems ? { problems } : {}) });
+        } else if (!signal.aborted && latest.current === chosen && (checks || problems)) {
+            setRefusal({ of: chosen, ...(checks ? { checks } : {}), ...(problems ? { problems } : {}) });
         } else {
+            // Its reasons, if any, are of what they had chosen then.
             toast.error(errorText(error, t('dashboards.newer:save-error')));
         }
         setBusy(false);

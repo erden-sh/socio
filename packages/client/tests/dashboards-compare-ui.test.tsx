@@ -63,6 +63,7 @@ let server: {
     canEdit: boolean;
     status: string;
     names: Record<string, unknown>;
+    blocks: Record<string, unknown>;
     compare: (metric: string) => unknown;
     problems: (metrics: Record<string, { version: number }>) => unknown[];
     save: () => Response | Promise<Response>;
@@ -73,7 +74,12 @@ const dashboard = () => ({
     schema: 1,
     dashboard: {
         ...{ id: 'db1', title: 'Acme', spaceId: 's1', ownerUserId: 'u-ada', updatedAt: 1, canEdit: server.canEdit },
-        ...{ status: server.status, version: server.version, definition, metrics: { names: server.names, blocks: {} } },
+        ...{
+            status: server.status,
+            version: server.version,
+            definition: { ...definition, blocks: server.blocks },
+            metrics: { names: server.names, blocks: {} },
+        },
     },
     state: null,
 });
@@ -127,6 +133,7 @@ beforeEach(() => {
             names: { net: info('Net sales'), orders: info('Orders', null) },
         },
         held: new Map(),
+        blocks: definition.blocks,
         compare: (metric) => comparisonOf(metric, metric === 'net' ? 'Net sales' : 'Orders'),
         problems: () => [],
         save: () => Response.json(dashboard()),
@@ -581,7 +588,7 @@ it('doesn’t hold what a late save was refused for against a dashboard shown si
 });
 
 it('says before anything is ticked that the dashboard can’t be saved, unless moving mends it', async () => {
-    const problem = { path: 'blocks.regions.query', message: 'You can’t read Orders.' };
+    const problem = { path: '$.blocks.regions.query.metric', message: 'You can’t read Orders.' };
     server.problems = () => [problem];
     await open('This dashboard can’t be changed as it is');
     expect(text()).toContain('You can’t read Orders.');
@@ -597,10 +604,93 @@ it('says before anything is ticked that the dashboard can’t be saved, unless m
     expect(button('Update for everyone').disabled).toBe(false);
 });
 
+it('leaves the choice open where moving one of two metrics alone may be what mends a block', async () => {
+    server.names.orders = info('Orders');
+    server.compare = compareNow;
+    const { blocks } = definition;
+    const query = { metrics: ['net', 'orders'], window: 'last_month' };
+    server.blocks = { ...blocks, total: { ...blocks.total, query } };
+    // Version 2 of Net sales needs a column that is gone, and so does version 3 of Orders.
+    server.problems = ({ net, orders }) =>
+        net!.version === 2 || orders!.version === 3
+            ? [{ path: '$.blocks.total.query.metrics', message: 'There is no column “is_test”.' }]
+            : [];
+    await open();
+    await until(() => host.querySelectorAll('table').length === 2, 'both');
+    await until(() => posted('POST /validate').length === 2, 'both checks');
+    expect(text()).not.toContain('can’t be changed as it is');
+    await click('Move Orders to version 3');
+    await until(() => text().includes('This can’t be saved as chosen:'), 'the reason');
+    await click('Move Orders to version 3');
+    await click('Move Net sales to version 3');
+    await until(() => posted('POST /validate').length === 4, 'the check of the other');
+    expect(text()).not.toContain('This can’t be saved as chosen:');
+    expect(button('Update for everyone').disabled).toBe(false);
+});
+
+it('keeps saying why a choice can’t be saved while another metric is kept or compared again', async () => {
+    server.names.orders = info('Orders');
+    server.compare = compareNow;
+    server.problems = (metrics) =>
+        metrics.net!.version === 3 ? [{ path: '$.blocks.regions', message: 'It can’t be split by region.' }] : [];
+    await open();
+    await until(() => host.querySelectorAll('table').length === 2, 'both');
+    await click('Move Net sales to version 3');
+    await until(() => text().includes('It can’t be split by region.'), 'the reason');
+    await click('Keep version 2 of Orders');
+    await until(() => text().includes('You’re keeping version 2.'), 'kept');
+    expect(text()).toContain('It can’t be split by region.');
+    const orders = host.querySelector('section[aria-label="Orders"]')!;
+    await act(async () =>
+        [...orders.querySelectorAll('button')].find((b) => b.textContent === 'Compare again')!.click(),
+    );
+    await until(() => host.querySelectorAll('table').length === 2, 'both again');
+    expect(text()).toContain('It can’t be split by region.');
+    expect(button('Update for everyone').disabled).toBe(true);
+});
+
+it('tells the reasons of a refused save only of the choice it was asked for', async () => {
+    server.names.orders = info('Orders');
+    server.compare = compareNow;
+    const problems = [{ path: '$.blocks.regions', message: 'It can’t be split by region.' }];
+    server.save = () => Response.json({ error: 'No.', code: 'dashboards.invalid', problems }, { status: 400 });
+    await open();
+    await until(() => host.querySelectorAll('table').length === 2, 'both');
+    await click('Move Net sales to version 3');
+    await click('Move Orders to version 3');
+    const late = hold('PUT /db1');
+    await click('Update for everyone');
+    const orders = host.querySelector('section[aria-label="Orders"]')!;
+    await act(async () =>
+        [...orders.querySelectorAll('button')].find((b) => b.textContent === 'Compare again')!.click(),
+    );
+    await until(() => host.querySelectorAll('table').length === 2, 'both again');
+    await late();
+    expect(text()).not.toContain('It can’t be split by region.');
+    expect(button('Update for everyone').disabled).toBe(false);
+});
+
+it('puts no earlier check in place of what a save was refused for', async () => {
+    await open();
+    server.problems = () => [{ path: '$.blocks.regions', message: 'It can’t be split by region.' }];
+    const check = { name: 'a', label: 'Totals match', status: 'fail', rows: 3, unmatched: 1, at: 1 };
+    server.save = () =>
+        Response.json({ error: 'No.', code: 'dashboards.checks_failing', checks: [check] }, { status: 409 });
+    await until(() => posted('POST /validate').length === 1, 'the check of the dashboard');
+    const late = hold('POST /validate');
+    await click('Move Net sales to version 3');
+    await until(() => posted('POST /validate').length === 2, 'the check of the choice');
+    await click('Update for everyone');
+    await until(() => text().includes('Totals match'), 'why it was refused');
+    await late();
+    expect(text()).toContain('Totals match');
+    expect(text()).not.toContain('It can’t be split by region.');
+});
+
 it('says what the choice can’t do before it is saved, and why a save was refused', async () => {
     server.status = 'draft';
     server.problems = (metrics) =>
-        metrics.net!.version === 3 ? [{ path: 'blocks.regions', message: 'It can’t be split by region.' }] : [];
+        metrics.net!.version === 3 ? [{ path: '$.blocks.regions', message: 'It can’t be split by region.' }] : [];
     await open();
     await click('Move Net sales to version 3');
     await until(() => text().includes('This can’t be saved as chosen:'), 'the problem');
