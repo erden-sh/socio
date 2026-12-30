@@ -68,7 +68,7 @@ import { LOCALE_FILES } from './locale-files';
  * `chat.tools` the web's words for what each step of a socio's turn did ("Searched the web", "for
  * “export”"), which a chat's trace and a run's steps say as the web's trace does.
  * `app.erden` what only the phone says of Erden projects; `erden` the web's words for them, which the list and a
- * project's words say as the web does.
+ * project's words say as the web does, and `errors.erden` the web's words for its refusals' codes.
  */
 export const APP_NAMESPACES = [
     'common',
@@ -137,6 +137,7 @@ export const APP_NAMESPACES = [
     'chat.tools',
     'app.erden',
     'erden',
+    'errors.erden',
 ] as const;
 
 export type AppNamespace = (typeof APP_NAMESPACES)[number];

@@ -50,7 +50,7 @@ export interface UsedMetric {
     reads: boolean;
     /** Its columns no longer say the unit it was saved with, so its figures aren't to be shown. Told only to who reads its data. */
     unitChanged?: true;
-    /** The newest version published since this one. Told only to who reads its data. */
+    /** The newest version published since this one whose data the reader reads, whether or not they read this one's. */
     newer?: number;
 }
 

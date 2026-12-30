@@ -93,6 +93,7 @@ const isProject = shape({
     ...SUMMARY,
     latestRevision: isNumber,
     canEdit: isYesNo,
+    canCheck: maybe(isYesNo),
     files: (value) => shape({})(value) && Object.values(value as object).every(isText),
 });
 const isSaves = shape({

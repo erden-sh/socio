@@ -49,6 +49,7 @@ export const dashboardState = sqliteTable(
         parameters: json<DashboardState['params']>().notNull(),
         open: json<DashboardState['open']>().notNull(),
         updatedAt: ms().notNull(),
+        keptFrom: json<Record<string, number>>(),
     },
     (table) => [primaryKey({ columns: [table.dashboardId, table.userId] })],
 );

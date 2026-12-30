@@ -12,5 +12,8 @@
     "file": {
         "copy": "Copy file",
         "open": "Opens the file"
+    },
+    "check": {
+        "show": "Show"
     }
 }
