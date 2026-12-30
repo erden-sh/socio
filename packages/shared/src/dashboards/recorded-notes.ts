@@ -195,6 +195,15 @@ interface RecordedCell {
 }
 type Missing = RecordedCell & { note: NotSampled };
 
+/** Whether the figures add up to the whole: whole numbers exactly, others but for what adding them rounds. */
+function addUpTo(figures: readonly number[], whole: number): boolean {
+    const sum = figures.reduce((all, one) => all + one, 0);
+    if ([...figures, sum, whole].every(Number.isSafeInteger)) {
+        return sum === whole;
+    }
+    return Math.abs(sum - whole) <= 1e-12 * figures.reduce((all, one) => all + Math.abs(one), Math.abs(whole));
+}
+
 /** The notes under a chart or a table: each reason once, with the columns and rows it is of where it isn't all of them. */
 export function recordedNotes(
     result: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'today'> &
@@ -304,7 +313,7 @@ export function recordedNotes(
     }
 
     /** A cause's cells, by the columns that lack the same lines: so it never names a cell it isn't of. */
-    const causes = new Map<string, { cells: Missing[]; lasts: Set<string | undefined> }>();
+    const causes = new Map<string, { cells: Missing[]; lasts: Set<string | undefined>; groupsOnly: boolean }>();
     for (const one of columns) {
         const { before } = cellOf(one, totalLine);
         const own = new Map<string, Missing[]>();
@@ -321,27 +330,28 @@ export function recordedNotes(
             // The total is empty as the last of its rows is: named only when it is alone in that.
             const some = all.length ? all : inRows.length ? inRows : cells;
             const lines = all.length ? 'all' : some.map(({ line }) => line);
-            const key = JSON.stringify([cause, some[0]!.before ?? null, lines]);
+            // Every group is missing and the whole is there: a column that lacks both says so apart.
+            const groupsOnly =
+                time === undefined &&
+                rows.length > 0 &&
+                (all.length > 0 || new Set(inRows.map(({ line }) => line)).size === rows.length) &&
+                some.every(({ column }) => typeof totals?.[column] === 'number');
+            const key = JSON.stringify([cause, some[0]!.before ?? null, lines, groupsOnly]);
             const known = causes.get(key) ?? { cells: [], lasts: new Set() };
             if (!known.cells.some(({ label }) => label === one.label)) {
                 // A total that isn't named is meant too: a last day has to be its own as well.
                 const lasts = new Set([...known.lasts, ...cells.map(({ note }) => note.last)]);
-                causes.set(key, { cells: [...known.cells, ...some], lasts });
+                causes.set(key, { cells: [...known.cells, ...some], lasts, groupsOnly });
             }
         }
     }
-    const reasons = [...causes.values()].map(({ cells, lasts }) => {
+    const reasons = [...causes.values()].map(({ cells, lasts, groupsOnly }) => {
         const { before, range, note } = cells[0]!;
         const lines = new Set(cells.map(({ line }) => line));
         const all = whole.has(cells[0]!) || !rows.length || (lines.size === rows.length && !lines.has(totalLine));
         const partly = all && (time === undefined || lines.size < 2) ? [] : cells;
         const { last, ...cause } = note;
         const of = new Set(cells.map(({ label }) => label));
-        const groupsOnly =
-            !partly.length &&
-            rows.length > 0 &&
-            time === undefined &&
-            cells.every(({ column }) => typeof totals?.[column] === 'number');
         return notSampledText(last && lasts.size === 1 ? { ...cause, last } : cause, {
             today,
             ...(lines.size === 1 && range ? { range } : {}),
@@ -373,11 +383,14 @@ export function recordedNotes(
             const value = values[column];
             return typeof value === 'number' ? [{ value, day: sampledOn(recorded, column) }] : [];
         });
-        const sum = own.reduce((all, { value }) => all + value, 0);
         return (
-            !missing.some((cell) => cell.column === column) &&
+            // Of a row without a figure nobody knows what it would add.
+            own.length === rows.length &&
             own.some(({ day }) => day !== sampledOn(result.totalsRecorded, column)) &&
-            Math.abs(sum - whole) > 1e-6 * Math.max(1, Math.abs(whole))
+            !addUpTo(
+                own.map(({ value }) => value),
+                whole,
+            )
         );
     });
     const apartFrom = new Set(apart.map(({ label }) => label));

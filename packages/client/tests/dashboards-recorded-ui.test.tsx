@@ -495,6 +495,35 @@ it('says that only the groups are missing where the whole is there', () => {
     expect(table([sales], late)).toEqual(['Not recorded by Region in November: reading it took too long.']);
 });
 
+it('says apart which column lacks only its groups and which its total too', () => {
+    const result = answer(
+        [REGION, OPEN, SALES, { name: 'count', kind: 'number', role: 'measure' }],
+        [
+            {
+                values: { region: 'west', open: null, sales: null, count: 3 },
+                recorded: { ...none(late), sales: { notSampled: late } },
+            },
+        ],
+        { totals: { open: 100, sales: null, count: 3 }, totalsRecorded: { sales: { notSampled: late } } },
+    );
+    const columns = [
+        { column: 'open', label: 'Open' },
+        { column: 'sales', label: 'Sales' },
+        { column: 'count', label: 'Orders' },
+    ];
+    const both = [
+        'Open wasn’t recorded by Region in November: reading it took too long.',
+        'Not recorded for Sales: reading it took too long.',
+    ];
+    render(
+        <DataTable title="By region" label={{ column: 'region', label: 'Region' }} columns={columns} result={result} />,
+    );
+    expect(notes()).toEqual(both);
+    const series = columns.map(({ column, label }) => ({ ...chart.series[0]!, column, label }));
+    render(<BarChart title="By region" x="region" xLabel="Region" series={series} result={result} view="table" />);
+    expect(notes()).toEqual(both);
+});
+
 it('says that a total of another day isn’t the sum of its rows, only where it otherwise would be', () => {
     const adds = { ...OPEN, adds: true as const };
     const rows = [
@@ -525,6 +554,14 @@ it('says that a total of another day isn’t the sum of its rows, only where it 
     expect(said(adds, { ...later, truncated: true })).toBe(false);
     const gone = { values: { region: 'North', open: null }, recorded: none(late) };
     expect(said(adds, later, [...rows, gone])).toBe(false);
+    // Nor is the sum known where a recorded row has no figure.
+    const blank = { values: { region: 'North', open: null }, recorded: on('2026-11-28') };
+    expect(said(adds, later, [...rows, blank])).toBe(false);
+    // Whole numbers are compared exactly; others but for what adding them rounds.
+    const of = (...figures: number[]) => figures.map((open, i) => ({ ...rows[i]!, values: { region: `R${i}`, open } }));
+    expect(said(adds, { ...later, totals: { open: 2_000_000 } }, of(1_999_998, 1))).toBe(true);
+    expect(said(adds, { ...later, totals: { open: 0.3 } }, of(0.1, 0.2))).toBe(false);
+    expect(said(adds, { ...later, totals: { open: 2_000_000.02 } }, of(1_999_999.5, 0.51))).toBe(true);
     // In a chart's table, not beside a chart, which shows no total.
     const draw = (view: 'chart' | 'table') =>
         render(
