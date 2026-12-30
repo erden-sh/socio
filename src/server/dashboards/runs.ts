@@ -351,7 +351,7 @@ export function steppedPlans(
                 return [
                     name,
                     plan.auto
-                        ? withStep(plan, ctx.step ?? autoStep(range))
+                        ? withStep(plan, autoStep(range))
                         : (tooManyPoints(def, window, plan.bucket, range) ?? plan),
                 ];
             }),

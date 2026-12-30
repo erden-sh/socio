@@ -8,7 +8,7 @@
 import { z } from 'zod';
 
 import type { EmptyReason, MissingAmounts, SpecCell, SpecResult, SqlStepName } from '../dataset-query/result.js';
-import { type BaseMeasure, DATE_BUCKETS, type FilterNode, type MeasureExpr } from '../dataset-query/spec.js';
+import type { BaseMeasure, FilterNode, MeasureExpr } from '../dataset-query/spec.js';
 import type { FieldDisplay } from '../dataset-views/contract.js';
 import type { MetricRange } from '../metrics/api.js';
 import type { MetricDefinition, MetricKind } from '../metrics/definition.js';
@@ -27,8 +27,6 @@ export const dashboardExplainBody = z
         metric: dashboardName,
         /** One row of a table or column of a chart, by its key (`tableRowKey`); everything the block shows without it. */
         row: z.string().min(1).max(4_096).optional(),
-        /** Of a block that says `auto`: the step its answer named (`SpecResult.step`), by which the row was drawn. */
-        step: z.enum(DATE_BUCKETS).optional(),
         /** As the page runs with them. */
         params: paramValues.optional(),
         fresh: z.boolean().optional(),

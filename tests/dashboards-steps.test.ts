@@ -4,7 +4,7 @@
  * most points a named step gives over a range the reader chose. It runs, and
  * isn't saved yet.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { sqliteData } from '@socio/data/open';
 import type { UnsavedRunResponse } from '@socio/shared/dashboards/api';
@@ -22,7 +22,6 @@ import { flowMetric, metricsWorld, published, ratioMetric, refundsMetric } from 
 type Json = Record<string, unknown>;
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
-    vi.useRealTimers();
     for (const fn of cleanup.splice(0).reverse()) {
         await fn();
     }
@@ -315,64 +314,6 @@ describe('a block that says "auto"', () => {
             expect(refused.extra?.problems.map(({ path, code }) => `${path} ${code}`)).toEqual(problems);
         }
     });
-});
-
-it('explains a bar, and opens a row, by the step they were drawn with, though it would be another by now', async () => {
-    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-01-31T12:00:00Z') });
-    const f = await fixture([payment('a', '2026-01-19', 100), payment('b', '2026-01-21', 40)]);
-    await published(f, flowMetric(f.sales));
-    const query = { metric: 'gross_sales', window: 'this_quarter' };
-    const table = (bucket: string) => ({
-        type: 'table',
-        title: 'T',
-        query: { ...query, bucket },
-        label: { column: 'date', label: 'When' },
-        columns: [{ column: 'gross_sales' }],
-        detail: { query: { ...query, groupBy: ['region'] } },
-    });
-    const stored = (definition: Json) =>
-        f.definition({ one: definition }, { metrics: { gross_sales: { version: 1 } } });
-    const month = {
-        type: 'bar',
-        title: 'T',
-        query: { ...query, window: 'this_month', bucket: 'month' },
-        xLabel: 'When',
-    };
-    const { dashboard } = await f.dashboards.create('alice', {
-        definition: stored({ ...month, series: [{ column: 'gross_sales' }] }),
-    });
-    // Saves refuse it still.
-    f.db
-        .prepare('UPDATE dashboards SET definition = ? WHERE id = ?')
-        .run(JSON.stringify(stored(table('auto'))), dashboard.id);
-    const drawn = resultOf(await f.dashboards.run('alice', dashboard.id, {}));
-    expect(drawn.step).toBe('day');
-    // A Monday: it starts a day and a week alike.
-    const row = JSON.stringify(['2026-01-19']);
-    // On February 1 this quarter has 32 days.
-    vi.setSystemTime(Date.parse('2026-02-01T12:00:00Z'));
-    expect(resultOf(await f.dashboards.run('alice', dashboard.id, {})).step).toBe('week');
-    const asked = { block: 'one', row, params: {} };
-    const explained = async (more: object) =>
-        (await f.dashboards.explain('alice', dashboard.id, { ...asked, metric: 'gross_sales', ...more })).answer;
-    expect(await explained({ step: drawn.step })).toMatchObject({
-        status: 'ok',
-        value: 100,
-        range: { from: '2026-01-19', to: '2026-01-19' },
-    });
-    expect(await explained({})).toMatchObject({ value: 140, range: { from: '2026-01-19', to: '2026-01-25' } });
-    const rows = await f.dashboards.explainRows('alice', dashboard.id, {
-        ...asked,
-        metric: 'gross_sales',
-        step: 'day',
-    });
-    expect(rows.answer).toMatchObject({ status: 'ok', total: { rows: 1 } });
-    const opened = async (more: object) => {
-        const { answer } = await f.dashboards.detail('alice', dashboard.id, { ...asked, ...more });
-        return resultOf({ blocks: { one: answer } } as unknown as UnsavedRunResponse).totals;
-    };
-    expect(await opened({ step: 'day' })).toEqual({ gross_sales: 100 });
-    expect(await opened({})).toEqual({ gross_sales: 140 });
 });
 
 it('asks for a shorter range where a named step gives more than 400 points over the one chosen, and only there', async () => {
