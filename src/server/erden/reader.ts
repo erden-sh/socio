@@ -9,10 +9,11 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { coded, specPath, type SpecProblem } from '@socio/shared/dataset-query/spec';
-import type { ErdenWords } from '@socio/shared/erden/api';
+import type { ErdenWords, WriteErdenWordBody } from '@socio/shared/erden/api';
 
 import type { Asked } from './files-main.js';
 import type { Place } from './places.js';
+import type { WordsWritten } from './write-words.js';
 
 /** For all of the files: ordinary ones at the size limit take well under a second. */
 const READ_MS = 5_000;
@@ -67,6 +68,17 @@ export async function filesProblems(files: Record<string, string>, options: Read
     }
     const message = `${read.at} takes too long to read: make it simpler, or split it.`;
     return [coded(specPath(['files', read.at]), 'turtle_too_complex', message, { file: read.at })];
+}
+
+/** These files with a word changed (`write-words.ts`), once it is their turn. One too complicated to read is left to a person. */
+export async function filesWithWord(
+    files: Record<string, string>,
+    word: WriteErdenWordBody,
+    languages: readonly string[],
+    options: ReadOptions = {},
+): Promise<WordsWritten> {
+    const read = await saves(() => ask<WordsWritten>({ files, word, languages }, options));
+    return 'answer' in read ? read.answer : { refused: 'unsure', file: read.at };
 }
 
 /** What these files say in words, once it is their turn; nothing when that takes too long. */

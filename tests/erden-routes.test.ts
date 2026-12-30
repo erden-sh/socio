@@ -2,7 +2,7 @@
 import { afterEach, expect, it } from 'vitest';
 
 import { readApiErrorBody } from '@socio/shared/api-error';
-import { ERDEN_PROJECT_LIMITS, type ErdenProject } from '@socio/shared/erden/api';
+import { ERDEN_PROJECT_LIMITS, type ErdenProject, type ErdenProjectWords } from '@socio/shared/erden/api';
 import { SERVICE_SCOPES } from '@socio/shared/service-accounts';
 
 import { json, makeWorld } from './helpers/dv-e2e.js';
@@ -34,6 +34,11 @@ const everyRoute = (id: string) =>
         [`${AT}/${id}`, 'PUT', { baseRevision: 1, name: 'Goods' }],
         [`${AT}/${id}/saves`, 'GET'],
         [`${AT}/${id}/words`, 'GET'],
+        [
+            `${AT}/${id}/words`,
+            'PUT',
+            { iri: 'https://example.com/words#Product', label: { was: null, now: 'product' } },
+        ],
         [`${AT}/${id}/check`, 'POST', {}],
         [`${AT}/${id}/archive`, 'POST', { baseRevision: 1 }],
         [`${AT}/${id}/restore`, 'POST', { baseRevision: 1 }],
@@ -113,6 +118,7 @@ it('lets someone who isn’t an admin read, and change nothing', async () => {
         forbidden,
         '200 ok',
         '200 ok',
+        forbidden,
         forbidden,
         forbidden,
         forbidden,
@@ -254,4 +260,26 @@ it.skipIf(process.platform !== 'linux')('checks a project with the server’s Er
         ],
         notes: [],
     });
+});
+
+it('changes a word in the language of whoever reads it, and answers the new save', async () => {
+    const w = await world();
+    const file = `@prefix : <https://example.com/words#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+:Pen a rdfs:Class ; rdfs:label "pen"@en ; rdfs:comment "Writes."@en .
+`;
+    const { id } = await json<ErdenProject>(w.alice(AT, 'POST', { ...NEW, files: { 'words.ttl': file } }), 201);
+    const { words } = await json<ErdenProjectWords>(w.alice(`${AT}/${id}/words`));
+    const [{ iri, meaning } = {}] = words!.words;
+    const change = { iri, meaning: { was: meaning, now: 'Writes,\r\n"well".' } };
+    expect(await json(w.alice(`${AT}/${id}/words`, 'PUT', change))).toMatchObject({
+        revision: 2,
+        latestRevision: 2,
+        files: { 'words.ttl': file.replace('"Writes."', '"Writes,\\n\\"well\\"."') },
+    });
+    const again = await json<object>(w.alice(`${AT}/${id}/words`, 'PUT', change), 409);
+    expect(readApiErrorBody(again)?.code).toBe('erden.word_changed');
+    for (const wrong of [{}, { iri, meaning: { was: null, now: ' ' } }, { iri, meaning: { now: 'x' } }]) {
+        await json(w.alice(`${AT}/${id}/words`, 'PUT', wrong), 400);
+    }
 });

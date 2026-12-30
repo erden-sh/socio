@@ -22,12 +22,13 @@ import {
     type ErdenProjectWords,
     type ErdenWords,
     type ErdenProjectSummary,
+    type WriteErdenWordBody,
 } from '@socio/shared/erden/api';
 
 import type { ErdenChecksShape, ErdenProblem } from './contract.js';
 import type { ErdenProjectChange, ErdenProjectRepository, StoredErdenProject } from './domain/repositories.js';
 import { lastName } from './names.js';
-import { filesPlaces, filesProblems, filesWords, ReaderBusy } from './reader.js';
+import { filesPlaces, filesProblems, filesWithWord, filesWords, ReaderBusy } from './reader.js';
 
 /** A refused request, answered as `{ error, code, … }` with `status`; the numbers its words name are in `extra.params`. */
 export class ErdenProjectError extends Error {
@@ -55,6 +56,9 @@ export interface ErdenProjectPorts {
 
 /** Addresses that are somebody's already: Socio's own words, and Erden's. A workspace may be on a host under socio.sh. */
 const TAKEN = /^https:\/\/(?:(?:www\.)?socio\.sh|(?:[a-z0-9-]+\.)*erden\.sh)[:/]/;
+
+/** How often a changed word is written again because someone saved something else meanwhile. */
+const WRITES = 4;
 
 /** Saves whose words are kept in memory, once for each language. */
 const WORDS_KEPT = 20;
@@ -91,6 +95,13 @@ async function placed(problems: readonly ErdenProblem[], files: Readonly<Record<
                 : { ...problem, ...(places.get(problem.about ?? '') ?? places.get(problem.rule ?? '')) },
         ),
     );
+}
+
+/** Too many saves wait to be read: said as a refusal. */
+function readerBusy(error: unknown): never {
+    throw error instanceof ReaderBusy
+        ? new ErdenProjectError('Other projects are being saved. Try again in a moment.', 429, ERDEN_PROJECT_CODES.busy)
+        : error;
 }
 
 /** A project, or a change of one, too big to keep. */
@@ -253,6 +264,61 @@ export class ErdenProjects {
         // Read before the unit of work, which waits for nothing but the database.
         this.sized(change.files);
         await this.readable(change.files);
+        await this.keep(userId, id, baseRevision, change);
+        return this.read(userId, id);
+    }
+
+    /**
+     * A word called otherwise, or meaning something else, in the file that says
+     * so (`write-words.ts`). It is one save, on top of whatever else changed.
+     */
+    async writeWord(
+        userId: string,
+        id: string,
+        word: WriteErdenWordBody,
+        languages: readonly string[],
+    ): Promise<ErdenProject> {
+        await this.found(id);
+        this.editor(userId);
+        this.countSave(userId);
+        for (let tries = 1; ; tries++) {
+            const { revision, files } = await this.read(userId, id);
+            const written = await filesWithWord(files, word, languages).catch(readerBusy);
+            if ('refused' in written) {
+                throw written.refused === 'changed'
+                    ? new ErdenProjectError(
+                          'Someone changed this word in the meantime. Nothing was saved.',
+                          409,
+                          ERDEN_PROJECT_CODES.wordChanged,
+                      )
+                    : new ErdenProjectError(
+                          `This can only be changed in ${written.file}. Nothing was saved.`,
+                          409,
+                          ERDEN_PROJECT_CODES.wordInFiles,
+                          { params: { file: written.file, ...(written.line ? { line: written.line } : {}) } },
+                      );
+            }
+            // Nothing in them is new but that text, so they needn't be read again.
+            this.sized(written.files);
+            try {
+                await this.keep(userId, id, revision, written);
+                return await this.read(userId, id);
+            } catch (error) {
+                const changed = error instanceof ErdenProjectError && error.code === ERDEN_PROJECT_CODES.conflict;
+                if (!changed || tries === WRITES) {
+                    throw error;
+                }
+            }
+        }
+    }
+
+    /** Files and a name as they should be, written over the revision they were worked out from. */
+    private async keep(
+        userId: string,
+        id: string,
+        baseRevision: number,
+        change: { name?: string | undefined; files: Record<string, string | null> },
+    ) {
         await this.changed(userId, id, baseRevision, async (project) => {
             if (project.archivedAt !== null) {
                 throw new ErdenProjectError(
@@ -269,7 +335,6 @@ export class ErdenProjects {
             const { name = project.name } = change;
             return Object.keys(files).length || name !== project.name ? { name, files } : undefined;
         });
-        return this.read(userId, id);
     }
 
     /**
@@ -365,7 +430,7 @@ export class ErdenProjects {
                 `Too many saves: at most ${max} a minute. Wait a minute, then try again.`,
                 429,
                 ERDEN_PROJECT_CODES.saveLimit,
-                { params: { max } },
+                { params: { max, seconds: Math.ceil(this.recentSaves.waitMs(userId, this.now()) / 1000) } },
             );
         }
     }
@@ -385,16 +450,7 @@ export class ErdenProjects {
     /** Refuses new text a project can't have (`files.ts`), with every problem of it. */
     private async readable(files: Record<string, string | null>) {
         const texts = Object.entries(files).filter((file): file is [string, string] => file[1] !== null);
-        const problems = await filesProblems(Object.fromEntries(texts)).catch((error: unknown) => {
-            if (error instanceof ReaderBusy) {
-                throw new ErdenProjectError(
-                    'Other projects are being saved. Try again in a moment.',
-                    429,
-                    ERDEN_PROJECT_CODES.busy,
-                );
-            }
-            throw error;
-        });
+        const problems = await filesProblems(Object.fromEntries(texts)).catch(readerBusy);
         if (problems.length) {
             throw new ErdenProjectError('This project has problems.', 400, ERDEN_PROJECT_CODES.invalid, { problems });
         }

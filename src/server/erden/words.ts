@@ -153,6 +153,7 @@ export function wordsOf(
     const shortName = (iri: string) => short(lastName(iri) || iri, ERDEN_WORD_LIMITS.name);
     const textOf = ({ text, lang }: ErdenText, most: number = ERDEN_WORD_LIMITS.text): ErdenText => ({
         text: short(text, most),
+        ...(text.length > most ? { cut: true } : {}),
         ...(lang ? { lang } : {}),
     });
 
@@ -244,6 +245,7 @@ export function wordsOf(
         }
         return {
             kind,
+            iri,
             name: shortName(iri),
             ...(label ? { label: textOf(label) } : {}),
             ...(meaning ? { meaning: textOf(meaning) } : {}),
