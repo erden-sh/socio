@@ -54,13 +54,16 @@ export const errorKey = (code: string) => ERROR_KEY_EXCEPTIONS[code] ?? code;
 /** Where the codes from before, which name no feature, have their words. */
 export const COMMON_ERRORS = 'errors.common';
 
+/** The features whose words are in a namespace of another name. */
+const ERROR_NAMESPACES: ReadonlyMap<string, string> = new Map([['workspace-secrets', 'workspace-vault']]);
+
 /** A feature's part of an error key: what a namespace's name allows. */
 const ERROR_FEATURE = /^[a-z][a-z0-9-]*$/;
 
 /**
  * Where an error key's words are (docs/I18N.md, "Error codes"): one
- * namespace per feature, named by the key's first part, holding the rest of
- * the key. `auth.consent_expired` is `consent_expired` in `errors.auth`, and
+ * namespace per feature, named by the key's first part (or by
+ * ERROR_NAMESPACES), holding the rest of the key. `auth.consent_expired` is `consent_expired` in `errors.auth`, and
  * `auth.ba.invalid_token` is `ba.invalid_token` there; a key with no feature,
  * a code from before (`not_found`, `BANNED_USER`), is itself in
  * `errors.common`. Undefined for a key no namespace could hold (a feature
@@ -74,7 +77,7 @@ export function errorEntry(key: string): { readonly ns: string; readonly key: st
     const feature = key.slice(0, dot);
     const rest = key.slice(dot + 1);
     return ERROR_FEATURE.test(feature) && feature !== 'common' && rest
-        ? { ns: `errors.${feature}`, key: rest }
+        ? { ns: `errors.${ERROR_NAMESPACES.get(feature) ?? feature}`, key: rest }
         : undefined;
 }
 

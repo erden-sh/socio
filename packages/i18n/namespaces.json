@@ -219,6 +219,10 @@
         "label": "Dashboards · Add a block",
         "where": "The sheet that opens from a dashboard's page to add a block to it: the list of metrics to pick from, each with its figure, and how to show the one picked."
     },
+    "dashboards.newer": {
+        "label": "Dashboards · Newer versions",
+        "where": "The page that puts the figures of a dashboard's metrics beside those of their newer versions, says what changed, and moves the dashboard to them."
+    },
     "dataspace": {
         "label": "Data · Shared words",
         "where": "Words both Data pages show: the page title and crumb, the badge saying where a dataset comes from, the space-used bar, Read and write choices, and the audit trail's table (on the Data page's Audit tab and a dataset's page)."
@@ -483,7 +487,7 @@
         "label": "Errors · Chats, calls and socios",
         "where": "Error messages about chats, calls and socios: a chat or voice call that is gone, a model no longer offered, and the New socio and Edit socio forms. Shown in a chat, a call or a socio’s settings."
     },
-    "errors.workspace-secrets": {
+    "errors.workspace-vault": {
         "label": "Errors · Secrets",
         "where": "Error messages in Settings › Secrets, when an admin adds, changes or deletes a secret."
     },
@@ -927,10 +931,6 @@
         "label": "Settings · Person's sign-in, owns and activity tabs",
         "where": "The Sign-in, Owns and Activity tabs of a person's page in Settings, People: where they are signed in and how they sign in, what they own that can be transferred, and the audit log about them. Admins only."
     },
-    "settings.secrets": {
-        "label": "Settings · Secrets",
-        "where": "The Secrets page in Settings, where admins set the API keys and passwords that workspace apps and extensions read while they run, see who read them and grant them to apps. Admins only."
-    },
     "settings.service-accounts": {
         "label": "Settings · Service accounts",
         "where": "The Service accounts tab of Settings, People, where admins add accounts for outside agents and scripts and make, revoke or delete their API keys. Admins only."
@@ -942,6 +942,10 @@
     "settings.socio-access": {
         "label": "Settings · Socio access",
         "where": "The Socio access page in your account Settings: whether each socio may read mini apps for you without asking, and the accesses you granted socios, which you can end."
+    },
+    "settings.vault": {
+        "label": "Settings · Secrets",
+        "where": "The Secrets page in Settings, where admins set the API keys and passwords that workspace apps and extensions read while they run, see who read them and grant them to apps. Admins only."
     },
     "settings.workspace": {
         "label": "Settings · General",

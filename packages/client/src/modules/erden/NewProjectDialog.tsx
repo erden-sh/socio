@@ -1,13 +1,16 @@
+import { ChevronRight } from 'lucide-react';
 import { useId, useState } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import { createErdenProjectBody, type CreateErdenProjectBody } from '@socio/shared/erden/api';
+import { createErdenProjectBody, ERDEN_PROJECT_CODES, type CreateErdenProjectBody } from '@socio/shared/erden/api';
 import { erdenExample, suggestedNamespace } from '@socio/shared/erden/example';
 
 import { useErrorText } from '../../i18n/error-text';
+import { ApiError } from '../../lib/api';
 
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import {
     Dialog,
     DialogContent,
@@ -23,7 +26,7 @@ const ADDRESS_MAX = 300;
 
 /**
  * New project: its name, the address its words are under (suggested from the
- * name until the person writes one) and whether to start with the example. A
+ * name until the person writes one, and kept under "More options") and whether to start with the example. A
  * refusal keeps the dialog open with the reason. It is mounted while open.
  */
 export function NewProjectDialog({
@@ -41,6 +44,8 @@ export function NewProjectDialog({
     const id = useId();
     const [name, setName] = useState('');
     const [written, setWritten] = useState<string>();
+    /** The address shows: it was asked for, or something is wrong with it. */
+    const [more, setMore] = useState(false);
     const [example, setExample] = useState(true);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -50,6 +55,7 @@ export function NewProjectDialog({
             return;
         }
         if (!createErdenProjectBody.shape.namespace.safeParse(namespace).success) {
+            setMore(true);
             setError(t('erden:new.address-wrong'));
             return;
         }
@@ -60,6 +66,9 @@ export function NewProjectDialog({
             onClose();
         } catch (failure) {
             setBusy(false);
+            if (failure instanceof ApiError && failure.code === ERDEN_PROJECT_CODES.namespaceTaken) {
+                setMore(true);
+            }
             setError(message(failure, t('erden:new.failed')));
         }
     };
@@ -98,23 +107,37 @@ export function NewProjectDialog({
                         />
                         {t('erden:new.example')}
                     </label>
-                    <div className="grid gap-1.5">
-                        <label htmlFor={`${id}-address`} className="text-sm font-medium">
-                            {t('erden:new.address')}
-                        </label>
-                        <Input
-                            id={`${id}-address`}
-                            aria-describedby={`${id}-address-help`}
-                            value={namespace}
-                            maxLength={ADDRESS_MAX}
-                            onChange={(event) => setWritten(event.target.value)}
-                            autoComplete="off"
-                            spellCheck={false}
-                        />
-                        <p id={`${id}-address-help`} className="text-xs text-muted-foreground">
-                            {t('erden:new.address-help')}
-                        </p>
-                    </div>
+                    <Collapsible open={more} onOpenChange={setMore}>
+                        <CollapsibleTrigger asChild>
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="-ms-3 text-muted-foreground max-[700px]:min-h-11 [&[data-state=open]>svg]:rotate-90"
+                            >
+                                <ChevronRight /> {t('erden:new.more')}
+                            </Button>
+                        </CollapsibleTrigger>
+                        <CollapsibleContent>
+                            <div className="grid gap-1.5 pt-2">
+                                <label htmlFor={`${id}-address`} className="text-sm font-medium">
+                                    {t('erden:new.address')}
+                                </label>
+                                <Input
+                                    id={`${id}-address`}
+                                    aria-describedby={`${id}-address-help`}
+                                    value={namespace}
+                                    maxLength={ADDRESS_MAX}
+                                    onChange={(event) => setWritten(event.target.value)}
+                                    autoComplete="off"
+                                    spellCheck={false}
+                                />
+                                <p id={`${id}-address-help`} className="text-xs text-muted-foreground">
+                                    {t('erden:new.address-help')}
+                                </p>
+                            </div>
+                        </CollapsibleContent>
+                    </Collapsible>
                     {error && (
                         <p role="alert" className="m-0 text-sm text-destructive">
                             {error}

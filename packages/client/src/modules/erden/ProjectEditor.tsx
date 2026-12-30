@@ -203,7 +203,7 @@ export function ProjectEditor({
                     <Button variant="ghost" asChild>
                         <Link to={to({ edit: '' })}>{dirty ? t('erden:edit.cancel') : t('erden:edit.done')}</Link>
                     </Button>
-                    {base.canCheck && (
+                    {base.canCheck && Object.keys(files).length > 0 && (
                         <Button
                             variant="outline"
                             disabled={busy || check.busy || unsettled.length > 0}

@@ -143,6 +143,8 @@
         "open": "Shows this row’s detail",
         "close": "Hides this row’s detail",
         "detail-empty": "No detail for this row.",
+        "waiting": "Waiting for the server…",
+        "unreachable": "Couldn’t reach the server, so this row’s detail can’t show yet.",
         "retry": "Try again"
     },
     "checks": {

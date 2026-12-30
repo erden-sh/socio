@@ -272,6 +272,23 @@ it('opens to the figure and what it means, and gives the focus back', async () =
     expect(explains()).toHaveLength(1);
 });
 
+it('says since when the dashboard uses this version, only where it used another before', async () => {
+    await page();
+    await open();
+    await until(() => panel()!.textContent!.includes('Defined byBob'), 'the owner');
+    expect(panel()!.textContent).not.toContain('has used version');
+    await escape();
+    await until(() => !panel(), 'the panel closed');
+    const { explain } = server;
+    server.explain = (metric) => {
+        const answer = explain(metric) as DashboardExplainResponse;
+        return { ...answer, metric: { ...answer.metric!, version: 3, since: '2026-12-30' } };
+    };
+    await open();
+    const said = 'This dashboard has used version 3 since Dec 30, 2026.';
+    await until(() => panel()!.textContent!.includes(said), 'since when');
+});
+
 it('ends the request when the panel closes, and when the page is left', async () => {
     server.explain = () => new Promise(() => {});
     await page();
