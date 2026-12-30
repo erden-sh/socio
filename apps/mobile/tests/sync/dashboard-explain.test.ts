@@ -120,7 +120,7 @@ it('asks with the settings that show, and leaves the dashboard alone while the f
     const answer = await reader.explain('kpis', 'open', signal());
     await settled();
     expect(answer).toMatchObject({ status: 'ready', changed: false });
-    expect(calls.explain).toEqual([{ block: 'kpis', metric: 'open', params: { basis: 'due' } }]);
+    expect(calls.explain).toEqual([{ block: 'kpis', metric: 'open', params: { basis: 'due' }, at: 1 }]);
     expect([calls.read, calls.run.length]).toEqual([1, 1]);
 });
 
@@ -229,3 +229,31 @@ it('asks the server for a balance’s past figures with their days, and for peop
         ['/api/people/lookup', { schema: expect.any(Number), ids: ['ada'] }],
     ]);
 });
+
+it.each(['explain', 'detail'] as const)(
+    'asks an older server, which refuses `at`, once more without it (%s)',
+    async (what) => {
+        const asked: { at?: number }[] = [];
+        let refuse: { status: number; code: string } | null = { status: 400, code: DASHBOARD_ROUTE_CODES.badRequest };
+        const fetch = async (_path: string, init: { json: { at?: number } }) => {
+            asked.push(init.json);
+            const refused = refuse !== null && init.json.at !== undefined;
+            const body = refused
+                ? { error: 'x', code: refuse!.code }
+                : { schema: 1, version: 1, metric: null, answer: { status: 'no_access', source: 's' } };
+            const headers = { 'content-type': 'application/json' };
+            return new Response(JSON.stringify(body), { status: refused ? refuse!.status : 200, headers });
+        };
+        const source = createLiveDashboardSource({ fetch: fetch as never });
+        const ask = () =>
+            what === 'explain'
+                ? source.explain('db1', { block: 'b', metric: 'open', at: 5 })
+                : source.detail('db1', { block: 'b', row: 'West', at: 5 });
+        expect(await ask()).toMatchObject({ version: 1 });
+        expect(asked.map(({ at }) => at)).toEqual([5, undefined]);
+        // Any other refusal stands: figures of now would pass for those on the screen.
+        refuse = { status: 409, code: DASHBOARD_ROUTE_CODES.drawnTooLongAgo };
+        await expect(ask()).rejects.toMatchObject({ code: DASHBOARD_ROUTE_CODES.drawnTooLongAgo });
+        expect(asked).toHaveLength(3);
+    },
+);

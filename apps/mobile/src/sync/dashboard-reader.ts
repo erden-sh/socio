@@ -15,7 +15,7 @@ import { figure, tableRowKey, tileFigure } from '@socio/shared/dashboards/blocks
 import { readDashboardDefinition, type DashboardParam, type ReadDefinition } from '@socio/shared/dashboards/definition';
 import type { DashboardExplainResponse } from '@socio/shared/dashboards/explain';
 import { sameFigure } from '@socio/shared/dashboards/explain-words';
-import { keepAll, keepFigures, keptFigures, type ShownRun } from '@socio/shared/dashboards/kept';
+import { keepAll, keepFigures, keptFigures, readAt, type ShownRun } from '@socio/shared/dashboards/kept';
 import { acceptParam, rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
 import { onlyRangeDiffers, RANGE_PARAM, rangeParam, sameDates } from '@socio/shared/dashboards/range';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
@@ -868,9 +868,10 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         const asked = copies.ask();
         const shown = state.run?.version;
         try {
-            // The row is the shown run's: its detail runs with that run's values.
+            // The row is the shown run's: its detail runs with that run's values, as of when its table was read.
             const params = sentParams(state.run?.params ?? state.params);
-            const answer = await source.detail(id, { block, row, params }, here.signal);
+            const at = state.run === null ? {} : { at: readAt(state.run, block) };
+            const answer = await source.detail(id, { block, row, params, ...at }, here.signal);
             if (!answered(asked) || closed || detailReads.get(key) !== n) {
                 return;
             }
@@ -948,7 +949,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }
         const asked = copies.ask();
         try {
-            const body = { block, metric, params: sentParams(from.params) };
+            const body = { block, metric, params: sentParams(from.params), at: readAt(from, block) };
             const response = await source.explain(id, body, signal);
             if (!answered(asked) || closed || signal.aborted) {
                 return { status: 'dropped' };
