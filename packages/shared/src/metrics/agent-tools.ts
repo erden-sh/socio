@@ -105,11 +105,10 @@ export const METRIC_TOOLS = {
             metric: metricName.describe('Its name, from list_metrics.'),
             version: z.number().int().min(1).optional().describe('The published one when absent.'),
             block: z
-                .string()
-                .min(1)
-                .max(128)
+                .enum(['figure', 'time', 'split'])
                 .optional()
-                .describe('Also write its dashboard block: "figure", "time", or a field to split it by.'),
+                .describe('Also write its dashboard block: one figure, over time, or split by the field in splitBy.'),
+            splitBy: z.string().min(1).max(128).optional().describe('With block "split": one of its dimensions.'),
             opensOn: range
                 .optional()
                 .describe('With block: the default of the dashboard’s "range" parameter, such as last_90_days.'),

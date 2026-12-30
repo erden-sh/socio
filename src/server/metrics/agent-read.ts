@@ -10,6 +10,7 @@ import {
     addMetricBlock,
     type MetricBlockWords,
     type MetricChoices,
+    type MetricShow,
     type WrittenDashboard,
 } from '@socio/shared/dashboards/metric-block';
 import { RANGE_PARAM } from '@socio/shared/dashboards/range';
@@ -241,14 +242,27 @@ const BLOCK_WORDS: MetricBlockWords = {
  * A metric's block for a dashboard as a person who picks it gets it
  * (`addMetricBlock`): on a dashboard with nothing else on it, whose range opens on `opensOn`.
  */
-function blockOf(choices: MetricChoices, block: string, opensOn: QueryWindow | undefined, timeZone: string) {
-    const show = block === 'figure' || block === 'time' ? block : { split: block };
+function blockOf(
+    choices: MetricChoices,
+    { block, splitBy }: Pick<ReadMetricInput, 'block' | 'splitBy'>,
+    opensOn: QueryWindow | undefined,
+    timeZone: string,
+) {
     const { overTime, splits } = choices;
-    const can = ['figure', ...(overTime ? ['time'] : []), ...splits.map(({ field }) => field)];
-    if (!can.includes(block)) {
-        return {
-            blockRefused: `“${choices.metric}” can’t be shown by “${cut(block, 40)}”. Use one of: ${can.join(', ')}.`,
-        };
+    const fields = splits.map(({ field }) => field);
+    // A field may be called "figure", so a split is never told by its name alone.
+    const show: MetricShow | undefined =
+        block === 'split'
+            ? splitBy !== undefined && fields.includes(splitBy)
+                ? { split: splitBy }
+                : undefined
+            : splitBy !== undefined || (block === 'time' && !overTime)
+              ? undefined
+              : block;
+    if (!show) {
+        const can = ['"figure"', ...(overTime ? ['"time"'] : [])].join(' or ');
+        const split = fields.length ? `, or "split" with splitBy one of: ${fields.join(', ')}` : '';
+        return { blockRefused: `“${choices.metric}” can’t be shown that way. Use block ${can}${split}.` };
     }
     const empty: WrittenDashboard = {
         ...{ schema: 1, title: choices.label, sources: {}, layout: { rows: [] }, blocks: {} },
@@ -310,7 +324,7 @@ export function metricReads(service: Pick<Metrics, 'list' | 'open' | 'query' | '
                         : {}),
                 };
             }),
-        read: (reader: DataReader, { metric: name, version, block, opensOn }: ReadMetricInput) =>
+        read: (reader: DataReader, { metric: name, version, block, splitBy, opensOn }: ReadMetricInput) =>
             answered(async () => {
                 const asked = askedRange(opensOn);
                 if ('refused' in asked) {
@@ -327,11 +341,11 @@ export function metricReads(service: Pick<Metrics, 'list' | 'open' | 'query' | '
                 const { metric, versions } = found;
                 const draft = versions.find((v) => v.status === 'draft');
                 const shown =
-                    block === undefined
+                    block === undefined && splitBy === undefined
                         ? {}
                         : blockOf(
                               (await service.choices(reader, name, metric.version)).choices,
-                              block,
+                              { block, splitBy },
                               asked.range,
                               service.timeZone(),
                           );

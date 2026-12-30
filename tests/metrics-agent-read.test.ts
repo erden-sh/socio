@@ -4,7 +4,7 @@
  */
 import { afterEach, expect, it } from 'vitest';
 
-import { METRIC_UNTRUSTED } from '@socio/shared/metrics/agent-tools';
+import { METRIC_UNTRUSTED, type ReadMetricInput } from '@socio/shared/metrics/agent-tools';
 
 import type { DataReader } from '../src/server/dataspace/contract.js';
 import { LISTED, LISTED_TEXT, metricReads } from '../src/server/metrics/agent-read.js';
@@ -233,19 +233,26 @@ it('writes a metric’s block for a dashboard, and says what it can’t be shown
     const f = await world();
     await published(f, flowMetric(f.sales));
     const reads = metricReads(f.service);
-    const block = async (input: { block: string; opensOn?: string }, who: DataReader = ALICE) =>
+    const block = async (input: Partial<ReadMetricInput>, who: DataReader = ALICE) =>
         (await reads.read(who, { metric: 'gross_sales', ...input })) as Record<string, unknown>;
     expect((await block({ block: 'time', opensOn: 'last_7_days' })).dashboardBlock).toMatchObject({
         metrics: { gross_sales: { version: 1 } },
         parameters: [{ name: 'range', default: { last_n: { count: 7, unit: 'day' } } }],
         blocks: { gross_sales: { type: 'bar', query: { window: { $param: 'range' }, bucket: 'day' } } },
     });
-    expect((await block({ block: 'region' }, f.socioFor('alice'))).dashboardBlock).toMatchObject({
+    expect((await block({ block: 'split', splitBy: 'region' }, f.socioFor('alice'))).dashboardBlock).toMatchObject({
         blocks: { gross_sales: { type: 'table', query: { groupBy: ['region'] } } },
     });
-    const refused = await block({ block: 'customer' });
-    expect(refused).not.toHaveProperty('dashboardBlock');
-    expect(refused.blockRefused).toContain('Use one of: figure, time, region.');
+    for (const input of [
+        { block: 'split', splitBy: 'customer' },
+        { block: 'split' },
+        { splitBy: 'region' },
+        { block: 'figure', splitBy: 'region' },
+    ] as const) {
+        const refused = await block(input);
+        expect(refused).not.toHaveProperty('dashboardBlock');
+        expect(refused.blockRefused).toContain('Use block "figure" or "time", or "split" with splitBy one of: region.');
+    }
     expect(await block({ block: 'time', opensOn: 'someday' })).toMatchObject({ outcome: 'error' });
     expect(await f.read(ALICE, 'gross_sales')).not.toHaveProperty('dashboardBlock');
 });
