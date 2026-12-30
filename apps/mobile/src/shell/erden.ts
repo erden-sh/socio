@@ -75,11 +75,12 @@ export function filled(line: string, places: Readonly<Record<string, readonly Pi
         .filter(({ text }) => text !== '');
 }
 
-/** Whether a piece is in another language than the app's: a screen reader takes one language an element. */
-export const mixed = (pieces: readonly Piece[], language: string) => {
-    const [own] = language.split('-');
-    return pieces.some(({ lang }) => lang !== undefined && lang.split('-')[0]!.toLowerCase() !== own);
-};
+/**
+ * Whether a line in the app's `language` has a piece that isn't in it: a screen reader takes one language an
+ * element. English in general is the app's `en-US`; `en-GB` is another.
+ */
+export const mixed = (pieces: readonly Piece[], language: string) =>
+    pieces.some(({ lang }) => lang !== undefined && !`${language}-`.toLowerCase().startsWith(`${lang}-`.toLowerCase()));
 
 export const plain = (pieces: readonly Piece[]) => pieces.map(({ text }) => text).join('');
 

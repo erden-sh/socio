@@ -37,14 +37,19 @@ function Linked({ pieces, goTo }: { pieces: readonly Piece[]; goTo: (word: numbe
                     const shown = said.replaceAll(/^ | $/g, '\u00a0');
                     return word === undefined ? (
                         // oxlint-disable-next-line react/no-array-index-key -- the words of a save never change
-                        <Said key={index} of={{ text: shown, lang }} variant="footnote" tone="muted" />
+                        <Said
+                            key={index}
+                            of={{ text: shown, lang: lang ?? language }}
+                            variant="footnote"
+                            tone="muted"
+                        />
                     ) : (
                         <Pressable
                             // oxlint-disable-next-line react/no-array-index-key -- the words of a save never change
                             key={index}
                             accessibilityRole="link"
                             accessibilityLabel={said}
-                            accessibilityLanguage={lang}
+                            accessibilityLanguage={lang ?? language}
                             accessibilityHint={say(erdenPhone('project.go-to'))}
                             onPress={() => goTo(word)}
                             hitSlop={{ top: 13, bottom: 13 }}
@@ -60,7 +65,7 @@ function Linked({ pieces, goTo }: { pieces: readonly Piece[]; goTo: (word: numbe
         );
     }
     const text = (
-        <Text variant="footnote" tone="muted">
+        <Text variant="footnote" tone="muted" accessibilityLanguage={language}>
             {pieces.map(({ text: said, word }, index) =>
                 word === undefined ? (
                     said
@@ -83,6 +88,7 @@ function Linked({ pieces, goTo }: { pieces: readonly Piece[]; goTo: (word: numbe
         <Pressable
             accessibilityRole="link"
             accessibilityLabel={plain(pieces)}
+            accessibilityLanguage={language}
             accessibilityHint={say(erdenPhone('project.go-to'))}
             onPress={() => goTo(first)}
             // The line is one of a paragraph: 44 pt to tap without the space around it.

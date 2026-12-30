@@ -343,11 +343,29 @@ describe('a project', () => {
         // Another word called the same: the name in its language, all of it the link.
         const another = byId('erden-word-0')[0]!.findAll((node) => String(node.type) === 'Pressable');
         expect(another.map((node) => [node.props.accessibilityLabel, node.props.accessibilityLanguage])).toEqual([
-            ['Another “', undefined],
+            ['Another “', 'en-US'],
             ['cliente', 'es'],
-            ['” is defined in ', undefined],
-            ['web.ttl', undefined],
+            ['” is defined in ', 'en-US'],
+            ['web.ttl', 'en-US'],
         ]);
+    });
+
+    it('says the language of a line whole, and apart from it a name in another English', () => {
+        const line = (lang: string) => {
+            const kindOf = [{ text: 'customer', lang, word: 0 }];
+            const words = [WORDS.words[0]!, { ...WORDS.words[1]!, rules: [], kindOf }];
+            copies = { project: () => read(project()), words: () => read(said({ ...WORDS, words })) };
+            openProject();
+            const links = byId('erden-word-1')[0]!.findAll((node) => String(node.type) === 'Pressable');
+            const heardAs = links.map(({ props }) => [props.accessibilityLabel, props.accessibilityLanguage]);
+            act(() => renderer!.unmount());
+            return heardAs;
+        };
+        expect(line('en')).toEqual([['A kind of customer', 'en-US']]);
+        expect(line('en-US')).toEqual([['A kind of customer', 'en-US']]);
+        expect(line('en-GB')).toEqual([['customer', 'en-GB']]);
+        // Not a longer tag of the same letters.
+        expect(line('e')).toEqual([['customer', 'e']]);
     });
 
     it('says when the words take too long, couldn’t be read, or the project is gone, and reads again', async () => {
