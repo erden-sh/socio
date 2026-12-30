@@ -461,6 +461,89 @@ it('says a last recorded day only when it is the total’s too', () => {
     expect(said('2026-11-01', {}, [{ ...row, recorded: empty }])).toEqual(both);
 });
 
+it('says that only the groups are missing where the whole is there', () => {
+    const table = (columns: { column: string; label: string }[], notSampled: NotSampled) => {
+        const names = columns.map(({ column }) => column);
+        render(
+            <DataTable
+                title="By region"
+                label={{ column: 'region', label: 'Region' }}
+                columns={columns}
+                result={answer(
+                    [REGION, OPEN, BEFORE, SALES],
+                    [
+                        {
+                            values: { region: 'west', open: 4, 'open:previous_month': null, sales: null },
+                            ...recordedAs(
+                                Object.fromEntries(names.filter((n) => n !== 'open').map((n) => [n, { notSampled }])),
+                            ),
+                        },
+                    ],
+                    { windows: [OCTOBER], totals: { open: 4, 'open:previous_month': 73_000, sales: 9 } },
+                )}
+            />,
+        );
+        return notes();
+    };
+    const own = { column: 'open', label: 'Open quotes' };
+    const before = { column: 'open:previous_month', label: 'Month before' };
+    const sales = { column: 'sales', label: 'Sales' };
+    expect(table([own, before], late)).toEqual([
+        'Month before wasn’t recorded by Region in October 2026: reading it took too long.',
+    ]);
+    expect(table([before], {})).toEqual(['Not recorded by Region at the end of October 2026.']);
+    expect(table([sales], late)).toEqual(['Not recorded by Region in November: reading it took too long.']);
+});
+
+it('says that a total of another day isn’t the sum of its rows, only where it otherwise would be', () => {
+    const adds = { ...OPEN, adds: true as const };
+    const rows = [
+        { values: { region: 'west', open: 50_000 }, recorded: on('2026-11-28') },
+        { values: { region: 'East', open: 31_200 }, recorded: on('2026-11-28') },
+    ];
+    const apart = 'The total was recorded on a different day than the rows, so they don’t add up to it.';
+    const said = (column: SpecColumn, more: Partial<SpecResult>, of: SpecRow[] = rows) => {
+        render(
+            <DataTable
+                title="By region"
+                label={{ column: 'region', label: 'Region' }}
+                columns={[{ column: 'open', label: 'Open' }]}
+                result={answer([REGION, column], of, more)}
+            />,
+        );
+        return notes().includes(apart);
+    };
+    const later = { totals: { open: 82_000 }, totalsRecorded: on('2026-11-29') };
+    expect(said(adds, later)).toBe(true);
+    // The total of the period's last day is another day's too.
+    expect(said(adds, { totals: { open: 82_000 } })).toBe(true);
+    // An average or a ratio never adds up; one day's rows do; and some may by chance.
+    expect(said(OPEN, later)).toBe(false);
+    expect(said(adds, { ...later, totalsRecorded: on('2026-11-28') })).toBe(false);
+    expect(said(adds, { ...later, totals: { open: 81_200 } })).toBe(false);
+    // Rows left out, or one not recorded, say why themselves.
+    expect(said(adds, { ...later, truncated: true })).toBe(false);
+    const gone = { values: { region: 'North', open: null }, recorded: none(late) };
+    expect(said(adds, later, [...rows, gone])).toBe(false);
+    // In a chart's table, not beside a chart, which shows no total.
+    const draw = (view: 'chart' | 'table') =>
+        render(
+            <BarChart
+                key={view}
+                title="By region"
+                x="region"
+                xLabel="Region"
+                series={chart.series}
+                result={answer([REGION, adds], rows, later)}
+                view={view}
+            />,
+        );
+    draw('table');
+    expect(notes()).toContain(apart);
+    draw('chart');
+    expect(notes()).not.toContain(apart);
+});
+
 it('says every reason where there is no row, and nothing of a total that isn’t shown', () => {
     const ungrouped = {
         ...none({ never: 'not_a_choice' }),
