@@ -64,6 +64,23 @@ export function ErdenProjectScreen({ route }: StaticScreenProps<{ id: string }>)
     ) : null;
 }
 
+/** The words of a project's save, in the reader's language. `of`: what is read, one save or the newest. */
+function useWords(id: string, revision: number | undefined, of: number | 'newest') {
+    const language = useLanguage();
+    const read = useErdenCopy(`${revision}/${language}`, (copies) =>
+        revision === undefined ? null : copies.words(id, revision, language),
+    );
+    // The last words stay up while a newer save's are read, so the page keeps its place, with when they
+    // were read themselves. Words of one save are never shown for another someone chose.
+    const [kept, setKept] = useState({ of, read });
+    const moved = read.value !== kept.read.value || read.fetchedAt !== kept.read.fetchedAt;
+    if (kept.of !== of || (read.value !== null && moved)) {
+        setKept({ of, read });
+    }
+    const last = kept.of === of ? kept.read : read;
+    return { read, last, shown: read.value ?? last.value };
+}
+
 function Project({ id }: { id: string }) {
     const say = useSay();
     const project = useErdenCopy('project', (copies) => copies.project(id));
@@ -80,9 +97,12 @@ function Project({ id }: { id: string }) {
         save === null ? null : copies.save(id, save.revision),
     );
     const source = save === null ? project : earlier;
+    const words = useWords(id, save?.revision ?? project.value?.revision, save?.revision ?? 'newest');
     const files = erdenFilesInOrder(source.value?.files ?? {});
     const file = files.includes(chosen) ? chosen : files[0];
-    const text = file === undefined ? undefined : source.value?.files[file];
+    // The files stand in for words that take too long to put together, as on the web.
+    const reading = part === 'files' || (part === 'words' && words.shown?.words === null) ? file : undefined;
+    const text = reading === undefined ? undefined : source.value?.files[reading];
     const openLink = useOpenLink();
     const copyFile = () => {
         Clipboard.setStringAsync(text ?? '').then(
@@ -92,7 +112,7 @@ function Project({ id }: { id: string }) {
     };
     const edits = save === null && project.value !== null && !project.gone && editsOnWeb(project.value);
     const actions = [
-        ...(part === 'files' && text !== undefined ? [{ name: 'copy', label: say(erdenPhone('file.copy')) }] : []),
+        ...(text !== undefined ? [{ name: 'copy', label: say(erdenPhone('file.copy')) }] : []),
         ...(edits ? [{ name: 'edit', label: say(erdenPhone('project.edit')), icon: 'safari' }] : []),
     ];
     const title = project.value?.name ?? say(moduleTitleLine(MODULE));
@@ -120,7 +140,7 @@ function Project({ id }: { id: string }) {
     if (project.value !== null) {
         return (
             <Reading
-                // Another save's words aren't this one's: none of them stay up.
+                // Another save starts at its top, with no word marked.
                 key={save?.revision ?? 'newest'}
                 project={project.value}
                 copy={project}
@@ -130,10 +150,11 @@ function Project({ id }: { id: string }) {
                     setSave(one);
                     setPart('words');
                 }}
+                words={words}
                 part={part}
                 setPart={setPart}
                 files={files}
-                file={file}
+                reading={reading}
                 openFile={(name) => {
                     setChosen(name ?? files[0] ?? '');
                     setPart('files');
@@ -233,26 +254,18 @@ function Reading(props: {
     save: ErdenProjectSave | null;
     source: Copy<ErdenProject>;
     openSave: (save: ErdenProjectSave | null) => void;
+    words: ReturnType<typeof useWords>;
     part: Part;
     setPart: (part: Part) => void;
     files: readonly string[];
-    file: string | undefined;
+    /** The file that shows; none: the words do. */
+    reading: string | undefined;
     openFile: (file?: string) => void;
 }) {
-    const { project, copy, save, source, part, files, file, openFile } = props;
+    const { project, copy, save, source, part, files, reading, openFile } = props;
+    const { read, last, shown } = props.words;
     const say = useSay();
-    const language = useLanguage();
-    const { id } = project;
-    const revision = save?.revision ?? project.revision;
-    const saves = useErdenCopy('saves', (copies) => copies.saves(id));
-    const read = useErdenCopy(`${revision}/${language}`, (copies) => copies.words(id, revision, language));
-    // The last words stay up while a newer save's are read, so the page keeps its place, with when they
-    // were read themselves.
-    const [last, setLast] = useState(read);
-    if (read.value !== null && (read.value !== last.value || read.fetchedAt !== last.fetchedAt)) {
-        setLast(read);
-    }
-    const shown = read.value ?? last.value;
+    const saves = useErdenCopy('saves', (copies) => copies.saves(project.id));
     const status =
         shown === null || part !== 'words'
             ? copy
@@ -264,8 +277,6 @@ function Reading(props: {
     const names = useRef(new Map<number, ComponentRef<typeof View>>());
     const [reached, setReached] = useState<number | null>(null);
     const words = shown?.words;
-    // The files stand in for words that take too long to put together, as on the web.
-    const reading = part === 'files' || (part === 'words' && words === null) ? file : undefined;
     const lines = lineRows(reading === undefined ? '' : source.value!.files[reading]!);
     const rows = ((): (WordsRow | LineRow | SaveRow)[] => {
         if (part === 'saves') {
@@ -276,7 +287,7 @@ function Reading(props: {
                 newest: i === 0,
             }));
         }
-        return reading !== undefined ? lines : words && file !== undefined ? wordsRows(say, words) : [];
+        return reading !== undefined ? lines : words && files.length > 0 ? wordsRows(say, words) : [];
     })();
     const goTo = async (word: number) => {
         const index = rows.findIndex((row) => row.kind === 'word' && row.word === word);
@@ -321,12 +332,12 @@ function Reading(props: {
                             <Unread copy={saves} failed="saves.failed" testID="erden-saves" />
                         ) : source.value === null ? (
                             <Unread copy={source} failed="project.failed" testID="erden-save" />
-                        ) : file === undefined ? (
+                        ) : files.length === 0 ? (
                             <Text tone="muted" testID="erden-no-files">
                                 {say(erden('project.no-files'))}
                             </Text>
                         ) : null}
-                        {part === 'words' && file !== undefined ? (
+                        {part === 'words' && files.length > 0 ? (
                             <>
                                 {shown === null ? (
                                     <CopyLine copy={read} failed="words.failed" testID="erden-words" />
