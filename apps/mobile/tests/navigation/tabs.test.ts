@@ -18,6 +18,7 @@ import {
     MORE_ITEMS,
     moreRows,
     restoreAction,
+    shownTab,
     pageAction,
     restorePageAction,
     restoreDashboardAction,
@@ -39,6 +40,7 @@ import {
     type TabSpec,
 } from '../../src/navigation/tabs';
 import { erdenOn } from '../../src/shell/erden';
+import { homeTiles } from '../../src/shell/home';
 import { lastScreen, SHELL_SCREENS } from '../../src/shell/last-screen';
 import { moduleEntry } from '../../src/shell/modules';
 import { navigationCore } from '../helpers/navigation-core';
@@ -302,7 +304,7 @@ describe('the navigation built from it', () => {
             expect(read(file), file).toContain(`useRememberScreen('${name}')`);
         }
         expect(read('screens/home.tsx')).toContain(
-            'restoreAction(lastScreen(viewState.get(LAST_SCREEN_KEY)), navigation.isFocused())',
+            'lastScreen(viewState.get(LAST_SCREEN_KEY)),\n                viewState.get(LAST_TAB_KEY),\n                navigation.isFocused(),',
         );
     });
 });
@@ -390,14 +392,47 @@ describe("Home opening the kept last screen, on React Navigation's routers", () 
 
     it('opens a kept tab on the tab navigator, and a kept page on the root stack, while Home is focused', () => {
         for (const last of ['Chats', 'Spaces', 'More'] as const) {
-            const after = dispatch(root('Home'), restoreAction(last, true)!);
+            const after = dispatch(root('Home'), restoreAction(last, last, true)!);
             expect(names(after), last).toEqual(['Tabs']);
             expect(tab(after), last).toBe(last);
         }
         for (const last of ['Board', 'Memories', 'Activity', 'Schedules', 'Learning', 'Runs'] as const) {
-            expect(names(dispatch(root('Home'), restoreAction(last, true)!)), last).toEqual(['Tabs', last]);
+            expect(names(dispatch(root('Home'), restoreAction(last, 'Home', true)!)), last).toEqual(['Tabs', last]);
         }
-        expect(restoreAction('Home', true)).toBeNull();
+        expect(restoreAction('Home', 'Home', true)).toBeNull();
+    });
+
+    it('opens a module’s list in the tab it was left in, over that tab’s root', () => {
+        const lists = SHELL_SCREENS.filter((name) => !isTabName(name));
+        for (const last of lists) {
+            for (const kept of ['More', 'Chats', 'Spaces'] as const) {
+                const after = dispatch(root('Home'), restoreAction(last, kept, true)!);
+                expect([names(after), tab(after)], last).toEqual([['Tabs'], kept]);
+                expect(opens(after), last).toEqual({ screen: last, params: undefined, initial: false });
+            }
+        }
+        // With no tab kept, as an older build left it, or from Search: Home for what has a tile there, else More.
+        for (const kept of [null, '', 'Search', 'Inbox']) {
+            const inMore = lists.filter(
+                (last) => tab(dispatch(root('Home'), restoreAction(last, kept, true)!)) === 'More',
+            );
+            expect(inMore, String(kept)).toEqual(['Schedules', 'Learning', 'Runs', 'Media', 'Dashboards', 'Erden']);
+        }
+        // Those are the lists Home's tiles open.
+        const pages = homeTiles({ spaces: 0, state: null }).map(({ target }) => {
+            const action = target.kind === 'page' ? tabAction(target.name) : moreItemAction(target.id, '');
+            return action.payload.name;
+        });
+        expect(pages).toEqual(['Board', 'Spaces', 'Activity', 'Memories']);
+    });
+
+    it('knows the tab that shows, which a list keeps with itself', () => {
+        const routes = TAB_NAMES.map((name) => ({ name }));
+        expect(TAB_NAMES.map((_, index) => shownTab({ index, routes }))).toEqual(TAB_NAMES);
+        expect([shownTab(undefined), shownTab({ index: 0, routes: [{ name: 'Tabs' }] })]).toEqual([null, null]);
+        expect(read('screens/shell-parts.tsx')).toContain(
+            "viewState.set(LAST_TAB_KEY, shownTab(navigation.getParent()?.getState()) ?? '');",
+        );
     });
 
     /** The shown tab's route params: what it opens inside its own stack. */
@@ -473,7 +508,7 @@ describe("Home opening the kept last screen, on React Navigation's routers", () 
 
     it("opens nothing when a first chat arrives while Home isn't focused (another tab, a page or a sheet)", () => {
         for (const last of SHELL_SCREENS) {
-            expect(restoreAction(last, false), last).toBeNull();
+            expect(restoreAction(last, 'More', false), last).toBeNull();
         }
     });
 

@@ -38,6 +38,10 @@ A table on any dashboard
 - Open a row, then turn on airplane mode. Close the row and open it again: its figures are still there. Open another row: it says it couldn’t reach the server, with Try again. Turn airplane mode off: the row fills in by itself, or tap Try again. Close the app and open it: the same rows are open.
 - With VoiceOver or TalkBack, go through the rows of a table that scrolls sideways: each says its name first, then its figures.
 
+Where the app opens again
+
+- Open a list from More, such as Memories or Media, close the app fully and open it again: the list is there with More chosen in the tab bar, and Back leads to More. Open Memories from its tile on Home instead and do the same: Home is chosen, and Back leads to Home.
+
 Dashboard settings with two dates
 
 - They are named From and To and read like "Nov 30, 2026", and there is no ✕ beside them any more (it did nothing). Pick a From after To: a line says why it isn't used, until you put it right.

@@ -13,6 +13,7 @@ import {
     datasetNewRowAction,
     datasetViewAction,
     restoreChatAction,
+    restoreAction,
     restoreDashboardAction,
     restoreErdenProjectAction,
     restoreSpaceAction,
@@ -313,6 +314,14 @@ describe('a tab’s stack after its route’s params change (socio-152)', () => 
         app.dispatch('Dashboard', { type: 'GO_BACK' });
         act(() => app.app.setLanguage('en-XA'));
         expect(app.stackOf('More').map((page) => page.name)).toEqual(['MoreRoot', 'Dashboards']);
+    });
+
+    it('opens a restored list in the tab it was left in, over its root, so Back leads there', () => {
+        const app = mount('en-US', (focused) => restoreAction('Dashboards', 'More', focused));
+        expect(app.stackOf('More').map((page) => page.name)).toEqual(['MoreRoot', 'Dashboards']);
+        expect(app.stackOf('Home').map((page) => page.name)).toEqual(['HomeRoot']);
+        app.dispatch('Dashboards', { type: 'GO_BACK' });
+        expect(app.stackOf('More').map((page) => page.name)).toEqual(['MoreRoot']);
     });
 
     it('opens a restored Erden project over its list', () => {
