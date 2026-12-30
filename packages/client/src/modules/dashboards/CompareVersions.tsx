@@ -161,14 +161,15 @@ export function CompareVersions({ id }: { id: string }) {
         if (kept) {
             move.tick(metric, false);
         }
-        // Only that they keep it: someone may have saved the dashboard since the figures were read.
-        const { metrics, ...rest } = dashboard;
-        setDashboard({
-            ...rest,
-            metrics: {
-                ...metrics!,
-                names: { ...metrics!.names, [metric]: { ...info, newer: { version, ...(kept ? { kept } : {}) } } },
-            },
+        // Only that they keep it, in what the page shows by now: another answer or a newer save may have come first.
+        setDashboard((now) => {
+            const metrics = now?.metrics;
+            const shown = metrics?.names[metric];
+            if (!now || !metrics || !shown || !('newer' in shown) || shown.newer?.version !== version) {
+                return now;
+            }
+            const newer = { version, ...(kept ? { kept } : {}) };
+            return { ...now, metrics: { ...metrics, names: { ...metrics.names, [metric]: { ...shown, newer } } } };
         });
         postWrite(path);
     };
