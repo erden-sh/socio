@@ -8,6 +8,7 @@ import {
     readDashboardDefinition,
 } from '@socio/shared/dashboards/definition';
 import { salesDashboard } from '@socio/shared/dashboards/definition-fixtures';
+import { expandMetricDashboard } from '@socio/shared/dashboards/metric-expand';
 import {
     checkMetricDashboard,
     metricUseProblems,
@@ -286,6 +287,35 @@ describe('what the metrics allow', () => {
             [`${Q}.sort[1].field`, 'sort_unknown'],
         ]);
         expect(problems[0]!.message).toBe('"refund_rate" can be split by channel, not by "region".');
+    });
+
+    it('orders a limit by a dimension called "time", which only steps take the name of', () => {
+        const timed = part(netSales, usd('collected'), (def) => (def.dimensions = ['time']));
+        const metrics = new Map<string, DashboardMetric>([['net_sales', timed]]);
+        const sort = [{ field: 'time' }, { field: 'net_sales', dir: 'desc' }];
+        const limited = (more: Json = {}) =>
+            dashboard({ metric: 'net_sales', ...month, groupBy: ['time'], sort, limit: { rows: 2 }, ...more });
+        expect(problemsOf(limited(), metrics)).toEqual([]);
+        expect(problemsOf(limited({ sort: sort.slice(0, 1) }), metrics)).toEqual([]);
+        const checked = checkMetricDashboard(limited());
+        const plan = checked.ok && expandMetricDashboard(checked.definition, metrics).plans.get('sales')?.query;
+        expect(plan).toMatchObject({ limit: { rows: 2, by: { sort: [{ field: 'time' }, { field: 'net_sales' }] } } });
+    });
+
+    it('refuses a limit in what a row opens to', () => {
+        const query = { metric: 'net_sales', ...month, groupBy: ['region'], sort: [{ field: 'net_sales' }] };
+        const table = {
+            ...{ type: 'table', title: 'Sales', query, label: { column: 'region', label: 'Region' } },
+            columns: [{ column: 'net_sales' }],
+        };
+        const opens = (limit?: Json) => {
+            const def = dashboard(query);
+            const inside = { ...query, groupBy: ['channel'], ...(limit ? { limit } : {}) };
+            def.blocks.sales = { ...table, detail: { query: inside } };
+            return brief(problemsOf(def));
+        };
+        expect(opens()).toEqual([]);
+        expect(opens({ rows: 2 })).toEqual([['$.blocks.sales.detail.query.limit', 'limit_detail']]);
     });
 
     it('refuses a filter that takes too many conditions beside what the metric leaves out', () => {

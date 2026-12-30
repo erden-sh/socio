@@ -122,22 +122,22 @@ const press = (name: string | RegExp) =>
     });
 const lines = () => [...host.querySelectorAll('[data-slot="code-lines"] code')].map((line) => line.textContent);
 
-it('says first what the words mean, all of it in view', async () => {
+it('says first what the words mean and their rules, then their relations, all of it in view', async () => {
     await show('/erden/p1');
     const said = [...host.querySelectorAll<HTMLElement>('[data-slot="erden-word"]')];
     expect(said.map((word) => [...word.children].map((line) => line.textContent))).toEqual([
         [
             'cliente',
-            'A kind of Party',
             'Someone who bought something.',
-            'Also defined in shops.ttlSomeone with an account.',
             'Has a name.',
+            'A kind of Party',
+            'Also defined in shops.ttlSomeone with an account.',
         ],
         [
             'ActiveCustomer',
-            'A kind of cliente',
             'Bought lately.Has a name. from cliente',
             '2 more rules are in the files.',
+            'A kind of cliente',
         ],
         ['price'],
     ]);

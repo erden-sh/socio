@@ -28,11 +28,11 @@ globalThis.ResizeObserver ??= class {
 
 let host: HTMLDivElement;
 let root: Root;
-let stored: { definition: WrittenDashboard; version: number; status: 'draft' | 'published' };
+let stored: { definition: WrittenDashboard; version: number; status: 'draft' | 'published'; spaceId?: string };
 let problems: object[];
 /** What is wrong with a dashboard once it has the new block. */
 let problemsThen: object[];
-/** What the check of the finished dashboard waits for. */
+/** What a check waits for. */
 let slowly: Promise<void> | undefined;
 /** What was scrolled to, and whether its figures were still on their way. */
 let scrolled: Array<[string, boolean]>;
@@ -42,6 +42,7 @@ let previews: Array<{ definition: WrittenDashboard; params: object }>;
 /** What answers the next saves, before one works. */
 let refusals: Array<() => Response>;
 
+const rangeOf = (value: string) => ({ parameters: [{ ...range.parameters![0]!, default: value }] }) as typeof range;
 const answered = (whole: boolean): DashboardResponse => ({
     schema: 1,
     dashboard: {
@@ -54,7 +55,7 @@ const answered = (whole: boolean): DashboardResponse => ({
             canEdit: true,
             canPublish: false,
         },
-        ...{ version: stored.version, status: stored.status },
+        ...{ version: stored.version, status: stored.status, spaceId: stored.spaceId ?? null },
         definition: whole ? stored.definition : drawn(stored.definition),
     },
     state: null,
@@ -94,9 +95,7 @@ beforeEach(() => {
         if (path === '/api/dashboards/validate') {
             checks.push(body);
             const found = 'net' in body.definition.blocks ? problemsThen : problems;
-            if ('net' in body.definition.blocks) {
-                await slowly;
-            }
+            await slowly;
             return found === undefined
                 ? new Response('', { status: 503 })
                 : Response.json({ ok: !found.length, problems: found });
@@ -142,7 +141,7 @@ const choose = (label: string) =>
             .querySelector('input')!
             .click(),
     );
-function page(on: string[] = ['dashboards', 'metrics']) {
+function page(on: string[] = ['dashboards', 'metrics'], link = '') {
     const shell = {
         workspace: {
             user: { id: 'u-ada', name: 'Ada', role: 'member' },
@@ -152,7 +151,7 @@ function page(on: string[] = ['dashboards', 'metrics']) {
         } as unknown as WorkspaceState,
     } as unknown as Shell;
     const router = createMemoryRouter([{ path: '/dashboards/:id', element: <DashboardPage id="db1" /> }], {
-        initialEntries: ['/dashboards/db1'],
+        initialEntries: [`/dashboards/db1${link}`],
     });
     act(() =>
         root.render(
@@ -229,19 +228,41 @@ it('puts the block on what someone else saved meanwhile', async () => {
     expect(puts[1]!.definition.title).toBe('Acme, renamed');
 });
 
-it('has the person look again when that changes who sees it', async () => {
-    page();
+it.each([
+    ['published', { status: 'published' }, 'Add and publish', 'ytd'],
+    ['shared with others', { status: 'published', spaceId: 's2' }, 'Add and publish', 'ytd'],
+    ['over other dates', { definition: written(rangeOf('previous_month')) }, 'Add to dashboard', 'previous_month'],
+    ['over other dates, with some chosen', { definition: written(rangeOf('ytd')) }, 'Add to dashboard', 'this_month'],
+    ['without a range', { definition: written() }, 'Add to dashboard', { last_n: { count: 90, unit: 'day' } }],
+] as const)('has the person look again when it is meanwhile %s', async (how, change, label, dates) => {
+    if (how === 'shared with others') {
+        stored = { ...stored, status: 'published', spaceId: 's1' };
+    }
+    const chosen = dates === 'this_month';
+    if (chosen) {
+        stored = { ...stored, definition: written(rangeOf('previous_month')) };
+    }
+    page(undefined, chosen ? '?param.range=this_month' : '');
     await pick();
-    stored = { ...stored, version: 5, status: 'published' };
+    choose('Over time');
+    await until(() => text().includes('Net sales by') && text().includes('Preview ready.'), 'the chart');
+    const first = button(stored.status === 'published' ? 'Add and publish' : 'Add to dashboard', sheet()!)!;
+    await until(() => !(first as HTMLButtonElement).disabled, 'the button');
+    stored = { ...stored, version: 5, ...change } as typeof stored;
     refusals = [conflict];
-    add('Add to dashboard');
+    act(() => first.click());
     await until(() => text().includes('Someone changed this dashboard'), 'the notice');
     expect(puts).toHaveLength(1);
-    expect(text()).toContain('Everyone who can open it sees the new block right away.');
-    await until(() => text().includes('Preview ready.'), 'the preview');
-    add('Add and publish');
+    expect(text().includes('Everyone who can open it')).toBe(stored.status === 'published');
+    const next = () => button(label, sheet()!) as HTMLButtonElement | undefined;
+    await until(() => text().includes('Preview ready.') && next() && !next()!.disabled, 'what it is now');
+    // What is looked at now is what the page shows once it is saved: its own dates, unless others were chosen.
+    expect(previews.at(-1)!.params).toEqual({ range: dates });
+    add(label);
     await until(() => !sheet(), 'the save');
     expect(puts[1]!.baseVersion).toBe(5);
+    expect(puts[1]!.definition.blocks.net).toEqual(previews.at(-1)!.definition.blocks.net);
+    expect(puts[1]!.definition.parameters![0]!.default).toEqual(chosen ? 'ytd' : dates);
 });
 
 it('says why a save was refused, and keeps what was chosen', async () => {
@@ -278,7 +299,13 @@ it('says first when nothing can be added, since the person can’t read it all',
     problems = [{ path: '$.metrics.other', code: 'metric_unread', message: 'You can’t read it.' }];
     page();
     await until(() => button('Add a block'), 'the page');
+    // Nothing can be chosen while that isn't known.
+    let answer!: () => void;
+    slowly = new Promise((resolve) => (answer = resolve));
     act(() => button('Add a block')!.click());
+    await until(() => checks.length, 'the check');
+    expect(sheet()!.querySelector('li, input')).toBeNull();
+    await act(async () => answer());
     await until(() => text().includes('You can’t read all the data on this dashboard'), 'the reason');
     expect(sheet()!.querySelector('li')).toBeNull();
 });
@@ -319,10 +346,14 @@ it('leaves it to the save when the check can’t be made', async () => {
 
 it('doesn’t wait long for the check, and still minds what it says later', async () => {
     let answer!: () => void;
-    slowly = new Promise((resolve) => (answer = resolve));
     problemsThen = [{ path: '$.sources', code: 'sources_max', message: 'No.', params: { max: 10 } }];
     page();
-    await pick();
+    await until(() => button('Add a block'), 'the page');
+    act(() => button('Add a block')!.click());
+    await until(() => text().includes('$123'), 'the list');
+    slowly = new Promise((resolve) => (answer = resolve));
+    act(() => button('Net sales', sheet()!)!.click());
+    await until(() => text().includes('Preview ready.'), 'the preview');
     const adding = button('Add to dashboard', sheet()!) as HTMLButtonElement;
     expect(adding.disabled).toBe(true);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -334,4 +365,38 @@ it('doesn’t wait long for the check, and still minds what it says later', asyn
     await act(async () => answer());
     await until(() => text().includes('reads as many tables as it can'), 'the reason');
     expect(adding.getAttribute('aria-disabled')).toBe('true');
+});
+
+it('keeps the newer dashboard when the first check answers after it', async () => {
+    let answer!: () => void;
+    page();
+    await until(() => button('Add a block'), 'the page');
+    slowly = new Promise((resolve) => (answer = resolve));
+    problems = [{ path: '$', code: 'metric_unread', message: 'No.' }];
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    act(() => button('Add a block')!.click());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    // The list has timers of its own.
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    vi.useRealTimers();
+    await until(() => text().includes('$123'), 'the list');
+    const first = slowly;
+    slowly = undefined;
+    act(() => button('Net sales', sheet()!)!.click());
+    await until(
+        () => (button('Add to dashboard', sheet()!) as HTMLButtonElement | undefined)?.disabled === false,
+        'the button',
+    );
+    stored = { ...stored, version: 5, status: 'published' };
+    refusals = [conflict];
+    add('Add to dashboard');
+    await until(() => button('Add and publish', sheet()!), 'what it is now');
+    await act(async () => {
+        answer();
+        await first;
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(button('Add and publish', sheet()!)).toBeDefined();
+    expect(text()).not.toContain('You can’t read all the data');
 });
