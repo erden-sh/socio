@@ -391,6 +391,18 @@ it('counts a metric only over data the plugin reaches too, and fills it in for t
     expect(JSON.stringify(body)).not.toContain('The own_total');
 });
 
+it('answers a page without metrics as it always has, for plugins built before those', async () => {
+    const answers = [];
+    for (const metrics of [false, true]) {
+        const { bound, alice } = await chartsWorld({ dashboards: true, metrics });
+        const { status, body } = await query(alice, { kind: 'dashboard', definition: dashboard(bound) });
+        expect(status).toBe(200);
+        answers.push(Object.keys(body));
+    }
+    const parts = ['schema', 'params', 'timeZone', 'blocks', 'checks', 'at'];
+    expect(answers).toEqual([parts, parts]);
+});
+
 it('refuses a body out of shape, and anything but a session', async () => {
     const w = await chartsWorld();
     for (const body of [{}, { kind: 'sql', sql: 'SELECT 1' }, { ...spec(w.bound), extra: 1 }]) {
