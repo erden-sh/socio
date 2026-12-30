@@ -1189,12 +1189,17 @@ export function dashboardBlocks(input: BlocksInput): BlockView[] {
     return views;
 }
 
-/** A block's metrics that are still there: each can say how it is worked out, or who to ask for access. */
-export const explainable = (metrics: DashboardMetricsInfo | undefined, block: string): string[] =>
-    (metrics && Object.hasOwn(metrics.blocks, block) ? metrics.blocks[block]! : []).filter((name) => {
+/**
+ * A block's metrics that are still there: each can say how it is worked out, or who to ask for access.
+ * Not those only its opened rows show: the block's own figures say nothing of them.
+ */
+export const explainable = (metrics: DashboardMetricsInfo | undefined, block: string): string[] => {
+    const inRows = metrics?.details && Object.hasOwn(metrics.details, block) ? metrics.details[block]! : [];
+    return (metrics && Object.hasOwn(metrics.blocks, block) ? metrics.blocks[block]! : []).filter((name) => {
         const is = metrics?.names[name];
-        return is !== undefined && !('gone' in is);
+        return is !== undefined && !('gone' in is) && !inRows.includes(name);
     });
+};
 
 function blockView(
     name: string,

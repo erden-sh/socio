@@ -1,14 +1,6 @@
 import type { DashboardMetricInfo, DashboardMetricsInfo } from '@socio/shared/dashboards/api';
 import { DASHBOARD_RUN_CODES } from '@socio/shared/dashboards/api';
-import {
-    columnOf,
-    figure as figureOf,
-    formatDays,
-    formatExact,
-    formatFigure,
-    formatMoment,
-    tileFigure,
-} from '@socio/shared/dashboards/blocks';
+import { columnOf, formatDays, formatExact, formatFigure, formatMoment } from '@socio/shared/dashboards/blocks';
 import type { ExplainedFigure, ExplainedRead, ExplainedWords } from '@socio/shared/dashboards/explain';
 import { figureLines, type FigureLine, unitColumn } from '@socio/shared/dashboards/explain-lines';
 import {
@@ -22,6 +14,7 @@ import {
     sameFigure,
 } from '@socio/shared/dashboards/explain-words';
 import { tileRecorded } from '@socio/shared/dashboards/recorded-notes';
+import type { SpecCell } from '@socio/shared/dataset-query/result';
 
 import { dashboards, dataspaceViews, type Line, webDashboards, type Words } from '../i18n/words';
 import type { DashboardExplained, DashboardReadState } from '../sync/dashboard-reader';
@@ -96,6 +89,17 @@ function failedLine(error: DashboardSourceError): Words {
           : explain('error');
 }
 
+/** A figure as a number; a whole one too large for that comes as its digits. */
+function figureOf(cell: SpecCell | undefined): number | null {
+    const value = typeof cell === 'string' && /^-?\d+$/.test(cell) ? Number(cell) : cell;
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+/** The figure as the dashboard writes it, one that comes as digits by those digits; null without any. */
+function figureText(cell: SpecCell | undefined, column: Parameters<typeof formatFigure>[1]): string | null {
+    const value = figureOf(cell);
+    return value === null ? null : typeof cell === 'string' ? formatExact(cell, column) : formatFigure(value, column);
+}
+
 /** The figure the dashboard shows, before the server says more. */
 function shownFigure(state: DashboardReadState, { block, metric }: ExplainAsked) {
     const answer = state.run && Object.hasOwn(state.run.blocks, block) ? state.run.blocks[block] : undefined;
@@ -103,11 +107,12 @@ function shownFigure(state: DashboardReadState, { block, metric }: ExplainAsked)
         return undefined;
     }
     const { result } = answer;
-    const value = tileFigure(result, metric);
+    const cell = result.totals && metric in result.totals ? result.totals[metric] : result.rows[0]?.values[metric];
+    const value = figureOf(cell);
     const { on, none } = tileRecorded(result, metric, undefined);
     return {
         number: value,
-        value: value === null ? null : formatFigure(value, columnOf(result, metric)),
+        value: figureText(cell, columnOf(result, metric)),
         none: value !== null ? null : none ? recordedWords(none) : dashboards('tile.empty'),
         under: [
             ...(result.window ? [daysLine(result.window)] : []),
@@ -335,13 +340,13 @@ export function explainView(
         };
     }
     const value = figureOf(result.value);
-    const text = formatFigure(value, unitColumn(unit));
+    const text = figureText(result.value, unitColumn(unit));
     const { range, asOf } = result;
     const zone = recordedZoneText(result);
     const changed = answer?.status === 'ready' && answer.changed;
     return {
         ...base,
-        value: value === null ? null : text,
+        value: text,
         none: value === null ? noFigureText(result) : null,
         under: [
             ...(range ? [daysLine(range)] : []),
@@ -349,7 +354,7 @@ export function explainView(
             ...(asOf ? [explain('as-of', { day: formatMoment(asOf) })] : []),
             ...(changed
                 ? [
-                      value === null
+                      text === null
                           ? explain('now-empty')
                           : explain(sameFigure(shown?.number, value, unit) ? 'now-shown' : 'now', { value: text }),
                   ]
