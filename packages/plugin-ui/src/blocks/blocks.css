@@ -364,11 +364,14 @@
 /* Tables */
 .block-scroll {
     overflow-x: auto;
-    /* A shade at the right edge while there is more: the card's color, at the table's own end, covers it. */
+    /*
+     * A shade at the right edge while there is more: the card's color, at the table's own end, covers it.
+     * The shade is a little shorter, or a part of a pixel of it stays uncovered at the top or the bottom.
+     */
     background:
         linear-gradient(to left, var(--card) 40%, transparent) right / 40px 100% no-repeat local,
-        linear-gradient(to left, color-mix(in srgb, var(--foreground) 16%, transparent), transparent) right / 14px 100%
-            no-repeat scroll;
+        linear-gradient(to left, color-mix(in srgb, var(--foreground) 16%, transparent), transparent) right / 14px
+            calc(100% - 2px) no-repeat scroll;
 }
 .block-table {
     width: 100%;
