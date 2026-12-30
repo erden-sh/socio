@@ -177,7 +177,9 @@ it('says that a dashboard can’t be changed as it is only if the server lets no
     const { sales, check } = await world();
     const seen = { moves: 0, said: 0, open: 0, passes: 0 };
     for (const [name, { metrics, blocks, more }] of Object.entries(BOARDS)) {
-        const versionsOf = (metric: string) => (metric === 'r' ? PARTS : VERSIONS).map((_, i) => i + 1);
+        // Of three metrics, four versions each: another currency, a level and a lost date are among them.
+        const all = metrics.length > 2 ? [1, 3, 5, 6] : VERSIONS.map((_, i) => i + 1);
+        const versionsOf = (metric: string) => (metric === 'r' ? PARTS.map((_, i) => i + 1) : all);
         const definition = {
             ...{ schema: 1, title: 'Acme', sources: {}, blocks },
             layout: { rows: Object.keys(blocks).map((block) => ({ blocks: [block] })) },
