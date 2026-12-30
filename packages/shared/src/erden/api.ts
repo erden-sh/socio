@@ -123,6 +123,8 @@ export interface ErdenWord {
     name: string;
     label?: ErdenText;
     meaning?: ErdenText;
+    /** Where it is defined: the file the meaning is from or, without one, the label. */
+    file: string;
     /** Where else it is defined, with each label and meaning in the same language that isn't the one shown. */
     also: { file: string; labels: ErdenText[]; meanings: ErdenText[] }[];
     kindOf: ErdenWordRef[];

@@ -103,24 +103,22 @@ function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFi
     const { t } = useTranslation(['erden']);
     const page = useId();
     const at = (word: number) => `${page}-${word}`;
-    /** Another word, which leads to where it is on the page. */
-    const ref = (to: ErdenWordRef) =>
-        to.word === undefined ? (
-            <Said of={to} />
-        ) : (
-            <a
-                href={`#${at(to.word)}`}
-                className={linkClass}
-                onClick={(event) => {
-                    event.preventDefault();
-                    const target = document.getElementById(at(to.word!));
-                    target?.scrollIntoView({ block: 'start' });
-                    target?.focus({ preventScroll: true });
-                }}
-            >
-                <Said of={to} />
-            </a>
-        );
+    /** Leads to where a word is on the page. */
+    const leadTo = (word: number, children: ReactNode) => (
+        <a
+            href={`#${at(word)}`}
+            className={linkClass}
+            onClick={(event) => {
+                event.preventDefault();
+                const target = document.getElementById(at(word));
+                target?.scrollIntoView({ block: 'start' });
+                target?.focus({ preventScroll: true });
+            }}
+        >
+            {children}
+        </a>
+    );
+    const ref = (to: ErdenWordRef) => (to.word === undefined ? <Said of={to} /> : leadTo(to.word, <Said of={to} />));
     const refs = (all: ErdenWordRef[]) => (
         <>
             {all.map((to, i) => (
@@ -134,28 +132,36 @@ function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFi
     );
 
     const same = byName(words);
+    /** The others that are called the same, a line for each file they are in. */
     const called = (word: ErdenWord, i: number) => {
         const others = same.get(keyOf(word))!.filter((other) => other !== i);
         const more = others.length - MOST_CALLED;
-        return (
-            others.length > 0 && (
-                <p data-slot="erden-called" className="text-sm text-muted-foreground">
-                    <Trans
-                        t={t}
-                        i18nKey="erden:words.called"
-                        components={{
-                            name: <Said of={calledOf(word)} />,
-                            words: refs(
-                                others
-                                    .slice(0, MOST_CALLED)
-                                    .map((other) => ({ text: words[other]!.name, word: other })),
-                            ),
-                        }}
-                    />
-                    {more > 0 && ` ${t('erden:words.called-more', { count: more })}`}
+        const shown = others.slice(0, MOST_CALLED);
+        const files = [...new Set(shown.map((other) => words[other]!.file))];
+        return files.map((file, n) => {
+            const those = shown.filter((other) => words[other]!.file === file);
+            const name = <Said of={calledOf(word)} />;
+            const names = refs(those.map((other) => ({ text: words[other]!.name, word: other })));
+            return (
+                <p key={file} data-slot="erden-called" className="text-sm text-muted-foreground">
+                    {file === word.file ? (
+                        <Trans t={t} i18nKey="erden:words.called-here" components={{ name, words: names }} />
+                    ) : those.length > 1 ? (
+                        <Trans
+                            t={t}
+                            i18nKey="erden:words.called-there"
+                            components={{ name, file: <>{file}</>, words: names }}
+                        />
+                    ) : (
+                        leadTo(
+                            those[0]!,
+                            <Trans t={t} i18nKey="erden:words.called" components={{ name, file: <>{file}</> }} />,
+                        )
+                    )}
+                    {more > 0 && n === files.length - 1 && ` ${t('erden:words.called-more', { count: more })}`}
                 </p>
-            )
-        );
+            );
+        });
     };
 
     const entry = (word: ErdenWord, i: number) => (

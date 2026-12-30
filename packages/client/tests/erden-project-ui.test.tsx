@@ -25,6 +25,7 @@ const WORDS: ErdenProjectWords['words'] = {
         {
             kind: 'class',
             name: 'Customer',
+            file: 'words.ttl',
             label: { text: 'cliente', lang: 'es' },
             meaning: { text: 'Someone who bought something.' },
             also: [{ file: 'shops.ttl', labels: [], meanings: [{ text: 'Someone with an account.' }] }],
@@ -35,12 +36,13 @@ const WORDS: ErdenProjectWords['words'] = {
         {
             kind: 'class',
             name: 'ActiveCustomer',
+            file: 'words.ttl',
             also: [],
             kindOf: [{ text: 'cliente', lang: 'es', word: 0 }],
             rules: [{ rule: 1 }, { rule: 0, from: { text: 'cliente', lang: 'es', word: 0 } }],
             moreRules: 2,
         },
-        { kind: 'property', name: 'price', also: [], kindOf: [], rules: [], moreRules: 0 },
+        { kind: 'property', name: 'price', file: 'words.ttl', also: [], kindOf: [], rules: [], moreRules: 0 },
     ],
     rules: [{ text: 'Has a name.' }, { text: 'Bought lately.' }],
     moreWords: 1,
@@ -151,32 +153,34 @@ it('says first what the words mean, all of it in view', async () => {
 
 it('leads from a word to the others that are called the same, and back', async () => {
     HTMLElement.prototype.scrollIntoView = () => {};
-    const word = (name: string, label?: string, kind: 'class' | 'property' = 'class') => ({
+    const word = (name: string, label: string | undefined, file: string) => ({
         ...WORDS!.words[2]!,
-        kind,
         name,
+        file,
         ...(label && { label: { text: label } }),
     });
     const all = [
-        word('Customer', 'customer'),
-        word('ShopCustomer', 'Customer '),
-        word('Pen', 'pen'),
-        ...Array.from({ length: 7 }, (_, i) => word(`Order${i}`, 'order')),
-        word('customer', undefined, 'property'),
+        word('Customer', 'customer', 'sales.ttl'),
+        word('ShopCustomer', 'Customer', 'sales.ttl'),
+        word('customer', undefined, 'shops.ttl'),
+        word('Pen', 'pen', 'shops.ttl'),
+        ...Array.from({ length: 7 }, (_, i) => word(`Order${i}`, 'order', i ? 'orders.ttl' : 'shops.ttl')),
     ];
     words = () => Response.json({ revision: 3, words: { ...WORDS, words: all } });
     await show('/erden/p1');
-    const line = (i: number) =>
-        host.querySelectorAll('[data-slot="erden-word"]')[i]!.querySelector('[data-slot="erden-called"]')?.textContent;
-    expect(line(0)).toBe('Also called customer: ShopCustomer, customer');
-    expect(line(1)).toBe('Also called Customer : Customer, customer');
-    expect(line(2)).toBeUndefined();
-    expect(line(3)).toBe('Also called order: Order1, Order2, Order3, Order4, Order5 and 1 more');
-    expect(line(10)).toBe('Also called customer: Customer, ShopCustomer');
+    const said = (i: number) =>
+        [...host.querySelectorAll('[data-slot="erden-word"]')[i]!.querySelectorAll('[data-slot="erden-called"]')].map(
+            (line) => line.textContent,
+        );
+    expect(said(0)).toEqual(['Also called customer in this file: ShopCustomer', 'Also called customer in shops.ttl']);
+    expect(said(2)).toEqual(['Also called customer in sales.ttl: Customer, ShopCustomer']);
+    expect(said(3)).toEqual([]);
+    expect(said(4)).toEqual(['Also called order in orders.ttl: Order1, Order2, Order3, Order4, Order5 and 1 more']);
+    const at = () => [...host.querySelectorAll('[data-slot="erden-word"]')].indexOf(document.activeElement!);
     await press('ShopCustomer');
-    expect(document.activeElement!.querySelector('h3')!.textContent).toBe('Customer ');
-    await press('Customer');
-    expect(document.activeElement!.querySelector('h3')!.textContent).toBe('customer');
+    expect(at()).toBe(1);
+    await press('Also called customer in shops.ttl');
+    expect(at()).toBe(2);
 });
 
 it('leads from a word to the broader one, to where else it is defined and to the files', async () => {
