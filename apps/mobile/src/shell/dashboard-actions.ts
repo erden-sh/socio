@@ -1,4 +1,4 @@
-import { DASHBOARD_ROUTE_CODES, type DashboardSummary } from '@socio/shared/dashboards/api';
+import { DASHBOARD_ROUTE_CODES, type DashboardReachUnknown, type DashboardSummary } from '@socio/shared/dashboards/api';
 import type { Space } from '@socio/shared/types';
 
 import type { LineAction } from '../chat/long-press';
@@ -64,8 +64,16 @@ export interface DashboardQuestion {
 /** Who sees a dashboard an action changed, but the person: null when that wasn't counted. */
 export interface DashboardOthers {
     readonly others: number | null;
-    /** How many of them can't read all its data. */
-    readonly withoutData: number;
+    /** How many of them can't read all its data, or why that can't be said. */
+    readonly withoutData: number | DashboardReachUnknown;
+}
+
+/** The line on how many of them can't read all its data, if there is anything to say. */
+function reachLines(withoutData: DashboardOthers['withoutData'], counted: (count: number) => Words): Words[] {
+    if (typeof withoutData === 'number') {
+        return withoutData > 0 ? [counted(withoutData)] : [];
+    }
+    return [webDashboards(withoutData === 'no_access' ? 'reach.no-access' : 'reach.shared-area')];
 }
 
 /** The question for an action on `dashboard`, with who loses it, or will see it once published. */
@@ -84,7 +92,7 @@ export function dashboardQuestion(
                     : others === null
                       ? webDashboards('publish.everyone', { space })
                       : webDashboards('publish.count', { count: others, space }),
-                ...(withoutData > 0 ? [webDashboards('publish.without-data', { count: withoutData })] : []),
+                ...reachLines(withoutData, (count) => webDashboards('publish.without-data', { count })),
             ],
             confirm: PUBLISH,
         };
@@ -132,7 +140,7 @@ export function shareLines(draft: boolean, space: string, gain: DashboardOthers 
     }
     return [
         dashboards('share.gain', { count: gain.others, space }),
-        ...(gain.withoutData > 0 ? [webDashboards('share.without-data', { count: gain.withoutData })] : []),
+        ...reachLines(gain.withoutData, (count) => webDashboards('share.without-data', { count })),
     ];
 }
 

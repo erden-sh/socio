@@ -83,12 +83,19 @@ const failed = (code: DashboardRunCode, message?: string): NotRun => ({
     ...(message ? { message } : {}),
 });
 
-/** `d`, which `reader` may open, with its metrics filled in; undefined for a form this server can't read. */
+/** A block whose metric isn't there any more. */
+const gone = () => failed(DASHBOARD_RUN_CODES.figureGone, 'What this block shows isn’t there any more.');
+
+/**
+ * `d`, which `reader` may open, with its metrics filled in; undefined for a form
+ * this server can't read. `without`: what answers a block without some of its metrics.
+ */
 export async function readMetrics(
     { used }: Pick<DashboardMetrics, 'used'>,
     specs: Pick<DataSpecsShape, 'readsDataset' | 'sources'>,
     reader: DataReader,
     d: Pick<StoredDashboard, 'definition' | 'metrics'>,
+    without: (missing: readonly string[]) => NotRun = gone,
 ): Promise<MetricReading | undefined> {
     const form = metricDashboard.safeParse(d.definition);
     if (!form.success) {
@@ -116,7 +123,7 @@ export async function readMetrics(
      */
     const runOf = (names: readonly string[], plan: MetricPlan | MetricsMissing) => {
         if ('missing' in plan) {
-            return failed(DASHBOARD_RUN_CODES.figureGone, 'What this block shows isn’t there any more.');
+            return without(plan.missing);
         }
         const uses = names.map((name) => metrics.get(name)!);
         if (!uses.every((use) => use.reads)) {

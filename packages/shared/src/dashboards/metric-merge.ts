@@ -330,6 +330,12 @@ export function mergeMetricResults(
         const cut = bucket && bucketCuts(buckets, bucket, first.today);
         return cut ? { ...row, cut } : row;
     };
+    /** A step's row that says something of the earlier level beside it, with which step that is. */
+    const withEarlier = (row: SpecRow): SpecRow => {
+        const then = earlier?.steps.get(String(row.values[METRIC_TIME_COLUMN]));
+        const says = then && Object.keys(row.recorded ?? {}).some((name) => name.endsWith(`:${compare}`));
+        return says ? { ...row, earlierStep: then } : row;
+    };
     const merged = (
         rowsOf: (result: ReadResult, names: readonly string[]) => readonly ReadRow[],
         by: readonly string[],
@@ -360,8 +366,10 @@ export function mergeMetricResults(
             by,
             sort,
         );
-        return stepped && ofDays
-            ? rows.map((row) => (row.values[METRIC_TIME_COLUMN] === null ? row : withCuts(row)))
+        return stepped
+            ? rows.map((row) =>
+                  row.values[METRIC_TIME_COLUMN] === null ? row : withEarlier(ofDays ? withCuts(row) : row),
+              )
             : rows;
     };
 

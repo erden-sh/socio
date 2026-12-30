@@ -19,13 +19,15 @@ import {
     type ErdenProjectCheck,
     type ErdenProjectCode,
     type ErdenProjectSave,
+    type ErdenProjectWords,
+    type ErdenWords,
     type ErdenProjectSummary,
 } from '@socio/shared/erden/api';
 
 import type { ErdenChecksShape, ErdenProblem } from './contract.js';
 import type { ErdenProjectChange, ErdenProjectRepository, StoredErdenProject } from './domain/repositories.js';
 import { lastName } from './names.js';
-import { filesPlaces, filesProblems, ReaderBusy } from './reader.js';
+import { filesPlaces, filesProblems, filesWords, ReaderBusy } from './reader.js';
 
 /** A refused request, answered as `{ error, code, … }` with `status`; the numbers its words name are in `extra.params`. */
 export class ErdenProjectError extends Error {
@@ -53,6 +55,9 @@ export interface ErdenProjectPorts {
 
 /** Addresses that are somebody's already: Socio's own words, and Erden's. A workspace may be on a host under socio.sh. */
 const TAKEN = /^https:\/\/(?:(?:www\.)?socio\.sh|(?:[a-z0-9-]+\.)*erden\.sh)[:/]/;
+
+/** Saves whose words are kept in memory, once for each language. */
+const WORDS_KEPT = 20;
 
 const summary = (project: StoredErdenProject): ErdenProjectSummary => {
     const { createdBy: _, archivedBy: __, ...shown } = project;
@@ -105,6 +110,9 @@ export class ErdenProjects {
     /** Who has a check waiting or running. */
     private checking = new Set<string>();
 
+    /** The words of the saves read last, which never change, or the reading of them. */
+    private words = new Map<string, Promise<ErdenWords | undefined>>();
+
     constructor(private ports: ErdenProjectPorts) {}
 
     private now() {
@@ -154,6 +162,39 @@ export class ErdenProjects {
             canEdit,
             ...(canEdit ? { canCheck: this.ports.canCheck() } : {}),
         };
+    }
+
+    /** What a save says in words, in the first of the reader's `languages` that it has. */
+    async inWords(
+        userId: string,
+        id: string,
+        languages: readonly string[],
+        revision?: number,
+    ): Promise<ErdenProjectWords> {
+        const { revision: shown, files } = await this.read(userId, id, revision);
+        const key = `${id} ${shown} ${languages.join()}`;
+        const reading = this.words.get(key) ?? filesWords(files, languages);
+        // The one asked for last is the last to go.
+        this.words.delete(key);
+        this.words.set(key, reading);
+        for (const oldest of [...this.words.keys()].slice(0, -WORDS_KEPT)) {
+            this.words.delete(oldest);
+        }
+        const words = await reading.catch((error: unknown) => {
+            this.words.delete(key);
+            throw error instanceof ReaderBusy
+                ? new ErdenProjectError(
+                      'Other projects are being read. Try again in a moment.',
+                      429,
+                      ERDEN_PROJECT_CODES.wordsBusy,
+                  )
+                : error;
+        });
+        if (!words) {
+            // A busy machine may be why.
+            this.words.delete(key);
+        }
+        return { revision: shown, words: words ?? null };
     }
 
     /** The latest saves, each with the name of who made it, never their id. */

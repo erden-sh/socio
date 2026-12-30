@@ -15,6 +15,7 @@ import {
     type ExplainedRead,
     type ExplainedRows,
 } from '@socio/shared/dashboards/explain';
+import { datedBy } from '@socio/shared/dashboards/explain-rows';
 import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-expand';
 import { mergeMetricResults, type ReadResult } from '@socio/shared/dashboards/metric-merge';
 import { bothFilters, type MetricQueryForm } from '@socio/shared/dashboards/metric-refs';
@@ -22,7 +23,7 @@ import { resolveBlockQuery, type ParamValues, type ResolveContext } from '@socio
 import type { SpecCell, SpecColumn, SpecResult } from '@socio/shared/dataset-query/result';
 import type { BaseMeasure, FilterNode } from '@socio/shared/dataset-query/spec';
 import type { FieldDisplay } from '@socio/shared/dataset-views/contract';
-import { cellDay, cellInstant, cellItems, formatCell } from '@socio/shared/dataset-views/format';
+import { cellItems, formatCell } from '@socio/shared/dataset-views/format';
 import { resolveTitleField } from '@socio/shared/dataset-views/presentation';
 import { DATASET_VIEWS_SCHEMA } from '@socio/shared/dataset-views/schema';
 import { fitsQuery, readFigure } from '@socio/shared/metrics/figure';
@@ -115,7 +116,7 @@ export function explainedRows(
 ): ExplainedRows {
     const { dataset, table } = definition.source as { dataset: string; table: string };
     const field = definition.time?.field;
-    const datedBy = field === undefined ? [] : typeof field === 'string' ? [field] : field.coalesce;
+    const dateFields = field === undefined ? [] : typeof field === 'string' ? [field] : field.coalesce;
     let fields: FieldDisplay[] = [];
     let titled: string | null = null;
     if (views) {
@@ -132,15 +133,12 @@ export function explainedRows(
     // As it is shown: an empty list, or what no client can show, names nothing.
     const says = (values: Record<string, SpecCell>, one: FieldDisplay) =>
         (values[one.field] ?? null) !== null && !!formatCell(values[one.field], one, { timeZone }).trim();
-    // The first that is a date, as the query takes it: text that is none doesn't date a row.
-    const dates = datedBy.flatMap((name) => fields.find((one) => one.field === name) ?? []);
-    const isDate = (value: SpecCell | undefined, { kind }: FieldDisplay) =>
-        (kind === 'date' ? cellDay(value) : cellInstant(value)) !== undefined;
+    const dates = dateFields.flatMap((name) => fields.find((one) => one.field === name) ?? []);
     const people = new Set<string>();
     const files = new Set<string>();
     const listed = rows.map(({ values, brings, counted }) => {
         const names = title && says(values, title) ? [title] : key;
-        const date = dates.find((one) => isDate(values[one.field], one));
+        const date = datedBy(dates, values);
         for (const { field, kind } of names) {
             const named = kind === 'person' || kind === 'people' ? people : kind === 'file' ? files : undefined;
             cellItems(named && values[field]).forEach((id) => named!.add(String(id)));

@@ -41,11 +41,20 @@ export function RecordedZone({ timeZone, today }: { timeZone: string; today: str
     );
 }
 
-/** A figure with the day it is from, small, where that isn't its period's last. */
-export function DatedFigure({ figure, day }: { figure: string; day: string | undefined }) {
+/** A figure with the day it is from, or of one it `uses`, small, where that isn't its period's last. */
+export function DatedFigure({
+    figure,
+    day,
+    uses,
+}: {
+    figure: string;
+    day: string | undefined;
+    uses?: boolean | undefined;
+}) {
+    const { t } = useTranslation(['blocks']);
     return day ? (
         <>
-            {figure} <small className="recorded-day">{day}</small>
+            {figure} <small className="recorded-day">{uses ? t('blocks:recorded.uses-day', { day }) : day}</small>
         </>
     ) : (
         figure

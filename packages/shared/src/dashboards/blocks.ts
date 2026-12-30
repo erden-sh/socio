@@ -8,7 +8,7 @@ import type { BucketCut, SpecCell, SpecColumn, SpecResult, SpecRow } from '../da
 import { isChecked } from '../dataset-views/format.js';
 import { dateTimeFormat, numberFormat } from '../locale.js';
 
-import { recordedDay, sampledOn } from './recorded-notes.js';
+import { recordedDay, sampledOn, usesDay } from './recorded-notes.js';
 
 /** A figure as a number: numbers only; anything else is no figure. */
 export const figure = (value: SpecCell | undefined): number | null =>
@@ -354,6 +354,8 @@ export interface ChartSeries {
     values: (number | null)[];
     /** The day each figure is from, short, where it isn't its period's last ("Nov 28"); absent when none is. */
     days?: (string | undefined)[];
+    /** Which of them only use a figure of that day: a ratio's. */
+    uses?: boolean[];
 }
 
 /** What a bar or line chart draws, from one result. */
@@ -411,7 +413,7 @@ export function chartModel(
         return {
             label,
             values: rows.map((row) => figure(row.values[name])),
-            ...(days.some(Boolean) ? { days } : {}),
+            ...(days.some(Boolean) ? { days, uses: rows.map(({ recorded }) => usesDay(recorded, name)) } : {}),
         };
     };
     return {

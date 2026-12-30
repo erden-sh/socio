@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 
 import type { ExplainedMeasure } from '@socio/shared/dashboards/explain';
-import { addsUp, rowAmounts } from '@socio/shared/dashboards/explain-rows';
+import { addsUp, rowAmounts, rowDay } from '@socio/shared/dashboards/explain-rows';
 import type { MeasureExpr } from '@socio/shared/dataset-query/spec';
 
 // What a row brings to a figure, and when the rows may be said to add up to it.
@@ -68,6 +68,22 @@ it('says rows add up only when all of them do, to the cent', () => {
     expect(
         addsUp(read('charges', both, '9007199254740993'), list({ charges: '9007199254740992' }, { charges: '1' })),
     ).toBe(true);
+});
+
+it('dates a row by the day its figure counts it on', () => {
+    const field = (name: string, kind: string) => ({ field: name, kind });
+    const day = (dates: object[], values: Record<string, string | null>) =>
+        rowDay({ values }, { dates, timeZone: 'America/New_York' } as never);
+    const paid = field('paid', 'datetime');
+    expect(day([paid], { paid: '2025-11-03T02:00:00Z' })).toBe('Nov 2, 2025');
+    // Without a time it is midnight UTC to the query; a column of days has no zone.
+    expect(day([paid], { paid: '2025-11-03' })).toBe('Nov 2, 2025');
+    expect(day([field('paid', 'date')], { paid: '2025-11-03' })).toBe('Nov 3, 2025');
+    // The first that is a date, also when the other is there as the row's title.
+    const two = [paid, field('made', 'date')];
+    expect(day(two, { paid: 'unknown', made: '2025-11-05' })).toBe('Nov 5, 2025');
+    expect(day(two, { paid: null, made: null })).toBeUndefined();
+    expect(day([], {})).toBeUndefined();
 });
 
 it('claims no sum of a figure that isn’t one', () => {

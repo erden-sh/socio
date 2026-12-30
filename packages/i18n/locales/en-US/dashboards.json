@@ -88,6 +88,55 @@
             "year": "years"
         }
     },
+    "range": {
+        "own": "Your own dates",
+        "apply": "Apply",
+        "backwards": "The first date is after the last.",
+        "still": "Loading. The figures are still for {{dates}}.",
+        "failed": "Couldn’t load {{wanted}}. The figures are for {{shown}}, from {{since}}.",
+        "failed-busy": "Couldn’t load {{wanted}}: too much was asked for at once. The figures are for {{shown}}, from {{since}}.",
+        "ytd": "Year to date",
+        "previous_year": "Last year",
+        "trailing_12_months": "Last 12 months",
+        "this_month": "This month",
+        "previous_month": "Last month",
+        "last-day_one": "Past day",
+        "last-day_other": "Last {{count, number}} days",
+        "last-week_one": "Past week",
+        "last-week_other": "Last {{count, number}} weeks",
+        "last-month_one": "Past month",
+        "last-month_other": "Last {{count, number}} months",
+        "last-quarter_one": "Past quarter",
+        "last-quarter_other": "Last {{count, number}} quarters",
+        "last-year_one": "Past year",
+        "last-year_other": "Last {{count, number}} years"
+    },
+    "dates": {
+        "check": "Covers {{dates}}",
+        "block": "Its own dates: {{dates}}",
+        "block-all": "All dates",
+        "block-own": "Its own dates",
+        "block-mixed": "Figures with their own dates",
+        "checked": "Checked",
+        "checked-for": "Checked for {{dates, list}}",
+        "all": "all dates",
+        "own": "dates of its own",
+        "ytd": "the year to date",
+        "previous_year": "last year",
+        "trailing_12_months": "the last 12 months",
+        "this_month": "this month",
+        "previous_month": "last month",
+        "last-day_one": "the past day",
+        "last-day_other": "the last {{count, number}} days",
+        "last-week_one": "the past week",
+        "last-week_other": "the last {{count, number}} weeks",
+        "last-month_one": "the past month",
+        "last-month_other": "the last {{count, number}} months",
+        "last-quarter_one": "the past quarter",
+        "last-quarter_other": "the last {{count, number}} quarters",
+        "last-year_one": "the past year",
+        "last-year_other": "the last {{count, number}} years"
+    },
     "versus": {
         "ytd": "year to date",
         "previous_year": "previous year",
@@ -269,6 +318,10 @@
         "without-data_one": "{{count, number}} of them can’t read all of its data.",
         "without-data_other": "{{count, number}} of them can’t read all of its data."
     },
+    "reach": {
+        "no-access": "You can’t see all its data yourself, so we can’t say who else can.",
+        "shared-area": "Some of its data is in a socio’s shared area, so we can’t say who else can read it."
+    },
     "explain": {
         "how": "How it’s worked out",
         "metric": "Figure",
@@ -303,7 +356,7 @@
             "no-rows": "The rows behind it weren’t kept, so it can’t be worked out again.",
             "none-end": "No figure: not recorded at the end of {{period}}.",
             "none-end-period": "No figure: not recorded at the end of this period.",
-            "part": "{{label}}: {{value}}, recorded on {{day}} at {{time}}. The rows behind it weren’t kept.",
+            "part": "{{label}}: {{value}}, recorded on {{day}} at {{time}}.",
             "part-none": "{{label}}: {{reason}}"
         },
         "missing_one": "{{label}}: {{count, number}} row has no amount, so it isn’t counted there.",
@@ -329,6 +382,35 @@
         "definition": "Definition",
         "definition-of": "Definition of {{label}}",
         "show-all": "Show all",
-        "show-less": "Show less"
+        "show-less": "Show less",
+        "tabs": "What it is made of",
+        "rows": {
+            "tab": "Rows",
+            "of": "Rows of {{label}}",
+            "loading": "Reading the rows…",
+            "error": "Couldn’t read the rows.",
+            "too-many": "There are too many rows to list for these dates. Choose a shorter period.",
+            "none": "No rows.",
+            "row": "Row",
+            "amount": "Amount",
+            "no-amount": "No amount",
+            "unnamed": "No name",
+            "more_one": "Show {{count, number}} more",
+            "more_other": "Show {{count, number}} more",
+            "all_one": "{{count, number}} row.",
+            "all_other": "All {{count, number}} rows.",
+            "add-up_one": "This row is all of {{value}}.",
+            "add-up_other": "All {{count, number}} rows add up to {{value}}.",
+            "with-amount-add-up_one": "The {{count, number}} row with an amount is all of {{value}}. {{more}}",
+            "with-amount-add-up_other": "The {{count, number}} rows with an amount add up to {{value}}. {{more}}",
+            "more-without_one": "{{count, number}} more has no amount.",
+            "more-without_other": "{{count, number}} more have no amount.",
+            "without_one": "{{count, number}} row has no amount.",
+            "without_other": "{{count, number}} rows have no amount.",
+            "first_one": "The first row.",
+            "first_other": "The first {{count, number}} rows.",
+            "first-of_one": "The first of {{total, number}} rows.",
+            "first-of_other": "The first {{count, number}} of {{total, number}} rows."
+        }
     }
 }

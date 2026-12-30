@@ -133,12 +133,20 @@ let server: {
     run: DashboardRunResponse;
     explain: (metric: string) => unknown;
     refresh?: () => unknown;
+    /** Its rows; none by default. */
+    rows?: () => unknown;
 };
+const noRows = { status: 'ok', key: [], dates: [], rows: [], total: { rows: 0, counted: 0 }, truncated: false };
+const rowsOf = (answer: unknown, version = 3) => ({ schema: 1, version, answer });
+/** The version last explained, which its rows are of too. */
+let explainedAt = 3;
+const lists = () => asked.filter(({ path }) => path.endsWith('/explain/rows'));
 
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     asked = [];
     addresses = [];
+    explainedAt = 3;
     server = { dashboard: dashboard(true), run: run(125_050), explain: () => explained(figure()) };
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
@@ -147,24 +155,29 @@ beforeEach(() => {
         const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
         asked.push({ path, body, signal: init?.signal });
         const answer = path.endsWith('/explain')
-            ? await server.explain(body.metric)
-            : path.endsWith('/run')
-              ? body.blocks
-                  ? ((await server.refresh?.()) ?? run(130_000, body.blocks))
-                  : server.run
-              : path.endsWith('/people/lookup')
-                ? {
-                      schema: 1,
-                      users: Object.fromEntries(
-                          Object.entries({ 'u-bob': 'Bob', 'u-ada': 'Ada' }).map(([id, name]) => [
-                              id,
-                              { name, avatar: null, active: true },
-                          ]),
-                      ),
-                  }
-                : path === '/api/dashboards/db1'
-                  ? server.dashboard
-                  : {};
+            ? await Promise.resolve(server.explain(body.metric)).then((given) => {
+                  explainedAt = (given as Partial<DashboardExplainResponse>).version ?? explainedAt;
+                  return given;
+              })
+            : path.endsWith('/explain/rows')
+              ? (server.rows?.() ?? rowsOf(noRows, explainedAt))
+              : path.endsWith('/run')
+                ? body.blocks
+                    ? ((await server.refresh?.()) ?? run(130_000, body.blocks))
+                    : await server.run
+                : path.endsWith('/people/lookup')
+                  ? {
+                        schema: 1,
+                        users: Object.fromEntries(
+                            Object.entries({ 'u-bob': 'Bob', 'u-ada': 'Ada' }).map(([id, name]) => [
+                                id,
+                                { name, avatar: null, active: true },
+                            ]),
+                        ),
+                    }
+                  : path === '/api/dashboards/db1'
+                    ? server.dashboard
+                    : {};
         return answer instanceof Response ? answer : Response.json(answer);
     });
     host = document.createElement('div');
@@ -282,6 +295,127 @@ it('says what a figure is now when it changed, and refreshes only its block', as
     expect(host.querySelector('[data-block="regions"]')!.textContent).toContain('$1,251');
     expect(panel()!.textContent).toContain('This is now $1,300. The dashboard shows it too.');
     expect(explains()).toHaveLength(1);
+});
+
+it('never puts a block refreshed for one date range among another’s figures', async () => {
+    const LAST_30 = { last_n: { count: 30, unit: 'day' } };
+    const definition = server.dashboard.dashboard.definition as Record<string, unknown>;
+    definition.parameters = [{ name: 'range', label: 'Date range', kind: 'window', default: LAST_30, remember: 'url' }];
+    const over = (net: number, range: unknown, blocks?: string[]) => ({ ...run(net, blocks), params: { range } });
+    server.run = over(125_050, LAST_30) as unknown as DashboardRunResponse;
+    server.explain = () => explained(figure({ value: 130_000 }));
+    await page();
+    const later = <T,>() => {
+        let give!: (value: T) => void;
+        return { value: new Promise<T>((resolve) => (give = resolve)), give: (value: T) => give(value) };
+    };
+    const [whole, block] = [later<unknown>(), later<unknown>()];
+    server.run = whole.value as never;
+    server.refresh = () => block.value;
+    const runs = () => asked.filter(({ path }) => path.endsWith('/run'));
+    act(() => host.querySelector<HTMLButtonElement>('[data-slot="dashboard-range"] button')!.click());
+    const choice = () => [...document.querySelectorAll('button')].find((one) => one.textContent === 'Last 90 days');
+    await until(() => !!choice(), 'the menu');
+    act(() => choice()!.click());
+    await until(() => runs().length === 2, 'the run of the other range');
+    // The figures of the last 30 days still show: explaining one reads its block again, for those.
+    await open();
+    await until(() => runs().length === 3, 'the refresh');
+    expect(runs()[2]!.body).toMatchObject({ params: { range: LAST_30 }, blocks: ['total'] });
+    const LAST_90 = { last_n: { count: 90, unit: 'day' } };
+    // Explained again for the new range, the figure is the one shown: nothing newer is read for the block.
+    server.explain = () => explained(figure({ value: 900_000 }));
+    await act(async () => whole.give(over(900_000, LAST_90)));
+    await until(() => host.querySelector('.tile-value')!.textContent === '$9,000', 'the new figures');
+    await act(async () => block.give(over(130_000, LAST_30, ['total'])));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(runs()).toHaveLength(3);
+    expect(host.querySelector('.tile-value')!.textContent).toBe('$9,000');
+});
+
+const refusal = (status: number) => Response.json({ error: 'No.' }, { status });
+const cleared = () => !panel() && !document.querySelector('[data-block]');
+
+it.each([401, 403, 404])('clears the page and the panel when a block is refused (%i)', async (status) => {
+    server.explain = () => explained(figure({ value: 130_000 }));
+    server.refresh = () => refusal(status);
+    await page();
+    act(() => buttons()[0]!.click());
+    await until(cleared, 'the page cleared');
+    expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    expect(document.body.textContent).not.toMatch(/1,251|1,300/);
+});
+
+it('clears the page and the panel when a figure is refused with the dashboard, kept figures too', async () => {
+    await page();
+    // A refresh that found the data busy keeps the figures there were.
+    server.run = refusal(429) as never;
+    act(() => [...document.querySelectorAll('button')].find((one) => one.textContent!.includes('Refresh'))!.click());
+    await until(() => host.querySelector('[data-slot="dashboard-kept"]')!.textContent !== '', 'the kept figures');
+    server.explain = () => refusal(404);
+    server.dashboard = refusal(404) as never;
+    act(() => buttons()[0]!.click());
+    await until(cleared, 'the page cleared');
+    expect(document.body.textContent).not.toMatch(/1,251|Figures from/);
+});
+
+it('stays when a block asked for before access came back is refused', async () => {
+    let release!: (response: Response) => void;
+    const answer = new Promise<Response>((resolve) => (release = resolve));
+    server.explain = () => explained(figure({ value: 130_000 }));
+    server.refresh = () => answer;
+    await page();
+    act(() => buttons()[0]!.click());
+    const runs = () => asked.filter(({ path }) => path.endsWith('/run')).length;
+    await until(() => runs() === 2, 'the block’s run');
+    const whole = server.run;
+    server.run = refusal(403) as never;
+    const clickOn = (text: string) =>
+        act(() => [...document.querySelectorAll('button')].find((one) => one.textContent!.includes(text))!.click());
+    clickOn('Refresh');
+    await until(cleared, 'the page cleared');
+    server.run = whole;
+    clickOn('Try again');
+    await until(() => !!host.querySelector('.tile-value'), 'the page back');
+    const late = refusal(403);
+    const json = late.json.bind(late);
+    await act(async () => {
+        await new Promise<void>((read) => {
+            late.json = () => json().finally(read);
+            release(late);
+        });
+    });
+    expect(host.querySelector('.tile-value')!.textContent).toBe('$1,251');
+});
+
+it('keeps the page when only the figure is refused', async () => {
+    server.explain = () => refusal(404);
+    await page();
+    const loads = () => asked.filter(({ path }) => path === '/api/dashboards/db1').length;
+    const before = loads();
+    await open();
+    await until(() => loads() === before + 1, 'the question');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(host.querySelector('.tile-value')!.textContent).toBe('$1,251');
+    expect(panel()).not.toBeNull();
+    expect(asked.filter(({ path }) => path.endsWith('/run'))).toHaveLength(1);
+});
+
+it('clears the page and the panel when a figure’s rows are refused with the dashboard, and only those otherwise', async () => {
+    server.rows = () => refusal(404);
+    await page();
+    await open();
+    await until(() => !!panel()!.querySelector('[role="alert"]'), 'why there are no rows');
+    const loads = () => asked.filter(({ path }) => path === '/api/dashboards/db1').length;
+    await until(() => loads() === 2, 'the question');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    // The dashboard may still be read: its figures stay, and this one's explanation.
+    expect(host.querySelector('.tile-value')!.textContent).toBe('$1,251');
+    expect(lines().length).toBeGreaterThan(0);
+    server.dashboard = refusal(404) as never;
+    act(() => panel()!.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+    await until(cleared, 'the page cleared');
+    expect(document.body.textContent).not.toMatch(/1,251|1,250/);
 });
 
 it('doesn’t say the dashboard shows it when refreshing its block fails', async () => {
@@ -538,6 +672,10 @@ it('says when a level’s past figure was recorded, and that it can’t be worke
         await until(() => !!panel()?.querySelector('.explain-figure, .explain-empty'), 'the figure');
         const said = [...panel()!.querySelectorAll('.explain [aria-live] p')].map((p) => p.textContent);
         const tables = panel()!.querySelectorAll('table').length;
+        // Said once, where the rows would be, and they aren't asked for.
+        expect(panel()!.textContent!.split('weren’t kept')).toHaveLength(2);
+        expect(panel()!.querySelector('[role="tabpanel"]')!.textContent).toBe(NO_ROWS);
+        expect(lists()).toEqual([]);
         await escape();
         await until(() => !panel(), 'the panel closed');
         return [...said.filter((words) => !/^This (?:is now|has changed)/.test(words)), tables];
@@ -552,7 +690,6 @@ it('says when a level’s past figure was recorded, and that it can’t be worke
         '$1,251',
         DAYS,
         'Recorded on November 30 at 11:12 PM, with version 2 of this metric.',
-        NO_ROWS,
         0,
     ]);
     // Asked so that the server knows the day is shown.
@@ -564,7 +701,6 @@ it('says when a level’s past figure was recorded, and that it can’t be worke
         DAYS,
         RECORDED,
         'November 29 and 30 weren’t recorded, so this is the last figure before them.',
-        NO_ROWS,
         'Days are in the workspace’s time zone, Eastern Time.',
         0,
     ]);
@@ -593,11 +729,16 @@ it('says when a level’s past figure was recorded, and that it can’t be worke
     await open();
     await until(() => panel()!.textContent!.includes('Divided by Open orders'), 'the ratio');
     const part = panel()!.querySelector('section[aria-label="Open orders"]')!;
-    expect(part.querySelector('p')!.textContent).toBe(
-        'Open orders: $81,200, recorded on November 28 at 11:12 PM. The rows behind it weren’t kept.',
-    );
+    expect(part.querySelector('p')!.textContent).toBe('Open orders: $81,200, recorded on November 28 at 11:12 PM.');
     expect(part.querySelector('table')).toBeNull();
     expect(panel()!.querySelector('section[aria-label="Net sales"] table')).not.toBeNull();
+    // Of the two, only the rows of the one worked out are asked for.
+    await until(() => panel()!.querySelector('[role="tabpanel"]')!.textContent!.includes('No rows.'), 'its rows');
+    expect(lists().map(({ body }) => body.read)).toEqual([0]);
+    expect([...panel()!.querySelectorAll('[role="tabpanel"] section')].map((one) => one.textContent)).toEqual([
+        'Rows of Net salesNo rows.',
+        `Rows of Open orders${NO_ROWS}`,
+    ]);
 });
 
 it('takes "from before" off a block it refreshed, and leaves it on one that is still busy', async () => {
@@ -661,6 +802,11 @@ it('stops the refresh of a block when the page is left', async () => {
     root = createRoot(host);
 });
 
+const tab = (name: string) =>
+    act(async () => {
+        const at = [...panel()!.querySelectorAll('[role="tab"]')].find((one) => one.textContent === name)!;
+        at.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    });
 const lines = () =>
     [...panel()!.querySelectorAll('.explain-lines tr')].map((tr) => [...tr.children].map((cell) => cell.textContent));
 
@@ -701,7 +847,9 @@ it('shows what the figure is made of, where it is from and what it leaves out', 
 it('starts a definition with its first lines, and shows all of it when asked', async () => {
     await page();
     await open();
-    await until(() => !!panel()!.querySelector('.explain-more'), 'the definition');
+    await until(() => !!panel()!.querySelector('[role="tab"]'), 'the tabs');
+    expect(panel()!.querySelector('.explain-code')).toBeNull();
+    await tab('Definition');
     const more = () => panel()!.querySelector<HTMLButtonElement>('.explain-more')!;
     const code = () => panel()!.querySelector('.explain-code')!.textContent!;
     expect([more().textContent, more().ariaExpanded]).toEqual(['Show all', 'false']);
@@ -730,7 +878,7 @@ it('shows a ratio as what it divides, each part once, and an empty figure withou
     });
     await page();
     await open();
-    await until(() => !!panel()!.querySelector('.explain-code'), 'the answer');
+    await until(() => lines().length > 0, 'the answer');
     expect(lines()).toEqual([
         ['Refunds (1 row)', '$250.00'],
         ['Divided by Sales (2 rows)', '$1,500.50'],
@@ -738,7 +886,11 @@ it('shows a ratio as what it divides, each part once, and an empty figure withou
     ]);
     const notes = [...panel()!.querySelectorAll('.explain-lacking p')].map((note) => note.textContent);
     expect(notes).toEqual(['Sales: 1 row has no amount, so it isn’t counted there.']);
-    expect([...panel()!.querySelectorAll('h3')].map((head) => head.textContent)).toEqual([
+    const heads = () => [...panel()!.querySelectorAll('h3')].map((head) => head.textContent);
+    expect(heads()).toEqual(['Refunds', 'Sales', 'Rows of Refunds', 'Rows of Sales']);
+    expect(lists().map(({ body }) => body.read)).toEqual([0, 1]);
+    await tab('Definition');
+    expect(heads()).toEqual([
         ...['Refunds', 'Sales'],
         ...['Refund rate', 'Refunds', 'Sales'].map((label) => `Definition of ${label}`),
     ]);
@@ -828,4 +980,14 @@ it('shows the arithmetic of a figure that is 0 beside another metric, and no cou
     expect(panel()!.querySelector('.explain-lacking')!.textContent).toBe(
         'Some rows may have no amount. They weren’t counted.',
     );
+});
+
+it('works the figure out again, once, when its rows can’t be read any more', async () => {
+    server.rows = () => rowsOf({ status: 'no_access', source: 'payments' });
+    await page();
+    await open();
+    await until(() => explains().length === 2 && lists().length === 2, 'the second answer');
+    await until(() => !!panel()!.querySelector('[role="alert"]'), 'why there are no rows');
+    expect(panel()!.textContent).toContain('Couldn’t read the rows.');
+    expect([explains().length, lists().length]).toEqual([2, 2]);
 });

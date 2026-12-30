@@ -15,7 +15,13 @@ import {
     type Better,
     type Bucket,
 } from '@socio/shared/dashboards/blocks';
-import { recordedDay, recordedNotes, sampledOn, type RecordedNotes } from '@socio/shared/dashboards/recorded-notes';
+import {
+    recordedDay,
+    recordedNotes,
+    sampledOn,
+    usesDay,
+    type RecordedNotes,
+} from '@socio/shared/dashboards/recorded-notes';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { numberFormat } from '@socio/shared/locale';
 
@@ -37,7 +43,7 @@ export interface TableColumn {
 }
 
 type TableResult = Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'excluded' | 'truncated'> &
-    Partial<Pick<SpecResult, 'totalsRecorded' | 'users' | 'ungrouped' | 'window' | 'today'>>;
+    Partial<Pick<SpecResult, 'totalsRecorded' | 'users' | 'ungrouped' | 'window' | 'windows' | 'today'>>;
 type LabelColumn = TableColumn & { bucket?: Bucket };
 type CellOf = (
     source: TableResult,
@@ -64,6 +70,8 @@ export interface DataTableProps {
     corner?: ReactNode;
     id?: string;
 }
+
+const NO_NOTES: RecordedNotes = { notes: [], reasons: [], oneDay: false };
 
 type Detail = { status: 'loading' } | { status: 'ready'; result: TableResult } | { status: 'error' };
 
@@ -134,9 +142,9 @@ export function DataTable(props: DataTableProps) {
         return null;
     }
     /** What is to be said of the levels' past figures in `source`, whose rows `of` labels. */
-    const notesOf = ({ today, ...source }: TableResult, of: LabelColumn, total?: string): RecordedNotes =>
+    const notesOf = ({ today, ...source }: TableResult, of: LabelColumn, detail = false): RecordedNotes =>
         today === undefined
-            ? { notes: [], oneDay: false }
+            ? NO_NOTES
             : recordedNotes(
                   { ...source, today },
                   {
@@ -146,17 +154,16 @@ export function DataTable(props: DataTableProps) {
                       ]),
                       rowName: (row) => rowLabel(source, row, of, 'full', values),
                       ...(of.bucket ? { bucket: of.bucket } : {}),
-                      ...(columnOf(source, of.column)?.role === 'group' ? { split: of.label } : {}),
-                      ...(total === undefined ? {} : { total }),
+                      ...(of.label && columnOf(source, of.column)?.role === 'group' ? { split: of.label } : {}),
+                      // A detail shows its rows alone.
+                      ...(detail && source.rows.length ? {} : { total: t('blocks:table.total') }),
                   },
               );
-    const { notes: recorded, oneDay } = result
-        ? notesOf(result, label, t('blocks:table.total'))
-        : { notes: [], oneDay: false };
+    const { notes: recorded, reasons, oneDay } = result ? notesOf(result, label) : NO_NOTES;
     const state: BlockStatus | undefined =
         props.state ??
         (result && !result.rows.length
-            ? { status: 'empty', ...(recorded[0] ? { message: said(recorded[0]) } : {}) }
+            ? { status: 'empty', ...(reasons.length ? { message: reasons.map(said).join(' ') } : {}) }
             : undefined);
 
     const toggle = (row: SpecRow, key: string) => {
@@ -214,6 +221,7 @@ export function DataTable(props: DataTableProps) {
             <DatedFigure
                 figure={cellText(source, row.values[column.column], column.column, values)}
                 day={day && recordedDay(day, source.today ?? day, 'short')}
+                uses={usesDay(row.recorded, column.column)}
             />
         );
     };
@@ -370,7 +378,7 @@ function DetailRows({
     columns: TableColumn[];
     label: LabelColumn | undefined;
     parentLabel: LabelColumn;
-    notesOf: (source: TableResult, of: LabelColumn) => RecordedNotes;
+    notesOf: (source: TableResult, of: LabelColumn, detail: true) => RecordedNotes;
     cell: CellOf;
     span: number;
     onRetry: () => void;
@@ -379,14 +387,15 @@ function DetailRows({
     const values = useValueWords(true);
     const said = useNoteWords('recorded');
     // Without a label of its own, the detail is labeled by its first column that isn't a figure.
-    const named: LabelColumn = label ?? {
-        ...parentLabel,
-        column:
-            (detail.status === 'ready' && detail.result.columns.find((column) => column.role !== 'measure')?.name) ||
-            parentLabel.column,
-    };
-    const { notes: recorded, oneDay } =
-        detail.status === 'ready' ? notesOf(detail.result, named) : { notes: [], oneDay: false };
+    const first = detail.status === 'ready' && detail.result.columns.find((column) => column.role !== 'measure')?.name;
+    // Nobody gave that one a label: it has the parent's only when it is the parent's column.
+    const named: LabelColumn =
+        label ?? (first && first !== parentLabel.column ? { ...parentLabel, column: first, label: '' } : parentLabel);
+    const {
+        notes: recorded,
+        reasons,
+        oneDay,
+    } = detail.status === 'ready' ? notesOf(detail.result, named, true) : NO_NOTES;
     if (detail.status !== 'ready' || !detail.result.rows.length) {
         return (
             <tr data-detail data-detail-last id={id}>
@@ -398,7 +407,10 @@ function DetailRows({
                                 ? { status: 'loading' }
                                 : detail.status === 'error'
                                   ? { status: 'error', onRetry }
-                                  : { status: 'empty', ...(recorded[0] ? { message: said(recorded[0]) } : {}) }
+                                  : {
+                                        status: 'empty',
+                                        ...(reasons.length ? { message: reasons.map(said).join(' ') } : {}),
+                                    }
                         }
                     />
                 </td>

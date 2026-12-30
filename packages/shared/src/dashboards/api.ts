@@ -333,9 +333,23 @@ export interface DashboardAudience {
     /**
      * Those of them other than the person asking who can't read at least one dataset the
      * definition lists as a source, whether or not a block still uses it: at most `people - 1`.
+     * Left out, with `unknown`, when the person asking couldn't tell who reads all of that data.
      */
-    withoutData: number;
+    withoutData?: number;
+    /** Why `withoutData` is left out. */
+    unknown?: DashboardReachUnknown;
 }
+
+/**
+ * Why nobody is told who else can read a dashboard's data: the person asking can't read some of
+ * it (`no_access`), or some is in a socio's shared area, which is for admins and
+ * whoever used the socio, and nobody can look that up (`shared_area`).
+ */
+export type DashboardReachUnknown = 'no_access' | 'shared_area';
+
+/** What an audience says of the others' access to the data: how many lack some, or why that isn't said. */
+export const reachOf = ({ withoutData, unknown }: DashboardAudience): number | DashboardReachUnknown =>
+    withoutData ?? (unknown === 'shared_area' ? 'shared_area' : 'no_access');
 
 /** `409 dashboards.conflict`: someone saved since `baseVersion`; the current one, to compare and choose. */
 export interface DashboardConflict {
@@ -414,6 +428,12 @@ export interface DashboardRunResponse {
     /** Those of its metrics that are still drafts, by name: their figures can change until they are published. */
     draftMetrics?: string[];
     at: number;
+}
+
+/** What a definition that isn't saved answers when it is run. */
+export interface UnsavedRunResponse extends Omit<DashboardRunResponse, 'version'> {
+    /** To a plugin's page whose definition names metrics: that definition with them filled in, which is what its blocks draw. */
+    definition?: unknown;
 }
 
 export const dashboardDetailBody = z

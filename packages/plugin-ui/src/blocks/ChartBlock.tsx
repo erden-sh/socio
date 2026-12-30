@@ -6,12 +6,13 @@ import {
     chartNote,
     columnOf,
     spokenNote,
+    figure,
     formatFigure,
     formatRatio,
     type ChartInput,
 } from '@socio/shared/dashboards/blocks';
-import { recordedNotes } from '@socio/shared/dashboards/recorded-notes';
-import type { SpecResult } from '@socio/shared/dataset-query/result';
+import { recordedDay, recordedNotes, sampledOn, usesDay } from '@socio/shared/dashboards/recorded-notes';
+import type { RecordedFigures, SpecResult } from '@socio/shared/dataset-query/result';
 import { listFormat } from '@socio/shared/locale';
 
 import { BlockCard, Mark, TruncatedNote, useBlockWords, useValueWords, type BlockStatus } from './Block';
@@ -25,7 +26,7 @@ export interface ChartBlockProps extends ChartInput {
     /** What the x axis is, for the table's first column and the summary ("Month"). */
     xLabel: string;
     result?: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'truncated' | 'today'> &
-        Partial<Pick<SpecResult, 'totalsRecorded' | 'users' | 'ungrouped' | 'window'>>;
+        Partial<Pick<SpecResult, 'totalsRecorded' | 'users' | 'ungrouped' | 'window' | 'windows'>>;
     /** Bars: stacked (the default) or side by side. */
     stacked?: boolean;
     /** Instead of the chart: loading, an error, no access, or nothing to show. */
@@ -71,19 +72,31 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
     if (!ready) {
         return null;
     }
-    const { notes: recorded, oneDay } =
-        result && model
-            ? recordedNotes(result, {
-                  columns: [...props.series, ...(props.comparison ? [props.comparison] : [])],
-                  rowName: (_, i) => model.titles[i]!,
-                  ...(props.bucket ? { bucket: props.bucket } : {}),
-                  ...(columnOf(result, props.x)?.role === 'group' ? { split: props.xLabel } : {}),
-              })
-            : { notes: [], oneDay: false };
+    /** Its table has a row of totals, and the days beside its figures; a chart has neither. */
+    const asTable = view === 'table';
+    const totalled =
+        !result?.rows.length ||
+        (asTable && props.series.some(({ column }) => figure(result.totals?.[column]) !== null));
+    const {
+        notes: recorded,
+        reasons,
+        oneDay,
+    } = result && model
+        ? recordedNotes(result, {
+              columns: [...props.series, ...(props.comparison ? [props.comparison] : [])].map((one) => ({
+                  ...one,
+                  ...(asTable ? { dated: true } : {}),
+              })),
+              ...(totalled ? { total: t('blocks:chart.total') } : {}),
+              rowName: (_, i) => model.titles[i]!,
+              ...(props.bucket ? { bucket: props.bucket } : {}),
+              ...(columnOf(result, props.x)?.role === 'group' ? { split: props.xLabel } : {}),
+          })
+        : { notes: [], reasons: [], oneDay: false };
     const state: BlockStatus | undefined =
         props.state ??
         (model && !model.labels.length
-            ? { status: 'empty', ...(recorded[0] ? { message: saidRecorded(recorded[0]) } : {}) }
+            ? { status: 'empty', ...(reasons.length ? { message: reasons.map(saidRecorded).join(' ') } : {}) }
             : undefined);
     const format = (value: number) => formatFigure(value, model?.column);
     const words: TooltipWords = {
@@ -192,6 +205,8 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
                             xLabel={props.xLabel}
                             model={model}
                             totals={result?.totals ?? null}
+                            recorded={result?.totalsRecorded}
+                            today={result?.today}
                             seriesColumns={props.series.map((s) => s.column)}
                             comparisonColumn={props.comparison?.column}
                             dated={!oneDay}
@@ -211,6 +226,8 @@ function ChartTable({
     xLabel,
     model,
     totals,
+    recorded,
+    today,
     seriesColumns,
     comparisonColumn,
     dated,
@@ -220,6 +237,9 @@ function ChartTable({
     xLabel: string;
     model: NonNullable<ReturnType<typeof chartModel>>;
     totals: Record<string, unknown> | null;
+    /** `SpecResult.totalsRecorded`, and the answer's day. */
+    recorded: RecordedFigures | undefined;
+    today: string | undefined;
     seriesColumns: string[];
     comparisonColumn?: string;
     /** Beside its figures, the day each was recorded, where that isn't its period's last. */
@@ -236,6 +256,16 @@ function ChartTable({
     const total = (column: string | undefined) =>
         column && totals && typeof totals[column] === 'number' ? (totals[column] as number) : null;
     const seriesTotals = seriesColumns.map(total);
+    const totalCell = (column: string | undefined) => {
+        const day = dated && column ? sampledOn(recorded, column) : undefined;
+        return (
+            <DatedFigure
+                figure={show(total(column))}
+                day={day && recordedDay(day, today ?? day, 'short')}
+                uses={!!column && usesDay(recorded, column)}
+            />
+        );
+    };
     return (
         <div className="block-scroll" role="group" aria-label={title} tabIndex={0}>
             <table className="block-table">
@@ -272,7 +302,11 @@ function ChartTable({
                             </th>
                             {model.series.map((s, si) => (
                                 <td key={si} data-numeric>
-                                    <DatedFigure figure={show(s.values[i])} day={dated ? s.days?.[i] : undefined} />
+                                    <DatedFigure
+                                        figure={show(s.values[i])}
+                                        day={dated ? s.days?.[i] : undefined}
+                                        uses={s.uses?.[i]}
+                                    />
                                 </td>
                             ))}
                             {model.comparison && (
@@ -280,6 +314,7 @@ function ChartTable({
                                     <DatedFigure
                                         figure={show(model.comparison.values[i])}
                                         day={dated ? model.comparison.days?.[i] : undefined}
+                                        uses={model.comparison.uses?.[i]}
                                     />
                                 </td>
                             )}
@@ -289,12 +324,12 @@ function ChartTable({
                     {seriesTotals.some((value) => value !== null) && (
                         <tr data-total>
                             <th scope="row">{t('blocks:chart.total')}</th>
-                            {seriesTotals.map((value, i) => (
+                            {seriesColumns.map((column, i) => (
                                 <td key={i} data-numeric>
-                                    {show(value)}
+                                    {totalCell(column)}
                                 </td>
                             ))}
-                            {model.comparison && <td data-numeric>{show(total(comparisonColumn))}</td>}
+                            {model.comparison && <td data-numeric>{totalCell(comparisonColumn)}</td>}
                             {several && (
                                 <td data-numeric>
                                     {seriesTotals.every((value) => value !== null)

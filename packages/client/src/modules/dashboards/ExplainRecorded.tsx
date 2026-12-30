@@ -47,7 +47,7 @@ export function useNotRecorded(figure: ExplainedFigure): string | undefined {
     return figure.empty === 'not_sampled' && missing && 'notSampled' in missing ? why(missing, true) : undefined;
 }
 
-/** Under a level's past figure: when it was recorded, the days since that weren't, and that it can't be worked out again. */
+/** Under a level's past figure: when it was recorded, and the days since that weren't. */
 export function RecordedFigure({ figure }: { figure: ExplainedFigure }) {
     const { t } = useTranslation(['dashboards']);
     const { today, when } = useRecordedWords(figure);
@@ -65,7 +65,6 @@ export function RecordedFigure({ figure }: { figure: ExplainedFigure }) {
                 <div className="explain-recorded">
                     <p>{t('dashboards:explain.recorded.on', { ...when(recorded), version: read!.version })}</p>
                     {gap && <p>{t('dashboards:explain.recorded.gap', gap)}</p>}
-                    <p>{t('dashboards:explain.recorded.no-rows')}</p>
                 </div>
             )}
             {recordedZone !== undefined && recordedZone !== timeZone && (

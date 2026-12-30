@@ -434,7 +434,8 @@ it('never lists today’s rows behind a past figure, nor those of a ratio over o
         return id;
     };
     const then = await ratio(NOVEMBER);
-    expect(await listed(then, 'sold_rate')).toEqual(refused);
+    // Its sales are counted over the same days as ever.
+    expect(await listed(then, 'sold_rate')).toMatchObject({ answer: { status: 'ok', total: { rows: 3 } }, asked: 1 });
     expect(await listed(then, 'sold_rate', 1)).toEqual(refused);
     // Up to today, they are the rows of now.
     const now = await f.make({ ...open, window: OCTOBER_ON });

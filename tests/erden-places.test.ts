@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { placesIn } from '../src/server/erden/places.js';
-import { filesPlaces } from '../src/server/erden/reader.js';
+import { filesPlaces, filesProblems, filesWords } from '../src/server/erden/reader.js';
 
 /** Stands in for the reader's process: it says only what a test has it say, and ends only when it is killed. */
 class Reader extends EventEmitter {
@@ -151,4 +151,26 @@ it('gives no lines, and no refusal, to whoever finds too many waiting', async ()
     }
     await vi.advanceTimersByTimeAsync(0);
     expect(readers).toHaveLength(9);
+});
+
+it('gives no words once the reader has had its time, and keeps nobody from saving meanwhile', async () => {
+    vi.useFakeTimers();
+    const words = filesWords({ 'a.ttl': '' }, ['en-US'], { readMs: 1_000 });
+    const lines = filesPlaces({ 'a.ttl': '' }, ['a']);
+    const saved = filesProblems({ 'a.ttl': '' });
+    await vi.advanceTimersByTimeAsync(0);
+    // The words' and the save's: the lines wait for the words.
+    expect(readers).toHaveLength(2);
+    const [reading, saving] = readers;
+    reading!.emit('message', { file: 'a.ttl' });
+    saving!.emit('message', { file: 'a.ttl' });
+    saving!.emit('message', { answer: [] });
+    expect(await saved).toEqual([]);
+    expect(reading!.killed).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await words).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(readers).toHaveLength(3);
+    readers[2]!.emit('message', { answer: [] });
+    expect(await lines).toEqual(new Map());
 });
