@@ -500,8 +500,15 @@ export interface ChartColumn {
     readonly title: string;
     readonly partial: boolean;
     readonly unverified: boolean;
-    /** Each slot's figure in full, "—" for none, in the order they are listed. */
-    readonly figures: readonly { readonly slot: ChartSlot; readonly label: Line; readonly value: string }[];
+    /** Each slot's figure in full, "—" for none, in the order they are listed; with its day, as a cell's. */
+    readonly figures: readonly {
+        readonly slot: ChartSlot;
+        readonly label: Line;
+        readonly value: string;
+        readonly day?: Line;
+    }[];
+    /** Why a balance's past figure is missing. */
+    readonly reasons: readonly Words[];
 }
 
 export interface ChartView {
@@ -816,23 +823,27 @@ function tilesView(
 }
 
 /** Each column's figures, as the web's tooltip has them: with several series, what they add up to as well. */
-function chartColumns(model: ChartModel): ChartColumn[] {
+function chartColumns(model: ChartModel, reasons: (i: number) => readonly Words[]): ChartColumn[] {
     const text = (value: number) => formatFigure(value, model.column);
     return model.titles.map((title, i) => {
-        const shown = ({ values, days }: ChartModel['series'][number]) => {
+        const shown = ({ values, days, uses }: ChartModel['series'][number]) => {
             const value = values[i] ?? null;
-            const day = days?.[i];
-            return value === null ? '—' : `${text(value)}${day ? ` (${day})` : ''}`;
+            const day = value === null ? undefined : days?.[i];
+            return {
+                value: value === null ? '—' : text(value),
+                ...(day ? { day: uses?.[i] ? webBlocks('recorded.uses-day', { day }) : day } : {}),
+            };
         };
         const present = model.series.flatMap(({ values }) => values[i] ?? []);
         return {
             title,
             partial: model.partial[i] === true,
             unverified: model.unverified[i] === true,
+            reasons: reasons(i),
             figures: [
-                ...model.series.map((series, slot) => ({ slot, label: series.label, value: shown(series) })),
+                ...model.series.map((series, slot) => ({ slot, label: series.label, ...shown(series) })),
                 ...(model.comparison
-                    ? [{ slot: 'comparison' as const, label: model.comparison.label, value: shown(model.comparison) }]
+                    ? [{ slot: 'comparison' as const, label: model.comparison.label, ...shown(model.comparison) }]
                     : []),
                 ...(model.series.length > 1 && present.length > 0
                     ? [
@@ -859,7 +870,10 @@ export function legendRoom(columns: readonly ChartColumn[]) {
     ];
     return {
         titles: each(({ title, partial, unverified }) => [title, partial, unverified]),
-        figures: each(({ figures }) => figures.map(({ slot, value }) => [slot === 'total', value])),
+        figures: each(({ figures, reasons }) => [
+            figures.map(({ slot, value, day }) => [slot === 'total', value, day]),
+            reasons,
+        ]),
     };
 }
 
@@ -889,17 +903,23 @@ function emptyState(reasons: readonly RecordedText[]): BlockState {
 
 type ChartBlock = Extract<DashboardBlock, { type: 'bar' | 'line' }>;
 
-/** A chart's notes on its balances' past figures: each other day, and a total's only where nothing else says why it is empty. */
+/** A chart's notes on its balances' past figures, a total's only where nothing else says why it is empty. */
 function chartNotes(block: ChartBlock, result: SpecResult, titles: readonly string[], words: BlockWords) {
     const x = columnOrTime(result, block.x).name;
     return recordedNotes(result, {
         columns: [...block.series, ...(block.comparison ? [block.comparison] : [])],
         rowName: (_, i) => titles[i] ?? '',
-        listAll: true,
         ...(result.rows.length ? {} : { total: words.total ?? '—' }),
         ...(block.bucket ? { bucket: block.bucket } : {}),
         ...(columnOf(result, x)?.role === 'group' ? { split: block.xLabel } : {}),
     });
+}
+
+/** Why one of its columns lacks a figure: as of a chart of that column alone, whose name is said already. */
+function columnReasons(block: ChartBlock, result: SpecResult, title: string, i: number, words: BlockWords) {
+    // One group's own reason isn't of the whole, which only an answer without any group has beside it.
+    const alone = { ...result, rows: [result.rows[i]!], totals: result.ungrouped ? result.totals : null };
+    return chartNotes(block, alone, [title], words).reasons.map(recordedWords);
 }
 
 function chartView(block: ChartBlock, result: SpecResult, words: ValueWords): ChartView {
@@ -916,7 +936,7 @@ function chartView(block: ChartBlock, result: SpecResult, words: ValueWords): Ch
     const unverified = model.titles.filter((_, i) => model.unverified[i] === true);
     return {
         model,
-        columns: chartColumns(model),
+        columns: chartColumns(model, (i) => columnReasons(block, result, model.titles[i]!, i, words)),
         stacked: block.type === 'bar' && block.stacked === true,
         legend: [
             ...block.series.map((series, slot) => ({ label: series.label, slot })),

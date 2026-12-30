@@ -10,7 +10,7 @@ import type { ShownRun } from '@socio/shared/dashboards/kept';
 
 import { BUNDLED } from '../../src/i18n/bundled';
 import { createAppI18n } from '../../src/i18n/instance';
-import { dashboards, say, type Words } from '../../src/i18n/words';
+import { dashboards, say, webBlocks, type Words } from '../../src/i18n/words';
 import { DashboardBlock } from '../../src/screens/dashboard-blocks';
 import { chartGeometry } from '../../src/shell/dashboard-chart';
 import {
@@ -413,13 +413,18 @@ describe('unverified figures, rendered', () => {
         it('stays as high on every tap, at every width and text size', () => {
             const view = chartOf('by_month');
             // Names of one length and several widths, figures likewise, and both marks.
-            const values = ['$11,111', '—', '$1.11', '$888 (Nov 3)', '$888 (May 4)', '$88,888,888'];
+            const values = ['$11,111', '—', '$1.11', '$888', '$777', '$88,888,888'];
+            const days = [undefined, undefined, undefined, 'Nov 3', webBlocks('recorded.uses-day', { day: 'May 4' })];
             const columns = view.chart!.columns.map((column, i) => ({
                 ...column,
                 title: ['Little Hill Jul 2026', 'Main Market May 2026', 'Hill 11'][i % 3]!,
                 partial: i % 4 === 1,
                 unverified: i % 5 === 1,
-                figures: column.figures.map((entry, slot) => ({ ...entry, value: values[(i + slot) % 6]! })),
+                figures: column.figures.map((entry, slot) => {
+                    const day = days[(i + slot) % 6];
+                    return { ...entry, value: values[(i + slot) % 6]!, ...(day ? { day } : {}) };
+                }),
+                reasons: i % 6 === 1 ? [webBlocks('recorded.end', { period: 'September' })] : [],
             }));
             const renderer = render({ ...view, chart: { ...view.chart!, columns } });
             layOut(renderer);
@@ -438,6 +443,26 @@ describe('unverified figures, rendered', () => {
                 expect(ids(renderer)).toContain('dashboard-chart-by_month-picked');
                 expect(heights()).toEqual(before);
             }
+        });
+
+        it('says a figure’s day and why one is missing, to sight and to screen readers', () => {
+            const view = chartOf('by_month');
+            const reason = webBlocks('recorded.end-period');
+            const columns = view.chart!.columns.map((column) => ({
+                ...column,
+                figures: [
+                    { slot: 0, label: 'Open', value: '412', day: 'Nov 28' },
+                    { slot: 1, label: 'Sold', value: '—' },
+                ],
+                reasons: [reason],
+            }));
+            const renderer = render({ ...view, chart: { ...view.chart!, columns } });
+            layOut(renderer);
+            tap(renderer, view, 2);
+            expect(said(renderer)).toBe(`Mar 2026Open 412 (Nov 28)Sold —${JSON.stringify(reason)}`);
+            expect(boxOf(renderer).accessibilityValue.text).toBe(
+                `Mar 2026. Open 412 (Nov 28). Sold —. ${JSON.stringify(reason)}`,
+            );
         });
 
         it('moves along the columns by a screen reader’s swipes, each said with its figures', () => {

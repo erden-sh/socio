@@ -129,7 +129,7 @@ function LegendTitle({ column }: { column: ChartColumn | undefined | null }) {
 /** Digits of one width, so that figures with as many of them take the same room (`legendRoom`). */
 const TABULAR = { fontVariant: ['tabular-nums' as const] };
 
-/** The series' names, with the figures of `column`; only the marks' places in a `room`. */
+/** The series' names, with the figures of `column` and why one is missing; only the marks' places in a `room`. */
 function LegendEntries({
     chart,
     name,
@@ -139,23 +139,35 @@ function LegendEntries({
 }: LegendProps & { column: ChartColumn | undefined | null; room?: boolean }) {
     const say = useSay();
     return (
-        <View className="w-full shrink-0 flex-row flex-wrap gap-x-4 gap-y-1">
-            {(column?.figures ?? chart.legend).map((entry) => (
-                <View key={String(entry.slot)} className="max-w-full flex-row items-center gap-1.5">
-                    {entry.slot === 'total' ? null : room ? (
-                        <View style={SWATCH} />
-                    ) : (
-                        <Swatch slot={entry.slot} name={name} type={type} />
-                    )}
-                    <Text variant="footnote" tone="muted" className="shrink">
-                        {say(entry.label)}
-                        {'value' in entry ? (
-                            <Text variant="footnote" weight="semibold" style={TABULAR}>
-                                {` ${entry.value}`}
-                            </Text>
-                        ) : null}
-                    </Text>
-                </View>
+        <View className="w-full shrink-0 gap-1">
+            <View className="w-full shrink-0 flex-row flex-wrap gap-x-4 gap-y-1">
+                {(column?.figures ?? chart.legend).map((entry) => (
+                    <View key={String(entry.slot)} className="max-w-full flex-row items-center gap-1.5">
+                        {entry.slot === 'total' ? null : room ? (
+                            <View style={SWATCH} />
+                        ) : (
+                            <Swatch slot={entry.slot} name={name} type={type} />
+                        )}
+                        <Text variant="footnote" tone="muted" className="shrink">
+                            {say(entry.label)}
+                            {'value' in entry ? (
+                                <Text variant="footnote" weight="semibold" style={TABULAR}>
+                                    {` ${entry.value}`}
+                                </Text>
+                            ) : null}
+                            {'day' in entry && entry.day !== undefined ? (
+                                <Text variant="footnote" tone="muted" style={TABULAR}>
+                                    {` (${say(entry.day)})`}
+                                </Text>
+                            ) : null}
+                        </Text>
+                    </View>
+                ))}
+            </View>
+            {column?.reasons.map((reason, i) => (
+                <Text key={i} variant="footnote" tone="muted" style={TABULAR}>
+                    {say(reason)}
+                </Text>
             ))}
         </View>
     );
@@ -231,13 +243,17 @@ function Figures({ picked, ...legend }: LegendProps & { picked: ChartColumn | un
     );
 }
 
-/** A column as a screen reader says it: "Nov 2026, partial. Sales $71,970. Refunds $3,158". */
+/** A column as a screen reader says it: "Nov 2026, partial. Sales $71,970. Refunds $3,158 (Nov 28)". */
 function useSpoken() {
     const say = useSay();
     return (column: ChartColumn) =>
         [
             [say(columnTitle(column)), ...(column.unverified ? [say(dashboards('block.unverified'))] : [])].join(', '),
-            ...column.figures.map(({ label, value }) => `${say(label)} ${value}`),
+            ...column.figures.map(
+                ({ label, value, day }) => `${say(label)} ${value}${day === undefined ? '' : ` (${say(day)})`}`,
+            ),
+            // Whole sentences, each with its own full stop.
+            ...(column.reasons.length ? [column.reasons.map((reason) => say(reason)).join(' ')] : []),
         ].join('. ');
 }
 

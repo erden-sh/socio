@@ -220,7 +220,7 @@ describe('the blocks', () => {
 
     it('keeps room for every column’s name and figures but those only their digits tell apart', () => {
         const figures = (...values: string[]) => values.map((value, slot) => ({ slot, label: `s${slot}`, value }));
-        const column = { partial: false, unverified: false };
+        const column = { partial: false, unverified: false, reasons: [] };
         const jan = { ...column, title: 'Jan 2026', figures: figures('$1', '$2,222') };
         // As many letters as January's, but wider: only the phone can tell.
         const may = { ...column, title: 'May 2026', figures: figures('$1.10', '—') };
@@ -230,6 +230,9 @@ describe('the blocks', () => {
         const { titles, figures: said } = legendRoom([jan, may, partial, unverified, nextJan]);
         expect(titles).toEqual([nextJan, may, partial, unverified]);
         expect(said).toEqual([nextJan, may]);
+        const dated = { ...jan, figures: jan.figures.map((entry) => ({ ...entry, day: 'Nov 3' })) };
+        const missing = { ...jan, reasons: [dashboards('block.empty')] };
+        expect(legendRoom([jan, dated, missing]).figures).toEqual([jan, dated, missing]);
         expect(legendRoom([])).toEqual({ titles: [], figures: [] });
     });
 
