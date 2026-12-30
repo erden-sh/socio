@@ -471,6 +471,37 @@ it('writes over nobody’s save when it brings one back, and is for whoever may 
     }
 });
 
+it('says that someone saved, also when the newest save it knew has the files to bring back', async () => {
+    store('Ada', {});
+    await show('/erden/p1?save=1');
+    store('Bob', { 'a.ttl': 'theirs' });
+    await press('Bring this save back');
+    expect(part('erden-earlier')).toContain('Someone saved this project in the meantime.');
+    expect(sent).toEqual([]);
+    await press('Bring this save back');
+    expect(sent).toEqual([{ baseRevision: 3, files: { 'a.ttl': 'a' } }]);
+});
+
+it('leaves someone where they went while a save was brought back', async () => {
+    store('Ada', { 'a.ttl': 'A' });
+    await show('/erden/p1?save=1');
+    let release = hold();
+    await press('Bring this save back');
+    await act(() => router.navigate('/erden?save=1&file=b.ttl'));
+    await release();
+    expect(saves).toHaveLength(3);
+    expect(router.state.location).toMatchObject({ pathname: '/erden', search: '?save=1&file=b.ttl' });
+
+    // Another file of the same save is still that save: the newest opens at that file.
+    store('Ada', { 'a.ttl': 'A' });
+    await act(() => router.navigate('/erden/p1?save=1&file=a.ttl'));
+    release = hold();
+    await press('Bring this save back');
+    await press('b.ttl');
+    await release();
+    expect(router.state.location.search).toBe('?file=b.ttl');
+});
+
 it('offers no check of a project without a file', async () => {
     store('Ada', { 'a.ttl': null, 'b.ttl': null, 'c.ttl': null });
     await show('/erden/p1');

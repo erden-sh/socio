@@ -109,6 +109,10 @@ export async function saveProject(from: ErdenProject, drafts: Drafts): Promise<S
  */
 export async function bringBack({ id, files, latestRevision }: ErdenProject): Promise<ErdenProject | undefined> {
     const newest = await api<ErdenProject>(`/erden/projects/${encodeURIComponent(id)}?revision=${latestRevision}`);
+    if (newest.latestRevision !== latestRevision) {
+        // Also when the files are those of the newest one they knew: that isn't the newest anymore.
+        throw new ApiError('Someone changed this project since it was read.', 409, ERDEN_PROJECT_CODES.conflict);
+    }
     const paths = new Set([...Object.keys(newest.files), ...Object.keys(files)]);
     const changes = [...paths].flatMap((path) =>
         files[path] === newest.files[path] ? [] : [[path, files[path] ?? null] as const],

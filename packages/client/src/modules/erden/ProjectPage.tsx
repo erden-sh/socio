@@ -225,11 +225,11 @@ export function ProjectPage({ id }: { id: string }) {
                     <div className="grid min-w-0 gap-3">
                         {save && project && project.revision < project.latestRevision && (
                             <EarlierSave
-                                key={save}
+                                key={`${project.id} ${save}`}
                                 project={project}
                                 save={earlier}
                                 toNewest={to({ save: '' })}
-                                onChanged={again}
+                                onSaved={again}
                                 onBack={({ revision }) => {
                                     setBack({ revision, savedAt: earlier?.savedAt });
                                     setSavedAs(revision);
@@ -348,27 +348,36 @@ function EarlierSave({
     project,
     save,
     toNewest,
-    onChanged,
+    onSaved,
     onBack,
 }: {
     project: ErdenProject;
     save: ErdenProjectSave | undefined;
     toNewest: { search: string };
-    /** Someone saved since the page was read. */
-    onChanged: () => void;
+    /** There is a save that the page hasn't read. */
+    onSaved: () => void;
+    /** It is back, and they still look at it. */
     onBack: (now: ErdenProject) => void;
 }) {
     const { t } = useTranslation(['erden']);
     const errorText = useErrorText(['erden']);
     const [busy, setBusy] = useState(false);
     const [said, setSaid] = useState('');
+    /** Undefined once they went elsewhere: then nothing leads them away from there. */
+    const back = useRef<typeof onBack>(undefined);
+    useEffect(() => {
+        back.current = onBack;
+        return () => {
+            back.current = undefined;
+        };
+    }, [onBack]);
     const bring = async () => {
         setBusy(true);
         setSaid('');
         try {
             const now = await bringBack(project);
             if (now) {
-                onBack(now);
+                (back.current ?? onSaved)(now);
                 return;
             }
             setSaid(t('erden:earlier.same'));
@@ -376,7 +385,7 @@ function EarlierSave({
             const changed = error instanceof ApiError && error.code === ERDEN_PROJECT_CODES.conflict;
             setSaid(changed ? t('erden:earlier.changed') : errorText(error, t('erden:earlier.failed')));
             if (changed) {
-                onChanged();
+                onSaved();
             }
         }
         setBusy(false);
