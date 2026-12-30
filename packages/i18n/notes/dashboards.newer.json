@@ -3,6 +3,7 @@
     "description": "Under the title. {{title}} is the dashboard's name.",
     "load-error": "In place of the page, when the dashboard couldn't load.",
     "nothing": "In place of the comparison, when there is nothing newer to move to.",
+    "cant": "The whole page for someone who may see the dashboard but not change it.",
     "kept": "On a metric's card, once the person chose to stay on the version the dashboard uses. {{next}} is the version after the newest one.",
     "keep": "Button: the person isn't told of this newer version again.",
     "keep-of": "The same button, for screen readers. {{label}} is the metric's name.",

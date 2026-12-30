@@ -3,6 +3,7 @@
     "description": "Some metrics on “{{title}}” have a newer definition. Compare the figures.",
     "load-error": "Couldn’t load this dashboard.",
     "nothing": "Every metric on this dashboard uses the newest version you can read.",
+    "cant": "Only people who can edit this dashboard can compare its metrics with newer versions.",
     "kept": "You’re keeping version {{version, number}}. You’ll hear again when there’s a version {{next, number}}.",
     "keep": "Keep version {{version, number}}",
     "keep-of": "Keep version {{version, number}} of {{label}}",

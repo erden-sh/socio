@@ -10,6 +10,7 @@ import {
     type DashboardResponse,
 } from '@socio/shared/dashboards/api';
 import type { CompareVersionsResponse } from '@socio/shared/dashboards/newer-version';
+import { canonicalJson } from '@socio/shared/metrics/definition';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useErrorText } from '../../i18n/error-text';
@@ -36,6 +37,18 @@ const newerIn = (dashboard: Dashboard) =>
             ? [[name, { ...info, newer: info.newer } as DashboardMetricInfo & { newer: { version: number } }] as const]
             : [],
     );
+/** The newest version of each of them. */
+const versionsOf = (dashboard: Dashboard) =>
+    Object.fromEntries(newerIn(dashboard).map(([name, { newer }]) => [name, newer.version]));
+/** Whether both are one save of it, with the same newer versions. */
+const isSame = (a: Dashboard, b: Dashboard) =>
+    a.version === b.version && canonicalJson(versionsOf(a)) === canonicalJson(versionsOf(b));
+/** Whether what was compared is what `dashboard` says of the metric. */
+const isOf = (
+    { comparison, version }: Pick<CompareVersionsResponse, 'comparison' | 'version'>,
+    dashboard: Dashboard,
+    metric: string,
+) => version === dashboard.version && !!comparison && comparison.to.version === versionsOf(dashboard)[metric];
 
 /**
  * A dashboard's metrics that have a newer version: both figures for the dates
@@ -72,28 +85,39 @@ export function CompareVersions({ id }: { id: string }) {
         },
         [path],
     );
-    const load = useCallback(async () => {
-        reading.current?.abort();
-        const { signal } = (reading.current = new AbortController());
-        for (let tries = 0; tries < 3 && !signal.aborted; tries++) {
-            let now: Dashboard;
+    /** The dashboard as it is now; nothing when it can't be read, which the page then says. */
+    const read = useCallback(
+        async (signal: AbortSignal) => {
             try {
-                now = (await api<DashboardResponse>(`${path}?${DASHBOARD_EDIT_FORM}`, 'GET', undefined, signal))
-                    .dashboard;
+                const { dashboard: now } = await api<DashboardResponse>(
+                    `${path}?${DASHBOARD_EDIT_FORM}`,
+                    'GET',
+                    undefined,
+                    signal,
+                );
+                return signal.aborted ? undefined : now;
             } catch (error) {
                 if (!signal.aborted) {
                     setDashboard(undefined);
                     setFailure(error);
                 }
-                return;
+                return undefined;
             }
-            if (signal.aborted) {
-                return;
-            }
+        },
+        [path],
+    );
+    const load = useCallback(async () => {
+        reading.current?.abort();
+        const { signal } = (reading.current = new AbortController());
+        let now = await read(signal);
+        for (let tries = 0; tries < 3 && now; tries++) {
             const all = newerIn(now);
             setFailure(undefined);
             setDashboard(now);
             setCompared({});
+            if (!all.length) {
+                return;
+            }
             // One after the other: each is many reads, and a person has so many a minute.
             let same = true;
             for (const [metric] of all) {
@@ -101,21 +125,24 @@ export function CompareVersions({ id }: { id: string }) {
                 if (signal.aborted) {
                     return;
                 }
-                if (found && (!found.comparison || found.version !== now.version)) {
+                if (found && !isOf(found, now, metric)) {
                     same = false;
                     break;
                 }
             }
-            if (same) {
+            // An answer says which dashboard it began with, not that it was still that one at the end.
+            const after = await read(signal);
+            if (same && after && isSame(now, after)) {
                 return;
             }
+            now = after;
         }
-        if (!signal.aborted) {
+        if (now && !signal.aborted) {
             // Saved again and again while it was read.
             setDashboard(undefined);
             setFailure(new ApiError('Saved again and again.', 409, DASHBOARD_ROUTE_CODES.conflict));
         }
-    }, [path, compare]);
+    }, [read, compare]);
     useEffect(() => {
         void load();
         return () => reading.current?.abort();
@@ -150,25 +177,40 @@ export function CompareVersions({ id }: { id: string }) {
     if (!all.length) {
         return (
             <WorkspacePage {...page}>
-                <p className="mb-3 text-sm">{t('dashboards.newer:nothing')}</p>
+                {/* Who may not change it isn't told of newer versions: that is not the same as none. */}
+                <p className="mb-3 text-sm">
+                    {dashboard.canEdit ? t('dashboards.newer:nothing') : t('dashboards.newer:cant')}
+                </p>
                 {back}
             </WorkspacePage>
         );
     }
     const again = async (metric: string) => {
-        const found = await compare(metric, reading.current!.signal);
-        // It isn't the dashboard they look at any more, or has nothing newer.
-        if (found && (!found.comparison || found.version !== dashboard.version)) {
+        const { signal } = reading.current!;
+        const found = await compare(metric, signal);
+        if (!found) {
+            return;
+        }
+        // It isn't the dashboard they look at any more, or has nothing newer, or something newer still.
+        const after = isOf(found, dashboard, metric) ? await read(signal) : undefined;
+        if (!signal.aborted && !(after && isSame(dashboard, after))) {
             await load();
         }
     };
-    const keep = async (metric: string, info: (typeof all)[number][1], kept: boolean) => {
-        const { version } = info.newer;
+    /** `version`: the newer one they were shown. */
+    const keep = async (metric: string, version: number, kept: boolean) => {
         const answer = await send<DashboardResponse>(`${path}/newer?${DASHBOARD_EDIT_FORM}`, 'PUT', {
             keep: { [metric]: kept ? version : null },
         });
         if (!answer.ok) {
             toast.error(errorText(answer.error, t('dashboards.newer:keep-error')));
+            return;
+        }
+        postWrite(path);
+        const { dashboard: after } = answer.data;
+        if (versionsOf(after)[metric] !== version) {
+            // They were told of that one, and there is another by now.
+            await load();
             return;
         }
         // Only that they keep it, in what the page shows by now: another answer or a newer save may have come first.
@@ -181,7 +223,6 @@ export function CompareVersions({ id }: { id: string }) {
             const newer = { version, ...(kept ? { kept } : {}) };
             return { ...now, metrics: { ...metrics, names: { ...metrics.names, [metric]: { ...shown, newer } } } };
         });
-        postWrite(path);
     };
     return (
         <WorkspacePage {...page} description={t('dashboards.newer:description', { title: dashboard.title })}>
@@ -192,7 +233,7 @@ export function CompareVersions({ id }: { id: string }) {
                         info={info}
                         compared={compared[metric]}
                         titleOf={(block) => writtenOf(dashboard).blocks[block]?.title ?? block}
-                        onKeep={(kept) => void keep(metric, info, kept)}
+                        onKeep={(kept, version) => void keep(metric, version, kept)}
                         onRetry={() => void again(metric)}
                     />
                 ))}

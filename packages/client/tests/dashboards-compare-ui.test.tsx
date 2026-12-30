@@ -9,6 +9,7 @@ import { formatDays } from '@socio/shared/dashboards/blocks';
 import type { VersionComparison } from '@socio/shared/dashboards/newer-version';
 import type { WorkspaceState } from '@socio/shared/types';
 
+import CompareRoute from '../src/modules/dashboards/Compare.route';
 import { CompareVersions } from '../src/modules/dashboards/CompareVersions';
 import { ShellContext, type Shell } from '../src/shell/shell-context';
 
@@ -59,6 +60,7 @@ let root: Root;
 let sent: Array<{ at: string; body: Record<string, unknown> }>;
 let server: {
     version: number;
+    canEdit: boolean;
     status: string;
     names: Record<string, unknown>;
     compare: (metric: string) => unknown;
@@ -66,7 +68,7 @@ let server: {
 const dashboard = () => ({
     schema: 1,
     dashboard: {
-        ...{ id: 'db1', title: 'Acme', spaceId: 's1', ownerUserId: 'u-ada', updatedAt: 1, canEdit: true },
+        ...{ id: 'db1', title: 'Acme', spaceId: 's1', ownerUserId: 'u-ada', updatedAt: 1, canEdit: server.canEdit },
         ...{ status: server.status, version: server.version, definition, metrics: { names: server.names, blocks: {} } },
     },
     state: null,
@@ -76,7 +78,12 @@ beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     sent = [];
     server = {
-        ...{ version: 7, status: 'published', names: { net: info('Net sales'), orders: info('Orders', null) } },
+        ...{
+            version: 7,
+            canEdit: true,
+            status: 'published',
+            names: { net: info('Net sales'), orders: info('Orders', null) },
+        },
         compare: (metric) => comparisonOf(metric, metric === 'net' ? 'Net sales' : 'Orders'),
     };
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
@@ -91,10 +98,9 @@ beforeEach(() => {
             case 'GET /db1':
                 return Response.json(dashboard());
             case 'POST /db1/newer/compare': {
+                const { version } = server;
                 const found = server.compare(body.metric!);
-                return found instanceof Response
-                    ? found
-                    : Response.json({ schema: 1, version: server.version, comparison: found });
+                return found instanceof Response ? found : Response.json({ schema: 1, version, comparison: found });
             }
             default:
                 return Response.json(dashboard());
@@ -241,6 +247,89 @@ it('keeps two versions pressed at once', async () => {
     });
     await until(() => text().split('You’re keeping version 2.').length === 3, 'both kept');
     expect(posted('PUT /db1/newer')).toEqual([{ keep: { net: 3 } }, { keep: { orders: 3 } }]);
+});
+
+it('starts over when the dashboard is saved, or a metric published, while the last figures are read', async () => {
+    let reads = 0;
+    server.compare = () => {
+        const { version } = (server.names.net as { newer: { version: number } }).newer;
+        if (!reads++) {
+            // Someone saves it once this comparison has begun: its answer still names the version it began with.
+            queueMicrotask(() => {
+                server.version = 8;
+                server.names.net = info('Net sales, saved');
+            });
+        } else if (reads === 2) {
+            queueMicrotask(() => (server.names.net = info('Net sales, saved', { version: 4 })));
+        }
+        const { to, ...rest } = comparisonOf('net', 'Net sales');
+        return { ...rest, to: { ...to, version } };
+    };
+    await open('What changed in version 4');
+    expect(text()).toContain('Net sales, saved');
+    expect(posted('POST /db1/newer/compare')).toHaveLength(3);
+    await click('Keep version 2 of Net sales, saved');
+    expect(posted('PUT /db1/newer')).toEqual([{ keep: { net: 4 } }]);
+});
+
+it('says what is there now when a newer version came before they kept theirs', async () => {
+    server.compare = () => {
+        const { version } = (server.names.net as { newer: { version: number } }).newer;
+        const { to, ...rest } = comparisonOf('net', 'Net sales');
+        return { ...rest, to: { ...to, version } };
+    };
+    await open('What changed in version 3');
+    server.names.net = info('Net sales', { version: 4 });
+    await click('Keep version 2 of Net sales');
+    await until(() => text().includes('What changed in version 4'), 'the newer one');
+    // They keep it over the one they saw, not over this one.
+    expect(posted('PUT /db1/newer')).toEqual([{ keep: { net: 3 } }]);
+    expect(text()).not.toContain('You’re keeping');
+    expect(button('Keep version 2 of Net sales')).toBeDefined();
+});
+
+it('says no difference between cents and whole amounts, whichever comes first', async () => {
+    const [cents, dollars] = [tile('net', 100_00), tile('net', 100, {}, { minorUnits: false })];
+    server.compare = () =>
+        comparisonOf('net', 'Net sales', {
+            figures: [
+                { blocks: [{ block: 'total' }], from: cents, to: dollars },
+                { blocks: [{ block: 'regions' }], from: dollars, to: cents },
+            ],
+        });
+    await open();
+    expect(cells()).toEqual([
+        ['$100', '$100', '–'],
+        ['$100', '$100', '–'],
+    ]);
+});
+
+it('isn’t there without metrics, and says who may compare to someone who may not', async () => {
+    const at = (on: string[]) => {
+        const flags = { on };
+        const workspace = { ...shell.workspace, flags } as unknown as WorkspaceState;
+        const router = createMemoryRouter(
+            [
+                { path: '/dashboards/:id/compare', element: <CompareRoute /> },
+                { path: '/dashboards/:id', element: <p>The dashboard</p> },
+            ],
+            { initialEntries: ['/dashboards/db1/compare'] },
+        );
+        act(() =>
+            root.render(
+                <ShellContext.Provider value={{ ...shell, workspace }}>
+                    <RouterProvider key={on.join()} router={router} />
+                </ShellContext.Provider>,
+            ),
+        );
+    };
+    at(['dashboards']);
+    await until(() => text() === 'The dashboard', 'the dashboard');
+    server.canEdit = false;
+    server.names.net = info('Net sales', null);
+    at(['dashboards', 'metrics']);
+    await until(() => text().includes('Only people who can edit this dashboard'), 'who may');
+    expect(text()).not.toContain('newest version you can read');
 });
 
 it('shows the dashboard as it is when a second try finds another one, and gives up when it never holds still', async () => {
