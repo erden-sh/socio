@@ -324,7 +324,11 @@
         "count_one": "{{count, number}} other person in {{space}} will see it.",
         "count_other": "{{count, number}} other people in {{space}} will see it.",
         "without-data_one": "{{count, number}} of them can’t read all of its data.",
-        "without-data_other": "{{count, number}} of them can’t read all of its data."
+        "without-data_other": "{{count, number}} of them can’t read all of its data.",
+        "description": "It goes live as it is now. You can return it to draft later.",
+        "nobody": "Nobody else is in {{space}} yet. Anyone who joins it will see this dashboard.",
+        "error": "Couldn’t load who will see it.",
+        "one-without-data": "They can’t read all of its data, so they see no figures in those parts."
     },
     "reach": {
         "no-access": "You can’t see all its data yourself, so we can’t say who else can.",
