@@ -259,10 +259,10 @@ describe('a part that opens in a sheet', () => {
         expect(revealOffset(part, { ...sheet, offset })).toBe(to);
     });
 
-    /** A field 500 points down that `size` makes taller, as a date's calendar does. */
-    function sheetWithPart() {
+    /** A field `from` points down, in a sheet `room` points high, that `size` makes taller, as a date's calendar does. */
+    function sheetWithPart(from = 500, room = 800) {
         const part = { height: 44, open: () => {}, close: () => {} };
-        const rect = () => ({ top: 500 - native.offset, height: part.height });
+        const rect = () => ({ top: from - native.offset, height: part.height });
         const Part = () => {
             const reveal = useContext(SheetReveal)!;
             const view = useRef<never>(null);
@@ -271,11 +271,11 @@ describe('a part that opens in a sheet', () => {
             };
             return h('View', { ref: view, rect } as never);
         };
-        open(560, true, h(Part));
-        native.sheet.onLayout({ nativeEvent: { layout: { height: 800 } } });
+        open(from + 60, true, h(Part));
+        native.sheet.onLayout({ nativeEvent: { layout: { height: room } } });
         const size = (height: number) => {
             part.height = height;
-            native.grow(500 + height + 16 + WINDOW.bottom);
+            native.grow(from + height + 16 + WINDOW.bottom);
         };
         return { part, size };
     }
@@ -305,12 +305,29 @@ describe('a part that opens in a sheet', () => {
         expect(native.scrollTo).not.toHaveBeenCalled();
     });
 
-    it('is seen again when the sheet gets its height', () => {
-        const { part, size } = sheetWithPart();
+    it('is looked at again once the sheet it made grow has its full height', () => {
+        // At the medium detent, which all of it fits until the calendar opens.
+        const { part, size } = sheetWithPart(340, 406);
+        const scrolled = (y: number) => {
+            native.offset = y;
+            native.sheet.onScroll({ nativeEvent: { contentOffset: { y } } });
+        };
+        const full = () => native.sheet.onLayout({ nativeEvent: { layout: { height: 800 } } });
+        expect(native.setOptions).not.toHaveBeenCalled();
         part.open();
-        size(200);
-        expect(native.scrollTo).not.toHaveBeenCalled();
-        native.sheet.onLayout({ nativeEvent: { layout: { height: 400 } } });
-        expect(native.scrollTo.mock.calls).toEqual([[{ y: 350, animated: true }]]);
+        act(() => size(460));
+        expect(native.setOptions.mock.calls).toEqual([[FULL]]);
+        // Taller than that room, it goes right under the title row.
+        expect(native.scrollTo.mock.calls).toEqual([[{ y: 280, animated: true }]]);
+        // The sheet grew before the scroll got there: it ends at 850, in 800 points.
+        scrolled(20);
+        full();
+        expect(native.scrollTo.mock.calls.slice(1)).toEqual([[{ y: 50, animated: true }]]);
+        // Where all of it shows, it stays.
+        scrolled(50);
+        full();
+        scrolled(280);
+        full();
+        expect(native.scrollTo).toHaveBeenCalledTimes(2);
     });
 });
