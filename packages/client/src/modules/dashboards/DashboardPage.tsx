@@ -13,7 +13,7 @@ import {
     type DashboardRunResponse,
     unlockedSince,
 } from '@socio/shared/dashboards/api';
-import { figure, tileFigure } from '@socio/shared/dashboards/blocks';
+import { tileCell } from '@socio/shared/dashboards/blocks';
 import { readDashboardDefinition, type DashboardDefinition } from '@socio/shared/dashboards/definition';
 import type { DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
 import {
@@ -898,12 +898,12 @@ function OpenDashboard({ id }: { id: string }) {
                         }
                         const { result } = answer;
                         if (row === undefined) {
-                            return tileFigure(result, metric);
+                            return tileCell(result, metric) ?? null;
                         }
                         const of = def.blocks[block];
                         const label = of?.type === 'table' ? of.label.column : '';
                         const found = result.rows.find((one) => tableRowKey(result, one, label) === row);
-                        return found && figure(found.values[metric]);
+                        return found && (found.values[metric] ?? null);
                     }}
                     readAt={(block) => (run?.blocks[block]?.status === 'ok' ? readAt(run, block) : undefined)}
                     onChanged={rerunBlock}

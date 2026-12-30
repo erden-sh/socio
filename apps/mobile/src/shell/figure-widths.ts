@@ -28,6 +28,32 @@ export const textWidth = (text: string, size: number): number =>
 export const wordWidth = (text: string, size: number): number =>
     Math.max(0, ...text.split(/\s+/).map((word) => textWidth(word, size)));
 
+/**
+ * How many lines a name takes in `width`, broken between its words, and inside one only where the word alone
+ * is wider. Worked out before it is drawn, so that nothing moves once it is.
+ */
+export function nameLines(name: string, size: number, width: number): number {
+    let [lines, line] = [1, ''];
+    for (const word of name.trim().split(/\s+/)) {
+        const longer = line === '' ? word : `${line} ${word}`;
+        if (textWidth(longer, size) <= width) {
+            line = longer;
+            continue;
+        }
+        lines += line === '' ? 0 : 1;
+        line = '';
+        // What of it fits a line, then the rest on the next.
+        for (const character of word) {
+            if (line !== '' && textWidth(line + character, size) > width) {
+                lines += 1;
+                line = '';
+            }
+            line += character;
+        }
+    }
+    return lines;
+}
+
 /** Whether a value is a figure, which stays on one line; words may take more. */
 export const isFigure = (text: string): boolean => /\d/.test(text);
 /** A figure's text: one line, smaller where the whole width isn't enough, never cut. */

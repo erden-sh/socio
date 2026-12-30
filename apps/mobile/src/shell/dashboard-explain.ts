@@ -18,7 +18,6 @@ import {
 import { tileRecorded } from '@socio/shared/dashboards/recorded-notes';
 import { todayIn } from '@socio/shared/dataset-query/dates';
 import type { SpecCell } from '@socio/shared/dataset-query/result';
-import type { MetricUnit } from '@socio/shared/metrics/units';
 
 import { dashboards, dataspaceViews, type Line, webDashboards, type Words } from '../i18n/words';
 import { type DashboardExplained, type DashboardReadState, isTooLongAgo, shownOf } from '../sync/dashboard-reader';
@@ -117,12 +116,6 @@ function figureText(cell: SpecCell | undefined, column: Parameters<typeof format
     const value = figureOf(cell);
     return value === null ? null : typeof cell === 'string' ? formatExact(cell, column) : formatFigure(value, column);
 }
-
-/** Whether two figures are the same, digit by digit where one comes as its digits. */
-const sameCell = (a: SpecCell | undefined, b: SpecCell, unit: MetricUnit): boolean =>
-    typeof a === 'string' || typeof b === 'string'
-        ? String(a) === String(b)
-        : sameFigure(figureOf(a), figureOf(b), unit);
 
 /** The figure the dashboard shows, before the server says more. */
 function shownFigure(state: DashboardReadState, { block, metric, row }: ExplainAsked, now: number) {
@@ -392,7 +385,7 @@ export function explainView(
     const { range, asOf } = result;
     const zone = recordedZoneText(result);
     const changed = answer?.status === 'ready' && answer.changed;
-    const why = changed ? changedText(result, text ?? '', sameCell(shown?.cell, result.value, unit)) : undefined;
+    const why = changed ? changedText(result, text ?? '', sameFigure(shown?.cell, result.value, unit)) : undefined;
     return {
         ...base,
         value: text,

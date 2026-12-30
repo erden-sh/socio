@@ -7,8 +7,9 @@ const MOST_CALLED = 5;
 /** What someone reads as a word's name. */
 export const calledOf = ({ label, name }: ErdenWord): ErdenText => label ?? { text: name };
 
-/** Whatever its case and spaces. An accent may be part of its letter or follow it, and reads the same. */
-const keyOf = (word: ErdenWord) => calledOf(word).text.trim().replace(/\s+/g, ' ').toLowerCase().normalize('NFC');
+/** The same for two names that read the same, whatever their case and spaces. An accent may be part of its letter or follow it. */
+export const readsAs = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase().normalize('NFC');
+const keyOf = (word: ErdenWord) => readsAs(calledOf(word).text);
 
 /** The others in one file that are called like a word. */
 export interface CalledTheSame {

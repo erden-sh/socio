@@ -49,6 +49,7 @@ import {
     TABLE_FIGURE_MIN,
     TABLE_GAP,
     TABLE_LABEL_MIN,
+    TABLE_WORD_MAX,
     TABLE_SHADE,
     tableLayout,
     tileChange,
@@ -58,6 +59,7 @@ import {
     WINDOW_LAST,
     windowPick,
 } from '../../src/shell/dashboards';
+import { nameLines, textWidth } from '../../src/shell/figure-widths';
 import { detailKey } from '../../src/sync/dashboard-reader';
 import { DashboardSourceError, sourceErrorOf } from '../../src/sync/dashboard-source';
 import { HttpError } from '../../src/sync/errors';
@@ -135,6 +137,20 @@ describe('the blocks', () => {
         };
         const callout = byName(blocks(failing), 'gap_note');
         expect(callout).toMatchObject({ kind: 'callout', tone: 'warning', lead: "Payouts don't match orders yet." });
+    });
+
+    it('shows a tile’s whole number past 2^53, which comes as its digits', () => {
+        const kpis = salesRun.blocks.kpis;
+        if (kpis?.status !== 'ok') {
+            throw new Error('No tiles.');
+        }
+        const totals = { ...kpis.result.totals, orders: '9007199254740993' };
+        const run = {
+            ...salesRun,
+            blocks: { ...salesRun.blocks, kpis: { ...kpis, result: { ...kpis.result, totals } } },
+        };
+        const view = byName(blocks(run), 'kpis');
+        expect(view.kind === 'tiles' && view.tiles[1]).toMatchObject({ value: '9010T', empty: false });
     });
 
     it('draws the tiles: figure in its currency, change, comparison, highlight, sparkline and warnings', () => {
@@ -854,6 +870,21 @@ describe('a window setting with no choices', () => {
 
 describe('a table’s columns on a phone (CB-452)', () => {
     const short = { label: 80, figure: 60, fontScale: 1 };
+
+    it('counts the lines a name takes, broken between words, and widens a little for a long word', () => {
+        const size = 15;
+        const width = textWidth('Acme Garden', size);
+        expect(
+            ['Acme', 'Acme Garden', 'Acme Garden Goods', 'Acme Garden Goods for Bob'].map((n) =>
+                nameLines(n, size, width),
+            ),
+        ).toEqual([1, 1, 2, 3]);
+        // A word wider than the column breaks inside.
+        expect(nameLines('Gardensupplies', size, textWidth('Garden', size))).toBeGreaterThan(1);
+        expect(nameLines('', size, width)).toBe(1);
+        const label = (word: number) => tableLayout(326, 5, { label: 400, word, figure: 72, fontScale: 1 }).label;
+        expect([90, 130, 300].map(label)).toEqual([TABLE_LABEL_MIN, 130, TABLE_WORD_MAX]);
+    });
 
     it('shares out the space when every column fits, with no scroll', () => {
         const layout = tableLayout(400, 2, short);
