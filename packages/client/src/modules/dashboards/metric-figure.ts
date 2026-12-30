@@ -58,13 +58,14 @@ async function read(path: string, body: object, ended: AbortSignal): Promise<Exc
 /**
  * The figure of a metric in a list, asked for while its row is on the screen: a
  * slow one holds up neither the list nor the others. `version`: the one a block
- * would use.
+ * would use. `refused`: none is asked for, as it can't be picked.
  */
 export function useListedFigure(
     reads: FigureReads,
     { metric, kind }: Pick<MetricSummary, 'metric' | 'kind'>,
     version: number,
     range: QueryWindow,
+    refused = false,
 ) {
     const row = useRef<HTMLLIElement>(null);
     const [onScreen, setOnScreen] = useState(typeof IntersectionObserver === 'undefined');
@@ -82,7 +83,7 @@ export function useListedFigure(
     const [, answered] = useState(0);
     const has = reads.known.has(key);
     useEffect(() => {
-        if (!onScreen || has) {
+        if (!onScreen || has || refused) {
             return;
         }
         return reads.start(async (ended) => {
@@ -99,7 +100,7 @@ export function useListedFigure(
                 answered((n) => n + 1);
             }
         });
-    }, [reads, onScreen, has, key, metric, body]);
+    }, [reads, onScreen, has, refused, key, metric, body]);
     const figure: ListedFigure = reads.known.get(key) ?? 'waiting';
     return { row, figure };
 }

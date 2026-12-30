@@ -136,7 +136,7 @@ export const METRIC_TOOLS = {
     },
     define_metric: {
         description:
-            'Save a definition as a draft, only when the person asked for a metric: look for one with list_metrics and try it with try_metric first. Only the person sees the draft and only they can publish it. Show them the figure it returns and what it leaves out, and ask if it is right.',
+            'Save a definition as a draft, only when the person asked for a metric: look for one with list_metrics and try it with try_metric first. Only the person sees the draft and only they can publish it. Everyone who sees a dashboard with this metric can read its name and meaning. Show them the figure it returns and what it leaves out, and ask if it is right.',
         input: {
             definition: jsonObject.describe('As try_metric takes it.'),
             version: z.number().int().min(1).optional().describe('To change a metric: the version you read.'),

@@ -318,10 +318,9 @@ export function metricReads(service: Pick<Metrics, 'list' | 'open' | 'query' | '
                 }
                 const found = await service.open(reader, name, version);
                 if ('outline' in found) {
-                    const { ownerUserId: _, parts, ...words } = found.outline;
+                    const { ownerUserId: _, ...words } = found.outline;
                     return {
                         ...words,
-                        ...(parts ? { parts: parts.map(({ ownerUserId: __, ...part }) => part) } : {}),
                         note: 'The person sees this metric on a dashboard but can’t read its data. Say what it means. How it is worked out, and its figures, are for people who can read the data: they can ask its owner, whom the dashboard names.',
                     };
                 }

@@ -1,5 +1,5 @@
 import { ChevronLeft } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import {
@@ -98,6 +98,15 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
     }>();
     const title = useRef<HTMLHeadingElement>(null);
     const path = `/dashboards/${encodeURIComponent(dashboardId)}`;
+    /** What a save would say of it as this dashboard; nothing when that can't be told now: then the save does. */
+    const check = useCallback(
+        async (definition: WrittenDashboard) => {
+            const body = { definition, dashboard: dashboardId };
+            const answered = await send<DashboardValidation>('/dashboards/validate', 'POST', body);
+            return answered.ok ? answered.data.problems : undefined;
+        },
+        [dashboardId],
+    );
 
     useEffect(() => {
         const ended = new AbortController();
@@ -109,20 +118,16 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
                 }
                 setDashboard(answer.dashboard);
                 // Someone who can't read all its data can't save it: said before they choose anything.
-                // Where this can't tell, the save does.
-                void send<DashboardValidation>('/dashboards/validate', 'POST', {
-                    definition: answer.dashboard.definition,
-                    dashboard: dashboardId,
-                }).then((checked) => {
-                    if (!ended.signal.aborted && checked.ok && checked.data.problems.length) {
-                        setStuck(checked.data.problems);
+                void check(answer.dashboard.definition as WrittenDashboard).then((problems) => {
+                    if (!ended.signal.aborted && problems?.length) {
+                        setStuck(problems);
                     }
                 });
             },
             (error: unknown) => !ended.signal.aborted && setFailure(error),
         );
         return () => ended.abort();
-    }, [path, dashboardId, tries]);
+    }, [path, check, tries]);
 
     const add = async (block: (definition: WrittenDashboard) => AddedBlock) => {
         setBusy(true);
@@ -252,6 +257,7 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
                             range={range}
                             timeZone={timeZone}
                             busy={busy}
+                            check={check}
                             refused={
                                 refused && (
                                     <div role="alert" className="text-sm">

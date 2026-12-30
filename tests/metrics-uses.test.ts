@@ -55,6 +55,7 @@ it('gives a version with its unit and standing, and a ratio with its two parts',
         },
         metric: { definition: flow(f.sales), unit: usd, version: 1 },
         parts: [],
+        readsParts: [],
         archived: false,
         reads: true,
     });
@@ -72,6 +73,7 @@ it('gives a version with its unit and standing, and a ratio with its two parts',
         ['refunds', 1, 'alice'],
         ['gross_sales', 1, 'alice'],
     ]);
+    expect(ratio!.readsParts).toEqual([true, true]);
 });
 
 it('gives the definition without the figures to who opens a dashboard but doesnâ€™t read its data', async () => {
@@ -81,6 +83,7 @@ it('gives the definition without the figures to who opens a dashboard but doesnâ
     await make(f, rate());
     await publish(f, 'refund_rate', 1, 1);
     // Bob reads the refunds' dataset, not the ledger, so half of the ratio.
+    expect(await used(f, 'bob', refundRate)).toMatchObject({ readsParts: [true, false] });
     for (const use of [gross, refundRate]) {
         expect(await used(f, 'bob', use)).toMatchObject({ reads: false, metric: { version: 1 } });
         expect(await used(f, 'bob', use, 'data')).toBeUndefined();
