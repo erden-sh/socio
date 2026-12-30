@@ -271,6 +271,8 @@
     "publish.count": "Like publish.everyone, when the people were counted. The count leaves out the person publishing.",
     "publish.without-data": "After publish.count: some of those people can't read a dataset the dashboard uses, so parts of it are empty for them. Keep it short: it is in the system's dialog.",
     "explain.how": "Screen readers' description of the panel that explains a dashboard figure.",
+    "explain.title-of": "The panel's title when it explains one column of a chart or one row of a table: the figure's name and the column or row as the card names it. \"Net sales, Nov 2026\", \"Net sales, Nov 2026, North\".",
+    "explain.row-gone": "Instead of a figure: the row or column someone asked about (\"Nov 2026\", \"North\") is no longer in the card, since its data has changed.",
     "explain.metric": "Accessible name of the buttons that choose which of a chart's figures the panel explains.",
     "explain.loading": "Shown where the figure goes while the panel waits for it.",
     "explain.error": "The explanation of a figure failed to load.",

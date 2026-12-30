@@ -346,6 +346,8 @@
     },
     "explain": {
         "how": "How it’s worked out",
+        "title-of": "{{label}}, {{row}}",
+        "row-gone": "{{row}} isn’t shown here any more.",
         "metric": "Figure",
         "loading": "Working it out…",
         "error": "Couldn’t work this out.",
