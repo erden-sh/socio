@@ -1,10 +1,11 @@
 import { LegendList, type LegendListProps, type LegendListRef } from '@legendapp/list/react-native';
-import { type Ref, type RefObject, useImperativeHandle, useRef } from 'react';
+import { type Ref, type RefObject, useImperativeHandle, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useBarInset } from '../navigation/bar-inset';
+import { createScreenTopTracker } from '../ui/screen-top';
 
 /** The space between the bar and a row jumped to. */
 const GAP = 8;
@@ -22,19 +23,28 @@ export interface JumpListRef {
      * a finger on the list took over first.
      */
     readonly jump: (index: number) => Promise<boolean>;
+    /** Goes back to where the page started. */
+    readonly toTop: () => void;
+    /** How far the page is from there, in points. */
+    readonly scrolledBy: () => number;
 }
 
 /** A page's rows under the native bar, with a jump to one of them. */
 export function JumpList<Row>({
     ref,
     ...props
-}: Omit<LegendListProps<Row>, 'ref' | 'contentContainerStyle' | 'onScrollBeginDrag'> & { ref?: Ref<JumpListRef> }) {
+}: Omit<LegendListProps<Row>, 'ref' | 'contentContainerStyle' | 'onScroll' | 'onScrollBeginDrag'> & {
+    ref?: Ref<JumpListRef>;
+}) {
     const insets = useSafeAreaInsets();
     const barInset = useBarInset();
     const reduceMotion = useReducedMotion();
     const list = useRef<LegendListRef>(null);
     /** Counts what moves the list: a jump goes on only while it is the last. */
     const moves = useRef(0);
+    /** Where the page is, and where it started, which only UIKit knows (screen-top.ts). */
+    const at = useRef<number | null>(null);
+    const [start] = useState(() => createScreenTopTracker(Platform.OS));
     const ios = Platform.OS === 'ios';
     useImperativeHandle(ref, () => ({
         jump: async (index) => {
@@ -64,13 +74,28 @@ export function JumpList<Row>({
             }
             return true;
         },
+        toTop: () => {
+            moves.current += 1;
+            // The scroll view's own: the list would keep to a start it only works out.
+            const view = list.current?.getNativeScrollRef() as
+                | { scrollTo: (to: { y: number; animated: boolean }) => void }
+                | null
+                | undefined;
+            view?.scrollTo({ y: start.top() ?? -barInset, animated: !reduceMotion });
+        },
+        scrolledBy: () => (at.current === null ? 0 : at.current - (start.top() ?? at.current)),
     }));
     return (
         <LegendList
             {...(props as LegendListProps<Row>)}
             ref={list}
+            onScroll={({ nativeEvent }) => {
+                at.current = nativeEvent.contentOffset.y;
+                start.scrolled(at.current);
+            }}
             onScrollBeginDrag={() => {
                 moves.current += 1;
+                start.dragged();
             }}
             contentInsetAdjustmentBehavior="automatic"
             // UIKit's insets aren't in `contentInset`, all that React Native's `scrollTo` goes by: it would keep

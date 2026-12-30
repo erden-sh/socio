@@ -1,3 +1,4 @@
+import type { ComponentRef, Ref } from 'react';
 import { useWindowDimensions, View } from 'react-native';
 
 import type { JsonTokenKind } from '@socio/shared/text/json-tokens';
@@ -8,6 +9,7 @@ import { fileLine, type LineRow } from '../shell/erden';
 import { useColors } from '../theme/scheme';
 import type { ColorToken } from '../theme/theme';
 import { AppSymbol, Text } from '../ui';
+import { cx } from '../ui/cx';
 
 import { ActionMenu } from './action-menu';
 
@@ -26,15 +28,32 @@ const INK: Partial<Record<JsonTokenKind, ColorToken>> = {
 const DIGIT = 8;
 
 /** `digits`: of the file's last line number, which every number has the room of. */
-export function CodeLine({ row, digits }: { row: LineRow; digits: number }) {
+export function CodeLine({
+    row,
+    digits,
+    sought,
+    rowRef,
+}: {
+    row: LineRow;
+    digits: number;
+    /** Whether a link led to it. */
+    sought: boolean;
+    rowRef: Ref<ComponentRef<typeof View>>;
+}) {
     const { fontScale } = useWindowDimensions();
     const colors = useColors();
     return (
-        <View className="flex-row gap-3" testID={`erden-${row.key}`}>
+        <View
+            ref={rowRef}
+            // One element once a link led to it, for a screen reader to go to.
+            {...(sought ? { accessible: true, accessibilityLabel: row.pieces.map(({ text }) => text).join('') } : {})}
+            className={cx('flex-row gap-3', sought && 'bg-secondary')}
+            testID={`erden-${row.key}`}
+        >
             <Text
                 variant="footnote"
                 mono
-                tone="muted"
+                tone={sought ? 'default' : 'muted'}
                 accessibilityElementsHidden
                 importantForAccessibility="no"
                 className="text-right"

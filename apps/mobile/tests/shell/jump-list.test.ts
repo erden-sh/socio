@@ -109,7 +109,15 @@ async function laidOut() {
 async function jumped(
     heights: readonly number[],
     index: number,
-    { row: shown = index, during }: { row?: number; during?: (list: JumpListRef) => void } = {},
+    {
+        row: shown = index,
+        during,
+        after,
+    }: {
+        row?: number;
+        during?: (list: JumpListRef) => void;
+        after?: (list: JumpListRef) => Promise<void>;
+    } = {},
 ) {
     vi.useFakeTimers();
     vi.stubGlobal('requestAnimationFrame', (run: () => void) => setTimeout(run, 16));
@@ -142,6 +150,8 @@ async function jumped(
         );
     });
     await laidOut();
+    // UIKit's own move to the start, before any touch.
+    await act(async () => device.scroll(-BAR));
     let arrived: boolean | undefined;
     await act(async () => {
         void ref.current!.jump(index).then((did) => (arrived = did));
@@ -149,6 +159,10 @@ async function jumped(
     });
     await laidOut();
     expect(arrived).toBe(during === undefined);
+    if (after !== undefined) {
+        await act(async () => after(ref.current!));
+        await laidOut();
+    }
     const row = renderer!.root.find((node) => String(node.type) === 'Box' && node.props.row === shown);
     let place = row.parent!;
     while (styleOf(place).position !== 'absolute') {
@@ -198,5 +212,18 @@ describe('a jump to a row', () => {
             device.scroll(-BAR);
         };
         expect((await jumped(LONG, 50, { row: 0, during: drag })).at).toBeCloseTo(PADDING + HEADER + BAR, 0);
+    });
+
+    it('goes back to where it started, and says how far it is from there', async () => {
+        let by: number | undefined;
+        const { at } = await jumped(LONG, 30, {
+            row: 0,
+            after: async (list) => {
+                by = list.scrolledBy();
+                list.toTop();
+            },
+        });
+        expect(by).toBeGreaterThan(1000);
+        expect(at).toBeCloseTo(PADDING + HEADER + BAR, 0);
     });
 });
