@@ -618,6 +618,44 @@ describe('where others see it', () => {
         expect(again.dashboard).toMatchObject({ status: 'published', version: 4 });
     });
 
+    it('takes no quarter as a default yet, on any way of saving, though it runs one', async () => {
+        const f = await fixture();
+        await published(f, flow(f.sales));
+        const range = { name: 'range', label: 'Dates', kind: 'window', default: 'previous_quarter', remember: 'url' };
+        for (const usual of [sales(), plain(f.sales)]) {
+            const quarterly = { ...usual, parameters: [range] };
+            const no = ['window_not_saved'];
+            expect(await codes(create(f, quarterly))).toEqual(no);
+            expect((await f.dashboards.validate('alice', quarterly)).problems).toHaveLength(1);
+            const made = await create(f, usual);
+            const { id } = made.dashboard;
+            expect(await codes(update(f, made, quarterly))).toEqual(no);
+            // One is stored all the same, by a later release that saves them and was then taken back.
+            const store = (definition: Json) =>
+                f.db.prepare('UPDATE dashboards SET definition = ? WHERE id = ?').run(JSON.stringify(definition), id);
+            store(quarterly);
+            expect(await codes(f.dashboards.publish('alice', id))).toEqual(no);
+            store(usual);
+            const live = await f.dashboards.publish('alice', id);
+            expect(await codes(update(f, live, quarterly))).toEqual(no);
+            store(quarterly);
+            const to = { baseVersion: live.dashboard.version, spaceId: 'team' };
+            expect(await codes(f.dashboards.share('alice', id, to))).toEqual(no);
+            expect((await f.dashboards.run('alice', id, {})).params).toEqual({ range: 'previous_quarter' });
+            expect((await f.dashboards.preview('alice', quarterly)).params).toEqual({ range: 'previous_quarter' });
+        }
+        // With drafts that would go live with it: the review says so, and none of it does.
+        await make(f, refunds(f.ledger));
+        const { id } = (await create(f, over('refunds'))).dashboard;
+        const quarterly = JSON.stringify({ ...over('refunds'), parameters: [range] });
+        f.db.prepare('UPDATE dashboards SET definition = ? WHERE id = ?').run(quarterly, id);
+        const { review, problems } = await f.dashboards.review('alice', id);
+        expect(problems).toMatchObject([{ code: 'window_not_saved' }]);
+        expect(await codes(f.dashboards.publish('alice', id, { review }))).toEqual(['window_not_saved']);
+        expect((await f.dashboards.read('alice', id)).answer.dashboard.status).toBe('draft');
+        expect((await f.service.read('alice', 'refunds')).metric.status).toBe('draft');
+    });
+
     it('takes no draft live, and says which metric and what to do', async () => {
         const { f, made } = await live();
         await make(f, refunds(f.sales));

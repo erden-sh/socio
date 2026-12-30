@@ -15,6 +15,7 @@ Dashboards with a date range (on a draft dashboard without one, ask a socio: "Gi
 
 - Open it: a button over the figures names the range and its days, for example "Last 30 days, Nov 30 – Dec 29, 2026".
 - Tap it and choose Last 90 days: the sheet closes, and the line under the button says which dates the figures are still for until the new ones are there. Blocks with dates of their own say so under them.
+- On a server with the quarters, the list also has This quarter and Last quarter. Choose Last quarter: the days beside it are the whole calendar quarter before this one.
 - Choose your own dates with From after To: Apply is off, and a line says why. Put them right and tap Apply. Try it at the largest text size too: you can scroll to Apply.
 - Turn on airplane mode and choose another range: the button goes back to the range before it, and Try again is there. Turn airplane mode off and tap it.
 - Open a dashboard without a date range: it looks as before.

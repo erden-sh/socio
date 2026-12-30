@@ -87,6 +87,7 @@
         "previous_quarter": "previous quarter",
         "ytd": "year to date",
         "trailing_12_months": "trailing 12 months",
+        "this_quarter": "this quarter",
         "this_month": "this month"
     },
     "change": {
@@ -182,6 +183,8 @@
         "ytd": "Year to date",
         "previous_year": "Previous year",
         "trailing_12_months": "Trailing 12 months",
+        "this_quarter": "This quarter",
+        "previous_quarter": "Previous quarter",
         "this_month": "This month",
         "previous_month": "Previous month",
         "custom": "Custom",

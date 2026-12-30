@@ -273,7 +273,10 @@ export type RunningMeasure = z.infer<typeof runningMeasure>;
 export type QueryMeasure = z.infer<typeof queryMeasure>;
 
 /** Windows relative to today in the spec's zone. */
-export const NAMED_WINDOWS = ['ytd', 'previous_year', 'trailing_12_months', 'this_month', 'previous_month'] as const;
+/** The named windows a dashboard may be saved with, and an ordinary window setting offers. */
+export const SAVED_WINDOWS = ['ytd', 'previous_year', 'trailing_12_months', 'this_month', 'previous_month'] as const;
+/** Every named window a query takes. */
+export const NAMED_WINDOWS = [...SAVED_WINDOWS, 'this_quarter', 'previous_quarter'] as const;
 export type NamedWindow = (typeof NAMED_WINDOWS)[number];
 export const queryWindow = z.union([
     z.enum(NAMED_WINDOWS),

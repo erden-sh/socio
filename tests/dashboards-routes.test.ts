@@ -709,6 +709,46 @@ it('checks a window and its comparison windows as the two specs they run as', as
     ]);
 });
 
+it('runs a quarter as the date range, says which windows it knows, and saves none', async () => {
+    const f = await fixture();
+    const withRange = (range: string) => {
+        const d = definitionOf(f.dataset.id);
+        (d.parameters as unknown[]).push({
+            name: 'range',
+            label: 'Dates',
+            kind: 'window',
+            default: range,
+            remember: 'url',
+        });
+        Object.assign(d.blocks.by_kind.query, { time: { field: 'paid_on' }, window: { $param: 'range' } });
+        return d;
+    };
+    const problem = {
+        path: '$.parameters[1].default',
+        code: 'window_not_saved',
+        message: `A dashboard can't be saved with "this_quarter" yet: a reader can choose it as the date range.`,
+        params: { window: 'this_quarter' },
+    };
+    const definition = withRange('this_quarter');
+    expect(await json(f.alice('/dashboards/validate', 'POST', { definition }))).toEqual({
+        ok: false,
+        problems: [problem],
+    });
+    const refused = await json<{ problems: unknown[] }>(f.alice('/dashboards', 'POST', { definition }), 400);
+    expect(refused.problems).toEqual([problem]);
+
+    const made = await json<{ dashboard: { id: string } }>(
+        f.alice('/dashboards', 'POST', { definition: withRange('ytd') }),
+        201,
+    );
+    const run = await json<{ params: object; windows: string[]; blocks: Record<string, { status: string }> }>(
+        f.alice(`/dashboards/${made.dashboard.id}/run`, 'POST', { params: { range: 'previous_quarter' } }),
+    );
+    expect(run.params).toMatchObject({ range: 'previous_quarter' });
+    expect(run.windows).toEqual(expect.arrayContaining(['this_quarter', 'previous_quarter', 'ytd']));
+    expect(run.blocks.by_kind!.status).toBe('ok');
+});
+
 it('checks every value a filter value’s choice parameter offers, not just its default', async () => {
     const f = await fixture();
     const d = definitionOf(f.dataset.id);

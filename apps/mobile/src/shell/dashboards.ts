@@ -52,7 +52,7 @@ import {
     type DashboardFigures,
 } from '@socio/shared/dashboards/evaluate';
 import { keptFigures, keptNote, keptTime, type ShownRun } from '@socio/shared/dashboards/kept';
-import { acceptParam, encodeWindow } from '@socio/shared/dashboards/params';
+import { acceptParam, encodeWindow, offeredWindows } from '@socio/shared/dashboards/params';
 import { checksOtherDates, RANGE_PARAM, rangeDays, rangeParam, sameDates } from '@socio/shared/dashboards/range';
 import {
     blockDatesLine,
@@ -64,7 +64,13 @@ import {
 } from '@socio/shared/dashboards/range-lines';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
-import { NAMED_WINDOWS, type QueryWindow, RELATIVE_UNITS, type RelativeUnit } from '@socio/shared/dataset-query/spec';
+import {
+    NAMED_WINDOWS,
+    type QueryWindow,
+    RELATIVE_UNITS,
+    type RelativeUnit,
+    SAVED_WINDOWS,
+} from '@socio/shared/dataset-query/spec';
 import { daysText, dateTimeFormat, numberFormat } from '@socio/shared/locale';
 
 import { dashboards, type Line, webDashboards, type Words, type WordValue } from '../i18n/words';
@@ -384,6 +390,7 @@ const VERSUS = [
     'ytd',
     'trailing_12_months',
     'this_month',
+    'this_quarter',
 ] as const;
 
 /** "vs previous year" for a comparison column (`net:previous_year`), from its window; none for another. */
@@ -1229,7 +1236,8 @@ export function rangeView(
         value: rangeName(value),
         days: own || days === null ? null : daysText(days.from, days.to),
         still: state.run !== null && !sameDates(value, shown) ? rangeStillLine(shown) : null,
-        groups: rangeChoices(param, value).map((group) =>
+        // Only what the server says it runs: it may be older than the app.
+        groups: rangeChoices(param, value, state.run?.windows ?? SAVED_WINDOWS).map((group) =>
             group.map((window) => ({
                 key: encodeWindow(window),
                 label: rangeName(window),
@@ -1276,7 +1284,7 @@ export function paramRows(parameters: readonly DashboardParam[], values: ParamVa
         // Any window (no choices): the person may also set two dates, or the last few units.
         const anyWindow = !param.choices;
         const custom = anyWindow ? customWindow(value) : null;
-        const named = (param.choices ?? NAMED_WINDOWS).map((name) => ({
+        const named = offeredWindows(param, value).map((name) => ({
             value: name,
             label: dashboards(`window.${name}`),
             help: null,
