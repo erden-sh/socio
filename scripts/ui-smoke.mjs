@@ -505,7 +505,9 @@ try {
             response.status() === 201
         ) {
             const userId = current.id;
-            created.push(response.json().then((conversation) => ({ userId, id: conversation.id })));
+            created.push(
+                response.json().then((conversation) => ({ userId, id: conversation.id, dotId: conversation.dotId })),
+            );
         }
     });
     const waitForText = (pattern, timeout = modelWait) =>
@@ -5524,11 +5526,14 @@ try {
     step(`FAILED: ${error instanceof Error ? error.message : String(error)}`);
 } finally {
     await browser.close();
-    try {
-        await cleanUp();
-    } catch (error) {
-        failed = true;
-        step(`FAILED: cleanup: ${error instanceof Error ? error.message : error}`);
+    // Each of them runs, whatever the one before left.
+    for (const clean of [stopOwnTurns, cleanUp, cleanUpSocios]) {
+        try {
+            await clean();
+        } catch (error) {
+            failed = true;
+            step(`FAILED: cleanup: ${error instanceof Error ? error.message : error}`);
+        }
     }
 }
 
@@ -5641,6 +5646,49 @@ function mobileFit() {
     };
 }
 
+/** Stops what a scenario that failed left running with its own socio: a conversation can't be deleted before. */
+async function stopOwnTurns() {
+    for (const { id, dotId } of createdSocios.length ? await Promise.all(created) : []) {
+        if (createdSocios.includes(dotId)) {
+            const api = await apiSignIn(base, users.admin);
+            // Mostly there is none to stop; one that goes on is told by its conversation, which then stays.
+            await api(`/copilotkit/agent/${dotId}/stop/${id}`, 'POST', {}).catch(() => {});
+        }
+    }
+}
+
+/**
+ * Deletes the datasets of the socios this run made, and archives them: nothing deletes a socio, and an
+ * archived one doesn't count toward a person's limit. Tries all of it, then throws with what is left.
+ */
+async function cleanUpSocios() {
+    const left = [];
+    const attempt = async (what, run) => {
+        try {
+            const answer = await run();
+            step(`cleanup: ${what}`);
+            return answer;
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            // Gone already: the scenario deletes some itself.
+            if (!/: 404 /.test(message)) {
+                left.push(`${what}: ${message}`);
+            }
+        }
+    };
+    for (const socio of createdSocios) {
+        const api = await apiSignIn(base, users.admin);
+        for (const { id } of (await attempt(`listed socio ${socio}'s datasets`, () => datasetsMadeBy(api, socio))) ??
+            []) {
+            await attempt(`deleted dataset ${id}`, () => api(`/data/datasets/${id}`, 'DELETE'));
+        }
+        await attempt(`archived socio ${socio}`, () => api(`/dots/${socio}/archive`, 'POST'));
+    }
+    if (left.length) {
+        throw new Error(`not done: ${left.join('; ')}`);
+    }
+}
+
 /** Deletes the conversations this run created; restores Dot settings. */
 async function cleanUp() {
     if (!users) {
@@ -5717,16 +5765,6 @@ async function cleanUp() {
             await as(owner)
         )(`/media/folders?path=${encodeURIComponent(path)}&recursive=1`, 'DELETE').catch(() => {});
         step(`cleanup: deleted folder ${path}`);
-    }
-    for (const socio of createdSocios) {
-        const api = await as(users.admin);
-        for (const { id } of await datasetsMadeBy(api, socio)) {
-            await api(`/data/datasets/${id}`, 'DELETE').catch(() => {});
-            step(`cleanup: deleted dataset ${id}`);
-        }
-        // Nothing deletes a socio; an archived one doesn't count toward a person's limit.
-        await api(`/dots/${socio}/archive`, 'POST');
-        step(`cleanup: archived socio ${socio}`);
     }
     for (const [owner, id] of createdDatasets) {
         await (await as(owner))(`/data/datasets/${id}`, 'DELETE').catch(() => {});
