@@ -83,6 +83,22 @@ export class MockAuthProvider implements AuthProvider {
             accountId: id,
         };
     }
+    /** Sessions signed out or replaced here: the cookie alone would still say yes. */
+    private ended = new Set<string>();
+    private replaced: ((from: string, to: string) => void | Promise<void>)[] = [];
+    sessionLive(sessionId: string) {
+        return !this.ended.has(sessionId);
+    }
+    onSessionReplaced(listener: (from: string, to: string) => void | Promise<void>) {
+        this.replaced.push(listener);
+    }
+    async logout(request: Request) {
+        const session = await this.sessionOf(request);
+        if (session) {
+            this.ended.add(session.sessionId);
+        }
+        return [clearedSessionCookie(this.secure)];
+    }
     async resolve(request: Request): Promise<User | null> {
         const id = readSessionValue(this.secret, cookieValue(request, SESSION_COOKIE));
         return this.list.find((user) => user.id === id) ?? null;
@@ -98,7 +114,20 @@ export class MockAuthProvider implements AuthProvider {
             if (!user) {
                 return c.json({ error: 'Unknown user.', code: 'auth.mock_user_unknown' }, 400);
             }
-            c.header('Set-Cookie', sessionCookie(createSessionValue(this.secret, user.id), this.secure));
+            const value = createSessionValue(this.secret, user.id);
+            const sessionId = createHash('sha256').update(value).digest('base64url');
+            const before = await this.sessionOf(c.req.raw);
+            // Picked again within the second, it is the same value.
+            this.ended.delete(sessionId);
+            if (before && before.sessionId !== sessionId) {
+                if (before.accountId === user.id) {
+                    for (const listener of this.replaced) {
+                        await listener(before.sessionId, sessionId);
+                    }
+                }
+                this.ended.add(before.sessionId);
+            }
+            c.header('Set-Cookie', sessionCookie(value, this.secure));
             return c.json(user);
         });
     }

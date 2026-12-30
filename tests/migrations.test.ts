@@ -431,6 +431,8 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         ['app_health', 0],
         // CB-108: one-time launch codes, shared by every app instance (apps 6).
         ['app_launch_codes', 0],
+        // The Socio session behind each app and plugin session (apps 9).
+        ['app_session_links', 0],
         // Mini apps and their sessions.
         ['app_sessions', 0],
         // Packaged versions.
@@ -2183,7 +2185,7 @@ it('requires a pre-upgrade database restore before the pre-provenance v0.15 buil
     restorable.close();
     const after = open(path);
     expect(() => planMigrations(after, prior, { strict: true })).toThrow(
-        /(?:operations migration 3|apps migration [5-8]).*knows only up to (?:2|4)/,
+        /(?:operations migration 3|apps migration [5-9]).*knows only up to (?:2|4)/,
     );
     after.close();
     expect(() => boot(path, join(dir, 'old-build-backups'), prior)).toThrow(MigrationError);

@@ -1019,10 +1019,10 @@ export class BetterAuthProvider implements AuthProvider {
                         // (CB-379). Once the session is in, it reads the ban
                         // again: deactivation bans before that pass, so a
                         // session it missed sees it and ends here.
-                        after: async (session) => {
-                            await this.endIfDeactivated(
-                                session as { id: string; userId: string; deviceId?: string | null },
-                            );
+                        after: async (session, ctx) => {
+                            const made = session as { id: string; userId: string; deviceId?: string | null };
+                            await this.endIfDeactivated(made);
+                            await this.replaceSession(made, ctx);
                         },
                     },
                     update: {
@@ -1570,6 +1570,49 @@ export class BetterAuthProvider implements AuthProvider {
         } finally {
             this.database().prepare('DELETE FROM auth_session WHERE id = ?').run(session.id);
         }
+    }
+
+    private replacedListeners: ((from: string, to: string) => void | Promise<void>)[] = [];
+    onSessionReplaced(listener: (from: string, to: string) => void | Promise<void>) {
+        this.replacedListeners.push(listener);
+    }
+
+    /**
+     * A new session in a browser that had one takes its place: the old one
+     * ends here too, not only in the browser's cookie. The same person's
+     * (a changed password, signing in again) hands on what hangs on it
+     * first. Never across the app's devices: each keeps its own session.
+     */
+    private async replaceSession(
+        made: { id: string; userId: string; deviceId?: string | null },
+        ctx: { headers?: Headers; context: { session?: { session: unknown } | null } } | null,
+    ) {
+        type Old = { id: string; userId: string; token: string; deviceId?: string | null };
+        const value = ctx?.headers ? sessionToken(this.cookies.receivedValue(ctx.headers) ?? '') : undefined;
+        const old =
+            // A password change ended the old session just before; the request still names it.
+            (ctx?.context.session?.session as Old | undefined) ??
+            (value
+                ? (this.database()
+                      .prepare('SELECT id, userId, token, deviceId FROM auth_session WHERE token = ?')
+                      .get(value) as Old | undefined)
+                : undefined);
+        if (!old || old.id === made.id || (old.deviceId ?? null) !== (made.deviceId ?? null)) {
+            return;
+        }
+        if (old.userId === made.userId) {
+            for (const listener of this.replacedListeners) {
+                await listener(old.id, made.id);
+            }
+        }
+        await this.endSession(old.token);
+    }
+
+    sessionLive(sessionId: string): boolean {
+        const row = this.database().prepare('SELECT expiresAt FROM auth_session WHERE id = ?').get(sessionId) as
+            | { expiresAt: string | number }
+            | undefined;
+        return !!row && new Date(row.expiresAt).getTime() > Date.now();
     }
 
     private isBanned(accountId: string) {

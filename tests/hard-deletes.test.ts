@@ -17,6 +17,7 @@ const TABLES: Record<string, string> = {
     // Security, ephemeral and settings state.
     app_sessions: 'sessions',
     app_launch_codes: 'one-time secrets',
+    app_session_links: 'which session an app session was opened from, gone once it expires',
     // CB-108: runtime coordination, none of it user content; a dead
     // runtime's rows go a day after it ended.
     runtime_data_tokens: 'hashed data tokens, ending with their issuer',

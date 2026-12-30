@@ -53,6 +53,12 @@ export class HostCookies {
         return cookiePairs(headers.get('cookie')).find(([name]) => name === this.sessionCookie)?.[1];
     }
 
+    /** The session cookie's value in headers that went through `incoming`. */
+    receivedValue(headers: Headers): string | undefined {
+        const received = `${this.secure ? SECURE : ''}${this.prefix}.session_token`;
+        return cookiePairs(headers.get('cookie')).find(([name]) => name === received)?.[1];
+    }
+
     /**
      * The session cookie again, with this value and life, as Better Auth sets
      * it (HttpOnly, SameSite=Strict, Path=/, Secure over https), under the

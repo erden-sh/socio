@@ -82,6 +82,11 @@ export interface ServiceKeyScope {
 export type AppEnv = {
     Variables: {
         user: User;
+        /**
+         * The signed-in session behind the request, by the provider's id for
+         * it; unset for a request with a token or key of its own.
+         */
+        sessionId?: () => Promise<string | undefined>;
         dataToken?: DataTokenScope;
         serviceKey?: ServiceKeyScope;
         /** A rendered page's CSP nonce (web/guard.ts). */
