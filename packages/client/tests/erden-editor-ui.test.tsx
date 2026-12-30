@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import type { ErdenProjectCheck, SaveErdenProjectBody } from '@socio/shared/erden/api';
+import type { ErdenKeptCheck, ErdenProjectCheck, SaveErdenProjectBody } from '@socio/shared/erden/api';
 
 import { closeChangeChannel, refreshShown } from '../src/lib/change-channel';
 import { useDraftGuard } from '../src/modules/chat/use-draft-guard';
@@ -37,6 +37,8 @@ let finds: Partial<ErdenProjectCheck> | undefined;
 let canEdit: boolean;
 let archivedAt: number | null;
 /** Runs as each save arrives, before it is looked at. */
+/** The last check, as the server keeps it. */
+let kept: ErdenKeptCheck | undefined;
 let arrives: () => void;
 /** Answers wait for it. */
 let held: Promise<void> | undefined;
@@ -61,6 +63,8 @@ const project = (revision = saves.length) => ({
     canEdit,
     ...(canEdit && { canCheck: finds !== undefined }),
     files: saves[revision - 1]!.files,
+    ...(kept && { lastCheck: { ...kept, problems: kept.problems.length } }),
+    ...(kept?.revision === revision && { check: kept }),
 });
 
 function Frame() {
@@ -77,7 +81,7 @@ beforeEach(async () => {
     saves = [];
     store('Ada', { 'a.ttl': 'a', 'b.ttl': 'b', 'c.ttl': 'c' });
     [sent, refuse, canEdit, archivedAt, arrives, held] = [[], undefined, true, null, () => {}, undefined];
-    [checked, finds] = [[], { status: 'passed' }];
+    [checked, finds, kept] = [[], { status: 'passed' }, undefined];
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = new URL(String(input), 'https://socio.example.com');
         if (url.pathname.endsWith('/saves')) {
@@ -430,6 +434,45 @@ it('checks the save that is shown, and says each outcome for what it is', async 
     finds = { status: 'not_checked' };
     await press('Check');
     expect(part('erden-check')).toBe('Couldn’t check this project: Erden doesn’t work on this server.');
+});
+
+it('shows the last check again after a reload, and never as one of a later save', async () => {
+    const at = Date.UTC(2026, 10, 6, 12);
+    kept = { revision: 1, status: 'failed', problems: [WRONG], notes: [], savedAt: at, checkedAt: at };
+    canEdit = false;
+    await show('/erden/p1');
+    expect(part('erden-check')).toMatch(
+        /^Erden found 1 problem\.Checked Nov 6, 2026, .*, as it was saved Nov 6, 2026, /,
+    );
+    expect(part('erden-earlier-check')).toBeUndefined();
+
+    store('Bob', { 'b.ttl': 'b2' });
+    await act(async () => refreshShown());
+    expect(part('erden-check')).toBeUndefined();
+    expect(part('erden-earlier-check')).toMatch(
+        /^The newest save hasn’t been checked\. The last check, Nov 6, 2026, .*, found 1 problem in the save of Nov 6, 2026, /,
+    );
+    // Its save has all of it.
+    await act(async () => host.querySelector<HTMLElement>('[data-slot="erden-earlier-check"] a')!.click());
+    expect(part('erden-earlier')).toBeDefined();
+    expect(part('erden-check')).toContain('Erden found 1 problem.');
+    expect(part('erden-earlier-check')).toBeUndefined();
+});
+
+it('shows one answer once a check is done, and the last one in the editor until something is typed', async () => {
+    kept = { revision: 1, status: 'passed', problems: [], notes: [], savedAt: 1, checkedAt: 2 };
+    await show();
+    expect(part('erden-check')).toContain('Erden found nothing wrong.Checked');
+    await write('textarea', 'typed');
+    expect(part('erden-check')).toBeUndefined();
+    act(() => root.unmount());
+    root = createRoot(host);
+    store('Bob', { 'b.ttl': 'b2' });
+    await show('/erden/p1');
+    expect(part('erden-earlier-check')).toBeDefined();
+    await press('Check');
+    expect(part('erden-check')).toBe('Erden found nothing wrong.');
+    expect(part('erden-earlier-check')).toBeUndefined();
 });
 
 it('offers no check of a project without a file', async () => {

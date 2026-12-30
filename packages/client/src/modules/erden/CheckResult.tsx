@@ -1,23 +1,34 @@
 import { useState } from 'react';
 import { Link, type To } from 'react-router';
 
-import { useTranslation } from '@socio/i18n/react';
+import { Trans, useTranslation } from '@socio/i18n/react';
 import type { SpecProblem } from '@socio/shared/dataset-query/spec';
-import type { ErdenProject, ErdenProjectCheck } from '@socio/shared/erden/api';
+import type {
+    ErdenKeptCheck,
+    ErdenLastCheck,
+    ErdenProject,
+    ErdenProjectCheck,
+    ErdenProjectSummary,
+} from '@socio/shared/erden/api';
+import { dateTimeFormat } from '@socio/shared/locale';
 
 import { useErrorText } from '../../i18n/error-text';
 import { useProblemText } from '../../i18n/problem-text';
 import { api } from '../../lib/api';
+import { LocalTime } from '../../lib/local-time';
+
+const moment = (at: number) => dateTimeFormat({ dateStyle: 'medium', timeStyle: 'short' }).format(at);
 
 /** One check: of which save, and what came of it. Neither an answer nor an error yet: it runs. */
 interface Asked {
     id: string;
     revision: number;
-    answer?: ErdenProjectCheck;
+    /** With its times: it was kept from before. */
+    answer?: ErdenProjectCheck | ErdenKeptCheck;
     error?: unknown;
 }
 
-/** Asks Erden about a project as one save left it. The answer is kept only while the page is open. */
+/** Asks Erden about a project as one save left it. */
 export function useCheck(id: string) {
     const [asked, setAsked] = useState<Asked>();
     const run = async (revision: number) => {
@@ -37,8 +48,9 @@ export function useCheck(id: string) {
     return {
         run,
         busy: !!last && !last.answer && !last.error,
-        /** What is known of one save: nothing of any other. */
-        of: (revision: number) => (last?.revision === revision ? last : undefined),
+        /** What is known of the save that is shown, asked here or kept from before: nothing of any other. */
+        of: ({ revision, check }: ErdenProject): Asked | undefined =>
+            last?.revision === revision ? last : check && { id, revision, answer: check },
     };
 }
 export type Checking = ReturnType<typeof useCheck>;
@@ -47,6 +59,55 @@ export type Checking = ReturnType<typeof useCheck>;
 export function NoCheck({ project }: { project: ErdenProject | undefined }) {
     const { t } = useTranslation(['erden']);
     return project?.canCheck === false && <p className="text-sm text-muted-foreground">{t('erden:check.nowhere')}</p>;
+}
+
+const times = ({ checkedAt, savedAt }: Pick<ErdenLastCheck, 'checkedAt' | 'savedAt'>) => ({
+    checked: <LocalTime value={checkedAt} format={moment} />,
+    saved: <LocalTime value={savedAt} format={moment} />,
+});
+
+/** The last check, when it was of a save before the newest: said as that, never as how the project is now. */
+export function EarlierCheck({ check, toSave }: { check: ErdenLastCheck; toSave: To }) {
+    const { t } = useTranslation(['erden']);
+    return (
+        <p data-slot="erden-earlier-check" className="text-sm text-muted-foreground">
+            {t('erden:check.not-newest')}{' '}
+            <Trans
+                t={t}
+                i18nKey={`erden:check.before-${check.status}`}
+                count={check.problems}
+                components={{
+                    ...times(check),
+                    to: (
+                        <Link
+                            to={toSave}
+                            preventScrollReset
+                            className="underline underline-offset-4 hover:text-foreground"
+                        />
+                    ),
+                }}
+            />
+        </p>
+    );
+}
+
+/** The last check in the list: of the newest save and what it found, or of which one it was. */
+export function CheckLine({ project: { revision, lastCheck } }: { project: ErdenProjectSummary }) {
+    const { t } = useTranslation(['erden']);
+    return (
+        lastCheck && (
+            <p data-slot="erden-last-check" className="text-sm text-muted-foreground">
+                <Trans
+                    t={t}
+                    i18nKey={
+                        lastCheck.revision === revision ? `erden:list.${lastCheck.status}` : 'erden:list.not-newest'
+                    }
+                    count={lastCheck.problems}
+                    components={times(lastCheck)}
+                />
+            </p>
+        )
+    );
 }
 
 /** What a check found, each problem with a link to its line. */
@@ -79,6 +140,11 @@ export function CheckResult({
                       ? t('erden:check.failed', { count: answer.problems.length })
                       : t(`erden:check.${answer.status}`)}
             </p>
+            {answer && 'checkedAt' in answer && (
+                <p className="-mt-2 text-xs text-muted-foreground">
+                    <Trans t={t} i18nKey="erden:check.kept" components={times(answer)} />
+                </p>
+            )}
             {answer && <Problems all={answer.problems} toLine={toLine} />}
             {!!answer?.notes.length && (
                 <section className="grid gap-1.5">

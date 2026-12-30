@@ -217,6 +217,41 @@ it('checks a project as a save left it, and says what came of it', async () => {
     expect(await refusal(service.check('alice', id, 3))).toBe('404 erden.not_found');
 });
 
+it('tells everyone of the last check, and what it found only with the save it was of', async () => {
+    const { service, create, save, check } = world();
+    const { id } = await create();
+    const listed = async () => (await service.list())[0]!.lastCheck;
+    check.mockResolvedValueOnce({ status: 'unavailable', reason: 'missing' });
+    await service.check('alice', id);
+    check.mockResolvedValueOnce({ status: 'busy' });
+    expect(await refusal(service.check('alice', id))).toBe('429 erden.check_busy');
+    expect(await listed()).toBeUndefined();
+    expect(await service.read('bob', id)).not.toHaveProperty('lastCheck');
+
+    check.mockResolvedValueOnce({ status: 'failed', problems: [{ message: 'Erden’s x check failed.' }] });
+    const found = await service.check('alice', id);
+    const last = {
+        revision: 1,
+        status: 'failed',
+        problems: 1,
+        savedAt: expect.any(Number),
+        checkedAt: expect.any(Number),
+    };
+    expect(await listed()).toEqual(last);
+    const read = await service.read('bob', id);
+    expect(read).toMatchObject({ lastCheck: last, check: found });
+    expect(read.check!.checkedAt).toBeGreaterThan(read.check!.savedAt);
+    expect((await service.saves(id))[0]!.savedAt).toBe(read.check!.savedAt);
+
+    // After any later save, a rename too, it is still of the one before.
+    await save(id, { baseRevision: 1, name: 'Goods' });
+    expect(await listed()).toEqual(last);
+    const newest = await service.read('bob', id);
+    expect(newest).toMatchObject({ latestRevision: 2, lastCheck: last });
+    expect(newest).not.toHaveProperty('check');
+    expect(await service.read('bob', id, 1)).toMatchObject({ latestRevision: 2, lastCheck: last, check: found });
+});
+
 it('says where in the files a problem’s word stands, and gives a rule’s own words', async () => {
     const { service, create, check } = world();
     const { id } = await create('alice', {

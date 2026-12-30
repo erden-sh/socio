@@ -22,7 +22,7 @@ import { LocalTime } from '../../lib/local-time';
 import { useCrumbTitle } from '../../shell/crumb-title';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
-import { CheckResult, NoCheck, useCheck } from './CheckResult';
+import { CheckResult, EarlierCheck, NoCheck, useCheck } from './CheckResult';
 import { ProjectEditor } from './ProjectEditor';
 import { ProjectWords } from './ProjectWords';
 
@@ -92,6 +92,7 @@ export function ProjectPage({ id }: { id: string }) {
     const known = shown?.project;
     const { project, error } = shown?.save === save ? shown : {};
     useCrumbTitle(id, known?.name ?? '');
+    const result = project && check.of(project);
     const files = project ? erdenFilesInOrder(project.files) : [];
     const asked = search.get('file') ?? '';
     const file = files.includes(asked) ? asked : files[0];
@@ -180,7 +181,7 @@ export function ProjectPage({ id }: { id: string }) {
                         <Button
                             variant="outline"
                             disabled={check.busy}
-                            onClick={() => void check.run(project.revision)}
+                            onClick={() => void check.run(project.revision).then(again)}
                         >
                             {t('erden:check.check')}
                         </Button>
@@ -222,10 +223,13 @@ export function ProjectPage({ id }: { id: string }) {
                             <EarlierSave save={earlier} back={to({ save: '' })} />
                         )}
                         <NoCheck project={project} />
-                        <CheckResult
-                            asked={project && check.of(project.revision)}
-                            toLine={(name, at) => to({ file: name, line: String(at) })}
-                        />
+                        <CheckResult asked={result} toLine={(name, at) => to({ file: name, line: String(at) })} />
+                        {!result && project?.lastCheck && project.revision === project.latestRevision && (
+                            <EarlierCheck
+                                check={project.lastCheck}
+                                toSave={to({ save: String(project.lastCheck.revision) })}
+                            />
+                        )}
                         {!project ? (
                             <Skeleton className="h-72" />
                         ) : !file ? (

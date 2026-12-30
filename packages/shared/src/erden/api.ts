@@ -76,6 +76,18 @@ export interface ErdenProjectSummary {
     createdAt: number;
     updatedAt: number;
     archivedAt: number | null;
+    /** The last check that is kept. It is of the save `revision` names there: of no later one, whatever changed. */
+    lastCheck?: ErdenLastCheck;
+}
+export interface ErdenLastCheck {
+    revision: number;
+    /** When that save was made. */
+    savedAt: number;
+    checkedAt: number;
+    /** `not_checked` is never kept. */
+    status: Exclude<ErdenProjectCheck['status'], 'not_checked'>;
+    /** How many problems it found. */
+    problems: number;
 }
 export interface ErdenProject extends ErdenProjectSummary {
     /** The revision `files` is from: an earlier one when that was asked for, so a save based on it conflicts. */
@@ -87,7 +99,10 @@ export interface ErdenProject extends ErdenProjectSummary {
     canEdit: boolean;
     /** Whether this server can check it: said only to who may ask for a check. */
     canCheck?: boolean;
+    /** What the last check found, when it was of the very save that `files` is from. */
+    check?: ErdenKeptCheck;
 }
+export interface ErdenKeptCheck extends ErdenProjectCheck, Pick<ErdenLastCheck, 'savedAt' | 'checkedAt'> {}
 export interface ErdenProjectSave {
     revision: number;
     /** Null: someone no longer in the workspace. */
@@ -98,7 +113,7 @@ export interface ErdenProjectSave {
     moreFiles: number;
 }
 
-/** What Erden says of a project as one save left it. Nothing is kept of it. */
+/** What Erden says of a project as one save left it. */
 export interface ErdenProjectCheck {
     revision: number;
     /**
