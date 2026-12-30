@@ -46,7 +46,7 @@ const WORDS: ErdenProjectWords['words'] = {
     moreWords: 1,
     rest: true,
 };
-let words: () => Response;
+let words: (revision: string | null) => Response;
 let refusal: Response | undefined;
 let archivedAt: number | null;
 let now: Record<string, string>;
@@ -64,17 +64,10 @@ beforeEach(() => {
     now = NOW;
     latest = 3;
     unlisted = false;
-    vi.stubGlobal(
-        'ResizeObserver',
-        class {
-            observe() {}
-            disconnect() {}
-        },
-    );
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
         const url = new URL(String(input), 'https://socio.example.com');
         if (url.pathname.endsWith('/words')) {
-            return words();
+            return words(url.searchParams.get('revision'));
         }
         if (url.pathname.endsWith('/saves')) {
             if (unlisted) {
@@ -186,27 +179,38 @@ it('leads from a word to the others that are called the same, and back', async (
     expect(document.activeElement!.querySelector('h3')!.textContent).toBe('customer');
 });
 
-it('folds a long meaning, which the browser’s search still finds and opens', async () => {
-    let height = 7 * 20;
-    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(() => height);
-    vi.spyOn(window, 'getComputedStyle').mockReturnValue({ lineHeight: '20px' } as CSSStyleDeclaration);
-    try {
-        await show('/erden/p1');
-        expect(host.textContent).not.toContain('Show all');
+it('folds a long meaning until someone asks for it or the browser’s search finds it', async () => {
+    const meaningOf = async (text: string) => {
+        words = () => Response.json({ words: { ...WORDS, words: [{ ...WORDS!.words[2]!, meaning: { text } }] } });
         act(() => root.render(null));
-        height = 8 * 20;
         await show('/erden/p1');
-        const meaning = [...host.querySelectorAll('p')].find((p) => p.textContent === 'Someone who bought something.')!;
-        const folded = () => meaning.className.includes('line-clamp-6');
-        expect(folded()).toBe(true);
-        await press('Show all');
-        expect(folded()).toBe(false);
-        await press('Show less');
-        expect(folded()).toBe(true);
-        act(() => void meaning.dispatchEvent(new Event('scroll')));
-        expect(folded()).toBe(false);
+        return host.querySelector('[data-slot="erden-word"] p')!;
+    };
+    const long = `${'word '.repeat(80)}end`;
+    for (const short of ['word '.repeat(70).trim(), 'one\n'.repeat(6).trim()]) {
+        expect((await meaningOf(short)).querySelector('[hidden]')).toBeNull();
+    }
+    expect((await meaningOf('one\n'.repeat(9))).children[0]!.textContent).toBe('one\n'.repeat(6).trim());
+    const meaning = await meaningOf(long);
+    const rest = () => meaning.querySelector('[hidden="until-found"]')?.textContent;
+    expect(meaning.textContent).toBe(long);
+    expect(meaning.children[0]!.textContent).toBe('word '.repeat(56).trim());
+    expect(rest()).toBe(` ${'word '.repeat(24)}end`);
+    await press('Show all');
+    expect(rest()).toBeUndefined();
+    await press('Show less');
+    expect(rest()).toContain('end');
+    act(() => void meaning.children[1]!.dispatchEvent(new Event('beforematch')));
+    expect(rest()).toBeUndefined();
+    expect(host.textContent).toContain('Show less');
+    // A browser that couldn't open it shows it all.
+    const { prototype } = HTMLElement;
+    const known = Object.getOwnPropertyDescriptor(prototype, 'onbeforematch')!;
+    Reflect.deleteProperty(prototype, 'onbeforematch');
+    try {
+        expect((await meaningOf(long)).querySelector('[hidden]')).toBeNull();
     } finally {
-        vi.restoreAllMocks();
+        Object.defineProperty(prototype, 'onbeforematch', known);
     }
 });
 
@@ -335,6 +339,17 @@ it('puts a newer save in words when the tab comes back', async () => {
     latest = 4;
     await act(() => refreshShown());
     expect(host.querySelectorAll('[data-slot="erden-word"]')).toHaveLength(3);
+});
+
+it('asks for the words of the save whose files it has, though a newer one was made since', async () => {
+    const asked: (string | null)[] = [];
+    words = (revision) => {
+        asked.push(revision);
+        return Response.json({ revision: 3, words: WORDS });
+    };
+    await show('/erden/p1');
+    await act(() => router.navigate('/erden/p1?save=1'));
+    expect(asked).toEqual(['3', '1']);
 });
 
 it('says that a save is no longer the newest, also when the list of saves can’t be read again', async () => {

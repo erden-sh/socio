@@ -15,40 +15,49 @@ const linkClass = 'underline underline-offset-4 hover:text-foreground';
 /** Text of a project, marked with the language it is in. */
 const Said = ({ of: { text, lang } }: { of: ErdenText }) => <span lang={lang}>{text}</span>;
 
-/** The lines of a meaning that show before someone asks for the rest (`line-clamp-6`). */
-const FIRST_LINES = 6;
+/** About six lines on a phone, cut at a space; the rest only when there is enough of it to be worth a button. */
+function folded(text: string): [first: string, rest: string] {
+    const [start] = /^(?:.*\n){0,5}.*/.exec(text)!;
+    const [first] = /^[^]{0,280}(?=\s|$)/u.exec(start) ?? /^[^]{0,280}/u.exec(start)!;
+    const rest = text.slice(first.length);
+    return rest.length > 100 || rest.trim().includes('\n') ? [first, rest] : [text, ''];
+}
 
 /**
- * What a word means: its first lines, when it has many. The rest is only out of
- * sight, so the browser's own search finds it, and shows it by scrolling to it.
+ * What a word means: its beginning, when it is long. The browser's own search
+ * finds the rest too, and opens it (`until-found`, which React has no word for);
+ * where a browser can't, all of it shows.
  */
 function Meaning({ of }: { of: ErdenText }) {
     const { t } = useTranslation(['erden']);
     const [all, setAll] = useState(false);
-    const [long, setLong] = useState(false);
     const id = useId();
-    const box = useRef<HTMLParagraphElement>(null);
+    const hidden = useRef<HTMLSpanElement>(null);
+    const [first, rest] = 'onbeforematch' in document.documentElement ? folded(of.text) : [of.text, ''];
     useLayoutEffect(() => {
-        const text = box.current!;
-        // One more line than the first few isn't worth a button.
-        const measure = () =>
-            setLong(text.scrollHeight > (FIRST_LINES + 1.5) * Number.parseFloat(getComputedStyle(text).lineHeight));
-        measure();
-        const watched = new ResizeObserver(measure);
-        watched.observe(text);
-        return () => watched.disconnect();
-    }, []);
+        const text = hidden.current;
+        if (!text || all) {
+            return;
+        }
+        const open = () => setAll(true);
+        text.setAttribute('hidden', 'until-found');
+        text.addEventListener('beforematch', open);
+        return () => {
+            text.removeAttribute('hidden');
+            text.removeEventListener('beforematch', open);
+        };
+    }, [all]);
     return (
         <>
-            <p
-                ref={box}
-                id={id}
-                className={`max-w-prose text-sm whitespace-pre-line ${long && !all ? 'line-clamp-6' : ''}`}
-                onScroll={() => setAll(true)}
-            >
-                <Said of={of} />
+            <p id={id} className="max-w-prose text-sm whitespace-pre-line" lang={of.lang}>
+                <span className={rest && !all ? "after:content-['…']" : undefined}>{first}</span>
+                {rest && (
+                    <span ref={hidden} className={all ? undefined : 'block'}>
+                        {rest}
+                    </span>
+                )}
             </p>
-            {long && (
+            {rest && (
                 <Button
                     variant="link"
                     size="sm"
@@ -70,13 +79,13 @@ function Meaning({ of }: { of: ErdenText }) {
  */
 export function ProjectWords({
     id,
-    save,
+    revision,
     toFile,
     otherwise,
 }: {
     id: string;
-    /** The save to read; empty for the newest. */
-    save: string;
+    /** The save whose files the page has: a newer one may be there by now. */
+    revision: number;
     /** Where a file opens; the first one without a name. */
     toFile: (file?: string) => To;
     otherwise: ReactNode;
@@ -87,14 +96,14 @@ export function ProjectWords({
     const [tries, setTries] = useState(0);
     useEffect(() => {
         let current = true;
-        api<ErdenProjectWords>(`/erden/projects/${encodeURIComponent(id)}/words${save && `?revision=${save}`}`).then(
+        api<ErdenProjectWords>(`/erden/projects/${encodeURIComponent(id)}/words?revision=${revision}`).then(
             ({ words }) => current && setRead({ words }),
             (error: unknown) => current && setRead({ error }),
         );
         return () => {
             current = false;
         };
-    }, [id, save, tries]);
+    }, [id, revision, tries]);
 
     const { words, error } = read;
     if (error) {

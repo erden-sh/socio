@@ -187,7 +187,7 @@ export function ProjectPage({ id }: { id: string }) {
                                     <ProjectWords
                                         key={project.revision}
                                         id={id}
-                                        save={save}
+                                        revision={project.revision}
                                         toFile={(name = file) => to({ file: name })}
                                         otherwise={reading}
                                     />
