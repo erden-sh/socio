@@ -11,7 +11,8 @@ import { MODULE_IDS } from '@socio/shared/modules';
  *   soft delete.
  * - `dashboard_versions`: every saved version's definition, for the history.
  * - `dashboard_state`: each person's remembered parameters and open table
- *   rows, restored on any device.
+ *   rows, restored on any device, and the newer versions of its metrics they
+ *   chose not to move to.
  * - `dashboard_metrics`: which version of each metric the current definition
  *   names it was saved over. The definition says what it uses: a row it
  *   doesn't bear out means nothing (an older release saves without them).
@@ -81,6 +82,12 @@ export const dashboardsSchema: SchemaSet = {
         versionId TEXT NOT NULL,
         PRIMARY KEY(dashboardId, metric)
       );`,
+        },
+        {
+            version: 5,
+            name: 'the newer metric versions a person isn’t told of again',
+            // By metric, the newest one they chose not to move to; NULL for none. An older release never reads or writes it.
+            up: `ALTER TABLE dashboard_state ADD COLUMN keptFrom TEXT;`,
         },
     ],
 };
