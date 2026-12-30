@@ -27,6 +27,7 @@ A chart on any dashboard
 - Scroll the page with your thumb on the chart: no figures show.
 - Where a balance's past figure was recorded before its month's last day, a tap says which day: "412 (Nov 28)". Where it wasn't recorded, a tap says why. Under the chart, only the first few of those days are listed.
 - Try it at the largest text size and in dark mode.
+- Find a chart by names, such as regions or customers, with long ones: no name under it is cut off at the chart's edge, and no two run into each other. A name over 14 letters is shortened with "…", and where there isn't room for all of them, some are left out, and a tap on the bar says its whole name.
 - With VoiceOver or TalkBack, select the chart and swipe up or down: it says each month with its figures.
 
 A table on any dashboard
@@ -34,6 +35,7 @@ A table on any dashboard
 - Find a table with more columns than fit, and swipe it sideways: it comes to rest on whole columns, with no figure cut, and the names on the left stay in place. A shade at the edge shows that there is more.
 - Start a swipe up or down on the table: the page scrolls as usual.
 - At the largest text size, each name stands above its figures, and both can be read whole. Open a row, if the table has rows that open: it looks the same inside.
+- Open a row, then turn on airplane mode. Close the row and open it again: its figures are still there. Open another row: it says it couldn’t reach the server, with Try again. Turn airplane mode off: the row fills in by itself, or tap Try again. Close the app and open it: the same rows are open.
 - With VoiceOver or TalkBack, go through the rows of a table that scrolls sideways: each says its name first, then its figures.
 
 Dashboard settings with two dates
@@ -41,6 +43,7 @@ Dashboard settings with two dates
 - They are named From and To and read like "Nov 30, 2026", and there is no ✕ beside them any more (it did nothing). Pick a From after To: a line says why it isn't used, until you put it right.
 - At the largest text size, the sheet's title stays small enough to leave room for the settings under it. Other sheets with a title do the same, and Done beside it is no larger than the title.
 - Still at the largest text size, invite someone to a room: Member and Admin are two rows in your text size, with a check on the chosen one.
+- Still at the largest text size, find a button whose words take two or three lines, such as "Add and make a password link" when you invite someone to the workspace: every word is whole inside it.
 
 ## 0.2.23 (build pending)
 

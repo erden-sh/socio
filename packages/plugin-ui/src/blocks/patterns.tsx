@@ -21,21 +21,28 @@ const MARKS: ('solid' | 'hatch' | 'dots' | 'cross' | 'back-hatch' | 'rings')[] =
 ];
 
 export const seriesStroke = (slot: number) => `var(--chart-${COLORS[slot % SERIES_SLOTS]})`;
-export const seriesFill = (id: string, slot: number) => `url(#${id}-s${slot % SERIES_SLOTS})`;
+/** Several values together ("Other values"): a gray that is no series' color. */
+export const REST_COLOR = 'var(--chart-rest)';
+/** `rest`: of several values together, in their gray with the series' own pattern. */
+export const seriesFill = (id: string, slot: number, rest = false) =>
+    `url(#${id}-${rest ? 'r' : 's'}${slot % SERIES_SLOTS})`;
 /** Lines are told apart by dashes: solid, dashed, dotted, dash-dot, … */
 export const lineDash = (slot: number) => [undefined, '6 3', '1.5 3', '8 3 2 3', '3 3', '10 4'][slot % SERIES_SLOTS];
 /** A comparison line's dash: gray and dashed, so it recedes and isn't told apart by color alone. */
 export const COMPARISON_DASH = '4 4';
 
-/** The `<defs>` a chart's (or a swatch's) fills refer to, under `id`. */
-export function PatternDefs({ id }: { id: string }) {
+/** The `<defs>` a chart's (or a swatch's) fills refer to, under `id`; `rest`: those of several values together too. */
+export function PatternDefs({ id, rest = false }: { id: string; rest?: boolean }) {
     const surface = { fill: 'var(--card)' };
     return (
         <defs>
-            {MARKS.map((mark, slot) => (
+            {[
+                ...MARKS.map((mark, slot) => ({ key: `s${slot}`, mark, color: seriesStroke(slot) })),
+                ...(rest ? MARKS.map((mark, slot) => ({ key: `r${slot}`, mark, color: REST_COLOR })) : []),
+            ].map(({ key, mark, color }) => (
                 <pattern
-                    key={slot}
-                    id={`${id}-s${slot}`}
+                    key={key}
+                    id={`${id}-${key}`}
                     width={6}
                     height={6}
                     patternUnits="userSpaceOnUse"
@@ -47,7 +54,7 @@ export function PatternDefs({ id }: { id: string }) {
                               : undefined
                     }
                 >
-                    <rect width={6} height={6} style={{ fill: seriesStroke(slot) }} />
+                    <rect width={6} height={6} style={{ fill: color }} />
                     {(mark === 'hatch' || mark === 'back-hatch' || mark === 'cross') && (
                         <rect width={1.2} height={6} style={surface} opacity={0.4} />
                     )}
@@ -72,8 +79,20 @@ export function PatternDefs({ id }: { id: string }) {
 }
 
 /** A legend's key for a series: its pattern on a square, or its line's dash. */
-export function SeriesSwatch({ slot, kind }: { slot: number | 'comparison'; kind: 'bar' | 'line' }) {
+export function SeriesSwatch({ slot, kind }: { slot: number | 'comparison' | 'rest'; kind: 'bar' | 'line' }) {
     const id = useId().replace(/:/g, '');
+    if (slot === 'rest') {
+        // A line stops before them: they are a dot.
+        return (
+            <svg className="series-swatch" viewBox="0 0 14 14" aria-hidden="true">
+                {kind === 'line' ? (
+                    <circle cx={7} cy={7} r={3.5} style={{ fill: REST_COLOR }} />
+                ) : (
+                    <rect width={14} height={14} rx={3} style={{ fill: REST_COLOR }} />
+                )}
+            </svg>
+        );
+    }
     if (kind === 'line') {
         return (
             <svg className="series-swatch" data-kind="line" viewBox="0 0 16 14" aria-hidden="true">

@@ -61,9 +61,38 @@ export const saveErdenProjectBody = z.strictObject({
 });
 /** Which save to check; the newest when it doesn't say. */
 export const checkErdenProjectBody = z.strictObject({ revision: z.number().int().positive().optional() });
+/** A text a person types: with line breaks and tabs, but nothing else that can't be seen. */
+const typed = (most: number) =>
+    z
+        .string()
+        .transform((text) => text.replace(/\r\n?/g, '\n').trim())
+        .pipe(
+            z
+                .string()
+                .min(1)
+                .max(most)
+                .regex(/^(?:[\n\t]|[^\p{Cc}\p{Cs}])*$/u),
+        );
+/** What it said when the person began, whole, or null when there was no such text. */
+const was = z.strictObject({ text: z.string(), lang: z.string().max(100).optional() }).nullable();
+/**
+ * What a word is called, or what it means, or both. Other changes since the
+ * revision they read don't matter, unless they are to the same text: it has to
+ * be what shows still, in the file it was in then.
+ */
+export const writeErdenWordBody = z.strictObject({
+    /** The revision they read the word in. */
+    revision: z.number().int().positive(),
+    iri: z.string().min(1).max(2048),
+    label: z
+        .strictObject({ was, now: typed(ERDEN_WORD_LIMITS.name).refine((text) => !/[\n\t]/.test(text)) })
+        .optional(),
+    meaning: z.strictObject({ was, now: typed(ERDEN_WORD_LIMITS.text) }).optional(),
+});
 export const archiveErdenProjectBody = z.strictObject({ baseRevision: z.number().int().positive() });
 export type CreateErdenProjectBody = z.input<typeof createErdenProjectBody>;
 export type SaveErdenProjectBody = z.input<typeof saveErdenProjectBody>;
+export type WriteErdenWordBody = z.output<typeof writeErdenWordBody>;
 
 export interface ErdenProjectSummary {
     id: string;
@@ -113,6 +142,8 @@ export interface ErdenProjectCheck {
 export interface ErdenText {
     text: string;
     lang?: string;
+    /** Only its beginning: the files have the rest. */
+    cut?: true;
 }
 /** Another word, by its label or its short name, and its place in `words` when it is shown. */
 export interface ErdenWordRef extends ErdenText {
@@ -120,7 +151,9 @@ export interface ErdenWordRef extends ErdenText {
 }
 export interface ErdenWord {
     kind: 'class' | 'property';
-    /** What its address ends in. */
+    /** Its address. The phone may have a copy from before there was one. */
+    iri?: string;
+    /** What that ends in. */
     name: string;
     label?: ErdenText;
     meaning?: ErdenText;
@@ -163,5 +196,7 @@ export const ERDEN_PROJECT_CODES = {
     checkBusy: 'erden.check_busy',
     checkLimit: 'erden.check_limit',
     namespaceTaken: 'erden.namespace_taken',
+    wordChanged: 'erden.word_changed',
+    wordInFiles: 'erden.word_in_files',
 } as const;
 export type ErdenProjectCode = (typeof ERDEN_PROJECT_CODES)[keyof typeof ERDEN_PROJECT_CODES];

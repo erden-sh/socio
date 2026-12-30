@@ -17,6 +17,7 @@ import {
     ERDEN_PROJECT_CODES,
     ERDEN_PROJECT_LIMITS,
     saveErdenProjectBody,
+    writeErdenWordBody,
 } from '@socio/shared/erden/api';
 
 import { ErdenProjectError, tooLarge, type ErdenProjects } from './service.js';
@@ -116,6 +117,13 @@ export function erdenRoutes(
         `${AT}/:id`,
         limit,
         answer(async (c, userId) => service.save(userId, c.req.param('id')!, await body(c, saveErdenProjectBody))),
+    );
+    app.put(
+        `${AT}/:id/words`,
+        answer(async (c, userId) => {
+            const word = await body(c, writeErdenWordBody);
+            return service.writeWord(userId, c.req.param('id')!, word, languagesOf(c, savedLocale(userId)));
+        }),
     );
     app.get(
         `${AT}/:id/saves`,

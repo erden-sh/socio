@@ -6,6 +6,15 @@
  */
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import type { WhenRead } from '@socio/foundation/turns/define-tool';
+import {
+    addMetricBlock,
+    type MetricBlockWords,
+    type MetricChoices,
+    type MetricShow,
+    type WrittenDashboard,
+} from '@socio/shared/dashboards/metric-block';
+import { RANGE_PARAM } from '@socio/shared/dashboards/range';
+import { AUTO_STEP } from '@socio/shared/dashboards/steps';
 import type { EmptyReason, MissingAmounts } from '@socio/shared/dataset-query/result';
 import type { QueryWindow } from '@socio/shared/dataset-query/spec';
 import { formatCell } from '@socio/shared/dataset-views/format';
@@ -220,7 +229,70 @@ function stepsOf(series: NonNullable<MetricFigure['series']>, unit: MetricUnit) 
     };
 }
 
-export function metricReads(service: Pick<Metrics, 'list' | 'open' | 'query'>) {
+/** The words of a block an agent adds: its own to change, as a title is. The same as the page's in English. */
+const BLOCK_WORDS: MetricBlockWords = {
+    range: 'Date range',
+    time: 'Date',
+    share: 'Share',
+    overTime: (metric, step) => (step === AUTO_STEP ? `${metric} over time` : `${metric} by ${step}`),
+    splitBy: (metric, field) => `${metric} by ${field}`,
+};
+
+/**
+ * A metric's block for a dashboard as a person who picks it gets it
+ * (`addMetricBlock`): on a dashboard with nothing else on it, whose range opens on `opensOn`.
+ */
+function blockOf(
+    choices: MetricChoices,
+    { block, splitBy }: Pick<ReadMetricInput, 'block' | 'splitBy'>,
+    opensOn: QueryWindow | undefined,
+    timeZone: string,
+) {
+    const { overTime, splits } = choices;
+    const fields = splits.map(({ field }) => field);
+    // A field may be called "figure", so a split is never told by its name alone.
+    const show: MetricShow | undefined =
+        block === 'split'
+            ? splitBy !== undefined && fields.includes(splitBy)
+                ? { split: splitBy }
+                : undefined
+            : splitBy !== undefined || (block === 'time' && !overTime)
+              ? undefined
+              : block;
+    if (!show) {
+        const can = ['"figure"', ...(overTime ? ['"time"'] : [])].join(' or ');
+        const split = fields.length ? `, or "split" with splitBy one of: ${fields.join(', ')}` : '';
+        return { blockRefused: `“${choices.metric}” can’t be shown that way. Use block ${can}${split}.` };
+    }
+    const empty: WrittenDashboard = {
+        ...{ schema: 1, title: choices.label, sources: {}, layout: { rows: [] }, blocks: {} },
+        ...(opensOn
+            ? {
+                  parameters: [
+                      {
+                          name: RANGE_PARAM,
+                          label: BLOCK_WORDS.range,
+                          kind: 'window',
+                          default: opensOn,
+                          remember: 'url',
+                      },
+                  ],
+              }
+            : {}),
+    };
+    const added = addMetricBlock(empty, choices, show, BLOCK_WORDS, { timeZone });
+    if (!added.ok) {
+        return {};
+    }
+    const { metrics, parameters, blocks } = added.definition;
+    return {
+        dashboardBlock: { metrics, ...(parameters ? { parameters } : {}), blocks },
+        blockNote:
+            'Put the block in the dashboard’s "blocks" and in a row of its layout, and its version in "metrics". If the dashboard names this metric already, keep its version and read that one. Keep the dashboard’s own "range" parameter if it has one; if you add this one, tell the person the dashboard gets a date range. Put the title and labels in the person’s language.',
+    };
+}
+
+export function metricReads(service: Pick<Metrics, 'list' | 'open' | 'query' | 'choices' | 'timeZone'>) {
     return {
         list: (reader: DataReader, { words, ...filter }: ListMetricsInput) =>
             answered(async () => {
@@ -252,8 +324,12 @@ export function metricReads(service: Pick<Metrics, 'list' | 'open' | 'query'>) {
                         : {}),
                 };
             }),
-        read: (reader: DataReader, { metric: name, version }: ReadMetricInput) =>
+        read: (reader: DataReader, { metric: name, version, block, splitBy, opensOn }: ReadMetricInput) =>
             answered(async () => {
+                const asked = askedRange(opensOn);
+                if ('refused' in asked) {
+                    return asked.refused;
+                }
                 const found = await service.open(reader, name, version);
                 if ('outline' in found) {
                     const { ownerUserId: _, ...words } = found.outline;
@@ -264,6 +340,15 @@ export function metricReads(service: Pick<Metrics, 'list' | 'open' | 'query'>) {
                 }
                 const { metric, versions } = found;
                 const draft = versions.find((v) => v.status === 'draft');
+                const shown =
+                    block === undefined && splitBy === undefined
+                        ? {}
+                        : blockOf(
+                              (await service.choices(reader, name, metric.version)).choices,
+                              { block, splitBy },
+                              asked.range,
+                              service.timeZone(),
+                          );
                 return {
                     metric: metric.metric,
                     version: metric.version,
@@ -288,6 +373,7 @@ export function metricReads(service: Pick<Metrics, 'list' | 'open' | 'query'>) {
                     // Every one the reader sees, newest first.
                     published: versions.filter((v) => v !== draft).map((v) => v.version),
                     ...(draft ? { draftVersion: draft.version } : {}),
+                    ...shown,
                 };
             }),
         query: (reader: DataReader, { metric: name, version, range, by }: QueryMetricInput) =>

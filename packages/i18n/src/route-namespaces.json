@@ -4,7 +4,7 @@
     "settings:section:workspace": ["settings.workspace", "settings.appearance"],
     "settings:section:people": ["settings.people", "settings.service-accounts", "roles"],
     "settings:section:access": ["settings.access"],
-    "settings:section:secrets": ["settings.secrets"],
+    "settings:section:secrets": ["settings.vault"],
     "settings:section:data-api": ["settings.data-api"],
     "settings:section:chat-skills": ["settings.chat-skills"],
     "settings:section:deleted-spaces": ["settings.deleted-spaces"],

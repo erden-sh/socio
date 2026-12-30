@@ -11,6 +11,11 @@ import { coded, specPath, type QuerySort, type SpecProblem } from '../dataset-qu
 import type { MetricComparison } from './metric-compare.js';
 
 export const ROW_LIMIT_MAX = 100;
+/**
+ * How many groups the server ranks for itself, where the database can't: by a ratio, whose two parts may be of two
+ * tables, or beside other metrics. Reading the rows is what takes the time, so a lower number wouldn't be quicker.
+ */
+export const RANKED_GROUPS_MAX = 5_000;
 
 export const rowLimit = z
     .object({

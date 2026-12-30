@@ -365,6 +365,8 @@ export interface ChartModel {
     partial: boolean[];
     /** Columns that hold unverified rows. */
     unverified: boolean[];
+    /** Columns of several values together (`SpecRow.other`), drawn in a neutral color; absent when none is. */
+    others?: boolean[];
     /** The first series' column, for formatting every value. */
     column?: SpecColumn;
 }
@@ -424,9 +426,20 @@ export function chartModel(
         // A bar is its own window's: one whose comparison alone is cut is whole.
         partial: rows.map((row) => isShort(rowCut(row, column?.window)) || runsNow(row, column?.window)),
         unverified: rows.map((row) => row.unverified === true),
+        ...(rows.some((row) => row.other) ? { others: rows.map((row) => row.other === true) } : {}),
         column,
     };
 }
+
+/**
+ * How many of its groups an answer shows, for the line that says so; null when it shows all of them, or the
+ * others as a row of their own.
+ */
+export const shownOf = ({
+    limited,
+    rows,
+}: Pick<SpecResult, 'limited' | 'rows'>): { shown: number; of: number } | null =>
+    limited && !rows.some((row) => row.other) ? { shown: limited.groups, of: limited.of } : null;
 
 /** A line of a chart's note: a word key of its client's (`chart.<key>`) and what fills it. */
 export interface NoteText {

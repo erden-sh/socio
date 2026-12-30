@@ -811,19 +811,27 @@ class Compiler {
             if (value === null) {
                 return `(${key} IS NULL)`;
             }
-            if (NUMBER_KINDS.includes(this.kindOf(field))) {
-                // An integer past 2^53 comes back as its exact text: compared as that integer, not a float or text.
-                const bound =
-                    typeof value === 'string' && /^-?\d{1,40}$/.test(value)
-                        ? `CAST(${this.b.bind(value)} AS HUGEINT)`
-                        : typeof value === 'number' && Number.isFinite(value)
-                          ? this.b.bind(value)
-                          : null;
-                return bound === null ? '0' : `coalesce(${key} = ${bound}, 0)`;
+            const bound = this.groupBound(field, value);
+            if (bound === null) {
+                return '0';
             }
-            const bound = this.b.bind(typeof value === 'boolean' ? (value ? 1 : 0) : value);
-            return `coalesce(${this.d.binary(key)} = ${this.d.binary(bound)}, 0)`;
+            return NUMBER_KINDS.includes(this.kindOf(field))
+                ? `coalesce(${key} = ${bound}, 0)`
+                : `coalesce(${this.d.binary(key)} = ${this.d.binary(bound)}, 0)`;
         });
+    }
+
+    /** A group's value as an answer has it, to compare with `groupValue`; null for a number that is none. */
+    private groupBound(field: string, value: string | number | boolean): string | null {
+        if (!NUMBER_KINDS.includes(this.kindOf(field))) {
+            return this.b.bind(typeof value === 'boolean' ? (value ? 1 : 0) : value);
+        }
+        // An integer past 2^53 comes back as its exact text: compared as that integer, not a float or text.
+        return typeof value === 'string' && /^-?\d{1,40}$/.test(value)
+            ? `CAST(${this.b.bind(value)} AS HUGEINT)`
+            : typeof value === 'number' && Number.isFinite(value)
+              ? this.b.bind(value)
+              : null;
     }
 
     private groupKey(
@@ -948,7 +956,7 @@ class Compiler {
 
     /** `keyed`: with each row's key. `once`: the fields whose dates every row's figures need (`readOfEveryRow`). */
     private head(where: string, { keyed = true, once }: { keyed?: boolean; once?: ReadonlySet<string> } = {}) {
-        const t = identifier(this.input.table.name, 'table');
+        const t = this.d.table(identifier(this.input.table.name, 'table'));
         const keys = this.keyColumns();
         const rowid = this.input.page?.rowid;
         // A page goes by the table's rowid alias: a column may be named rowid.
@@ -1578,11 +1586,6 @@ class Compiler {
         }
     }
 
-    /** A step's name in the statement, which the table it reads may have as well: that one keeps it. */
-    private stepName(name: 'ranked' | 'chosen' | 'qo') {
-        return this.input.table.name.toLowerCase() === name ? `${name}_step` : name;
-    }
-
     /**
      * The first groups (`ranked`, all of them, and `chosen`), and `qo`: `q3` with every other group's rows as one
      * group, before anything is added up. What each measure is over those is then worked out from their own rows.
@@ -1593,8 +1596,20 @@ class Compiler {
         shown: DateRange | null,
     ): string[] {
         const { over = shown, beside } = first;
-        const [ranked, chosen] = [this.stepName('ranked'), this.stepName('chosen')];
         const keys = groups.map((_, i) => `c_key${i}`);
+        const same = keys.map((key) => this.d.same(`q3.${key}`, `r.${key}`)).join(' AND ');
+        const mine = keys.map((key, i) => `CASE WHEN r.c_in IS NOT NULL THEN q3.${key} END AS c_g${i}`);
+        const qo = `qo AS (SELECT q3.*, ${mine.join(', ')}, CASE WHEN r.c_in IS NULL THEN 1 ELSE 0 END AS c_o FROM q3 LEFT JOIN chosen r ON ${same})`;
+        if (first.chosen) {
+            const rows = first.chosen.groups.map((group) => {
+                const cells = keys.map((key, i) => {
+                    const [by, value] = [this.spec.groupBy![i]!, group[i] ?? null];
+                    return `${(value !== null && 'field' in by && this.groupBound(by.field, value)) || 'NULL'} AS ${key}`;
+                });
+                return `SELECT ${[...cells, '1 AS c_in'].join(', ')}`;
+            });
+            return [`chosen AS MATERIALIZED (${rows.join(' UNION ALL ')})`, qo];
+        }
         const dated = this.inRange(over);
         const near = beside ? or([dated, this.inRange(beside)]) : dated;
         const figure = (name: string) => {
@@ -1614,12 +1629,10 @@ class Compiler {
         const place = ['(c_in = 0)', ...order, ...groups.flatMap((group, i) => group.order(keys[i]!, ''))];
         const figures = [...this.baseAggregates(dated, false), `count(CASE WHEN ${dated} THEN 1 END) AS c_in`];
         const added = `SELECT ${[...keys, ...figures, `count(*) AS ${this.allRows}`].join(', ')} FROM q3 WHERE ${near} GROUP BY ${keys.join(', ')}`;
-        const same = keys.map((key) => this.d.same(`q3.${key}`, `r.${key}`)).join(' AND ');
-        const mine = keys.map((key, i) => `CASE WHEN r.c_in IS NOT NULL THEN q3.${key} END AS c_g${i}`);
         return [
-            `${ranked} AS MATERIALIZED (SELECT * FROM ${this.layered(`(${added})`, { base: 'all' })})`,
-            `${chosen} AS MATERIALIZED (SELECT ${[...keys, 'c_in'].join(', ')} FROM ${ranked} ORDER BY ${place.map(this.d.orderTerm).join(', ')} LIMIT ${this.b.bind(first.rows)})`,
-            `${this.stepName('qo')} AS (SELECT q3.*, ${mine.join(', ')}, CASE WHEN r.c_in IS NULL THEN 1 ELSE 0 END AS c_o FROM q3 LEFT JOIN ${chosen} r ON ${same})`,
+            `ranked AS MATERIALIZED (SELECT * FROM ${this.layered(`(${added})`, { base: 'all' })})`,
+            `chosen AS MATERIALIZED (SELECT ${[...keys, 'c_in'].join(', ')} FROM ranked ORDER BY ${place.map(this.d.orderTerm).join(', ')} LIMIT ${this.b.bind(first.rows)})`,
+            qo,
         ];
     }
 
@@ -1682,7 +1695,7 @@ class Compiler {
         this.setNear(nearRange);
         const g = [...groups.map((_, i) => `c_g${i}`), ...(first ? ['c_o'] : [])];
         /** The rows as the figures are grouped. */
-        const grouped = first ? this.stepName('qo') : this.each ? 'qe' : 'q3';
+        const grouped = first ? 'qo' : this.each ? 'qe' : 'q3';
         const blocks: NonNullable<CompiledSpec['steps']> = [];
         const add = (step: SqlStepName, sql: string) => blocks.push({ step, sql });
         const selects: string[] = [];
@@ -1709,7 +1722,10 @@ class Compiler {
         if (first) {
             this.firstGroups(first, groups, windows[0]!.range).forEach((sql) => add('group', sql));
         }
-        if (first && (!groups.length || comparison || runnings.length || this.each)) {
+        if (
+            first &&
+            (!groups.length || comparison || runnings.length || this.each || first.chosen?.groups.length === 0)
+        ) {
             // A row with several values would count once for each in the rest; the others have no such rest.
             throw new Error(
                 'The first groups are of one window, without running values or a field with several values.',
@@ -1870,7 +1886,11 @@ class Compiler {
                                   c_none: 'z.c_none',
                               }
                             : {}),
-                        ...(kind === 0 && first ? { c_of: `(SELECT count(*) FROM ${this.stepName('ranked')})` } : {}),
+                        ...(kind === 0 && first
+                            ? {
+                                  c_of: first.chosen ? this.b.bind(first.chosen.of) : `(SELECT count(*) FROM ranked)`,
+                              }
+                            : {}),
                     };
                     const kept = by.includes('c_o') && left.length ? ` WHERE ${left.join(' AND ')}` : '';
                     selects.unshift(
