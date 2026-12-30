@@ -6,9 +6,11 @@
  * | Window, on December 12 | `previous` | `previous_year` |
  * |---|---|---|
  * | `this_month` | November 1 to 12 | December 1 to 12, last year |
+ * | `this_quarter` | July 1 to September 12 | October 1 to December 12, last year |
  * | `ytd` | January 1 to December 12, last year | the same |
  * | `trailing_12_months` | the same stretch a year earlier | the same |
  * | `previous_month` | all of October | all of November, last year |
+ * | `previous_quarter` | all of April to June | all of July to September, last year |
  * | `previous_year` | all of the year before it | the same |
  * | `last_n` | as many days, weeks, months … just before it | the same dates, last year |
  * | `between` | as many days just before it | the same dates, last year |
@@ -47,8 +49,8 @@ const monthsBack = ({ from, to }: ClosedRange, months: number): Compared => ({
     range: { from: addMonths(from, -months), to: addMonths(to, -months) },
     months,
 });
-/** All of the month or year that is `months` before the one `day` is in. */
-const wholePeriod = (day: string, unit: 'month' | 'year', months: number): Compared => {
+/** All of the month, quarter or year that is `months` before the one `day` is in. */
+const wholePeriod = (day: string, unit: 'month' | 'quarter' | 'year', months: number): Compared => {
     const earlier = addMonths(bucketStart(day, unit), -months);
     return { range: { from: earlier, to: bucketEnd(earlier, unit) }, months };
 };
@@ -71,6 +73,9 @@ function compared(window: QueryWindow, compare: MetricComparison, today: string)
     if (window === 'previous_month') {
         return wholePeriod(range.from, 'month', compare === 'previous' ? 1 : 12);
     }
+    if (window === 'previous_quarter') {
+        return wholePeriod(range.from, 'quarter', compare === 'previous' ? 3 : 12);
+    }
     if (window === 'previous_year') {
         return wholePeriod(range.from, 'year', 12);
     }
@@ -81,6 +86,9 @@ function compared(window: QueryWindow, compare: MetricComparison, today: string)
     }
     if (window === 'this_month') {
         return monthsBack(soFar, 1);
+    }
+    if (window === 'this_quarter') {
+        return monthsBack(soFar, 3);
     }
     if ('between' in window) {
         const days = daysIn(range);

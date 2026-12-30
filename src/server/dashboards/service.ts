@@ -54,6 +54,7 @@ import {
 import {
     blockingChecks,
     checkDashboardDefinition,
+    unsavedWindows,
     DASHBOARD_BLOCK_TYPES,
     DASHBOARD_LIMITS,
     DASHBOARDS_SCHEMA,
@@ -103,7 +104,13 @@ import {
     type ResolveContext,
     type SourceQuery,
 } from '@socio/shared/dashboards/resolve';
-import { specPath, type QuerySpec, type SpecProblem, type SpecValidation } from '@socio/shared/dataset-query/spec';
+import {
+    NAMED_WINDOWS,
+    specPath,
+    type QuerySpec,
+    type SpecProblem,
+    type SpecValidation,
+} from '@socio/shared/dataset-query/spec';
 
 import {
     draftsOnly,
@@ -789,8 +796,19 @@ export class Dashboards {
         return { ok: !problems.length, problems };
     }
 
-    /** What a save checks, `over` the metrics saved before: with the `metrics` flag a definition may name some. */
+    /** What a save checks, `over` the metrics saved before. */
     private async checked(
+        who: string | DataReader,
+        written: unknown,
+        over?: SaveOver,
+    ): Promise<(Savable & { ok: true }) | { ok: false; problems: SpecProblem[] }> {
+        const checked = await this.checkedParts(who, written, over);
+        const later = checked.ok ? unsavedWindows(checked.definition as DashboardDefinition) : [];
+        return later.length ? { ok: false, problems: later } : checked;
+    }
+
+    /** Its shape, its rules and its live fields: with the `metrics` flag a definition may name some. */
+    private async checkedParts(
         who: string | DataReader,
         written: unknown,
         over: SaveOver = {},
@@ -1546,6 +1564,7 @@ export class Dashboards {
             version: d.version,
             params: withoutValues(values, await this.withheld(who, d)),
             timeZone: dashboardTimeZone(def, ctx),
+            windows: NAMED_WINDOWS,
             blocks: metrics ? this.stillShown(def, blocks, await this.afterReads(who, d), dated) : blocks,
             checks,
             ...this.draftsOf(who, used),
