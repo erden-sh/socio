@@ -22,9 +22,10 @@ afterEach(async () => {
     }
 });
 
+const AT = '/api/erden/projects';
 const NEWEST = 3;
-const project = (revision: number): ErdenProject => ({
-    id: 'p1',
+const project = (revision: number, id = 'p1'): ErdenProject => ({
+    id,
     name: 'Acme words',
     namespace: 'https://example.com/words#',
     revision,
@@ -35,16 +36,18 @@ const project = (revision: number): ErdenProject => ({
     canEdit: false,
     files: { 'words.ttl': `# ${revision}` },
 });
+const WORD = { kind: 'class', name: 'A', file: 'a.ttl', also: [], kindOf: [], rules: [], moreRules: 0 };
+const wordsWith = (word: object | null) => ({
+    revision: 3,
+    words: { words: [word], rules: [], moreWords: 0, rest: false },
+});
 const answers: Record<string, unknown> = {
-    '/api/erden/projects': { projects: [project(NEWEST)] },
-    '/api/erden/projects?archived=true': { projects: [] },
-    '/api/erden/projects/p1': project(NEWEST),
-    '/api/erden/projects/p1?revision=1': project(1),
-    '/api/erden/projects/p1/saves': { saves: [{ revision: 3, savedByName: 'Ada', savedAt: 5 }] },
-    '/api/erden/projects/p1/words?revision=3': {
-        revision: 3,
-        words: { words: [], rules: [], moreWords: 0, rest: false },
-    },
+    [AT]: { projects: [project(NEWEST)] },
+    [`${AT}?archived=true`]: { projects: [] },
+    [`${AT}/p1`]: project(NEWEST),
+    [`${AT}/p1?revision=1`]: project(1),
+    [`${AT}/p1/saves`]: { saves: [{ revision: 3, savedByName: 'Ada', savedAt: 5 }] },
+    [`${AT}/p1/words?revision=3`]: wordsWith(WORD),
 };
 
 async function setup(directory?: string) {
@@ -52,12 +55,17 @@ async function setup(directory?: string) {
     const server = {
         offline: false,
         requests: [] as string[],
+        languages: [] as string[],
         gone: (_path: string) => false,
-        answers: { ...answers },
+        answers: { ...answers, [`${AT}/p10`]: project(NEWEST, 'p10') } as Record<string, unknown>,
     };
     const errors: unknown[] = [];
-    const fetch: AuthedFetch = async (path) => {
+    const fetch: AuthedFetch = async (path, init) => {
         server.requests.push(path);
+        const language = (init?.headers as Record<string, string> | undefined)?.['accept-language'];
+        if (language !== undefined) {
+            server.languages.push(language);
+        }
         if (server.offline) {
             throw new NetworkError(path);
         }
@@ -83,6 +91,7 @@ async function look<T>(item: BoundedItem<T>) {
     release();
     return item.state;
 }
+/** Every sort of copy, in the order of `answers`. */
 const all = (copies: ErdenProjectCopies): BoundedItem<unknown>[] => [
     copies.list(),
     copies.list(true),
@@ -112,7 +121,7 @@ describe('the Erden projects kept on the phone', () => {
         expect(await look(now!)).toMatchObject({ value: project(3), failed: true, fetchedAt: expect.any(Number) });
         expect((await look(save!)).value).toEqual(project(1));
         expect((await look(saves!)).value).toMatchObject([{ savedByName: 'Ada' }]);
-        expect((await look(words!)).value).toMatchObject({ revision: 3 });
+        expect((await look(words!)).value).toEqual(wordsWith(WORD));
         // Texts in another language were never read.
         expect(await look(again.copies.words('p1', 3, 'es-419'))).toMatchObject({ value: null, failed: true });
     });
@@ -127,48 +136,92 @@ describe('the Erden projects kept on the phone', () => {
         expect(server.requests.filter((path) => path.endsWith('/p1'))).toHaveLength(2);
     });
 
-    it('go with their project, and all of them with the flag', async () => {
+    it('ask for words in the language the app is read in, and name none for the rest', async () => {
         const { copies, server } = await setup();
-        server.answers['/api/erden/projects/p10'] = { ...project(3), id: 'p10' };
-        const other = () => copies.project('p10');
-        for (const item of [...all(copies), other()]) {
+        for (const item of [...all(copies), copies.words('p1', 3, 'es-419')]) {
             await look(item);
         }
-        server.gone = (path) => path.endsWith('/p1');
-        expect(await look(copies.project('p1'))).toMatchObject({ value: null, gone: true });
-        await copies.flush();
-        server.offline = true;
-        expect((await look(copies.saves('p1'))).value).toBeNull();
-        expect((await look(copies.save('p1', 1))).value).toBeNull();
-        expect((await look(other())).value).not.toBeNull();
-        expect((await look(copies.list())).value).toHaveLength(1);
+        expect(server.languages).toEqual(['en-US', 'es-419']);
+    });
 
-        server.offline = false;
-        server.gone = () => true;
-        const list = copies.list();
-        expect((await look(list)).gone).toBe(true);
+    it.each([
+        ['the project', 2],
+        ['a save', 3],
+        ['the saves', 4],
+        ['the words', 5],
+    ])('go with their project, also when %s says first that it is gone', async (_, asked) => {
+        const { copies, server } = await setup();
+        for (const item of [...all(copies), copies.project('p10')]) {
+            await look(item);
+        }
+        server.gone = (path) => path.startsWith(`${AT}/p1`) && !path.startsWith(`${AT}/p10`);
+        const now = copies.project('p1');
+        expect(await all(copies)[asked]!.refresh()).toMatchObject({ outcome: 'gone' });
+        await vi.waitFor(() => expect(now.state.gone).toBe(true));
         await copies.flush();
         server.offline = true;
-        expect((await look(other())).value).toBeNull();
-        // The list a screen holds takes the next answer, once the flag is back.
+        for (const item of all(copies).slice(2)) {
+            expect((await look(item)).value).toBeNull();
+        }
+        expect((await look(copies.project('p10'))).value).not.toBeNull();
+        expect((await look(copies.list())).value).toHaveLength(1);
+    });
+
+    it('lose only the save that isn’t there, when the project is', async () => {
+        const { copies, server } = await setup();
+        for (const item of all(copies)) {
+            await look(item);
+        }
+        server.gone = (path) => path.includes('/words');
+        expect(await copies.words('p1', 3, 'en-US').refresh()).toMatchObject({ outcome: 'gone' });
+        await vi.waitFor(() => expect(server.requests.at(-1)).toBe(`${AT}/p1`));
+        await copies.project('p1').refresh();
+        await copies.flush();
+        server.offline = true;
+        for (const item of all(copies).slice(0, 5)) {
+            expect((await look(item)).value).not.toBeNull();
+        }
+    });
+
+    it('all go when the feature is off, whatever was asked, and come back with it', async () => {
+        const { copies, server } = await setup();
+        for (const item of [...all(copies), copies.project('p10')]) {
+            await look(item);
+        }
+        const list = copies.list();
+        const leave = list.use();
+        server.gone = () => true;
+        await copies.saves('p1').refresh();
+        await vi.waitFor(() => expect(list.state.gone).toBe(true));
+        await copies.flush();
+        server.offline = true;
+        for (const item of [...all(copies).slice(1), copies.project('p10')]) {
+            expect((await look(item)).value).toBeNull();
+        }
+        // The list a screen holds takes the next answer.
         server.offline = false;
         server.gone = () => false;
         await list.refresh();
         expect(list.state).toMatchObject({ gone: false, value: [{ id: 'p1' }] });
+        leave();
     });
 
-    it('take no answer of another shape, and keep the copy', async () => {
+    it.each([
+        ['a project without its dates', 0, { projects: [{ id: 'p1', name: 'A', revision: 1 }] }],
+        ['a project without files', 2, { ...project(3), files: undefined }],
+        ['a file that is no text', 2, { ...project(3), files: { 'a.ttl': 1 } }],
+        ['a save by nobody said', 4, { saves: [{ revision: 1, savedAt: 1 }] }],
+        ['words of no save', 5, { words: null }],
+        ['no word', 5, wordsWith(null)],
+        ['a rule that isn’t there', 5, wordsWith({ ...WORD, rules: [{ rule: 0 }] })],
+        ['a word that isn’t there', 5, wordsWith({ ...WORD, kindOf: [{ text: 'B', word: 1 }] })],
+    ])('take no answer with %s, and keep the copy', async (_, which, body) => {
         const { copies, server, errors } = await setup();
-        for (const item of all(copies)) {
-            await look(item);
-        }
-        for (const path of Object.keys(answers)) {
-            server.answers[path] = { projects: [{}], saves: [{}], words: {}, id: 'p1', files: { a: 1 } };
-        }
-        for (const item of all(copies)) {
-            expect((await look(item)).value).not.toBeNull();
-        }
-        // All but the save, which isn't read again.
-        expect(errors).toHaveLength(5);
+        const item = all(copies)[which]!;
+        const { value } = await look(item);
+        expect(value).not.toBeNull();
+        server.answers[Object.keys(answers)[which]!] = body;
+        expect(await look(item)).toMatchObject({ value, failed: true });
+        expect(errors).toHaveLength(1);
     });
 });
