@@ -52,7 +52,7 @@ function line() {
         return mine;
     };
 }
-// Neither a check nor whoever reads a project's words keeps someone from saving.
+// Neither a check, with its notes and lines, nor whoever reads a project's words keeps someone from saving.
 const saves = line();
 const readings = line();
 
@@ -95,6 +95,16 @@ export async function filesPlaces(
         () => undefined,
     );
     return new Map(read && 'answer' in read ? read.answer : []);
+}
+
+/** Which of these names the files know (`known-names.ts`); nothing when this can't be read now. */
+export async function filesNames(
+    files: Record<string, string>,
+    names: readonly string[],
+    options: ReadOptions = {},
+): Promise<ReadonlySet<string> | undefined> {
+    const read = await readings(() => ask<string[]>({ files, names: [...names] }, options)).catch(() => undefined);
+    return read && 'answer' in read ? new Set(read.answer) : undefined;
 }
 
 /** The process, waiting for its files. `errors`: what becomes of what it prints as it fails. */

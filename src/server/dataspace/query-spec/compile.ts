@@ -85,6 +85,7 @@ import { identifier } from '../sql.js';
 
 import type { SpecField } from './check.js';
 import type { Dialect } from './dialect.js';
+import { ColumnNames } from './names.js';
 import { SQLITE } from './sqlite.js';
 
 export type SqlParam = string | number | null;
@@ -230,6 +231,8 @@ export interface Plan {
     timeName?: string;
     timeKind?: FieldKind;
     measures: PlanMeasure[];
+    /** The answer's column of each of them (aggregates). */
+    measureColumns?: string[];
     /** The display window (one entry, or none), or the comparison windows. */
     windows: PlanWindow[];
     comparison: boolean;
@@ -278,26 +281,32 @@ const LIST_KINDS: readonly FieldKind[] = ['multi_select', 'people', 'file'];
 const and = (parts: string[]) => (parts.length ? `(${parts.join(' AND ')})` : '1');
 const or = (parts: string[]) => (parts.length ? `(${parts.join(' OR ')})` : '0');
 
+/** What else a column is read as, and how that is named: `paid_on_day`. */
+type ReadAs = 'number' | 'day' | 'ms' | 'checked' | 'local_day';
+
 /**
  * The columns a spec reads, each named once in `q0` and read as the
  * kinds need in `q1` and `q2`.
  */
 class FieldRefs {
-    private used = new Map<string, { alias: string; needs: Set<'n' | 'd' | 'ms' | 'c' | 'ld'> }>();
+    private used = new Map<string, { alias: string; needs: Map<ReadAs, string> }>();
     constructor(
         private fields: Map<string, SpecField>,
         private d: Dialect,
         /** A column's base type (`baseColumnType`). */
         readonly typeOf: (name: string) => string,
         /** The type a column is cast to as it is read (`Dialect.wholeNumbers`). */
-        readonly castOf: (name: string) => string | undefined = () => undefined,
+        readonly castOf: (name: string) => string | undefined,
+        /** Its name in the statement, and those of the columns made of it. */
+        private names: ColumnNames,
+        private nameOf: (name: string) => string,
     ) {}
     private entry(name: string) {
         let e = this.used.get(name);
         if (!e) {
             // Checked: the field exists and `identifier()` takes its name.
             identifier(name, 'column');
-            e = { alias: `f${this.used.size}`, needs: new Set() };
+            e = { alias: this.nameOf(name), needs: new Map() };
             this.used.set(name, e);
         }
         return e;
@@ -305,21 +314,25 @@ class FieldRefs {
     raw(name: string) {
         return this.entry(name).alias;
     }
-    private need(name: string, what: 'n' | 'd' | 'ms' | 'c' | 'ld') {
+    private need(name: string, what: ReadAs): string {
         const e = this.entry(name);
-        e.needs.add(what);
-        if (what === 'ld') {
-            e.needs.add('ms');
+        let as = e.needs.get(what);
+        if (!as) {
+            if (what === 'local_day') {
+                this.need(name, 'ms');
+            }
+            as = this.names.claim(`${e.alias}_${what}`);
+            e.needs.set(what, as);
         }
-        return `${e.alias}_${what}`;
+        return as;
     }
-    num = (name: string) => this.need(name, 'n');
-    day = (name: string) => this.need(name, 'd');
+    num = (name: string) => this.need(name, 'number');
+    day = (name: string) => this.need(name, 'day');
     ms = (name: string) => this.need(name, 'ms');
-    checked = (name: string) => this.need(name, 'c');
+    checked = (name: string) => this.need(name, 'checked');
     /** A `datetime` field's calendar day in the spec's zone (or a `date` field's day). */
     localDay = (name: string) =>
-        this.fields.get(name)?.kind === 'datetime' ? this.need(name, 'ld') : this.need(name, 'd');
+        this.fields.get(name)?.kind === 'datetime' ? this.need(name, 'local_day') : this.need(name, 'day');
     /** `q0`'s, `q1`'s and `q2`'s columns. */
     layers(zoneOffset: (ms: string) => string) {
         const q0: string[] = [];
@@ -331,25 +344,31 @@ class FieldRefs {
             const cast = this.castOf(name);
             const column = `t.${identifier(name, 'column')}`;
             q0.push(`${cast ? `CAST(${column} AS ${cast})` : column} AS ${alias}`);
-            if (needs.has('ms')) {
+            const ms = needs.get('ms');
+            if (ms) {
                 const trimmed = d.instantText?.(`t.${identifier(name, 'column')}`);
+                const text = trimmed ? this.names.claim(`${alias}_text`) : alias;
                 if (trimmed) {
-                    q0.push(`${trimmed} AS ${alias}_s`);
+                    q0.push(`${trimmed} AS ${text}`);
                 }
-                q1.push(`${d.instantOf(alias, `${alias}_s`, type)} AS ${alias}_ms`);
+                q1.push(`${d.instantOf(alias, text, type)} AS ${ms}`);
             }
-            if (needs.has('n')) {
-                q1.push(`${d.numberOf(alias, type)} AS ${alias}_n`);
+            const number = needs.get('number');
+            if (number) {
+                q1.push(`${d.numberOf(alias, type)} AS ${number}`);
             }
-            if (needs.has('d')) {
-                q1.push(`${d.dayOf(alias, type)} AS ${alias}_d`);
+            const day = needs.get('day');
+            if (day) {
+                q1.push(`${d.dayOf(alias, type)} AS ${day}`);
             }
-            if (needs.has('c')) {
-                q1.push(`${d.checkedOf(alias, type)} AS ${alias}_c`);
+            const checked = needs.get('checked');
+            if (checked) {
+                q1.push(`${d.checkedOf(alias, type)} AS ${checked}`);
             }
-            if (needs.has('ld')) {
+            const localDay = needs.get('local_day');
+            if (localDay) {
                 q2.push(
-                    `CASE WHEN ${alias}_ms IS NOT NULL THEN ${d.localDay(`${alias}_ms + ${zoneOffset(`${alias}_ms`)}`)} END AS ${alias}_ld`,
+                    `CASE WHEN ${ms} IS NOT NULL THEN ${d.localDay(`${ms} + ${zoneOffset(ms!)}`)} END AS ${localDay}`,
                 );
             }
         }
@@ -376,6 +395,8 @@ class Compiler {
     private q3: string[] = [];
     /** A grouping by element (`each`): `qe`, `q3` with a row per element, holds its key. */
     private each?: { alias: string; raw: string; type: string };
+    /** Each measure's columns: a row's value and whether it takes the row, their total, and the measure. */
+    private readonly columns: ReadonlyArray<Record<'result' | 'value' | 'taken' | 'total', string>>;
     private span: { from: number; to: number } = { from: -Infinity, to: Infinity };
 
     constructor(private input: CompileInput) {
@@ -394,11 +415,16 @@ class Compiler {
                 return [c.name, cast ? 'INTEGER' : baseColumnType(c.type)];
             }),
         );
+        const names = new ColumnNames();
+        // The table's own first: what is made of them gives way.
+        const columns = new Map([...input.fields.keys()].map((name) => [name, names.claim(name)]));
         this.refs = new FieldRefs(
             input.fields,
             this.d,
             (name) => types.get(name) ?? 'TEXT',
             (name) => casts.get(name),
+            names,
+            (name) => columns.get(name) ?? names.claim(name),
         );
         this.segments = specSegments(this.spec);
         const behind = input.figure?.behind?.measures;
@@ -406,6 +432,12 @@ class Compiler {
         for (const m of this.measures) {
             this.byName.set(m.name, m);
         }
+        this.columns = this.measures.map(({ name }) => ({
+            result: names.claim(name),
+            value: names.claim(`${name}_value`),
+            taken: names.claim(`in_${name}`),
+            total: names.claim(`${name}_total`),
+        }));
     }
 
     private field(name: string): SpecField {
@@ -1059,14 +1091,15 @@ class Compiler {
         const exact = measures.map((m, i) => {
             const sums = m.field && m.op !== 'count' && m.op !== 'count_distinct';
             const digits = sums && d.exactOf?.(this.refs.raw(m.field!), this.refs.typeOf(m.field!));
-            return sums ? digits || `c_val${i}` : '1';
+            return sums ? digits || this.columns[i]!.value : '1';
         });
-        const taken = measures.map((_, i) => and([`c_in${i}`, ...(verified ? [`c_ok${i}`] : [])]));
-        const brings = or(measures.map((_, i) => and([taken[i]!, `c_val${i} IS NOT NULL`])));
+        const taken = measures.map((_, i) => and([this.columns[i]!.taken, ...(verified ? [`c_ok${i}`] : [])]));
+        const brings = or(measures.map((_, i) => and([taken[i]!, `${this.columns[i]!.value} IS NOT NULL`])));
         const [only] = measures;
         const extreme = measures.length === 1 && (only!.op === 'min' || only!.op === 'max') ? only!.op : undefined;
-        // By the amount as it is stored where `c_val0` rounds it: `q4`'s own column, not the rounded one shown under its name.
-        const amount = extreme && exact[0] !== 'c_val0' ? `q4.${this.refs.raw(only!.field!)}` : 'c_val0';
+        // By the amount as it is stored where `value` rounds it: `q4`'s own column, not the rounded one shown under its name.
+        const { value } = this.columns[0]!;
+        const amount = extreme && exact[0] !== value ? `q4.${this.refs.raw(only!.field!)}` : value;
         const keys = this.keyColumns();
         // An analytical table's rows have no key, and numbering them all would only cost time.
         const key = keys.length ? keys.map((_, i) => `k${i}`) : d.engine === 'sqlite' ? ['k0'] : [];
@@ -1090,7 +1123,7 @@ class Compiler {
             ...this.shownColumns(shown),
             ...measures.flatMap((_, i) => [
                 `CASE WHEN ${taken[i]} THEN 1 ELSE 0 END AS c_y${i}`,
-                `CASE WHEN ${taken[i]} AND c_val${i} IS NOT NULL THEN ${exact[i]} END AS c_a${i}`,
+                `CASE WHEN ${taken[i]} AND ${this.columns[i]!.value} IS NOT NULL THEN ${exact[i]} END AS c_a${i}`,
             ]),
             ...(apart ? ['c_n', 'c_c'] : []),
         ];
@@ -1245,13 +1278,13 @@ class Compiler {
 
     /**
      * The column another measure reads a measure from: a base measure's
-     * aggregate (`c_m<n>`, or its verified part `c_v<n>` when any rows
-     * are checked), any other measure's own column (`c_r<n>`).
+     * aggregate (its `total`, or its verified part `c_v<n>` when any rows
+     * are checked), any other measure's own column (its `result`).
      */
     private inputCol(name: string): string {
         const m = this.byName.get(name)!;
         const i = this.measures.indexOf(m);
-        return 'op' in m ? (this.hasVerified() ? `c_v${i}` : `c_m${i}`) : `c_r${i}`;
+        return 'op' in m ? (this.hasVerified() ? `c_v${i}` : this.columns[i]!.total) : this.columns[i]!.result;
     }
     /** A derived measure's arithmetic over its inputs' columns: each one named once, never inlined. */
     private exprSql(e: MeasureExpr, zeroFilled = false): string {
@@ -1337,7 +1370,7 @@ class Compiler {
         return level;
     }
     /**
-     * `from` with every measure's column `c_r<n>`, one subquery per level,
+     * `from` with every measure's own column (`result`), one subquery per level,
      * so each measure is computed once and a measure that reads another
      * reads its column: the statement grows with the spec, not with how
      * often measures refer to each other. Base measures show every row,
@@ -1349,7 +1382,9 @@ class Compiler {
         options: { base: 'all' | 'verified'; running?: (of: string, m: RunningMeasure) => string },
     ): string {
         const base = this.measures.flatMap((m, i) =>
-            'op' in m ? [`${options.base === 'verified' ? `c_v${i}` : `c_m${i}`} AS c_r${i}`] : [],
+            'op' in m
+                ? [`${options.base === 'verified' ? `c_v${i}` : this.columns[i]!.total} AS ${this.columns[i]!.result}`]
+                : [],
         );
         let sql = `SELECT ${['*', ...base].join(', ')} FROM ${from}`;
         const levels = this.measures.map((m) => this.levelOf(m.name));
@@ -1359,9 +1394,11 @@ class Compiler {
                     return [];
                 }
                 if ('running' in m) {
-                    return [`${options.running ? options.running(this.inputCol(m.running.of), m) : 'NULL'} AS c_r${i}`];
+                    return [
+                        `${options.running ? options.running(this.inputCol(m.running.of), m) : 'NULL'} AS ${this.columns[i]!.result}`,
+                    ];
                 }
-                return [`${this.derivedSql(m)} AS c_r${i}`];
+                return [`${this.derivedSql(m)} AS ${this.columns[i]!.result}`];
             });
             sql = `SELECT ${['*', ...cols].join(', ')} FROM (${sql})`;
         }
@@ -1373,7 +1410,7 @@ class Compiler {
         return this.d.bucketPlace(b, this.b.bind(first), bucket);
     }
 
-    /** The aggregates of each base measure (`c_m`), its verified part (`c_v`) and its excluded part (`c_x`). */
+    /** The aggregates of each base measure (`total`), its verified part (`c_v`) and its excluded part (`c_x`). */
     private baseAggregates(inWindow: string, empty: boolean): string[] {
         const out: string[] = [];
         const verified = this.hasVerified();
@@ -1381,8 +1418,8 @@ class Compiler {
             if (!('op' in m)) {
                 return;
             }
-            const value = `c_val${i}`;
-            const flag = `c_in${i}`;
+            const value = this.columns[i]!.value;
+            const flag = this.columns[i]!.taken;
             const agg = (extra: string) => {
                 const when = and([inWindow, flag, ...(extra ? [extra] : [])].filter((p) => p !== '1'));
                 switch (m.op) {
@@ -1397,7 +1434,7 @@ class Compiler {
                         return `${m.op}(CASE WHEN ${when} THEN ${value} END)`;
                 }
             };
-            out.push(`${empty ? 'NULL' : agg('')} AS c_m${i}`);
+            out.push(`${empty ? 'NULL' : agg('')} AS ${this.columns[i]!.total}`);
             if (verified) {
                 out.push(`${empty ? 'NULL' : agg(`c_ok${i}`)} AS c_v${i}`);
                 out.push(`${empty ? 'NULL' : agg(`NOT c_ok${i}`)} AS c_x${i}`);
@@ -1433,8 +1470,8 @@ class Compiler {
                     value = this.refs.ms(m.field);
                 }
             }
-            this.q3.push(`${value} AS c_val${i}`);
-            this.q3.push(`${m.where ? this.filter(m.where) : '1'} AS c_in${i}`);
+            this.q3.push(`${value} AS ${this.columns[i]!.value}`);
+            this.q3.push(`${m.where ? this.filter(m.where) : '1'} AS ${this.columns[i]!.taken}`);
             if (verified) {
                 const ok = and([source, ...(m.verified ? [this.filter(m.verified)] : [])].filter((p) => p !== '1'));
                 this.q3.push(`${ok} AS c_ok${i}`);
@@ -1502,7 +1539,7 @@ class Compiler {
         const blocks: string[] = [];
         const selects: string[] = [];
         // The union's columns, in order.
-        const measureCols = this.measures.map((_, i) => `c_r${i}`);
+        const measureCols = this.measures.map((_, i) => this.columns[i]!.result);
         const baseIdx = this.measures.flatMap((m, i) => ('op' in m ? [i] : []));
         const extra = [
             ...(verified ? ['c_unv', ...baseIdx.map((i) => `c_x${i}`)] : []),
@@ -1513,7 +1550,7 @@ class Compiler {
             columns()
                 .map((c) => `${values[c] ?? 'NULL'} AS ${c}`)
                 .join(', ');
-        const measureValues = Object.fromEntries(this.measures.map((_, i) => [`c_r${i}`, `c_r${i}`]));
+        const measureValues = Object.fromEntries(measureCols.map((name) => [name, name]));
         // Filling an open-ended calendar past the cap is refused when shaped, never cut short.
         const openFill = !!bucket && spec.fill !== false && windows.some((w) => !w.range);
         if (openFill) {
@@ -1551,8 +1588,17 @@ class Compiler {
             );
             let filled = `a${j}`;
             if (bucket) {
+                /** Those that are 0 where there are no rows. */
+                const counts = new Set([
+                    'c_unv',
+                    ...this.measures.flatMap((m, i) =>
+                        'op' in m && (m.op === 'count' || m.op === 'count_distinct')
+                            ? [this.columns[i]!.total, `c_v${i}`, `c_x${i}`]
+                            : [],
+                    ),
+                ]);
                 const aggCols = this.measures.flatMap((m, i) =>
-                    'op' in m ? [`c_m${i}`, ...(verified ? [`c_v${i}`, `c_x${i}`] : [])] : [],
+                    'op' in m ? [this.columns[i]!.total, ...(verified ? [`c_v${i}`, `c_x${i}`] : [])] : [],
                 );
                 if (verified) {
                     aggCols.push('c_unv');
@@ -1576,10 +1622,7 @@ class Compiler {
                     const last = display ? this.b.bind(display.to) : `(SELECT max(c_b) FROM a${j})`;
                     blocks.push(this.d.calendar(`c${j}`, first, last, bucket, MAX_BUCKETS));
                     const zeroed = (col: string) => {
-                        const i = Number(col.replace(/^c_[mvx]/, ''));
-                        const m = this.measures[i];
-                        const count = !!m && 'op' in m && (m.op === 'count' || m.op === 'count_distinct');
-                        return col === 'c_unv' || count ? `coalesce(a.${col}, 0) AS ${col}` : `a.${col} AS ${col}`;
+                        return counts.has(col) ? `coalesce(a.${col}, 0) AS ${col}` : `a.${col} AS ${col}`;
                     };
                     inWindow = `SELECT ${['c.c_b AS c_b', 'c.c_i AS c_i', ...g.map((x) => `k.${x}`), ...aggCols.map(zeroed)].join(', ')} FROM c${j} c CROSS JOIN (${g.length ? `SELECT DISTINCT ${g.join(', ')} FROM a${j}` : 'SELECT 1'}) k LEFT JOIN a${j} a ON a.c_b = c.c_b${g.map((x) => ` AND ${this.d.same(`a.${x}`, `k.${x}`)}`).join('')}`;
                 }
@@ -1645,7 +1688,9 @@ class Compiler {
                                   ? '0'
                                   : 'NULL',
                         ...Object.fromEntries(g.filter((x) => by.includes(x)).map((x) => [x, `z.${x}`])),
-                        ...Object.fromEntries(this.measures.map((_, i) => [`c_r${i}`, `z.c_r${i}`])),
+                        ...Object.fromEntries(
+                            this.measures.map((_, i) => [this.columns[i]!.result, `z.${this.columns[i]!.result}`]),
+                        ),
                         ...(verified
                             ? {
                                   c_unv: 'z.c_unv',
@@ -1685,7 +1730,7 @@ class Compiler {
                 return groups[gi]!.order(`c_g${gi}`, desc);
             }
             const mi = this.measures.findIndex((m) => m.name === name);
-            const key = comparison ? `c_s${mi}` : `c_r${mi}`;
+            const key = comparison ? `c_s${mi}` : this.columns[mi]!.result;
             return [`(${key} IS NULL) ${empty === 'first' ? 'DESC' : ''}`.trim(), `${key}${desc}`];
         };
         for (const s of spec.sort ?? []) {
@@ -1703,7 +1748,7 @@ class Compiler {
                   const part = [...(bucket ? ['c_i'] : []), ...g];
                   return mi >= 0
                       ? [
-                            `max(CASE WHEN c_w = 0 THEN c_r${mi} END) OVER (PARTITION BY c_kind${part.map((p) => `, ${p}`).join('')}) AS c_s${mi}`,
+                            `max(CASE WHEN c_w = 0 THEN ${this.columns[mi]!.result} END) OVER (PARTITION BY c_kind${part.map((p) => `, ${p}`).join('')}) AS c_s${mi}`,
                         ]
                       : [];
               })
@@ -1725,6 +1770,7 @@ class Compiler {
                 groups: groups.map(({ order: _, ...grp }) => grp),
                 ...(bucket ? { bucket, timeName: timeNames[0], timeKind: 'date' as FieldKind } : {}),
                 measures: this.measures.map((m) => this.measurePlan(m)),
+                measureColumns: measureCols,
                 windows,
                 comparison,
                 totals: !!spec.totals,
