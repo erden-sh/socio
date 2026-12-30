@@ -26,7 +26,6 @@ import {
     readAt,
     type ShownRun,
 } from '@socio/shared/dashboards/kept';
-import { FIRST_RANGE } from '@socio/shared/dashboards/metric-block';
 import { paramQueryKey, paramsFromQuery, paramsToQuery } from '@socio/shared/dashboards/params';
 import { checksOtherDates, onlyRangeDiffers, RANGE_PARAM, rangeParam } from '@socio/shared/dashboards/range';
 import { blockSource, type ParamValue, type ParamValues } from '@socio/shared/dashboards/resolve';
@@ -277,6 +276,12 @@ function OpenDashboard({ id }: { id: string }) {
         );
         return { ...defaults, ...paramsFromQuery(def, Object.fromEntries(search.entries())) };
     }, [def, search]);
+    /** The dates in the link: none while the dashboard's own are shown. */
+    const linkedRange = useMemo(
+        () =>
+            def && (paramsFromQuery(def, Object.fromEntries(search.entries()))[RANGE_PARAM] as QueryWindow | undefined),
+        [def, search],
+    );
     // A parameter the definition keeps in the link takes no local choice, even one made
     // before a newer definition moved it there.
     const own = useMemo(
@@ -862,7 +867,7 @@ function OpenDashboard({ id }: { id: string }) {
                     <AddBlock
                         dashboardId={id}
                         open={adding}
-                        range={(run?.params[RANGE_PARAM] ?? params[RANGE_PARAM] ?? FIRST_RANGE) as QueryWindow}
+                        chosenRange={linkedRange}
                         timeZone={run?.timeZone}
                         onClose={() => setAdding(false)}
                         onAdded={(block) => {

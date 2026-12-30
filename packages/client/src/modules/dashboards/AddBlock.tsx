@@ -9,7 +9,7 @@ import {
     type DashboardValidation,
 } from '@socio/shared/dashboards/api';
 import type { DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
-import { versionOn, type AddedBlock, type WrittenDashboard } from '@socio/shared/dashboards/metric-block';
+import { FIRST_RANGE, versionOn, type AddedBlock, type WrittenDashboard } from '@socio/shared/dashboards/metric-block';
 import { rangeParam } from '@socio/shared/dashboards/range';
 import type { QueryWindow, SpecProblem } from '@socio/shared/dataset-query/spec';
 import type { MetricSummary } from '@socio/shared/metrics/api';
@@ -41,8 +41,9 @@ interface Picked {
 export interface AddBlockProps {
     dashboardId: string;
     open: boolean;
-    /** The dates the page shows its figures for, and the zone its days are in, once it is known. */
-    range: QueryWindow;
+    /** The dates chosen on the page, when they aren't the dashboard's own. */
+    chosenRange: QueryWindow | undefined;
+    /** The zone the page's days are in, once it is known. */
     timeZone: string | undefined;
     onClose: () => void;
     /** It was saved with the block of this name. */
@@ -88,13 +89,13 @@ function WordedAddBlock({ open, onClose, ...props }: AddBlockProps) {
     );
 }
 
-function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlockProps, 'open'>) {
+function Steps({ dashboardId, chosenRange, timeZone, onClose, onAdded }: Omit<AddBlockProps, 'open'>) {
     const { t } = useTranslation(['dashboards.add', 'dashboards']);
     const errorText = useErrorText(['dashboards']);
     const [dashboard, setDashboard] = useState<Dashboard>();
     const [failure, setFailure] = useState<unknown>();
     /** What keeps the dashboard from being saved as it is, so with anything added too. */
-    const [stuck, setStuck] = useState<SpecProblem[]>();
+    const [stuck, setStuck] = useState<{ version: number; problems: SpecProblem[] }>();
     const [tries, setTries] = useState(0);
     const [picked, setPicked] = useState<Picked>();
     const [busy, setBusy] = useState(false);
@@ -124,12 +125,12 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
                     return;
                 }
                 // Someone who can't read all its data can't save it: said before they choose anything.
-                const open = () => !ended.signal.aborted && setDashboard(answer.dashboard);
+                const open = () => !ended.signal.aborted && setDashboard((newer) => newer ?? answer.dashboard);
                 const late = setTimeout(open, CHECK_WAIT_MS);
                 void check(answer.dashboard.definition as WrittenDashboard).then((problems) => {
                     clearTimeout(late);
                     if (!ended.signal.aborted && problems?.length) {
-                        setStuck(problems);
+                        setStuck({ version: answer.dashboard.version, problems });
                     }
                     open();
                 });
@@ -190,6 +191,8 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
     };
 
     const def = dashboard?.definition as WrittenDashboard | undefined;
+    // The page's own may be older than this dashboard, which is what a save changes.
+    const range = chosenRange ?? (def && rangeParam(def)?.default) ?? FIRST_RANGE;
     const go = (to: Picked | undefined) => {
         setPicked(to);
         setRefused(undefined);
@@ -227,14 +230,14 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
                         {t('dashboards:page.retry')}
                     </Button>
                 </div>
-            ) : stuck ? (
+            ) : stuck && stuck.version === dashboard?.version ? (
                 <div role="alert" className="grid gap-2 text-sm" data-slot="add-block-stuck">
-                    {stuck.some(({ code }) => code === 'metric_unread') ? (
+                    {stuck.problems.some(({ code }) => code === 'metric_unread') ? (
                         <p>{t('dashboards.add:stuck.unread')}</p>
                     ) : (
                         <>
                             <p>{t('dashboards.add:stuck.problems')}</p>
-                            <Problems problems={stuck} />
+                            <Problems problems={stuck.problems} />
                         </>
                     )}
                 </div>
