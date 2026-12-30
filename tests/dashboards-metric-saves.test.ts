@@ -1067,6 +1067,62 @@ describe('someone who can open it but not read its metrics’ data', () => {
         return { ...f, id: saved.dashboard.id };
     };
 
+    it('gets none of the controls that only such blocks use, nor their values, and neither does an agent', async () => {
+        const f = await world();
+        const choice = (name: string) => ({
+            ...{ name, label: `The ${name}`, kind: 'choice', default: `${name}_code` },
+            choices: [
+                { value: `${name}_code`, label: 'West' },
+                { value: `${name}_code_2`, label: 'East' },
+            ],
+        });
+        const filter = (name: string) => ({ field: 'region', op: 'is', value: { $param: name } });
+        const window = { $param: 'dates' };
+        const definition = {
+            ...both,
+            parameters: [
+                choice('area'),
+                choice('unit'),
+                { name: 'dates', label: 'Dates', kind: 'window', default: 'previous_month' },
+            ],
+            blocks: {
+                refunds: tiles({ window, metric: 'refunds', filter: filter('area') }, 'refunds'),
+                trend: {
+                    ...{
+                        type: 'bar',
+                        title: 'Trend',
+                        x: 'date',
+                        xLabel: 'Day',
+                        series: [{ column: 'refunds', label: 'Refunds' }],
+                    },
+                    query: { window, metric: 'refunds', bucket: 'day', filter: filter('unit') },
+                },
+                rate: both.blocks.rate,
+            },
+            layout: { rows: [{ blocks: ['refunds', 'trend', 'rate'] }] },
+        };
+        f.db.prepare('UPDATE dashboards SET definition=? WHERE id=?').run(JSON.stringify(definition), f.id);
+        f.editors.delete('bob');
+        const names = (one: unknown) => (one as typeof definition).parameters.map(({ name }) => name);
+        const { answer } = await f.dashboards.read('bob', f.id);
+        const seen = await f.dashboards.shown('bob', answer.dashboard, false);
+        const whole = await f.dashboards.shown('bob', answer.dashboard, true);
+        const written = await f.dashboards.written('bob', answer.dashboard);
+        for (const form of [seen.definition, whole.definition, written]) {
+            expect(names(form)).toEqual(['dates']);
+        }
+        const drawn = readDashboardDefinition(seen.definition)!;
+        expect(Object.values(drawn.blocks).map(({ type }) => type)).toEqual(['tiles', 'bar', 'tiles']);
+        const run = await f.dashboards.run('bob', f.id, { params: { area: 'area_code' } });
+        expect(run.params).toEqual({ dates: 'previous_month' });
+        const state = await f.dashboards.saveState('bob', f.id, { params: { area: 'area_code' } });
+        expect(JSON.stringify([seen, whole, written, run, state])).not.toMatch(/_code|The (area|unit)|West/);
+        // Its author has them all.
+        const own = (await f.dashboards.read('alice', f.id)).answer.dashboard;
+        expect(names((await f.dashboards.shown('alice', own, false)).definition)).toHaveLength(3);
+        expect(Object.keys((await f.dashboards.run('alice', f.id, {})).params)).toHaveLength(3);
+    });
+
     it('gets what each means, whose it is and which version, and nothing of how or over what it is worked out', async () => {
         const f = await world();
         const { answer } = await f.dashboards.read('bob', f.id);

@@ -1,3 +1,5 @@
+import { defaultParams, isSwitch, usedParams, type ParamValues } from '@socio/shared/dashboards/resolve';
+
 /**
  * A stored definition for someone who can open the dashboard but reads only
  * some of its data. How a block over the rest is worked out says things of that
@@ -168,3 +170,67 @@ const readsClosed = (value: unknown, closed: ReadonlySet<string>): boolean =>
         : isObject(value) &&
           ((typeof value.source === 'string' && closed.has(value.source)) ||
               Object.values(value).some((inner) => readsClosed(inner, closed)));
+
+/** `value` with each switch by one of `names` as it is with that control's default. */
+function settled(value: unknown, names: ReadonlySet<string>, defaults: ParamValues): unknown {
+    if (Array.isArray(value)) {
+        return value.map((item) => settled(item, names, defaults));
+    }
+    if (!isObject(value)) {
+        return value;
+    }
+    if (isSwitch(value) && names.has(value.$switch) && isObject(value.cases)) {
+        const chosen = String(defaults[value.$switch]);
+        return settled(Object.hasOwn(value.cases, chosen) ? value.cases[chosen] : undefined, names, defaults);
+    }
+    return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, settled(inner, names, defaults)]));
+}
+
+type Controlled = { parameters?: unknown; blocks: Record<string, unknown>; checks?: unknown };
+const isControlled = (value: unknown): value is Controlled =>
+    isObject(value) && isObject(value.blocks) && Array.isArray(value.parameters);
+
+/** `definition` with the switches by `names` settled in its `locked` blocks (`LockedForm.locked`). */
+const settledIn = <T extends Controlled>(definition: T, locked: readonly string[], names: ReadonlySet<string>): T => {
+    const defaults = defaultParams(definition as Parameters<typeof defaultParams>[0]);
+    const blocks = Object.entries(definition.blocks).map(([name, block]) => {
+        if (locked.includes(name)) {
+            return [name, settled(block, names, defaults)];
+        }
+        return locked.includes(`${name}.detail`) && isObject(block)
+            ? [name, { ...block, detail: settled(block.detail, names, defaults) }]
+            : [name, block];
+    });
+    return { ...definition, blocks: Object.fromEntries(blocks) };
+};
+
+/**
+ * The controls above a dashboard that only its locked blocks and checks use, by
+ * name: their choices are values of the data this person can't read. `shown` is
+ * what they get of `whole`. A control something else uses stays, and so do the
+ * dates a locked block is over.
+ */
+export function lockedControls(whole: unknown, shown: unknown, locked: readonly string[]): ReadonlySet<string> {
+    if (!isControlled(whole) || !isControlled(shown)) {
+        return new Set();
+    }
+    const used = usedParams([whole.blocks, whole.checks]);
+    const rest = settledIn(shown, locked, used);
+    const left = usedParams([rest.blocks, rest.checks]);
+    return new Set([...used].filter((name) => !left.has(name)));
+}
+
+/** `shown` without the controls in `names`. */
+export function withoutControls<T>(shown: T, locked: readonly string[], names: ReadonlySet<string>): T {
+    if (!names.size || !isControlled(shown)) {
+        return shown;
+    }
+    const parameters = (shown.parameters as unknown[]).filter(
+        (one) => !(isObject(one) && typeof one.name === 'string' && names.has(one.name)),
+    );
+    return { ...settledIn(shown, locked, names), parameters };
+}
+
+/** A person's values without those of the controls in `names`. */
+export const withoutValues = (values: ParamValues, names: ReadonlySet<string>): ParamValues =>
+    names.size ? Object.fromEntries(Object.entries(values).filter(([name]) => !names.has(name))) : values;

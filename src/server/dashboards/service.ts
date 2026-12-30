@@ -127,7 +127,7 @@ import {
     type StoredDashboardSummary,
 } from './domain/repositories.js';
 import { explainedWords, explainedRows, explainFigure, readsBehind } from './explain.js';
-import { lockedForm, type LockedForm } from './locked.js';
+import { lockedControls, lockedForm, withoutControls, withoutValues, type LockedForm } from './locked.js';
 import { readMetrics, type MetricReading, type MetricRun, type MetricRuns, type NotRun } from './metric-reads.js';
 import {
     authored,
@@ -175,7 +175,17 @@ const asWritten = (
     { canEdit, definition }: DashboardResponse['dashboard'],
     open: LockedForm,
     reading: MetricReading | undefined,
-) => (canEdit ? definition : reading?.locked.length ? reading.told : open.definition);
+) =>
+    canEdit
+        ? definition
+        : withoutControls(toldOf(open, reading), lockedOf(open, reading), controlsOf(definition, open, reading));
+
+/** What a reader gets of a definition, whoever may change it, before its controls. */
+const toldOf = (open: LockedForm, reading: MetricReading | undefined) =>
+    reading?.locked.length ? reading.told : open.definition;
+const lockedOf = (open: LockedForm, reading: MetricReading | undefined) => [...open.locked, ...(reading?.locked ?? [])];
+const controlsOf = (definition: unknown, open: LockedForm, reading: MetricReading | undefined) =>
+    lockedControls(definition, toldOf(open, reading), lockedOf(open, reading));
 
 /** Why a person may not move a dashboard. */
 const MOVE_REFUSED: Record<DashboardMove, string> = {
@@ -555,10 +565,11 @@ export class Dashboards {
         const d = await this.visible(reader, id);
         const state = await this.ports.repo.state(id, reader.userId);
         const summary = this.summary(reader, d);
+        const params = state && withoutValues(state.params, await this.withheld(who, d));
         // The state by its content, not its time: two saves in one millisecond still differ.
         const stateTag = state
             ? createHash('sha256')
-                  .update(JSON.stringify([state.params, state.open]))
+                  .update(JSON.stringify([params, state.open]))
                   .digest('base64url')
                   .slice(0, 16)
             : '-';
@@ -574,7 +585,7 @@ export class Dashboards {
             answer: {
                 schema: DASHBOARDS_SCHEMA,
                 dashboard,
-                state: state ? { params: state.params, open: state.open } : null,
+                state: state && params ? { params, open: state.open } : null,
             },
             etag,
         };
@@ -593,7 +604,7 @@ export class Dashboards {
         const { definition } = dashboard;
         const open = this.opened(readerOf(userId), dashboard);
         const reading = await this.reading(userId, open.definition, this.answered.get(dashboard));
-        const locked = whole && dashboard.canEdit ? [] : [...open.locked, ...(reading?.locked ?? [])];
+        const locked = whole && dashboard.canEdit ? [] : lockedOf(open, reading);
         const unrecorded =
             reading && this.hasMetrics(userId)
                 ? await this.ports.metrics!.unrecorded(
@@ -604,7 +615,15 @@ export class Dashboards {
                       ),
                   )
                 : [];
-        const shown = whole ? asWritten(dashboard, open, reading) : readerForm(reading?.drawn ?? open.definition);
+        const shown = whole
+            ? asWritten(dashboard, open, reading)
+            : readerForm(
+                  withoutControls(
+                      reading?.drawn ?? open.definition,
+                      locked,
+                      dashboard.canEdit ? new Set() : controlsOf(definition, open, reading),
+                  ),
+              );
         return shown === definition && !reading
             ? dashboard
             : {
@@ -639,8 +658,22 @@ export class Dashboards {
     }
 
     /** An answered dashboard's definition without how it reads data the reader can't (`lockedForm`): whole to who may change it. */
-    private opened(reader: DataReader, { canEdit, definition }: DashboardResponse['dashboard']): LockedForm {
+    private opened(
+        reader: DataReader,
+        { canEdit, definition }: Pick<DashboardResponse['dashboard'], 'canEdit' | 'definition'>,
+    ): LockedForm {
         return canEdit ? { definition, locked: [] } : lockedForm(definition, this.datasetsOf(reader));
+    }
+
+    /** The controls of `d` that a reader doesn't get (`lockedControls`), nor their values. */
+    private async withheld(who: string | DataReader, d: StoredDashboard): Promise<ReadonlySet<string>> {
+        const { canEdit } = this.summary(who, d);
+        const { definition } = d;
+        if (canEdit || !(definition as { parameters?: unknown[] }).parameters?.length) {
+            return new Set();
+        }
+        const open = this.opened(readerOf(who), { canEdit, definition });
+        return controlsOf(definition, open, await this.reading(who, open.definition, d.metrics));
     }
 
     /** A definition's metrics for who may open its dashboard; undefined without any. */
@@ -1376,19 +1409,24 @@ export class Dashboards {
             }
             return Object.fromEntries(open);
         };
+        const withheld = await this.withheld(userId, d);
+        /** What the person chose, and what they had chosen of the controls they don't get now: no answer says it. */
+        const chosen = (before: ParamValues = {}, asked: Record<string, unknown>) => ({
+            ...withoutValues(rememberedParams(def, resolveParams(def, before, asked)), withheld),
+            ...Object.fromEntries(Object.entries(before).filter(([name]) => withheld.has(name))),
+        });
         // Merged with the state before inside the write, so a person's
         // concurrent saves (open rows here, a parameter there) don't undo each other.
-        return this.ports.repo.updateState(
+        const saved = await this.ports.repo.updateState(
             id,
             userId,
             (before) => ({
-                params: body.params
-                    ? rememberedParams(def, resolveParams(def, before?.params, body.params))
-                    : (before?.params ?? {}),
+                params: body.params ? chosen(before?.params, body.params) : (before?.params ?? {}),
                 open: openAfter(before?.open ?? {}),
             }),
             this.now(),
         );
+        return { ...saved, params: withoutValues(saved.params, withheld) };
     }
 
     // Runs ---------------------------------------------------------------------
@@ -1442,7 +1480,7 @@ export class Dashboards {
         return {
             schema: DASHBOARDS_SCHEMA,
             version: d.version,
-            params: values,
+            params: withoutValues(values, await this.withheld(who, d)),
             timeZone: dashboardTimeZone(def, ctx),
             blocks: metrics ? this.stillShown(def, blocks, await this.afterReads(who, d), dated) : blocks,
             checks,
