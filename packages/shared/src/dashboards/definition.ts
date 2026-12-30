@@ -40,12 +40,14 @@ import { ianaTimeZone } from '../time-zone.js';
 
 import {
     blockQueryProblems,
+    blockSource,
     checkQuery,
     checkSideNames,
     sharedBlock,
     uniqueProblems,
     type SourceQuery,
 } from './resolve.js';
+import { AUTO_STEP, isAutoStep } from './steps.js';
 
 /**
  * The definition's schema version. Additive changes (a new optional
@@ -641,10 +643,12 @@ export function dashboardDefinitionJsonSchema(
     const json = z.toJSONSchema(definition, {
         unrepresentable: 'any',
         io: 'input',
-        // What a save accepts (`unsavedWindows`), which is less than what is read.
+        // What a save accepts (`notSavedYet`), which is less than what is read.
         override: ({ jsonSchema }) => {
             if (jsonSchema.enum && NAMED_WINDOWS.every((name) => jsonSchema.enum!.includes(name))) {
                 jsonSchema.enum = [...SAVED_WINDOWS];
+            } else if (jsonSchema.enum?.includes(AUTO_STEP)) {
+                jsonSchema.enum = [...DATE_BUCKETS];
             }
         },
     }) as {
@@ -727,11 +731,11 @@ const NOT_SAVED: readonly unknown[] = NAMED_WINDOWS.filter(
 );
 
 /**
- * The windows of a valid definition that are run but not saved yet: the release before, which a
+ * The windows and steps of a valid definition that are run but not saved yet: the release before, which a
  * rollback brings back, couldn't read the dashboard. They can be saved once every release we can
  * go back to reads them.
  */
-export function unsavedWindows({
+export function notSavedYet({
     parameters,
     blocks,
     checks,
@@ -752,6 +756,9 @@ export function unsavedWindows({
             const at = [...path, Array.isArray(node) ? Number(key) : key];
             if (key === 'window') {
                 check(value, at);
+            } else if (key === 'bucket' && value === AUTO_STEP) {
+                const message = 'A dashboard can\'t be saved with "auto" steps yet: name a step, such as "month".';
+                problems.push(coded(specPath(at), 'auto_step_not_saved', message));
             } else if (key === 'windows' && Array.isArray(value)) {
                 value.forEach((one, i) => check(one, [...at, i]));
             }
@@ -1031,6 +1038,18 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
             } else {
                 problems.push(...blockQueryProblems(def, query as SourceQuery, [...at, 'query']));
             }
+        }
+        /** The query whose answer it shows. */
+        const own = blockSource(def, name);
+        const axis =
+            'bucket' in block ? ['bucket'] : block.type === 'table' && block.label.bucket ? ['label', 'bucket'] : null;
+        if (axis && own && isAutoStep(own.query)) {
+            const message = 'Leave this out: the step of an "auto" bucket comes with the answer.';
+            problem([...at, ...axis], 'auto_step_axis', message);
+        }
+        if (block.type === 'table' && block.detail && isAutoStep(block.detail.query)) {
+            const message = 'Name a step here: "auto" is for the rows of the table itself.';
+            problem([...at, 'detail', 'query', 'time', 'bucket'], 'auto_step_detail', message);
         }
         switch (block.type) {
             case 'tiles':

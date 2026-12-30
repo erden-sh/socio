@@ -55,6 +55,28 @@ const stored = (version: number, title = 'Acme sales'): DashboardResponse => ({
     state: null,
 });
 
+/** A draft with nothing on it to look over: publishing it asks in a dialog. */
+const plainDraft = (version: number, title?: string) => {
+    const answer = stored(version, title);
+    const { checks: _, ...definition } = answer.dashboard.definition as typeof salesDashboard;
+    Object.assign(answer.dashboard, { status: 'draft', canPublish: true, definition });
+    return answer;
+};
+const reviewOf = (version: number, spaceId: string | null = null) => ({
+    ...{ schema: 1, version, spaceId, review: `seen-${version}`, checks: [], mustPass: [] },
+    audience: { schema: 1, people: 12, withoutData: 2 },
+});
+const button = (label: string, within: ParentNode = document) =>
+    [...within.querySelectorAll('button')].find((b) => b.textContent === label);
+const publishDialog = () => document.querySelector('[data-slot="dashboard-publish"]');
+/** Presses Publish, then Publish again once the dialog says who will see it. */
+const publishIt = async () => {
+    await act(async () => button('Publish')!.click());
+    await until(() => publishDialog()?.textContent?.includes('will see') === true, 'who will see it');
+    await act(async () => button('Publish', publishDialog()!)!.click());
+    await until(() => !publishDialog(), 'the dialog closed');
+};
+
 let host: HTMLDivElement;
 let root: Root;
 let requests: Array<{ method: string; path: string; search: string; body: unknown; signal?: AbortSignal | null }>;
@@ -67,6 +89,7 @@ let server: {
     publish: () => Response;
     move: () => Response;
     audience: () => Response;
+    review: () => Response;
 };
 
 beforeEach(() => {
@@ -80,6 +103,7 @@ beforeEach(() => {
         publish: () => Response.json(stored(4)),
         move: () => Response.json(stored(4)),
         audience: () => Response.json({ schema: 1, people: 12, withoutData: 0 }),
+        review: () => Response.json(reviewOf(3)),
     };
     vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
         const url = new URL(input, 'http://app.test');
@@ -95,6 +119,9 @@ beforeEach(() => {
         }
         if (/\/(draft|unshare|share)$/.test(url.pathname)) {
             return server.move();
+        }
+        if (url.pathname.endsWith('/review')) {
+            return server.review();
         }
         if (url.pathname.endsWith('/audience')) {
             return server.audience();
@@ -937,9 +964,7 @@ describe('the list’s "Recently viewed"', () => {
 });
 
 it('lists the checks that stopped a publish with their figures, until one goes through', async () => {
-    const draft = stored(3);
-    Object.assign(draft.dashboard, { status: 'draft', canPublish: true });
-    server.dashboard = () => draft;
+    server.dashboard = () => plainDraft(3);
     server.publish = () =>
         Response.json(
             {
@@ -963,10 +988,9 @@ it('lists the checks that stopped a publish with their figures, until one goes t
             { status: 409 },
         );
     render('/dashboards/db1');
-    const publish = () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Publish')!;
     const failing = () => document.querySelector('[data-slot="dashboard-failing-checks"]');
-    await until(() => !!publish(), 'the page');
-    await act(async () => publish().click());
+    await until(() => !!button('Publish'), 'the page');
+    await publishIt();
     await until(() => !!failing(), 'the failing checks');
     expect(failing()!.textContent).toContain('Not published.');
     expect(failing()!.textContent).toContain('Payouts match');
@@ -974,7 +998,7 @@ it('lists the checks that stopped a publish with their figures, until one goes t
     expect(failing()!.textContent).toContain('$1,250');
     expect(failing()!.textContent).toContain('Has a region');
     server.publish = () => Response.json(stored(4));
-    await act(async () => publish().click());
+    await publishIt();
     await until(() => loads().length === 2, 'the dashboard loaded again');
     expect(failing()).toBeNull();
 });
@@ -1009,7 +1033,7 @@ describe('the ⋯ menu', () => {
         show({ canReturnToDraft: true, canUnshare: true });
         await choose('Return to draft');
         await until(() => !button('Return to draft').disabled, 'the count');
-        expect(dialog()!.textContent).toContain('11 people lose access: everyone in Sales except you.');
+        expect(dialog()!.textContent).toContain('11 other people in Sales will no longer see it.');
         expect(moves()).toEqual([]);
         await act(async () => button('Return to draft').click());
         await until(() => loads().length === 2, 'the dashboard loaded again');
@@ -1033,7 +1057,7 @@ describe('the ⋯ menu', () => {
         show({ canUnshare: true });
         await choose('Unshare from Sales');
         await until(() => !button('Unshare').disabled, 'the answer');
-        expect(dialog()!.textContent).toContain('Everyone in Sales except you loses access.');
+        expect(dialog()!.textContent).toContain('People in Sales will no longer see it.');
         await act(async () => button('Cancel').click());
         expect(moves()).toEqual([]);
         await until(() => document.activeElement === more(), 'the focus back on ⋯');
@@ -1092,7 +1116,7 @@ describe('sharing to a Space', () => {
         await press(options()[1]!, 'Enter');
         await until(() => !share().disabled, 'the count');
         expect(counts()).toEqual(['?space=s2']);
-        expect(dialog()!.textContent).toContain('11 people gain access: everyone else in Support.');
+        expect(dialog()!.textContent).toContain('11 other people in Support will see it.');
         expect(dialog()!.textContent).toContain('3 of them can’t read all of its data.');
         server.move = () =>
             Response.json(
@@ -1120,15 +1144,25 @@ describe('sharing to a Space', () => {
         server.audience = () => Response.json({ schema: 1, people: 12, unknown });
         show(inSpaces(sales, reads));
         await open();
-        await until(() => dialog()!.textContent.includes('11 people gain access'), 'the count');
+        await until(() => dialog()!.textContent.includes('11 other people'), 'the count');
         expect(dialog()!.textContent).toContain(line);
         expect(dialog()!.textContent).not.toContain('of them');
+    });
+
+    it('speaks of one person as one', async () => {
+        server.audience = () => Response.json({ schema: 1, people: 2, withoutData: 1 });
+        show(inSpaces(sales));
+        await open();
+        await until(() => !share().disabled, 'the count');
+        expect(dialog()!.textContent).toContain('1 other person in Sales will see it.They can’t read all of its data');
     });
 
     it('picks the only Space there is, and says nobody gains access to a draft yet', async () => {
         show(inSpaces(sales, reads), { status: 'draft' });
         await open();
-        expect(dialog()!.textContent).toContain('Nobody gains access yet. It’s a draft, so Sales sees it once');
+        expect(dialog()!.textContent).toContain(
+            'Nobody else sees it yet. It’s a draft, so people in Sales see it only once',
+        );
         expect(counts()).toEqual([]);
         await act(async () => share().click());
         await until(() => loads().length === 2, 'the dashboard loaded again');
@@ -1142,30 +1176,63 @@ describe('sharing to a Space', () => {
 });
 
 it('publishes the version on screen, and shows the newest one instead when it changed', async () => {
-    const draft = (version: number, title?: string) => {
-        const answer = stored(version, title);
-        Object.assign(answer.dashboard, { status: 'draft', canPublish: true });
-        return answer;
-    };
-    server.dashboard = () => draft(3);
+    server.dashboard = () => plainDraft(3);
     render('/dashboards/db1');
-    const publish = () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Publish')!;
-    await until(() => !!publish(), 'the page');
+    await until(() => !!button('Publish'), 'the page');
     server.publish = () => Response.json({ error: 'x', code: 'dashboards.conflict' }, { status: 409 });
-    server.dashboard = () => draft(4, 'Acme sales (new)');
+    server.dashboard = () => plainDraft(4, 'Acme sales (new)');
+    // Asked about once it was saved: the review is of what isn't on screen yet, and that isn't what goes live.
+    server.review = () => Response.json(reviewOf(4));
     server.run = () => ({ ...salesRun, version: 4 });
     const said = vi.spyOn(toast, 'error');
-    await act(async () => publish().click());
+    await publishIt();
     await until(() => title() === 'Acme sales (new)', 'the newest version');
     expect(said).toHaveBeenCalledWith(expect.stringContaining('Someone changed this dashboard since you opened it.'));
     said.mockRestore();
     server.publish = () => Response.json(stored(5));
-    await act(async () => publish().click());
+    await publishIt();
     await until(() => loads().length === 3, 'the dashboard loaded again');
     expect(requests.filter((r) => r.path.endsWith('/publish')).map((r) => r.body)).toEqual([
-        { baseVersion: 3 },
-        { baseVersion: 4 },
+        { baseVersion: 3, review: 'seen-4' },
+        { baseVersion: 4, review: 'seen-4' },
     ]);
+});
+
+it('asks before it publishes: who will see it, in the Space or alone, and what if that can’t be read', async () => {
+    const inSales = { ...shell, workspace: { ...shell.workspace, spaces: [{ id: 's1', name: 'Sales' }] } } as Shell;
+    server.dashboard = () => plainDraft(3);
+    server.review = () => Response.json(reviewOf(3, 's1'));
+    render('/dashboards/db1', inSales);
+    await until(() => !!button('Publish'), 'the page');
+    const ask = async (text: string) => {
+        await act(async () => button('Publish')!.click());
+        await until(() => publishDialog()?.textContent?.includes(text) === true, text);
+    };
+    const cancel = async () => {
+        await act(async () => button('Cancel', publishDialog()!)!.click());
+        await until(() => !publishDialog(), 'the dialog closed');
+    };
+    await ask('11 other people in Sales will see it.');
+    expect(publishDialog()!.textContent).toContain('2 of them can’t read all of its data.');
+    await cancel();
+    server.review = () => Response.json(reviewOf(3));
+    await ask('Only you will see it.');
+    expect(publishDialog()!.textContent).not.toContain('of them');
+    await cancel();
+    server.review = () => Response.json({ error: 'Down for now.' }, { status: 500 });
+    await ask('Down for now.');
+    expect(button('Publish', publishDialog()!)!.disabled).toBe(true);
+    expect(requests.some((r) => r.path.endsWith('/publish'))).toBe(false);
+});
+
+it('has a page to look it over instead, when it has checks', async () => {
+    const draft = stored(3);
+    Object.assign(draft.dashboard, { status: 'draft', canPublish: true });
+    server.dashboard = () => draft;
+    render('/dashboards/db1');
+    const link = () => document.querySelector('a[href="/dashboards/db1/review"]');
+    await until(() => !!link(), 'the page');
+    expect(link()!.textContent).toBe('Publish');
 });
 
 describe('metrics whose nightly history stopped', () => {

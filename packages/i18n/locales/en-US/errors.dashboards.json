@@ -5,6 +5,7 @@
     "conflict": "Someone saved this dashboard since you opened it. Keep yours, take theirs, or save yours as a new dashboard.",
     "draft_limit": "You already have {{max, number}} draft dashboards made by agents. Delete or publish some drafts first, then try again.",
     "drafts_only": "Agents change drafts only: this dashboard is published. Make a draft copy of it instead.",
+    "drawn_too_long_ago": "This dashboard was loaded too long ago to answer that. Reload it and try again.",
     "figure_changed": "What this block’s amounts are in has changed, for example the currency. They aren’t shown until the person who defined them confirms it.",
     "figure_gone": "What this block shows isn’t there any more. Someone who can edit this dashboard can choose something else.",
     "forbidden": "You can see this dashboard but not change it.",
@@ -18,5 +19,7 @@
     "row_not_found": "That row isn’t in this table any more. Refresh the dashboard.",
     "source_unavailable": "This block reads a plugin’s data, which this server can’t read yet.",
     "too_large": "Send a smaller dashboard: up to 256 KB.",
-    "unknown_block": "This dashboard has no such block. Refresh it to get its latest version."
+    "unknown_block": "This dashboard has no such block. Refresh it to get its latest version.",
+    "check_again": "This couldn’t be checked just now, so nothing was published. Try again in a moment.",
+    "review_changed": "What this dashboard publishes changed since you looked at it. Look again, then publish."
 }

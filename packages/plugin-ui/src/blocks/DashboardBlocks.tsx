@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { BlockAnswer, DashboardMetricsInfo } from '@socio/shared/dashboards/api';
-import { chartX, formatMoment, formatShare } from '@socio/shared/dashboards/blocks';
+import { chartX, formatMoment, formatShare, tableRowKey } from '@socio/shared/dashboards/blocks';
 import type { DashboardBlock, ReadDefinition, UnsupportedBlock } from '@socio/shared/dashboards/definition';
 import {
     bindingsFor,
@@ -14,7 +14,7 @@ import {
 } from '@socio/shared/dashboards/evaluate';
 import { isNotNow, keptNote, keptTime, type KeptNote, type ShownRun } from '@socio/shared/dashboards/kept';
 import { checksOtherDates } from '@socio/shared/dashboards/range';
-import { blockDatesLine, checkDatesLine } from '@socio/shared/dashboards/range-lines';
+import { blockDatesLine, checkDatesLine, tooManyLine } from '@socio/shared/dashboards/range-lines';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { dateTimeFormat } from '@socio/shared/locale';
 
@@ -22,7 +22,7 @@ import { BlockCard, BlockState, type BlockStatus } from './Block';
 import { BarChart, LineChart } from './ChartBlock';
 import { ChecksCard, StatusPill } from './Checks';
 import { DataTable } from './DataTable';
-import { ExplainButton } from './ExplainButton';
+import { ExplainButton, type ExplainRow } from './ExplainButton';
 import { useRangeWords } from './range-words';
 import { RecordedZone } from './Recorded';
 import { Callout, Notes, TextBlock } from './Text';
@@ -62,9 +62,23 @@ export interface DashboardBlocksProps {
 /** A block's figures someone asks about, and the button they used. */
 export interface ExplainAsked {
     block: string;
-    /** The metrics to choose from, the first one shown. */
+    /** The metrics to choose from, the first one shown unless `metric` says which. */
     metrics: string[];
-    from: HTMLElement;
+    /** Of what the block's rows open to, rather than of the block itself. */
+    detail?: true;
+    metric?: string;
+    /**
+     * One of its rows, by its key (`tableRowKey`) and as the block calls it: "Nov 2026".
+     * `split`: what the block calls the one field it is split by.
+     */
+    row?: { key: string; title: string; split?: string };
+    from: HTMLElement | SVGElement;
+}
+
+/** A column as its block calls it. */
+interface Named {
+    column: string;
+    label?: string | undefined;
 }
 
 const englishOf: BlockErrorText = (_code, message) => message || undefined;
@@ -223,7 +237,9 @@ function OneBlock({
             : answer?.status === 'error'
               ? {
                     status: 'error',
-                    message: (props.blockErrorText ?? englishOf)(answer.code, answer.message),
+                    message: answer.step
+                        ? saidRange(tooManyLine(answer.step, block.type))
+                        : (props.blockErrorText ?? englishOf)(answer.code, answer.message),
                     ...(isNotNow(answer.code) && props.onRetry ? { onRetry: props.onRetry } : {}),
                 }
               : undefined;
@@ -247,14 +263,18 @@ function OneBlock({
             {note && <KeptLine {...note} />}
         </>
     );
-    /** The button for the metrics among `columns`, a comparison's under its own metric; none without any. */
-    const corner = (label: string, columns: readonly string[]) => {
-        const { explain } = props;
+    const { explain } = props;
+    /** The metrics among `columns` that can be explained, a comparison's under its own metric. */
+    const explained = (columns: readonly string[]) => {
         const known = explain?.metrics.blocks[name] ?? [];
-        const metrics = [...new Set(columns.map((column) => column.split(':')[0]!))].filter((metric) => {
+        return [...new Set(columns.map((column) => column.split(':')[0]!))].filter((metric) => {
             const is = explain?.metrics.names[metric];
             return known.includes(metric) && !!is && !('gone' in is);
         });
+    };
+    /** The button for them; none without any. */
+    const corner = (label: string, columns: readonly string[]) => {
+        const metrics = explained(columns);
         return explain && metrics.length
             ? {
                   corner: (
@@ -262,6 +282,29 @@ function OneBlock({
                   ),
               }
             : {};
+    };
+    /** What asks about one of the block's rows, which `label` names; none without metrics. */
+    const rows = (label: Named, columns: readonly Named[]): { onExplainRow?: ExplainRow } => {
+        const metrics = explained(columns.map(({ column }) => column));
+        if (!explain || !metrics.length || !result) {
+            return {};
+        }
+        const groups = result.columns.filter(({ role }) => role === 'group');
+        const split =
+            groups.length === 1
+                ? [label, ...columns].find(({ column }) => column === groups[0]!.name)?.label
+                : undefined;
+        return {
+            onExplainRow: (row, title, from, column) => {
+                const metric = metrics.find((one) => one === column?.split(':')[0]);
+                const key = tableRowKey(result, row, label.column);
+                explain.open({
+                    ...{ block: name, metrics, from },
+                    ...(metric ? { metric } : {}),
+                    row: { key, title, ...(split ? { split } : {}) },
+                });
+            },
+        };
     };
     const bindings = (markdown: string) => bindingsFor(markdown, figures);
     const versus = (column?: string) =>
@@ -321,6 +364,7 @@ function OneBlock({
                             block.title,
                             block.series.map(({ column }) => column),
                         )}
+                        {...rows({ column: xOf(result, block.x), label: block.xLabel }, block.series)}
                         {...(block.type === 'bar' && block.stacked !== undefined ? { stacked: block.stacked } : {})}
                         {...(state ? { state } : {})}
                     />
@@ -352,6 +396,7 @@ function OneBlock({
                             block.title,
                             block.columns.map(({ column }) => column),
                         )}
+                        {...rows(block.label, block.columns)}
                         {...(detail
                             ? {
                                   loadDetail: async (row: SpecRow) =>

@@ -7,7 +7,6 @@ import {
     type DashboardAudience,
     type DashboardResponse,
     type DashboardSummary,
-    reachOf,
 } from '@socio/shared/dashboards/api';
 import type { DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
 import type { Space } from '@socio/shared/types';
@@ -16,6 +15,7 @@ import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { postWrite } from '../../lib/change-channel';
 
+import { WithoutData } from './PublishAudience';
 import { send } from './send';
 
 import { ConfirmDelete } from '@/components/confirm-delete';
@@ -83,7 +83,6 @@ export function ShareDashboard({
         }
     };
     const gain = audience ? Math.max(0, audience.people - 1) : 0;
-    const without = audience ? reachOf(audience) : 0;
     return (
         <ConfirmDelete
             slot="dashboard-share"
@@ -130,15 +129,7 @@ export function ShareDashboard({
                                     values={{ space }}
                                     components={{ b: <strong /> }}
                                 />
-                                {without !== 0 && (
-                                    <p className="mt-2 text-muted-foreground">
-                                        {without === 'no_access'
-                                            ? t('dashboards:reach.no-access')
-                                            : without === 'shared_area'
-                                              ? t('dashboards:reach.shared-area')
-                                              : t('dashboards:share.without-data', { count: without })}
-                                    </p>
-                                )}
+                                <WithoutData audience={audience} className="mt-2 text-muted-foreground" />
                             </>
                         )}
                     </div>

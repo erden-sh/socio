@@ -137,6 +137,16 @@ export function languageName(tag: string, inLocale: string = activeLocale()): st
     }
 }
 
+/** A currency as amounts are said to be in it (`USD` → `US dollars`), in the active locale; the code itself where the engine can't name it. */
+export function currencyName(code: string): string {
+    try {
+        const parts = numberFormat({ style: 'currency', currency: code, currencyDisplay: 'name' }).formatToParts(2);
+        return parts.find(({ type }) => type === 'currency')?.value ?? code;
+    } catch {
+        return code;
+    }
+}
+
 const daysFormat = dateTimeFormat({ dateStyle: 'medium', timeZone: 'UTC' });
 const dayMonth = dateTimeFormat({ month: 'short', day: 'numeric', timeZone: 'UTC' });
 

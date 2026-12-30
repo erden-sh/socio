@@ -28,6 +28,7 @@
         "done": "Done"
     },
     "route": {
+        "drawn-too-long-ago": "This dashboard was loaded too long ago to answer that. Pull to read it again.",
         "flags-unavailable": "Dashboards aren’t turned on in this workspace.",
         "not-found": "This dashboard was deleted, or you can’t see it anymore.",
         "forbidden": "You can’t do that on this dashboard.",
@@ -41,7 +42,10 @@
         "unknown-block": "This dashboard changed. Pull to read it again.",
         "no-detail": "This row has no detail to show.",
         "no-metric": "This block doesn’t show that figure any more. Pull to read it again.",
-        "row-not-found": "This row isn’t in the latest figures. Pull to read them again."
+        "row-not-found": "This row isn’t in the latest figures. Pull to read them again.",
+        "review-changed": "This dashboard changed since you looked at it. Pull to read it again.",
+        "check-again": "This couldn’t be checked just now. Try again in a moment.",
+        "review-first": "Publish this one on the web."
     },
     "run": {
         "source-unavailable": "This block reads data the server can’t read yet.",
@@ -110,8 +114,11 @@
         "note-both": "{{partial}}. {{earlier}}.",
         "unverified": "{{labels, list}}: includes figures that aren’t checked yet",
         "undrawable": "These values are too large to draw as a chart.",
+        "tap": "Tap the chart to see its figures.",
         "summary_one": "{{title}}: {{series, list}} by {{x}}, {{count, number}} point",
-        "summary_other": "{{title}}: {{series, list}} by {{x}}, {{count, number}} points"
+        "summary_other": "{{title}}: {{series, list}} by {{x}}, {{count, number}} points",
+        "summary-missing_one": "{{title}}: {{series, list}} by {{x}}, {{count, number}} point. No figure for {{missing, list}}",
+        "summary-missing_other": "{{title}}: {{series, list}} by {{x}}, {{count, number}} points. No figure for {{missing, list}}"
     },
     "value": {
         "none": "No value",
@@ -124,6 +131,8 @@
         "total": "Total",
         "excluded": "Unverified, not in total",
         "partial-row": "{{label}}, partial",
+        "figure-recorded": "{{figure}}, recorded {{day}}",
+        "figure-uses": "{{figure}}, uses a figure recorded {{day}}",
         "truncated_one": "Showing the first {{count, number}} row. Totals count every row.",
         "truncated_other": "Showing the first {{count, number}} rows. Totals count every row.",
         "open": "Shows this row’s detail",
@@ -200,13 +209,13 @@
         "last_year_other": "Last {{count, number}} years"
     },
     "move": {
-        "lose_one": "{{count, number}} person loses access: everyone in {{space}} except you.",
-        "lose_other": "{{count, number}} people lose access: everyone in {{space}} except you.",
+        "lose_one": "{{count, number}} other person in {{space}} will no longer see it.",
+        "lose_other": "{{count, number}} other people in {{space}} will no longer see it.",
         "unshare-after": "It moves to your own list with its versions.",
         "offline": "Couldn’t reach the server. Check your connection, then try again."
     },
     "share": {
-        "gain_one": "{{count, number}} person gains access: everyone else in {{space}}.",
-        "gain_other": "{{count, number}} people gain access: everyone else in {{space}}."
+        "gain_one": "{{count, number}} other person in {{space}} will see it.",
+        "gain_other": "{{count, number}} other people in {{space}} will see it."
     }
 }
