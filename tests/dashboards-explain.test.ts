@@ -690,7 +690,8 @@ it('gives the statement that worked a figure out, which gives the same figure wh
     expect(values).toContain((await f.figure(id, 'net_sales')).value);
     expect(steps.map(({ step }) => step)).toEqual(['read', 'convert', 'keep', 'group', 'add_up', 'measure', 'result']);
     // Its values are in it, and nothing stands for them.
-    expect(sql).toContain("'2025-11-01'");
+    expect(sql).toContain("counted_on >= '2025-11-01'");
+    expect(sql).not.toMatch(/\bc_(?:t|rows)\b/);
     expect(sql).not.toMatch(/\?\d|\$\d/);
     for (const { key, figure } of await byRow(f, id, 'net_sales')) {
         const own = await copied(f, id, 'net_sales', { row: key });
