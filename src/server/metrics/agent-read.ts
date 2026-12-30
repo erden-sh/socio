@@ -220,7 +220,7 @@ function stepsOf(series: NonNullable<MetricFigure['series']>, unit: MetricUnit) 
     };
 }
 
-export function metricReads(service: Pick<Metrics, 'list' | 'read' | 'query'>) {
+export function metricReads(service: Pick<Metrics, 'list' | 'open' | 'query'>) {
     return {
         list: (reader: DataReader, { words, ...filter }: ListMetricsInput) =>
             answered(async () => {
@@ -254,7 +254,16 @@ export function metricReads(service: Pick<Metrics, 'list' | 'read' | 'query'>) {
             }),
         read: (reader: DataReader, { metric: name, version }: ReadMetricInput) =>
             answered(async () => {
-                const { metric, versions } = await service.read(reader, name, version);
+                const found = await service.open(reader, name, version);
+                if ('outline' in found) {
+                    const { ownerUserId: _, parts, ...words } = found.outline;
+                    return {
+                        ...words,
+                        ...(parts ? { parts: parts.map(({ ownerUserId: __, ...part }) => part) } : {}),
+                        note: 'The person sees this metric on a dashboard but can’t read its data. Say what it means. How it is worked out, and its figures, are for people who can read the data: they can ask its owner, whom the dashboard names.',
+                    };
+                }
+                const { metric, versions } = found;
                 const draft = versions.find((v) => v.status === 'draft');
                 return {
                     metric: metric.metric,

@@ -16,7 +16,8 @@
  * - `POST /metrics/:name/take-over`: an admin's, for a metric whose owner has left.
  *
  * Who: a definition is read by whoever reads its data (a ratio's, by whoever
- * reads both its parts'). A draft is seen only by its owner, the person who
+ * reads both its parts'). Someone who only sees a published dashboard that uses
+ * a version gets its `MetricOutline`: what it means and whom to ask. A draft is seen only by its owner, the person who
  * made it or whom an agent made it for; only they change, publish and archive
  * the metric. A metric someone can't see is answered as one that isn't there.
  */
@@ -210,6 +211,26 @@ export interface MetricResponse {
     wordings: MetricWording[];
     /** The versions the person sees, newest first. */
     versions: MetricVersion[];
+}
+
+/** What a metric is called and means, and whose it is. */
+export interface MetricWords extends MetricPin {
+    label: string;
+    meaning: string;
+    ownerUserId: string;
+}
+
+/**
+ * A version as someone sees it who can't read its data but can open a published
+ * dashboard that uses it. The rest of a definition says things of the data: the
+ * names of its tables and columns, and the values it filters by.
+ */
+export interface MetricOutline {
+    schema: typeof METRICS_SCHEMA;
+    outline: MetricWords & {
+        /** What a ratio divides, and by what. */
+        parts?: [MetricWords, MetricWords];
+    };
 }
 
 /** A new metric. */

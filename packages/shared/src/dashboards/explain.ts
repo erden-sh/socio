@@ -44,6 +44,9 @@ export interface ExplainedMetric {
     ownerUserId: string;
 }
 
+/** What a figure is called and means: its unit only for who reads its data. */
+export type ExplainedWords = Omit<ExplainedMetric, 'unit'> & Partial<Pick<ExplainedMetric, 'unit'>>;
+
 /** One of the sums or counts a figure is made of. */
 export interface ExplainedMeasure {
     name: string;
@@ -106,7 +109,7 @@ export interface DashboardExplainResponse {
     /** The dashboard's version that was read. */
     version: number;
     /** Null when the metric isn't there any more. */
-    metric: ExplainedMetric | null;
+    metric: ExplainedWords | null;
     /** The figure, or why there is none, as the block says it. */
     answer: ExplainedFigure | Exclude<BlockAnswer, { status: 'ok' }>;
 }
