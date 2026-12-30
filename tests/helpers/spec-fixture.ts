@@ -18,7 +18,7 @@ import { expect } from 'vitest';
 import { WORKSPACE_OWNER_ID, type ColumnType } from '@socio/shared/data-types';
 import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
-import type { FigureMeasures } from '@socio/shared/dataset-query/spec';
+import type { FigureMeasures, FirstGroups } from '@socio/shared/dataset-query/spec';
 
 import { sqliteApprovals } from '../../src/server/approvals/services.js';
 import type { StageAnswer } from '../../src/server/dataspace/analytics/ipc.js';
@@ -208,6 +208,8 @@ function finish(
             /** The measures that are a metric's figure (`FigureMeasures`). */
             zeroFilled?: readonly string[];
             figure?: FigureMeasures;
+            /** Only the first groups (`CompileInput.first`). */
+            first?: FirstGroups;
         } = {},
     ) => {
         const answer = await runner.run(
@@ -225,6 +227,7 @@ function finish(
             undefined,
             extra.figure ?? { zeroFilled: extra.zeroFilled ?? [] },
             { onStatement: ({ steps }) => (readable = steps.map(({ sql }) => sql).join('\n')) },
+            extra.first,
         );
         if ('ok' in answer) {
             throw new Error(`Spec refused: ${JSON.stringify((answer as SpecRunRefusal).problems)}`);
