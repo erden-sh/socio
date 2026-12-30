@@ -75,6 +75,11 @@ const BLOCKS = {
         ...{ type: 'line', title: 'By month', query, x: 'month', xLabel: 'Month', bucket: 'month' },
         series: [{ column: 'open', label: 'Open' }],
     },
+    compared: {
+        ...{ type: 'bar', title: 'By month', query, x: 'month', xLabel: 'Month', bucket: 'month' },
+        series: [{ column: 'open', label: 'Open' }],
+        comparison: { column: 'open:previous', label: 'Before' },
+    },
     table: {
         ...{ type: 'table', title: 'By region', query, label: { column: 'region', label: 'Region' }, columns },
         detail: { query, label: { column: 'region', label: 'Region' } },
@@ -222,11 +227,14 @@ it('says to a screen reader whose day it is, and which months a chart has no fig
         .map((node) => node.props.accessibilityLabel);
     act(() => renderer.unmount());
     expect(spoken).toEqual(['168, recorded November 27', '2, uses a figure recorded November 27']);
-    const summary = (open: (number | null)[]) => {
+    const summary = (open: (number | null)[], before?: (number | null)[]) => {
         const rows = open.map((value, i) => ({
-            values: { month: `2026-${String(i + 1).padStart(2, '0')}-01`, open: value },
+            values: {
+                ...{ month: `2026-${String(i + 1).padStart(2, '0')}-01`, open: value },
+                ...(before ? { 'open:previous': before[i]! } : {}),
+            },
         }));
-        const { view, renderer } = draw('line', answer([MONTH, OPEN], rows));
+        const { view, renderer } = draw(before ? 'compared' : 'line', answer([MONTH, OPEN, BEFORE], rows));
         act(() => renderer.unmount());
         return view.kind === 'chart' ? en(view.chart!.summary) : '';
     };
@@ -235,6 +243,8 @@ it('says to a screen reader whose day it is, and which months a chart has no fig
     expect(summary([1, null, null, null, null, null])).toBe(
         'By month: Open by Month, 1 point. No figure for Feb 2026, Mar 2026, Apr 2026, and 2 more.',
     );
+    // February draws the figure it is compared with; March draws nothing.
+    expect(summary([1, null, null], [5, 25, null])).toBe('By month: Open by Month, 2 points. No figure for Mar 2026.');
 });
 
 it('says why an opened row has no past figure: none is kept for a part of the rows', () => {

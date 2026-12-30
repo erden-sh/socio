@@ -844,7 +844,9 @@ function chartNotes(block: ChartBlock, result: SpecResult, titles: readonly stri
 
 /** What a screen reader says for a chart: its points, and which of its periods or groups have no figure. */
 function chartSummary(block: ChartBlock, model: ChartModel): Words {
-    const missing = model.titles.filter((_, i) => model.series.every(({ values }) => values[i] == null));
+    // A period with only the figure it is compared with has a point too.
+    const drawn = [...model.series, ...(model.comparison ? [model.comparison] : [])];
+    const missing = model.titles.filter((_, i) => drawn.every(({ values }) => values[i] == null));
     const values = {
         title: block.title,
         series: block.series.map((series) => series.label),
