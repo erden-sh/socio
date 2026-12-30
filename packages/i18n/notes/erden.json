@@ -81,7 +81,7 @@
     "list.failed_other": "Under a project's name. <checked/> is replaced by a date and time; {{count}}: how many problems.",
     "list.more": "Read aloud for the button that opens a project's menu. {{name}}: the project's name.",
     "list.new": "Button for admins, over the list or, without a project, under empty.line. It opens the window that makes a project.",
-    "list.not-newest": "Under a project's name, when it was saved again since its last check. <checked/>: when the check ran; <saved/>: when that save was made, both a date and time.",
+    "list.not-newest": "Under a project's name, when it was saved again since its last check. <checked/> is replaced by the date and time of that check.",
     "list.passed": "Under a project's name. <checked/> is replaced by a date and time.",
     "list.restore": "In an archived project's menu: brings it back.",
     "list.unfinished": "Under a project's name, when the check ran out of time or memory: that isn't a fault. <checked/> is replaced by a date and time.",

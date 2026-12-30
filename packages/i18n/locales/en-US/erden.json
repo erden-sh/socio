@@ -14,7 +14,7 @@
         "failed_one": "Newest save checked <checked/>: {{count, number}} problem",
         "failed_other": "Newest save checked <checked/>: {{count, number}} problems",
         "unfinished": "Newest save checked <checked/>, but the check couldn’t finish",
-        "not-newest": "Newest save not checked. Last check: <checked/>, of the save of <saved/>",
+        "not-newest": "Newest save not checked yet. Last check <checked/>, of an earlier save",
         "more": "Actions for {{name}}",
         "archive": "Archive",
         "restore": "Restore",

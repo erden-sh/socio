@@ -163,7 +163,7 @@ it('says of which save the last check was, and what it found only of the newest'
         'Newest save checked THEN: nothing wrong',
         'Newest save checked THEN: 2 problems',
         'Newest save checked THEN, but the check couldn’t finish',
-        'Newest save not checked. Last check: THEN, of the save of THEN',
+        'Newest save not checked yet. Last check THEN, of an earlier save',
     ]);
 });
 
