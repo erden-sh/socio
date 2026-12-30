@@ -182,6 +182,12 @@ it('gives someone without access the name, meaning, owner and version alone, bef
     expect(read(state, 'net', ready({ status: 'no_access', source: 'd1' }))).toEqual(said);
     expect(read(state, 'net', null)).toEqual(said);
     expect(explainPeople(state.dashboard!.dashboard.metrics, 'net')).toEqual(['ada', 'ada', 'bob']);
+    // A ratio's parts only where the server names them, and not those from before access was lost.
+    const refused = ready({ status: 'no_access', source: 'd1' });
+    const { parts: _parts, ...bare } = hidden;
+    expect(read(shows({ net: bare }, null), 'net', refused)).toEqual(said.slice(0, 5));
+    const before = shows({ net: info('Refund rate', { parts }) }, { totals: { net: 0.5 } });
+    expect(read(before, 'net', refused)).toEqual(said.slice(0, 5));
     // Someone who lost access since sees no figure either, whatever the phone still has.
     const lost = shows(net, { totals: { net: 1 } });
     expect(read(lost, 'net', ready({ status: 'no_access', source: 'd1' }), {})).toEqual([
