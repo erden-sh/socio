@@ -9,6 +9,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { coded, specPath, type SpecProblem } from '@socio/shared/dataset-query/spec';
+import type { ErdenWords } from '@socio/shared/erden/api';
 
 import type { Asked } from './files-main.js';
 import type { Place } from './places.js';
@@ -51,9 +52,9 @@ function line() {
         return mine;
     };
 }
-// A check never keeps someone from saving.
+// Neither a check nor whoever reads a project's words keeps someone from saving.
 const saves = line();
-const places = line();
+const readings = line();
 
 /** Every problem of these files, once it is their turn. */
 export async function filesProblems(files: Record<string, string>, options: ReadOptions = {}): Promise<SpecProblem[]> {
@@ -68,6 +69,16 @@ export async function filesProblems(files: Record<string, string>, options: Read
     return [coded(specPath(['files', read.at]), 'turtle_too_complex', message, { file: read.at })];
 }
 
+/** What these files say in words, once it is their turn; nothing when that takes too long. */
+export async function filesWords(
+    files: Record<string, string>,
+    languages: readonly string[],
+    options: ReadOptions = {},
+): Promise<ErdenWords | undefined> {
+    const read = await readings(() => ask<ErdenWords>({ files, languages }, options));
+    return 'answer' in read ? read.answer : undefined;
+}
+
 /**
  * Where each of these addresses stands in the files. A line only helps to find
  * what is wrong, so there is none, and no refusal, when this can't be read now.
@@ -80,7 +91,7 @@ export async function filesPlaces(
     if (!addresses.length) {
         return new Map();
     }
-    const read = await places(() => ask<[string, Place][]>({ files, addresses: [...addresses] }, options)).catch(
+    const read = await readings(() => ask<[string, Place][]>({ files, addresses: [...addresses] }, options)).catch(
         () => undefined,
     );
     return new Map(read && 'answer' in read ? read.answer : []);

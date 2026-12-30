@@ -255,7 +255,7 @@ it('keeps the figures through a refresh that finds the data busy, and says so on
         'fetch',
         (
             (answer) => (input: string, init?: RequestInit) =>
-                input.endsWith('/run')
+                input.split('?')[0]!.endsWith('/run')
                     ? Promise.resolve(Response.json({ error: 'Too many.', code: 'http.rate_limited' }, { status: 429 }))
                     : answer(input, init)
         )(globalThis.fetch as (input: string, init?: RequestInit) => Promise<Response>),
@@ -600,6 +600,8 @@ it('asks a row’s detail with the settings its totals were run with', async () 
         block: 'by_region',
         params: { basis: 'accrual', period: 'ytd', channel: 'online' },
     });
+    // Both say that this page shows which day a level's past figure is from.
+    expect([runs()[0]!.search, detail.search]).toEqual(['?levels=dated', '?levels=dated']);
 });
 
 it('reads settings kept in the link in the shared format', async () => {
@@ -1029,6 +1031,18 @@ describe('sharing to a Space', () => {
         expect(requests.filter((r) => r.path.endsWith('/share'))).toMatchObject([
             { path: '/api/dashboards/db1/share', body: { baseVersion: 3, spaceId: 's2' } },
         ]);
+    });
+
+    it.each([
+        ['no_access', 'You can’t see all its data yourself, so we can’t say who else can.'],
+        ['shared_area', 'Some of its data is in a socio’s shared area, so we can’t say who else can read it.'],
+    ])('says why it can’t tell who reads the data (%s)', async (unknown, line) => {
+        server.audience = () => Response.json({ schema: 1, people: 12, unknown });
+        show(inSpaces(sales, reads));
+        await open();
+        await until(() => dialog()!.textContent.includes('11 people gain access'), 'the count');
+        expect(dialog()!.textContent).toContain(line);
+        expect(dialog()!.textContent).not.toContain('of them');
     });
 
     it('picks the only Space there is, and says nobody gains access to a draft yet', async () => {

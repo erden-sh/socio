@@ -409,6 +409,10 @@ describe('charts', () => {
             [...row.children].map((cell) => cell.hasAttribute('data-numeric')),
         );
         expect(rows).toEqual([1, 2, 3].map(() => [false, false, true, true]));
+        // A total is of no region: nothing there, not a dash.
+        const total = [...view.querySelector('tr[data-total]')!.children].map((cell) => cell.textContent);
+        expect(total.slice(1, 3)).toEqual(['', '']);
+        expect(total[3]).toMatch(/5/);
     });
 
     it('names both ends of a range that cuts its weeks, and hatches each', () => {
@@ -712,7 +716,7 @@ describe('charts', () => {
             ['North', 'North', '3'],
             ['gone', 'gone', '2'],
             ['No value', '—', '1'],
-            ['', '—', '4'],
+            ['Other values', '—', '4'],
         ]);
         await act(async () => view.querySelector<HTMLButtonElement>('.block-fold')!.click());
         // Opened by what the row holds, not by what it says.
@@ -735,7 +739,7 @@ describe('charts', () => {
             'North',
             'gone',
             'No value',
-            '',
+            'Other values',
         ]);
     });
 
@@ -767,12 +771,12 @@ describe('charts', () => {
             ['Checked', 'Yes'],
             ['Not checked', 'No'],
             ['No value', '—'],
-            ['Total', '—'],
+            ['Total', ''],
         ]);
         // Listed as rows, the table's own 1 and 0, and an empty one is a no.
         const stored = [1, '1', 'true', 0, '0', 'false', null];
         const listed = says(answer('field', stored));
-        expect(listed.map(([, cell]) => cell)).toEqual(['Yes', 'Yes', 'Yes', 'No', 'No', 'No', 'No', '—']);
+        expect(listed.map(([, cell]) => cell)).toEqual(['Yes', 'Yes', 'Yes', 'No', 'No', 'No', 'No', '']);
         expect(listed.slice(0, 6).map(([row]) => row)).toEqual([
             ...['Checked', 'Checked', 'Checked'],
             ...['Not checked', 'Not checked', 'Not checked'],

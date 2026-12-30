@@ -118,6 +118,48 @@ it('runs an example plugin page’s dashboard through queryHost, and a row’s d
     expect(slot('dashboard-failed')).toBeNull();
 });
 
+it('draws a dashboard over metrics as the server filled it in', async () => {
+    const written = {
+        ...salesDashboard,
+        metrics: { gross_sales: { version: 1 } },
+        blocks: {
+            ...salesDashboard.blocks,
+            kpis: {
+                type: 'tiles',
+                title: 'Totals',
+                query: { metric: 'gross_sales', window: 'this_month' },
+                tiles: [{ measure: 'gross_sales' }],
+            },
+        },
+    };
+    render(<Dashboard definition={written} params={{ channel: 'online' }} />);
+    await until(() => posted.length === 1, 'the run');
+    expect(posted[0]!.body).toMatchObject({ kind: 'dashboard', definition: written });
+    // There is nothing to draw yet: it waits, and doesn't say it can't be read.
+    expect(host.textContent).not.toContain('can’t be read');
+    answer(posted[0]!.id, { status: 0, code: 'bridge.query_failed', error: 'The query didn’t reach the workspace.' });
+    await until(() => host.textContent!.includes('didn’t reach the workspace'), 'the failure');
+    act(() => host.querySelector('button')!.click());
+    await until(() => posted.length === 2, 'the retry');
+    const { version: _version, ...inline } = salesRun;
+    const params = { ...inline.params, channel: 'online' };
+    answer(posted[1]!.id, { result: { ...inline, params, definition: salesDashboard } });
+    await until(() => !!block('by_region')?.textContent!.includes('West'), 'the table');
+    // Other settings: the blocks stay in place while they load, and it asks once.
+    render(<Dashboard definition={written} params={{ channel: 'in_store' }} />);
+    await until(() => posted.length === 3, 'the second run');
+    expect(block('kpis')!.querySelector('[aria-busy="true"]')).not.toBeNull();
+});
+
+it('draws a dashboard that lists no metrics as one without any', async () => {
+    render(<Dashboard definition={{ ...salesDashboard, metrics: {} }} params={{ channel: 'online' }} />);
+    await until(() => posted.length === 1, 'the run');
+    expect(block('kpis')!.querySelector('[aria-busy="true"]')).not.toBeNull();
+    const { version: _version, ...inline } = salesRun;
+    answer(posted[0]!.id, { result: inline });
+    await until(() => block('by_region')!.textContent!.includes('West'), 'the table');
+});
+
 it('never draws figures for other settings than the page asked for', async () => {
     // The server puts a choice the definition doesn't offer back to its default.
     render(<SalesPage channel="retail" />);
