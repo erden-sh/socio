@@ -411,6 +411,8 @@ export interface DashboardRunResponse {
     timeZone: string;
     blocks: Record<string, BlockAnswer>;
     checks: DashboardCheckResult[];
+    /** Those of its metrics that are still drafts, by name: their figures can change until they are published. */
+    draftMetrics?: string[];
     at: number;
 }
 

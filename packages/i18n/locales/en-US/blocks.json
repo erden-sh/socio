@@ -1,4 +1,11 @@
 {
+    "value": {
+        "none": "No value",
+        "checked": "Checked",
+        "unchecked": "Not checked",
+        "yes": "Yes",
+        "no": "No"
+    },
     "state": {
         "loading": "Loading…",
         "error": "Couldn’t load this block",

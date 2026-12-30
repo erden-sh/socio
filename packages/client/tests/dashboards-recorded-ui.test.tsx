@@ -38,7 +38,7 @@ const usd = { kind: 'currency', currency: 'USD', role: 'measure' } as const;
 const OPEN: SpecColumn = { name: 'open', measure: 'open', ...usd };
 const BEFORE: SpecColumn = { ...OPEN, name: 'open:previous_month', window: 'previous_month' };
 const MONTH: SpecColumn = { name: 'month', kind: 'date', role: 'time' };
-const REGION: SpecColumn = { name: 'region', kind: 'select', role: 'group' };
+const REGION: SpecColumn = { name: 'region', kind: 'select', role: 'group', options: [{ id: 'west', label: 'West' }] };
 const NOVEMBER = { label: 'between', from: '2026-11-01', to: '2026-11-30', partial: false };
 const FALL = { ...NOVEMBER, from: '2026-08-01' };
 
@@ -164,7 +164,7 @@ it('tells the values that aren’t choices from the empty ones, and says the day
     );
     expect(cells()).toEqual([
         ['North', '$50,000 Nov 28'],
-        ['', '$1,000 Nov 28'],
+        ['No value', '$1,000 Nov 28'],
         ['Other values', '$2,000 Nov 28'],
         ['Total', '$81,200'],
     ]);
@@ -200,7 +200,7 @@ it('says the day once where all figures of a table are of it', () => {
     ]);
     expect(notes()).toEqual(['Recorded on November 28.']);
     // An empty figure is of no day.
-    byRegion([...rows, { values: { region: 'West', open: null }, recorded: none({ why: 'timed_out' }) }]);
+    byRegion([...rows, { values: { region: 'west', open: null }, recorded: none({ why: 'timed_out' }) }]);
     expect(cells().map(([, open]) => open)).toEqual(['$50,000', '$31,200', '—']);
     expect(notes()).toEqual(['Recorded on November 28.', 'Not recorded for West: reading it took too long.']);
     byRegion([rows[0]!, { ...rows[1]!, recorded: on('2026-11-27') }]);

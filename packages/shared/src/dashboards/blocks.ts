@@ -1,10 +1,11 @@
+import type { BucketCut, SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
 /**
  * The headless half of dashboard blocks (CB-452): what a block draws,
  * worked out from a query spec's result (`SpecResult`) without React, so
  * the web's blocks (`@socio/plugin-ui`) and Socio Mobile read figures,
  * changes, chart series and check states the same way.
  */
-import type { BucketCut, SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
+import { isChecked } from '../dataset-views/format.js';
 import { dateTimeFormat, numberFormat } from '../locale.js';
 
 import { recordedDay, sampledOn } from './recorded-notes.js';
@@ -264,17 +265,70 @@ export function bucketLabel(value: SpecCell, bucket: Bucket | undefined, size: '
     }
 }
 
-/** A row's label: its bucket or value, or `otherLabel` for the values that aren't choices, whose cell is empty too. */
-export const rowLabel = (
+/** The words for values that have none of their own, as a dataset's views say them. */
+export interface ValueWords {
+    /** A row without a value ("No value"). */
+    none: string;
+    /** The values that aren't among a field's choices, together (`SpecRow.other`): "Other values". */
+    other?: string;
+    /** A row of a yes or no field ("Checked", "Not checked"), and a cell of one ("Yes", "No"). */
+    checked: string;
+    unchecked: string;
+    yes: string;
+    no: string;
+}
+
+/** For a client that gives none. */
+export const NO_WORDS: ValueWords = { none: '—', checked: 'true', unchecked: 'false', yes: 'true', no: 'false' };
+
+/** A choice's label or a person's name for the id a cell holds; anything else, or an id nobody knows now, as it is. */
+export function cellName(value: SpecCell, column: SpecColumn | undefined, users: SpecResult['users']): SpecCell {
+    if (typeof value !== 'string') {
+        return value;
+    }
+    const choice = column?.options?.find(({ id }) => id === value)?.label;
+    return choice ?? (column?.kind === 'person' && users && Object.hasOwn(users, value) ? users[value]!.name : value);
+}
+
+/** A table's cell that is no label: a figure, a name, yes or no, or a dash without one. */
+export function cellText(
+    result: Pick<SpecResult, 'columns' | 'users'>,
+    value: SpecCell | undefined,
+    name: string,
+    { yes, no }: Pick<ValueWords, 'yes' | 'no'>,
+): string {
+    const column = columnOf(result, name);
+    // Listed as rows, an empty one is a no, as in a dataset's views.
+    if (column?.kind === 'checkbox' && value !== undefined && (value !== null || column.role === 'field')) {
+        return isChecked(value) ? yes : no;
+    }
+    const amount = figure(value);
+    return amount !== null
+        ? formatFigure(amount, column)
+        : value === null || value === undefined
+          ? '—'
+          : String(cellName(value, column, result.users));
+}
+
+/** A row's label as it is read: its bucket, its choice's or person's name, its value, or `words` where it has none. */
+export function rowLabel(
+    result: Pick<SpecResult, 'columns' | 'users'>,
     row: Pick<SpecRow, 'values' | 'other'>,
-    column: string,
-    bucket: Bucket | undefined,
+    label: { column: string; bucket?: Bucket },
     size: 'short' | 'full',
-    otherLabel = '',
-): string => {
-    const value = row.values[column] ?? null;
-    return row.other && value === null ? otherLabel : bucketLabel(value, bucket, size);
-};
+    words: Pick<ValueWords, 'none' | 'other' | 'checked' | 'unchecked'>,
+): string {
+    const value = row.values[label.column] ?? null;
+    const column = columnOf(result, label.column);
+    // The values that aren't choices, together, are no row without a value.
+    if (value === null) {
+        return row.other ? (words.other ?? '') : words.none;
+    }
+    if (column?.kind === 'checkbox') {
+        return isChecked(value) ? words.checked : words.unchecked;
+    }
+    return bucketLabel(cellName(value, column, result.users), label.bucket, size);
+}
 
 /** A chart's series as a block names it: a measure column and its label. */
 export interface SeriesInput {
@@ -291,8 +345,8 @@ export interface ChartInput {
     series: SeriesInput[];
     /** A comparison window's column (`net:previous_year`), drawn in gray. */
     comparison?: SeriesInput;
-    /** What the values that aren't among a field's choices are called, together (`SpecRow.other`). */
-    otherLabel?: string;
+    /** What the x axis says for values without words of their own (`NO_WORDS` without). */
+    words?: ValueWords;
 }
 
 export interface ChartSeries {
@@ -341,10 +395,13 @@ export const rowPartial = (row: SpecRow) => {
 
 /** The series, labels and markers a chart draws from `result`. */
 export function chartModel(
-    result: Pick<SpecResult, 'columns' | 'rows'> & { today?: string },
+    result: Pick<SpecResult, 'columns' | 'rows' | 'users'> & { today?: string },
     input: ChartInput,
 ): ChartModel {
     const rows = result.rows;
+    const x = { column: input.x, bucket: input.bucket };
+    const labels = (size: 'short' | 'full') =>
+        rows.map((row) => rowLabel(result, row, x, size, input.words ?? NO_WORDS));
     const column = columnOf(result, input.series[0]?.column ?? '');
     const seriesOf = ({ column: name, label }: SeriesInput): ChartSeries => {
         const days = rows.map(({ recorded }) => {
@@ -357,8 +414,6 @@ export function chartModel(
             ...(days.some(Boolean) ? { days } : {}),
         };
     };
-    const labels = (size: 'short' | 'full') =>
-        rows.map((row) => rowLabel(row, input.x, input.bucket, size, input.otherLabel));
     return {
         labels: labels('short'),
         titles: labels('full'),

@@ -3,6 +3,7 @@ import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 're
 
 import { useTranslation } from '@socio/i18n/react';
 import {
+    cellText,
     change,
     columnOf,
     figure,
@@ -18,7 +19,7 @@ import { recordedDay, recordedNotes, sampledOn, type RecordedNotes } from '@soci
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { numberFormat } from '@socio/shared/locale';
 
-import { BlockCard, BlockState, Mark, TruncatedNote, useBlockWords, type BlockStatus } from './Block';
+import { BlockCard, BlockState, Mark, TruncatedNote, useBlockWords, useValueWords, type BlockStatus } from './Block';
 import { DatedFigure, RecordedLines, useNoteWords } from './Recorded';
 
 export interface TableColumn {
@@ -36,7 +37,7 @@ export interface TableColumn {
 }
 
 type TableResult = Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'excluded' | 'truncated'> &
-    Partial<Pick<SpecResult, 'totalsRecorded' | 'ungrouped' | 'window' | 'today'>>;
+    Partial<Pick<SpecResult, 'totalsRecorded' | 'users' | 'ungrouped' | 'window' | 'today'>>;
 type LabelColumn = TableColumn & { bucket?: Bucket };
 type CellOf = (
     source: TableResult,
@@ -78,6 +79,7 @@ export function DataTable(props: DataTableProps) {
     const [details, setDetails] = useState<Record<string, Detail>>({});
     const regionId = useId();
     const words = useBlockWords();
+    const values = useValueWords(words);
     const { result, label, columns, loadDetail } = props;
     const expanded = props.expanded ?? own;
     // The latest request for each open row; an answer to an older one is dropped.
@@ -131,8 +133,6 @@ export function DataTable(props: DataTableProps) {
     if (!words) {
         return null;
     }
-    const labelOf = (row: SpecRow, column: LabelColumn) =>
-        rowLabel(row, column.column, column.bucket, 'full', t('blocks:recorded.other-values'));
     /** What is to be said of the levels' past figures in `source`, whose rows `of` labels. */
     const notesOf = ({ today, ...source }: TableResult, of: LabelColumn, total?: string): RecordedNotes =>
         today === undefined
@@ -144,7 +144,7 @@ export function DataTable(props: DataTableProps) {
                           { column, label, dated: show !== 'change' && show !== 'share' },
                           ...(show === 'change' && comparison ? [{ column: comparison, label, dated: false }] : []),
                       ]),
-                      rowName: (row) => labelOf(row, of),
+                      rowName: (row) => rowLabel(source, row, of, 'full', values),
                       ...(of.bucket ? { bucket: of.bucket } : {}),
                       ...(columnOf(source, of.column)?.role === 'group' ? { split: of.label } : {}),
                       ...(total === undefined ? {} : { total }),
@@ -209,14 +209,10 @@ export function DataTable(props: DataTableProps) {
                 </span>
             );
         }
-        const raw = row.values[column.column];
-        if (value === null) {
-            return raw === null || raw === undefined ? '—' : String(raw);
-        }
-        const day = dated ? sampledOn(row.recorded, column.column) : undefined;
+        const day = value !== null && dated ? sampledOn(row.recorded, column.column) : undefined;
         return (
             <DatedFigure
-                figure={formatFigure(value, spec)}
+                figure={cellText(source, row.values[column.column], column.column, values)}
                 day={day && recordedDay(day, source.today ?? day, 'short')}
             />
         );
@@ -255,7 +251,7 @@ export function DataTable(props: DataTableProps) {
                                 const open = expanded.includes(key);
                                 const detail = details[key];
                                 const detailId = `${regionId}-d${index}`;
-                                const name = labelOf(row, label);
+                                const name = rowLabel(result!, row, label, 'full', values);
                                 return (
                                     <Fragment key={key || index}>
                                         <tr>
@@ -299,7 +295,6 @@ export function DataTable(props: DataTableProps) {
                                                 columns={columns}
                                                 label={props.detailLabel}
                                                 parentLabel={label}
-                                                labelOf={labelOf}
                                                 notesOf={notesOf}
                                                 cell={cell}
                                                 span={columns.length + 1}
@@ -365,7 +360,6 @@ function DetailRows({
     columns,
     label,
     parentLabel,
-    labelOf,
     notesOf,
     cell,
     span,
@@ -376,13 +370,13 @@ function DetailRows({
     columns: TableColumn[];
     label: LabelColumn | undefined;
     parentLabel: LabelColumn;
-    labelOf: (row: SpecRow, column: LabelColumn) => string;
     notesOf: (source: TableResult, of: LabelColumn) => RecordedNotes;
     cell: CellOf;
     span: number;
     onRetry: () => void;
 }) {
     const { t } = useTranslation(['blocks']);
+    const values = useValueWords(true);
     const said = useNoteWords('recorded');
     // Without a label of its own, the detail is labeled by its first column that isn't a figure.
     const named: LabelColumn = label ?? {
@@ -424,7 +418,7 @@ function DetailRows({
                 >
                     <th scope="row">
                         <span className="row-label">
-                            {labelOf(row, named)}
+                            {rowLabel(detail.result, row, named, 'full', values)}
                             {rowPartial(row) && <Mark tone="partial">{t('blocks:mark.partial')}</Mark>}
                             {row.unverified && <Mark tone="warning">{t('blocks:mark.unverified')}</Mark>}
                         </span>

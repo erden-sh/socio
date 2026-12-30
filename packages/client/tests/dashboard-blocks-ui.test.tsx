@@ -35,6 +35,7 @@ import {
     truncatedTable,
     westByCategory,
 } from '@socio/shared/dashboards/fixtures';
+import type { SpecCell } from '@socio/shared/dataset-query/result';
 import { activeLocale, setActiveLocale } from '@socio/shared/locale';
 
 // Dashboard blocks (CB-452): every block in each of its states passes axe
@@ -646,6 +647,144 @@ describe('charts', () => {
         } finally {
             setActiveLocale(before[1]);
             await act(async () => void (await i18n.changeLanguage(before[0])));
+        }
+    });
+
+    it('says a choice’s label, a person’s name and "No value", in tables, their details and charts', async () => {
+        const net = { name: 'net', measure: 'net', kind: 'number', role: 'measure' } as const;
+        const options = [{ id: 'north', label: 'North' }];
+        const region = { name: 'region', kind: 'select', role: 'group', options } as const;
+        const byRegion = result(
+            [region, net],
+            [
+                { values: { region: 'north', net: 3 } },
+                // A choice since removed, a row without one, and the values that aren't choices.
+                { values: { region: 'gone', net: 2 } },
+                { values: { region: null, net: 1 } },
+                { values: { region: null, net: 4 }, other: true },
+            ],
+        );
+        const byOwner = result(
+            [{ name: 'owner', kind: 'person', role: 'group' }, { ...region, role: 'field' }, net],
+            [{ values: { owner: 'u1', region: 'north', net: 3 } }, { values: { owner: null, region: null, net: 1 } }],
+            { users: { u1: { name: 'Ada' } } },
+        );
+        const loadDetail = vi.fn(async () => byOwner);
+        const view = render(
+            <DataTable
+                title="Net"
+                result={byRegion}
+                label={{ column: 'region', label: 'Region' }}
+                columns={[
+                    { column: 'region', label: 'Region' },
+                    { column: 'net', label: 'Net' },
+                ]}
+                detailLabel={{ column: 'owner', label: 'Owner' }}
+                loadDetail={loadDetail}
+            />,
+        );
+        const rows = (inside: string) =>
+            [...view.querySelectorAll(`tbody tr${inside}`)].map((row) =>
+                [...row.querySelectorAll('th, td')].map((cell) => cell.textContent),
+            );
+        expect(rows(':not([data-detail])')).toEqual([
+            ['North', 'North', '3'],
+            ['gone', 'gone', '2'],
+            ['No value', '—', '1'],
+            ['Other values', '—', '4'],
+        ]);
+        await act(async () => view.querySelector<HTMLButtonElement>('.block-fold')!.click());
+        // Opened by what the row holds, not by what it says.
+        expect(loadDetail).toHaveBeenCalledWith(byRegion.rows[0]);
+        expect(rows('[data-detail]')).toEqual([
+            ['Ada', 'North', '3'],
+            ['No value', '—', '1'],
+        ]);
+        render(
+            <BarChart
+                title="Net"
+                result={byRegion}
+                x="region"
+                xLabel="Region"
+                series={[{ column: 'net', label: 'Net' }]}
+                view="table"
+            />,
+        );
+        expect([...host.querySelectorAll('tbody th')].map((cell) => cell.textContent)).toEqual([
+            'North',
+            'gone',
+            'No value',
+            'Other values',
+        ]);
+    });
+
+    it('says a yes or no as a dataset’s views do: a row by "Checked", a cell by "Yes"', () => {
+        const net = { name: 'net', measure: 'net', kind: 'number', role: 'measure' } as const;
+        const paid = { name: 'paid', kind: 'checkbox', role: 'group' } as const;
+        const answer = (role: 'group' | 'field', values: SpecCell[]) =>
+            result(
+                [{ ...paid, role }, net],
+                values.map((value) => ({ values: { paid: value, net: 1 } })),
+                {
+                    totals: { net: 4 },
+                },
+            );
+        const says = (shown: ReturnType<typeof result>) => {
+            const view = render(
+                <DataTable
+                    title="Net"
+                    result={shown}
+                    label={{ column: 'paid', label: 'Paid' }}
+                    columns={[{ column: 'paid', label: 'Paid' }]}
+                />,
+            );
+            return [...view.querySelectorAll('tbody tr, tfoot tr')].map((row) =>
+                [...row.querySelectorAll('th, td')].map((cell) => cell.textContent),
+            );
+        };
+        expect(says(answer('group', [true, false, null]))).toEqual([
+            ['Checked', 'Yes'],
+            ['Not checked', 'No'],
+            ['No value', '—'],
+            ['Total', '—'],
+        ]);
+        // Listed as rows, the table's own 1 and 0, and an empty one is a no.
+        const stored = [1, '1', 'true', 0, '0', 'false', null];
+        const listed = says(answer('field', stored));
+        expect(listed.map(([, cell]) => cell)).toEqual(['Yes', 'Yes', 'Yes', 'No', 'No', 'No', 'No', '—']);
+        expect(listed.slice(0, 6).map(([row]) => row)).toEqual([
+            ...['Checked', 'Checked', 'Checked'],
+            ...['Not checked', 'Not checked', 'Not checked'],
+        ]);
+    });
+
+    it('says a chart’s values in words that arrive after its figures', async () => {
+        const i18n = getI18n();
+        const held = i18n.getResourceBundle('en-US', 'blocks') as Record<string, unknown>;
+        // The same props before and after: only the words are new.
+        const props = {
+            ...{ title: 'Net', x: 'region', xLabel: 'Region', view: 'table' as const },
+            series: [{ column: 'net', label: 'Net' }],
+            result: result(
+                [
+                    { name: 'region', kind: 'select', role: 'group' },
+                    { name: 'net', kind: 'number', role: 'measure' },
+                ],
+                [{ values: { region: null, net: 1 } }],
+            ),
+        };
+        i18n.removeResourceBundle('en-US', 'blocks');
+        try {
+            expect(render(<BarChart {...props} />).textContent).toBe('');
+            await act(async () => {
+                i18n.addResourceBundle('en-US', 'blocks', held);
+                i18n.emit('loaded', { 'en-US': ['blocks'] });
+            });
+            expect(host.querySelector('tbody th')!.textContent).toBe('No value');
+        } finally {
+            if (!i18n.hasResourceBundle('en-US', 'blocks')) {
+                i18n.addResourceBundle('en-US', 'blocks', held);
+            }
         }
     });
 

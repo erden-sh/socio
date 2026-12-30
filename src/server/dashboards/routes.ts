@@ -32,7 +32,7 @@ import {
     DASHBOARDS_SCHEMA,
     dashboardDefinitionJsonSchema,
 } from '@socio/shared/dashboards/definition';
-import { dashboardExplainBody } from '@socio/shared/dashboards/explain';
+import { dashboardExplainBody, dashboardExplainRowsBody } from '@socio/shared/dashboards/explain';
 import {
     metricDashboardJsonSchema,
     updateMetricDashboardBody,
@@ -266,6 +266,14 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
                 c.req.raw.signal,
                 dated(c),
             ),
+        ),
+    );
+    app.post(
+        '/dashboards/:id/explain/rows',
+        requireFlag(flags, 'metrics'),
+        limit,
+        answer(async (c, userId) =>
+            service.explainRows(userId, c.req.param('id')!, await body(c, dashboardExplainRowsBody), c.req.raw.signal),
         ),
     );
     app.post(

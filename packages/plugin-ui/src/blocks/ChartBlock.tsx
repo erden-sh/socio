@@ -14,7 +14,7 @@ import { recordedNotes } from '@socio/shared/dashboards/recorded-notes';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 import { listFormat } from '@socio/shared/locale';
 
-import { BlockCard, Mark, TruncatedNote, useBlockWords, type BlockStatus } from './Block';
+import { BlockCard, Mark, TruncatedNote, useBlockWords, useValueWords, type BlockStatus } from './Block';
 import { SeriesSwatch } from './patterns';
 import { DatedFigure, RecordedLines, useNoteWords } from './Recorded';
 import { SeriesChart, type TooltipWords } from './SeriesChart';
@@ -25,7 +25,7 @@ export interface ChartBlockProps extends ChartInput {
     /** What the x axis is, for the table's first column and the summary ("Month"). */
     xLabel: string;
     result?: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'truncated' | 'today'> &
-        Partial<Pick<SpecResult, 'totalsRecorded' | 'ungrouped' | 'window'>>;
+        Partial<Pick<SpecResult, 'totalsRecorded' | 'users' | 'ungrouped' | 'window'>>;
     /** Bars: stacked (the default) or side by side. */
     stacked?: boolean;
     /** Instead of the chart: loading, an error, no access, or nothing to show. */
@@ -47,11 +47,12 @@ export const LineChart = (props: ChartBlockProps) => <ChartBlock kind="line" {..
  */
 function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line' }) {
     const { t, i18n } = useTranslation(['blocks', 'charts']);
+    const ready = useBlockWords();
+    const valueWords = useValueWords(ready);
     const [view, setView] = useState(props.view ?? 'chart');
     const { result } = props;
     const said = useNoteWords('chart');
     const saidRecorded = useNoteWords('recorded');
-    const otherLabel = t('blocks:recorded.other-values');
     // The model's bucket labels are in the reader's locale, so it's rebuilt when that changes.
     const model = useMemo(
         () =>
@@ -61,13 +62,13 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
                       bucket: props.bucket,
                       series: props.series,
                       comparison: props.comparison,
-                      otherLabel,
+                      words: valueWords,
                   })
                 : undefined,
         // oxlint-disable-next-line react/exhaustive-deps -- the labels follow the locale.
-        [result, props.x, props.bucket, props.series, props.comparison, otherLabel, i18n.language],
+        [result, props.x, props.bucket, props.series, props.comparison, valueWords, i18n.language],
     );
-    if (!useBlockWords()) {
+    if (!ready) {
         return null;
     }
     const { notes: recorded, oneDay } =

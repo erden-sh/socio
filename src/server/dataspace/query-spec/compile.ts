@@ -63,6 +63,7 @@ import {
     type FieldKind,
 } from '@socio/shared/dataset-query/kinds';
 import type { FilterOp } from '@socio/shared/dataset-query/operators';
+import type { SpecColumn } from '@socio/shared/dataset-query/result';
 import {
     specSegments,
     type BaseMeasure,
@@ -186,7 +187,12 @@ const unitOf = (field: SpecField): ColumnUnit =>
         ? { ...(field.currency ? { currency: field.currency } : {}), ...(field.minorUnits ? { minorUnits: true } : {}) }
         : {};
 
-export interface PlanGroup extends ColumnUnit {
+/** A choice field's choices, as its column carries them, so that a client says "North" for `north`. */
+export type ColumnChoices = Pick<SpecColumn, 'options'>;
+const choicesIn = ({ options }: SpecField): ColumnChoices =>
+    options?.length ? { options: options.map(({ id, label }) => ({ id, label })) } : {};
+
+export interface PlanGroup extends ColumnUnit, ColumnChoices {
     /** The column name: the field, the segment, or `<field>:<bucket>` in a view. */
     name: string;
     field?: string;
@@ -215,7 +221,7 @@ export interface Plan {
     timeZone: string;
     sourceRange: DateRange;
     /** Rows: the table fields shown, in column order. */
-    fields: Array<{ name: string; kind: FieldKind } & ColumnUnit>;
+    fields: Array<{ name: string; kind: FieldKind } & ColumnUnit & ColumnChoices>;
     /** Rows: the key columns (none: the rowid). */
     keys: string[];
     groups: PlanGroup[];
@@ -235,8 +241,8 @@ export interface Plan {
     baseMeasures: number[];
     /** A page's rows end with this many sort values (`CompileInput.page`). */
     orderTerms?: number;
-    /** The rows behind these base measures (`FigureMeasures.behind`). */
-    behind?: string[];
+    /** The rows behind these base measures, `limit` of them (`FigureMeasures.behind`); one more may be read. */
+    behind?: { measures: string[]; limit: number };
 }
 
 export interface CompiledSpec {
@@ -794,6 +800,7 @@ class Compiler {
             field: group.field,
             kind: shownKind,
             ...(shownKind === 'currency' ? unitOf(field) : {}),
+            ...choicesIn(field),
             ...(kind === 'checkbox' ? { checkbox: true } : {}),
             order,
         };
@@ -1018,7 +1025,7 @@ class Compiler {
                 today: this.today,
                 timeZone: this.zone,
                 sourceRange: range ?? { from: null, to: null },
-                fields: shown.map((f) => ({ name: f.name, kind: f.kind, ...unitOf(f) })),
+                fields: shown.map((f) => ({ name: f.name, kind: f.kind, ...unitOf(f), ...choicesIn(f) })),
                 keys,
                 groups: [...groups.map(({ order: _, ...g }) => g), ...segmentCols],
                 measures: [],
@@ -1063,15 +1070,20 @@ class Compiler {
         const keys = this.keyColumns();
         // An analytical table's rows have no key, and numbering them all would only cost time.
         const key = keys.length ? keys.map((_, i) => `k${i}`) : d.engine === 'sqlite' ? ['k0'] : [];
+        const times = this.timeFields();
         const order = [
             '(CASE WHEN c_has THEN 0 ELSE 1 END)',
             ...(extreme ? [`${amount}${extreme === 'max' ? ' DESC' : ''}`] : []),
-            ...(this.timeFields().length ? ['c_t DESC'] : []),
-            ...this.timeFields().flatMap((name) => this.fieldSort(name, 'desc')),
+            ...(times.length ? ['c_t DESC'] : []),
+            // One date is its own day already: sorting by it again would read it from its text twice more for each row.
+            ...(times.length === 1 && this.kindOf(times[0]!) === 'date'
+                ? []
+                : times.flatMap((name) => this.fieldSort(name, 'desc'))),
             ...key,
         ];
-        // How many there are: DuckDB counts them by themselves, since beside the rows it would hold every
-        // column of each of them; SQLite beside the rows, since it would read the table twice.
+        // How many there are: DuckDB counts them by themselves, since beside the rows it would hold every column
+        // of each of them. SQLite either reads the table twice or holds them, which near a million rows takes
+        // it past a query's time: it reads one row more instead, which says whether these are all.
         const apart = d.engine === 'duckdb';
         const select = [
             ...key,
@@ -1080,15 +1092,13 @@ class Compiler {
                 `CASE WHEN ${taken[i]} THEN 1 ELSE 0 END AS c_y${i}`,
                 `CASE WHEN ${taken[i]} AND c_val${i} IS NOT NULL THEN ${exact[i]} END AS c_a${i}`,
             ]),
-            ...(apart
-                ? ['c_n', 'c_c']
-                : ['count(*) OVER () AS c_n', 'count(CASE WHEN c_has THEN 1 END) OVER () AS c_c']),
+            ...(apart ? ['c_n', 'c_c'] : []),
         ];
         const head = this.head(where, !!key.length);
         const from = apart
             ? 'q4, (SELECT count(*) AS c_n, count(CASE WHEN c_has THEN 1 END) AS c_c FROM q4) AS n'
             : 'q4';
-        const sql = `WITH ${head.join(',\n')},\nq4 AS ${apart ? 'NOT MATERIALIZED ' : ''}(SELECT *, ${brings} AS c_has FROM q3 WHERE ${and([this.inRange(range), or(taken)])})\nSELECT ${select.join(', ')} FROM ${from} ORDER BY ${order.map(d.orderTerm).join(', ')} LIMIT ${this.b.bind(limit)}`;
+        const sql = `WITH ${head.join(',\n')},\nq4 AS ${apart ? 'NOT MATERIALIZED ' : ''}(SELECT *, ${brings} AS c_has FROM q3 WHERE ${and([this.inRange(range), or(taken)])})\nSELECT ${select.join(', ')} FROM ${from} ORDER BY ${order.map(d.orderTerm).join(', ')} LIMIT ${this.b.bind(apart ? limit : limit + 1)}`;
         return {
             sql,
             params: this.b.params,
@@ -1098,7 +1108,7 @@ class Compiler {
                 today: this.today,
                 timeZone: this.zone,
                 sourceRange: range ?? { from: null, to: null },
-                fields: shown.map((f) => ({ name: f.name, kind: f.kind, ...unitOf(f) })),
+                fields: shown.map((f) => ({ name: f.name, kind: f.kind, ...unitOf(f), ...choicesIn(f) })),
                 keys,
                 groups: [],
                 measures: [],
@@ -1108,7 +1118,7 @@ class Compiler {
                 subtotals: false,
                 verified,
                 baseMeasures: [],
-                behind: measures.map((m) => m.name),
+                behind: { measures: measures.map((m) => m.name), limit },
             },
         };
     }

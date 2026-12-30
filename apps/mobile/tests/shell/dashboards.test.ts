@@ -243,6 +243,63 @@ describe('the blocks', () => {
         );
     });
 
+    it('says a choice’s label, a person’s name and "No value" in tables and charts, and opens rows by their ids', () => {
+        const net = { name: 'net', measure: 'net', kind: 'number', role: 'measure' } as const;
+        const options = [{ id: 'north', label: 'North' }];
+        const by = (name: string, kind: 'select' | 'person') =>
+            result(
+                [{ name, kind, role: 'group', ...(kind === 'select' ? { options } : {}) }, net],
+                [
+                    { values: { [name]: kind === 'select' ? 'north' : 'u1', net: 3 } },
+                    { values: { [name]: null, net: 1 } },
+                ],
+                { users: { u1: { name: 'Ada' } } },
+            );
+        const answers = { by_month: by('month', 'person'), by_region: by('region', 'select') };
+        const run: DashboardRunResponse = {
+            ...salesRun,
+            blocks: {
+                ...salesRun.blocks,
+                by_month: { status: 'ok', result: answers.by_month },
+                by_region: { status: 'ok', result: answers.by_region },
+            },
+        };
+        const chart = {
+            ...definition,
+            blocks: {
+                ...definition.blocks,
+                by_month: { ...definition.blocks.by_month!, x: 'month', bucket: undefined },
+            },
+        } as ReadDefinition;
+        const word = (key: string) => en(dashboards(`value.${key}`));
+        const words = {
+            ...{ none: word('none'), checked: word('checked'), unchecked: word('unchecked') },
+            ...{ yes: word('yes'), no: word('no') },
+        };
+        const table = byName(blocks(run, { words }), 'by_region');
+        expect(table.kind === 'table' && table.table?.rows.map(({ key, label }) => [key, label])).toEqual([
+            ['["north"]', 'North'],
+            ['[null]', 'No value'],
+        ]);
+        const drawn = byName(blocks(run, { definition: chart, words }), 'by_month');
+        expect(drawn.kind === 'chart' && drawn.chart?.model.titles).toEqual(['Ada', 'No value']);
+        // A yes or no: a row of it as a group, a cell of it as a cell.
+        const paid = result(
+            [
+                { name: 'region', kind: 'checkbox', role: 'group' },
+                { ...net, kind: 'checkbox', role: 'field' },
+            ],
+            [{ values: { region: true, net: false } }, { values: { region: false, net: true } }],
+        );
+        const checked = byName(
+            blocks({ ...run, blocks: { ...run.blocks, by_region: { status: 'ok', result: paid } } }, { words }),
+            'by_region',
+        );
+        const rows = checked.kind === 'table' ? checked.table!.rows : [];
+        expect(rows.map(({ label }) => label)).toEqual(['Checked', 'Not checked']);
+        expect(rows.map(({ cells }) => en(cells[1]!.text))).toEqual(['No', 'Yes']);
+    });
+
     it('marks the chart buckets and table rows that hold unverified figures, without a check naming them', () => {
         type Ok = { result: ReturnType<typeof result> };
         const months = (salesRun.blocks.by_month as Ok).result;

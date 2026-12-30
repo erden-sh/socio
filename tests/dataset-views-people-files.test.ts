@@ -15,6 +15,7 @@ import { afterEach, expect, it } from 'vitest';
 
 import { sqliteData } from '@socio/data/open';
 import type { DatasetView } from '@socio/shared/data-types';
+import type { SpecResult } from '@socio/shared/dataset-query/result';
 import {
     datasetFileUploaded,
     invalidWrite,
@@ -468,4 +469,22 @@ it('serves an attachment only from its dataset, to people who may read it, never
     const path = f.platform.data.fileRecord('alice', png.id)!.path;
     await json(f.alice(`/data/files?path=${encodeURIComponent(path)}`, 'DELETE'));
     expect((await f.bob(f.routes.file(png.id))).status).toBe(404);
+});
+
+it('names in a query’s answer whom the views name: a service account by neither', async () => {
+    const f = await fixture();
+    f.workspace.recordUser({ id: 'svc', name: 'Acme importer', role: 'member' });
+    f.workspace.db.prepare('INSERT INTO service_accounts (userId, createdAt) VALUES (?, ?)').run('svc', Date.now());
+    const rows = [{ id: 2, title: 'Import the orders', owner: 'svc' }];
+    expect((await f.computer('/data/datasets/scratch/tables/tasks/rows', 'POST', { rows })).status).toBe(200);
+    const spec = {
+        source: { dataset: f.dataset.id, table: 'tasks' },
+        groupBy: [{ field: 'owner' }],
+        measures: [{ name: 'n', op: 'count' }],
+    };
+    const answer = await json<SpecResult>(f.alice('/data/specs/run', 'POST', { spec }));
+    expect(answer.rows.map(({ values }) => values.owner).toSorted()).toEqual(['alice', 'svc']);
+    expect(answer.users).toEqual({ alice: { name: 'Alice' } });
+    // Who can't read the dataset gets no answer, so no name either.
+    expect((await f.bob('/data/specs/run', 'POST', { spec })).status).toBe(404);
 });
