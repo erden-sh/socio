@@ -332,6 +332,14 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 )}
             </div>
             {words?.meaning && <p>{words.meaning}</p>}
+            {response?.metric?.since && (
+                <p className="explain-quiet">
+                    {t('dashboards:explain.since', {
+                        version: response.metric.version,
+                        day: formatMoment(response.metric.since),
+                    })}
+                </p>
+            )}
             {known && 'newer' in known && known.newer && (
                 <p className="explain-quiet">
                     {t('dashboards:newer.since', { version: known.newer.version })}{' '}

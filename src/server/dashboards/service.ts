@@ -109,6 +109,7 @@ import {
     type ResolveContext,
     type SourceQuery,
 } from '@socio/shared/dashboards/resolve';
+import { todayIn } from '@socio/shared/dataset-query/dates';
 import {
     NAMED_WINDOWS,
     specPath,
@@ -2134,7 +2135,7 @@ export class Dashboards {
         const settled = async <Read>(answer: Read): Promise<Read | NotRun> => {
             return refusedIn(await this.afterReads(who, d)) ?? answer;
         };
-        const asked = { version: d.version, metric };
+        const asked = { version: d.version, metric, zone: dashboardTimeZone(d.definition as DashboardDefinition, ctx) };
         const refused = (notRun: NotRun) => ({ ...asked, notRun });
         if ('status' in run || !metric) {
             return refused('status' in run ? run : { status: 'error', code: DASHBOARD_RUN_CODES.figureGone });
@@ -2186,6 +2187,22 @@ export class Dashboards {
         );
     }
 
+    /** The day the dashboard, as it was at `at`, moved to this version of a metric; undefined when it had never used another. */
+    private async usedSince(
+        id: string,
+        { version: at, metric: used, zone }: { version: number; metric: UsedMetric | undefined; zone: string },
+    ) {
+        if (!used) {
+            return undefined;
+        }
+        const { metric, version } = used.standing;
+        // Someone may have saved it since it was read.
+        const saves = await this.ports.repo.metricVersions(id, metric, at);
+        const before = saves.findIndex(({ uses }) => uses !== version);
+        const moved = before > 0 && saves.slice(before).some(({ uses }) => uses !== null && uses !== version);
+        return moved ? todayIn(zone, saves[before - 1]!.savedAt) : undefined;
+    }
+
     private async explained(
         who: string | DataReader,
         id: string,
@@ -2195,11 +2212,15 @@ export class Dashboards {
     ): Promise<DashboardExplainResponse> {
         const asked = await this.explaining(who, id, body, how, dated);
         const { version, metric } = asked;
+        const since = await this.usedSince(id, asked);
         const answered = (answer: DashboardExplainResponse['answer']): DashboardExplainResponse => ({
             schema: DASHBOARDS_SCHEMA,
             version,
             metric: metric
-                ? explainedWords(metric.standing, metric.metric, metric.reads && answer.status !== 'no_access')
+                ? {
+                      ...explainedWords(metric.standing, metric.metric, metric.reads && answer.status !== 'no_access'),
+                      ...(since ? { since } : {}),
+                  }
                 : null,
             answer,
         });
