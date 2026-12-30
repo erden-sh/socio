@@ -28,6 +28,15 @@ export function chartX(result: Pick<SpecResult, 'columns'>, x: string | undefine
     return x ?? result.columns.find((column) => column.role === 'time' && !column.window)?.name;
 }
 
+/** The step the labels in `column` are of: the block's own, else the one the server chose for an "auto" step. */
+export function stepOf(
+    result: Pick<SpecResult, 'columns' | 'step'>,
+    column: string,
+    own: Bucket | undefined,
+): Bucket | undefined {
+    return own ?? (columnOf(result, column)?.role === 'time' ? result.step : undefined);
+}
+
 /**
  * One measure's figure for a tile: the database's total when the result
  * has one, else the first row's value (an ungrouped query has one row).

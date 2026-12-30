@@ -29,6 +29,7 @@ import {
     rowLabel,
     rowPartial,
     shownOf,
+    stepOf,
     tableRowKey,
     tileFigure,
     worstStatus,
@@ -1001,11 +1002,12 @@ type ChartBlock = Extract<DashboardBlock, { type: 'bar' | 'line' }>;
 /** A chart's notes on its balances' past figures, a total's only where nothing else says why it is empty. */
 function chartNotes(block: ChartBlock, result: SpecResult, titles: readonly string[], words: BlockWords) {
     const x = columnOrTime(result, block.x).name;
+    const bucket = stepOf(result, x, block.bucket);
     return recordedNotes(result, {
         columns: [...block.series, ...(block.comparison ? [block.comparison] : [])],
         rowName: (_, i) => titles[i] ?? '',
         ...(result.rows.length ? {} : { total: words.total ?? '—' }),
-        ...(block.bucket ? { bucket: block.bucket } : {}),
+        ...(bucket ? { bucket } : {}),
         ...(columnOf(result, x)?.role === 'group' ? { split: block.xLabel } : {}),
     });
 }
@@ -1054,9 +1056,10 @@ function columnReasons(block: ChartBlock, result: SpecResult, title: string, i: 
 
 function chartView(block: ChartBlock, result: SpecResult, words: ValueWords): ChartView {
     const x = columnOrTime(result, block.x).name;
+    const bucket = stepOf(result, x, block.bucket);
     const input = {
         x,
-        ...(block.bucket ? { bucket: block.bucket } : {}),
+        ...(bucket ? { bucket } : {}),
         series: block.series,
         ...(block.comparison ? { comparison: block.comparison } : {}),
         words,
@@ -1242,7 +1245,8 @@ function detailView(block: TableBlock, detail: RowDetail | undefined, timeZone: 
 /** The column a table's rows are named by. */
 function tableLabel(block: TableBlock, result: SpecResult): LabelColumn {
     const { name, fellBack } = columnOrTime(result, block.label.column);
-    return { column: name, bucket: block.label.bucket ?? (fellBack ? 'day' : undefined), label: block.label.label };
+    const bucket = stepOf(result, name, block.label.bucket) ?? (fellBack ? 'day' : undefined);
+    return { column: name, bucket, label: block.label.label };
 }
 
 function tableView(
