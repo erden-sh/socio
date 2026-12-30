@@ -17,7 +17,7 @@ import {
     type WriteErdenWordBody,
 } from '@socio/shared/erden/api';
 
-import { chosen } from './words.js';
+import { chosen, wordFile } from './words.js';
 
 const RDFS = 'http://www.w3.org/2000/01/rdf-schema#';
 const SAYS = { label: `${RDFS}label`, meaning: `${RDFS}comment` } as const;
@@ -164,27 +164,54 @@ const textsOf = (readings: ReadonlyMap<string, Read>, iri: string, says: string)
         }),
     );
 
+/** What the reader of a save has of a text and, for one that isn't there, where it would go and in what language. */
+function seenOf(
+    readings: ReadonlyMap<string, Read>,
+    iri: string,
+    part: keyof typeof SAYS,
+    languages: readonly string[],
+) {
+    const beside = chosen(textsOf(readings, iri, SAYS[part === 'label' ? 'meaning' : 'label']), languages);
+    const said = [...readings].flatMap(([file, { statements }]) =>
+        statements
+            .filter(({ quad }) => quad.subject.id === iri)
+            .map(({ quad }) => ({ file, says: quad.predicate.value, object: quad.object })),
+    );
+    return {
+        shown: chosen(textsOf(readings, iri, SAYS[part]), languages),
+        ...wordFile(said, languages),
+        language: beside ? (beside.lang ?? '') : (languages[0]?.split('-')[0] ?? ''),
+    };
+}
+type Seen = ReturnType<typeof seenOf>;
+
+/**
+ * Whether a text is still what they read: the same in the same file. When they
+ * read that there is none, there still is none, and the word is still in the
+ * same file, and its other text, if any, in the same language.
+ */
+function stillSo(then: Seen, now: Seen, was: { text: string; lang?: string | undefined } | null) {
+    if (then.isWord !== now.isWord) {
+        return false;
+    }
+    return was
+        ? [then, now].every(({ shown }) => shown?.text === was.text && (shown.lang ?? '') === (was.lang ?? '')) &&
+              then.shown?.file === now.shown?.file
+        : !then.shown && !now.shown && !!now.home && then.home === now.home && then.language === now.language;
+}
+
 /** One text of one word changed: the new file, or why not. */
 function writeText(
     files: Readonly<Record<string, string>>,
     readings: ReadonlyMap<string, Read>,
     iri: string,
     says: string,
-    { was, now }: { was: { text: string; lang?: string | undefined } | null; now: string },
-    /** The one that showed when they read it. */
-    opened: Said | undefined,
+    now: string,
+    { home, language }: Seen,
     languages: readonly string[],
-    language: string,
 ): { file: string; text: string } | Exclude<WordsWritten, { files: unknown }> {
     const texts = textsOf(readings, iri, says);
-    // The one that shows now has to be the one they read: another file may say the same.
     const shown = chosen(texts, languages);
-    const same = [shown, opened].every(
-        (one) => one?.text === was?.text && (one?.lang ?? '') === (was?.lang ?? '') && one?.file === opened?.file,
-    );
-    if (!same) {
-        return { refused: 'changed' };
-    }
     const write = (file: string, before: Read, text: string, wanted: Quad, removed: boolean, line?: number) => {
         let sure = false;
         try {
@@ -220,19 +247,10 @@ function writeText(
         );
     }
 
-    const home = [...readings]
-        .map(([file, reading]) => ({
-            file,
-            reading,
-            first: reading.statements.find(({ quad }) => quad.subject.id === iri),
-        }))
-        .find(({ first }) => first);
-    if (!home) {
-        return { refused: 'changed' };
-    }
-    // At the end of the statement that is first about the word.
-    const { file, reading } = home;
-    const first = home.first!;
+    // At the end of the statement that is first about the word in its file.
+    const file = home!;
+    const reading = readings.get(file)!;
+    const first = reading.statements.find(({ quad }) => quad.subject.id === iri)!;
     const { pieces, prefixes } = reading;
     const end = pieces.findIndex(({ type }, i) => i >= first.at && type === '.');
     const last = pieces[end - 1]!;
@@ -259,8 +277,9 @@ export const eolOf = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n');
 
 /**
  * The files with this word changed. `languages`: those of whoever changes it,
- * which say what text they see (`words.ts`). A text the word didn't have is in
- * the language of the other one they see, or in their own.
+ * which say what text they see (`words.ts`). A text the word didn't have goes
+ * into the file it is shown to be in, in the language of the other text they
+ * see, or in their own.
  */
 export function writeWord(
     files: Readonly<Record<string, string>>,
@@ -283,24 +302,18 @@ export function writeWord(
         );
     const readings = readAll(files);
     const before = seen === files ? new Map(readings) : readAll(seen, readings);
+    const asked = (['label', 'meaning'] as const).flatMap((part) => {
+        const said = change[part];
+        return said && said.was?.text !== said.now ? [{ part, ...said }] : [];
+    });
+    // All of them before any is written, which the others would see.
+    const seenNow = new Map(asked.map(({ part }) => [part, seenOf(readings, iri, part, languages)]));
+    if (asked.some(({ part, was }) => !stillSo(seenOf(before, iri, part, languages), seenNow.get(part)!, was))) {
+        return { refused: 'changed' };
+    }
     const changed: Record<string, string> = {};
-    for (const part of ['label', 'meaning'] as const) {
-        const asked = change[part];
-        if (!asked || asked.was?.text === asked.now) {
-            continue;
-        }
-        const beside = chosen(textsOf(readings, iri, SAYS[part === 'label' ? 'meaning' : 'label']), languages);
-        const language = beside ? (beside.lang ?? '') : (languages[0]?.split('-')[0] ?? '');
-        const written = writeText(
-            all,
-            readings,
-            iri,
-            SAYS[part],
-            asked,
-            chosen(textsOf(before, iri, SAYS[part]), languages),
-            languages,
-            language,
-        );
+    for (const { part, now } of asked) {
+        const written = writeText(all, readings, iri, SAYS[part], now, seenNow.get(part)!, languages);
         if ('refused' in written) {
             return written;
         }
