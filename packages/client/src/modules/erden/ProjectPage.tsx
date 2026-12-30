@@ -176,7 +176,7 @@ export function ProjectPage({ id }: { id: string }) {
             title={title}
             actions={
                 <>
-                    {project?.canCheck && (
+                    {project?.canCheck && files.length > 0 && (
                         <Button
                             variant="outline"
                             disabled={check.busy}
