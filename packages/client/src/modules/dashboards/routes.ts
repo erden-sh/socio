@@ -4,5 +4,6 @@ export default layout('modules/dashboards/gate.route.tsx', { id: 'module:dashboa
     route('dashboards', 'modules/dashboards/Dashboards.route.tsx', { id: 'dashboards' }),
     route('dashboards/new', 'modules/dashboards/Editor.route.tsx', { id: 'dashboards:new' }),
     route('dashboards/:id', 'modules/dashboards/Dashboard.route.tsx', { id: 'dashboards:dashboard' }),
+    route('dashboards/:id/review', 'modules/dashboards/Review.route.tsx', { id: 'dashboards:review' }),
     route('dashboards/:id/edit', 'modules/dashboards/Editor.route.tsx', { id: 'dashboards:edit' }),
 ]);

@@ -21,7 +21,10 @@
     },
     "explain": {
         "title": "How it’s worked out",
-        "name": "How it’s worked out: {{label}}"
+        "name": "How it’s worked out: {{label}}",
+        "click": "Click for how it’s worked out",
+        "enter": "Press Enter for how it’s worked out",
+        "keys": "The arrow keys choose a column. Enter says how it’s worked out."
     },
     "mark": {
         "partial": "Partial",

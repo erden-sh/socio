@@ -12,10 +12,11 @@ import {
     type ChartInput,
 } from '@socio/shared/dashboards/blocks';
 import { recordedDay, recordedNotes, sampledOn, usesDay } from '@socio/shared/dashboards/recorded-notes';
-import type { RecordedFigures, SpecResult } from '@socio/shared/dataset-query/result';
+import type { RecordedFigures, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { listFormat } from '@socio/shared/locale';
 
 import { BlockCard, Mark, TruncatedNote, useBlockWords, useValueWords, type BlockStatus } from './Block';
+import { explainable, ExplainCell, ExplainHead, type ExplainRow } from './ExplainButton';
 import { SeriesSwatch } from './patterns';
 import { DatedFigure, RecordedLines, useNoteWords } from './Recorded';
 import { SeriesChart, type TooltipWords } from './SeriesChart';
@@ -34,6 +35,8 @@ export interface ChartBlockProps extends ChartInput {
     /** Start on the table. */
     view?: 'chart' | 'table';
     corner?: ReactNode;
+    /** Asks how one of its columns is worked out; without it, nothing reacts to a click. */
+    onExplainRow?: ExplainRow;
     id?: string;
 }
 
@@ -51,7 +54,7 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
     const ready = useBlockWords();
     const valueWords = useValueWords(ready);
     const [view, setView] = useState(props.view ?? 'chart');
-    const { result } = props;
+    const { result, onExplainRow } = props;
     const said = useNoteWords('chart');
     const saidRecorded = useNoteWords('recorded');
     // The model's bucket labels are in the reader's locale, so it's rebuilt when that changes.
@@ -198,6 +201,26 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
                             formatValue={format}
                             formatTick={(value, digits) => formatFigure(value, model.column, 'short', digits)}
                             words={words}
+                            {...(onExplainRow && result
+                                ? {
+                                      explain: {
+                                          can: (i: number) => explainable(result.rows[i]),
+                                          open: (i: number, series: number | undefined, from: SVGSVGElement) =>
+                                              onExplainRow(
+                                                  result.rows[i]!,
+                                                  model.titles[i]!,
+                                                  from,
+                                                  series === undefined ? undefined : props.series[series]?.column,
+                                              ),
+                                          words: {
+                                              click: t('blocks:explain.click'),
+                                              enter: t('blocks:explain.enter'),
+                                              button: t('blocks:explain.title'),
+                                              keys: t('blocks:explain.keys'),
+                                          },
+                                      },
+                                  }
+                                : {})}
                         />
                     ) : (
                         <ChartTable
@@ -211,6 +234,7 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
                             comparisonColumn={props.comparison?.column}
                             dated={!oneDay}
                             format={format}
+                            {...(onExplainRow && result ? { rows: result.rows, onExplainRow } : {})}
                         />
                     )}
                     <RecordedLines notes={recorded} />
@@ -232,6 +256,8 @@ function ChartTable({
     comparisonColumn,
     dated,
     format,
+    rows,
+    onExplainRow,
 }: {
     title: string;
     xLabel: string;
@@ -245,6 +271,9 @@ function ChartTable({
     /** Beside its figures, the day each was recorded, where that isn't its period's last. */
     dated: boolean;
     format: (value: number) => string;
+    /** The answer's rows, one for each of the model's columns. */
+    rows?: readonly SpecRow[];
+    onExplainRow?: ExplainRow;
 }) {
     const { t } = useTranslation(['blocks']);
     const several = model.series.length > 1;
@@ -288,6 +317,7 @@ function ChartTable({
                                 {t('blocks:chart.total')}
                             </th>
                         )}
+                        {onExplainRow && <ExplainHead />}
                     </tr>
                 </thead>
                 <tbody>
@@ -319,6 +349,13 @@ function ChartTable({
                                 </td>
                             )}
                             {several && <td data-numeric>{show(rowTotal(i))}</td>}
+                            {onExplainRow && (
+                                <ExplainCell
+                                    {...(explainable(rows?.[i])
+                                        ? { label, onOpen: (from) => onExplainRow(rows![i]!, label, from) }
+                                        : {})}
+                                />
+                            )}
                         </tr>
                     ))}
                     {seriesTotals.some((value) => value !== null) && (
@@ -337,6 +374,7 @@ function ChartTable({
                                         : '—'}
                                 </td>
                             )}
+                            {onExplainRow && <ExplainCell />}
                         </tr>
                     )}
                 </tbody>

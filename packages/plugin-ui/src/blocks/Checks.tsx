@@ -43,8 +43,8 @@ export function ChecksCard({
     state,
     id,
 }: {
-    /** Each with how its own figures read, and the dates it covers in words, when it has one. */
-    checks: ReadonlyArray<CheckResult & { format?: FigureColumn; dates?: string }>;
+    /** Each with how its own figures read, the dates it covers in words, and what else to say of it, when it has one. */
+    checks: ReadonlyArray<CheckResult & { format?: FigureColumn; dates?: string; note?: string }>;
     /** Known gaps: informational counts, already in words. */
     gaps?: readonly string[];
     /** How the compared figures read (a currency's column), for a check without its own. */
@@ -139,6 +139,7 @@ export function ChecksCard({
                                         />
                                     )}
                                 </p>
+                                {check.note && <p className="check-note">{check.note}</p>}
                             </div>
                         </li>
                     );
