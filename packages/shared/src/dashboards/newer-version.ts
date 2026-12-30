@@ -6,7 +6,7 @@
  */
 import { z } from 'zod';
 
-import type { BaseMeasure, MeasureExpr } from '../dataset-query/spec.js';
+import type { BaseMeasure, FilterNode, MeasureExpr } from '../dataset-query/spec.js';
 import {
     canonicalJson,
     exprMeasures,
@@ -18,7 +18,6 @@ import type { MetricUnit, ResolvedPart } from '../metrics/units.js';
 
 import type { BlockAnswer } from './api.js';
 import type { DASHBOARDS_SCHEMA } from './definition.js';
-import type { MetricQueryForm } from './metric-refs.js';
 import { paramValues } from './params.js';
 
 /** The most figures compared of one metric: each is read twice, and a person has so many reads a minute. */
@@ -32,8 +31,9 @@ export type VersionChange =
     | { what: 'label' | 'meaning'; from: string; to: string }
     | { what: 'kind'; from: MetricKind; to: MetricKind }
     | { what: 'unit'; from: MetricUnit; to: MetricUnit }
-    /** Another table, each with its dataset's name. */
     | { what: 'table'; from: ReadTable; to: ReadTable }
+    /** Which rows of the table count as verified: only those are added up. Absent: all of them. */
+    | { what: 'verified'; from?: FilterNode; to?: FilterNode }
     /** The date it counts on: a field, or the first of several that has one. */
     | { what: 'date'; from: string[]; to: string[] }
     | { what: 'figure'; from: Counted; to: Counted }
@@ -44,6 +44,8 @@ export type VersionChange =
     /** One of a ratio's two: what it divides (0), or by what (1). */
     | { what: 'part'; place: 0 | 1; from: ComparedPart; to: ComparedPart };
 export interface ReadTable {
+    /** The dataset's id: two may have one name. */
+    id: string;
     dataset: string;
     table: string;
 }
@@ -74,6 +76,8 @@ export interface ComparedVersion {
 export interface ComparedFigure {
     /** `detail`: of what the block's rows open to, over all of them. */
     blocks: Array<{ block: string; detail?: true }>;
+    /** What it is narrowed to, its values filled in. Absent also for who can't read the version used. */
+    filter?: FilterNode;
     /** Each as a tile of it would be answered (`tileFigure`). */
     from: BlockAnswer;
     to: BlockAnswer;
@@ -90,7 +94,7 @@ export interface VersionComparison {
     more: number;
     /** The data changed each time while both were read: what is between the figures isn't only the definition's. */
     unsteady?: true;
-    /** The dashboard's ratios with it as a part at another version (`uses`), and stay on that one. */
+    /** The dashboard's ratios with it as a part at another version (`uses`), and stay on that one; one line for each such version. */
     ratios: Array<{ metric: string; label: string; uses: number }>;
     at: number;
 }
@@ -102,30 +106,6 @@ export interface CompareVersionsResponse {
     /** Null when the dashboard has no newer version of the metric to move to any more. */
     comparison: VersionComparison | null;
 }
-
-/** What each figure of `metric` in `blocks` is over, each once and whole: its dates and its filter, no steps or splits. */
-export function comparedQueries(
-    queries: ReadonlyArray<{ block: string; path: ReadonlyArray<string | number>; query: MetricQueryForm }>,
-    metric: string,
-): Array<{ blocks: ComparedFigure['blocks']; query: MetricQueryForm }> {
-    const found = new Map<string, { blocks: ComparedFigure['blocks']; query: MetricQueryForm }>();
-    for (const { block, path, query: written } of queries) {
-        const { window, filter } = written;
-        if (written.metric !== metric && !written.metrics?.includes(metric)) {
-            continue;
-        }
-        const query = { metric, ...(window ? { window } : {}), ...(filter ? { filter } : {}) };
-        const key = canonicalJson(query);
-        const same = found.get(key) ?? { blocks: [] as ComparedFigure['blocks'], query };
-        same.blocks.push({ block, ...(path.includes('detail', 2) ? { detail: true as const } : {}) });
-        found.set(key, same);
-    }
-    return [...found.values()];
-}
-
-/** What a level counts now is all a dashboard shows of it without dates. */
-export const showsDates = (queries: ReadonlyArray<{ query: MetricQueryForm }>): boolean =>
-    queries.some(({ query }) => query.window !== undefined);
 
 type Versioned = ResolvedPart & { parts?: { numerator: ResolvedPart; denominator: ResolvedPart } };
 
@@ -166,8 +146,13 @@ export function versionChanges(from: Versioned, to: Versioned, named: (dataset: 
         return changes;
     }
     const [was, is] = [countedBy(before, named), countedBy(after, named)];
-    if (differ(was.table, is.table)) {
+    if (was.table.id !== is.table.id || was.table.table !== is.table.table) {
         changes.push({ what: 'table', from: was.table, to: is.table });
+    }
+    if (differ(was.verified, is.verified)) {
+        const { verified: before } = was;
+        const { verified: after } = is;
+        changes.push({ what: 'verified', ...(before ? { from: before } : {}), ...(after ? { to: after } : {}) });
     }
     if (differ(was.date, is.date)) {
         changes.push({ what: 'date', from: was.date, to: is.date });
@@ -188,10 +173,11 @@ export function versionChanges(from: Versioned, to: Versioned, named: (dataset: 
 }
 
 function countedBy({ source, time, measures = [], value }: MetricDefinition, named: (dataset: string) => string) {
-    const { dataset, table } = source as { dataset: string; table: string };
+    const { dataset, table, verified } = source as { dataset: string; table: string; verified?: FilterNode };
     const used = new Set(value === undefined ? [] : exprMeasures(value).map(({ name }) => name));
     return {
-        table: { dataset: named(dataset), table },
+        table: { id: dataset, dataset: named(dataset), table },
+        verified,
         date: !time ? [] : typeof time.field === 'string' ? [time.field] : time.field.coalesce,
         // A measure it doesn't use changes nothing it counts.
         figure: { value: value!, measures: measures.filter(({ name }) => used.has(name)) },

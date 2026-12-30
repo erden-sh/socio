@@ -1,35 +1,40 @@
-import type { DashboardRunResponse } from '@socio/shared/dashboards/api';
 /**
  * What `POST /dashboards/:id/newer/compare` reads: each figure the dashboard
  * shows of a metric, as a tile over the same dates and rows, on a dashboard of
  * those tiles alone that is run once by each version. So both are worked out as
  * the dashboard's own figures are.
  */
-import { DASHBOARDS_SCHEMA } from '@socio/shared/dashboards/definition';
-import { metricQueries, type MetricDashboard } from '@socio/shared/dashboards/metric-refs';
+import type { DashboardRunResponse } from '@socio/shared/dashboards/api';
+import { DASHBOARDS_SCHEMA, type DashboardDefinition } from '@socio/shared/dashboards/definition';
+import { metricQueries, type MetricDashboard, type MetricQueryForm } from '@socio/shared/dashboards/metric-refs';
 import {
     COMPARED_FIGURES,
-    comparedQueries,
-    showsDates,
     versionChanges,
+    type ComparedFigure,
     type ComparedVersion,
     type VersionComparison,
 } from '@socio/shared/dashboards/newer-version';
-import { todayIn } from '@socio/shared/dataset-query/dates';
+import { dashboardTimeZone, resolveBlockQuery, type ParamValues } from '@socio/shared/dashboards/resolve';
+import { type ClosedRange, todayIn, windowRange } from '@socio/shared/dataset-query/dates';
+import type { FilterNode, QueryWindow } from '@socio/shared/dataset-query/spec';
+import { canonicalJson } from '@socio/shared/metrics/definition';
 
 import type { DataSpecsShape } from '../dataspace/contract.js';
 import type { MetricUsesShape, UsedMetric } from '../metrics/contract.js';
 
 import type { SavedMetric } from './domain/repositories.js';
 
-interface Comparing {
+/** A metric's two versions, and every metric the dashboard uses, as the person may see them now. */
+export interface Standing {
+    from: UsedMetric;
+    to: UsedMetric;
+    all: readonly UsedMetric[];
+}
+interface Comparing extends Pick<Standing, 'from' | 'to'> {
     userId: string;
     /** The dashboard as it is saved. */
     stored: MetricDashboard;
-    from: UsedMetric;
-    to: UsedMetric;
-    /** Every metric the dashboard uses. */
-    all: readonly UsedMetric[];
+    values: ParamValues;
     at: number;
     workspaceTimeZone: string;
 }
@@ -38,23 +43,80 @@ export interface ComparedSide {
     definition: unknown;
     metrics: SavedMetric[];
 }
+interface Asked {
+    blocks: ComparedFigure['blocks'];
+    query: MetricQueryForm;
+    range?: ClosedRange;
+}
+
+/** What each figure of the metric is over, once and whole, its values filled in: its dates and its filter, no steps or splits. */
+function figuresAsked({ stored, values, at, workspaceTimeZone, from }: Comparing): Asked[] {
+    const { metric } = from.standing;
+    const ctx = { workspaceTimeZone, at };
+    const today = todayIn(dashboardTimeZone(stored, ctx), at);
+    // Only the values are filled in: which table they are for doesn't matter.
+    const def = { ...stored, sources: { any: { dataset: 'any', table: 'any' } } } as unknown as DashboardDefinition;
+    const sharing = (block: string) =>
+        Object.entries(stored.blocks).flatMap(([name, one]) =>
+            'query' in one && 'block' in one.query && one.query.block === block ? [name] : [],
+        );
+    const found = new Map<string, Asked>();
+    for (const { block, path, query } of metricQueries(stored.blocks)) {
+        if (query.metric !== metric && !query.metrics?.includes(metric)) {
+            continue;
+        }
+        const { window, filter } = query;
+        const written = { ...(window ? { window } : {}), ...(filter ? { filter } : {}) };
+        const filled = resolveBlockQuery(def, { source: 'any', ...written }, values, ctx);
+        // One that can't be filled in is run as it is written, and answers why.
+        const over = (filled.ok ? { window: filled.spec.window, filter: filled.spec.filter } : written) as {
+            window?: QueryWindow;
+            filter?: FilterNode;
+        };
+        const range = filled.ok && over.window ? windowRange(over.window, today) : undefined;
+        const key = canonicalJson({ dates: range ?? over.window ?? null, filter: over.filter ?? null });
+        const same = found.get(key) ?? {
+            blocks: [] as Asked['blocks'],
+            query: {
+                metric,
+                ...(over.window ? { window: over.window } : {}),
+                ...(over.filter ? { filter: over.filter } : {}),
+            } as MetricQueryForm,
+            ...(range ? { range } : {}),
+        };
+        const isDetail = path.includes('detail', 2);
+        same.blocks.push(
+            ...(isDetail
+                ? [{ block, detail: true as const }]
+                : [block, ...sharing(block)].map((name) => ({ block: name }))),
+        );
+        found.set(key, same);
+    }
+    return [...found.values()];
+}
 
 const partsOf = ({ metric, standing, parts }: UsedMetric) =>
     metric.parts
         ? [metric.parts.numerator, metric.parts.denominator].map((part, i) => ({ part, standing: parts[i]! }))
         : [{ part: metric, standing }];
 
+/**
+ * Both versions' figures, and what the person may be told beside them as they stand once those are read (`now`);
+ * nothing when they may not move to the newer one any more.
+ */
 export async function comparedVersions(
     {
         specs,
         metrics,
     }: { specs: Pick<DataSpecsShape, 'dataVersion' | 'sources'>; metrics: Pick<MetricUsesShape, 'kept'> },
-    { userId, stored, from, to, all, at, workspaceTimeZone }: Comparing,
+    asked: Comparing,
     run: (side: ComparedSide) => Promise<DashboardRunResponse['blocks']>,
-): Promise<VersionComparison> {
+    now: () => Promise<Standing | undefined>,
+): Promise<VersionComparison | null> {
+    const { userId, stored, from, to, at, workspaceTimeZone } = asked;
     const { metric } = from.standing;
-    const queries = comparedQueries(metricQueries(stored.blocks), metric);
-    const compared = queries.slice(0, COMPARED_FIGURES);
+    const figures = figuresAsked(asked);
+    const compared = figures.slice(0, COMPARED_FIGURES);
     const tiles = compared.map(({ query }, i) => [
         `figure_${i + 1}`,
         { type: 'tiles', title: metric, query, tiles: [{ measure: metric }] },
@@ -64,7 +126,6 @@ export async function comparedVersions(
             schema: DASHBOARDS_SCHEMA,
             title: stored.title,
             ...(stored.timeZone ? { timeZone: stored.timeZone } : {}),
-            ...(stored.parameters ? { parameters: stored.parameters } : {}),
             sources: {},
             metrics: { [metric]: { version } },
             layout: { rows: tiles.map(([name]) => ({ blocks: [name] })) },
@@ -72,81 +133,101 @@ export async function comparedVersions(
         },
         metrics: [{ metric, version, versionId }],
     });
+    // What they can't read, the figures say themselves.
+    const read = [from, to].filter(({ reads }) => reads);
     const datasets = new Set(
-        // What they can't read, the figures say themselves.
-        [from, to]
-            .filter(({ reads }) => reads)
-            .flatMap((side) =>
-                partsOf(side).map(({ part }) => (part.definition.source as { dataset: string }).dataset),
-            ),
+        read.flatMap((side) =>
+            partsOf(side).map(({ part }) => (part.definition.source as { dataset: string }).dataset),
+        ),
     );
-    /** Of all the data behind both; undefined once some of it can't be read any more. */
-    const dataNow = () => {
+    // Every day a past figure of a level may be from; none is shown without dates.
+    const ranges = figures.flatMap(({ range }) => range ?? []);
+    const today = todayIn(workspaceTimeZone, at);
+    const days = {
+        from: ranges.map((one) => one.from).sort()[0] ?? today,
+        to:
+            ranges
+                .map((one) => one.to)
+                .sort()
+                .at(-1) ?? today,
+    };
+    const nightsOf = (side: UsedMetric) =>
+        Promise.all(
+            partsOf(side)
+                .filter(({ part }) => ranges.length > 0 && part.definition.kind === 'balance')
+                .map(
+                    async ({ standing: use }) => (await metrics.kept(userId, { use, range: days, splits: [] }))?.whole,
+                ),
+        );
+    /** All that is behind both, tables and recorded nights; undefined once some of it can't be read any more. */
+    const behind = async () => {
+        const nights = await Promise.all(read.map(nightsOf));
         try {
-            return JSON.stringify([...datasets].map((id) => specs.dataVersion(userId, id)));
+            const versions = [...datasets].map((id) => specs.dataVersion(userId, id));
+            return { nights, state: JSON.stringify([versions, nights]) };
         } catch {
-            return undefined;
+            return { nights, state: undefined };
         }
     };
     const readBoth = async () => {
-        const before = dataNow();
+        const before = await behind();
         const sides = await Promise.all([run(sideOf(from)), run(sideOf(to))]);
-        return { sides, steady: before !== undefined && before === dataNow() };
+        const after = await behind();
+        return { sides, nights: after.nights, steady: !!before.state && before.state === after.state };
     };
-    let read = await readBoth();
-    if (!read.steady) {
-        read = await readBoth();
+    let both = await readBoth();
+    if (!both.steady) {
+        both = await readBoth();
     }
-    const [old, next] = read.sides;
-
-    const today = todayIn(workspaceTimeZone, at);
-    /** The first day all its levels have a figure; null when one has none, undefined without a level. */
-    const recordedFrom = async (side: UsedMetric): Promise<string | null | undefined> => {
-        const levels = partsOf(side).filter(({ part }) => part.definition.kind === 'balance');
-        if (!side.reads || !levels.length || !showsDates(queries)) {
-            return undefined;
-        }
-        const firsts = await Promise.all(
-            levels.map(async ({ standing: use }) => {
-                const kept = await metrics.kept(userId, { use, range: { from: today, to: today }, splits: [] });
-                return kept?.whole.first;
-            }),
-        );
-        return firsts.includes(undefined) ? null : (firsts as string[]).sort().at(-1)!;
-    };
-    const versionOf = async (side: UsedMetric): Promise<ComparedVersion> => {
+    const is = await now();
+    if (!is) {
+        return null;
+    }
+    // From here on nothing is waited for: all that is told is what they may see now.
+    const versionOf = (side: UsedMetric, was: UsedMetric): ComparedVersion => {
         const { definition, unit, version } = side.metric;
-        const first = await recordedFrom(side);
+        const nights = side.reads ? (both.nights[read.indexOf(was)] ?? []) : [];
+        const firsts = nights.map((whole) => whole?.first);
         return {
             ...{ version, label: definition.label, meaning: definition.meaning },
             ...(side.reads ? { unit } : {}),
-            ...(first === undefined ? {} : { recordedFrom: first }),
+            // The first day all its levels have a figure.
+            ...(firsts.length
+                ? { recordedFrom: firsts.includes(undefined) ? null : (firsts as string[]).sort().at(-1)! }
+                : {}),
         };
     };
     const names = new Map(specs.sources({ kind: 'user', userId }).map(({ id, name }) => [id, name]));
+    const [old, next] = both.sides;
     return {
         metric,
-        from: await versionOf(from),
-        to: await versionOf(to),
-        ...(from.reads ? { changes: versionChanges(from.metric, to.metric, (id) => names.get(id) ?? id) } : {}),
-        figures: compared.map(({ blocks }, i) => ({
-            blocks,
-            from: old![tiles[i]![0] as string]!,
-            to: next![tiles[i]![0] as string]!,
-        })),
-        more: queries.length - compared.length,
-        ...(read.steady ? {} : { unsteady: true as const }),
-        // Only to who reads that part: the ratio may be another's.
-        ratios: all.flatMap(({ standing, metric: ratio, parts, readsParts }) =>
-            parts.some((part, i) => readsParts[i] && part.metric === metric && part.version !== to.standing.version)
-                ? [
-                      {
-                          metric: standing.metric,
-                          label: ratio.definition.label,
-                          uses: parts.find((part) => part.metric === metric)!.version,
-                      },
-                  ]
-                : [],
+        from: versionOf(is.from, from),
+        to: versionOf(is.to, to),
+        ...(is.from.reads
+            ? { changes: versionChanges(is.from.metric, is.to.metric, (id) => names.get(id) ?? id) }
+            : {}),
+        figures: compared.map(({ blocks, query: { filter } }, i) => {
+            const name = tiles[i]![0] as string;
+            return {
+                blocks,
+                ...(is.from.reads && filter ? { filter: filter as FilterNode } : {}),
+                from: is.from.reads ? old![name]! : { status: 'no_access' as const, source: metric },
+                to: next![name]!,
+            };
+        }),
+        more: figures.length - compared.length,
+        ...(both.steady ? {} : { unsteady: true as const }),
+        // Of each part they read, its own version: the ratio may be another's, and divide the metric by itself.
+        ratios: is.all.flatMap(({ standing, metric: ratio, parts, readsParts }) =>
+            [
+                ...new Set(
+                    parts.flatMap((part, i) =>
+                        readsParts[i] && part.metric === metric && part.version !== is.to.standing.version
+                            ? [part.version]
+                            : [],
+                    ),
+                ),
+            ].map((uses) => ({ metric: standing.metric, label: ratio.definition.label, uses })),
         ),
         at,
     };

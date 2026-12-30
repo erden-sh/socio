@@ -1869,35 +1869,41 @@ export class Dashboards {
         signal?: AbortSignal,
     ): Promise<CompareVersionsResponse> {
         const d = await this.editable(userId, id);
-        const used = await this.usedNow(userId, savedMetrics(d));
-        const from = used.find(({ standing }) => standing.metric === metric);
-        const [to] =
-            from && !from.archived && from.newer !== undefined
-                ? await this.ports.metrics!.used(userId, [{ metric, version: from.newer }], 'data')
-                : [];
-        if (!from || !to) {
+        const standing = async () => {
+            const all = await this.usedNow(userId, savedMetrics(d));
+            const from = all.find((one) => one.standing.metric === metric);
+            const [to] =
+                from && !from.archived && from.newer !== undefined
+                    ? await this.ports.metrics!.used(userId, [{ metric, version: from.newer }], 'data')
+                    : [];
+            return from && to ? { from, to, all } : undefined;
+        };
+        const is = await standing();
+        if (!is) {
             return { schema: DASHBOARDS_SCHEMA, version: d.version, comparison: null };
         }
+        const stored = d.definition as MetricDashboard;
         const state = await this.ports.repo.state(id, userId);
-        const at = this.now();
+        const values = resolveParams(stored as DashboardDefinition, state?.params, params);
+        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone(), at: this.now() };
         const comparison = await comparedVersions(
             { specs: this.ports.specs, metrics: this.ports.metrics! },
-            {
-                ...{ userId, stored: d.definition as MetricDashboard, from, to, all: used, at },
-                workspaceTimeZone: this.ports.workspaceTimeZone(),
-            },
+            { ...ctx, userId, stored, values, from: is.from, to: is.to },
             async (side) => {
                 const { def, metrics } = await this.readable(userId, side);
-                const values = resolveParams(def!, state?.params, params);
-                const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone(), at };
-                const { blocks } = await this.runs.run(userId, def!, values, ctx, {
-                    ...{ fresh: false, at, signal },
-                    metrics: steppedPlans(def!, metrics, values, ctx),
+                const { blocks } = await this.runs.run(userId, def!, {}, ctx, {
+                    ...{ fresh: false, at: ctx.at, signal },
+                    metrics: steppedPlans(def!, metrics, {}, ctx),
                 });
                 return this.stillShown(def!, blocks, await this.afterReads(userId, side), true);
             },
+            async () => {
+                await this.editable(userId, id);
+                const after = await standing();
+                // One published in between is for the next time: these figures are of the one before.
+                return after?.to.standing.version === is.to.standing.version ? after : undefined;
+            },
         );
-        await this.editable(userId, id);
         return { schema: DASHBOARDS_SCHEMA, version: d.version, comparison };
     }
 

@@ -42,6 +42,7 @@ const TESTS = flowMetric('any').exclude[0]!;
 
 const tiles = (query: Json, measure = 'gross_sales') => ({ type: 'tiles', title: 'T', query, tiles: [{ measure }] });
 
+const RUN = DashboardRuns.prototype.run;
 async function world(rows: Json[] = ROWS) {
     const f = await metricsWorld(cleanup, rows);
     const editors = new Set(['alice', 'bob']);
@@ -64,11 +65,12 @@ async function world(rows: Json[] = ROWS) {
         },
         workspaceTimeZone: () => 'UTC',
     });
-    const save = async (blocks: Json, metrics: string[] = ['gross_sales']) => {
+    const save = async (blocks: Json, metrics: string[] = ['gross_sales'], more: Json = {}) => {
         const definition = {
             ...{ schema: 1, title: 'Acme', sources: {}, blocks },
             metrics: Object.fromEntries(metrics.map((name) => [name, { version: 1 }])),
             layout: { rows: Object.keys(blocks).map((name) => ({ blocks: [name] })) },
+            ...more,
         };
         const { dashboard } = await dashboards.create('alice', { definition } as never);
         f.db.prepare("UPDATE dashboards SET status = 'published', spaceId = 's1' WHERE id = ?").run(dashboard.id);
@@ -81,9 +83,21 @@ async function world(rows: Json[] = ROWS) {
         await f.service.save('alice', name, { version: 1, baseRevision: revision, definition });
         await publishMetric(f, name, 2, (await f.repo.get(name))!.revision);
     };
+    /** Does this once both versions' figures are in: each time they are, or so many times. */
+    const afterRuns = (act: () => unknown, times = Infinity) => {
+        const run = RUN;
+        let n = 0;
+        vi.spyOn(DashboardRuns.prototype, 'run').mockImplementation(async function (this: DashboardRuns, ...asked) {
+            const answer = await run.apply(this, asked);
+            if (++n % 2 === 0 && n / 2 <= times) {
+                await act();
+            }
+            return answer;
+        });
+    };
     const compare = async (id: string, who = 'alice', metric = 'gross_sales') =>
         (await dashboards.compareVersions(who, id, { metric })).comparison;
-    return { ...f, dashboards, editors, changes, save, next, compare };
+    return { ...f, dashboards, editors, changes, save, next, compare, afterRuns };
 }
 const valueOf = (answer: BlockAnswer, measure = 'gross_sales') =>
     answer.status === 'ok' ? tileFigure(answer.result, measure) : answer.status;
@@ -122,6 +136,7 @@ it('gives each figure once by both versions, over the dates and rows its blocks 
         [['regions.detail'], 70, null],
         [['south'], 400, null],
     ]);
+    expect(got!.figures.map(({ filter }) => filter)).toEqual([undefined, undefined, SOUTH.when]);
     // Why there is none is said as on the dashboard.
     expect(got!.figures[1]!.to).toMatchObject({ result: { totalsEmpty: { gross_sales: 'no_rows' } } });
     expect(got).toMatchObject({
@@ -230,6 +245,134 @@ it('names the ratios that stay on another version of it, and compares a ratio by
     expect(figures(got, 'refund_rate')).toEqual([[['rate'], expect.closeTo(250 / 1_400), 0.25]]);
 });
 
+it('takes dates and filters for the same once their values are filled in, and names every block that shows them', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    const month = { metric: 'gross_sales', window: NOVEMBER };
+    const inRegion = (value: unknown) => ({ field: 'region', op: 'is', value });
+    const { id } = await f.save(
+        {
+            fixed: tiles(month),
+            chosen: tiles({ ...month, window: { $param: 'dates' } }),
+            shares: tiles({ block: 'fixed' }),
+            south: tiles({ ...month, filter: inRegion('south') }),
+            where: tiles({ ...month, filter: inRegion({ $param: 'where' }) }),
+        },
+        ['gross_sales'],
+        {
+            parameters: [
+                { name: 'dates', label: 'Dates', kind: 'date_range', default: NOVEMBER.between },
+                {
+                    ...{ name: 'where', label: 'Where', kind: 'choice', default: 'south' },
+                    choices: ['north', 'south'].map((value) => ({ value, label: value })),
+                },
+            ],
+        },
+    );
+    await f.next(flowMetric(f.sales, 'gross_sales', { exclude: [TESTS, SOUTH] }));
+    expect(figures(await f.compare(id))).toEqual([
+        [['fixed', 'shares', 'chosen'], 1_400, 1_000],
+        [['south', 'where'], 400, null],
+    ]);
+    const north = await f.dashboards.compareVersions('alice', id, {
+        metric: 'gross_sales',
+        params: { where: 'north' },
+    });
+    expect(figures(north.comparison)).toHaveLength(3);
+});
+
+it('tells nothing of data that was taken away while it was read', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    const { id } = await f.save({ total: tiles({ metric: 'gross_sales', window: NOVEMBER }) });
+    await f.next(flowMetric(f.sales, 'gross_sales', { exclude: [TESTS, SOUTH] }));
+    // Bob reads both until the figures are in, and then not the version used.
+    const used = f.service.used.bind(f.service);
+    let gone = false;
+    vi.spyOn(f.service, 'used').mockImplementation(async (who, uses, through) => {
+        const found = await used(who, uses, through);
+        return gone && through === 'dashboard'
+            ? found.map((one) => one && { ...one, reads: false, readsParts: [] })
+            : found;
+    });
+    expect(await f.compare(id, 'bob')).toHaveProperty('changes');
+    f.afterRuns(() => void (gone = true));
+    const his = await f.compare(id, 'bob');
+    expect(his!.figures[0]!.from).toEqual({ status: 'no_access', source: 'gross_sales' });
+    expect(his!.from).toEqual({ version: 1, label: 'Gross sales', meaning: 'Payments received.' });
+    expect(his).not.toHaveProperty('changes');
+    // Without the newer one's data there is nothing to move to.
+    gone = false;
+    f.afterRuns(() => f.share(f.sales, false));
+    expect(await f.compare(id, 'bob')).toBeNull();
+});
+
+it('counts a night recorded while both were read as another state of the data', async () => {
+    const f = await world();
+    const { time: _, exclude: _e, ...rest } = flowMetric(f.sales, 'open_orders', { kind: 'balance' });
+    const level = { ...rest, measures: [{ name: 'open', op: 'sum', field: 'amount_cents' }], value: 'open' };
+    await published(f, level);
+    const { id } = await f.save({ open: tiles({ metric: 'open_orders' }, 'open_orders') }, ['open_orders']);
+    await f.next({ ...level, exclude: [SOUTH] });
+    const dated = { open: tiles({ metric: 'open_orders', window: NOVEMBER }, 'open_orders') };
+    f.db
+        .prepare("UPDATE dashboards SET definition = json_set(definition, '$.blocks', json(?)) WHERE id = ?")
+        .run(JSON.stringify(dated), id);
+    const versionId = await f.service.versionId('alice', { metric: 'open_orders', version: 2 });
+    const night = (day: number) =>
+        f.samples.record({
+            ...{ versionId, day: `2025-11-${day}`, split: '', datasetId: f.sales, takenAt: 1, timeZone: 'UTC' },
+            ...{ state: 'taken' as const, figure: { value: 7 }, groups: null },
+        });
+    let day = 29;
+    f.afterRuns(() => night(++day), 1);
+    const once = await f.compare(id, 'alice', 'open_orders');
+    expect(once).not.toHaveProperty('unsteady');
+    expect(figures(once, 'open_orders')).toEqual([[['open'], null, 7]]);
+    expect(once!.to.recordedFrom).toBe('2025-11-30');
+    day = 10;
+    f.afterRuns(() => night(++day));
+    expect(await f.compare(id, 'alice', 'open_orders')).toMatchObject({ unsteady: true });
+});
+
+it('says of a ratio which version it uses, of each part the person reads', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    const { id } = await f.save({ total: tiles({ metric: 'gross_sales', window: NOVEMBER }) });
+    await f.next(flowMetric(f.sales, 'gross_sales', { exclude: [TESTS, SOUTH] }));
+    const used = f.service.used.bind(f.service);
+    let parts: Array<[version: number, reads: boolean]> = [];
+    vi.spyOn(f.service, 'used').mockImplementation(async (...asked) =>
+        (await used(...asked)).map(
+            (one) =>
+                one && {
+                    ...one,
+                    parts: parts.map(([version]) => ({ ...one.standing, version })),
+                    readsParts: parts.map(([, reads]) => reads),
+                },
+        ),
+    );
+    const uses = async (...of: typeof parts) => {
+        parts = of;
+        return (await f.compare(id))!.ratios.map((ratio) => ratio.uses);
+    };
+    expect(await uses([2, true], [1, true])).toEqual([1]);
+    expect(await uses([1, false], [2, true])).toEqual([]);
+    expect(await uses([3, true], [1, true])).toEqual([3, 1]);
+    expect(await uses([1, true], [1, true])).toEqual([1]);
+});
+
+it('tells that only verified rows are added up now', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    const { id } = await f.save({ total: tiles({ metric: 'gross_sales', window: NOVEMBER }) });
+    const verified = { field: 'region', op: 'is', value: 'north' };
+    await f.next(flowMetric(f.sales, 'gross_sales', { source: { dataset: f.sales, table: 'payments', verified } }));
+    const got = await f.compare(id);
+    expect(figures(got)).toEqual([[['total'], 1_400, 1_000]]);
+    expect(got!.changes).toEqual([{ what: 'verified', to: verified }]);
+});
+
 it('reads so many figures and counts the others', async () => {
     const f = await world();
     await published(f, flowMetric(f.sales));
@@ -305,8 +448,17 @@ it('lists what a definition counts differently, and nothing of what it only word
     expect(changes({ source: { dataset: 'ds_acme', table: 'orders' } })).toEqual([
         {
             what: 'table',
-            from: { dataset: 'the ds_acme', table: 'payments' },
-            to: { dataset: 'the ds_acme', table: 'orders' },
+            from: { id: 'ds_acme', dataset: 'the ds_acme', table: 'payments' },
+            to: { id: 'ds_acme', dataset: 'the ds_acme', table: 'orders' },
+        },
+    ]);
+    // Another dataset, though it goes by the same name.
+    const other = { ...of({}), definition: flowMetric('ds_other') as unknown as MetricDefinition };
+    expect(versionChanges(of(), other, () => 'Acme')).toEqual([
+        {
+            what: 'table',
+            from: { id: 'ds_acme', dataset: 'Acme', table: 'payments' },
+            to: { id: 'ds_other', dataset: 'Acme', table: 'payments' },
         },
     ]);
     const tax = { name: 'tax', op: 'sum', field: 'tax_cents' };
