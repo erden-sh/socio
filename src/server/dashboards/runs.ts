@@ -48,6 +48,7 @@ import {
     type ResolveContext,
     type SourceQuery,
 } from '@socio/shared/dashboards/resolve';
+import type { LimitOrder, RowLimit } from '@socio/shared/dashboards/row-limit';
 import { autoStep, isAutoStep, MAX_POINTS } from '@socio/shared/dashboards/steps';
 import {
     bucketCuts,
@@ -62,6 +63,7 @@ import {
     specSegments,
     type DateBucket,
     type ExactGroup,
+    type FirstGroups,
     type FilterNode,
     type QuerySpec,
     type QueryWindow,
@@ -73,7 +75,13 @@ import { readFigure } from '@socio/shared/metrics/figure';
 import { behindFigure, ROWS_BEHIND_LIMIT, rowsBehind, type RowsBehind } from '@socio/shared/metrics/rows-behind';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
-import { engineBusy, type DataReader, type DataSpecsShape, type RanStatement } from '../dataspace/contract.js';
+import {
+    engineBusy,
+    readerOf,
+    type DataReader,
+    type DataSpecsShape,
+    type RanStatement,
+} from '../dataspace/contract.js';
 
 import { compareResults, placesOf } from './compare-results.js';
 import { levelBlock, readLevel, type BlockDates, type LevelBlock, type LevelSource } from './level-reads.js';
@@ -105,7 +113,7 @@ export interface RunHow {
 }
 
 export interface RunPorts {
-    specs: Pick<DataSpecsShape, 'run'> & Partial<Pick<DataSpecsShape, 'readLimitMs'>>;
+    specs: Pick<DataSpecsShape, 'run'> & Partial<Pick<DataSpecsShape, 'readLimitMs' | 'version'>>;
     /** Where levels' past is kept. */
     levels?: LevelSource | undefined;
 }
@@ -468,6 +476,54 @@ function mergedAnswer(
 
 /** Asks one of them; `free`: told when it waits in the engine's line. */
 export type Read = (free?: () => void) => Promise<Answer>;
+
+/** How often reads that must agree are asked, while the data changes under them. */
+const SAME_DATA_TRIES = 3;
+
+/**
+ * Reads of one block that must be of one state of its data, since each chooses the block's first groups for
+ * itself. `state`: what tells that state from another. Data that changed meanwhile is read again, and once it has
+ * each time the block says to try later: it never shows two states as one.
+ */
+async function ofOneState(state: () => string, reads: readonly Read[], free?: () => void): Promise<Answer[]> {
+    for (let tries = SAME_DATA_TRIES; tries > 0; tries--) {
+        const before = state();
+        const answers = await inTurn(reads, free);
+        if (refusalOf(answers) || state() === before) {
+            return answers;
+        }
+    }
+    return [{ status: 'error', code: DASHBOARD_RUN_CODES.analyticsBusy }];
+}
+
+/** Reads one after the other, up to the first that has no answer. */
+async function inTurn(reads: readonly Read[], free?: () => void): Promise<Answer[]> {
+    const answers: Answer[] = [];
+    for (const read of reads) {
+        const answer = await read(free);
+        answers.push(answer);
+        if (answer.status !== 'ok') {
+            break;
+        }
+    }
+    return answers;
+}
+
+/** `limit` over its dates and those it is compared with, chosen by the ones its order names. */
+function firstOf(
+    { rows, others = false, by }: RowLimit & { by: LimitOrder },
+    window: ClosedRange | undefined,
+    earlier: ClosedRange | undefined,
+): FirstGroups {
+    const [over, beside] = by.earlier ? [earlier, window] : [window, earlier];
+    return {
+        ...{ rows, others },
+        // Dates that haven't started have no earlier ones: none of its groups has a figure to go by.
+        sort: by.earlier && !earlier ? [] : by.sort,
+        ...(over ? { over } : {}),
+        ...(beside ? { beside } : {}),
+    };
+}
 
 /** One query of a block, and what the runner is given beside it. */
 interface ReadOf {
@@ -875,6 +931,8 @@ export class DashboardRuns {
             whole?: boolean;
             /** What the server says of a metric's measures. */
             figure?: FigureMeasures;
+            /** Only a metric's first groups; a table's query has its own. */
+            first?: FirstGroups;
             /** Given the statement it runs. */
             onStatement?: (statement: RanStatement) => void;
         } = {},
@@ -903,8 +961,7 @@ export class DashboardRuns {
                 return refused;
             }
         }
-        const results: SpecResult[] = [];
-        const { compare } = resolved;
+        const { compare, limit } = resolved;
         const earlier = compare && comparedRange(spec.window!, compare, today);
         let steps: ReturnType<typeof comparedSteps> | undefined;
         try {
@@ -918,7 +975,14 @@ export class DashboardRuns {
         const specs = earlier
             ? [asked, { ...asked, window: { between: [earlier.from, earlier.to] as [string, string] } }]
             : runSpecs(asked);
-        for (const one of specs) {
+        // What a row or a figure is made of is all its rows.
+        const all = scope.exact || scope.whole || scope.onStatement;
+        const first =
+            scope.first ??
+            (limit && !all
+                ? firstOf(limit, (compare && windowRange(spec.window!, today)) ?? undefined, earlier ?? undefined)
+                : undefined);
+        const reads = specs.map((one): Read => async () => {
             try {
                 const answer = await this.ports.specs.run(
                     who,
@@ -929,6 +993,7 @@ export class DashboardRuns {
                     scope.figure,
                     how.signal,
                     { ...(onWait ? { onWait } : {}), ...(scope.onStatement ? { onStatement: scope.onStatement } : {}) },
+                    first,
                 );
                 if ('ok' in answer) {
                     return {
@@ -937,7 +1002,7 @@ export class DashboardRuns {
                         message: answer.problems[0]?.message,
                     };
                 }
-                results.push(answer);
+                return { status: 'ok', result: answer };
             } catch (error) {
                 if (error instanceof DataError && (error.status === 404 || error.status === 403)) {
                     return { status: 'no_access', source: query.source };
@@ -951,18 +1016,27 @@ export class DashboardRuns {
                 }
                 return { status: 'error', code: DASHBOARD_RUN_CODES.queryFailed };
             }
+        });
+        const answers =
+            limit && reads.length > 1
+                ? await ofOneState(() => this.stateOf(who, def, query.source), reads)
+                : await inTurn(reads);
+        const refused = answers.find((answer) => answer.status !== 'ok');
+        if (refused) {
+            return refused;
         }
-        const [first, second] = results;
+        const results = answers.flatMap((answer) => (answer.status === 'ok' ? [answer.result] : []));
+        const [main, second] = results;
         if (
             compare &&
             results.some(({ truncated }) => truncated) &&
-            cutBeforeSort(resolved.sort ?? [], placesOf(first!))
+            cutBeforeSort(resolved.sort ?? [], placesOf(main!))
         ) {
             return { status: 'error', code: DASHBOARD_RUN_CODES.tooManyToSort };
         }
         const result = compare
             ? compareResults(
-                  first!,
+                  main!,
                   earlier && second ? { range: earlier, result: second } : null,
                   compare,
                   resolved.sort,
@@ -970,11 +1044,27 @@ export class DashboardRuns {
                   new Map(
                       specSegments(spec).map(({ name, rules, other }) => [name, [...rules.map((r) => r.label), other]]),
                   ),
+                  !!limit,
               )
             : second
-              ? mergeResults(first!, second, step)
-              : first!;
+              ? mergeResults(main!, second, step)
+              : main!;
         return { status: 'ok', result: step && isAutoStep(query) ? { ...result, step } : result };
+    }
+
+    /** The state of a source's data, as the reader reads it; one they can't read says so when it is read. */
+    private stateOf(who: string | DataReader, def: ReadDefinition, name: string): string {
+        const source = def.sources[name];
+        try {
+            return source && typeof source === 'object' && 'dataset' in source
+                ? String(this.ports.specs.version?.(readerOf(who), String(source.dataset)))
+                : '';
+        } catch (error) {
+            if (error instanceof DataError) {
+                return '';
+            }
+            throw error;
+        }
     }
 
     /**
@@ -1027,11 +1117,23 @@ export class DashboardRuns {
         const block = past && { ...past, drawn: drawn && !opened?.onDates };
         const asked = opened && plan.dated ? { ...plan, dated: { ...plan.dated, filtered: true as const } } : plan;
         const own = plan.reads.length;
+        const limit = opened ? undefined : plan.limit;
+        if (limit && (own > 1 || plan.dated)) {
+            const message = 'A limit over a ratio, several metrics or a balance’s past can’t be read yet.';
+            const refused: Read = async () => ({ status: 'error', code: DASHBOARD_RUN_CODES.specProblems, message });
+            return { reads: [refused], earlier, choices: () => undefined };
+        }
+        const range = dates && windowRange(dates.window, todayIn(dates.timeZone, how.at));
+        const first = limit && firstOf(limit, range ?? undefined, earlier?.range);
         const reads = readsOf(plan, earlier, opened?.ranges).map(({ query, scope }, i): Read => {
             const read = plan.reads[i % own]!;
             const exact = opened?.exact[i];
             const now: Read = (free) =>
-                this.query(who, def, query, values, ctx, how, { ...scope, ...(exact ? { exact } : {}) }, free);
+                this.query(
+                    ...([who, def, query, values, ctx, how] as const),
+                    { ...scope, ...(exact ? { exact } : {}), ...(first ? { first } : {}) },
+                    free,
+                );
             if (!plan.dated || read.kind !== 'balance') {
                 return now;
             }
@@ -1045,7 +1147,17 @@ export class DashboardRuns {
             const one = { read, use: plan.uses[i % own]! };
             return (free) => readLevel(levels!, who, asked, one, block, range, onlyPast ? undefined : () => now(free));
         });
-        return { reads, earlier, choices: () => block?.choices };
+        if (!first || reads.length < 2) {
+            return { reads, earlier, choices: () => block?.choices };
+        }
+        // Its own dates and the earlier ones, as one.
+        let both: Promise<Answer[]> | undefined;
+        const joined = reads.map((_, i): Read => async (free) => {
+            both ??= ofOneState(() => this.stateOf(who, def, plan.reads[0]!.query.source), reads, free);
+            const answers = await both;
+            return answers[i] ?? answers.at(-1)!;
+        });
+        return { reads: joined, earlier, choices: () => block?.choices };
     }
 
     /**

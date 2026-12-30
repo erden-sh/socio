@@ -59,6 +59,7 @@ import {
 import { METRIC_COMPARISONS, type MetricComparison } from './metric-compare.js';
 import { paramValues } from './params.js';
 import { sharedBlock } from './resolve.js';
+import { limitOrder, rowLimit } from './row-limit.js';
 import { AUTO_STEP } from './steps.js';
 
 type Path = Array<string | number>;
@@ -104,6 +105,8 @@ export const metricQueryForm = z
         filter: filterNode.optional(),
         /** By a figure, a comparison (`<metric>:previous`), a split or the steps. */
         sort: z.array(querySort).max(QUERY_SPEC_LIMITS.sorts).optional(),
+        /** Only its first groups by `sort`. */
+        limit: rowLimit.optional(),
     })
     .strict();
 export type MetricQueryForm = z.infer<typeof metricQueryForm>;
@@ -546,7 +549,7 @@ function fieldProblems(
     path: Path,
 ): SpecProblem[] {
     const { problems, problem } = collector();
-    const { groupBy = [], filter, sort = [], bucket, compare } = query;
+    const { groupBy = [], filter, sort = [], bucket, compare, limit } = query;
     const names = queryMetrics(query);
     const dimensions = metrics && sharedDimensions(metrics);
     const who = names.map((name) => `"${name}"`).join(', ');
@@ -587,6 +590,17 @@ function fieldProblems(
             problem([...path, 'sort', i, 'field'], 'sort_unknown', message, { field });
         }
     });
+    if (limit) {
+        const times = bucket ? [METRIC_TIME_COLUMN] : [];
+        const by = limitOrder({ limit, groups: groupBy.length, sort, times, figures: names, compare }, path);
+        if (path[2] === 'detail') {
+            // Said here: the plain dashboard made of this one has no limit to refuse any more.
+            const message = 'A row opens to all of its rows: put the limit in the table itself.';
+            problem([...path, 'limit'], 'limit_detail', message);
+        } else if ('message' in by) {
+            problems.push(by);
+        }
+    }
     return problems;
 }
 
