@@ -327,7 +327,7 @@ describe('a project', () => {
         const last = read(said(WORDS));
         copies = { project: () => now, words: (_: string, revision: number) => (revision === 3 ? last : newer) };
         openProject();
-        act(() => now.becomes({ value: project({ revision: 4 }), fetchedAt: READ_AT + 864e5 }));
+        act(() => now.becomes({ value: project({ revision: 4, latestRevision: 4 }), fetchedAt: READ_AT + 864e5 }));
         expect(textOf(byId('erden-project-updated')[0]!)).toMatch(/^Updated Dec 30/);
         act(() => newer.becomes({ failed: true }));
         expect(textOf(byId('erden-project-offline')[0]!)).toMatch(/^Offline\. Updated Dec 30/);
@@ -496,7 +496,7 @@ describe('a project', () => {
         const listed = (...revisions: number[]) =>
             read(revisions.map((revision) => ({ revision, savedByName: 'Ada', savedAt: READ_AT })));
         const older = read(project({ revision: 2, files: { 'old.ttl': ':a a :B .' } }));
-        const held4 = read(project({ revision: 4 }));
+        const held4 = read(project({ revision: 4, latestRevision: 4 }));
         copies = { project: () => held4, words: () => read(said(WORDS)), saves: () => listed(3, 2), save: () => older };
         openProject();
         act(() => byId('erden-parts')[0]!.props.onSelect('saves'));
@@ -512,7 +512,7 @@ describe('a project', () => {
         act(() => renderer!.unmount());
 
         // The project is behind: the newest save opens by its number, and isn't called an earlier one.
-        const save = vi.fn(() => read(project({ revision: 5, files: { 'new.ttl': ':c a :D .' } })));
+        const save = vi.fn(() => read(project({ revision: 5, latestRevision: 5, files: { 'new.ttl': ':c a :D .' } })));
         copies = { ...copies, saves: () => listed(5, 4), save };
         openProject();
         act(() => byId('erden-parts')[0]!.props.onSelect('saves'));
@@ -523,6 +523,24 @@ describe('a project', () => {
         act(() => byId('erden-parts')[0]!.props.onSelect('saves'));
         await act(async () => byId('erden-save-4')[0]!.props.onPress());
         expect(byId('erden-earlier')).toHaveLength(1);
+    });
+
+    it('takes a save’s own word for a newer one that neither the project nor the list knows', async () => {
+        const behind = project({ revision: 4, latestRevision: 4, canEdit: true });
+        copies = {
+            project: () => read(behind),
+            words: () => read(said(WORDS)),
+            saves: () => read([{ revision: 5, savedByName: 'Ada', savedAt: READ_AT }]),
+            save: () => read({ ...behind, revision: 5, latestRevision: 6 }),
+        };
+        openProject();
+        act(() => byId('erden-parts')[0]!.props.onSelect('saves'));
+        await act(async () => byId('erden-save-5')[0]!.props.onPress());
+        expect(byId('erden-earlier')).toHaveLength(1);
+        expect(spies.bar.mock.lastCall![0].right).toEqual([]);
+        await act(async () => byId('erden-earlier-back')[0]!.props.onPress());
+        act(() => byId('erden-parts')[0]!.props.onSelect('saves'));
+        expect(byId('erden-save-5')[0]!.props.accessibilityLabel).not.toMatch(/Newest/);
     });
 
     it('says how fresh what shows is, and pulling reads all of it again', async () => {

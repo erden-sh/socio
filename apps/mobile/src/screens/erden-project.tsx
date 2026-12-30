@@ -101,8 +101,18 @@ function Project({ id }: { id: string }) {
     const saves = useErdenCopy(`saves/${project.value !== null}`, (copies) =>
         project.value === null ? null : copies.saves(id),
     );
-    // The project and its saves are read apart, and either copy may be the older one.
-    const newest = Math.max(project.value?.revision ?? 0, saves.value?.[0]?.revision ?? 0);
+    // The project, its saves and the save that shows are read apart, and any of them may be the first to
+    // know of a newer one. Known once, it stays so.
+    const [known, setKnown] = useState(0);
+    const newest = Math.max(
+        known,
+        project.value?.latestRevision ?? 0,
+        source.value?.latestRevision ?? 0,
+        saves.value?.[0]?.revision ?? 0,
+    );
+    if (newest > known) {
+        setKnown(newest);
+    }
     const isEarlier = save !== null && save.revision < newest;
     const words = useWords(id, save?.revision ?? project.value?.revision, save?.revision ?? 'newest');
     const files = erdenFilesInOrder(source.value?.files ?? {});
