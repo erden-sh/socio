@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 
 import type { QueryWindow } from '@socio/shared/dataset-query/spec';
-import { METRIC_ROUTE_CODES, type MetricFigure, type MetricSummary } from '@socio/shared/metrics/api';
+import {
+    METRIC_ROUTE_CODES,
+    type MetricChoicesResponse,
+    type MetricFigure,
+    type MetricSummary,
+} from '@socio/shared/metrics/api';
 
 import { api, ApiError } from '../../lib/api';
 
@@ -43,11 +48,34 @@ export class FigureReads {
     }
 }
 
-async function read(path: string, body: object, ended: AbortSignal): Promise<Exclude<ListedFigure, 'waiting'>> {
+/** What a row asks for: a metric's figure as a block over that version would show it. */
+interface Asked {
+    metric: string;
+    version: number;
+    /** The kind of that version; absent for one that isn't the listed one, whose kind may be another. */
+    kind?: MetricSummary['kind'];
+    range: QueryWindow;
+    timeZone?: string;
+}
+
+async function read({ metric, version, kind, range, timeZone }: Asked, ended: AbortSignal) {
+    const at = `/metrics/${encodeURIComponent(metric)}`;
     const late = new AbortController();
     const timer = setTimeout(() => late.abort(), FIGURE_WAIT_MS);
     try {
-        return await api<MetricFigure>(path, 'POST', body, AbortSignal.any([ended, late.signal]));
+        const signal = AbortSignal.any([ended, late.signal]);
+        const is =
+            kind ??
+            (await api<MetricChoicesResponse>(`${at}/choices?version=${version}`, 'GET', undefined, signal)).choices
+                .kind;
+        // A block shows a level as it is now, whatever the dates: so does its row.
+        const over = is === 'balance' ? {} : { range };
+        return await api<MetricFigure>(
+            `${at}/query`,
+            'POST',
+            { version, ...over, ...(timeZone ? { timeZone } : {}) },
+            signal,
+        );
     } catch (error) {
         return error instanceof ApiError && error.code === METRIC_ROUTE_CODES.unitChanged ? 'unit-changed' : 'none';
     } finally {
@@ -62,9 +90,10 @@ async function read(path: string, body: object, ended: AbortSignal): Promise<Exc
  */
 export function useListedFigure(
     reads: FigureReads,
-    { metric, kind }: Pick<MetricSummary, 'metric' | 'kind'>,
+    { metric, kind, version: listed }: Pick<MetricSummary, 'metric' | 'kind' | 'version'>,
     version: number,
     range: QueryWindow,
+    timeZone: string | undefined,
     refused = false,
 ) {
     const row = useRef<HTMLLIElement>(null);
@@ -77,9 +106,10 @@ export function useListedFigure(
         observer.observe(row.current);
         return () => observer.disconnect();
     }, []);
-    // A block shows a level as it is now, whatever the dates: so does its row.
-    const body = JSON.stringify({ version, ...(kind === 'balance' ? {} : { range }) });
-    const key = `${metric} ${body}`;
+    const key = JSON.stringify({
+        ...{ metric, version, range, timeZone },
+        ...(version === listed ? { kind } : {}),
+    } satisfies Asked);
     const [, answered] = useState(0);
     const has = reads.known.has(key);
     useEffect(() => {
@@ -90,17 +120,13 @@ export function useListedFigure(
             if (ended.aborted) {
                 return;
             }
-            const figure = await read(
-                `/metrics/${encodeURIComponent(metric)}/query`,
-                JSON.parse(body) as object,
-                ended,
-            );
+            const figure = await read(JSON.parse(key) as Asked, ended);
             if (!ended.aborted) {
                 reads.known.set(key, figure);
                 answered((n) => n + 1);
             }
         });
-    }, [reads, onScreen, has, refused, key, metric, body]);
+    }, [reads, onScreen, has, refused, key]);
     const figure: ListedFigure = reads.known.get(key) ?? 'waiting';
     return { row, figure };
 }

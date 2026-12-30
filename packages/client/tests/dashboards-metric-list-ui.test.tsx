@@ -43,6 +43,8 @@ let asked: Array<{ path: string; query: URLSearchParams; body: Record<string, un
 let listed: (query: URLSearchParams) => unknown;
 let figures: Record<string, () => unknown>;
 let picked: Array<[string, number]>;
+/** The kind each version of a metric is. */
+let kinds: Record<string, string>;
 
 /** An answer that never comes, unless its request ends. */
 const never = (signal: AbortSignal) =>
@@ -52,6 +54,7 @@ beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     asked = [];
     picked = [];
+    kinds = { 1: 'flow', 2: 'flow' };
     listed = () => ({ schema: 1, metrics: [net, open] });
     figures = { net_sales: () => figure(net, 20_806_181), open_orders: () => figure(open, 4_230_200) };
     vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
@@ -64,9 +67,11 @@ beforeEach(() => {
                 ? listed(new URLSearchParams(query))
                 : path.endsWith('/people/lookup')
                   ? { schema: 1, users: { 'u-bob': { name: 'Bob', avatar: null, active: true } } }
-                  : metric
-                    ? figures[metric]?.()
-                    : {};
+                  : path.endsWith('/choices')
+                    ? { schema: 1, choices: { kind: kinds[new URLSearchParams(query).get('version')!] } }
+                    : metric
+                      ? figures[metric]?.()
+                      : {};
         const given = await (answer === 'never' ? never(init.signal!) : answer);
         return given instanceof Response ? given : Response.json(given);
     });
@@ -135,7 +140,10 @@ it('lists each metric with its meaning, its basis and its figure over the dashbo
     expect(row('Open orders').textContent).toContain('Booked$42,302now');
     expect(text()).toContain('Figures for the last 90 days, ');
     // A level is asked for as it is now.
-    expect(queries().map(({ body }) => body)).toEqual([{ version: 1, range: last90 }, { version: 1 }]);
+    expect(queries().map(({ body }) => body)).toEqual([
+        { version: 1, range: last90, timeZone: 'UTC' },
+        { version: 1, timeZone: 'UTC' },
+    ]);
     const { violations } = await axe.run(host, { rules: { region: { enabled: false } } });
     expect(violations.map(({ id }) => id)).toEqual([]);
     act(() => button('Net sales').click());
@@ -195,6 +203,55 @@ it('shows and gives the version the dashboard uses already', async () => {
     expect(queries()[0]!.body).toMatchObject({ version: 2 });
     act(() => button('Net sales').click());
     expect(picked).toEqual([['net_sales', 2]]);
+});
+
+it.each([
+    ['flow', 'balance', { version: 2, range: last90, timeZone: 'UTC' }],
+    ['balance', 'flow', { version: 2, timeZone: 'UTC' }],
+] as const)(
+    'asks for the %s a dashboard uses, though the metric is a %s now, by its own dates',
+    async (was, is, body) => {
+        kinds = { 2: was };
+        figures.net_sales = () => figure({ ...net, kind: was, version: 2 }, 12_300);
+        listed = () => ({ schema: 1, metrics: [{ ...net, kind: is, version: 3 }] });
+        show({ versionOn: () => 2 });
+        await until(() => text().includes('$123'), 'the figure');
+        expect(queries().map((one) => one.body)).toEqual([body]);
+        expect(row('Net sales').textContent!.includes('$123now')).toBe(was === 'balance');
+    },
+);
+
+it('goes on only in the list on the screen', async () => {
+    const pages: Record<string, () => object> = {
+        ':draft': () => ({ metrics: [net], next: 'a' }),
+        'o:draft': () => ({ metrics: [open], next: 'b' }),
+        'o:published': () => ({ metrics: [open, net], next: 'c' }),
+    };
+    listed = (query) =>
+        query.get('after')
+            ? { schema: 1, metrics: [summary('refunds', 'Refunds')] }
+            : { schema: 1, ...pages[`${query.get('q') ?? ''}:${query.get('pick')}`]!() };
+    show();
+    await until(() => !!button('Show more'), 'the first page');
+    type('o');
+    // The search isn't answered yet, and the button still means the list before.
+    expect(button('Show more').disabled).toBe(true);
+    act(() => button('Show more').click());
+    await until(() => !!row('Open orders') && !button('Show more').disabled, 'the search');
+    expect(row('Net sales')).toBeUndefined();
+    act(() => button('Show more').click());
+    await until(() => !!row('Refunds'), 'the rest');
+    // Published meanwhile: another order, from its start.
+    show({ live: true });
+    await until(() => !!row('Net sales'), 'the other order');
+    expect([...document.querySelectorAll('li')]).toHaveLength(2);
+    const lists = asked.filter(({ path }) => path === '/api/metrics').map(({ query }) => query);
+    expect(lists.map((query) => [query.get('q'), query.get('pick'), query.get('after')])).toEqual([
+        [null, 'draft', null],
+        ['o', 'draft', null],
+        ['o', 'draft', 'b'],
+        ['o', 'published', null],
+    ]);
 });
 
 it('says why there is no figure, and why a metric can’t be added', async () => {
