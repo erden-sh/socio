@@ -1,5 +1,5 @@
 import { type ReactNode, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 
 import type { CheckStatus } from '@socio/shared/dashboards/blocks';
 
@@ -17,9 +17,11 @@ import {
     type TableView,
     type TileView,
 } from '../shell/dashboards';
+import { FIGURE_FITS, tileMinWidth } from '../shell/figure-widths';
 import { useColors, useScheme } from '../theme/scheme';
 import { AppSymbol, Button, Text } from '../ui';
 import { cx } from '../ui/cx';
+import { textMetrics } from '../ui/type-scale';
 
 import { MarkdownBlock } from './chat-markdown';
 import { DashboardChart, Sparkline } from './dashboard-chart';
@@ -153,7 +155,28 @@ function Change({ change }: { change: ChangeView }) {
     );
 }
 
-function Tile({ tile, name, index }: { tile: TileView; name: string; index: number }) {
+/** Tiles side by side while each has its value on one line, else one below the other. */
+function Tiles({ tiles, name }: { tiles: readonly TileView[]; name: string }) {
+    const { fontScale } = useWindowDimensions();
+    const [available, setAvailable] = useState(0);
+    const size = textMetrics('title2', fontScale, Platform.OS).fontSize * fontScale;
+    const values = tiles.map(({ value, empty }) => (empty ? '—' : value));
+    const minWidth = tileMinWidth(available, values, size, fontScale);
+    return (
+        <View
+            className="flex-row flex-wrap gap-2"
+            testID={`dashboard-tiles-${name}`}
+            onLayout={(event) => setAvailable(Math.floor(event.nativeEvent.layout.width))}
+        >
+            {tiles.map((tile, index) => (
+                <Tile key={index} tile={tile} name={name} index={index} minWidth={minWidth} />
+            ))}
+        </View>
+    );
+}
+
+function Tile(props: { tile: TileView; name: string; index: number; minWidth: number | '100%' | undefined }) {
+    const { tile, name, index, minWidth } = props;
     const say = useSay();
     const scheme = useScheme();
     const warn = useStatusColors('unknown');
@@ -164,12 +187,15 @@ function Tile({ tile, name, index }: { tile: TileView; name: string; index: numb
                 'min-w-36 flex-1 gap-1 rounded-lg border p-3',
                 tile.highlight ? 'border-primary' : 'border-border',
             )}
-            style={tile.warning ? { borderColor: warn.ink, backgroundColor: warn.tint } : undefined}
+            style={[
+                tile.warning ? { borderColor: warn.ink, backgroundColor: warn.tint } : null,
+                minWidth === undefined ? null : { minWidth },
+            ]}
         >
             <Text variant="footnote" tone="muted" numberOfLines={2}>
                 {tile.label}
             </Text>
-            <Text variant="title2" weight="bold" testID={`dashboard-tile-${name}-${index}-value`}>
+            <Text variant="title2" weight="bold" testID={`dashboard-tile-${name}-${index}-value`} {...FIGURE_FITS}>
                 {tile.empty ? '—' : tile.value}
             </Text>
             {tile.empty ? (
@@ -546,11 +572,7 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                     {view.state !== null && view.state.kind !== 'empty' ? (
                         <StateLine state={view.state} name={view.name} />
                     ) : (
-                        <View className="flex-row flex-wrap gap-2">
-                            {view.tiles.map((tile, index) => (
-                                <Tile key={index} tile={tile} name={view.name} index={index} />
-                            ))}
-                        </View>
+                        <Tiles tiles={view.tiles} name={view.name} />
                     )}
                 </Card>
             );
