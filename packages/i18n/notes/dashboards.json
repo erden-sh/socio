@@ -333,7 +333,7 @@
     "explain.dated-by": "Row label: the column that decides which day a row counts on.",
     "explain.dated-first": "After several column names: the first of them that has a date decides.",
     "explain.narrowed": "Row label: the conditions the dashboard's block adds, such as one region.",
-    "explain.left-out": "Row label: rows the figure doesn't count, such as test orders.",
+    "explain.left-out": "Row label: rows the figure doesn't count, such as test orders. A row left out for two reasons is counted under the first one only.",
     "explain.left-out-item": "Rows left out for a reason, with no amount to show.",
     "explain.left-out-value": "Rows left out for a reason, and what they add up to: \"Test orders (1 row, $3.00)\".",
     "explain.left-out-unknown": "Rows left out for a reason; how many wasn't worked out.",

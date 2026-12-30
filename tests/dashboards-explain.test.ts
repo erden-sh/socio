@@ -388,6 +388,61 @@ it('counts the rows of different customers, and gives a level its day', async ()
     });
 });
 
+it('counts each row under the first exclusion that leaves it out, so that they add up to what is missing', async () => {
+    const f = await world([
+        ...ROWS,
+        // Both a test and from the south, and one whose region nobody wrote down.
+        row('p6', 'charge', 7, '2025-11-04', { is_test: true, region: 'south' }),
+        row('p7', 'charge', 11, '2025-11-05', { region: null }),
+        row('p8', 'charge', 13, '2025-11-06', { is_test: null, region: 'south' }),
+    ]);
+    const is = (label: string, field: string, value: unknown) => ({ label, when: { field, op: 'is', value } });
+    const [tests, south, north] = [
+        is('Tests', 'is_test', true),
+        is('South', 'region', 'south'),
+        is('North', 'region', 'north'),
+    ];
+    const leftOutOf = async (metric: string, exclude: Json[], more: Json = {}) => {
+        await published(f, flowMetric(f.sales, metric, { exclude, meaning: metric }));
+        const id = await f.make([metric], { metric, window: NOVEMBER, ...more });
+        const { value, reads } = await f.figure(id, metric);
+        return { value, leftOut: reads[0]!.leftOut.map(({ label, rows, value: of }) => [label, rows, of]) };
+    };
+    // November's charges are 150,381, and a refund is a row that brings nothing to them.
+    expect(await leftOutOf('no_tests_first', [tests, south])).toEqual({
+        value: 100_011,
+        leftOut: [
+            ['Tests', 2, 307],
+            ['South', 2, 50_063],
+        ],
+    });
+    // By the definition's order, whatever that is.
+    expect(await leftOutOf('no_south_first', [south, tests, is('Nothing', 'id', 'none')])).toEqual({
+        value: 100_011,
+        leftOut: [
+            ['South', 3, 50_070],
+            ['Tests', 1, 300],
+            ['Nothing', 0, null],
+        ],
+    });
+    // Three of them, and one that nothing is left for.
+    expect(await leftOutOf('no_named', [tests, south, north, { ...tests, label: 'Tests again' }])).toEqual({
+        value: 11,
+        leftOut: [
+            ['Tests', 2, 307],
+            ['South', 2, 50_063],
+            ['North', 2, 100_000],
+            ['Tests again', 0, null],
+        ],
+    });
+    // Of what the block shows alone.
+    const filter = { field: 'region', op: 'is', value: 'south' };
+    expect((await leftOutOf('tests_in_south', [tests, north], { filter })).leftOut).toEqual([
+        ['Tests', 1, 7],
+        ['North', 0, null],
+    ]);
+});
+
 it('counts the first few exclusions, and says of the others that they weren’t counted', async () => {
     const f = await world();
     const exclude = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({
