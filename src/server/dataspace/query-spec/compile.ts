@@ -79,6 +79,7 @@ import {
     type RunningMeasure,
     type SpecProblem,
     type FigureMeasures,
+    type FirstGroups,
 } from '@socio/shared/dataset-query/spec';
 
 import { identifier } from '../sql.js';
@@ -138,6 +139,8 @@ export interface CompileInput {
     exact?: ReadonlyArray<ExactGroup>;
     /** What the server says of a metric's measures. */
     figure?: FigureMeasures;
+    /** Only the first of the groups, for a spec with groups and figures; not with `windows`, running values or `each`. */
+    first?: FirstGroups;
     /** The key columns in key order (`PRAGMA table_info`'s `pk`); default: in column order. */
     keys?: readonly string[];
     /** The engine the statement is for: SQLite (the default) or DuckDB. */
@@ -238,6 +241,8 @@ export interface Plan {
     comparison: boolean;
     totals: boolean;
     subtotals: boolean;
+    /** The most groups shown (`FirstGroups.rows`); a row then says whether it is of the others (`c_o`). */
+    first?: number;
     verified: boolean;
     coverage?: string[];
     /** Base measures, in `measures` order, by their index there. */
@@ -804,7 +809,8 @@ class Compiler {
         group: NonNullable<QuerySpec['groupBy']>[number],
         n: number,
     ): PlanGroup & { order: (key: string, dir: string) => string[] } {
-        const alias = `c_g${n}`;
+        // For the first groups alone, what the row holds: its group is made of that in `qo`.
+        const alias = this.input.first ? `c_key${n}` : `c_g${n}`;
         if ('segment' in group) {
             const segment = this.segments.find((s) => s.name === group.segment)!;
             const rules = segment.rules.map((r, i) => `WHEN ${this.filter(r.when)} THEN ${i}`).join(' ');
@@ -1502,8 +1508,54 @@ class Compiler {
         }
     }
 
+    /** A step's name in the statement, which the table it reads may have as well: that one keeps it. */
+    private stepName(name: 'ranked' | 'chosen' | 'qo') {
+        return this.input.table.name.toLowerCase() === name ? `${name}_step` : name;
+    }
+
+    /**
+     * The first groups (`ranked`, all of them, and `chosen`), and `qo`: `q3` with every other group's rows as one
+     * group, before anything is added up. What each measure is over those is then worked out from their own rows.
+     */
+    private firstGroups(
+        first: FirstGroups,
+        groups: ReadonlyArray<{ order: (key: string, dir: string) => string[] }>,
+        shown: DateRange | null,
+    ): string[] {
+        const { over = shown, beside } = first;
+        const [ranked, chosen] = [this.stepName('ranked'), this.stepName('chosen')];
+        const keys = groups.map((_, i) => `c_key${i}`);
+        const dated = this.inRange(over);
+        const near = beside ? or([dated, this.inRange(beside)]) : dated;
+        const figure = (name: string) => {
+            const column = (of: string) => this.columns[this.measures.findIndex((m) => m.name === of)]!.result;
+            // A sum over rows without an amount isn't known, whatever its arithmetic makes of it.
+            const unknown = Object.entries(this.input.figure?.rows ?? {}).map(([sum, rows]) =>
+                and([`${column(sum)} IS NULL`, `${column(rows)} > 0`]),
+            );
+            return unknown.length ? `(CASE WHEN ${or(unknown)} THEN NULL ELSE ${column(name)} END)` : column(name);
+        };
+        const order = first.sort.flatMap(({ field, dir }) => {
+            const desc = dir === 'desc' ? ' DESC' : '';
+            const at = (this.spec.groupBy ?? []).findIndex((g) => ('field' in g ? g.field : g.segment) === field);
+            const key = at < 0 ? figure(field) : '';
+            return at < 0 ? [`(${key} IS NULL)`, `${key}${desc}`] : groups[at]!.order(keys[at]!, desc);
+        });
+        const place = ['(c_in = 0)', ...order, ...groups.flatMap((group, i) => group.order(keys[i]!, ''))];
+        const figures = [...this.baseAggregates(dated, false), `count(CASE WHEN ${dated} THEN 1 END) AS c_in`];
+        const added = `SELECT ${[...keys, ...figures, `count(*) AS ${this.allRows}`].join(', ')} FROM q3 WHERE ${near} GROUP BY ${keys.join(', ')}`;
+        const same = keys.map((key) => this.d.same(`q3.${key}`, `r.${key}`)).join(' AND ');
+        const mine = keys.map((key, i) => `CASE WHEN r.c_in IS NOT NULL THEN q3.${key} END AS c_g${i}`);
+        return [
+            `${ranked} AS MATERIALIZED (SELECT * FROM ${this.layered(`(${added})`, { base: 'all' })})`,
+            `${chosen} AS MATERIALIZED (SELECT ${[...keys, 'c_in'].join(', ')} FROM ${ranked} ORDER BY ${place.map(this.d.orderTerm).join(', ')} LIMIT ${this.b.bind(first.rows)})`,
+            `${this.stepName('qo')} AS (SELECT q3.*, ${mine.join(', ')}, CASE WHEN r.c_in IS NULL THEN 1 ELSE 0 END AS c_o FROM q3 LEFT JOIN ${chosen} r ON ${same})`,
+        ];
+    }
+
     private compileAggregate(): CompiledSpec {
-        const spec = this.spec;
+        const { spec } = this;
+        const { first } = this.input;
         const bucket = spec.time?.bucket;
         const { windows, comparison } = this.windowPlan();
         const where = and([...(spec.filter ? [this.filter(spec.filter)] : []), ...this.exactConditions()]);
@@ -1545,9 +1597,22 @@ class Compiler {
                   to: reads.reduce((max, r) => (r.to! > max ? r.to! : max), reads[0]!.to!),
               }
             : { from: null, to: null };
-        this.setSpan(this.wholeSpan() ? { from: null, to: null } : sourceRange);
-        this.setNear(sourceRange);
-        const g = groups.map((_, i) => `c_g${i}`);
+        // The groups may be chosen by other dates than those shown.
+        const nearRange = [first?.over, first?.beside].reduce<DateRange>(
+            (all, one) =>
+                one
+                    ? {
+                          from: all.from !== null && one.from < all.from ? one.from : all.from,
+                          to: all.to !== null && one.to > all.to ? one.to : all.to,
+                      }
+                    : all,
+            sourceRange,
+        );
+        this.setSpan(this.wholeSpan() ? { from: null, to: null } : nearRange);
+        this.setNear(nearRange);
+        const g = [...groups.map((_, i) => `c_g${i}`), ...(first ? ['c_o'] : [])];
+        /** The rows as the figures are grouped. */
+        const grouped = first ? this.stepName('qo') : this.each ? 'qe' : 'q3';
         const blocks: NonNullable<CompiledSpec['steps']> = [];
         const add = (step: SqlStepName, sql: string) => blocks.push({ step, sql });
         const selects: string[] = [];
@@ -1557,6 +1622,7 @@ class Compiler {
         const extra = [
             ...(verified ? ['c_unv', ...baseIdx.map((i) => `c_x${i}`)] : []),
             ...(this.timeFields().length > 1 ? [...this.timeFields().map((_, i) => `c_cov${i}`), 'c_none'] : []),
+            ...(first ? ['c_of'] : []),
         ];
         const columns = () => ['c_kind', 'c_w', 'c_i', 'c_b', ...g, ...measureCols, ...extra];
         const row = (values: Record<string, string>) =>
@@ -1569,6 +1635,17 @@ class Compiler {
         if (openFill) {
             extra.push('c_over');
         }
+
+        if (first) {
+            this.firstGroups(first, groups, windows[0]!.range).forEach((sql) => add('group', sql));
+        }
+        if (first && (!groups.length || comparison || runnings.length || this.each)) {
+            // A row with several values would count once for each in the rest; the others have no such rest.
+            throw new Error(
+                'The first groups are of one window, without running values or a field with several values.',
+            );
+        }
+        const left = first && !first.others ? ['c_o = 0'] : [];
 
         windows.forEach((w, j) => {
             const read = reads[j]!;
@@ -1600,7 +1677,7 @@ class Compiler {
             // a: the grouped rows the window reads.
             add(
                 'add_up',
-                `a${j} AS (SELECT ${[...(bucket ? [`${bucketExpr} AS c_b`] : []), ...g, ...this.baseAggregates('1', false), `count(*) AS ${this.allRows}`].join(', ')} FROM ${this.each ? 'qe' : 'q3'} WHERE ${readCond}${keys.length ? ` GROUP BY ${keys.join(', ')}` : ''})`,
+                `a${j} AS (SELECT ${[...(bucket ? [`${bucketExpr} AS c_b`] : []), ...g, ...this.baseAggregates('1', false), `count(*) AS ${this.allRows}`].join(', ')} FROM ${grouped} WHERE ${readCond}${keys.length ? ` GROUP BY ${keys.join(', ')}` : ''})`,
             );
             let filled = `a${j}`;
             if (bucket) {
@@ -1685,17 +1762,18 @@ class Compiler {
                     ...(openFill && !display ? { c_over: `(SELECT count(*) > ${MAX_BUCKETS} FROM c${j})` } : {}),
                 })} FROM ${this.layered(filled, { base: 'all', running })})`,
             );
-            selects.push(`SELECT * FROM m${j}${bucket ? ' WHERE c_i IS NOT NULL' : ''}`);
+            const shown = [...(bucket ? ['c_i IS NOT NULL'] : []), ...left];
+            selects.push(`SELECT * FROM m${j}${shown.length ? ` WHERE ${shown.join(' AND ')}` : ''}`);
 
             // Totals over the display window, by the database, first in the answer.
-            if (spec.totals || verified || this.timeFields().length > 1) {
+            if (spec.totals || verified || first || this.timeFields().length > 1) {
                 const inWin = this.inRange(display);
                 const totals = (kind: number, by: string[]) => {
                     const aggs = this.baseAggregates('1', false);
                     const keyed = by.map((k) =>
                         k === 'c_b' ? `${this.d.bucketOf(this.countedOn, bucket!)} AS c_b` : k,
                     );
-                    const inner = `SELECT ${[...keyed, ...aggs, `count(*) AS ${this.allRows}`, ...(kind === 0 && this.timeFields().length > 1 ? [...this.timeFields().map((_, i) => `count(CASE WHEN c_tf = ${i} THEN 1 END) AS c_cov${i}`), `(SELECT count(*) FROM q3 WHERE ${this.countedOn} IS NULL) AS c_none`] : [])].join(', ')} FROM ${this.each && by.includes(this.each.alias) ? 'qe' : 'q3'} WHERE ${and([inWin, ...(by.includes('c_b') ? [`${this.countedOn} IS NOT NULL`] : [])].filter((p) => p !== '1'))}${by.length ? ` GROUP BY ${by.join(', ')}` : ''}`;
+                    const inner = `SELECT ${[...keyed, ...aggs, `count(*) AS ${this.allRows}`, ...(kind === 0 && this.timeFields().length > 1 ? [...this.timeFields().map((_, i) => `count(CASE WHEN c_tf = ${i} THEN 1 END) AS c_cov${i}`), `(SELECT count(*) FROM q3 WHERE ${this.countedOn} IS NULL) AS c_none`] : [])].join(', ')} FROM ${by.some((k) => g.includes(k)) && (first || by.includes(this.each?.alias ?? '')) ? grouped : 'q3'} WHERE ${and([inWin, ...(by.includes('c_b') ? [`${this.countedOn} IS NOT NULL`] : [])].filter((p) => p !== '1'))}${by.length ? ` GROUP BY ${by.join(', ')}` : ''}`;
                     const values: Record<string, string> = {
                         c_kind: String(kind),
                         c_w: String(j),
@@ -1722,22 +1800,25 @@ class Compiler {
                                   c_none: 'z.c_none',
                               }
                             : {}),
+                        ...(kind === 0 && first ? { c_of: `(SELECT count(*) FROM ${this.stepName('ranked')})` } : {}),
                     };
+                    const kept = by.includes('c_o') && left.length ? ` WHERE ${left.join(' AND ')}` : '';
                     selects.unshift(
-                        `SELECT ${row(values)} FROM ${this.layered(`(${inner})`, { base: verified ? 'verified' : 'all' })} z`,
+                        `SELECT ${row(values)} FROM ${this.layered(`(${inner})`, { base: verified ? 'verified' : 'all' })} z${kept}`,
                     );
                 };
-                const dims = [...(bucket ? ['c_b'] : []), ...g];
+                const dims = [...(bucket ? ['c_b'] : []), ...groups.map((_, i) => `c_g${i}`)];
                 if (spec.totals && dims.length === 2) {
-                    totals(2, [dims[1]!]);
-                    totals(1, [dims[0]!]);
+                    const by = (dim: string) => (first && dim !== 'c_b' ? [dim, 'c_o'] : [dim]);
+                    totals(2, by(dims[1]!));
+                    totals(1, by(dims[0]!));
                 }
                 totals(0, []);
             }
         });
 
         // Order: totals first, then the data in the spec's order or the natural one.
-        const order: string[] = ['c_kind'];
+        const order: string[] = ['c_kind', ...(first ? ['c_o'] : [])];
         const groupOrders = groups.map((grp, i) => grp.order(`c_g${i}`, ''));
         const sortKey = (name: string, dir: string, empty: 'first' | 'last' = 'last') => {
             const desc = dir === 'desc' ? ' DESC' : '';
@@ -1785,7 +1866,7 @@ class Compiler {
                 engine: this.d.engine,
                 today: this.today,
                 timeZone: this.zone,
-                sourceRange,
+                sourceRange: nearRange,
                 fields: [],
                 keys: [],
                 groups: groups.map(({ order: _, ...grp }) => grp),
@@ -1795,7 +1876,8 @@ class Compiler {
                 windows,
                 comparison,
                 totals: !!spec.totals,
-                subtotals: !!spec.totals && [...(bucket ? ['c_b'] : []), ...g].length === 2,
+                subtotals: !!spec.totals && [...(bucket ? ['c_b'] : []), ...groups].length === 2,
+                ...(first ? { first: first.rows } : {}),
                 verified,
                 ...(timeNames.length > 1 ? { coverage: timeNames } : {}),
                 baseMeasures: baseIdx,

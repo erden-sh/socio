@@ -20,7 +20,7 @@ import type { CellValue, DatasetDetail, QueryResult } from '@socio/shared/data-t
 import { bucketCuts, containsDay, type ClosedRange, type WindowBucket } from '@socio/shared/dataset-query/dates';
 import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow, SpecRunBody } from '@socio/shared/dataset-query/result';
-import type { FilterValue, SpecProblem, FigureMeasures } from '@socio/shared/dataset-query/spec';
+import type { FilterValue, FirstGroups, SpecProblem, FigureMeasures } from '@socio/shared/dataset-query/spec';
 import { rowidKey, rowKey, type KeyValue } from '@socio/shared/dataset-views/schema';
 import { exactAmount } from '@socio/shared/metrics/rows-behind';
 import type { DataQueryOutcome, DataQueryRun } from '@socio/shared/operations/operations-data-sources';
@@ -377,6 +377,8 @@ export class SpecRunner {
         figure?: FigureMeasures,
         /** One of many a person asked for by opening a dashboard. */
         patient?: PatientRead,
+        /** Only the first groups (`CompileInput.first`). */
+        first?: FirstGroups,
     ): Promise<SpecResult | SpecRunRefusal> {
         if (signal?.aborted) {
             throw stopped(signal);
@@ -465,6 +467,7 @@ export class SpecRunner {
             fields,
             ...(exact?.length ? { exact } : {}),
             ...(figure ? { figure } : {}),
+            ...(first ? { first } : {}),
             table: { name: table.name, columns: table.columns },
             timeZone,
             now: at ?? started,
@@ -980,9 +983,11 @@ export function shapeResult(
             const place = get(row, 'c_i');
             const bucket = get(row, 'c_b');
             const groupValues = plan.groups.map((_, i) => get(row, `c_g${i}`));
+            const other = !!plan.first && get(row, 'c_o') === 1;
             const keyParts = [
                 ...(dims.includes('c_b') ? [plan.comparison ? place : bucket] : []),
                 ...groupValues.filter((_, i) => dims.includes(`c_g${i}`)),
+                other,
             ];
             const key = JSON.stringify(plan.comparison ? keyParts : [w, ...keyParts]);
             let target = out.get(key);
@@ -993,7 +998,7 @@ export function shapeResult(
                 }
                 plan.groups.forEach((g, i) => {
                     if (dims.includes(`c_g${i}`)) {
-                        values[g.name] = groupValue(g, groupValues[i]!);
+                        values[g.name] = other ? null : groupValue(g, groupValues[i]!);
                         notePeople(g.kind, groupValues[i]!);
                     }
                 });
@@ -1009,7 +1014,7 @@ export function shapeResult(
                         values[suffix(m.name, j)] = null;
                     }
                 });
-                target = { values, partialWindows: [], buckets: [] };
+                target = { values, partialWindows: [], buckets: [], ...(other ? { other: true as const } : {}) };
                 out.set(key, target);
             }
             if (plan.bucket && dims.includes('c_b')) {
@@ -1078,6 +1083,8 @@ export function shapeResult(
                   },
               }
             : {};
+    const of = plan.first && first ? Number(get(first, 'c_of') ?? 0) : 0;
+    const limited = plan.first && of > plan.first ? { limited: { groups: plan.first, of } } : {};
     const coverage =
         plan.coverage && first
             ? {
@@ -1109,6 +1116,7 @@ export function shapeResult(
         totals,
         ...subtotals,
         ...excluded,
+        ...limited,
         ...coverage,
         ...windowFields,
         ...users(),
