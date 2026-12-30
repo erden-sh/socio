@@ -5,6 +5,7 @@ import { erdenExample, startOf } from '@socio/shared/erden/example';
 
 import { addWord, nameFor } from '../src/server/erden/add-word.js';
 import { writtenProject } from '../src/server/erden/project.js';
+import { ErdenRunner } from '../src/server/erden/runner.js';
 import { wordsOf } from '../src/server/erden/words.js';
 
 import { erdenCheck, NO_ERDEN } from './helpers/erden.js';
@@ -69,6 +70,54 @@ it('adds no word twice, and gives another address when one is taken', () => {
     // A rule that waits for its word finds it.
     expect(add(files, 'order')).toMatchObject({ iri: `${NS}Order` });
 });
+
+const RULE = `@prefix : <${NS}> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+:Order a sh:NodeShape ; sh:property [ sh:path :total ; sh:minCount 1 ; sh:message "An order has a total." ] .
+`;
+it('never gives a word the address of a rule, which would be about all of that class then', () => {
+    const files = { 'a.ttl': HEAD, 'a.shapes.ttl': RULE };
+    expect(add(files, 'order')).toMatchObject({ iri: `${NS}Order2` });
+    expect(add({ ...files, 'b.shapes.ttl': RULE.replace(':Order', ':Order2') }, 'order')).toMatchObject({
+        iri: `${NS}Order3`,
+    });
+    // Also when the rule is all there is, or says itself that it is a class.
+    const itself = RULE.replace('sh:NodeShape', 'sh:NodeShape, rdfs:Class');
+    expect(add({ 'a.shapes.ttl': itself }, 'order')).toMatchObject({ iri: `${NS}Order2` });
+});
+
+it.skipIf(NO_ERDEN)(
+    'leaves what a check finds as it was, whether or not a rule has the address',
+    async () => {
+        const orders = `${HEAD}:total a owl:DatatypeProperty ; rdfs:domain :Sale ; rdfs:range rdfs:Literal .
+:Sale a owl:Class . :one a :Order, :Sale .\n`;
+        const runner = new ErdenRunner({});
+        const found = async (rule: string, words = orders) => {
+            const checked = await runner.check(writtenProject({ 'a.ttl': words, 'a.shapes.ttl': rule }, NS));
+            return 'problems' in checked ? checked.problems.map(({ kind }) => kind) : [];
+        };
+        try {
+            // Only a rule that says itself, in its own file, that it is a class is about what is of that class.
+            const itself = RULE.replace('sh:NodeShape', 'sh:NodeShape, rdfs:Class');
+            for (const [rule, broken] of [
+                [RULE, false],
+                [itself, true],
+            ] as const) {
+                const before = await found(rule);
+                expect(before.includes('rule_broken')).toBe(broken);
+                const added = add({ 'a.ttl': orders, 'a.shapes.ttl': rule }, 'order');
+                expect(added).toMatchObject({ iri: `${NS}Order2` });
+                expect(await found(rule, 'files' in added ? added.files['a.ttl'] : '')).toEqual(before);
+                // Nor would Erden 0.4.0 find anything else with the word at the rule's own address. Another version may.
+                expect(await found(rule, `${orders}:Order a owl:Class .\n`)).toEqual(before);
+            }
+        } finally {
+            await runner.close();
+        }
+    },
+    60_000,
+);
 
 it.each([
     ['a class', ':Pen a owl:Class', true],

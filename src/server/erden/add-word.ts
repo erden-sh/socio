@@ -48,9 +48,20 @@ export function addWord(
     began: (file: string) => void = () => {},
 ): WordAdded {
     const readings = new Map<string, Read>();
-    for (const file of erdenFilesInOrder(files).filter((name) => !name.endsWith(ERDEN_SHAPES_SUFFIX))) {
+    /**
+     * Everything any file says something of, the rules too: a rule that is a
+     * class as well is about all of that class, so a word may never become one.
+     */
+    const said = new Set<string>();
+    for (const file of erdenFilesInOrder(files)) {
         began(file);
-        readings.set(file, read(files[file]!));
+        const reading = read(files[file]!);
+        if (!file.endsWith(ERDEN_SHAPES_SUFFIX)) {
+            readings.set(file, reading);
+        }
+        for (const { quad } of reading.statements) {
+            said.add(quad.subject.id);
+        }
     }
     const statements = [...readings].flatMap(([file, reading]) =>
         reading.statements.map(({ quad: { subject, predicate, object } }) => ({
@@ -83,8 +94,6 @@ export function addWord(
         languages,
     );
     const language = usual ? usual.lang : (languages[0]?.split('-')[0] ?? '');
-    /** Everything the files say something of. */
-    const said = new Set(statements.map(({ iri }) => iri));
     const name = nameFor(label);
     let iri = namespace + name;
     for (let n = 2; said.has(iri); n++) {
