@@ -3,7 +3,7 @@ import { Link, type To } from 'react-router';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { SpecProblem } from '@socio/shared/dataset-query/spec';
-import type { ErdenProjectCheck } from '@socio/shared/erden/api';
+import type { ErdenProject, ErdenProjectCheck } from '@socio/shared/erden/api';
 
 import { useErrorText } from '../../i18n/error-text';
 import { useProblemText } from '../../i18n/problem-text';
@@ -42,6 +42,12 @@ export function useCheck(id: string) {
     };
 }
 export type Checking = ReturnType<typeof useCheck>;
+
+/** In place of the button, for those who would have it: nothing can be checked on this server. */
+export function NoCheck({ project }: { project: ErdenProject | undefined }) {
+    const { t } = useTranslation(['erden']);
+    return project?.canCheck === false && <p className="text-sm text-muted-foreground">{t('erden:check.nowhere')}</p>;
+}
 
 /** What a check found, each problem with a link to its line. */
 export function CheckResult({

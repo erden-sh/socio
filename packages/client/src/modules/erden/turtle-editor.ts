@@ -12,6 +12,8 @@ export interface TurtleEditorProps {
     readOnly: boolean;
     label: string;
     describedBy: string;
+    /** The text the problems and `seek` count the lines of: what was checked, or sent. */
+    origin: string;
     /** The server's problems with this file, and one in the reader's words. */
     problems: readonly SpecProblem[] | undefined;
     say: (problem: SpecProblem) => string;

@@ -22,7 +22,7 @@ import { LocalTime } from '../../lib/local-time';
 import { useCrumbTitle } from '../../shell/crumb-title';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
-import { CheckResult, useCheck } from './CheckResult';
+import { CheckResult, NoCheck, useCheck } from './CheckResult';
 import { ProjectEditor } from './ProjectEditor';
 import { ProjectWords } from './ProjectWords';
 
@@ -221,9 +221,7 @@ export function ProjectPage({ id }: { id: string }) {
                         {save && project && project.revision < project.latestRevision && (
                             <EarlierSave save={earlier} back={to({ save: '' })} />
                         )}
-                        {project?.canCheck === false && (
-                            <p className="text-sm text-muted-foreground">{t('erden:check.nowhere')}</p>
-                        )}
+                        <NoCheck project={project} />
                         <CheckResult
                             asked={project && check.of(project.revision)}
                             toLine={(name, at) => to({ file: name, line: String(at) })}

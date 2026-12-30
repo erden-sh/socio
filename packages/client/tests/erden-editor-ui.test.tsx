@@ -90,7 +90,9 @@ beforeEach(async () => {
         if (url.pathname.endsWith('/check')) {
             const { revision } = JSON.parse(String(init?.body)) as { revision: number };
             checked.push(revision);
-            return Response.json({ revision, problems: [], notes: [], ...finds });
+            const answer = Response.json({ revision, problems: [], notes: [], ...finds });
+            await held;
+            return answer;
         }
         if (init?.method === 'PUT') {
             const body = JSON.parse(String(init.body)) as SaveErdenProjectBody;
@@ -343,15 +345,16 @@ const WRONG = { path: '$', message: 'x', code: 'turtle_syntax', params: { file: 
 
 it('saves what is typed before Erden checks it, and leads to the line of a problem', async () => {
     finds = { status: 'failed', problems: [WRONG] };
+    store('Ada', { 'b.ttl': 'one\ntwo\nthree' });
     await show();
     await write('textarea', 'A');
     expect(button('Check')).toBeUndefined();
     await press('Save and check');
     expect(saves.at(-1)!.files['a.ttl']).toBe('A');
-    expect(checked).toEqual([2]);
+    expect(checked).toEqual([3]);
     expect(part('erden-check')).toContain('Erden found 1 problem.');
     await press('b.ttl');
-    await write('textarea', 'one\ntwo\nthree');
+    await write('textarea', 'new\none\ntwo\nthree');
     // Still there to work through, though the text has moved on.
     await press('b.ttl, line 2');
     const box = host.querySelector('textarea')!;
@@ -375,6 +378,31 @@ it('checks nothing when the save is refused, and never calls what is typed since
     await press('Save and check');
     expect(part('erden-refused')).toContain('Nothing was saved.');
     expect(checked).toEqual([1]);
+});
+
+it('leads to the line where it is by now, also when the text changed before the answer came', async () => {
+    finds = { status: 'failed', problems: [{ ...WRONG, params: { file: 'a.ttl', line: 2 } }] };
+    store('Ada', { 'a.ttl': 'one\ntwo\nthree' });
+    await show();
+    const release = hold();
+    await press('Check');
+    await write('textarea', 'new\none\ntwo\nthree');
+    await release();
+    await press('a.ttl, line 2');
+    const box = host.querySelector('textarea')!;
+    expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe('two');
+});
+
+it('shows a check after a refused save was undone', async () => {
+    await show();
+    await write('textarea', 'A');
+    refuse = Response.json({ error: 'Problems.', code: 'erden.invalid', problems: [WRONG] }, { status: 400 });
+    await press('Save');
+    await write('textarea', 'a');
+    expect(part('erden-refused')).toBeDefined();
+    await press('Check');
+    expect(part('erden-refused')).toBeUndefined();
+    expect(part('erden-check')).toBe('Erden found nothing wrong.');
 });
 
 it('checks the save that is shown, and says each outcome for what it is', async () => {
@@ -401,6 +429,9 @@ it('checks the save that is shown, and says each outcome for what it is', async 
 it('says once where nothing can be checked, and only to those who could', async () => {
     finds = undefined;
     await show('/erden/p1');
+    expect(button('Check')).toBeUndefined();
+    expect(host.textContent).toContain('Erden isn’t installed on this server.');
+    await press('Edit');
     expect(button('Check')).toBeUndefined();
     expect(host.textContent).toContain('Erden isn’t installed on this server.');
     canEdit = false;

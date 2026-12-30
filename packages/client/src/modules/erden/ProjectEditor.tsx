@@ -1,5 +1,5 @@
 import { Plus } from 'lucide-react';
-import { Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams, type To } from 'react-router';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
@@ -15,8 +15,8 @@ import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { BothChanged } from './BothChanged';
-import { CheckResult, type Checking } from './CheckResult';
-import { drafted, draftKind, startOf, withDraft, type Drafts } from './edits';
+import { CheckResult, NoCheck, type Checking } from './CheckResult';
+import { drafted, draftKind, lineNow, startOf, withDraft, type Drafts, type Files } from './edits';
 import { saveProject, type SaveAnswer, type Theirs } from './save-project';
 import { TurtleEditor } from './turtle-editor';
 
@@ -72,7 +72,7 @@ export function ProjectEditor({
     const [aside, setAside] = useState<readonly { path: string; text: string }[]>([]);
     const [both, setBoth] = useState<{ paths: string[]; theirs: Theirs }>();
     const [saved, setSaved] = useState<Theirs>();
-    const [refused, setRefused] = useState<Extract<SaveAnswer, { status: 'refused' }>>();
+    const [refused, setRefused] = useState<Extract<SaveAnswer, { status: 'refused' }> & { sent: Files }>();
     const [busy, setBusy] = useState(false);
     /** Counts the texts that came from outside the editor: each opens it anew. */
     const [opened, setOpened] = useState(0);
@@ -99,18 +99,6 @@ export function ProjectEditor({
     const plain = useRef<HTMLTextAreaElement>(null);
     // A file taken out since has no line to go to, nor has the one shown instead.
     const goal = file === asked ? seek : undefined;
-    // The plain text box knows no lines: the text before this one is counted.
-    useEffect(() => {
-        const box = plain.current;
-        if (box && goal) {
-            const lines = box.value.split('\n');
-            const start = lines.slice(0, goal.line - 1).reduce((sum, { length }) => sum + length + 1, 0);
-            // A box scrolls to its selection as it gets the focus.
-            box.blur();
-            box.setSelectionRange(start, start + (lines[goal.line - 1]?.length ?? 0));
-            box.focus();
-        }
-    }, [goal]);
 
     const open = (path: string) =>
         setSearch(
@@ -154,7 +142,7 @@ export function ProjectEditor({
         setBusy(true);
         const answer = await saveProject(base, drafts);
         setBusy(false);
-        setRefused(answer.status === 'refused' ? answer : undefined);
+        setRefused(answer.status === 'refused' ? { ...answer, sent: files } : undefined);
         setSaved(undefined);
         if (answer.status === 'refused') {
             return undefined;
@@ -178,6 +166,8 @@ export function ProjectEditor({
     const saveAndCheck = async () => {
         const now = dirty ? await save() : base;
         if (now) {
+            // What was refused is undone by now.
+            setRefused(undefined);
             await check.run(now.revision);
         }
     };
@@ -189,6 +179,22 @@ export function ProjectEditor({
     // The same list while someone types: the editor moves each mark with the text, and places a new list anew.
     const here = useMemo(() => problems?.filter((problem) => fileOf(problem) === file), [problems, file]);
     const text = (file && files[file]) ?? '';
+    /** What the lines of these problems are counted in. */
+    const origin = (file && (refused?.sent ?? base.files)[file]) ?? text;
+    const placeNow = useEffectEvent((now: string, line: number) => lineNow(origin, now, line).line);
+    // The plain text box knows no lines: the text before this one is counted.
+    useEffect(() => {
+        const box = plain.current;
+        if (box && goal) {
+            const lines = box.value.split('\n');
+            const line = placeNow(box.value, goal.line);
+            const start = lines.slice(0, line - 1).reduce((sum, { length }) => sum + length + 1, 0);
+            // A box scrolls to its selection as it gets the focus.
+            box.blur();
+            box.setSelectionRange(start, start + (lines[line - 1]?.length ?? 0));
+            box.focus();
+        }
+    }, [goal]);
     const editor = file && {
         value: text,
         readOnly: busy,
@@ -283,6 +289,7 @@ export function ProjectEditor({
                             <p className="text-muted-foreground">{t('erden:edit.not-saved')}</p>
                         </div>
                     )}
+                    <NoCheck project={base} />
                     <CheckResult asked={checked} toLine={(path, line) => to({ file: path, line: String(line) })} />
                     <nav
                         aria-label={t('erden:project.files')}
@@ -352,6 +359,7 @@ export function ProjectEditor({
                                             file={file}
                                             label={file}
                                             describedBy={hint}
+                                            origin={origin}
                                             problems={here}
                                             say={problemText}
                                             seek={goal}
