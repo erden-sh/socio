@@ -15,6 +15,7 @@ import {
 } from '@socio/shared/dashboards/explain-words';
 import { tileRecorded } from '@socio/shared/dashboards/recorded-notes';
 import type { SpecCell } from '@socio/shared/dataset-query/result';
+import type { MetricUnit } from '@socio/shared/metrics/units';
 
 import { dashboards, dataspaceViews, type Line, webDashboards, type Words } from '../i18n/words';
 import type { DashboardExplained, DashboardReadState } from '../sync/dashboard-reader';
@@ -100,6 +101,12 @@ function figureText(cell: SpecCell | undefined, column: Parameters<typeof format
     return value === null ? null : typeof cell === 'string' ? formatExact(cell, column) : formatFigure(value, column);
 }
 
+/** Whether two figures are the same, digit by digit where one comes as its digits. */
+const sameCell = (a: SpecCell | undefined, b: SpecCell, unit: MetricUnit): boolean =>
+    typeof a === 'string' || typeof b === 'string'
+        ? String(a) === String(b)
+        : sameFigure(figureOf(a), figureOf(b), unit);
+
 /** The figure the dashboard shows, before the server says more. */
 function shownFigure(state: DashboardReadState, { block, metric }: ExplainAsked) {
     const answer = state.run && Object.hasOwn(state.run.blocks, block) ? state.run.blocks[block] : undefined;
@@ -111,7 +118,7 @@ function shownFigure(state: DashboardReadState, { block, metric }: ExplainAsked)
     const value = figureOf(cell);
     const { on, none } = tileRecorded(result, metric, undefined);
     return {
-        number: value,
+        cell,
         value: figureText(cell, columnOf(result, metric)),
         none: value !== null ? null : none ? recordedWords(none) : dashboards('tile.empty'),
         under: [
@@ -356,7 +363,7 @@ export function explainView(
                 ? [
                       text === null
                           ? explain('now-empty')
-                          : explain(sameFigure(shown?.number, value, unit) ? 'now-shown' : 'now', { value: text }),
+                          : explain(sameCell(shown?.cell, result.value, unit) ? 'now-shown' : 'now', { value: text }),
                   ]
                 : []),
             ...recordedTexts(result),

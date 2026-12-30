@@ -224,6 +224,11 @@ it('gives a whole figure too large for a number by its digits, before and after 
     expect(lines.slice(0, 2)).toEqual(['Open orders', said]);
     expect(lines.join(' ')).not.toContain('No figure');
     expect(lines.join(' ')).toContain('1 row has no amount');
+    // Two that are the same as numbers and differ by a digit are two figures.
+    const now = (before: string) =>
+        read(shows(open, { totals: { open: before } }), 'open', ready(figure([count]), true), {})!;
+    expect(now('9007199254740992')).toContain(`This is now ${said}.`);
+    expect(now(digits)).toContain(`This is now ${said}. The dashboard shows it too.`);
 });
 
 it('offers no metric that only the rows a table opens show', () => {
