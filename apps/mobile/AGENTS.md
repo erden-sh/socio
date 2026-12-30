@@ -2702,6 +2702,11 @@ Account sheet is a root stack route over them:
   issue" opens FileIssue with `runId` (above). `tests/shell/runs.test.ts`,
   `tests/sync/run-traces.test.ts` and `tests/sync/scope.test.ts` (no `/trace` while Runs shows; a tap
   keeps only the person's own).
+- **Erden** (behind the `erden-projects` flag, `erdenOn`: with it off, More and Search have no row) is the
+  `Erden` route at `/erden` (`screens/erden.tsx`: the projects, then the archived ones), over the scope's
+  `erdenProjects` (Sync). To read only. `useErdenCopy` (`erden-parts.tsx`) holds a copy while a screen shows
+  it, and `CopyLine` says when it was read or that it wasn't. The words are the web's `erden`; `app.erden`
+  holds only what the phone alone says. `tests/shell/erden-render.test.ts`.
 - **Media** (CB-558; the web's modules/media) is the `Media` route at `/media` (`screens/media.tsx`,
   view model `src/shell/media.ts`), from More (`MORE_ITEMS`) and Search, shown to everyone as the web
   shows it (the module has no `access` rule), kept as the last screen: one folder of the person's own
