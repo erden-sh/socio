@@ -1,4 +1,5 @@
 /** What a new Erden project starts with, for whoever has never seen one. */
+import { ERDEN_SHAPES_SUFFIX } from './api.js';
 
 const WORDS = (namespace: string) => `@prefix : <${namespace}> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
@@ -65,4 +66,15 @@ export function suggestedNamespace(host: string, name: string, taken: readonly s
         n++;
     }
     return address(n);
+}
+
+/** What a new file starts with, so that the project's own words and the usual ones can be written short. */
+export function startOf(path: string, namespace: string) {
+    const usual = path.endsWith(ERDEN_SHAPES_SUFFIX)
+        ? [['sh', 'http://www.w3.org/ns/shacl#']]
+        : [
+              ['owl', 'http://www.w3.org/2002/07/owl#'],
+              ['rdfs', 'http://www.w3.org/2000/01/rdf-schema#'],
+          ];
+    return `${[['', namespace], ...usual].map(([prefix, iri]) => `@prefix ${prefix}: <${iri}> .\n`).join('')}\n`;
 }

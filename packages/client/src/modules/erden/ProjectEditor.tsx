@@ -5,6 +5,7 @@ import { Link, useSearchParams, type To } from 'react-router';
 import { Trans, useTranslation } from '@socio/i18n/react';
 import type { SpecProblem } from '@socio/shared/dataset-query/spec';
 import { ERDEN_FILE_NAME, ERDEN_SHAPES_SUFFIX, erdenFilesInOrder, type ErdenProject } from '@socio/shared/erden/api';
+import { startOf } from '@socio/shared/erden/example';
 import { listFormat } from '@socio/shared/locale';
 import { MODULE_IDS } from '@socio/shared/modules';
 
@@ -16,7 +17,7 @@ import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { BothChanged } from './BothChanged';
 import { CheckResult, NoCheck, type Checking } from './CheckResult';
-import { drafted, draftKind, lineNow, startOf, withDraft, type Drafts, type Files } from './edits';
+import { drafted, draftKind, lineNow, withDraft, type Drafts, type Files } from './edits';
 import { LeaveDialog, type Leaving } from './LeaveDialog';
 import { saveProject, type SaveAnswer, type Theirs } from './save-project';
 import { TurtleEditor } from './turtle-editor';

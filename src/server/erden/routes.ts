@@ -11,6 +11,7 @@ import { requireFlag, type FlagGate } from '@socio/foundation/flags/guard';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import { LOCALE_COOKIE, normalizeTag, parseAcceptLanguage } from '@socio/i18n/negotiate';
 import {
+    addErdenWordBody,
     archiveErdenProjectBody,
     checkErdenProjectBody,
     createErdenProjectBody,
@@ -117,6 +118,13 @@ export function erdenRoutes(
         `${AT}/:id`,
         limit,
         answer(async (c, userId) => service.save(userId, c.req.param('id')!, await body(c, saveErdenProjectBody))),
+    );
+    app.post(
+        `${AT}/:id/words`,
+        answer(async (c, userId) => {
+            const word = await body(c, addErdenWordBody);
+            return service.addWord(userId, c.req.param('id')!, word, languagesOf(c, savedLocale(userId)));
+        }, 201),
     );
     app.put(
         `${AT}/:id/words`,

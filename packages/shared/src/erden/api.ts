@@ -73,6 +73,7 @@ const typed = (most: number) =>
                 .max(most)
                 .regex(/^(?:[\n\t]|[^\p{Cc}\p{Cs}])*$/u),
         );
+const named = typed(ERDEN_WORD_LIMITS.name).refine((text) => !/[\n\t]/.test(text));
 /** What it said when the person began, whole, or null when there was no such text. */
 const was = z.strictObject({ text: z.string(), lang: z.string().max(100).optional() }).nullable();
 /**
@@ -81,14 +82,15 @@ const was = z.strictObject({ text: z.string(), lang: z.string().max(100).optiona
  */
 export const writeErdenWordBody = z.strictObject({
     iri: z.string().min(1).max(2048),
-    label: z
-        .strictObject({ was, now: typed(ERDEN_WORD_LIMITS.name).refine((text) => !/[\n\t]/.test(text)) })
-        .optional(),
+    label: z.strictObject({ was, now: named }).optional(),
     meaning: z.strictObject({ was, now: typed(ERDEN_WORD_LIMITS.text) }).optional(),
 });
+/** A new word: what it is called and what it means. */
+export const addErdenWordBody = z.strictObject({ label: named, meaning: typed(ERDEN_WORD_LIMITS.text) });
 export const archiveErdenProjectBody = z.strictObject({ baseRevision: z.number().int().positive() });
 export type CreateErdenProjectBody = z.input<typeof createErdenProjectBody>;
 export type SaveErdenProjectBody = z.input<typeof saveErdenProjectBody>;
+export type AddErdenWordBody = z.output<typeof addErdenWordBody>;
 export type WriteErdenWordBody = z.output<typeof writeErdenWordBody>;
 
 export interface ErdenProjectSummary {
@@ -163,6 +165,11 @@ export interface ErdenWord {
     rules: { rule: number; from?: ErdenWordRef }[];
     moreRules: number;
 }
+/** A word that was added: its address, and the project with it. */
+export interface ErdenWordAdded {
+    iri: string;
+    project: ErdenProject;
+}
 /** What a project's files say in words, in the reader's language where they have it. */
 export interface ErdenWords {
     /** Classes, then properties, each as the files have them. */
@@ -195,5 +202,6 @@ export const ERDEN_PROJECT_CODES = {
     namespaceTaken: 'erden.namespace_taken',
     wordChanged: 'erden.word_changed',
     wordInFiles: 'erden.word_in_files',
+    wordTaken: 'erden.word_taken',
 } as const;
 export type ErdenProjectCode = (typeof ERDEN_PROJECT_CODES)[keyof typeof ERDEN_PROJECT_CODES];
