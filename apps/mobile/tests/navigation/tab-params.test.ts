@@ -14,6 +14,7 @@ import {
     datasetViewAction,
     restoreChatAction,
     restoreDashboardAction,
+    restoreErdenProjectAction,
     restoreSpaceAction,
     tabParamsAction,
 } from '../../src/navigation/tabs';
@@ -123,7 +124,17 @@ const Page = (props: { navigation: Navigation; route: Route }) => {
     return null;
 };
 
-const PAGE_NAMES = ['Space', 'Dataset', 'DatasetView', 'DatasetNewRow', 'Chat', 'Dashboards', 'Dashboard'];
+const PAGE_NAMES = [
+    'Space',
+    'Dataset',
+    'DatasetView',
+    'DatasetNewRow',
+    'Chat',
+    'Dashboards',
+    'Dashboard',
+    'Erden',
+    'ErdenProject',
+];
 
 /** A tab's stack: its root, then the pages the shell's tab stacks hold (tab-stack.tsx). */
 const tabStack = (tab: string, kept: (focused: boolean) => AnyAction | null) => () =>
@@ -302,6 +313,15 @@ describe('a tab’s stack after its route’s params change (socio-152)', () => 
         app.dispatch('Dashboard', { type: 'GO_BACK' });
         act(() => app.app.setLanguage('en-XA'));
         expect(app.stackOf('More').map((page) => page.name)).toEqual(['MoreRoot', 'Dashboards']);
+    });
+
+    it('opens a restored Erden project over its list', () => {
+        const app = mount('en-US', (focused) => restoreErdenProjectAction('p1', focused));
+        expect(app.stackOf('More')).toEqual([
+            { name: 'MoreRoot', params: undefined },
+            { name: 'Erden', params: undefined },
+            { name: 'ErdenProject', params: { id: 'p1' } },
+        ]);
     });
 
     it('still opens a restored Space when the words change before the Spaces tab has mounted', () => {

@@ -42,6 +42,8 @@ export interface UsedMetric {
     metric: DashboardMetric;
     /** A ratio's two parts: a draft one goes live with it. */
     parts: MetricStanding[];
+    /** Whether the reader reads each of those parts' data. Of one they don't, nothing is to be told: it may be a metric they never see. */
+    readsParts: boolean[];
     /** Out of use: what uses it already goes on, and nothing new may. */
     archived: boolean;
     /** Whether the reader reads its data. Without that they get no figures. */

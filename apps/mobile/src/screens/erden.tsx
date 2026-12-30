@@ -1,3 +1,4 @@
+import { useNavigation } from '@react-navigation/native';
 import { View } from 'react-native';
 
 import type { ErdenProjectSummary } from '@socio/shared/erden/api';
@@ -7,9 +8,10 @@ import { useSay } from '../i18n/use-t';
 import { erden, erdenPhone } from '../i18n/words';
 import { useHasWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
+import { erdenProjectAction } from '../navigation/tabs';
 import { projectRow } from '../shell/erden';
 import { moduleEntry, moduleTitleLine } from '../shell/modules';
-import { GroupedCard, Screen, Text, usePullToRefresh } from '../ui';
+import { AppSymbol, GroupedCard, Screen, Text, usePullToRefresh } from '../ui';
 import { EmptyState } from '../ui/empty-state';
 
 import { CopyLine, together, useErdenCopy, WithErden } from './erden-parts';
@@ -18,8 +20,8 @@ import { ListRow, PageIntro, Section, StatusBanners, useRememberScreen } from '.
 
 // The Erden projects, the `Erden` route at the web's `/erden`, from More while the workspace has the
 // `erden-projects` flag: what the workspace's words mean, written down. The list on the phone shows
-// at once, under a line that says when it was read; archived projects follow under their heading. To
-// read only: projects are made, changed and archived on the web.
+// at once, under a line that says when it was read; archived projects follow under their heading. A
+// tap opens a project. To read only: projects are made, changed and archived on the web.
 
 const MODULE = moduleEntry(MODULE_IDS.erden);
 
@@ -33,6 +35,7 @@ export function ErdenScreen() {
 
 function Projects() {
     const say = useSay();
+    const navigation = useNavigation();
     useRememberScreen('Erden');
     useNativeBar({ title: say(moduleTitleLine(MODULE)), tone: MODULE.tone });
     const current = useErdenCopy('list', (copies) => copies.list());
@@ -52,7 +55,9 @@ function Projects() {
                     titleLines={2}
                     subtitle={row.line}
                     subtitleLines={2}
+                    trailing={<AppSymbol name="chevron-right" color="muted-foreground" />}
                     accessibilityLabel={`${row.name}, ${row.line}`}
+                    onPress={() => navigation.dispatch(erdenProjectAction(row.id))}
                 />
             );
         });

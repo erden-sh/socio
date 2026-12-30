@@ -9,7 +9,12 @@ import { rangeDays } from '@socio/shared/dashboards/range';
 import { datesText } from '@socio/shared/dashboards/range-lines';
 import type { QueryWindow } from '@socio/shared/dataset-query/spec';
 import { daysText } from '@socio/shared/locale';
-import { METRIC_API_LIMITS, type MetricListResponse, type MetricSummary } from '@socio/shared/metrics/api';
+import {
+    METRIC_API_LIMITS,
+    type MetricListItem,
+    type MetricListResponse,
+    type MetricSummary,
+} from '@socio/shared/metrics/api';
 
 import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
@@ -57,7 +62,7 @@ function WordedMetricList({ range, timeZone, versionOn, live, onPick, onAsk }: M
     const { workspace } = useShell();
     const [typed, setTyped] = useState('');
     const words = typed.trim();
-    const [found, setFound] = useState<{ words: string; metrics: MetricSummary[]; next?: string }>();
+    const [found, setFound] = useState<{ words: string; metrics: MetricListItem[]; next?: string }>();
     const [failure, setFailure] = useState<unknown>();
     const [tries, setTries] = useState(0);
     const [more, setMore] = useState<string>();
@@ -69,6 +74,8 @@ function WordedMetricList({ range, timeZone, versionOn, live, onPick, onAsk }: M
     useEffect(() => {
         const ended = new AbortController();
         const query = new URLSearchParams({
+            // By name, and last what this dashboard can't take: the server knows, so no row moves when its figure comes.
+            pick: live ? 'published' : 'draft',
             limit: String(PAGE),
             ...(words ? { q: words } : {}),
             ...(more ? { after: more } : {}),
@@ -95,7 +102,7 @@ function WordedMetricList({ range, timeZone, versionOn, live, onPick, onAsk }: M
             clearTimeout(timer);
             ended.abort();
         };
-    }, [words, more, tries]);
+    }, [words, more, tries, live]);
 
     const none = found && !found.words && !found.metrics.length;
     if (none && !failure && !words) {
@@ -203,17 +210,18 @@ function MetricRow({
     live,
     onPick,
 }: Pick<MetricListProps, 'range' | 'live' | 'onPick'> & {
-    metric: MetricSummary;
+    metric: MetricListItem;
     reads: FigureReads;
     version: number;
 }) {
     const { t } = useTranslation(['dashboards.add', 'dashboards']);
     const me = useShell().workspace.user.id;
-    const { row, figure } = useListedFigure(reads, listed, version, range);
+    const known = listed.version === version ? listed.cannotAdd : undefined;
+    const { row, figure } = useListedFigure(reads, listed, version, range, !!known);
     const answer = typeof figure === 'object' ? figure : undefined;
     // The dashboard may use an earlier version, whose words may be others.
     const metric = answer?.metric ?? listed;
-    const changed = figure === 'unit-changed';
+    const changed = known === 'unit_changed' || figure === 'unit-changed';
     const mine = listed.ownerUserId === me;
     const owner = usePeopleNames(changed && !mine ? [listed.ownerUserId] : [], {})[listed.ownerUserId]?.name;
     const draft = listed.version === version && listed.status === 'draft';
