@@ -1,0 +1,23 @@
+{
+    "find": "Label of the search field over the list of metrics to pick from when someone adds a block to a dashboard. A metric is a number the workspace defined once, such as net sales.",
+    "loading": "For screen readers, while the list of metrics loads.",
+    "error": "In place of the list of metrics, when it couldn't load.",
+    "no-match": "In place of the list of metrics, when none has the words typed in the search field.",
+    "found_one": "For screen readers, after a search in the list of metrics: how many it found.",
+    "found_other": "For screen readers, after a search in the list of metrics: how many it found.",
+    "found-more_one": "As found, when there are more than the list shows yet.",
+    "found-more_other": "As found, when there are more than the list shows yet.",
+    "figures": "Over the list of metrics: the dates their figures are for. {{dates}} is two dates.",
+    "figures-days": "Over the list of metrics: the dates their figures are for. {{dates}} is one of the dashboards:dates.* texts, {{days}} its first and last day: \"Figures for the last 90 days, Oct 2 – Dec 30\".",
+    "more": "Button under the list of metrics: it adds the next ones.",
+    "row.now": "Under the figure of a metric that is a level, such as open orders: it is how much there is now, not over the dates above the list.",
+    "row.draft": "Under a metric that can't be added, since the dashboard is published and only the person sees the metric yet.",
+    "row.unit-changed": "Under a metric that can't be added: what its amounts are in (dollars, cents) was changed since it was published, so its figures may be wrong.",
+    "row.unit-changed-owner": "As row.unit-changed, when the owner's name is known. {{name}} is that person.",
+    "row.unit-changed-own": "As row.unit-changed, when the person reading owns the metric.",
+    "none.title": "Heading in place of the list of metrics, when there is none the person may use. It doesn't say whether there are others.",
+    "none.line": "Under none.title, when the person has no socio to ask.",
+    "none.line-socio": "Under none.title. A socio is an AI teammate.",
+    "none.ask": "Button under none.line-socio: it opens the panel to ask a socio, with none.prompt filled in.",
+    "none.prompt": "The start of a message to a socio, which the person finishes and sends. Keep the space at the end."
+}

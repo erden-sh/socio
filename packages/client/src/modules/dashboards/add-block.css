@@ -1,0 +1,96 @@
+/* The sheet that adds a block to a dashboard by picking a metric (MetricList). */
+.add-block-list {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+}
+.add-block-dates {
+    color: var(--muted-foreground);
+    font-size: 13px;
+}
+.add-block-list ul {
+    margin: -10px 0 0;
+}
+.add-block-list li + li {
+    border-top: 1px solid var(--border);
+}
+.add-block-metric {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    /* A figure of two lines goes on beside the meaning, which stays right under the name. */
+    grid-template-rows: auto 1fr;
+    gap: 2px 14px;
+    width: 100%;
+    min-height: 44px;
+    padding: 12px 0;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    text-align: left;
+    font-size: 14px;
+    line-height: 1.45;
+}
+.add-block-metric:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
+.add-block-name {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    align-self: start;
+    gap: 4px 8px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-weight: 600;
+}
+.add-block-metric:not([aria-disabled]):hover .add-block-name {
+    text-decoration: underline;
+}
+.add-block-metric[aria-disabled] {
+    padding-bottom: 2px;
+    cursor: default;
+}
+.add-block-metric[aria-disabled] .add-block-name {
+    color: var(--muted-foreground);
+}
+.add-block-value {
+    grid-row: 1 / 3;
+    grid-column: 2;
+    align-self: start;
+    text-align: right;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+.add-block-value small {
+    display: block;
+    color: var(--muted-foreground);
+    font-size: 12px;
+    font-weight: 400;
+}
+.add-block-meaning {
+    grid-column: 1;
+    color: var(--muted-foreground);
+    overflow-wrap: anywhere;
+}
+.add-block-note {
+    grid-column: 1 / -1;
+    font-size: 13px;
+}
+p.add-block-note {
+    padding-bottom: 12px;
+}
+.add-block-none {
+    display: grid;
+    justify-items: start;
+    gap: 8px;
+    font-size: 14px;
+}
+.add-block-none h3 {
+    font-size: 16px;
+    font-weight: 600;
+}
+.add-block-none p {
+    margin-bottom: 8px;
+    color: var(--muted-foreground);
+}

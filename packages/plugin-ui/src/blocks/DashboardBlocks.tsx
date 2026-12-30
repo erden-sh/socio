@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { BlockAnswer, DashboardMetricsInfo } from '@socio/shared/dashboards/api';
-import { chartX, formatMoment, formatShare, tableRowKey } from '@socio/shared/dashboards/blocks';
+import { chartX, formatMoment, formatShare, tableRowKey, tileFigure } from '@socio/shared/dashboards/blocks';
 import type { DashboardBlock, ReadDefinition, UnsupportedBlock } from '@socio/shared/dashboards/definition';
 import {
     bindingsFor,
@@ -15,6 +15,7 @@ import {
 import { isNotNow, keptNote, keptTime, type KeptNote, type ShownRun } from '@socio/shared/dashboards/kept';
 import { checksOtherDates } from '@socio/shared/dashboards/range';
 import { blockDatesLine, checkDatesLine, tooManyLine } from '@socio/shared/dashboards/range-lines';
+import { missingAmounts } from '@socio/shared/dashboards/recorded-notes';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { dateTimeFormat } from '@socio/shared/locale';
 
@@ -24,7 +25,7 @@ import { ChecksCard, StatusPill } from './Checks';
 import { DataTable } from './DataTable';
 import { ExplainButton, type ExplainRow } from './ExplainButton';
 import { useRangeWords } from './range-words';
-import { RecordedZone } from './Recorded';
+import { RecordedLines, RecordedZone } from './Recorded';
 import { Callout, Notes, TextBlock } from './Text';
 import { Tiles, type TileProps } from './Tiles';
 import './dashboard.css';
@@ -339,6 +340,15 @@ function OneBlock({
             return (
                 <div id={id} className="dashboard-block" data-block={name}>
                     <Tiles label={block.title} tiles={tiles} />
+                    {result && (
+                        <RecordedLines
+                            notes={missingAmounts(
+                                result,
+                                new Map(block.tiles.map(({ measure, label }) => [measure, label])),
+                                (measure) => tileFigure(result, measure) !== null,
+                            )}
+                        />
+                    )}
                     {kept}
                 </div>
             );

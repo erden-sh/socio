@@ -1,6 +1,6 @@
 /**
- * The dates a metric's figure is compared with (`compare` in a metric query,
- * `./metric-refs.ts`), worked out from its window: like with like, so a period
+ * The dates a block's figures are compared with (`compare` in its query, over
+ * metrics or over a table), worked out from its window: like with like, so a period
  * that isn't over yet is held against as much of the earlier one.
  *
  * | Window, on December 12 | `previous` | `previous_year` |
@@ -36,7 +36,11 @@ import {
 } from '../dataset-query/dates.js';
 import type { DateBucket, QueryWindow } from '../dataset-query/spec.js';
 
-import type { MetricComparison } from './metric-refs.js';
+export const METRIC_COMPARISONS = ['previous', 'previous_year'] as const;
+export type MetricComparison = (typeof METRIC_COMPARISONS)[number];
+
+/** The label of the dates compared with, for the words a client has for them (`versus.*`). */
+export const comparedLabel = (compare: MetricComparison) => (compare === 'previous' ? 'previous_period' : compare);
 
 interface Compared {
     range: ClosedRange;
