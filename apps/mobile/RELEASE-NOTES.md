@@ -28,6 +28,8 @@ A chart on any dashboard
 - Where a balance's past figure was recorded before its month's last day, a tap says which day: "412 (Nov 28)". Where it wasn't recorded, a tap says why. Under the chart, only the first few of those days are listed.
 - Try it at the largest text size and in dark mode.
 - Find a chart by names, such as regions or customers, with long ones: no name under it is cut off at the chart's edge, and no two run into each other. A name over 14 letters is shortened with "…", and where there isn't room for all of them, some are left out, and a tap on the bar says its whole name.
+- Find a chart that runs over New Year: the first name under it for each year says the year, for example "Nov 2025", "Dec", "Jan 2026". No two names read the same.
+- Find a chart or a table by quarter: each is named by its months, for example "Apr – Jun 2026", not only "Apr 2026".
 - With VoiceOver or TalkBack, select the chart and swipe up or down: it says each month with its figures.
 
 A table on any dashboard
@@ -38,6 +40,10 @@ A table on any dashboard
 - At the largest text size, each name stands above its figures, and both can be read whole. Open a row, if the table has rows that open: it looks the same inside.
 - Open a row, then turn on airplane mode. Close the row and open it again: its figures are still there. Open another row: it says it couldn’t reach the server, with Try again. Turn airplane mode off: the row fills in by itself, or tap Try again. Close the app and open it: the same rows are open.
 - With VoiceOver or TalkBack, go through the rows of a table that scrolls sideways: each says its name first, then its figures.
+
+Where the app opens again
+
+- Open a list from More, such as Memories or Media, close the app fully and open it again: the list is there with More chosen in the tab bar, and Back leads to More. Open Memories from its tile on Home instead and do the same: Home is chosen, and Back leads to Home.
 
 Dashboard settings with two dates
 

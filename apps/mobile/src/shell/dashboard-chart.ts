@@ -1,4 +1,10 @@
-import { formatFigure, type ChartModel, type FigureColumn } from '@socio/shared/dashboards/blocks';
+import {
+    axisLabels,
+    formatFigure,
+    type AxisLabel,
+    type ChartModel,
+    type FigureColumn,
+} from '@socio/shared/dashboards/blocks';
 import { barPath, BLOCK_STEPS, niceTicks } from '@socio/shared/dashboards/scale';
 import { numberFormat } from '@socio/shared/locale';
 
@@ -296,9 +302,9 @@ export const labelWidth = (text: string) =>
     }, 0);
 
 /** A name as its label says it: whole, or as much of it as an axis `width` wide has room for. */
-function labelOf(name: string, mark: string, width: number): string {
+function labelOf(name: string, mark: string, width: number, most: number): string {
     const letters = [...name];
-    let shown = letters.length > LABEL_LETTERS ? LABEL_LETTERS - 1 : letters.length;
+    let shown = letters.length > most ? most - 1 : letters.length;
     const text = () => letters.slice(0, shown).join('').trimEnd() + (shown < letters.length ? '…' : '') + mark;
     while (shown > 0 && labelWidth(text()) > width) {
         shown--;
@@ -311,14 +317,17 @@ function labelOf(name: string, mark: string, width: number): string {
  * would run into the next is left out.
  */
 function placedLabels(
-    labels: readonly { i: number; name: string; mark: string }[],
+    labels: readonly AxisLabel[],
+    { partial, years }: Pick<ChartModel, 'partial' | 'years'>,
     center: (i: number) => number,
     width: number,
 ) {
+    // A date is said whole: without its year, two would read alike.
+    const most = years ? Infinity : LABEL_LETTERS;
     const placed: { x: number; text: string }[] = [];
     let next = width;
-    for (const { i, name, mark } of [...labels].reverse()) {
-        const text = labelOf(name, mark, width);
+    for (const { i, text: name } of [...labels].reverse()) {
+        const text = labelOf(name, partial[i] ? '*' : '', width, most);
         const half = labelWidth(text) / 2;
         const x = Math.max(half, Math.min(center(i), width - half));
         if (text && x + half <= next) {
@@ -331,7 +340,7 @@ function placedLabels(
 
 export function chartGeometry(
     model: Pick<ChartModel, 'labels' | 'series' | 'comparison' | 'partial' | 'column'> &
-        Partial<Pick<ChartModel, 'unverified' | 'others'>>,
+        Partial<Pick<ChartModel, 'titles' | 'years' | 'unverified' | 'others'>>,
     kind: 'bar' | 'line',
     stacked: boolean,
     width: number,
@@ -388,9 +397,8 @@ export function chartGeometry(
     const band = (right - left) / Math.max(1, count);
     const center = (i: number) => left + band * (i + 0.5);
     const every = Math.max(1, Math.ceil(LABEL_WIDTH / band));
-    const labels = model.labels.flatMap((text, i) =>
-        i % every === 0 ? [{ i, name: text, mark: model.partial[i] ? '*' : '' }] : [],
-    );
+    const place = (labels: AxisLabel[]) => placedLabels(labels, model, center, width);
+    const labels = place(axisLabels(model, every, (drawn) => place(drawn).length === drawn.length));
     const zero = y(Math.max(min, Math.min(max, 0)));
     const bars: ChartBar[] = [];
     const lines: { slot: number; path: string; dots: ChartDot[]; rest: ChartDot[] }[] = [];
@@ -462,7 +470,7 @@ export function chartGeometry(
         ticks: ticks.map((tick, i) => ({ y: y(tick), label: tickTexts[i]! })),
         zero,
         band,
-        labels: placedLabels(labels, center, width),
+        labels,
         bars,
         lines,
         comparison,
