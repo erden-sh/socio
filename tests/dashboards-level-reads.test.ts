@@ -684,9 +684,96 @@ it('shows the first groups of a level’s past in each step, chosen at its end, 
     expect(await steps({ window: OCTOBER_ON })).toEqual({
         rows: [...now, ['2026-10-01', 'others', 175], ['2026-11-01', 'others', 500], ['2026-12-01', 'others', 240]],
         totals: { open_orders: 740 },
-        limited: { groups: 1, of: 3 },
+        // "s" has a figure in the months before alone.
+        limited: { groups: 1, of: 4 },
     });
     expect((await steps({ window: OCTOBER_ON, limit: { rows: 1 } })).rows).toEqual(now);
+});
+
+it('chooses among the groups of every step, and counts the ones that only earlier steps have', async () => {
+    const f = await world();
+    await f.keep('2026-10-31', [
+        { group: 'n', value: 300 },
+        { group: 's', value: 100 },
+        { group: null, value: 50 },
+    ]);
+    await f.keep('2026-10-31', 450);
+    const steps = async (limit: Json, more: Json = {}) => {
+        const window = { between: ['2026-10-01', '2026-11-30'] };
+        const result = await f.result(await f.make({ ...open, ...BY_MONTH, window, limit, ...more }));
+        const rows = result.rows.map((row) => [row.values.time, regionOf(row), row.values.open_orders]);
+        return { rows, limited: result.limited };
+    };
+    // Without a record of the last night there is still an order: the latest one's.
+    const october = (await steps({ rows: 1 })).rows.filter(([, , figure]) => figure !== null);
+    expect(october).toEqual([['2026-10-01', 'n', 300]]);
+    await f.keep('2026-11-30', [{ group: 's', value: 400 }]);
+    await f.keep('2026-11-30', 400);
+    // "s" alone is left at the end: the others were there a month before.
+    expect(await steps({ rows: 1, others: true })).toMatchObject({
+        rows: expect.arrayContaining([
+            ['2026-10-01', 's', 100],
+            ['2026-11-01', 's', 400],
+            ['2026-10-01', 'others', 350],
+        ]),
+        limited: { groups: 1, of: 3 },
+    });
+    const alone = await steps({ rows: 1 });
+    expect(alone).toEqual({
+        rows: [
+            ['2026-10-01', 's', 100],
+            ['2026-11-01', 's', 400],
+        ],
+        limited: { groups: 1, of: 3 },
+    });
+    // Where there is room for more, the largest of those before comes next.
+    const two = await steps({ rows: 2 });
+    expect([[...new Set(two.rows.map(([, region]) => region))].sort(), two.limited]).toEqual([
+        ['n', 's'],
+        { groups: 2, of: 3 },
+    ]);
+    const all = await steps({ rows: 3 });
+    expect([new Set(all.rows.map(([, region]) => region)), all.limited]).toEqual([
+        new Set(['n', 's', null]),
+        undefined,
+    ]);
+});
+
+it('says so where values that aren’t choices are left out, though there is room for more groups', async () => {
+    const f = await world();
+    await f.keep('2026-10-31', [{ group: 's', value: 100 }]);
+    await f.keep('2026-10-31', 100);
+    await f.keep('2026-11-30', [
+        { group: 'n', value: 200 },
+        { group: 's', value: 400 },
+        { group: null, value: 40, other: true },
+    ]);
+    await f.keep('2026-11-30', 640);
+    const asked = async (query: Json) => {
+        const { rows, totals, limited } = await f.result(await f.make({ ...open, limit: { rows: 3 }, ...query }));
+        return { regions: new Set(rows.map(regionOf)), total: totals!.open_orders, limited };
+    };
+    const left = { regions: new Set(['s', 'n']), total: 640, limited: { groups: 2, of: 3 } };
+    expect(await asked({ window: NOVEMBER, ...LARGEST })).toEqual(left);
+    const window = { between: ['2026-10-01', '2026-11-30'] };
+    expect(await asked({ ...BY_MONTH, window, limit: { rows: 3 } })).toEqual(left);
+});
+
+it('shows no group, and says so, where there are only values that aren’t choices and no row for them', async () => {
+    // One sale, of 500, in a region that is no choice.
+    const f = await world('UTC', { regions: ['elsewhere'] });
+    await f.keep('2026-11-30', [{ group: null, value: 40, other: true }]);
+    await f.keep('2026-11-30', 40);
+    const query = { metrics: ['open_orders', 'gross_sales'], groupBy: ['region'], sort: LARGEST.sort };
+    for (const [more, open_orders] of [
+        [{ window: NOVEMBER }, 40],
+        [{ window: OCTOBER_ON, bucket: 'month' }, 500],
+    ] as const) {
+        const { rows, totals, limited } = await f.result(await f.make({ ...query, ...more, limit: { rows: 3 } }));
+        expect([rows, totals, limited]).toEqual([[], { open_orders, gross_sales: 500 }, { groups: 0, of: 1 }]);
+        const all = await f.result(await f.make({ ...query, ...more, limit: { rows: 3, others: true } }));
+        expect([new Set(all.rows.map(regionOf)), all.limited]).toEqual([new Set(['others']), undefined]);
+    }
 });
 
 it('says why the others have no figure where a step wasn’t recorded, as of any group', async () => {

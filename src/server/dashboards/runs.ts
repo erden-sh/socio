@@ -527,10 +527,28 @@ function everyGroup({ bucket: _, auto: _auto, limit, ...plan }: MetricPlan): Met
     };
 }
 
+/** The groups of a block's levels in any of its steps, the latest step's first and its largest first. */
+function groupsOfSteps(steps: readonly Answer[], split: string): SpecRow[] {
+    const rows = steps.flatMap((answer) => {
+        const { columns = [], rows = [] } = answer.status === 'ok' ? (answer.result as ReadResult) : {};
+        const time = columns.find(({ role }) => role === 'time')?.name ?? '';
+        const figure = columns.find(({ role }) => role === 'measure')?.name ?? '';
+        return rows.map((row) => ({
+            row: { values: { [split]: row.values[split] ?? null }, ...(row.other ? { other: true as const } : {}) },
+            step: String(row.values[time] ?? ''),
+            figure: Number(row.figure ? row.figure.value : row.values[figure]) || 0,
+        }));
+    });
+    return rows
+        .toSorted((a, b) => (a.step === b.step ? b.figure - a.figure : a.step < b.step ? 1 : -1))
+        .map(({ row }) => row);
+}
+
 /**
  * The first groups of `every` by the figures its reads make together, as the block shows them; `all` when there
  * are no more, or none; or the refusal, when a read has one or there are too many to rank. Values that aren't
  * among a split's choices are one group together, which is never among the first: it belongs with the others.
+ * `steps`: a level is ranked by its last night, so the groups only its earlier steps have come after those.
  */
 function chooseGroups(
     every: MetricPlan,
@@ -538,29 +556,43 @@ function chooseGroups(
     earlier: Earlier | undefined,
     limit: RowLimit,
     choices: LevelBlock['choices'],
+    steps: Answer[],
 ): Answer[] | FirstGroups | 'all' {
     if (refusalOf(answers)) {
         return answers;
+    }
+    if (refusalOf(steps)) {
+        return steps.filter(({ status }) => status !== 'ok');
     }
     const merged = mergedAnswer(every, answers, earlier && { ...earlier, steps: () => new Map() }, choices);
     if (merged.status !== 'ok') {
         return [merged];
     }
-    const { rows } = merged.result;
-    const cut = answers.some((answer) => answer.status === 'ok' && answer.result.truncated);
+    const cut = [...answers, ...steps].some((answer) => answer.status === 'ok' && answer.result.truncated);
+    const keyOf = ({ values, other }: SpecRow) =>
+        JSON.stringify(other ?? every.splits.map((name) => values[name] ?? null));
+    const groupsOf = [...merged.result.rows, ...(steps.length ? groupsOfSteps(steps, every.splits[0]!) : [])];
+    const rows = [...new Map(groupsOf.map((row) => [keyOf(row), row])).values()];
     if (cut || rows.length > RANKED_GROUPS_MAX) {
         return [{ status: 'error', code: DASHBOARD_RUN_CODES.tooManyToSort }];
     }
     const known = rows.filter((row) => !row.other);
-    if (rows.length <= limit.rows || (limit.others && known.length <= limit.rows)) {
+    if (known.length <= limit.rows && (limit.others || known.length === rows.length)) {
         return 'all';
     }
     const groups = known.slice(0, limit.rows).map(({ values }) => every.splits.map((name) => values[name] ?? null));
     return {
-        ...{ rows: limit.rows, others: limit.others ?? false, sort: [] },
+        ...{ rows: groups.length, others: limit.others ?? false, sort: [] },
         chosen: { groups, of: rows.length },
     };
 }
+
+/** `result` with its totals alone, saying that none of its groups is shown. */
+const withoutGroups = ({ subtotals: _, ...result }: SpecResult, of: number): SpecResult => ({
+    ...result,
+    rows: [],
+    limited: { groups: 0, of },
+});
 
 /** What is asked of a block's levels, over all its dates together. */
 function withoutSteps<Asked extends { bucket?: unknown }>({ bucket: _, ...asked }: Asked) {
@@ -1203,12 +1235,19 @@ export class DashboardRuns {
             readsOf(of, earlier, opened?.ranges).map(({ query, scope }, i): Read => {
                 const read = plan.reads[i % own]!;
                 const exact = opened?.exact[i];
-                const now: Read = (free) =>
-                    this.query(
+                const few = first && 'rows' in first ? first : undefined;
+                // With values that aren't choices alone, and no row for them, there is nothing to choose or to show.
+                const none = few?.chosen && !few.chosen.groups.length ? few.chosen : undefined;
+                const now: Read = async (free) => {
+                    const answer = await this.query(
                         ...([who, def, query, values, ctx, how] as const),
-                        { ...scope, ...(exact ? { exact } : {}), ...(first ? { first } : {}) },
+                        { ...scope, ...(exact ? { exact } : {}), ...(first && !none ? { first } : {}) },
                         free,
                     );
+                    return none && answer.status === 'ok'
+                        ? { ...answer, result: withoutGroups(answer.result, none.of) }
+                        : answer;
+                };
                 if (!plan.dated || read.kind !== 'balance') {
                     return now;
                 }
@@ -1220,7 +1259,6 @@ export class DashboardRuns {
                     return now;
                 }
                 const one = { read, use: plan.uses[i % own]! };
-                const few = first && 'rows' in first ? first : undefined;
                 return async (free) => {
                     const live = onlyPast ? undefined : () => now(free);
                     const answer = await readLevel(levels!, who, asked, one, past, range, live);
@@ -1255,7 +1293,13 @@ export class DashboardRuns {
             // Over all its dates together; without steps that is what the block asks already.
             const whole = block && plan.bucket ? withoutSteps(block) : block;
             const all = await pooled(readsWith(every, { most: RANKED_GROUPS_MAX }, whole), both);
-            const chosen = chooseGroups(every, all, earlier, limit, whole?.choices);
+            const nights =
+                block && plan.bucket && plan.splits.length === 1
+                    ? readsWith(plan, { most: RANKED_GROUPS_MAX }).filter(
+                          (_, i) => plan.reads[i % own]!.kind === 'balance',
+                      )
+                    : [];
+            const chosen = chooseGroups(every, all, earlier, limit, whole?.choices, await pooled(nights, both));
             if (Array.isArray(chosen)) {
                 return chosen;
             }
