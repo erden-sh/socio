@@ -112,45 +112,94 @@ function windowDates(def: ReadDefinition, window: unknown, params: ParamValues):
 /** A filter value that names dates: relative to today, a calendar period, or a day; or a parameter without a value. */
 const NAMES_DATES = /"(?:relative|period|\$param)":|"(?:today|yesterday|tomorrow)"|"\d{4}-\d{2}-\d{2}/;
 
-/** The conditions of a filter that limit dates: with `fields`, only those on one of them. */
-function dateLimits(node: unknown, fields: readonly unknown[] | undefined): unknown[] {
-    if (Array.isArray(node)) {
-        return node.flatMap((item) => dateLimits(item, fields));
-    }
+/**
+ * What of a filter (or a running total's start, `{ from }`) limits dates, or undefined: with `fields`, only
+ * conditions on one of them count. Its groups stay as they are, since all
+ * and any of the same conditions cover different dates.
+ */
+function dateLimit(node: unknown, fields: readonly unknown[] | undefined): unknown {
     if (!isObject(node)) {
-        return [];
+        return undefined;
     }
-    if (!('field' in node)) {
-        return Object.values(node).flatMap((item) => dateLimits(item, fields));
+    if ('field' in node) {
+        const { field, op, value } = node;
+        // A switch without a case for its value could be any field.
+        const counts = !fields?.length || typeof field !== 'string' || fields.includes(field) || fields.some(isObject);
+        return counts && NAMES_DATES.test(JSON.stringify(value) ?? '') ? [field, op, value] : undefined;
     }
-    const { field, op, value } = node;
-    // A switch without a case for its value could be any field.
-    const counts = !fields?.length || typeof field !== 'string' || fields.includes(field) || fields.some(isObject);
-    return counts && NAMES_DATES.test(JSON.stringify(value) ?? '') ? [[field, op, value]] : [];
+    if ('from' in node) {
+        return node;
+    }
+    const limits = list(node.all ?? node.any).map((part) => dateLimit(part, fields));
+    const some = limits.filter((limit) => limit !== undefined);
+    // Any other condition of an "any" lets in rows of every date: it is part of the limit.
+    return !some.length ? undefined : node.any ? node : some.length === 1 ? some[0] : { all: some };
 }
+
+/**
+ * Whether a query is a metric's as clients get it (`shownQuery` in
+ * `./metric-expand.ts`): its measures stand in for the metrics' own, and it
+ * names neither their date nor their comparison.
+ */
+const ofMetrics = (query: Query) =>
+    list(query.measures).some(
+        (measure) => isObject(measure) && typeof measure.field === 'string' && measure.field.includes(':'),
+    );
 
 /**
  * The dates of figures over `window`, which `filter` and the measures' own
  * conditions (`wheres`) may limit further. Within a window only a condition
  * on the date it goes by does that: another date, such as when a customer
- * signed up, says which rows count, not which dates.
+ * signed up, says which rows count, not which dates. Which date a metric
+ * goes by isn't known here, so any may be it.
  */
 function scopeOf(def: ReadDefinition, query: Query, window: unknown, wheres: readonly unknown[], params: ParamValues) {
     const dates = windowDates(def, window, params);
     const time = filled(def, isObject(query.time) ? query.time.field : undefined, params);
     const fields =
-        window === undefined ? undefined : isObject(time) && Array.isArray(time.coalesce) ? time.coalesce : list(time);
-    const limits = dateLimits(filled(def, [query.filter, ...wheres], params), fields);
+        window === undefined || ofMetrics(query)
+            ? undefined
+            : isObject(time) && Array.isArray(time.coalesce)
+              ? time.coalesce
+              : list(time);
+    const limits = [query.filter, ...wheres].flatMap((node) => {
+        const limit = dateLimit(filled(def, node, params), fields);
+        return limit === undefined ? [] : [limit];
+    });
     return limits.length || dates === 'own'
         ? unnamed(dates === 'own' ? window : datesKey(dates), limits)
         : named(dates);
 }
 
-/** The conditions of a query's measures; of the one named `measure` only, when it doesn't come from others. */
+/** The measure names in a derived measure's arithmetic. */
+const namesIn = (expr: unknown): string[] =>
+    typeof expr === 'string'
+        ? [expr]
+        : Array.isArray(expr)
+          ? expr.flatMap(namesIn)
+          : isObject(expr)
+            ? Object.values(expr).flatMap(namesIn)
+            : [];
+
+/**
+ * What limits the dates of a query's measures beside its window: their conditions, and a running total's start
+ * outside it. With `measure`, only of those that one is worked out from.
+ */
 function wheresOf(query: Query, measure?: string): unknown[] {
     const measures = list(query.measures).filter(isObject);
-    const one = measures.find(({ name }) => name === measure);
-    return (one && 'op' in one ? [one] : measures).map(({ where }) => where);
+    const used = new Set(measure === undefined ? measures.map(({ name }) => name) : [measure]);
+    // A set takes what is added while it is gone through: each measure once, whatever they name.
+    for (const name of used) {
+        const one = measures.find((other) => other.name === name);
+        const { of } = isObject(one?.running) ? one.running : {};
+        [...namesIn(one?.expr), ...(typeof of === 'string' ? [of] : [])].forEach((other) => used.add(other));
+    }
+    return measures.flatMap(({ name, where, running }) => {
+        // From every date by default: a total carried into the window counts days before it.
+        const from = isObject(running) ? (running.from ?? 'all') : 'window';
+        const carried = from !== 'window' && !(from === 'all' && query.window === undefined);
+        return used.has(name) ? [...(where === undefined ? [] : [where]), ...(carried ? [{ from }] : [])] : [];
+    });
 }
 
 /** A block's dates: its window's, else its one comparison window's. Several comparisons have no short name. */
@@ -160,9 +209,6 @@ function blockScope(def: ReadDefinition, query: Query, params: ParamValues, meas
         ? unnamed(windows, query.filter)
         : scopeOf(def, query, query.window ?? windows[0], wheresOf(query, measure), params);
 }
-
-/** The labels of a metric's comparison (`net:previous`), which moves with its window. */
-const COMPARED = ['previous', 'previous_year', 'previous_period'];
 
 /** The dates of one column of a block's result: a comparison's (`net:previous_year`) are its own window's. */
 function columnScope(def: ReadDefinition, query: Query, column: string, params: ParamValues): Scope {
@@ -177,8 +223,9 @@ function columnScope(def: ReadDefinition, query: Query, column: string, params: 
         if (window !== undefined) {
             return scopeOf(def, query, window, wheresOf(query, measure), params);
         }
-        if (query.compare !== undefined && COMPARED.includes(label)) {
-            return unnamed(query, label);
+        if (ofMetrics(query)) {
+            // A metric's comparison moves with its window: the days before it, or the same days a year earlier.
+            return unnamed(blockScope(def, query, params).key, label);
         }
     }
     return blockScope(def, query, params, measure);

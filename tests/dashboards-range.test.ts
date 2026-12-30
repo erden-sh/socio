@@ -1,7 +1,9 @@
 /** A dashboard's date range: which parameter it is, and what follows it. */
 import { describe, expect, it } from 'vitest';
 
-import type { DashboardCheck, ReadDefinition } from '@socio/shared/dashboards/definition';
+import { readDashboardDefinition, type DashboardCheck, type ReadDefinition } from '@socio/shared/dashboards/definition';
+import { expandMetricDashboard } from '@socio/shared/dashboards/metric-expand';
+import { checkMetricDashboard } from '@socio/shared/dashboards/metric-refs';
 import {
     blockDates,
     checkDates,
@@ -13,6 +15,8 @@ import {
     rangeParam,
     sameDates,
 } from '@socio/shared/dashboards/range';
+
+import { netSales, passing } from './helpers/metric-fixtures.js';
 
 const RANGE = { $param: 'range' };
 const param = { name: 'range', label: 'Dates', kind: 'window', default: 'this_month', remember: 'url' };
@@ -175,7 +179,6 @@ describe('what follows it', () => {
                 lastYear: table({ source: 's', windows: ['previous_year'], measures: [{ name: 'n', op: 'count' }] }),
                 several: table({ source: 's', windows: ['previous_year', { last_n: last }] }),
                 versus: table({ source: 's', window: RANGE, windows: ['previous_year', { last_n: last }] }),
-                metric: table({ metric: 'net', source: 's', window: RANGE, compare: 'previous' }),
                 measured: table({
                     source: 's',
                     time: { field: 'day' },
@@ -279,8 +282,6 @@ describe('what follows it', () => {
             expect(quoted('tile.versus.n:previous_year')).toBe('previous_year');
             expect(quoted('tile.versus.n:last_30_day')).toEqual({ last_n: last });
             expect(quoted('tile.versus.n', 'tile.versus.n:previous_year')).toBe('mixed');
-            expect(quoted('tile.metric.net')).toBeUndefined();
-            expect(quoted('tile.metric.net:previous')).toBe('own');
             expect(quoted('tile.measured.n')).toBeUndefined();
             expect(quoted('tile.measured.recent')).toBe('own');
             expect(quoted('check.sides.left')).toBeUndefined();
@@ -295,5 +296,102 @@ describe('what follows it', () => {
             const guarded = { ...more, blocks: { b: table({ source: 's', window: RANGE }, ['order', 'thirty']) } };
             expect(guardDates(guarded as unknown as ReadDefinition, 'b', {})).toHaveLength(1);
         });
+    });
+
+    it('goes by the measures a figure is worked out from, and no others', () => {
+        const recent = { field: 'day', op: 'on_or_after', value: '2026-06-01' };
+        const measures = [
+            { name: 'a', op: 'count' },
+            { name: 'b', op: 'count', where: recent },
+            { name: 'twice', expr: { mul: ['a', 2] } },
+            { name: 'four', expr: { mul: ['twice', 2] } },
+            { name: 'less', expr: { sub: ['twice', 'b'] } },
+            { name: 'runs', running: { of: 'b', from: 'window' } },
+            { name: 'inside', running: { of: 'a', from: 'window' } },
+            { name: 'carried', running: { of: 'a' } },
+        ];
+        const query = { source: 's', time: { field: 'day' }, window: RANGE, measures };
+        const worked = { ...def, blocks: { w: table(query) } } as unknown as ReadDefinition;
+        const quoted = (...names: string[]) =>
+            quotedDates(
+                worked,
+                names.map((name) => `tile.w.${name}`),
+                {},
+            );
+        expect(quoted('a', 'twice', 'four')).toBeUndefined();
+        expect([quoted('b'), quoted('less'), quoted('runs')]).toEqual(['own', 'own', 'own']);
+        expect(quoted('a', 'less')).toBe('mixed');
+        // A running total from before the range counts more than the range's days.
+        expect(quoted('inside')).toBeUndefined();
+        expect(quoted('carried')).toBe('own');
+    });
+
+    it('takes all and any of the same conditions for different dates', () => {
+        const since = (value: string) => ({ field: 'day', op: 'on_or_after', value });
+        const both = [since('2026-01-01'), since('2026-02-01')];
+        const over = (filter: object) => table({ source: 's', filter, measures: [{ name: 'n', op: 'count' }] });
+        const blocks = {
+            all: over({ all: both }),
+            same: over({ all: [{ field: 'channel', op: 'is', value: 'web' }, ...both] }),
+            any: over({ any: both }),
+        };
+        const grouped = { ...def, blocks } as unknown as ReadDefinition;
+        const quoted = (...names: string[]) =>
+            quotedDates(
+                grouped,
+                names.map((name) => `tile.${name}.n`),
+                {},
+            );
+        expect(quoted('all', 'same')).toBe('own');
+        expect(quoted('all', 'any')).toBe('mixed');
+    });
+
+    it('reads a metric’s blocks as the page gets them, without its date or its comparison', () => {
+        const net = { definition: passing(netSales), unit: { unit: 'count' as const }, version: 1 };
+        const over = (more: object) => ({
+            type: 'tiles',
+            title: 'Net sales',
+            query: { metric: 'net_sales', window: RANGE, ...more },
+            tiles: [{ measure: 'net_sales' }],
+        });
+        const web = { field: 'channel', op: 'is', value: 'web' };
+        const written = checkMetricDashboard({
+            schema: 1,
+            title: 'Acme',
+            sources: {},
+            parameters: [param],
+            metrics: { net_sales: { version: 1 } },
+            layout: { rows: [{ blocks: ['plain', 'before', 'yearBefore', 'cut'] }] },
+            blocks: {
+                plain: over({ filter: web }),
+                before: over({ compare: 'previous' }),
+                yearBefore: over({ compare: 'previous_year' }),
+                cut: over({ filter: { all: [web, { field: 'paid_on', op: 'on_or_after', value: '2026-06-01' }] } }),
+            },
+        });
+        expect(written.problems).toEqual([]);
+        const { definition } = expandMetricDashboard(
+            (written as Extract<typeof written, { ok: true }>).definition,
+            new Map([['net_sales', net]]),
+        );
+        const page = readDashboardDefinition(JSON.parse(JSON.stringify(definition)))!;
+        const quoted = (...refs: string[]) =>
+            quotedDates(
+                page,
+                refs.map((ref) => `tile.${ref}`),
+                {},
+            );
+        expect(['plain', 'before', 'yearBefore', 'cut'].map((name) => blockDates(page, name, {}))).toEqual([
+            'range',
+            'range',
+            'range',
+            'own',
+        ]);
+        expect(quoted('plain.net_sales', 'before.net_sales')).toBeUndefined();
+        expect(quoted('cut.net_sales')).toBe('own');
+        expect(quoted('before.net_sales:previous')).toBe('own');
+        expect(quoted('yearBefore.net_sales:previous_year')).toBe('own');
+        expect(quoted('before.net_sales', 'before.net_sales:previous')).toBe('mixed');
+        expect(quoted('before.net_sales:previous', 'yearBefore.net_sales:previous_year')).toBe('mixed');
     });
 });
