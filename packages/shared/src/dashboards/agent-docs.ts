@@ -79,7 +79,8 @@ export const DATA_DOCS_SECTIONS = {
     'examples/dashboard': [EXAMPLES, 'Make a dashboard'],
     'examples/monthly-chart': [EXAMPLES, 'Make a monthly chart, a month against last month and a top list'],
     'examples/array-count': [EXAMPLES, 'Count rows per element of an array'],
-    'examples/date-range': [EXAMPLES, 'Give a dashboard a date range'],
+    // With its rules, so the recipe is enough on its own.
+    'examples/date-range': ['A date range', EXAMPLES, 'Give a dashboard a date range'],
     'examples/patch': [EXAMPLES, 'Change it with a patch'],
     'examples/view': [EXAMPLES, 'Make a personal view'],
 } as const satisfies Record<string, readonly string[]>;

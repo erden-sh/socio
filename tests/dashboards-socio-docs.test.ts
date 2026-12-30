@@ -374,6 +374,13 @@ it('gives a dashboard a date range by the article’s recipe, and the person swi
             }),
     );
     expect(out.docs).toMatchObject({ outcome: 'found', section: 'examples/date-range' });
+    // One read has the rules the recipe sorts by, not only the steps.
+    for (const rule of [
+        "A comparison. `windows` can't follow",
+        'Leave a check with `"onFail": "block"` on its own dates',
+    ]) {
+        expect(out.docs.markdown).toContain(rule);
+    }
     expect(out.update.dashboard).toMatchObject({ id: dashboard.id, status: 'draft', version: 2 });
 
     // The person opens it: it has the control, and its default leaves every figure as it was.
