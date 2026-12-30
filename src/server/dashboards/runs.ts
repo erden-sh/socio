@@ -698,6 +698,11 @@ function placeOf(
 export interface RowPlace {
     /** What narrows each of the plan's reads to it. */
     exact: RowGroup[][];
+    /**
+     * Those of the reads that have no such row, by their place, and whether theirs were cut short:
+     * asked for it alone, a count would say 0 where the block says nothing.
+     */
+    absent: ReadonlyMap<number, { truncated: boolean }>;
     /** The days its figures are of, where its block has steps. */
     days?: ClosedRange;
     /** The answer it is in, and itself. */
@@ -1083,7 +1088,8 @@ export class DashboardRuns {
         how: RunHow,
     ): Promise<{ status: 'ok'; place: RowPlace } | NotRun | 'row_not_found' | 'no_place'> {
         const { reads, earlier, choices } = this.reading(who, def, plan, values, ctx, how);
-        const answer = mergedAnswer(plan, await Promise.all(reads.map((read) => read())), earlier, choices());
+        const answers = await Promise.all(reads.map((read) => read()));
+        const answer = mergedAnswer(plan, answers, earlier, choices());
         if (answer.status !== 'ok') {
             return answer;
         }
@@ -1109,7 +1115,27 @@ export class DashboardRuns {
             typeof start === 'string' && bucket
                 ? overlap({ from: start, to: bucketEnd(start, bucket) }, parent.window ?? null)
                 : null;
-        return { status: 'ok', place: { exact, ...(days ? { days } : {}), parent, row: found } };
+        const places = parent.columns.filter(({ role }) => role !== 'measure');
+        const absent = new Map(
+            plan.reads.flatMap((_, i) => {
+                const own = answers[i]!;
+                if (own.status !== 'ok') {
+                    return [];
+                }
+                const { columns, rows, truncated } = own.result;
+                // Each read names its step after its own date.
+                const names = places.map(({ name, role }) =>
+                    role === 'time' ? columns.find((column) => column.role === 'time')?.name : name,
+                );
+                const has = rows.some((one) =>
+                    places.every(
+                        ({ name }, at) => (one.values[names[at] ?? ''] ?? null) === (found.values[name] ?? null),
+                    ),
+                );
+                return has ? [] : [[i, { truncated }] as const];
+            }),
+        );
+        return { status: 'ok', place: { exact, absent, ...(days ? { days } : {}), parent, row: found } };
     }
 
     /**

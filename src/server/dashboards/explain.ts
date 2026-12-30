@@ -18,7 +18,7 @@ import {
     type ExplainedRows,
 } from '@socio/shared/dashboards/explain';
 import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-expand';
-import { mergeMetricResults } from '@socio/shared/dashboards/metric-merge';
+import { mergeMetricResults, type ReadResult } from '@socio/shared/dashboards/metric-merge';
 import { bothFilters, type MetricQueryForm } from '@socio/shared/dashboards/metric-refs';
 import { resolveBlockQuery, type ParamValues, type ResolveContext } from '@socio/shared/dashboards/resolve';
 import type { ClosedRange } from '@socio/shared/dataset-query/dates';
@@ -239,7 +239,27 @@ export async function explainFigure(
     if (refused.length) {
         return refused.find(({ status }) => status === 'no_access') ?? refused[0]!;
     }
-    const results = answers.flatMap((answer) => (answer.status === 'ok' ? [answer.result] : []));
+    /** A read's figure from its row here; the block had no such row of an `absent` one. */
+    const figureIn = (read: MetricRead, values: Readonly<Record<string, SpecCell>>, i: number) => {
+        const absent = row?.absent.get(i);
+        return readFigure(read.metric, read.kind, read, absent ? undefined : values, absent?.truncated);
+    };
+    const results = answers.flatMap((answer, i): ReadResult[] => {
+        if (answer.status !== 'ok') {
+            return [];
+        }
+        const absent = !past.has(i) && row?.absent.has(i);
+        return [
+            absent
+                ? {
+                      ...answer.result,
+                      rows: [],
+                      totals: null,
+                      total: { values: {}, figure: figureIn(plan.reads[i]!, {}, i) },
+                  }
+                : answer.result,
+        ];
+    });
 
     /** The rows each exclusion leaves out of what the block shows. */
     const leftOutOf = async (
@@ -287,7 +307,7 @@ export async function explainFigure(
             return leftOut;
         }
         const row = wholeRow(result);
-        const { value, why, missing } = readFigure(read.metric, read.kind, read, row);
+        const { value, why, missing } = figureIn(read, row, place);
         const { source, time, measures = [] } = part.definition;
         // A plugin's source has no metrics yet (`metricQuery`).
         const { dataset, table } = source as { dataset: string; table: string };
