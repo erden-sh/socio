@@ -95,6 +95,8 @@ function ShowOne({
     const [previews, setPreviews] = useState<Record<string, Preview>>({});
     /** What the server said of each finished dashboard, by its text. */
     const [checked, setChecked] = useState<Record<string, readonly SpecProblem[]>>({});
+    /** The finished dashboard whose answer takes long. */
+    const [slow, setSlow] = useState<string>();
     const why = useId();
     const live = dashboard.status === 'published';
     const at = `/metrics/${encodeURIComponent(metric.metric)}/choices?version=${version}`;
@@ -143,14 +145,15 @@ function ShowOne({
             return;
         }
         let ended = false;
-        const keep = (found: readonly SpecProblem[]) =>
-            !ended && setChecked((others) => ({ ...others, [finished]: found }));
-        // Where this can't tell, or not soon, the save does.
-        const late = setTimeout(() => keep([]), CHECK_WAIT_MS);
-        void check(JSON.parse(finished) as WrittenDashboard).then((found = []) => keep(found));
+        // One that takes long holds up nobody, since a save checks too; what it says then still counts.
+        const long = setTimeout(() => setSlow(finished), CHECK_WAIT_MS);
+        void check(JSON.parse(finished) as WrittenDashboard).then(
+            // Where this can't tell, the save does.
+            (found = []) => !ended && setChecked((others) => ({ ...others, [finished]: found })),
+        );
         return () => {
             ended = true;
-            clearTimeout(late);
+            clearTimeout(long);
         };
     }, [check, finished, told]);
 
@@ -179,7 +182,7 @@ function ShowOne({
     const rows = answer?.status === 'ok' ? answer.result : undefined;
     const tooMany = typeof show === 'object' && !!rows && (rows.truncated || rows.rows.length > MOST_ROWS);
     /** Whether a split has too many rows is known only once it was read, and whether a save takes it once that was asked. */
-    const wait = (typeof show === 'object' && !preview) || !told;
+    const wait = (typeof show === 'object' && !preview) || !(told || slow === finished);
     const noRoom = problems?.flatMap(({ code }) => NO_ROOM[code ?? ''] ?? [])[0];
     const blocked = tooMany || !!problems?.length;
 
