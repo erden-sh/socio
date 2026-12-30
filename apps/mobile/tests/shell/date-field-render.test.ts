@@ -50,3 +50,16 @@ it('never draws the calendar wider than what holds it, as it would at the larges
     expect(made.root.findByType('Calendar' as never).props.style).toEqual({ maxWidth: '100%' });
     act(() => made.unmount());
 });
+
+it('shows its name and no Clear when it always has a date, and Clear otherwise', () => {
+    for (const required of [true, false]) {
+        let made!: ReactTestRenderer;
+        act(() => {
+            made = create(h(DateField, { ...day, required, onChange: () => {} }));
+        });
+        const texts = made.root.findAllByType('Text' as never).map((node) => node.props.children);
+        expect(texts).toEqual(required ? ['From', 'Nov 30, 2026'] : ['Nov 30, 2026']);
+        expect(made.root.findAllByProps({ testID: 'day-clear' })).toHaveLength(required ? 0 : 1);
+        act(() => made.unmount());
+    }
+});

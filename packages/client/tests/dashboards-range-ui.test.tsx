@@ -169,6 +169,29 @@ it('opens on its default, changes for every block at once, and goes in the link'
     expect(router.state.location.search).toBe('');
 });
 
+it('offers the quarters, in the link too', async () => {
+    await choose('This quarter');
+    await until(() => runs.length === 2 && still() === undefined, 'the run');
+    expect(control().textContent).toContain('This quarter');
+    expect(router.state.location.search).toBe('?param.range=this_quarter');
+    await choose('Last quarter');
+    await until(() => runs.length === 3 && still() === undefined, 'the run');
+    expect(runs.map(({ range }) => range).slice(1)).toEqual(['this_quarter', 'previous_quarter']);
+});
+
+it('names what the figures are for when a server that doesn’t know the range answers with the default', async () => {
+    answer = (params) => Response.json(ran({ ...params, range: LAST_30 }));
+    await choose('Last quarter');
+    await until(() => runs.length === 2 && still() === undefined, 'the run');
+    expect(runs[1]!.range).toBe('previous_quarter');
+    expect(control().textContent).toContain('Last 30 days');
+    expect(control().textContent).not.toContain('quarter');
+    expect(figures()).toEqual(OLD);
+    act(() => control().click());
+    await until(() => !!button('Last quarter'), 'the menu');
+    expect(button('Last 30 days').getAttribute('aria-current')).toBe('true');
+});
+
 it('asks only once for quick choices, and cancels the run before', async () => {
     answer = () => new Promise(() => {});
     await choose('This month');

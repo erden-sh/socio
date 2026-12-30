@@ -1138,7 +1138,9 @@
                                                     "previous_year",
                                                     "trailing_12_months",
                                                     "this_month",
-                                                    "previous_month"
+                                                    "previous_month",
+                                                    "this_quarter",
+                                                    "previous_quarter"
                                                 ]
                                             },
                                             {
@@ -3024,7 +3026,9 @@
                                                     "previous_year",
                                                     "trailing_12_months",
                                                     "this_month",
-                                                    "previous_month"
+                                                    "previous_month",
+                                                    "this_quarter",
+                                                    "previous_quarter"
                                                 ]
                                             },
                                             {
@@ -4928,7 +4932,9 @@
                                                     "previous_year",
                                                     "trailing_12_months",
                                                     "this_month",
-                                                    "previous_month"
+                                                    "previous_month",
+                                                    "this_quarter",
+                                                    "previous_quarter"
                                                 ]
                                             },
                                             {
@@ -7071,7 +7077,9 @@
                                                     "previous_year",
                                                     "trailing_12_months",
                                                     "this_month",
-                                                    "previous_month"
+                                                    "previous_month",
+                                                    "this_quarter",
+                                                    "previous_quarter"
                                                 ]
                                             },
                                             {
@@ -9225,7 +9233,9 @@
                                                     "previous_year",
                                                     "trailing_12_months",
                                                     "this_month",
-                                                    "previous_month"
+                                                    "previous_month",
+                                                    "this_quarter",
+                                                    "previous_quarter"
                                                 ]
                                             },
                                             {
@@ -11330,7 +11340,9 @@
                                                     "previous_year",
                                                     "trailing_12_months",
                                                     "this_month",
-                                                    "previous_month"
+                                                    "previous_month",
+                                                    "this_quarter",
+                                                    "previous_quarter"
                                                 ]
                                             },
                                             {
@@ -13624,7 +13636,9 @@
                                                     "previous_year",
                                                     "trailing_12_months",
                                                     "this_month",
-                                                    "previous_month"
+                                                    "previous_month",
+                                                    "this_quarter",
+                                                    "previous_quarter"
                                                 ]
                                             },
                                             {
@@ -15896,7 +15910,9 @@
                                                     "previous_year",
                                                     "trailing_12_months",
                                                     "this_month",
-                                                    "previous_month"
+                                                    "previous_month",
+                                                    "this_quarter",
+                                                    "previous_quarter"
                                                 ]
                                             },
                                             {

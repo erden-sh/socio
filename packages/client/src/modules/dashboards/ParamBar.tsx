@@ -1,7 +1,8 @@
 import { useTranslation } from '@socio/i18n/react';
 import type { DashboardParam } from '@socio/shared/dashboards/definition';
+import { offeredWindows } from '@socio/shared/dashboards/params';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
-import { NAMED_WINDOWS, QUERY_SPEC_LIMITS, RELATIVE_UNITS } from '@socio/shared/dataset-query/spec';
+import { QUERY_SPEC_LIMITS, RELATIVE_UNITS } from '@socio/shared/dataset-query/spec';
 
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -103,7 +104,7 @@ function ParamControl({
     const options =
         param.kind === 'choice'
             ? param.choices.map((choice) => ({ value: choice.value, label: choice.label, help: choice.help }))
-            : (param.choices ?? NAMED_WINDOWS).map((name) => ({
+            : offeredWindows(param, value).map((name) => ({
                   value: name,
                   label: t(`dashboards:window.${name}`),
                   help: undefined,

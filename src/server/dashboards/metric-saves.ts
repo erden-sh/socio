@@ -27,7 +27,7 @@ import { columnProblems, type QueryAnswer } from './columns.js';
 import type { SavedMetric, StoredDashboard } from './domain/repositories.js';
 
 /** Metrics, for the people who have them. */
-export interface DashboardMetrics extends Pick<MetricUsesShape, 'used' | 'unrecorded' | 'kept'> {
+export interface DashboardMetrics extends Pick<MetricUsesShape, 'used' | 'unrecorded' | 'kept' | 'publishWith'> {
     /** Whether a person has the `metrics` flag. Without it a reference is refused like any field there isn't. */
     on(userId: string): boolean;
 }
@@ -36,7 +36,20 @@ export interface DashboardMetrics extends Pick<MetricUsesShape, 'used' | 'unreco
 export interface SaveOver {
     saved?: readonly SavedMetric[];
     repick?: readonly string[] | undefined;
+    /** Others see it at once: its metrics are published ones, and one that isn't among those it shows them now is a new use. */
+    live?: GoesLive;
 }
+
+export interface GoesLive {
+    /** What the dashboard shows others now; nothing for a draft. */
+    shown: readonly SavedMetric[];
+    /** Whether a draft is published, or a published dashboard saved. */
+    by: 'publish' | 'save';
+}
+
+/** Whether `one` is among `some`: the same version, not only its name and number. */
+export const isAmong = (some: readonly SavedMetric[], one: SavedMetric) =>
+    some.some(({ metric, versionId }) => metric === one.metric && versionId === one.versionId);
 
 export type MetricSave =
     | { ok: true; definition: MetricDashboard; metrics: SavedMetric[]; expanded: ExpandedDashboard }
@@ -44,8 +57,7 @@ export type MetricSave =
 
 /** Whether two saves mean the same versions, in whatever order they are listed. */
 export const sameMetrics = (a: readonly SavedMetric[] = [], b: readonly SavedMetric[] = []): boolean =>
-    a.length === b.length &&
-    a.every(({ metric, versionId }) => b.some((m) => m.metric === metric && m.versionId === versionId));
+    a.length === b.length && a.every((one) => isAmong(b, one));
 
 /** The problems of a `repick` of names that aren't of a lost metric. */
 export const notLost = (names: readonly string[] = []): SpecProblem[] =>
@@ -72,12 +84,14 @@ export function savedMetrics(d: Pick<StoredDashboard, 'definition' | 'metrics'>)
  * - One saved before stays while it means the same version, also when that is
  *   archived. When it is gone, `repick` names it for the person to mean the
  *   version that has its name and number now, held to the rules of a new one.
+ * - When others will see it (`live`), so is one they don't see on it now, and
+ *   a draft is refused.
  */
 export async function checkMetricSave(
     { used }: DashboardMetrics,
     reader: DataReader,
     input: unknown,
-    { saved = [], repick = [] }: SaveOver,
+    { saved = [], repick = [], live }: SaveOver,
 ): Promise<MetricSave> {
     const form = checkMetricDashboard(input);
     if (!form.ok) {
@@ -92,12 +106,32 @@ export async function checkMetricSave(
     };
     const params = ({ metric, version }: MetricUse) => ({ name: metric, version });
 
+    /** Takes one for the save, or says why it can't be: one that is `fresh` is a new use. */
+    const take = (use: MetricUse, at: string, is: UsedMetric, fresh: boolean) => {
+        const { metric, version } = use;
+        if (fresh && is.archived) {
+            const message = `"${metric}" is archived: use another metric.`;
+            problems.push(coded(at, 'metric_archived', message, params(use)));
+        } else if (fresh && is.unitChanged) {
+            const message = `The unit of "${metric}" changed since version ${version}: its owner has to confirm a new version.`;
+            problems.push(coded(at, 'metric_unit_changed', message, params(use)));
+        } else if (live && !is.standing.published) {
+            const message =
+                live.by === 'save'
+                    ? `"${metric}" is still a draft, and others see this dashboard. Publish the metric first, or return the dashboard to draft.`
+                    : `"${metric}" is still a draft. Publish the metric first, then the dashboard.`;
+            problems.push(coded(at, 'metric_draft', message, params(use)));
+        } else {
+            found.set(metric, is);
+        }
+    };
+
     const kept = saved.filter(({ metric, version }) => def.metrics[metric]?.version === version);
     const again = new Set<string>();
     for (const { use, at, is } of await find(kept, 'dashboard')) {
         const { metric, version } = use;
         if (is?.reads) {
-            found.set(metric, is);
+            take(use, at, is, !!live && !isAmong(live.shown, is.standing));
         } else if (is) {
             problems.push(
                 coded(
@@ -124,14 +158,8 @@ export async function checkMetricSave(
         if (!is) {
             const message = `There is no version ${version} of a metric "${metric}" that you can use.`;
             problems.push(coded(at, 'metric_missing', message, params(use)));
-        } else if (is.archived) {
-            const message = `"${metric}" is archived: use another metric.`;
-            problems.push(coded(at, 'metric_archived', message, params(use)));
-        } else if (is.unitChanged) {
-            const message = `The unit of "${metric}" changed since version ${version}: its owner has to confirm a new version.`;
-            problems.push(coded(at, 'metric_unit_changed', message, params(use)));
         } else {
-            found.set(metric, is);
+            take(use, at, is, true);
         }
     }
 

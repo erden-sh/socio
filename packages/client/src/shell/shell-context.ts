@@ -7,6 +7,7 @@ import type { AttachmentRef } from '@socio/shared/media-types';
 import type { ModuleId } from '@socio/shared/modules';
 import type { Conversation, Dot, State, WorkspaceState } from '@socio/shared/types';
 
+import type { AskToLeave } from '../modules/chat/use-draft-guard';
 import type { Dialog } from '../modules/settings/WorkspaceDialog';
 import type { ModuleTarget } from '../modules/types';
 
@@ -73,7 +74,7 @@ export interface Shell {
     pendingVoice?: { threadId: string };
     consumeVoice: () => void;
     /** A page draft has unsaved changes: navigation asks first. */
-    setDirty: (dirty: boolean) => void;
+    setDirty: (dirty: boolean, ask?: AskToLeave) => void;
     /** Signs out (Better Auth) or back to the user picker (mock). */
     switchUser?: () => void;
     /** Moves on after the session was already revoked: no draft warning. */

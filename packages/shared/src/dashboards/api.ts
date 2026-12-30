@@ -48,8 +48,9 @@ import type { ParamValues } from './resolve.js';
 export const DASHBOARD_EDIT_FORM = 'form=edit';
 
 /**
- * The query a client adds to a run and a row's detail when it says which day a level's figure is
- * from, and why one is empty (`SpecRow.recorded`). Without it a figure of
+ * The query a client adds to a run, a row's detail and an explanation when it says which day a level's
+ * figure is from, and why one is empty (`SpecRow.recorded`, `ExplainedRead.recorded`). Without it a
+ * past figure isn't explained (`dashboards.query_failed`), and one of
  * another day than its period's last comes empty: a client that can't say so
  * would show it as the last day's. An older server leaves it alone.
  */
@@ -437,6 +438,8 @@ export interface DashboardRunResponse {
     /** The values it ran with, after defaults and remembered state. */
     params: ParamValues;
     timeZone: string;
+    /** The named windows this server runs (`NAMED_WINDOWS`), for a client newer than it; an older server doesn't say. */
+    windows?: readonly string[];
     blocks: Record<string, BlockAnswer>;
     checks: DashboardCheckResult[];
     /** Those of its metrics that are still drafts, by name: their figures can change until they are published. */
@@ -445,7 +448,7 @@ export interface DashboardRunResponse {
 }
 
 /** What a definition that isn't saved answers when it is run. */
-export interface UnsavedRunResponse extends Omit<DashboardRunResponse, 'version'> {
+export interface UnsavedRunResponse extends Omit<DashboardRunResponse, 'version' | 'windows'> {
     /** To a plugin's page whose definition names metrics: that definition with them filled in, which is what its blocks draw. */
     definition?: unknown;
 }

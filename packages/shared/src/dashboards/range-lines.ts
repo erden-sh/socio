@@ -5,7 +5,7 @@
  * a key of the web's `dashboards` namespace and its values; each app puts it
  * into words with its own `t`.
  */
-import type { QueryWindow } from '../dataset-query/spec.js';
+import { NAMED_WINDOWS, type QueryWindow } from '../dataset-query/spec.js';
 import { daysText } from '../locale.js';
 
 import type { ReadDefinition } from './definition.js';
@@ -36,20 +36,28 @@ const line = (key: string, values?: RangeLine['values']): RangeLine =>
 const last = (count: number): QueryWindow => ({ last_n: { count, unit: 'day' } });
 /** The ranges offered: up to today, then finished ones. */
 const RANGES: readonly (readonly QueryWindow[])[] = [
-    [last(7), last(30), last(90), 'this_month', 'ytd', 'trailing_12_months'],
-    ['previous_month', 'previous_year'],
+    [last(7), last(30), last(90), 'this_month', 'this_quarter', 'ytd', 'trailing_12_months'],
+    ['previous_month', 'previous_quarter', 'previous_year'],
 ];
 
-/** The ranges to choose from, in groups: the usual ones, then the author's default and the one in use when they are neither. */
-export function rangeChoices(param: RangeParam, value: QueryWindow): readonly (readonly QueryWindow[])[] {
-    const usual = RANGES.flat();
+/**
+ * The ranges to choose from, in groups: the usual ones, then the author's default and the one in use when they
+ * are neither. `known`: the named windows the server runs (`DashboardRunResponse.windows`); no other is offered.
+ */
+export function rangeChoices(
+    param: RangeParam,
+    value: QueryWindow,
+    known: readonly string[] = NAMED_WINDOWS,
+): readonly (readonly QueryWindow[])[] {
+    const groups = RANGES.map((group) => group.filter((one) => typeof one !== 'string' || known.includes(one)));
+    const usual = groups.flat();
     const extra = [param.default, value].filter(
         (window, i, all) =>
             !(typeof window === 'object' && 'between' in window) &&
             !usual.some((one) => sameDates(one, window)) &&
             all.findIndex((one) => sameDates(one, window)) === i,
     );
-    return extra.length ? [...RANGES, extra] : RANGES;
+    return extra.length ? [...groups, extra] : groups;
 }
 
 function windowText(within: 'range' | 'dates', window: QueryWindow): RangeText {

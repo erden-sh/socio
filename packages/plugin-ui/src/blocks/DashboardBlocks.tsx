@@ -77,6 +77,7 @@ const NAMED_VERSUS = new Set([
     'previous_year',
     'trailing_12_months',
     'this_month',
+    'this_quarter',
     'previous_month',
     'previous_quarter',
     'previous_period',

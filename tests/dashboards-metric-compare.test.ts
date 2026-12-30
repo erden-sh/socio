@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { comparedDates, comparedRange, comparedSteps } from '@socio/shared/dashboards/metric-compare';
 import { addDays, todayIn, windowRange } from '@socio/shared/dataset-query/dates';
-import type { QueryWindow } from '@socio/shared/dataset-query/spec';
+import { NAMED_WINDOWS, type QueryWindow } from '@socio/shared/dataset-query/spec';
 
 import { specFixture } from './helpers/spec-fixture.js';
 
@@ -46,6 +46,16 @@ describe('the dates a window is compared with', () => {
         }
     });
 
+    it('hold a quarter against a quarter: as much of it as there is, or all of it', () => {
+        expect(previous('this_quarter', '2026-12-12')).toBe('2026-07-01..2026-09-12');
+        expect(lastYear('this_quarter', '2026-12-12')).toBe('2025-10-01..2025-12-12');
+        expect(previous('this_quarter', '2026-12-31')).toBe('2026-07-01..2026-09-30');
+        expect(previous('previous_quarter', '2026-12-12')).toBe('2026-04-01..2026-06-30');
+        expect(lastYear('previous_quarter', '2026-12-12')).toBe('2025-07-01..2025-09-30');
+        expect(previous('previous_quarter', '2027-01-01')).toBe('2026-07-01..2026-09-30');
+        expect(lastYear('previous_quarter', '2028-04-01')).toBe('2027-01-01..2027-03-31');
+    });
+
     it('end with the month where it is shorter', () => {
         expect(previous('this_month', '2026-03-31')).toBe('2026-02-01..2026-02-28');
         expect(previous('this_month', '2028-03-31')).toBe('2028-02-01..2028-02-29');
@@ -79,7 +89,7 @@ describe('the dates a window is compared with', () => {
     it('always end before the window starts, and right before it when the window is a stretch of days', () => {
         const days = [1, 7, 30, 90].map((count) => last(count, 'day'));
         const stretches = [...days, last(2, 'week'), last(1, 'month'), last(5, 'month'), last(1, 'quarter')];
-        const periods = ['ytd', 'this_month', 'trailing_12_months', 'previous_month', 'previous_year'] as const;
+        const periods = NAMED_WINDOWS;
         // Every day of a leap year and the years around it.
         for (let today = '2027-01-01'; today < '2030-01-01'; today = addDays(today, 1)) {
             for (const window of [...stretches, ...periods]) {
