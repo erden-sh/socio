@@ -1,0 +1,181 @@
+// @vitest-environment jsdom
+import axe from 'axe-core';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import type { DashboardResponse } from '@socio/shared/dashboards/api';
+import type { AddedBlock, WrittenDashboard } from '@socio/shared/dashboards/metric-block';
+
+import { ShowMetric } from '../src/modules/dashboards/ShowMetric';
+
+import { choices, drawn, net, range, run, written } from './helpers/add-block';
+
+// How to show a metric that was picked: the choices that make sense for it, and
+// what each will look like, before anything is saved.
+
+declare global {
+    var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+} as unknown as typeof ResizeObserver;
+
+let host: HTMLDivElement;
+let root: Root;
+let previews: Array<{ definition: WrittenDashboard; params: object }>;
+let offered: object;
+let rows: number;
+/** What the next preview answers instead. */
+let failing: Response | undefined;
+let added: AddedBlock[];
+
+beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    [previews, added, offered, rows, failing] = [[], [], choices, 2, undefined];
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+        if (url.startsWith('/api/metrics/net/choices')) {
+            expect(url).toContain('version=3');
+            return Response.json({ schema: 1, choices: offered });
+        }
+        const body = JSON.parse(init.body as string);
+        previews.push(body);
+        const failed = failing;
+        failing = undefined;
+        return failed ?? Response.json({ ...run(body.definition, rows), definition: drawn(body.definition) });
+    });
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+});
+afterEach(() => {
+    act(() => root.unmount());
+    document.body.innerHTML = '';
+    vi.unstubAllGlobals();
+});
+
+const text = () => host.textContent ?? '';
+async function until(check: () => unknown, what: string) {
+    for (let i = 0; i < 200; i++) {
+        if (check()) {
+            return;
+        }
+        await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
+    throw new Error(`Timed out waiting for ${what}: ${text()}`);
+}
+const button = (label: string) => [...host.querySelectorAll('button')].find((one) => one.textContent === label);
+const labels = () => [...host.querySelectorAll('fieldset label')].map((one) => one.textContent);
+const choose = (label: string) =>
+    act(() =>
+        [...host.querySelectorAll('label')]
+            .find((one) => one.textContent === label)!
+            .querySelector('input')!
+            .click(),
+    );
+async function show(definition = written(range), status: 'draft' | 'published' = 'draft') {
+    act(() =>
+        root.render(
+            <ShowMetric
+                dashboard={{ status, definition } as unknown as DashboardResponse['dashboard']}
+                metric={net}
+                version={3}
+                range="previous_month"
+                timeZone="UTC"
+                busy={false}
+                onChoose={() => undefined}
+                onAdd={(block) => added.push(block(definition))}
+            />,
+        ),
+    );
+    await until(() => text().includes('Preview ready.'), 'the preview');
+}
+
+it('previews each choice alone over the page’s dates, once, and gives the one chosen', async () => {
+    await show();
+    expect(labels()).toEqual(['One figure', 'Over time', 'Split by Region']);
+    expect(Object.keys(previews[0]!.definition.blocks)).toEqual(['net']);
+    expect(previews[0]!.params).toEqual({ range: 'previous_month' });
+    choose('Over time');
+    await until(() => text().includes('Net sales by month') && text().includes('Preview ready.'), 'the chart');
+    choose('Split by Region');
+    await until(() => text().includes('Region 1'), 'the table');
+    choose('One figure');
+    choose('Split by Region');
+    expect(previews).toHaveLength(3);
+    const { violations } = await axe.run(host, { rules: { region: { enabled: false } } });
+    expect(violations.map(({ id }) => id)).toEqual([]);
+    act(() => button('Add to dashboard')!.click());
+    expect(added).toHaveLength(1);
+    // What was looked at is what is added.
+    expect(added[0]!.ok && added[0]!.definition.blocks.net).toEqual(previews[2]!.definition.blocks.net);
+});
+
+it('offers a level neither time nor the dashboard’s dates, and says so', async () => {
+    offered = { ...choices, kind: 'balance', dates: 'none', overTime: false };
+    await show();
+    expect(labels()).toEqual(['One figure', 'Split by Region']);
+    expect(text()).toContain('Always shows how much there is now');
+    expect(previews[0]!.params).toEqual({});
+});
+
+it('says before the button what else the block changes', async () => {
+    await show();
+    expect(host.querySelector('.add-block-notice')).toBeNull();
+    const notice = async (definition: WrittenDashboard, status: 'draft' | 'published') => {
+        await show(definition, status);
+        return host.querySelector('.add-block-notice')!.textContent;
+    };
+    const gets = 'This gives the dashboard a date range, the last 90 days. Blocks already on it keep their own dates. ';
+    const seen = 'Everyone who can open it sees the new block right away.';
+    expect(await notice(written(), 'draft')).toBe(gets);
+    expect(await notice(written(), 'published')).toBe(gets + seen);
+    expect(await notice(written(range), 'published')).toBe(seen);
+    expect(button('Add and publish')).toBeDefined();
+});
+
+it('adds no table with more rows than anyone reads', async () => {
+    rows = 51;
+    await show();
+    choose('Split by Region');
+    await until(() => text().includes('more than 50 rows'), 'the refusal');
+    const blocked = button('Add to dashboard')!;
+    expect(blocked.getAttribute('aria-disabled')).toBe('true');
+    expect(document.getElementById(blocked.getAttribute('aria-describedby')!)?.textContent).toContain('50 rows');
+    act(() => blocked.click());
+    expect(added).toEqual([]);
+});
+
+it('says when a preview fails, tries again, and lets the block be added all the same', async () => {
+    failing = Response.json({ error: 'Down.' }, { status: 500 });
+    await show();
+    act(() => button('Add to dashboard')!.click());
+    expect(added).toHaveLength(1);
+    act(() => button('Try again')!.click());
+    await until(() => text().includes('$123'), 'the figure');
+});
+
+it('says when the dashboard has no room', async () => {
+    const blocks = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`b${i}`, { type: 'text' }]));
+    act(() =>
+        root.render(
+            <ShowMetric
+                dashboard={
+                    { status: 'draft', definition: written({ blocks }) } as unknown as DashboardResponse['dashboard']
+                }
+                metric={net}
+                version={3}
+                range="ytd"
+                timeZone="UTC"
+                busy={false}
+                onChoose={() => undefined}
+                onAdd={() => undefined}
+            />,
+        ),
+    );
+    await until(() => text().includes('This dashboard is full.'), 'the reason');
+    expect(previews).toEqual([]);
+});

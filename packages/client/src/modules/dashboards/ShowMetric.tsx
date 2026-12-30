@@ -82,9 +82,6 @@ function WordedShowMetric({
     const [tries, setTries] = useState(0);
     const [show, setShow] = useState<MetricShow>('figure');
     const [previews, setPreviews] = useState<Record<string, Preview>>({});
-        problems?: SpecProblem[];
-        text?: string;
-    }>();
     const why = useId();
     const live = dashboard.status === 'published';
     const at = `/metrics/${encodeURIComponent(metric.metric)}/choices?version=${version}`;
