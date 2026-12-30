@@ -1508,6 +1508,11 @@ class Compiler {
         }
     }
 
+    /** A step's name in the statement, which the table it reads may have as well: that one keeps it. */
+    private stepName(name: 'ranked' | 'chosen' | 'qo') {
+        return this.input.table.name.toLowerCase() === name ? `${name}_step` : name;
+    }
+
     /**
      * The first groups (`ranked`, all of them, and `chosen`), and `qo`: `q3` with every other group's rows as one
      * group, before anything is added up. What each measure is over those is then worked out from their own rows.
@@ -1518,6 +1523,7 @@ class Compiler {
         shown: DateRange | null,
     ): string[] {
         const { over = shown, beside } = first;
+        const [ranked, chosen] = [this.stepName('ranked'), this.stepName('chosen')];
         const keys = groups.map((_, i) => `c_key${i}`);
         const dated = this.inRange(over);
         const near = beside ? or([dated, this.inRange(beside)]) : dated;
@@ -1541,9 +1547,9 @@ class Compiler {
         const same = keys.map((key) => this.d.same(`q3.${key}`, `r.${key}`)).join(' AND ');
         const mine = keys.map((key, i) => `CASE WHEN r.c_in IS NOT NULL THEN q3.${key} END AS c_g${i}`);
         return [
-            `ranked AS MATERIALIZED (SELECT * FROM ${this.layered(`(${added})`, { base: 'all' })})`,
-            `chosen AS MATERIALIZED (SELECT ${[...keys, 'c_in'].join(', ')} FROM ranked ORDER BY ${place.map(this.d.orderTerm).join(', ')} LIMIT ${this.b.bind(first.rows)})`,
-            `qo AS (SELECT q3.*, ${mine.join(', ')}, CASE WHEN r.c_in IS NULL THEN 1 ELSE 0 END AS c_o FROM q3 LEFT JOIN chosen r ON ${same})`,
+            `${ranked} AS MATERIALIZED (SELECT * FROM ${this.layered(`(${added})`, { base: 'all' })})`,
+            `${chosen} AS MATERIALIZED (SELECT ${[...keys, 'c_in'].join(', ')} FROM ${ranked} ORDER BY ${place.map(this.d.orderTerm).join(', ')} LIMIT ${this.b.bind(first.rows)})`,
+            `${this.stepName('qo')} AS (SELECT q3.*, ${mine.join(', ')}, CASE WHEN r.c_in IS NULL THEN 1 ELSE 0 END AS c_o FROM q3 LEFT JOIN ${chosen} r ON ${same})`,
         ];
     }
 
@@ -1606,7 +1612,7 @@ class Compiler {
         this.setNear(nearRange);
         const g = [...groups.map((_, i) => `c_g${i}`), ...(first ? ['c_o'] : [])];
         /** The rows as the figures are grouped. */
-        const grouped = first ? 'qo' : this.each ? 'qe' : 'q3';
+        const grouped = first ? this.stepName('qo') : this.each ? 'qe' : 'q3';
         const blocks: NonNullable<CompiledSpec['steps']> = [];
         const add = (step: SqlStepName, sql: string) => blocks.push({ step, sql });
         const selects: string[] = [];
@@ -1794,7 +1800,7 @@ class Compiler {
                                   c_none: 'z.c_none',
                               }
                             : {}),
-                        ...(kind === 0 && first ? { c_of: '(SELECT count(*) FROM ranked)' } : {}),
+                        ...(kind === 0 && first ? { c_of: `(SELECT count(*) FROM ${this.stepName('ranked')})` } : {}),
                     };
                     const kept = by.includes('c_o') && left.length ? ` WHERE ${left.join(' AND ')}` : '';
                     selects.unshift(
@@ -1860,7 +1866,7 @@ class Compiler {
                 engine: this.d.engine,
                 today: this.today,
                 timeZone: this.zone,
-                sourceRange,
+                sourceRange: nearRange,
                 fields: [],
                 keys: [],
                 groups: groups.map(({ order: _, ...grp }) => grp),

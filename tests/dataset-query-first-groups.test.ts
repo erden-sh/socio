@@ -177,6 +177,9 @@ describe.each(['sqlite', 'duckdb'] as const)('the first groups on %s', (engine) 
                         expect(result.engine).toBe(engine);
                         expect([...got.keys()].sort(), said).toEqual([...want.rows.keys()].sort());
                         expect(result.limited, said).toEqual(want.limited);
+                        // Every date it read, those the groups are chosen by too.
+                        const read = 'beside' in dates ? { from: JANUARY.from, to: FEBRUARY.to } : FEBRUARY;
+                        expect(result.sourceRange, said).toEqual(read);
                         for (const [key, figure] of [...want.rows, ['total', want.totals] as const]) {
                             const mine = key === 'total' ? (result.totals as Figures) : got.get(key)!;
                             for (const [name, value] of Object.entries(figure)) {
@@ -250,4 +253,39 @@ describe.each(['sqlite', 'duckdb'] as const)('the first groups on %s', (engine) 
         const several = f.run({ groupBy: [{ field: 'tags', each: true }], measures }, { first });
         await expect(several).rejects.toThrow('several values');
     }, 60_000);
+
+    it.each(['ranked', 'Chosen', 'qo', 'ranked_step'])(
+        'are those of a table called %s',
+        async (name) => {
+            const f = await specFixture(
+                [
+                    {
+                        name,
+                        columns: [
+                            { name: 'ranked', type: 'TEXT' },
+                            { name: 'chosen', type: 'INTEGER' },
+                        ],
+                        rows: [
+                            { ranked: 'East', chosen: 1 },
+                            { ranked: 'West', chosen: 5 },
+                            { ranked: 'North', chosen: 3 },
+                        ],
+                    },
+                ],
+                { analyticalPerMinute: 100_000 },
+                {},
+                { engine },
+            );
+            cleanup.push(f.close);
+            const first: FirstGroups = { rows: 1, others: true, sort: [{ field: 'qo', dir: 'desc' }] };
+            const measures = [{ name: 'qo', op: 'sum', field: 'chosen' }];
+            const { rows, limited } = await f.run({ groupBy: [{ field: 'ranked' }], measures }, { first });
+            expect(rows.map(({ values, other }) => [values.ranked, values.qo, !!other])).toEqual([
+                ['West', 5, false],
+                [null, 4, true],
+            ]);
+            expect(limited).toEqual({ groups: 1, of: 3 });
+        },
+        60_000,
+    );
 });
