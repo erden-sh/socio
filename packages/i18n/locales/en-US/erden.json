@@ -63,7 +63,7 @@
         "from": "from <word/>",
         "properties": "Details about them",
         "none": "The files of this project declare no words yet.",
-        "rest": "What can’t be put in words is <files>shown in the files</files>.",
+        "rest": "There is more in <files>the files</files>.",
         "too-long": "Putting this project in words takes too long. Here are its files.",
         "failed": "The words couldn’t be read. Try again in a moment.",
         "more_one": "{{count, number}} more word is in the files.",

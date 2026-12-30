@@ -156,7 +156,7 @@ it('leads from a word to the broader one, to where else it is defined and to the
     expect(document.activeElement).toBe(host.querySelector('[data-slot="erden-word"]'));
     const link = [...host.querySelectorAll('a')].find((a) => a.textContent === 'shops.ttl');
     expect(link!.getAttribute('href')).toBe('/erden/p1?file=shops.ttl');
-    await press('shown in the files');
+    await press('the files');
     expect(router.state.location.search).toBe('?file=words.ttl');
     expect(lines()).toHaveLength(3);
     await press('Words');
