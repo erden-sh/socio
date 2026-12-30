@@ -13,19 +13,13 @@ import { readsAs } from '@socio/shared/erden/called';
 import { startOf } from '@socio/shared/erden/example';
 
 import { lastName } from './names.js';
+import { chosen, shownWords } from './words.js';
 import { between, eolOf, keyOf, read, type Read } from './write-words.js';
 
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 const RDFS = 'http://www.w3.org/2000/01/rdf-schema#';
 const OWL = 'http://www.w3.org/2002/07/owl#';
 const LABEL = `${RDFS}label`;
-/** What says that something is a word (`words.ts`). */
-const KINDS = new Set([
-    `${OWL}Class`,
-    `${RDFS}Class`,
-    `${RDF}Property`,
-    ...['ObjectProperty', 'DatatypeProperty', 'AnnotationProperty'].map((name) => OWL + name),
-]);
 /** The file of a project that has none for words. */
 const FIRST_FILE = 'words.ttl';
 
@@ -58,34 +52,39 @@ export function addWord(
         began(file);
         readings.set(file, read(files[file]!));
     }
-    /** Everything the files say something of, and what is a word of it. */
-    const said = new Set<string>();
-    const words = new Set<string>();
-    const labels = new Map<string, string[]>();
-    /** How many labels are in each language. */
-    const spoken = new Map<string, number>();
-    for (const { statements } of readings.values()) {
-        for (const { quad } of statements) {
-            const { subject, predicate, object } = quad;
-            said.add(subject.id);
-            if (KINDS.has(object.value) && predicate.value === `${RDF}type`) {
-                words.add(subject.id);
-            } else if (predicate.value === LABEL && object.termType === 'Literal') {
-                labels.set(subject.id, [...(labels.get(subject.id) ?? []), object.value]);
-                spoken.set(object.language, (spoken.get(object.language) ?? 0) + 1);
-            }
-        }
-    }
+    const statements = [...readings].flatMap(([file, reading]) =>
+        reading.statements.map(({ quad: { subject, predicate, object } }) => ({
+            iri: subject.id,
+            file,
+            says: predicate.value,
+            object,
+        })),
+    );
+    const words = shownWords(statements);
     const wanted = readsAs(label);
-    const twin = [...words].find((iri) =>
-        (labels.get(iri) ?? [lastName(iri)]).some((called) => readsAs(called) === wanted),
+    const twin = words.find(({ iri, labels }) =>
+        (labels.length ? labels.map(({ text }) => text) : [lastName(iri)]).some((called) => readsAs(called) === wanted),
     );
     if (twin) {
-        return { refused: 'taken', iri: twin };
+        return { refused: 'taken', iri: twin.iri };
     }
 
-    const [usual] = [...spoken].sort((a, b) => b[1] - a[1]);
-    const language = usual ? usual[0] : (languages[0]?.split('-')[0] ?? '');
+    /** How many words have a label in each language. */
+    const spoken = new Map<string, number>();
+    for (const { labels } of words) {
+        for (const lang of new Set(labels.map((said) => said.lang ?? ''))) {
+            spoken.set(lang, (spoken.get(lang) ?? 0) + 1);
+        }
+    }
+    // The one most words are called in; of several as common, the one its reader gets.
+    const most = Math.max(...spoken.values());
+    const usual = chosen(
+        [...spoken].flatMap(([lang, count]) => (count === most ? [{ text: '', lang }] : [])),
+        languages,
+    );
+    const language = usual ? usual.lang : (languages[0]?.split('-')[0] ?? '');
+    /** Everything the files say something of. */
+    const said = new Set(statements.map(({ iri }) => iri));
     const name = nameFor(label);
     let iri = namespace + name;
     for (let n = 2; said.has(iri); n++) {
