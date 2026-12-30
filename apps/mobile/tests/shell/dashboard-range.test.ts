@@ -90,6 +90,14 @@ describe('its lines', () => {
         expect(checks.checks.map((check) => check.dates && en(check.dates))).toContain('Covers all dates');
         const status = views(definition).find((view) => view.kind === 'status')!;
         expect(en(status.pill)).toBe('All checks pass for their own dates');
+        // Of one over data the person can't read, its dates aren't known: no line.
+        const unread = {
+            ...run,
+            checks: run.checks.map((one) => ({ ...one, status: 'unknown', reasonCode: 'no_access' })),
+        };
+        const list = views(definition, unread as unknown as ShownRun).find((view) => view.kind === 'checks')!;
+        expect(list.checks.length).toBeGreaterThan(0);
+        expect(list.checks.map((check) => check.dates)).toEqual(list.checks.map(() => null));
     });
 
     it('say nothing of dates on a dashboard without a date range', () => {

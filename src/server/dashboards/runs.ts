@@ -28,6 +28,7 @@ import { withOthersTogether } from '@socio/shared/dashboards/level-results';
 import { comparedDates, comparedRange, comparedSteps, overlap } from '@socio/shared/dashboards/metric-compare';
 import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-expand';
 import {
+    cutBeforeSort,
     mergeMetricResults,
     type EarlierAnswers,
     type ReadResult,
@@ -67,14 +68,17 @@ import {
     type FigureMeasures,
     type QueryMeasure,
 } from '@socio/shared/dataset-query/spec';
+import { canonicalJson } from '@socio/shared/metrics/definition';
 import { readFigure } from '@socio/shared/metrics/figure';
 import { behindFigure, ROWS_BEHIND_LIMIT, rowsBehind, type RowsBehind } from '@socio/shared/metrics/rows-behind';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
 import { engineBusy, type DataReader, type DataSpecsShape, type RanStatement } from '../dataspace/contract.js';
 
+import { compareResults, placesOf } from './compare-results.js';
 import { levelBlock, readLevel, type BlockDates, type LevelBlock, type LevelSource } from './level-reads.js';
 import type { MetricRun, MetricRuns, NotRun } from './metric-reads.js';
+import { newestDay, newestOf, newestRowQuery, readsWithout } from './newest-row.js';
 
 /**
  * How long a run takes at most, all its queries together: what isn't read by
@@ -105,6 +109,9 @@ export interface RunPorts {
     /** Where levels' past is kept. */
     levels?: LevelSource | undefined;
 }
+
+/** How many questions for a newest row (`SpecResult.newest`) one run asks at most, beside its own queries. */
+const NEWEST_READS = 8;
 
 /**
  * Runs `work` over `items`, `PARALLEL` at a time, answers in order. One that
@@ -436,6 +443,10 @@ function mergedAnswer(
                 : answer.result,
         ];
     });
+    const dims = [...(plan.bucket ? [METRIC_TIME_COLUMN] : []), ...plan.splits];
+    if (!why && results.some(({ truncated }) => truncated) && cutBeforeSort(plan.sort, dims)) {
+        return { status: 'error', code: DASHBOARD_RUN_CODES.tooManyToSort };
+    }
     return (
         why ?? {
             status: 'ok',
@@ -884,16 +895,30 @@ export class DashboardRuns {
         }
         const spec = scope.whole ? wholeWindow(resolved.spec) : resolved.spec;
         const step = spec.time?.bucket;
+        const today = todayIn((spec.timeZone && ianaTimeZone(spec.timeZone)) || 'UTC', how.at);
         // A row's detail has the row's days alone.
         if (step && spec.window && !scope.exact) {
-            const zone = (spec.timeZone && ianaTimeZone(spec.timeZone)) || 'UTC';
-            const refused = tooManyPoints(def, query.window, step, windowRange(spec.window, todayIn(zone, how.at)));
+            const refused = tooManyPoints(def, query.window, step, windowRange(spec.window, today));
             if (refused) {
                 return refused;
             }
         }
         const results: SpecResult[] = [];
-        for (const one of runSpecs(spec)) {
+        const { compare } = resolved;
+        const earlier = compare && comparedRange(spec.window!, compare, today);
+        let steps: ReturnType<typeof comparedSteps> | undefined;
+        try {
+            steps = compare && step && comparedSteps(spec.window!, compare, step, today);
+        } catch {
+            return { status: 'error', code: DASHBOARD_RUN_CODES.tooManyBuckets };
+        }
+        // Compared rows are ordered once both dates' are together: each comes in its groups' own order.
+        const { sort: _, ...unsorted } = spec;
+        const asked = compare ? unsorted : spec;
+        const specs = earlier
+            ? [asked, { ...asked, window: { between: [earlier.from, earlier.to] as [string, string] } }]
+            : runSpecs(asked);
+        for (const one of specs) {
             try {
                 const answer = await this.ports.specs.run(
                     who,
@@ -928,7 +953,27 @@ export class DashboardRuns {
             }
         }
         const [first, second] = results;
-        const result = second ? mergeResults(first!, second, step) : first!;
+        if (
+            compare &&
+            results.some(({ truncated }) => truncated) &&
+            cutBeforeSort(resolved.sort ?? [], placesOf(first!))
+        ) {
+            return { status: 'error', code: DASHBOARD_RUN_CODES.tooManyToSort };
+        }
+        const result = compare
+            ? compareResults(
+                  first!,
+                  earlier && second ? { range: earlier, result: second } : null,
+                  compare,
+                  resolved.sort,
+                  step && steps && { bucket: step, steps },
+                  new Map(
+                      specSegments(spec).map(({ name, rules, other }) => [name, [...rules.map((r) => r.label), other]]),
+                  ),
+              )
+            : second
+              ? mergeResults(first!, second, step)
+              : first!;
         return { status: 'ok', result: step && isAutoStep(query) ? { ...result, step } : result };
     }
 
@@ -1102,9 +1147,16 @@ export class DashboardRuns {
 
         const blocks: Record<string, BlockAnswer> = {};
         let next = 0;
-        for (const { for: names, reads, plan, reading, notRun } of queries) {
+        const merged = queries.map(({ reads, plan, reading, notRun }) => {
             const mine = answers.slice(next, (next += reads.length));
-            const answer = notRun ?? (plan ? mergedAnswer(plan, mine, reading?.earlier, reading?.choices()) : mine[0]!);
+            return notRun ?? (plan ? mergedAnswer(plan, mine, reading?.earlier, reading?.choices()) : mine[0]!);
+        });
+        const told = await this.withNewest(
+            merged.map((answer, i) => ({ answer, plan: queries[i]!.plan })),
+            (query, free) => this.query(who, def, query, values, ctx, options, {}, free),
+        );
+        for (const [i, { for: names, notRun }] of queries.entries()) {
+            const answer = told[i]!;
             for (const name of names) {
                 blocks[name] = notRun ? answer : untold(answer, def.blocks[name]?.title);
             }
@@ -1117,6 +1169,48 @@ export class DashboardRuns {
             return this.checkResult(check, mine, options.at);
         });
         return { blocks, checks: results };
+    }
+
+    /**
+     * The answers, and in those with figures that have no rows in their dates, the day of the newest
+     * row before (`SpecResult.newest`). Read as the person asking; one that can't be read isn't told of.
+     * Each question is asked once, and at most `NEWEST_READS` of them, since they count toward the person's queries.
+     */
+    private async withNewest(
+        asked: ReadonlyArray<{ answer: Answer; plan: MetricPlan | undefined }>,
+        ask: (query: SourceQuery, free: () => void) => Promise<Answer>,
+    ): Promise<Answer[]> {
+        const jobs = asked.flatMap(({ answer, plan }, i) =>
+            answer.status === 'ok' && plan
+                ? readsWithout(plan, answer.result).flatMap((read) => {
+                      const query = newestRowQuery(plan.reads[read]!, answer.result.window!.to);
+                      return query ? [{ i, read, query, key: canonicalJson(query) }] : [];
+                  })
+                : [],
+        );
+        if (!jobs.length) {
+            return asked.map(({ answer }) => answer);
+        }
+        const questions = [...new Map(jobs.map(({ key, query }) => [key, query])).entries()].slice(0, NEWEST_READS);
+        const answers = await pooled(questions, ([, query], free) => ask(query, free));
+        const days = new Map(questions.map(([key], n) => [key, answers[n]!]));
+        return asked.map(({ answer, plan }, i) => {
+            if (answer.status !== 'ok' || !plan) {
+                return answer;
+            }
+            const found = new Map(
+                jobs.flatMap((job) => {
+                    const answered = job.i === i ? days.get(job.key) : undefined;
+                    const day =
+                        answered?.status === 'ok' && !answered.result.truncated
+                            ? newestDay(answered.result)
+                            : undefined;
+                    return day === undefined ? [] : [[job.read, day] as const];
+                }),
+            );
+            const newest = newestOf(plan, answer.result, found);
+            return Object.keys(newest).length ? { ...answer, result: { ...answer.result, newest } } : answer;
+        });
     }
 
     private checkResult(

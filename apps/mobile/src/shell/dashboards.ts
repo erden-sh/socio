@@ -24,6 +24,7 @@ import {
     formatMoment,
     formatRatio,
     formatShare,
+    hasPoints,
     NO_WORDS,
     rowLabel,
     rowPartial,
@@ -65,11 +66,13 @@ import {
     tooManyLine,
 } from '@socio/shared/dashboards/range-lines';
 import {
+    missingAmounts,
     recordedDay,
     recordedNotes,
     type RecordedNotes,
     type RecordedText,
     sampledOn,
+    saysWhy,
     tileRecorded,
     usesDay,
     zoneName,
@@ -90,6 +93,7 @@ import type { DashboardReadState, RangeFailed, RowDetail } from '../sync/dashboa
 import { detailKey } from '../sync/dashboard-reader';
 import type { DashboardSourceError } from '../sync/dashboard-source';
 import type { ShellWorkspace } from '../sync/shell';
+import { stacksAccessory } from '../ui/type-scale';
 
 // Dashboards on the phone (CB-452), under Node: whether the
 // workspace has them, the list's groups, every block's view model from a
@@ -135,6 +139,7 @@ export const ROUTE_COPY: Readonly<Record<DashboardRouteCode, Words>> = {
 export const RUN_COPY: Readonly<Record<DashboardRunCode, Words>> = {
     [DASHBOARD_RUN_CODES.sourceUnavailable]: dashboards('run.source-unavailable'),
     [DASHBOARD_RUN_CODES.queryFailed]: dashboards('run.query-failed'),
+    [DASHBOARD_RUN_CODES.tooManyToSort]: dashboards('run.too-many-to-sort'),
     [DASHBOARD_RUN_CODES.figureGone]: dashboards('run.figure-gone'),
     [DASHBOARD_RUN_CODES.figureChanged]: dashboards('run.figure-changed'),
     [DASHBOARD_RUN_CODES.specProblems]: dashboards('run.spec-problems'),
@@ -479,7 +484,7 @@ export interface TileView {
     readonly value: string;
     /** No figure in the period. */
     readonly empty: boolean;
-    /** Why there is none, for a balance's past; null for any other reason. */
+    /** Why there is none; null when that isn't known. */
     readonly none: Words | null;
     /** The day its figure is from, and that of the one it is compared with, where that isn't its period's last. */
     readonly recorded: readonly Words[];
@@ -511,7 +516,7 @@ export interface ChartColumn {
         readonly value: string;
         readonly day?: Line;
     }[];
-    /** Why a balance's past figure is missing. */
+    /** Why a figure is missing. */
     readonly reasons: readonly Words[];
 }
 
@@ -553,7 +558,7 @@ export interface TableRowView {
 export type DetailView =
     | { readonly kind: 'loading' }
     | { readonly kind: 'failed'; readonly line: Words }
-    /** `lines`: why, for a balance's past; empty for no other reason than that there are no rows. */
+    /** `lines`: why; empty when all that is known is that there are no rows. */
     | { readonly kind: 'empty'; readonly lines: readonly Words[] }
     | {
           readonly kind: 'rows';
@@ -576,16 +581,29 @@ export interface TableView {
     readonly opens: boolean;
 }
 
-/** A table's column widths on the phone: each at least usable, scrolled sideways past the screen. */
+/** A table's columns on the phone: none narrower than its figures, scrolled sideways past the screen. */
 export interface TableLayout {
+    /** At large text a name stands over its row's figures, as wide as the card. */
+    readonly stacked: boolean;
     /** The label column's width. */
     readonly label: number;
     /** Each figure column's width. */
     readonly figure: number;
-    /** The whole table's width: the space it has, or more when it scrolls. */
+    /** The space it has. */
+    readonly available: number;
+    /** The whole table's width: that space, or more when it scrolls. */
     readonly width: number;
     /** Whether the columns need more than the space: the table scrolls sideways. */
     readonly scrolls: boolean;
+    /** Where a scroll of the figures comes to rest: a whole column on, so that the names have whole ones beside them. */
+    readonly stops: readonly number[];
+}
+/** What a table's texts need at the reader's text size, in points. */
+export interface TableNeeds {
+    /** Its longest name, and its longest figure or word of a heading. */
+    readonly label: number;
+    readonly figure: number;
+    readonly fontScale: number;
 }
 
 /**
@@ -593,28 +611,51 @@ export interface TableLayout {
  * tag goes under the name, never beside it), so a two-figure table fits a 390-point phone's card.
  */
 export const TABLE_LABEL_MIN = 112;
-/** The narrowest figure column: a figure like "$1,234,567" or "+12.4 pts" at the body size. */
+/** A figure column where there is room: a figure like "$1,234,567" or "+12.4 pts" at the body size. */
 export const TABLE_FIGURE_MIN = 96;
+/** The narrowest one, where its own figures are short: a heading's word still fits. */
+export const TABLE_FIGURE_LEAST = 72;
 /** The gap before each figure column (the rows' `gap-2`). */
 export const TABLE_GAP = 8;
+/** The shade at the edge of a table that goes on: whole figures end before it. */
+export const TABLE_SHADE = 14;
 
 /**
- * The widths of a table of `columns` figure columns in `available` points: every column at least its
- * minimum; the space left over shared out (the label's share 1.6 a figure's); past the screen, the
- * minimums and a sideways scroll (CB-452: up to 20 columns). Before the space is known (0), it scrolls.
+ * The widths of a table of `columns` figure columns in `available` points: every column at least what its
+ * figures need; the space left over shared out (the label's share 1.6 a figure's). Past the screen it
+ * scrolls sideways (CB-452: up to 20 columns) under the names, which stay. As many whole columns as fit
+ * take the space beside them, short of the shade at the edge, so that at rest none is cut: "$123" of "$123,500" reads as an amount.
  */
-export function tableLayout(available: number, columns: number): TableLayout {
-    const need = TABLE_LABEL_MIN + columns * (TABLE_FIGURE_MIN + TABLE_GAP);
-    if (available < need) {
-        return { label: TABLE_LABEL_MIN, figure: TABLE_FIGURE_MIN, width: need, scrolls: true };
+export function tableLayout(available: number, columns: number, need: TableNeeds): TableLayout {
+    const least = Math.ceil(Math.max(TABLE_FIGURE_LEAST, need.figure));
+    // Beside the narrowest names, a figure this long would be cut: they go over the figures as well.
+    const beside = available - TABLE_GAP - TABLE_SHADE - least;
+    const stacked = stacksAccessory(need.fontScale) || (available > 0 && beside < TABLE_LABEL_MIN);
+    const widest = Math.min(need.label, TABLE_LABEL_MIN * need.fontScale, beside);
+    const label = stacked ? available : Math.round(Math.max(TABLE_LABEL_MIN, widest));
+    /** Where the first figure column starts. */
+    const start = stacked ? 0 : label + TABLE_GAP;
+    const across = (figure: number, count = columns) => count * (figure + TABLE_GAP) - TABLE_GAP;
+    if (stacked && available > 0 && across(least) <= available) {
+        const figure = (available + TABLE_GAP) / columns - TABLE_GAP;
+        return { stacked, label, figure, available, width: available, scrolls: false, stops: [] };
     }
-    const share = (available - need) / (columns + 1.6);
-    return {
-        label: TABLE_LABEL_MIN + share * 1.6,
-        figure: TABLE_FIGURE_MIN + share,
-        width: available,
-        scrolls: false,
-    };
+    const wanted = Math.max(TABLE_FIGURE_MIN, least);
+    const figureOf = start + across(wanted) <= available ? wanted : least;
+    if (!stacked && start + across(figureOf) <= available) {
+        const share = (available - start - across(figureOf)) / (columns + 1.6);
+        return {
+            ...{ stacked, label: label + share * 1.6, figure: figureOf + share },
+            ...{ available, width: available, scrolls: false, stops: [] },
+        };
+    }
+    // One wider than the whole card is as wide as that: its figures shrink.
+    const space = available > 0 ? available - start - TABLE_SHADE : least;
+    const whole = Math.max(1, Math.min(columns, Math.floor((space + TABLE_GAP) / (least + TABLE_GAP))));
+    const figure = (space + TABLE_GAP) / whole - TABLE_GAP;
+    const width = start + across(figure) + TABLE_SHADE;
+    const stops = Array.from({ length: columns - whole + 1 }, (_, i) => i * (figure + TABLE_GAP));
+    return { stacked, label, figure, available, width, scrolls: true, stops };
 }
 
 export interface CheckView {
@@ -650,6 +691,8 @@ export type BlockView =
           readonly kind: 'tiles';
           readonly state: BlockState | null;
           readonly tiles: readonly TileView[];
+          /** Said once under them all: that rows without an amount aren't in their figures. */
+          readonly recorded: readonly Words[];
       })
     | (Base & {
           readonly kind: 'chart';
@@ -901,11 +944,11 @@ function noteWords(
     return line(key, Object.fromEntries(filled));
 }
 
-/** What is said of a balance's past figures (`recorded-notes.ts`), in the web's words. */
+/** What is said of a block's figures (`recorded-notes.ts`), in the web's words. */
 export const recordedWords = (note: RecordedText): Words =>
     noteWords(note, (key, values) => webBlocks(`recorded.${key}`, values));
 
-/** A chart or table without any row: why, where a balance's past has none, else that there is nothing. */
+/** A chart or table without any row: why, where that is known, else that there is nothing. */
 function emptyState(reasons: readonly RecordedText[]): BlockState {
     const [line, ...more] = reasons.map(recordedWords);
     return { kind: 'empty', line: line ?? dashboards('block.empty'), ...(more.length ? { more } : {}) };
@@ -936,8 +979,9 @@ function chartSummary(block: ChartBlock, result: SpecResult, model: ChartModel):
     // The reason of a figure it is compared with names the earlier period, not this one.
     const reasoned = (i: number) =>
         block.series.some(({ column }) => {
-            const recorded = result.rows[i]?.recorded?.[column];
-            return recorded !== undefined && 'notSampled' in recorded;
+            const { recorded, empty } = result.rows[i] ?? {};
+            const note = recorded?.[column];
+            return !!empty?.[column] || (note !== undefined && 'notSampled' in note);
         });
     const unsaid = missing.filter((i) => !reasoned(i)).map((i) => model.titles[i]!);
     const values = {
@@ -1276,21 +1320,40 @@ function blockView(
     const timeZone = run?.timeZone ?? 'UTC';
     switch (block.type) {
         case 'tiles':
-            return { ...base, kind: 'tiles', state, tiles: tilesView(block, result, figures, ran, base.explains) };
+            return {
+                ...base,
+                kind: 'tiles',
+                state,
+                tiles: tilesView(block, result, figures, ran, base.explains),
+                recorded: result
+                    ? missingAmounts(
+                          result,
+                          new Map(block.tiles.map(({ measure, label }) => [measure, label])),
+                          (measure) => tileFigure(result, measure) !== null,
+                      ).map(recordedWords)
+                    : [],
+            };
         case 'bar':
-        case 'line':
+        case 'line': {
+            const chart = result && result.rows.length > 0 ? chartView(block, result, words) : null;
+            const reasons = result ? chartNotes(block, result, chart?.model.titles ?? [], words).reasons : [];
+            // Without a single point it says why instead of drawing an empty chart.
+            const bare =
+                chart !== null &&
+                !hasPoints(chart.model) &&
+                saysWhy(
+                    result!,
+                    block.series.map(({ column }) => column),
+                );
             return {
                 ...base,
                 kind: 'chart',
                 type: block.type,
-                state:
-                    state ??
-                    (result && result.rows.length === 0
-                        ? emptyState(chartNotes(block, result, [], words).reasons)
-                        : null),
-                chart: result && result.rows.length > 0 ? chartView(block, result, words) : null,
+                state: state ?? (result && (chart === null || bare) ? emptyState(reasons) : null),
+                chart: bare ? null : chart,
                 unverified: blockUnverified(block, figures),
             };
+        }
         case 'table':
             return {
                 ...base,
@@ -1333,7 +1396,7 @@ function blockView(
                     label: check.label,
                     status: check.status,
                     line: checkLine(check),
-                    dates: (ranged && checkDatesLine(def, check.name, run.params)) || null,
+                    dates: (ranged && checkDatesLine(def, check, run.params)) || null,
                 })),
                 gaps,
             };
