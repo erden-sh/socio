@@ -2712,7 +2712,8 @@ Account sheet is a root stack route over them:
   people wrote, so each text is an element of its own in its language, in the order the word, what it means, its
   rules, then the other words. Files (`erden-file.tsx`) shows one file at a time, chosen from the system's
   menu, a row for each numbered line (`codeLines` and `turtleTokens`, shared with the web, and the client's
-  status colors, which the theme carries). A link goes to its word below the bar and takes the screen reader along. The
+  status colors, which the theme carries). Saves lists who saved it and when; a tap shows the words and files as
+  that save left them, under "You are reading an earlier save.", with no Edit on the web. A link goes to its word below the bar and takes the screen reader along. The
   words are the web's `erden`; `app.erden` holds only what the phone alone says. A cold start
   onto a kept project opens it from its copy, in More over the list.
   `tests/shell/erden.test.ts`, `tests/shell/erden-render.test.ts`.

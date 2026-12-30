@@ -6,7 +6,7 @@ import { AccessibilityInfo, Platform, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { erdenFilesInOrder, type ErdenProject } from '@socio/shared/erden/api';
+import { erdenFilesInOrder, type ErdenProject, type ErdenProjectSave } from '@socio/shared/erden/api';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useLanguage, useSay } from '../i18n/use-t';
@@ -15,29 +15,46 @@ import { useHasWorkspaceScope } from '../live';
 import { useBarInset } from '../navigation/bar-inset';
 import { useNativeBar } from '../navigation/native-bar';
 import { useFirstFrameWithData } from '../platform/cold-start';
-import { editHref, editsOnWeb, type LineRow, lineRows, projectRow, type WordsRow, wordsRows } from '../shell/erden';
+import {
+    editHref,
+    editsOnWeb,
+    type LineRow,
+    lineRows,
+    projectRow,
+    savedLine,
+    type WordsRow,
+    wordsRows,
+} from '../shell/erden';
 import { erdenScreen } from '../shell/last-screen';
 import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import { MENU_TAKES_TAP } from '../shell/native-menu';
-import { SegmentedControl, Text, usePullToRefresh } from '../ui';
+import { Button, SegmentedControl, Text, usePullToRefresh } from '../ui';
 import { announce } from '../ui/announce';
 import { EmptyState, useWayBack } from '../ui/empty-state';
+import { useAnnouncement } from '../ui/use-announcement';
 
 import { CodeLine, FilePicker } from './erden-file';
 import { type Copy, CopyLine, together, useErdenCopy, WithErden } from './erden-parts';
 import { WordsRowView } from './erden-words';
 import { useOpenLink } from './open-link';
-import { StatusBanners, useRememberScreen } from './shell-parts';
+import { ListRow, StatusBanners, useRememberScreen } from './shell-parts';
 
 // One Erden project, the `ErdenProject` route at the web's `/erden/:id`: what its files say in words,
 // all of it, nothing folded, and the files themselves, one at a time. A tap on another word scrolls to
-// it, and a screen reader goes with it. What the phone holds shows at once and offline. To read only:
+// it, and a screen reader goes with it. A tap on a save shows both as that save left them. What the phone holds shows at once and offline. To read only:
 // whoever may change it has Edit on the web in the bar's menu, beside Copy file.
 
 const MODULE = moduleEntry(MODULE_IDS.erden);
 
-const PARTS = ['words', 'files'] as const;
+const PARTS = ['words', 'files', 'saves'] as const;
 type Part = (typeof PARTS)[number];
+const PART_NAMES = { words: 'project.words', files: 'project.files', saves: 'saves.title' } as const;
+
+type SaveRow = ErdenProjectSave & {
+    readonly kind: 'save';
+    readonly key: string;
+    readonly newest: boolean;
+};
 
 export function ErdenProjectScreen({ route }: StaticScreenProps<{ id: string }>) {
     const { id } = route.params;
@@ -59,9 +76,15 @@ function Project({ id }: { id: string }) {
     /** Which part shows, and the file someone chose. */
     const [part, setPart] = useState<Part>('words');
     const [chosen, setChosen] = useState('');
-    const files = project.value === null ? [] : erdenFilesInOrder(project.value.files);
+    /** The earlier save someone reads; none: the newest, whatever is saved meanwhile. */
+    const [save, setSave] = useState<ErdenProjectSave | null>(null);
+    const earlier = useErdenCopy(`save/${save?.revision}`, (copies) =>
+        save === null ? null : copies.save(id, save.revision),
+    );
+    const source = save === null ? project : earlier;
+    const files = erdenFilesInOrder(source.value?.files ?? {});
     const file = files.includes(chosen) ? chosen : files[0];
-    const text = file === undefined ? undefined : project.value?.files[file];
+    const text = file === undefined ? undefined : source.value?.files[file];
     const openLink = useOpenLink();
     const copyFile = () => {
         Clipboard.setStringAsync(text ?? '').then(
@@ -69,7 +92,7 @@ function Project({ id }: { id: string }) {
             () => announce(say(erden('file.copy-failed'))),
         );
     };
-    const edits = project.value !== null && !project.gone && editsOnWeb(project.value);
+    const edits = save === null && project.value !== null && !project.gone && editsOnWeb(project.value);
     const actions = [
         ...(part === 'files' && text !== undefined ? [{ name: 'copy', label: say(erdenPhone('file.copy')) }] : []),
         ...(edits ? [{ name: 'edit', label: say(erdenPhone('project.edit')), icon: 'safari' }] : []),
@@ -99,8 +122,16 @@ function Project({ id }: { id: string }) {
     if (project.value !== null) {
         return (
             <Reading
+                // Another save's words aren't this one's: none of them stay up.
+                key={save?.revision ?? 'newest'}
                 project={project.value}
                 copy={project}
+                save={save}
+                source={source}
+                openSave={(one) => {
+                    setSave(one);
+                    setPart('words');
+                }}
                 part={part}
                 setPart={setPart}
                 files={files}
@@ -114,13 +145,13 @@ function Project({ id }: { id: string }) {
     }
     return (
         <View testID="erden-project-screen" className="flex-1 bg-screen p-4" collapsable={false}>
-            <Unread copy={project} back={back} />
+            <NoProject copy={project} back={back} />
         </View>
     );
 }
 
 /** No copy of the project: it is being read, wasn't, or isn't there. */
-function Unread({ copy, back }: { copy: Copy<ErdenProject>; back: ReturnType<typeof useWayBack> }) {
+function NoProject({ copy, back }: { copy: Copy<ErdenProject>; back: ReturnType<typeof useWayBack> }) {
     const say = useSay();
     const inset = useBarInset();
     return (
@@ -138,22 +169,87 @@ function Unread({ copy, back }: { copy: Copy<ErdenProject>; back: ReturnType<typ
     );
 }
 
+/** A copy that isn't there yet, on a page that has something else to show. */
+function Unread({ copy, failed, testID }: { copy: Copy<unknown>; failed: string; testID: string }) {
+    const say = useSay();
+    if (copy.value !== null) {
+        return null;
+    }
+    return copy.failed || copy.gone ? (
+        <CopyLine copy={copy} failed={failed} testID={testID} />
+    ) : (
+        <Text tone="muted" testID={`${testID}-loading`}>
+            {say(erdenPhone('project.loading'))}
+        </Text>
+    );
+}
+
+/** Says that what follows isn't how the project is now, and leads back. */
+function EarlierSave({ save, back }: { save: ErdenProjectSave; back: () => void }) {
+    const say = useSay();
+    const line = `${say(erden('earlier.line'))} ${savedLine(save)}`;
+    // Said as the save opens: what it shows looks like the project itself.
+    useAnnouncement(line, { onAppear: true, shown: false });
+    return (
+        <View className="items-start gap-1 rounded-xl bg-secondary px-4 py-3" testID="erden-earlier">
+            <Text variant="subheadline">{line}</Text>
+            {/* The button's words line up with the text over them. */}
+            <View className="-ml-3">
+                <Button variant="ghost" label={say(erden('earlier.back'))} onPress={back} testID="erden-earlier-back" />
+            </View>
+        </View>
+    );
+}
+
+/** A save: when, and who made it. */
+function SaveLine({ row, open }: { row: SaveRow; open: () => void }) {
+    const say = useSay();
+    const when = savedLine(row);
+    const who = row.savedByName ?? say(erden('saves.someone'));
+    const newest = row.newest ? say(erden('saves.newest')) : null;
+    return (
+        <ListRow
+            first={row.newest}
+            testID={`erden-${row.key}`}
+            title={when}
+            titleLines={2}
+            subtitle={who}
+            subtitleLines={2}
+            trailing={
+                newest === null ? undefined : (
+                    <Text variant="footnote" tone="muted">
+                        {newest}
+                    </Text>
+                )
+            }
+            accessibilityLabel={[when, who, newest].filter((part) => part !== null).join(', ')}
+            onPress={open}
+        />
+    );
+}
+
 function Reading(props: {
     project: ErdenProject;
     copy: Copy<ErdenProject>;
+    /** The earlier save that shows, and its files; the project's own without one. */
+    save: ErdenProjectSave | null;
+    source: Copy<ErdenProject>;
+    openSave: (save: ErdenProjectSave | null) => void;
     part: Part;
     setPart: (part: Part) => void;
     files: readonly string[];
     file: string | undefined;
     openFile: (file?: string) => void;
 }) {
-    const { project, copy, part, files, file, openFile } = props;
+    const { project, copy, save, source, part, files, file, openFile } = props;
     const say = useSay();
     const language = useLanguage();
     const insets = useSafeAreaInsets();
     const barInset = useBarInset();
     const reduceMotion = useReducedMotion();
-    const { id, revision } = project;
+    const { id } = project;
+    const revision = save?.revision ?? project.revision;
+    const saves = useErdenCopy('saves', (copies) => copies.saves(id));
     const read = useErdenCopy(`${revision}/${language}`, (copies) => copies.words(id, revision, language));
     // The last words stay up while a newer save's are read, so the page keeps its place, with when they
     // were read themselves.
@@ -163,21 +259,30 @@ function Reading(props: {
     }
     const shown = read.value ?? last.value;
     const status =
-        shown === null || part === 'files'
+        shown === null || part !== 'words'
             ? copy
             : together(copy, read.value === null ? { ...last, failed: read.failed || read.gone, gone: false } : read);
     const refreshControl = usePullToRefresh(async () => {
-        await Promise.all([copy.again(), read.again()]);
+        await Promise.all([copy.again(), read.again(), saves.again()]);
     });
     const list = useRef<LegendListRef>(null);
     const names = useRef(new Map<number, ComponentRef<typeof View>>());
     const [reached, setReached] = useState<number | null>(null);
     const words = shown?.words;
     // The files stand in for words that take too long to put together, as on the web.
-    const reading = part === 'files' || words === null ? file : undefined;
-    const lines = lineRows(reading === undefined ? '' : project.files[reading]!);
-    const rows: (WordsRow | LineRow)[] =
-        reading !== undefined ? lines : part === 'words' && words && file !== undefined ? wordsRows(say, words) : [];
+    const reading = part === 'files' || (part === 'words' && words === null) ? file : undefined;
+    const lines = lineRows(reading === undefined ? '' : source.value!.files[reading]!);
+    const rows = ((): (WordsRow | LineRow | SaveRow)[] => {
+        if (part === 'saves') {
+            return (saves.value ?? []).map((one, i) => ({
+                ...one,
+                kind: 'save',
+                key: `save-${one.revision}`,
+                newest: i === 0,
+            }));
+        }
+        return reading !== undefined ? lines : words && file !== undefined ? wordsRows(say, words) : [];
+    })();
     const goTo = async (word: number) => {
         const index = rows.findIndex((row) => row.kind === 'word' && row.word === word);
         setReached(word);
@@ -197,7 +302,7 @@ function Reading(props: {
         <View testID="erden-project-screen" className="flex-1 bg-screen" collapsable={false}>
             <LegendList
                 // Another part or file starts at its top.
-                key={reading ?? 'words'}
+                key={reading ?? part}
                 ref={list}
                 data={rows}
                 keyExtractor={(row) => row.key}
@@ -222,19 +327,23 @@ function Reading(props: {
                                 {projectRow(say, project).line}
                             </Text>
                         )}
-                        {file === undefined ? (
+                        {save === null ? null : <EarlierSave save={save} back={() => props.openSave(null)} />}
+                        <SegmentedControl
+                            options={PARTS.map((value) => ({ value, label: say(erden(PART_NAMES[value])) }))}
+                            selected={part}
+                            onSelect={props.setPart}
+                            accessibilityLabel={say(erden('project.views'))}
+                            testID="erden-parts"
+                        />
+                        {part === 'saves' ? (
+                            <Unread copy={saves} failed="saves.failed" testID="erden-saves" />
+                        ) : source.value === null ? (
+                            <Unread copy={source} failed="project.failed" testID="erden-save" />
+                        ) : file === undefined ? (
                             <Text tone="muted" testID="erden-no-files">
                                 {say(erden('project.no-files'))}
                             </Text>
-                        ) : (
-                            <SegmentedControl
-                                options={PARTS.map((value) => ({ value, label: say(erden(`project.${value}`)) }))}
-                                selected={part}
-                                onSelect={props.setPart}
-                                accessibilityLabel={say(erden('project.views'))}
-                                testID="erden-parts"
-                            />
-                        )}
+                        ) : null}
                         {part === 'words' && file !== undefined ? (
                             <>
                                 {shown === null ? (
@@ -261,7 +370,9 @@ function Reading(props: {
                     )
                 }
                 renderItem={({ item }) =>
-                    item.kind === 'line' ? (
+                    item.kind === 'save' ? (
+                        <SaveLine row={item} open={() => props.openSave(item.newest ? null : item)} />
+                    ) : item.kind === 'line' ? (
                         <CodeLine row={item} digits={String(lines.length).length} />
                     ) : (
                         <WordsRowView
