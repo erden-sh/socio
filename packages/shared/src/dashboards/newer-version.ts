@@ -61,7 +61,8 @@ export interface ComparedVersion {
     version: number;
     label: string;
     meaning: string;
-    unit: MetricUnit;
+    /** Absent for a version whose data the person can't read: its figures say so, and nothing says how it counts. */
+    unit?: MetricUnit;
     /**
      * Of a level the dashboard shows over dates, or a ratio with one: the first day with a figure recorded by this
      * version. Null when no night has been; it shows nothing of the days before.
@@ -82,7 +83,8 @@ export interface VersionComparison {
     metric: string;
     from: ComparedVersion;
     to: ComparedVersion;
-    changes: VersionChange[];
+    /** Absent where the person can't read the data of the version used: they aren't told what that one counts. */
+    changes?: VersionChange[];
     figures: ComparedFigure[];
     /** How many other figures of it the dashboard shows. */
     more: number;

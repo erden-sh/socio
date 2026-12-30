@@ -180,6 +180,16 @@ it('is for who may change the dashboard and reads the newer version’s data', a
         ],
     });
     expect(await f.compare(id, 'bob')).toBeNull();
+    // The other way round, he is told of the newer one, and of the other only that he can't read it.
+    await published(f, flowMetric(f.ledger, 'net_sales', { exclude: undefined }));
+    const net = await f.save({ total: tiles({ metric: 'net_sales', window: NOVEMBER }, 'net_sales') }, ['net_sales']);
+    await f.next(flowMetric(f.sales, 'net_sales', { exclude: [SOUTH] }));
+    const his = await f.compare(net.id, 'bob', 'net_sales');
+    expect(figures(his, 'net_sales')).toEqual([[['total'], 'no_access', 1_000]]);
+    expect(his).not.toHaveProperty('unsteady');
+    expect(his).not.toHaveProperty('changes');
+    expect(his!.from).toEqual({ version: 1, label: 'Gross sales', meaning: 'Payments received.' });
+    expect(JSON.stringify(his)).not.toMatch(new RegExp(`ledger|${f.ledger}`));
     f.editors.delete('bob');
     await expect(f.compare(id, 'bob')).rejects.toMatchObject({ status: 403 });
     expect(await f.compare(id, 'alice', 'refunds')).toBeNull();

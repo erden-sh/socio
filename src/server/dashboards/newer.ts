@@ -73,11 +73,14 @@ export async function comparedVersions(
         metrics: [{ metric, version, versionId }],
     });
     const datasets = new Set(
-        [from, to].flatMap((side) =>
-            partsOf(side).map(({ part }) => (part.definition.source as { dataset: string }).dataset),
-        ),
+        // What they can't read, the figures say themselves.
+        [from, to]
+            .filter(({ reads }) => reads)
+            .flatMap((side) =>
+                partsOf(side).map(({ part }) => (part.definition.source as { dataset: string }).dataset),
+            ),
     );
-    /** Of all the data behind both; undefined once some of it can't be read, which the figures say themselves. */
+    /** Of all the data behind both; undefined once some of it can't be read any more. */
     const dataNow = () => {
         try {
             return JSON.stringify([...datasets].map((id) => specs.dataVersion(userId, id)));
@@ -100,7 +103,7 @@ export async function comparedVersions(
     /** The first day all its levels have a figure; null when one has none, undefined without a level. */
     const recordedFrom = async (side: UsedMetric): Promise<string | null | undefined> => {
         const levels = partsOf(side).filter(({ part }) => part.definition.kind === 'balance');
-        if (!levels.length || !showsDates(queries)) {
+        if (!side.reads || !levels.length || !showsDates(queries)) {
             return undefined;
         }
         const firsts = await Promise.all(
@@ -115,7 +118,8 @@ export async function comparedVersions(
         const { definition, unit, version } = side.metric;
         const first = await recordedFrom(side);
         return {
-            ...{ version, label: definition.label, meaning: definition.meaning, unit },
+            ...{ version, label: definition.label, meaning: definition.meaning },
+            ...(side.reads ? { unit } : {}),
             ...(first === undefined ? {} : { recordedFrom: first }),
         };
     };
@@ -124,7 +128,7 @@ export async function comparedVersions(
         metric,
         from: await versionOf(from),
         to: await versionOf(to),
-        changes: versionChanges(from.metric, to.metric, (id) => names.get(id) ?? id),
+        ...(from.reads ? { changes: versionChanges(from.metric, to.metric, (id) => names.get(id) ?? id) } : {}),
         figures: compared.map(({ blocks }, i) => ({
             blocks,
             from: old![tiles[i]![0] as string]!,

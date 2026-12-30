@@ -35,6 +35,7 @@ import {
     type DashboardDetailBody,
     type DashboardDetailResponse,
     type DashboardListItem,
+    type DashboardMetricInfo,
     type DashboardListResponse,
     type DashboardOutlineRow,
     type DashboardResponse,
@@ -49,6 +50,7 @@ import {
     type DashboardSummary,
     type DashboardValidation,
     type DashboardVersionsResponse,
+    type KeepVersionsBody,
     type ShareDashboardBody,
     type MoveDashboardBody,
     type PublishDashboardBody,
@@ -216,6 +218,14 @@ const toldOf = (open: LockedForm, reading: MetricReading | undefined) =>
 const lockedOf = (open: LockedForm, reading: MetricReading | undefined) => [...open.locked, ...(reading?.locked ?? [])];
 const controlsOf = (definition: unknown, open: LockedForm, reading: MetricReading | undefined) =>
     lockedControls(definition, toldOf(open, reading), lockedOf(open, reading));
+
+/** By metric, the version published since the one a dashboard uses, for who may change it and reads that one's data. */
+const newerOf = ({ canEdit }: Pick<DashboardSummary, 'canEdit'>, reading: MetricReading | undefined) =>
+    Object.fromEntries(
+        [...(canEdit && reading ? reading.used : [])].flatMap(([name, { newer, archived }]) =>
+            newer === undefined || archived ? [] : [[name, newer] as const],
+        ),
+    );
 
 const reviewFirst = () =>
     new DashboardError(
@@ -710,15 +720,60 @@ export class Dashboards {
                   definition: shown,
                   ...(locked.length ? { locked } : {}),
                   ...(reading && this.hasMetrics(userId)
-                      ? { metrics: { ...reading.info, ...(unrecorded.length ? { unrecorded } : {}) } }
+                      ? {
+                            metrics: {
+                                ...reading.info,
+                                names: await this.namesTo(userId, dashboard, reading),
+                                ...(unrecorded.length ? { unrecorded } : {}),
+                            },
+                        }
                       : {}),
               };
     }
 
-    /** An answered dashboard's definition as its author wrote it, as far as the reader may know it: an agent's. */
+    /**
+     * An answered dashboard's definition as its author wrote it, as far as the reader may know it: an agent's.
+     * `newer`: by metric, the version published since the one it uses, for the person who may move it.
+     */
     async written(who: string | DataReader, dashboard: DashboardResponse['dashboard']) {
         const open = this.opened(readerOf(who), dashboard);
-        return asWritten(dashboard, open, await this.reading(who, open.definition, this.answered.get(dashboard)));
+        const reading = await this.reading(who, open.definition, this.answered.get(dashboard));
+        return { definition: asWritten(dashboard, open, reading), newer: newerOf(dashboard, reading) };
+    }
+
+    /** What each metric is, and to who may change the dashboard which has a newer version, and whether they keep theirs. */
+    private async namesTo(userId: string, dashboard: DashboardResponse['dashboard'], reading: MetricReading) {
+        const newer = Object.entries(newerOf(dashboard, reading));
+        const kept = newer.length ? await this.ports.repo.keptFrom(dashboard.id, userId) : {};
+        return {
+            ...reading.info.names,
+            ...Object.fromEntries(
+                newer.map(([name, version]) => [
+                    name,
+                    {
+                        ...(reading.info.names[name] as DashboardMetricInfo),
+                        newer: { version, ...((kept[name] ?? 0) >= version ? { kept: true as const } : {}) },
+                    },
+                ]),
+            ),
+        };
+    }
+
+    /**
+     * `PUT /dashboards/:id/newer`: the person stays on the versions the dashboard uses, and isn't told again of
+     * those newer ones. What names no such version of its metrics changes nothing.
+     */
+    async keepVersions(userId: string, id: string, { keep }: KeepVersionsBody): Promise<DashboardResponse> {
+        const d = await this.editable(userId, id);
+        const used = await this.usedNow(userId, savedMetrics(d));
+        const told = used.flatMap(({ standing: { metric }, newer }) => {
+            const version = Object.hasOwn(keep, metric) ? keep[metric]! : undefined;
+            return version !== undefined && newer !== undefined && version <= newer ? [[metric, version] as const] : [];
+        });
+        if (told.length) {
+            await this.ports.repo.keepFrom(id, userId, Object.fromEntries(told), this.now());
+        }
+        return (await this.read(userId, id)).answer;
     }
 
     /** Whether a reader reads a dataset, each asked once: a socio or a plugin may reach less than its person. */
@@ -1817,7 +1872,7 @@ export class Dashboards {
         const used = await this.usedNow(userId, savedMetrics(d));
         const from = used.find(({ standing }) => standing.metric === metric);
         const [to] =
-            from?.reads && !from.archived && from.newer !== undefined
+            from && !from.archived && from.newer !== undefined
                 ? await this.ports.metrics!.used(userId, [{ metric, version: from.newer }], 'data')
                 : [];
         if (!from || !to) {
