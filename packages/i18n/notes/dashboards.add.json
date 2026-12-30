@@ -20,8 +20,13 @@
     "none.line-socio": "Under none.title. A socio is an AI teammate.",
     "none.ask": "Button under none.line-socio: it opens the panel to ask a socio, with none.prompt filled in.",
     "none.prompt": "The start of a message to a socio, which the person finishes and sends. Keep the space at the end.",
+    "title": "Title of the sheet that adds a block to a dashboard, and the button on the dashboard's page that opens it (dashboards:page.add). A block is one figure, chart or table.",
+    "about": "For screen readers: what the sheet that adds a block is for.",
+    "back": "Name of the arrow button that goes from one metric back to the list of metrics.",
     "add": "Button that adds the block to a dashboard only the person sees yet.",
     "add-live": "Button that adds the block to a published dashboard: others see it at once (notice.live says so above it).",
+    "not-added": "Over the reasons a block couldn't be added, or alone when there is no reason to give.",
+    "changed": "Over the button that adds a block, when someone else changed the dashboard in a way that changes what the sheet says.",
     "show.label": "Heading of the choices of how a block shows a metric.",
     "show.figure": "Choice: the block shows the metric as one number.",
     "show.time": "Choice: the block shows the metric as a chart by day, week or month.",
@@ -37,7 +42,9 @@
     "notice.live": "Over the button that adds a block to a published dashboard, alone or after notice.range.",
     "full.blocks": "In place of the choices, when the dashboard has 40 blocks.",
     "full.metrics": "In place of the choices, when the dashboard uses 20 metrics.",
-    "full.size": "In place of the choices, when what is written on the dashboard is over 256 KB with the new block.",
+    "stuck.unread": "In place of the list of metrics, for someone who may change the dashboard but can't read some of its data.",
+    "stuck.problems": "In place of the list of metrics, over a list of what is wrong with the dashboard already.",
+    "full.size": "In place of the choices or under the preview, when what is written on the dashboard is over 256 KB with the new block.",
     "block.range": "Name of the date range a dashboard gets, saved with it: people see it as the control's name.",
     "block.time": "Name of a chart's time axis, saved with the dashboard.",
     "block.share": "Column heading, saved with the dashboard: how much of the total each row is.",
@@ -47,5 +54,7 @@
     "block.by-month": "A new chart's title, saved with the dashboard, when it has a figure for each month. {{metric}} is the metric's name.",
     "block.by-quarter": "A new chart's title, saved with the dashboard, when it has a figure for each quarter. {{metric}} is the metric's name.",
     "block.by-year": "A new chart's title, saved with the dashboard, when it has a figure for each year. {{metric}} is the metric's name.",
-    "block.by-auto": "A new chart's title, saved with the dashboard, when its steps follow the dates chosen. {{metric}} is the metric's name."
+    "block.by-auto": "A new chart's title, saved with the dashboard, when its steps follow the dates chosen. {{metric}} is the metric's name.",
+    "full.tables": "Under the preview of a new block, over the button that adds it, which is off: the dashboard reads 10 tables of data already, and this block would read another.",
+    "blocked": "Under the preview of a new block, over the button that adds it, which is off: a list of what is wrong follows."
 }

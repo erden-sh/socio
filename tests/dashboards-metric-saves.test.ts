@@ -1037,7 +1037,7 @@ it('tells who may change a dashboard of a newer version, until they keep theirs'
         const { newer } = await f.dashboards.written(who, answer.dashboard);
         return [(names.gross_sales as { newer?: unknown }).newer, newer];
     };
-    const keep = (who: string, versions: Record<string, number>) =>
+    const keep = (who: string, versions: Record<string, number | null>) =>
         f.dashboards.keepVersions(who, id, { keep: versions });
     /** Version `version`, over the one before; each save and each publish is a revision. */
     const publish = async (version: number, exclude: Json[]) => {
@@ -1085,6 +1085,10 @@ it('tells who may change a dashboard of a newer version, until they keep theirs'
     await keep('alice', { gross_sales: 3 });
     await keep('alice', { gross_sales: 2 });
     expect((await told('alice'))[0]).toEqual({ version: 3, kept: true });
+    // They may take it back.
+    await keep('alice', { gross_sales: null });
+    expect((await told('alice'))[0]).toEqual({ version: 3 });
+    await keep('alice', { gross_sales: 3 });
     // Who can't read its data isn't told, though they may change the dashboard.
     await f.share(f.sales, false);
     expect((await told('bob'))[0]).toBeUndefined();

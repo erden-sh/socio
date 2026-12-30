@@ -198,7 +198,8 @@ function Project({ id }: { id: string }) {
         edit: () => openLink(editHref(id), { web: true }),
     };
     const actions = [
-        ...(project.value?.canCheck
+        // A save without a file has nothing to check.
+        ...(project.value?.canCheck && (source.value === null || files.length > 0)
             ? [
                   {
                       name: 'check',

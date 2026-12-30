@@ -10,6 +10,8 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -32,6 +34,7 @@ import {
     keptRunStamps,
     newSnapshotId,
     type PluginSnapshotReason,
+    type PluginSnapshotSource,
     type PluginStoreDeps,
 } from '../src/server/backup/plugin-store.js';
 
@@ -433,6 +436,36 @@ describe('taking a snapshot', () => {
         const short = await fakePlugin([itemOf(data)], { body: (_i, _c, bytes) => bytes.subarray(0, 4) });
         await expect(take(s, short)).rejects.toThrow('Item 0 is shorter than declared.');
         expect(readdirSync(join(directory, PLUGIN_STORE, 'notes', 'chunks'))).toEqual([]);
+    });
+
+    it('reads each chunk whole when memory is collected between its answer and the first read', async () => {
+        setFlagsFromString('--expose-gc');
+        const collect = runInNewContext('gc') as () => void;
+        const turn = () => new Promise((done) => setImmediate(done));
+        const plugin = await fakePlugin([
+            itemOf(Buffer.alloc(PLUGIN_CHUNK_BYTES + 5, 7), { chunked: true }),
+            itemOf(Buffer.from('notes by Ada'), { path: 'b.txt' }),
+        ]);
+        const source = (snapshotId: string): PluginSnapshotSource => {
+            const real = plugin.source(snapshotId);
+            return {
+                ...real,
+                // The store opens a file before it reads, and nothing says how long the disk takes.
+                async item(...asked) {
+                    const body = await real.item(...asked);
+                    for (let i = 0; i < 3; i++) {
+                        await turn();
+                        collect();
+                    }
+                    await turn();
+                    return body;
+                },
+            };
+        };
+        const { store: s } = store();
+        const taken = await take(s, { ...plugin, source });
+        expect(taken.fetched.chunks).toBe(3);
+        expect(await s.verify('notes', taken.snapshot.snapshotId)).toMatchObject({ ok: true });
     });
 
     it('checks the manifest before fetching anything: its cap, its limits, its checks', async () => {
