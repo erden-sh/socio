@@ -34,6 +34,7 @@ A table on any dashboard
 - Find a table with more columns than fit, and swipe it sideways: it comes to rest on whole columns, with no figure cut, and the names on the left stay in place. A shade at the edge shows that there is more.
 - Start a swipe up or down on the table: the page scrolls as usual.
 - At the largest text size, each name stands above its figures, and both can be read whole. Open a row, if the table has rows that open: it looks the same inside.
+- With VoiceOver or TalkBack, go through the rows of a table that scrolls sideways: each says its name first, then its figures.
 
 Dashboard settings with two dates
 

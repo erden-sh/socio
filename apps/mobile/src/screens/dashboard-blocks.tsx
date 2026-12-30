@@ -25,6 +25,7 @@ import {
     TABLE_GAP,
     TABLE_SHADE,
     type TableLayout,
+    type TableRowView,
     tableLayout,
     type TableView,
     type TileView,
@@ -374,13 +375,12 @@ function UnverifiedTag({ testID }: { testID: string }) {
 function RowLabel(props: {
     label: string;
     variant: 'subheadline' | 'footnote';
-    /** Its period isn't whole: an asterisk, which a screen reader says as a word. */
+    /** Its period isn't whole: an asterisk, which a screen reader says as a word (`rowSpoken`). */
     partial: boolean;
     unverified: boolean;
     whole: boolean;
     testID: string;
 }) {
-    const say = useSay();
     return (
         <View className="min-w-0 flex-1 items-start">
             <Text
@@ -388,9 +388,6 @@ function RowLabel(props: {
                 {...(props.whole ? {} : { numberOfLines: 1, ellipsizeMode: 'tail' })}
                 className="self-stretch"
                 testID={`${props.testID}-label`}
-                accessibilityLabel={
-                    props.partial ? say(dashboards('table.partial-row', { label: props.label })) : undefined
-                }
             >
                 {props.partial ? `${props.label}*` : props.label}
             </Text>
@@ -399,6 +396,19 @@ function RowLabel(props: {
     );
 }
 
+/**
+ * What a screen reader says for a row: its name, then its figures, each with the day it is from. Said in
+ * so many words, since iOS reads what is drawn on top last: a name that stays in place over the figures.
+ */
+const lineSpoken = (name: string, cells: readonly CellView[], say: (words: CellView['text']) => string) =>
+    [name, ...cells.map((cell) => say(cell.spoken ?? cell.text))].filter((part) => part !== '').join(', ');
+
+/** The same for a table's or a detail's own row, with what is marked beside its name. */
+const rowSpoken = (row: TableRowView, say: (words: CellView['text']) => string) => {
+    const name = row.partial ? say(dashboards('table.partial-row', { label: row.label })) : row.label;
+    return lineSpoken(row.unverified ? `${name}, ${say(dashboards('block.unverified'))}` : name, row.cells, say);
+};
+
 /** A figure: its column's width, on one line and never cut, so every value reads whole; words may wrap. */
 function Cell({ cell, width }: { cell: CellView; width: number }) {
     const say = useSay();
@@ -406,12 +416,7 @@ function Cell({ cell, width }: { cell: CellView; width: number }) {
     const scheme = useScheme();
     const text = say(cell.text);
     return (
-        <View
-            className="items-end gap-0.5"
-            style={{ width }}
-            // The small day alone would say nothing of whose it is.
-            {...(cell.spoken === undefined ? {} : { accessible: true, accessibilityLabel: say(cell.spoken) })}
-        >
+        <View className="items-end gap-0.5" style={{ width }}>
             <Text
                 variant="subheadline"
                 className="text-right"
@@ -451,9 +456,12 @@ function Line(props: {
     kind: 'head' | 'row' | 'total' | 'detail';
     /** How far the row stands in from the table's edge. */
     inset?: number;
+    /** What a screen reader says for the whole row; null where the button around it says it. */
+    spoken: string | null;
 }) {
-    const { layout, scrolled, kind, inset = 0 } = props;
+    const { layout, scrolled, kind, inset = 0, spoken } = props;
     const { card } = useColors();
+    const said = spoken === null ? {} : { accessible: true, accessibilityLabel: spoken };
     const space = cx(
         kind === 'head' && 'border-b border-border pb-1.5',
         kind === 'row' && 'py-1.5',
@@ -461,7 +469,7 @@ function Line(props: {
     );
     if (!layout.stacked) {
         return (
-            <View className={cx('flex-row items-center gap-2', space)}>
+            <View className={cx('flex-row items-center gap-2', space)} {...said}>
                 {scrolled === null ? (
                     <View className="min-w-0 flex-row items-center gap-1" style={{ width: layout.label - inset }}>
                         {props.name}
@@ -492,7 +500,7 @@ function Line(props: {
         );
     }
     return (
-        <View className={cx('gap-1', space)}>
+        <View className={cx('gap-1', space)} {...said}>
             <Animated.View style={[{ width: layout.label }, scrolled && { transform: [{ translateX: scrolled }] }]}>
                 <View className={cx('min-w-0 flex-row items-center gap-1', inset > 0 && 'px-2')}>{props.name}</View>
             </Animated.View>
@@ -600,6 +608,7 @@ function Detail(props: {
                     scrolled={scrolled}
                     kind="detail"
                     inset={DETAIL_INSET}
+                    spoken={rowSpoken(row, say)}
                     name={
                         <RowLabel
                             label={row.label}
@@ -716,6 +725,7 @@ function Table(props: {
             <Line
                 {...row}
                 kind="head"
+                spoken={[table.label, ...table.columns].join(', ')}
                 name={
                     <Text
                         variant="caption1"
@@ -742,12 +752,15 @@ function Table(props: {
             />
             {table.rows.map((one) => {
                 const { asks } = one;
+                const spoken = rowSpoken(one, say);
+                const isButton = table.opens || (explain !== null && asks !== null);
                 // Names that stay in place cover a part of the row: it would light up beside them only.
                 const pressed = cx((stacked || !scrolls) && 'active:bg-accent');
                 const body = (
                     <Line
                         {...row}
                         kind="row"
+                        spoken={isButton ? null : spoken}
                         name={
                             <>
                                 {table.opens ? (
@@ -781,6 +794,7 @@ function Table(props: {
                             <Pressable
                                 testID={`dashboard-row-${name}-${one.key}`}
                                 accessibilityRole="button"
+                                accessibilityLabel={spoken}
                                 accessibilityState={{ expanded: one.open }}
                                 accessibilityHint={say(dashboards(one.open ? 'table.close' : 'table.open'))}
                                 onPress={() => actions.toggleRow(name, one.key)}
@@ -792,6 +806,7 @@ function Table(props: {
                             <Pressable
                                 testID={`dashboard-row-${name}-${one.key}`}
                                 accessibilityRole="button"
+                                accessibilityLabel={spoken}
                                 accessibilityHint={say(dashboards('tile.explains'))}
                                 onPress={() => explain(asks)}
                                 className={pressed}
@@ -833,6 +848,7 @@ function Table(props: {
                     <Line
                         {...row}
                         kind="row"
+                        spoken={lineSpoken(say(dashboards('table.excluded')), table.excluded, say)}
                         name={
                             <Text variant="footnote" tone="muted" className="min-w-0 flex-1">
                                 {say(dashboards('table.excluded'))}
@@ -847,6 +863,7 @@ function Table(props: {
                     <Line
                         {...row}
                         kind="total"
+                        spoken={lineSpoken(say(dashboards('table.total')), table.total, say)}
                         name={
                             <Text variant="subheadline" weight="semibold" className="min-w-0 flex-1">
                                 {say(dashboards('table.total'))}

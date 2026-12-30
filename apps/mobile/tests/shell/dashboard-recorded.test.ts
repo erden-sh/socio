@@ -298,10 +298,14 @@ it('says to a screen reader whose day it is, and which months a chart has no fig
         const { renderer } = draw('table', table);
         phone.fontScale = 1;
         const spoken = renderer.root
-            .findAll((node: ReactTestInstance) => (node.type as unknown) === 'View' && node.props.accessible === true)
+            .findAll(({ type, props }: ReactTestInstance) => typeof type === 'string' && 'accessibilityLabel' in props)
             .map((node) => node.props.accessibilityLabel);
         act(() => renderer.unmount());
-        expect(spoken).toEqual(['168, recorded November 27', '2, uses a figure recorded November 27']);
+        expect(spoken).toEqual([
+            'Region, Open, Sold',
+            'North, 168, recorded November 27, 2, uses a figure recorded November 27',
+            'Total, 412, 2.5',
+        ]);
     }
     const summary = (open: (number | null)[], before?: (number | null)[]) => {
         const rows = open.map((value, i) => ({
