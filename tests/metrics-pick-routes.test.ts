@@ -117,7 +117,17 @@ it('counts the days of a dashboard with a time zone of its own', async () => {
         value: 900,
         timeZone: 'America/New_York',
     });
+    // As the time zone database spells it, however it was sent.
+    expect(await json(ask({ timeZone: ' america/new_york ' }))).toMatchObject({
+        value: 900,
+        timeZone: 'America/New_York',
+    });
     expect(await code(ask({ timeZone: 'Nowhere/Else' }), 400)).toBe('metrics.bad_request');
+    // A level's day is in it too.
+    const level = { kind: 'balance', time: undefined, value: { mul: ['charges', 2] } };
+    await w.publish(flow(w.id, 'open_sales', level));
+    const now = w.bob('/metrics/open_sales/query', 'POST', { timeZone: ' UTC ' });
+    expect(await json(now)).toMatchObject({ timeZone: 'UTC', asOf: expect.any(String) });
 });
 
 it('says whose data it can’t read to who sees the metric only through a dashboard', async () => {
