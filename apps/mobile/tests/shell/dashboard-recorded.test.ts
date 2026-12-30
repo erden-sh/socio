@@ -17,6 +17,7 @@ import { createLiveDashboardSource } from '../../src/sync/dashboard-source';
 // A balance's past figures on the phone (open quotes at the end of November): each says its day where
 // that isn't its period's last, and an empty one why. What is asserted is the text a person reads, in order.
 
+const phone = vi.hoisted(() => ({ fontScale: 1 }));
 vi.mock('react-native', () => {
     const host =
         (name: string) =>
@@ -24,10 +25,18 @@ vi.mock('react-native', () => {
             h(name, props);
     return {
         ...Object.fromEntries(['View', 'Pressable', 'ActivityIndicator', 'ScrollView'].map((n) => [n, host(n)])),
+        Animated: { View: host('View'), ScrollView: host('ScrollView'), Value: class {}, event: () => () => {} },
         Platform: { OS: 'ios' },
-        useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
+        useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: phone.fontScale }),
     };
 });
+vi.mock('react-native-svg', () => ({
+    default: 'Svg',
+    Defs: 'Defs',
+    LinearGradient: 'LinearGradient',
+    Rect: 'Rect',
+    Stop: 'Stop',
+}));
 vi.mock('../../src/ui', () => {
     const host =
         (name: string) =>
@@ -283,12 +292,17 @@ it('says to a screen reader whose day it is, and which months a chart has no fig
     const table = answer([REGION, OPEN, RATE], [{ values: { region: 'North', open: 168, rate: 2 }, recorded }], {
         totals: { open: 412, rate: 2.5 },
     });
-    const { renderer } = draw('table', table);
-    const spoken = renderer.root
-        .findAll((node: ReactTestInstance) => (node.type as unknown) === 'View' && node.props.accessible === true)
-        .map((node) => node.props.accessibilityLabel);
-    act(() => renderer.unmount());
-    expect(spoken).toEqual(['168, recorded November 27', '2, uses a figure recorded November 27']);
+    // Beside the row's name, and at large text under it.
+    for (const fontScale of [1, 3.1]) {
+        phone.fontScale = fontScale;
+        const { renderer } = draw('table', table);
+        phone.fontScale = 1;
+        const spoken = renderer.root
+            .findAll((node: ReactTestInstance) => (node.type as unknown) === 'View' && node.props.accessible === true)
+            .map((node) => node.props.accessibilityLabel);
+        act(() => renderer.unmount());
+        expect(spoken).toEqual(['168, recorded November 27', '2, uses a figure recorded November 27']);
+    }
     const summary = (open: (number | null)[], before?: (number | null)[]) => {
         const rows = open.map((value, i) => ({
             values: {

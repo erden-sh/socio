@@ -68,6 +68,8 @@ const everyRoute = (id: string) => {
         ['/metrics/validate', 'POST', { definition }],
         ['/metrics/try', 'POST', { definition }],
         [at, 'GET'],
+        [`${at}/choices`, 'GET'],
+        [`${at}/query`, 'POST', {}],
         [at, 'PUT', { version: 1, baseRevision: 3, definition }],
         [`${at}/publish`, 'POST', { version: 2, baseRevision: 3 }],
         [`${at}/discard`, 'POST', { version: 2, baseRevision: 3 }],
@@ -188,6 +190,8 @@ it('says to someone without its data what it says of a metric that isn’t there
         'POST /metrics/validate': '200 ok',
         'POST /metrics/try': '200 ok',
         'GET /metrics/gross_sales': '200 ok',
+        'GET /metrics/gross_sales/choices': '200 ok',
+        'POST /metrics/gross_sales/query': '200 ok',
         'PUT /metrics/gross_sales': '403 metrics.forbidden',
         // Not even that there is a draft to publish.
         'POST /metrics/gross_sales/publish': '404 metrics.not_found',
@@ -307,6 +311,8 @@ it('refuses a request of the wrong shape or size', async () => {
         ['/metrics', 'POST', { definition: {}, owner: 'bob' }],
         ['/metrics/net_sales', 'PUT', { definition: {} }],
         ['/metrics/net_sales/publish', 'POST', {}],
+        ['/metrics/net_sales/choices?version=0', 'GET'],
+        ['/metrics/net_sales/query', 'POST', { range: 'someday' }],
     ] as const) {
         expect(await code(w.alice(path, method, body), 400), `${method} ${path}`).toBe('metrics.bad_request');
     }

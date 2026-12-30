@@ -336,6 +336,18 @@ it('says which blocks and checks have dates of their own', () => {
     expect(document.querySelector('[data-block="checks"]')!.textContent).toContain('Covers all dates');
 });
 
+it('says nothing of the dates of a check over data the person can’t read', async () => {
+    const list = () => document.querySelector('[data-block="checks"]')!.textContent!;
+    answer = (params) =>
+        Response.json({
+            ...ran(params),
+            checks: salesRun.checks.map((check) => ({ ...check, status: 'unknown', reasonCode: 'no_access' })),
+        });
+    await choose('Last 90 days');
+    await until(() => list().includes('You don’t have access to the data this check reads.'), 'the reason');
+    expect(list()).not.toContain('Covers');
+});
+
 it('doesn’t let the pill say more than its checks cover', async () => {
     const pill = () => document.querySelector('[data-slot="page-header"] .status-pill, .status-pill')!.textContent;
     const passing = (params: Record<string, unknown>) => ({
