@@ -146,6 +146,14 @@ const ids = (renderer: ReactTestRenderer) =>
         .findAll((node) => typeof node.type === 'string' && typeof node.props.testID === 'string')
         .map((node) => String(node.props.testID));
 
+/** What a screen reader says for each of a table's rows, its heading's and its total's too, from the top. */
+const spokenRows = ({ root }: ReactTestRenderer) =>
+    root
+        .findAll(({ type, props }) => typeof type === 'string' && typeof props.accessibilityLabel === 'string')
+        .map(({ props }) => String(props.accessibilityLabel));
+/** A period that isn't whole, as `useSay` leaves it here. */
+const partial = (label: string) => JSON.stringify({ key: 'app.dashboards:table.partial-row', values: { label } });
+
 const { i18n } = createAppI18n('en-US', BUNDLED);
 const en = (line: Words) => say((key, options) => i18n.t(key, options as never) as unknown as string, line);
 
@@ -647,12 +655,12 @@ describe('a table at a phone’s width (#349)', () => {
                       },
                   }
                 : table;
-        const [first, second] = labels(laidOut(marked, 323), 'dashboard-row-by_region-');
+        const renderer = laidOut(marked, 323);
+        const [first] = labels(renderer, 'dashboard-row-by_region-');
         expect(first!.props.children).toBe('Dec 2026*');
-        expect(first!.props.accessibilityLabel).toBe(
-            JSON.stringify({ key: 'app.dashboards:table.partial-row', values: { label: 'Dec 2026' } }),
-        );
-        expect(second!.props.accessibilityLabel).toBeUndefined();
+        const said = spokenRows(renderer).filter((row) => row.includes('table.partial-row'));
+        expect(said).toHaveLength(1);
+        expect(said[0]!.startsWith(partial('Dec 2026'))).toBe(true);
     });
 
     it('keeps a detail row’s name on one line too, its tag under it', () => {
@@ -689,13 +697,11 @@ describe('a table at a phone’s width (#349)', () => {
         // A period that isn't whole is marked and said as in the row above it.
         const names = found.map((label) => String(label.props.children));
         expect(names.map((name) => name.endsWith('*'))).toEqual(names.map((_, i) => i === 2));
-        expect(found.map((label) => label.props.accessibilityLabel)).toEqual(
-            names.map((name, i) =>
-                i === 2
-                    ? JSON.stringify({ key: 'app.dashboards:table.partial-row', values: { label: name.slice(0, -1) } })
-                    : undefined,
-            ),
-        );
+        // The heading's row and the table's own up to the opened one, then the detail's.
+        const said = spokenRows(renderer).slice(3, 3 + names.length);
+        expect(
+            said.map((row, i) => row.startsWith(`${i === 2 ? partial(names[i]!.slice(0, -1)) : names[i]!}, `)),
+        ).toEqual(names.map(() => true));
         for (const label of found) {
             expect(label.props.numberOfLines).toBe(1);
             expect(label.props.ellipsizeMode).toBe('tail');
@@ -794,6 +800,40 @@ describe('figures at the reader’s text size', () => {
     const hosts = (renderer: ReactTestRenderer, testID: string) =>
         renderer.root.findAll((node) => typeof node.type === 'string' && node.props.testID === testID);
     const COLUMNS = ['Net sales', 'Orders', 'Open orders', 'Refund rate'];
+
+    it.each([
+        ['that fits', ['Orders'], 1],
+        ['that scrolls', COLUMNS, 1],
+        ['at large text', COLUMNS, 3.1],
+    ] as const)('says each row name first in a table %s, whether its rows open or not', (_, columns, scale) => {
+        phone.fontScale = scale;
+        const cells = columns.map((_name, i) => ({ text: String(90 + i) }));
+        const figures = cells.map(({ text }) => text).join(', ');
+        const row = (label: string, more = {}) => ({
+            ...{ key: label, label, partial: false, unverified: false, cells, open: false, detail: null },
+            ...more,
+        });
+        const word = (key: string) => JSON.stringify({ key: `app.dashboards:${key}` });
+        const detail = { kind: 'rows', rows: [row('Ohio', { unverified: true })], truncated: null, recorded: [] };
+        for (const opens of [true, false]) {
+            const rows = [row('Midwest', { unverified: true, ...(opens ? { open: true, detail } : {}) }), row('West')];
+            const table = { label: 'Region', columns, rows, total: cells, excluded: cells, truncated: null, opens };
+            const base = { name: 't', title: 'T', description: null, kept: null, dates: null, unverified: false };
+            const view = { ...base, kind: 'table', state: null, table: { ...table, recorded: [] } };
+            const renderer = render(view as never);
+            layOut(renderer, 'dashboard-table-t');
+            // The name that stays in place is drawn over the figures in the one that scrolls alone.
+            expect(hosts(renderer, 'dashboard-table-name').length > 0).toBe(columns.length > 1 && scale === 1);
+            expect(spokenRows(renderer)).toEqual([
+                `Region, ${columns.join(', ')}`,
+                `Midwest, ${word('block.unverified')}, ${figures}`,
+                ...(opens ? [`Ohio, ${word('block.unverified')}, ${figures}`] : []),
+                `West, ${figures}`,
+                `${word('table.excluded')}, ${figures}`,
+                `${word('table.total')}, ${figures}`,
+            ]);
+        }
+    });
 
     it('stands a name over its figures at large text, whole, and cuts it on one line below that', () => {
         for (const [scale, lines] of [
