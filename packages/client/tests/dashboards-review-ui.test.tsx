@@ -26,7 +26,7 @@ const shell = {
 } as unknown as Shell;
 
 const said = (metric: string, label: string, more: Partial<ReviewedMetric> = {}): ReviewedMetric => ({
-    ...{ metric, version: 1, label, meaning: `What ${label} means.`, ownerUserId: 'u-bob' },
+    ...{ metric, version: 1, label, meaning: `What ${label} means.`, ownerUserId: 'u-bob', revision: 'r1' },
     ...more,
 });
 const rate = said('refund_rate', 'Refund rate', {
@@ -78,11 +78,13 @@ const dashboard = (more: object = {}): DashboardResponse =>
 let host: HTMLDivElement;
 let root: Root;
 let sent: unknown[];
+let explained: unknown[];
 let server: { review: () => unknown; dashboard: () => unknown; publish: () => Response };
 
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     sent = [];
+    explained = [];
     server = {
         review: () => reviewed(),
         dashboard: () => dashboard(),
@@ -94,6 +96,10 @@ beforeEach(() => {
         if (pathname.endsWith('/publish')) {
             sent.push(JSON.parse(init!.body as string));
             return server.publish();
+        }
+        if (pathname.endsWith('/explain')) {
+            explained.push(JSON.parse(init!.body as string));
+            return Response.json({ schema: 1, version: 3, answer: { status: 'no_access' } });
         }
         const answer = pathname.endsWith('/review')
             ? server.review()
@@ -163,8 +169,10 @@ it('shows the checks, what goes live and that it stays, what is live, and who wi
     expect(text('review-audience')).toContain('11 other people in Sales will see it.');
     expect(text('review-audience')).toContain('2 of them can’t read all of its data.');
     expect(text('review-audience')).toContain('can read what its metrics mean');
-    expect(text('review-audience')).toContain('and see the choices in its menus');
-    // Only a metric some block shows has a figure to explain.
+    expect(text('review-audience')).toContain('may also see the choices in its menus');
+    // Only a metric some block shows has a figure to explain; of the other it says why not.
+    expect(text('review-new')).toContain('so how it’s worked out can’t be shown here');
+    expect(text('review-live')).not.toContain('can’t be shown here');
     expect(document.querySelectorAll('[aria-label^="How "]')).toHaveLength(1);
 });
 
@@ -285,12 +293,26 @@ it('lists what has to be fixed, and tries again when the server was busy', async
     await publish();
     await until(() => button('Publish')?.disabled === false, 'Publish works again');
     expect(document.querySelector('[role="alert"]')).toBeNull();
-    server.review = () => reviewed({ problems: [{ path: '$.metrics.net', message: 'Its unit changed.' }] });
-    server.publish = () => refusal('dashboards.invalid', { problems: [{ path: '$', message: 'x' }] });
+    // What only publishing finds isn't in the review: it stands until they check again.
+    server.publish = () =>
+        refusal('dashboards.invalid', { problems: [{ path: '$.metrics.net', message: 'It counts a refund twice.' }] });
     await publish();
     await until(() => !!part('review-problems'), 'the problems');
-    expect(text('review-problems')).toContain('Its unit changed.');
+    expect(text('review-problems')).toContain('It counts a refund twice.');
     expect(button('Can’t publish yet')?.disabled).toBe(true);
+    server.review = () => reviewed({ problems: [{ path: '$.metrics.net', message: 'Its unit changed.' }] });
+    await act(async () => button('Check again')!.click());
+    await until(() => text('review-problems').includes('Its unit changed.'), 'what the review finds');
+    expect(text('review-problems')).not.toContain('twice');
+    // Once nothing stops it, that is said, and the keyboard is at Publish.
+    server.review = () => reviewed();
+    await act(async () => {
+        button('Check again')!.focus();
+        button('Check again')!.click();
+    });
+    await until(() => button('Publish')?.disabled === false, 'Publish');
+    expect(document.activeElement).toBe(button('Publish'));
+    expect(document.querySelector('[role="status"]')!.textContent).toContain('You can publish.');
 });
 
 it('opens the dashboard when it is published already, and says when it couldn’t load', async () => {
@@ -301,4 +323,66 @@ it('opens the dashboard when it is published already, and says when it couldn’
     server.dashboard = () => dashboard({ status: 'published' });
     await act(async () => button('Try again')!.click());
     await until(() => router.state.location.pathname === '/dashboards/db1', 'the dashboard');
+});
+
+it('says that only how a metric is worked out changed, which its words don’t show', async () => {
+    await open();
+    server.publish = () => refusal('dashboards.review_changed');
+    await until(() => button('Publish')?.disabled === false, 'Publish');
+    const parts = [rate.parts![0]!, { ...rate.parts![1]!, revision: 'r2' }];
+    server.review = () =>
+        reviewed({
+            review: 'seen again',
+            metrics: [
+                { ...rate, parts },
+                { ...net, revision: 'r2' },
+            ],
+        });
+    await publish();
+    await until(() => !!document.querySelector('[role="alert"]'), 'why');
+    expect(text('review-live')).toContain('ChangedHow it’s worked out changed.');
+    const marked = [...part('review-new')!.querySelectorAll('li li')].map((li) => li.textContent!.includes('Changed'));
+    expect(marked).toEqual([false, true]);
+});
+
+it('shows the review and the dashboard of one version, and marks what a later reading changes', async () => {
+    // Saved between the two reads: both are read again.
+    let reads = 0;
+    server.review = () => reviewed(reads++ ? { version: 4, review: 'seen again' } : {});
+    server.dashboard = () => dashboard({ version: 4, title: 'Acme (new)' });
+    await open();
+    await until(() => !!part('review-audience'), 'the page');
+    expect(reads).toBe(2);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    // Read again for another reason than Publish: what they hadn't seen is marked, and nothing is said of publishing.
+    server.publish = () => refusal('dashboards.checks_failing', { checks: [check('a', 'Totals match', 'fail')] });
+    await publish();
+    server.review = () => reviewed({ version: 4, review: 'newer', metrics: [rate, { ...net, meaning: 'Other.' }] });
+    await act(async () => button('Check again')!.click());
+    await until(() => text('review-live').includes('Changed'), 'the mark');
+    const why = document.querySelector('[role="alert"]')!.textContent!;
+    expect(why).toContain('Something changed since you opened this page.');
+    expect(why).not.toContain('published');
+    // One that never comes to rest isn't shown at all.
+    server.dashboard = () => dashboard({ version: 5 });
+    server.publish = () => refusal('dashboards.conflict');
+    await publish();
+    await until(() => !!button('Try again'), 'the error');
+    expect(part('review-audience')).toBeNull();
+});
+
+it('opens how a metric is worked out at a block that has its figure, not one that has it in its rows only', async () => {
+    const info = {
+        names: { net: { ...net, reads: true } },
+        blocks: { orders: ['net'], total: ['net'] },
+        details: { orders: ['net'] },
+    };
+    server.dashboard = () => dashboard({ metrics: info });
+    await open();
+    await until(() => !!document.querySelector('[aria-label="How Net sales is worked out"]'), 'the button');
+    await act(async () =>
+        document.querySelector<HTMLButtonElement>('[aria-label="How Net sales is worked out"]')!.click(),
+    );
+    await until(() => explained.length > 0, 'the question');
+    expect(explained[0]).toMatchObject({ block: 'total', metric: 'net' });
 });

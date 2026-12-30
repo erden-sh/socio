@@ -365,7 +365,7 @@
     "review.unit.number": "After review.unit.label: a plain number.",
     "review.audience": "Heading on the review page, above how many people see the dashboard once it is published.",
     "review.all-read": "On the review page, under who will see the dashboard: also people who can't read the data see the metrics' names and meanings.",
-    "review.all-choices": "On the review page, under who will see the dashboard: also people who can't read the data see what its menus offer (names of regions, teams…).",
+    "review.all-choices": "On the review page, under who will see the dashboard: what a menu offers (names of regions, teams…) can show to people who can't read all the data. A menu used only by parts they can't read is left out for them, so it is “may”.",
     "review.cant": "The Publish button of the review page, disabled: review.problems lists why.",
     "review.cant-failing": "The Publish button of the review page, disabled while checks that have to pass fail.",
     "review.cant-passing": "Like review.cant-failing, when some of those checks couldn't run.",
@@ -379,5 +379,9 @@
     "review.money.pipeline": "After review.unit.label. {{currency}} is a currency's name as for amounts (“US dollars”); what follows is which kind of money it is, as in explain.basis.pipeline.",
     "review.money.booked": "After review.unit.label. {{currency}} is a currency's name as for amounts (“US dollars”); what follows is which kind of money it is, as in explain.basis.booked.",
     "review.money.billed": "After review.unit.label. {{currency}} is a currency's name as for amounts (“US dollars”); what follows is which kind of money it is, as in explain.basis.billed.",
-    "review.money.collected": "After review.unit.label. {{currency}} is a currency's name as for amounts (“US dollars”); what follows is which kind of money it is, as in explain.basis.collected."
+    "review.money.collected": "After review.unit.label. {{currency}} is a currency's name as for amounts (“US dollars”); what follows is which kind of money it is, as in explain.basis.collected.",
+    "review.refused.newer": "On the review page, when it loaded again and someone had changed the dashboard or something on it meanwhile. The person hadn't pressed Publish.",
+    "review.changed-how": "Under a metric with the badge review.changed, when its name, meaning and unit are as before and only its calculation isn't. The button explain.how shows it.",
+    "review.only-in-rows": "Under a metric on the review page, in place of the button explain.how: the dashboard shows its figures only when someone opens a row of a table.",
+    "review.ready": "For screen readers, after “Check again” on the review page: the Publish button works now."
 }

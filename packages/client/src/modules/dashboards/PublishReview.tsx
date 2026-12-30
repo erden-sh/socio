@@ -13,12 +13,13 @@ import {
 } from '@socio/shared/dashboards/api';
 import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
 import { defaultParams } from '@socio/shared/dashboards/resolve';
+import type { SpecProblem } from '@socio/shared/dataset-query/spec';
 import { currencyName } from '@socio/shared/locale';
 import type { MetricUnit } from '@socio/shared/metrics/units';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useErrorText } from '../../i18n/error-text';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 import { postWrite } from '../../lib/change-channel';
 import { useCrumbTitle } from '../../shell/crumb-title';
 import { WorkspacePage } from '../../views/WorkspacePage';
@@ -37,6 +38,20 @@ type Loaded = { review: DashboardReview; dashboard: DashboardResponse['dashboard
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const none = () => undefined;
 
+/** The review and the dashboard it is of: read again when someone saved it in between. */
+async function readBoth(path: string): Promise<Loaded> {
+    for (let tries = 0; ; tries++) {
+        const review = await api<DashboardReview>(`${path}/review`);
+        const { dashboard } = await api<DashboardResponse>(path);
+        if (dashboard.version === review.version || dashboard.status === 'published') {
+            return { review, dashboard };
+        }
+        if (tries === 2) {
+            throw new ApiError('Saved again and again.', 409, DASHBOARD_ROUTE_CODES.conflict);
+        }
+    }
+}
+
 /**
  * What a person looks over before a dashboard goes live: its checks, the
  * metrics that go live with it and those that are, and who will see it. Publish
@@ -51,23 +66,33 @@ export function PublishReview({ id }: { id: string }) {
     const navigate = useNavigate();
     const path = `/dashboards/${encodeURIComponent(id)}`;
     const [loaded, setLoaded] = useState<Loaded>();
-    /** What they had looked at, when it isn't what the page shows any more. */
+    /** What they had looked at last, when it isn't what the page shows any more. */
     const [before, setBefore] = useState<DashboardReview>();
     const [error, setError] = useState<unknown>();
-    const [refused, setRefused] = useState<'checks' | 'changed' | 'problems'>();
+    const [refused, setRefused] = useState<'checks' | 'changed' | 'newer' | 'problems'>();
+    /** What publishing found that the review doesn't look for: it stands until they check again. */
+    const [found, setFound] = useState<SpecProblem[]>([]);
+    const [checkedAgain, setCheckedAgain] = useState(0);
     const [busy, setBusy] = useState(false);
     const [asked, setAsked] = useState<ExplainAsked>();
     const alert = useRef<HTMLDivElement>(null);
     const latest = useRef(0);
+    const shown = useRef<DashboardReview>(undefined);
+    const buttons = useRef<HTMLDivElement>(null);
     const load = useCallback(async () => {
         const n = ++latest.current;
         try {
-            const review = await api<DashboardReview>(`${path}/review`);
-            const { dashboard } = await api<DashboardResponse>(path);
+            const { review, dashboard } = await readBoth(path);
             if (n !== latest.current) {
                 return;
             }
             setError(undefined);
+            // Whatever made it load again: what isn't as they saw it is marked.
+            if (shown.current && shown.current.review !== review.review) {
+                setBefore(shown.current);
+                setRefused((why) => why ?? 'newer');
+            }
+            shown.current = review;
             setLoaded({ review, dashboard });
             // Published already, here or by someone else: there is nothing left to look over.
             if (dashboard.status === 'published') {
@@ -92,6 +117,12 @@ export function PublishReview({ id }: { id: string }) {
             alert.current?.focus();
         }
     }, [refused, loaded]);
+    // "Check again" goes once nothing stops it: the keyboard is at what comes next, Publish, or still there.
+    useEffect(() => {
+        if (checkedAgain && document.activeElement === document.body) {
+            buttons.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+        }
+    }, [checkedAgain]);
     const title = loaded?.dashboard.title ?? '';
     /** Its own settings, as its checks run with: not what the person last chose. */
     const params = useMemo(() => {
@@ -121,6 +152,7 @@ export function PublishReview({ id }: { id: string }) {
     }
     const { review, dashboard } = loaded;
     const publish = async () => {
+        const at = latest.current;
         setBusy(true);
         setRefused(undefined);
         const answer = await send<DashboardResponse>(`${path}/publish`, 'POST', {
@@ -134,7 +166,15 @@ export function PublishReview({ id }: { id: string }) {
             return;
         }
         const code = 'code' in answer.error ? answer.error.code : undefined;
-        if (answer.checks) {
+        if (
+            code === DASHBOARD_ROUTE_CODES.reviewChanged ||
+            code === DASHBOARD_ROUTE_CODES.conflict ||
+            // The page has a newer one by now: what was refused isn't what it shows.
+            ((answer.checks || answer.problems) && at !== latest.current)
+        ) {
+            setRefused('changed');
+            await load();
+        } else if (answer.checks) {
             // As they were when it was refused, not run once more: they say why.
             const now = new Map(answer.checks.map((check) => [check.name, check]));
             setLoaded({
@@ -142,12 +182,8 @@ export function PublishReview({ id }: { id: string }) {
                 review: { ...review, checks: review.checks.map((check) => now.get(check.name) ?? check) },
             });
             setRefused('checks');
-        } else if (code === DASHBOARD_ROUTE_CODES.reviewChanged || code === DASHBOARD_ROUTE_CODES.conflict) {
-            setBefore(review);
-            await load();
-            setRefused('changed');
         } else if (answer.problems) {
-            await load();
+            setFound(answer.problems);
             setRefused('problems');
         } else {
             toast.error(errorText(answer.error, t('dashboards:move.error')));
@@ -158,8 +194,11 @@ export function PublishReview({ id }: { id: string }) {
     const again = async () => {
         setBusy(true);
         setRefused(undefined);
+        setBefore(undefined);
+        setFound([]);
         await load();
         setBusy(false);
+        setCheckedAgain((n) => n + 1);
     };
 
     const stopping = review.checks.filter((check) => check.status !== 'pass' && review.mustPass.includes(check.name));
@@ -169,7 +208,15 @@ export function PublishReview({ id }: { id: string }) {
         ...stopping.map((check) => ({ ...check, note: t('dashboards:review.has-to-pass') })),
         ...review.checks.filter((check) => !stopping.includes(check)),
     ];
-    const problems = review.problems ?? [];
+    const problems = [...found, ...(review.problems ?? [])];
+    /** Why it can't be published, for the button. */
+    const blocked = stopping.length
+        ? stopping.every(({ status }) => status === 'fail')
+            ? t('dashboards:review.cant-failing', { count: stopping.length })
+            : t('dashboards:review.cant-passing', { count: stopping.length })
+        : problems.length
+          ? t('dashboards:review.cant')
+          : undefined;
     const metrics = review.metrics ?? [];
     // A part goes live with its ratio, and is said there, unless the dashboard names it too.
     const fresh = metrics.filter((one) => one.draft || one.parts?.some((part) => part.draft));
@@ -179,10 +226,12 @@ export function PublishReview({ id }: { id: string }) {
     const gone = before?.metrics?.filter(({ metric }) => !metrics.some((one) => one.metric === metric)) ?? [];
     const def = readDashboardDefinition(dashboard.definition);
     const menus = !!def?.parameters?.some(({ kind }) => kind === 'choice');
-    // The panel answers for the dashboard as it was read: only while that is what is looked over.
-    const info = dashboard.version === review.version ? dashboard.metrics : undefined;
+    const info = dashboard.metrics;
+    /** The block whose own answer has the metric's figure; not one that has it only in the rows it opens to. */
     const how = (metric: string) => {
-        const block = Object.keys(info?.blocks ?? {}).find((name) => info!.blocks[name]!.includes(metric));
+        const block = Object.keys(info?.blocks ?? {}).find(
+            (name) => info!.blocks[name]!.includes(metric) && !info!.details?.[name]?.includes(metric),
+        );
         return block ? (from: HTMLElement) => setAsked({ block, metrics: [metric], from }) : undefined;
     };
     const list = (ones: readonly ReviewedMetric[]) => (
@@ -208,7 +257,7 @@ export function PublishReview({ id }: { id: string }) {
                         className="grid gap-1 rounded-md border px-3 py-2 outline-none"
                     >
                         <p className="font-medium">{t(`dashboards:review.refused.${refused}`)}</p>
-                        {refused === 'changed' && before && (
+                        {before && (refused === 'changed' || refused === 'newer') && (
                             <>
                                 {before.version !== review.version && <p>{t('dashboards:review.edited')}</p>}
                                 {gone.length > 0 && (
@@ -266,21 +315,18 @@ export function PublishReview({ id }: { id: string }) {
                         </p>
                     )}
                 </Section>
-                <div className="flex flex-wrap items-center gap-2 max-[700px]:grid">
+                <p role="status" className="sr-only">
+                    {checkedAgain > 0 && !busy && !refused && (blocked ?? t('dashboards:review.ready'))}
+                </p>
+                <div ref={buttons} className="flex flex-wrap items-center gap-2 max-[700px]:grid">
                     <Button
                         className="max-[700px]:min-h-11"
                         onClick={() => void publish()}
-                        disabled={busy || stopping.length > 0 || problems.length > 0}
+                        disabled={busy || !!blocked}
                     >
-                        {stopping.length
-                            ? stopping.every(({ status }) => status === 'fail')
-                                ? t('dashboards:review.cant-failing', { count: stopping.length })
-                                : t('dashboards:review.cant-passing', { count: stopping.length })
-                            : problems.length
-                              ? t('dashboards:review.cant')
-                              : t('dashboards:page.publish')}
+                        {blocked ?? t('dashboards:page.publish')}
                     </Button>
-                    {(stopping.length > 0 || problems.length > 0) && (
+                    {blocked && (
                         <Button
                             variant="outline"
                             className="max-[700px]:min-h-11"
@@ -353,9 +399,9 @@ function Metric({
     how: ((from: HTMLElement) => void) | undefined;
 }) {
     const { t } = useTranslation(['dashboards']);
-    const own = ({ parts: _, ...rest }: ReviewedMetric) => rest;
     // Marked where it is: on the part that changed, not on the ratio too.
-    const changed = !!was && (!was.metric || !same(own(was.metric), own(metric)));
+    const own = ({ parts: _, ...rest }: ReviewedMetric) => rest;
+    const changed = was && changeOf(was.metric && own(was.metric), own(metric));
     return (
         <li data-metric={metric.metric} className="grid gap-2 border-t pt-4 first:border-t-0 first:pt-0">
             <div className="flex items-start justify-between gap-3 max-[700px]:flex-col max-[700px]:gap-0">
@@ -371,6 +417,7 @@ function Metric({
                     </Button>
                 )}
             </div>
+            {!how && <p className="text-muted-foreground">{t('dashboards:review.only-in-rows')}</p>}
             {metric.newer !== undefined && (
                 <p className="text-muted-foreground">
                     {t('dashboards:review.newer', { newer: metric.newer, version: metric.version })}
@@ -385,7 +432,7 @@ function Metric({
                                 of={part}
                                 dividedBy={i > 0}
                                 isNew={!!part.draft}
-                                changed={!!was && !same(was.metric?.parts?.[i], part)}
+                                changed={was && changeOf(was.metric?.parts?.[i], part)}
                             />
                         </li>
                     ))}
@@ -395,14 +442,22 @@ function Metric({
     );
 }
 
+/** What of it isn't as it was: only how it is worked out, which its words don't show, or anything else. */
+function changeOf(was: ReviewedPart | undefined, now: ReviewedPart): 'how' | 'any' | undefined {
+    if (was && same(was, now)) {
+        return undefined;
+    }
+    return was && same({ ...was, revision: now.revision }, now) ? 'how' : 'any';
+}
+
 function Words({
     of,
-    changed = false,
+    changed,
     dividedBy = false,
     isNew = false,
 }: {
     of: ReviewedPart;
-    changed?: boolean;
+    changed?: 'how' | 'any' | undefined;
     dividedBy?: boolean;
     isNew?: boolean;
 }) {
@@ -419,6 +474,7 @@ function Words({
                 {isNew && <Badge variant="outline">{t('dashboards:review.is-new')}</Badge>}
                 {changed && <Changed />}
             </p>
+            {changed === 'how' && <p>{t('dashboards:review.changed-how')}</p>}
             {of.meaning && <p className="text-muted-foreground">{of.meaning}</p>}
             <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
                 {of.unit && (
