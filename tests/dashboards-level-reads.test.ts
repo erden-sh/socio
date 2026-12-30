@@ -600,6 +600,36 @@ it('explains a level without any dates as it is now, with today’s day, wheneve
     expect(answer).toMatchObject({ value: 740, asOf: '2026-12-11' });
 });
 
+it('shows only its first groups as they are now, alone or beside a figure over the dates', async () => {
+    const f = await world();
+    const query = { window: OCTOBER_ON, groupBy: ['region'], limit: { rows: 1, others: true } };
+    const figures = ({ rows, totals, limited }: SpecResult) => [
+        rows.map(({ values: { region, ...rest }, other }) => [other ? 'others' : region, ...Object.values(rest)]),
+        Object.values(totals!),
+        limited,
+    ];
+    const limited = { groups: 1, of: 3 };
+    const alone = await f.make({ ...open, ...query, sort: [{ field: 'open_orders', dir: 'desc' }] });
+    expect(figures(await f.result(alone))).toEqual([
+        [
+            ['n', 500],
+            ['others', 240],
+        ],
+        [740],
+        limited,
+    ]);
+    const names = ['open_orders', 'gross_sales'];
+    const beside = await f.make({ metrics: names, ...query, sort: [{ field: 'open_orders', dir: 'asc' }] });
+    expect(figures(await f.result(beside))).toEqual([
+        [
+            ['elsewhere', 40, 40],
+            ['others', 700, 700],
+        ],
+        [740, 740],
+        limited,
+    ]);
+});
+
 /** A ratio of sales by what was open, in a block; and every row's figures as the block shows them and as they are explained. */
 async function ratioWorld() {
     const f = await world();
@@ -636,6 +666,21 @@ async function ratioWorld() {
     };
     return { ...f, make, explained, rows };
 }
+
+it('shows only the first groups of a ratio over a level as it is now, and the rest as its own ratio', async () => {
+    const f = await ratioWorld();
+    const filter = { field: 'region', op: 'is_not_empty' };
+    const query = { metric: 'sold_rate', window: OCTOBER_ON, groupBy: ['region'], filter };
+    const sort = [{ field: 'region', dir: 'desc' }];
+    const { rows, limited, totals } = await f.result(
+        await f.make({ ...query, sort, limit: { rows: 1, others: true } }),
+    );
+    expect(rows.map(({ values, other }) => [other ? 'others' : values.region, values.sold_rate])).toEqual([
+        ['elsewhere', 1],
+        ['others', 1],
+    ]);
+    expect([limited, totals]).toEqual([{ groups: 1, of: 2 }, { sold_rate: 1 }]);
+});
 
 it('explains a ratio over a past level in each region by that region’s own record', async () => {
     const f = await ratioWorld();

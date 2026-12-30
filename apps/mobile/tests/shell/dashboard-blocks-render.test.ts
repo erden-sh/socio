@@ -15,6 +15,8 @@ import { dashboards, say, webBlocks, type Words } from '../../src/i18n/words';
 import { DashboardBlock } from '../../src/screens/dashboard-blocks';
 import { chartGeometry } from '../../src/shell/dashboard-chart';
 import { type BlockView, type TileView, dashboardBlocks } from '../../src/shell/dashboards';
+import { detailKey, type RowDetail } from '../../src/sync/dashboard-reader';
+import { DashboardSourceError } from '../../src/sync/dashboard-source';
 
 // A dashboard's table and chart, rendered (CB-452): a table row and a detail
 // row holding unverified figures say "Unverified", and a chart marks each
@@ -279,6 +281,32 @@ describe('unverified figures, rendered', () => {
         );
         expect(detailMarks).toHaveLength(1);
         expect(detailMarks[0]).toMatch(/-unverified$/);
+    });
+
+    it('says of a row that its detail waits, once that takes long, and that the server can’t be reached', () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            const row = tableRowKey(regions, regions.rows[0]!, 'region');
+            const rowWords = (detail: RowDetail) => {
+                const details = { [detailKey('by_region', row)]: detail };
+                const input = { definition, run, failed: null, open: { by_region: [row] }, details, now: Date.now() };
+                const view = dashboardBlocks(input).find(({ name }) => name === 'by_region')!;
+                const renderer = render(view);
+                return () => JSON.stringify(renderer.toJSON());
+            };
+            const waits = rowWords({ status: 'loading' });
+            expect(waits()).toContain('ActivityIndicator');
+            expect(waits()).not.toContain('table.waiting');
+            act(() => void vi.advanceTimersByTime(3_000));
+            expect(waits()).toContain('table.waiting');
+            const failed = rowWords({ status: 'failed', error: new DashboardSourceError('offline', 'No answer.') });
+            expect(failed()).toContain('table.unreachable');
+            expect(failed()).toContain('table.retry');
+            // The page's words, which say to pull, aren't the row's.
+            expect(failed()).not.toContain('page.unreachable');
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('marks a chart’s unverified buckets under its axis, with a note naming them', () => {
@@ -928,6 +956,33 @@ describe('figures at the reader’s text size', () => {
     });
     const marks = (renderer: ReactTestRenderer) =>
         renderer.root.findAll((node) => (node.type as unknown) === 'AppSymbol' && node.props.name === 'calculator');
+
+    it('opens every row but several values together, which stand last in line with the others', () => {
+        const { renderer, rows, id } = explained(true);
+        const pressable = (i: number) =>
+            hosts(renderer, id(i)).filter((node) => (node.type as unknown) === 'Pressable')[0];
+        expect(rows.map((_, i) => pressable(i) !== undefined)).toEqual(rows.map((_, i) => i < rows.length - 1));
+        const label = (i: number) => hosts(renderer, `${id(i)}-label`)[0]!.props.tone;
+        expect([label(0), label(rows.length - 1)]).toEqual([undefined, 'muted']);
+    });
+
+    it.each(['by_region', 'by_month'])('says how many of its groups %s shows, where the others aren’t one', (name) => {
+        const block = (salesRun.blocks[name] as Ok).result;
+        const line = (rows: typeof block.rows) => {
+            const data = { ...block, rows, limited: { groups: 20, of: 137 } };
+            const blocks = { ...run.blocks, [name]: { status: 'ok' as const, result: data } };
+            const input = { definition, run: { ...run, blocks }, failed: null, open: {}, details: {}, now: Date.now() };
+            const renderer = render(dashboardBlocks(input).find((one) => one.name === name)!);
+            const kind = name === 'by_region' ? 'table' : 'chart';
+            return hosts(renderer, `dashboard-${kind}-${name}-limited`).map((node) => node.props.children);
+        };
+        expect(line(block.rows)).toEqual([
+            JSON.stringify(
+                webBlocks(name === 'by_region' ? 'state.limited-total' : 'state.limited', { shown: 20, of: 137 }),
+            ),
+        ]);
+        expect(line(block.rows.map((row, i) => (i ? row : { ...row, other: true as const })))).toEqual([]);
+    });
 
     it('links an opened row to how it is worked out, within the card, whatever is in it yet', () => {
         const asked = vi.spyOn(actions, 'explain');

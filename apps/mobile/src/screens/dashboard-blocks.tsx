@@ -14,7 +14,7 @@ import type { CheckStatus } from '@socio/shared/dashboards/blocks';
 
 import { useSay } from '../i18n/use-t';
 import { dashboards, type Line as Said, webBlocks, type Words } from '../i18n/words';
-import { CHART_COLORS, STATUS_COLORS } from '../shell/dashboard-chart';
+import { CHART_COLORS, REST_COLORS, STATUS_COLORS } from '../shell/dashboard-chart';
 import {
     type BlockState,
     type BlockView,
@@ -378,6 +378,8 @@ function RowLabel(props: {
     /** Its period isn't whole: an asterisk, which a screen reader says as a word (`rowSpoken`). */
     partial: boolean;
     unverified: boolean;
+    /** Several values together: its name recedes. */
+    other?: boolean;
     whole: boolean;
     testID: string;
 }) {
@@ -385,6 +387,7 @@ function RowLabel(props: {
         <View className="min-w-0 flex-1 items-start">
             <Text
                 variant={props.variant}
+                {...(props.other ? { tone: 'muted' as const } : {})}
                 {...(props.whole ? {} : { numberOfLines: 1, ellipsizeMode: 'tail' })}
                 className="self-stretch"
                 testID={`${props.testID}-label`}
@@ -410,7 +413,7 @@ const rowSpoken = (row: TableRowView, say: (words: CellView['text']) => string) 
 };
 
 /** A figure: its column's width, on one line and never cut, so every value reads whole; words may wrap. */
-function Cell({ cell, width }: { cell: CellView; width: number }) {
+function Cell({ cell, width, other = false }: { cell: CellView; width: number; other?: boolean }) {
     const say = useSay();
     const color = useChangeColor(cell.tone ?? 'flat');
     const scheme = useScheme();
@@ -434,7 +437,10 @@ function Cell({ cell, width }: { cell: CellView; width: number }) {
                 <View className="h-1 w-full overflow-hidden rounded-full bg-muted">
                     <View
                         className="h-1 rounded-full"
-                        style={{ width: `${Math.round(cell.share * 100)}%`, backgroundColor: CHART_COLORS[scheme][0] }}
+                        style={{
+                            width: `${Math.round(cell.share * 100)}%`,
+                            backgroundColor: other ? REST_COLORS[scheme] : CHART_COLORS[scheme][0],
+                        }}
                     />
                 </View>
             )}
@@ -555,6 +561,29 @@ function DetailNote(props: { layout: TableLayout; scrolled: Animated.Value | nul
 /** A detail's names stand in from the row's (its box's `ml-5` and `pl-2`): their column gives that up, so its figures stand under the row's. */
 const DETAIL_INSET = 20 + 8;
 
+/** How long a row's detail may take before the row says what it waits for: without a connection it can be a minute. */
+const DETAIL_SLOW_MS = 3_000;
+
+/** A row's detail being read: a spinner, then with words. */
+function DetailWaits() {
+    const say = useSay();
+    const [slow, setSlow] = useState(false);
+    useEffect(() => {
+        const timer = setTimeout(() => setSlow(true), DETAIL_SLOW_MS);
+        return () => clearTimeout(timer);
+    }, []);
+    return (
+        <View className="flex-row items-center gap-2">
+            <ActivityIndicator size="small" />
+            {slow ? (
+                <Text variant="footnote" tone="muted" className="min-w-0 shrink">
+                    {say(dashboards('table.waiting'))}
+                </Text>
+            ) : null}
+        </View>
+    );
+}
+
 function Detail(props: {
     detail: DetailView;
     name: string;
@@ -568,7 +597,7 @@ function Detail(props: {
     if (detail.kind === 'loading') {
         return (
             <DetailNote layout={layout} scrolled={scrolled}>
-                <ActivityIndicator size="small" />
+                <DetailWaits />
             </DetailNote>
         );
     }
@@ -719,7 +748,8 @@ function Table(props: {
     );
     const scrolled = scrolls ? x : null;
     const row = { layout, scrolled };
-    const cells = (of: readonly CellView[]) => of.map((cell, i) => <Cell key={i} cell={cell} width={layout.figure} />);
+    const cells = (of: readonly CellView[], other = false) =>
+        of.map((cell, i) => <Cell key={i} cell={cell} width={layout.figure} other={other} />);
     const grid = (
         <View className="gap-1" style={{ width }}>
             <Line
@@ -753,7 +783,8 @@ function Table(props: {
             {table.rows.map((one) => {
                 const { asks } = one;
                 const spoken = rowSpoken(one, say);
-                const isButton = table.opens || (explain !== null && asks !== null);
+                const opens = table.opens && !one.other;
+                const isButton = opens || (explain !== null && asks !== null);
                 // Names that stay in place cover a part of the row: it would light up beside them only.
                 const pressed = cx((stacked || !scrolls) && 'active:bg-accent');
                 const body = (
@@ -763,12 +794,15 @@ function Table(props: {
                         spoken={isButton ? null : spoken}
                         name={
                             <>
-                                {table.opens ? (
+                                {opens ? (
                                     <AppSymbol
                                         name={one.open ? 'chevron-down' : 'chevron-right'}
                                         size={markSize(fontScale)}
                                         color="muted-foreground"
                                     />
+                                ) : table.opens ? (
+                                    // It opens to nothing; its name stands under the others.
+                                    <View style={{ width: markSize(fontScale) }} />
                                 ) : mark === 0 ? null : asks === null ? (
                                     // Several values together have none; their name stands under the others.
                                     <View style={{ width: mark }} />
@@ -780,17 +814,18 @@ function Table(props: {
                                     partial={one.partial}
                                     variant="subheadline"
                                     unverified={one.unverified}
+                                    {...(one.other ? { other: true } : {})}
                                     whole={stacked}
                                     testID={`dashboard-row-${name}-${one.key}`}
                                 />
                             </>
                         }
-                        figures={cells(one.cells)}
+                        figures={cells(one.cells, one.other)}
                     />
                 );
                 return (
                     <View key={one.key} className="border-b border-border">
-                        {table.opens ? (
+                        {opens ? (
                             <Pressable
                                 testID={`dashboard-row-${name}-${one.key}`}
                                 accessibilityRole="button"
@@ -901,6 +936,11 @@ function Table(props: {
                 </View>
             ) : (
                 grid
+            )}
+            {table.limited === null ? null : (
+                <Text variant="caption1" tone="muted" testID={`dashboard-table-${name}-limited`}>
+                    {say(table.limited)}
+                </Text>
             )}
             {table.truncated === null ? null : (
                 <Text variant="caption1" tone="muted">
