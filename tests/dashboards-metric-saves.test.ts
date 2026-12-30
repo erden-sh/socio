@@ -17,6 +17,7 @@ import {
 import { usesMetrics } from '@socio/shared/dashboards/metric-refs';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 
+import { dataReads } from '../src/server/dashboards/agent-read.js';
 import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboards.js';
 import { Dashboards } from '../src/server/dashboards/service.js';
 import type { DataReader, DataWriter } from '../src/server/dataspace/contract.js';
@@ -41,11 +42,13 @@ afterEach(async () => {
 
 async function fixture(rows: Json[] = []) {
     const f = await metricsWorld(cleanup, rows);
+    /** Who may change what is in the Space. */
+    const editors = new Set(['alice', 'bob']);
     /** Whether the server has metrics, and who doesn't. */
     const flag = { on: true, without: [] as string[] };
     const service: Dashboards = new Dashboards({
         repo: new SqliteDashboards(sqliteData(f.db)),
-        spaces: { spaces: () => [], readsSpace: () => true, editsSpace: () => true },
+        spaces: { spaces: () => [], readsSpace: () => true, editsSpace: (userId) => editors.has(userId) },
         specs: f.specs,
         metrics: {
             on: (userId) => flag.on && !flag.without.includes(userId),
@@ -58,7 +61,7 @@ async function fixture(rows: Json[] = []) {
     f.draftDashboards.of = (...asked) => service.draftsOver(...asked);
     /** What the server keeps beside a dashboard. */
     const ids = () => f.db.prepare('SELECT metric, version, versionId FROM dashboard_metrics ORDER BY metric').all();
-    return { ...f, dashboards: service, flag, ids };
+    return { ...f, dashboards: service, flag, editors, ids };
 }
 type World = Awaited<ReturnType<typeof fixture>>;
 
@@ -921,6 +924,10 @@ it('tells the owner and admins which of its metrics aren’t recorded any more, 
     expect(await bobs()).not.toHaveProperty('unrecorded');
     f.admins.add('bob');
     expect((await bobs()).unrecorded).toEqual(told);
+    // That it is a level, and why it stopped, says something of data an admin can't read.
+    await f.share(f.sales, false);
+    expect(await bobs()).not.toHaveProperty('unrecorded');
+    expect((await shown(f, saved)).metrics!.unrecorded).toEqual(told);
     f.flag.on = false;
     expect(await shown(f, saved)).not.toHaveProperty('metrics');
 });
@@ -1108,6 +1115,70 @@ describe('someone who can open it but not read its metrics’ data', () => {
         );
         expect(alices.metrics!.names.refunds).toMatchObject({ reads: true, unit: { currency: 'USD' } });
         expect(JSON.stringify(alices.definition)).toContain(f.ledger);
+    });
+
+    it('isn’t told how the dashboard narrows and splits such a metric either, unless they may change it', async () => {
+        const f = await world();
+        const west = { field: 'region', op: 'is', value: 'West' };
+        const table = (metric: string) => ({
+            type: 'table',
+            title: 'By place',
+            query: {
+                metric,
+                window: 'this_month',
+                groupBy: ['region'],
+                filter: west,
+                sort: [{ field: 'region', dir: 'asc' }],
+            },
+            label: { column: 'region', label: 'Place' },
+            columns: [{ column: metric }],
+            detail: {
+                query: { metric, window: 'this_month', groupBy: ['region'], filter: west },
+                label: { column: 'region', label: 'Place' },
+            },
+        });
+        const saved = await create(
+            f,
+            dashboard(
+                { theirs: table('refunds'), ours: table('gross_sales') },
+                { metrics: { refunds: { version: 1 }, gross_sales: { version: 1 } } },
+            ),
+        );
+        goLive(f, saved);
+        const { id } = saved.dashboard;
+        const seen = async (who: string, whole: boolean) => {
+            const { answer } = await f.dashboards.read(who, id);
+            const { definition } = await f.dashboards.shown(who, answer.dashboard, whole);
+            return (definition as { blocks: Record<string, unknown> }).blocks;
+        };
+        const agents = async (who: string) => {
+            const reads = dataReads({ specs: f.specs, dashboards: f.dashboards });
+            const answer = await reads.readDashboard({ kind: 'user', userId: who, agent: true }, id);
+            return (answer as { definition: { blocks: Record<string, unknown> } }).definition.blocks;
+        };
+        f.editors.delete('bob');
+        for (const blocks of [await seen('bob', false), await seen('bob', true), await agents('bob')]) {
+            expect(JSON.stringify(blocks.theirs)).not.toMatch(/region|West/);
+            // Still a block every client can draw, with its author's own words.
+            expect(blocks.theirs).toMatchObject({
+                title: 'By place',
+                label: { column: 'split_1', label: 'Place' },
+                detail: { label: { column: 'split_1' } },
+            });
+            // What he reads the data of is as it was.
+            expect(blocks.ours).toMatchObject({ label: { column: 'region' }, query: { filter: west } });
+        }
+        expect(
+            readDashboardDefinition(
+                (await f.dashboards.shown('bob', (await f.dashboards.read('bob', id)).answer.dashboard, false))
+                    .definition,
+            )!.blocks.theirs,
+        ).toMatchObject({ type: 'table' });
+        // Whoever may change it gets it as it was saved: saving less would lose the rest.
+        f.editors.add('bob');
+        expect((await seen('bob', true)).theirs).toEqual(table('refunds'));
+        expect((await agents('bob')).theirs).toEqual(table('refunds'));
+        expect(JSON.stringify((await seen('bob', false)).theirs)).not.toMatch(/region|West/);
     });
 
     it('sees a metric through a dashboard only while it is published, there, and theirs to open', async () => {
