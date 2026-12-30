@@ -76,6 +76,9 @@ const VALUES: Record<string, unknown> = {
     whole: '$20',
     from: Date.UTC(2026, 0, 1, 12),
     to: Date.UTC(2026, 2, 31, 12),
+    missing: ['Sep 2026'],
+    figure: '168',
+    day: 'November 27',
 };
 
 /** Every leaf key said as it is, with every value: a plural form or context reads as its own key. */
