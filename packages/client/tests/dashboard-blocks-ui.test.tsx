@@ -682,6 +682,73 @@ describe('charts', () => {
         }
     });
 
+    /** The two largest regions of four, with or without one row for the others. */
+    const firstTwo = (others: boolean) =>
+        result(
+            [
+                { name: 'region', kind: 'text', role: 'group' },
+                { name: 'net', measure: 'net', kind: 'number', role: 'measure' },
+            ],
+            [
+                { values: { region: 'North', net: 6 } },
+                { values: { region: 'South', net: 3 } },
+                ...(others ? [{ values: { region: null, net: 4 }, other: true as const }] : []),
+            ],
+            { limited: { groups: 2, of: 4 }, totals: { net: 13 } },
+        );
+    const chart = { title: 'Net', x: 'region', xLabel: 'Region', series: [{ column: 'net', label: 'Net' }] };
+    const limitedNote = (view: HTMLElement) => view.querySelector('[data-slot="block-limited"]')?.textContent;
+
+    it('draws the others in their own gray, names them in the legend, and leaves a line before them', () => {
+        const view = render(<BarChart {...chart} result={firstTwo(true)} />);
+        const fills = [...view.querySelectorAll<SVGPathElement>('.marks path')].map(
+            (bar) => /-([rs]\d)/.exec(bar.style.fill)?.[1],
+        );
+        expect(fills).toEqual(['s0', 's0', 'r0']);
+        expect([...view.querySelectorAll('.chart-legend li')].map((one) => one.textContent)).toEqual([
+            'Net',
+            'Other values',
+        ]);
+        render(<LineChart {...chart} result={firstTwo(true)} />);
+        expect(view.querySelector('.marks path.line')!.getAttribute('d')!.match(/[ML]/g)).toEqual(['M', 'L']);
+        expect(view.querySelectorAll('.marks circle.lone')).toHaveLength(1);
+        render(<BarChart {...chart} result={firstTwo(false)} />);
+        expect(view.querySelectorAll('.chart-legend li')).toHaveLength(1);
+    });
+
+    it('says how many groups it shows only where the others aren’t a row', () => {
+        const table = (others: boolean) => (
+            <DataTable
+                title="Net"
+                result={firstTwo(others)}
+                label={{ column: 'region', label: 'Region' }}
+                columns={[{ column: 'net', label: 'Net' }]}
+                loadDetail={async () => firstTwo(false)}
+            />
+        );
+        const withTotal = '2 of 4 shown. The total counts all 4.';
+        const view = render(table(false));
+        expect(limitedNote(view)).toBe(withTotal);
+        // A chart has no total; its table does.
+        render(<BarChart {...chart} result={firstTwo(false)} />);
+        expect(limitedNote(view)).toBe('2 of 4 shown');
+        act(() => view.querySelectorAll<HTMLButtonElement>('.block-switch button')[1]!.click());
+        expect(limitedNote(view)).toBe(withTotal);
+        render(<BarChart key="none" {...chart} view="table" result={{ ...firstTwo(false), totals: null }} />);
+        expect(limitedNote(view)).toBe('2 of 4 shown');
+        render(<BarChart {...chart} result={firstTwo(true)} />);
+        expect(limitedNote(view)).toBeUndefined();
+        render(table(true));
+        expect(limitedNote(view)).toBeUndefined();
+        // The others open to nothing: no button on their row.
+        const rows = [...view.querySelectorAll('tbody tr:not([data-total])')];
+        expect(rows.map((row) => [row.querySelector('th')!.textContent, !!row.querySelector('.block-fold')])).toEqual([
+            ['North', true],
+            ['South', true],
+            ['Other values', false],
+        ]);
+    });
+
     it('says a choice’s label, a person’s name and "No value", in tables, their details and charts', async () => {
         const net = { name: 'net', measure: 'net', kind: 'number', role: 'measure' } as const;
         const options = [{ id: 'north', label: 'North' }];

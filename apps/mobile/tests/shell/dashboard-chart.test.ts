@@ -12,7 +12,9 @@ import {
     columnAt,
     COMPARISON_DASH,
     DASHBOARD_CHART_HEIGHT,
+    labelWidth,
     scaleFraction,
+    REST_COLORS,
     seriesLook,
     sparkGeometry,
     STATUS_COLORS,
@@ -54,6 +56,7 @@ describe('the chart’s colors', () => {
     it('are the web’s chart colors, light and dark', () => {
         for (const scheme of ['light', 'dark'] as const) {
             expect(CHART_COLORS[scheme]).toEqual([1, 2, 3, 4, 5].map((n) => cssVar(`chart-${n}`, scheme === 'dark')));
+            expect(REST_COLORS[scheme]).toBe(cssVar('chart-rest', scheme === 'dark'));
         }
     });
 
@@ -75,6 +78,57 @@ describe('the chart’s colors', () => {
         expect(looks.map((look) => look.dash)).toEqual([undefined, '6 3', '1.5 3', '8 3 2 3', '3 3', '10 4']);
         expect(COMPARISON_DASH).toBe('4 4');
     });
+});
+
+/** How wide a browser draws each at 10px, in Roboto or Arial, whichever is wider. */
+const MEASURED: Record<string, number> = {
+    ...{ 'WORLDWIDE WHO…': 100.6, 'QUOGUE HOUSING': 93.9, MMMMMMMMMMMMMM: 124.5, 'www.example.co': 75.1 },
+    ...{ 'Other values': 56.7, 'Cedar Supply': 60.6, '@home #1 100%': 77.5, 'illicit filling': 48.1 },
+    ...{ 'Jan 2026': 41.2, 'Nov 28*': 35.6, '12/31–1/6': 44.5, 東京支店: 40, 'Ωmega Жук': 53.8 },
+};
+
+it('keeps a chart’s names whole at its edges and apart, however wide their letters are', () => {
+    for (const [text, width] of Object.entries(MEASURED)) {
+        expect(labelWidth(text), text).toBeGreaterThanOrEqual(width);
+    }
+    const drawn = (names: string[], width: number, partial = names.map(() => false)) => {
+        const values = names.map(() => 1);
+        const model = { labels: names, partial, series: [{ label: 'Net', values }], column: undefined };
+        return chartGeometry(model as unknown as Parameters<typeof chartGeometry>[0], 'bar', false, width).labels;
+    };
+    const wide = ['WORLDWIDE WHOLESALE', 'Cedar Supply', 'QUOGUE HOUSING', 'Other values'];
+    for (const width of [200, 280, 360, 700]) {
+        for (const names of [wide, [...wide].reverse(), ['MMMMMMMMMMMMMM', '東京支店', 'WORLDWIDE WHOLESALE']]) {
+            const labels = drawn(names, width);
+            expect(labels.length).toBeGreaterThan(0);
+            let end = 0;
+            for (const { x, text } of labels) {
+                expect(x - MEASURED[text]! / 2, `${text} at ${width}`).toBeGreaterThanOrEqual(end);
+                end = x + MEASURED[text]! / 2;
+            }
+            expect(end).toBeLessThanOrEqual(width);
+        }
+    }
+    // A name wider than the whole chart says as much as fits, and is still marked as not whole.
+    const [only] = drawn(['MMMMMMMMMMMMMM'], 100, [true]);
+    expect(only!.text).toMatch(/^M+…\*$/);
+    expect(labelWidth(only!.text)).toBeLessThanOrEqual(100);
+    // Short ones stand under their columns.
+    const [first, second] = drawn(['N', 'S'], 200);
+    expect(second!.x - first!.x).toBeCloseTo((200 - 8 - 48) / 2);
+});
+
+it('draws several values together apart: a bar that says so, and a dot that no line reaches', () => {
+    const values = [5, 3, 4];
+    const model = {
+        ...{ labels: ['North', 'South', 'Other values'], partial: [false, false, false], others: [false, false, true] },
+        ...{ series: [{ label: 'Net', values }], comparison: { label: 'Before', values }, column: undefined },
+    } as unknown as Parameters<typeof chartGeometry>[0];
+    expect(chartGeometry(model, 'bar', false, 360).bars.map(({ other }) => other)).toEqual([false, false, true]);
+    const { lines, comparison } = chartGeometry(model, 'line', false, 360);
+    expect(lines[0]!.path.match(/[ML]/g)).toEqual(['M', 'L']);
+    expect([lines[0]!.dots.length, lines[0]!.rest.length]).toEqual([0, 1]);
+    expect(comparison).toMatchObject({ kind: 'line', dots: lines[0]!.rest });
 });
 
 describe('the chart’s geometry', () => {

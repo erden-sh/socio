@@ -6,7 +6,7 @@ import { BLOCK_STEPS, barPath, niceTicks, PAGE_STEPS } from '@socio/shared/dashb
 import { numberFormat } from '@socio/shared/locale';
 import type { OpsBucket } from '@socio/shared/operations/operations';
 
-import { COMPARISON_DASH, PatternDefs, seriesFill, seriesStroke, lineDash } from './patterns';
+import { COMPARISON_DASH, PatternDefs, REST_COLOR, seriesFill, seriesStroke, lineDash } from './patterns';
 
 import { useInlinedOrOnDemand } from '@/i18n/on-demand';
 import './series-chart.css';
@@ -203,6 +203,12 @@ export function SeriesChart(props: PointsProps | ModelProps) {
     const comparison = block ? props.model.comparison : undefined;
     const labels = block ? props.model.labels : props.points.map((point) => point.label);
     const partial = block ? props.model.partial : [];
+    const others = block ? props.model.others : undefined;
+    /** What a line goes through: several values together are no next point of it, but a dot of their own. */
+    const lined = (points: readonly (number | null)[]) =>
+        others ? points.map((value, i) => (others[i] ? null : value)) : points;
+    const together = (points: readonly (number | null)[]) =>
+        others ? points.flatMap((value, i) => (others[i] && value != null ? [{ i, value }] : [])) : [];
     const count = labels.length;
     // A refreshed answer can have fewer columns than the one a tooltip was open on.
     if (active !== null && active >= count) {
@@ -458,7 +464,7 @@ export function SeriesChart(props: PointsProps | ModelProps) {
                 step(event.key);
             }}
         >
-            {block && <PatternDefs id={id} />}
+            {block && <PatternDefs id={id} rest={!!others} />}
             {block && active !== null && kind === 'bar' && (
                 <rect
                     className="hover-band"
@@ -543,9 +549,8 @@ export function SeriesChart(props: PointsProps | ModelProps) {
                                   } else {
                                       d = barPath(bx, zero, sy(v), barWidth, 2);
                                   }
-                                  marks.push(
-                                      <path key={si} d={d} style={{ fill: seriesFill(id, si) }} data-series={si} />,
-                                  );
+                                  const fill = seriesFill(id, si, others?.[i]);
+                                  marks.push(<path key={si} d={d} style={{ fill }} data-series={si} />);
                                   if (partial[i]) {
                                       marks.push(
                                           <path
@@ -606,10 +611,13 @@ export function SeriesChart(props: PointsProps | ModelProps) {
                         <>
                             <path
                                 className="line comparison"
-                                d={linePath(comparison.values, false)}
+                                d={linePath(lined(comparison.values), false)}
                                 style={{ strokeDasharray: COMPARISON_DASH }}
                             />
-                            {isolated(comparison.values).map((i) => (
+                            {[
+                                ...isolated(lined(comparison.values)),
+                                ...together(comparison.values).map(({ i }) => i),
+                            ].map((i) => (
                                 <circle
                                     key={i}
                                     className="lone comparison"
@@ -621,18 +629,22 @@ export function SeriesChart(props: PointsProps | ModelProps) {
                         </>
                     )}
                     {block && series.length === 1 && (
-                        <path className="wash" d={areaPath(series[0]!.values)} style={{ fill: seriesStroke(0) }} />
+                        <path
+                            className="wash"
+                            d={areaPath(lined(series[0]!.values))}
+                            style={{ fill: seriesStroke(0) }}
+                        />
                     )}
                     {series.map((s, si) => (
                         <g key={si}>
                             <path
                                 className="line"
-                                d={linePath(s.values, block)}
+                                d={linePath(lined(s.values), block)}
                                 style={block ? { stroke: seriesStroke(si), strokeDasharray: lineDash(si) } : undefined}
                             />
                             {block &&
-                                isolated(s.values).map((i) =>
-                                    i === s.values.findLastIndex((value) => value !== null) ? null : (
+                                isolated(lined(s.values)).map((i) =>
+                                    i === lined(s.values).findLastIndex((value) => value !== null) ? null : (
                                         <circle
                                             key={`lone-${i}`}
                                             className="lone"
@@ -643,9 +655,19 @@ export function SeriesChart(props: PointsProps | ModelProps) {
                                         />
                                     ),
                                 )}
+                            {together(s.values).map(({ i, value }) => (
+                                <circle
+                                    key={`rest-${i}`}
+                                    className="lone"
+                                    cx={cx(i)}
+                                    cy={sy(value)}
+                                    r={3.5}
+                                    style={{ fill: REST_COLOR }}
+                                />
+                            ))}
                             {block &&
-                                s.values.map((value, i) => {
-                                    const previous = s.values[i - 1];
+                                lined(s.values).map((value, i, points) => {
+                                    const previous = points[i - 1];
                                     return partial[i] && i > 0 && value !== null && previous != null ? (
                                         <path
                                             key={i}
@@ -659,7 +681,7 @@ export function SeriesChart(props: PointsProps | ModelProps) {
                     ))}
                     {block
                         ? series.map((s, si) => {
-                              const last = s.values.findLastIndex((value) => value !== null);
+                              const last = lined(s.values).findLastIndex((value) => value !== null);
                               const value = s.values[last];
                               return last < 0 || value === null || value === undefined ? null : (
                                   <g key={si} className="end">
@@ -688,7 +710,7 @@ export function SeriesChart(props: PointsProps | ModelProps) {
                                     cx={cx(active)}
                                     cy={sy(value)}
                                     r={5}
-                                    style={{ fill: seriesStroke(si) }}
+                                    style={{ fill: others?.[active] ? REST_COLOR : seriesStroke(si) }}
                                 />
                             );
                         })}
@@ -888,7 +910,14 @@ function BlockTooltip({
                         style={
                             row.slot === 'total'
                                 ? undefined
-                                : { background: row.slot === 'comparison' ? 'var(--chart-5)' : seriesStroke(row.slot) }
+                                : {
+                                      background:
+                                          row.slot === 'comparison'
+                                              ? 'var(--chart-5)'
+                                              : model.others?.[index]
+                                                ? REST_COLOR
+                                                : seriesStroke(row.slot),
+                                  }
                         }
                     />
                     <span>{row.label}</span>

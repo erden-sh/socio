@@ -236,6 +236,31 @@ describe('the catalog', () => {
         expect(Object.keys(us.resources)).toEqual(['es-419', 'en-US']);
     });
 
+    it('gives a tab from v0.81.0 the words of a renamed namespace by its old name', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'socio-i18n-build-'));
+        cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+        const words = { 'settings.vault': { title: 'Title' }, 'errors.workspace-vault': { limit: 'Too many.' } };
+        const built = buildCatalog({ 'en-US': words }, '9.9.9');
+        for (const file of built.files) {
+            mkdirSync(join(dir, file.locale), { recursive: true });
+            writeFileSync(join(dir, file.locale, `${file.ns}.${file.hash}.json`), file.text);
+        }
+        writeFileSync(join(dir, 'manifest.json'), JSON.stringify(built.manifest));
+        const loaded = loadI18nCatalog({ buildDir: dir, release: 'ignored' });
+        const server = new Hono().route('/i18n', i18nRoutes(loaded));
+        const { locales } = await (await server.request('/i18n/manifest.json')).json();
+        for (const [now, old] of [
+            ['settings.vault', 'settings.secrets'],
+            ['errors.workspace-vault', 'errors.workspace-secrets'],
+        ] as const) {
+            // What it asks the manifest for, or already knows the address of, and what the page's data brings.
+            expect(locales['en-US'].ns[old]).toEqual(locales['en-US'].ns[now]);
+            const file = await server.request(`/i18n/en-US/${old}.${locales['en-US'].ns[old].hash}.json`);
+            expect(await file.json()).toEqual(words[now]);
+            expect(loaded.page({}, [now]).resources['en-US']).toEqual({ [now]: words[now], [old]: words[now] });
+        }
+    });
+
     it('never picks a locale under the coverage gate, from a browser, a cookie or a preference', () => {
         const loaded = catalog();
         expect(loaded.manifest().locales['pt-BR']!.coverage).toBeGreaterThan(0);
