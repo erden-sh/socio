@@ -19,9 +19,11 @@ export interface Asked {
     /** Those they read, the one they want most first. */
     languages?: readonly string[];
     word?: WriteErdenWordBody;
+    /** The files as they were when the `word` was read. */
+    seen?: Record<string, string>;
 }
 
-function answerTo({ files, addresses, names, languages, word }: Asked) {
+function answerTo({ files, addresses, names, languages, word, seen }: Asked) {
     const began = (file: string) => void process.send!({ file });
     if (addresses) {
         return [...placesIn(files, new Set(addresses), began)];
@@ -30,7 +32,7 @@ function answerTo({ files, addresses, names, languages, word }: Asked) {
         return [...namesIn(files, new Set(names), began)];
     }
     if (word) {
-        return writeWord(files, word, languages ?? [], began);
+        return writeWord(files, word, languages ?? [], began, seen);
     }
     if (languages) {
         return wordsOf(files, languages, began);

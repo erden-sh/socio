@@ -171,13 +171,18 @@ function writeText(
     iri: string,
     says: string,
     { was, now }: { was: { text: string; lang?: string | undefined } | null; now: string },
+    /** The one that showed when they read it. */
+    opened: Said | undefined,
     languages: readonly string[],
     language: string,
 ): { file: string; text: string } | Exclude<WordsWritten, { files: unknown }> {
     const texts = textsOf(readings, iri, says);
-    // The one the reader sees, as it is now. Another file may still say what it said.
+    // The one that shows now has to be the one they read: another file may say the same.
     const shown = chosen(texts, languages);
-    if (shown?.text !== was?.text || (shown?.lang ?? '') !== (was?.lang ?? '')) {
+    const same = [shown, opened].every(
+        (one) => one?.text === was?.text && (one?.lang ?? '') === (was?.lang ?? '') && one?.file === opened?.file,
+    );
+    if (!same) {
         return { refused: 'changed' };
     }
     const write = (file: string, before: Read, text: string, wanted: Quad, removed: boolean, line?: number) => {
@@ -259,16 +264,25 @@ const eolOf = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n');
  */
 export function writeWord(
     files: Readonly<Record<string, string>>,
-    { iri, ...change }: WriteErdenWordBody,
+    { iri, ...change }: Omit<WriteErdenWordBody, 'revision'>,
     languages: readonly string[],
     began: (file: string) => void = () => {},
+    /** The files as they were in the revision they read. */
+    seen: Readonly<Record<string, string>> = files,
 ): WordsWritten {
     const all = { ...files };
-    const readings = new Map<string, Read>();
-    for (const file of erdenFilesInOrder(files).filter((name) => !name.endsWith(ERDEN_SHAPES_SUFFIX))) {
-        began(file);
-        readings.set(file, read(files[file]!));
-    }
+    const readAll = (these: Readonly<Record<string, string>>, known?: ReadonlyMap<string, Read>) =>
+        new Map(
+            erdenFilesInOrder(these)
+                .filter((name) => !name.endsWith(ERDEN_SHAPES_SUFFIX))
+                .map((file) => {
+                    const same = these[file] === files[file] ? known?.get(file) : undefined;
+                    began(file);
+                    return [file, same ?? read(these[file]!)] as const;
+                }),
+        );
+    const readings = readAll(files);
+    const before = seen === files ? new Map(readings) : readAll(seen, readings);
     const changed: Record<string, string> = {};
     for (const part of ['label', 'meaning'] as const) {
         const asked = change[part];
@@ -277,7 +291,16 @@ export function writeWord(
         }
         const beside = chosen(textsOf(readings, iri, SAYS[part === 'label' ? 'meaning' : 'label']), languages);
         const language = beside ? (beside.lang ?? '') : (languages[0]?.split('-')[0] ?? '');
-        const written = writeText(all, readings, iri, SAYS[part], asked, languages, language);
+        const written = writeText(
+            all,
+            readings,
+            iri,
+            SAYS[part],
+            asked,
+            chosen(textsOf(before, iri, SAYS[part]), languages),
+            languages,
+            language,
+        );
         if ('refused' in written) {
             return written;
         }
