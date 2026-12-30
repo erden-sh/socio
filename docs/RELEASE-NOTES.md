@@ -29,9 +29,44 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Summary
+
+Dashboards and views that count by a date and time load several times faster. Publishing a dashboard now asks first and says who will see it, the date range offers this and last quarter, and a plugin's good backup is no longer turned down on a busy server.
+
+- Dashboards and views that count by a date and time load several times faster
+- Publishing a dashboard asks first, and says who will see it (analytics-1)
+- "This quarter" and "Last quarter" in the dashboard's date range
+- A plugin's good backup is no longer refused on a busy server (socio-174)
+
+### New
+
+- **"This quarter" and "Last quarter" in the dashboard's date range**: they're calendar quarters, with their days beside them.
+
 ### Changed
 
 - **Publishing a dashboard asks first**: it says how many other people will see it, and how many of them can’t read all of its data. A dashboard with checks opens a page instead, **Review and publish**, which runs them and says which have to pass. If someone changed the dashboard meanwhile, nothing is published, and the page shows what changed. (analytics-1)
+
+### Fixed
+
+- **Dashboards and views that count by a date and time load several times faster.** With 50,000 rows, a total by day took about 5 seconds and now takes less than one, so fewer blocks say that they took too long.
+
+- **A daily chart over a long date range no longer ends silently after 500 days.** Beyond 400 days, it says that there are too many days for the chart and asks for a shorter range.
+
+- **Sharing, publishing and unsharing a dashboard count only the people who can really see it.** The dialogs said "everyone else in the Space", even when some of its people have no dashboards.
+
+- **A table row opened on a dashboard left open past midnight shows the rows for the days on the page.** It used the new day's dates, so the rows could differ from the figure. If the page is more than seven days old, it first loads its figures again.
+
+- **A check over data you can't read no longer says "Covers all dates".** It says only that you don't have access to its data.
+
+- **Dashboards in a plugin's page: a table row now opens for the same dates as its table,** also when the page was left open past midnight. Plugins get this once they're rebuilt with the new `@socio/plugin-ui`.
+
+- **A plugin's backup is no longer refused now and then for no reason.** On a busy server, Socio could stop reading a file of the backup before its first byte, and then turned the whole backup down as too short. (socio-174)
+
+### Upgrading
+
+- Dashboards 5 adds one empty column, `keptFrom`, to `dashboard_state`. It applies by itself at start, and v0.80.0 never reads or writes it, so v0.80.0 can run alongside during the upgrade and a rollback is safe. No settings to add or change.
+
+- Metrics and Erden projects are still in development: leave `metrics` and `erden-projects` off.
 
 ## v0.80.0 (2026-12-29)
 
