@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 
@@ -56,6 +56,8 @@ const movedTo = (definition: Written, versions: Record<string, number>): Written
 export function useMoveVersions(
     dashboard: Dashboard | undefined,
     compared: Readonly<Record<string, Compared>>,
+    /** Its signal ends when the page shows something else (`CompareVersions`), or is left. */
+    showing: RefObject<AbortController | undefined>,
     reload: () => Promise<void>,
 ) {
     const { t } = useTranslation(['dashboards.newer']);
@@ -76,14 +78,6 @@ export function useMoveVersions(
     }>();
     const [busy, setBusy] = useState(false);
     const alert = useRef<HTMLDivElement>(null);
-    /** The page was left: what is answered after that takes nobody anywhere. */
-    const left = useRef(false);
-    useEffect(() => {
-        left.current = false;
-        return () => {
-            left.current = true;
-        };
-    }, []);
 
     /** What a save of it would say; nothing when that can't be told now: then the save does. */
     const problemsOf = useCallback(
@@ -102,6 +96,8 @@ export function useMoveVersions(
     useEffect(() => {
         setTicked(new Set());
         setStuck([]);
+        // What was refused is of what they had ticked; that the page is another now stays said.
+        setRefused((was) => (was?.refreshed ? was : undefined));
         if (!written || newest === '{}') {
             return;
         }
@@ -163,6 +159,7 @@ export function useMoveVersions(
     };
     const save = async () => {
         const path = `/dashboards/${encodeURIComponent(id!)}`;
+        const { signal } = showing.current!;
         setBusy(true);
         setRefused(undefined);
         const answer = await send<DashboardResponse>(`${path}?${DASHBOARD_EDIT_FORM}`, 'PUT', {
@@ -172,14 +169,16 @@ export function useMoveVersions(
         if (answer.ok) {
             postWrite(path);
             toast.success(t('dashboards.newer:saved'));
-            if (!left.current) {
+            if (!showing.current!.signal.aborted) {
                 await navigate(path);
             }
             return;
         }
         const { checks, problems, error } = answer;
-        if (left.current) {
+        if (signal.aborted) {
+            // Its reasons are of what the page showed then.
             toast.error(errorText(error, t('dashboards.newer:save-error')));
+            setBusy(false);
             return;
         }
         if ('code' in error && error.code === DASHBOARD_ROUTE_CODES.conflict) {
