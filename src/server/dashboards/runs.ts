@@ -44,7 +44,6 @@ import {
 } from '@socio/shared/dashboards/resolve';
 import { autoStep, isAutoStep, MAX_POINTS } from '@socio/shared/dashboards/steps';
 import {
-    addDays,
     bucketCuts,
     bucketEnd,
     bucketsOf,
@@ -89,6 +88,8 @@ type Answer = Answered | NotRun;
 export interface RunHow {
     fresh: boolean;
     at: number;
+    /** What time it is, when `at` is an earlier one: the answer asked about was drawn then. */
+    now?: number;
     /** The request: when it is abandoned, its queries stop. */
     signal?: AbortSignal | undefined;
 }
@@ -295,34 +296,7 @@ function datesOf(
         return undefined;
     }
     const { window, timeZone } = resolved.spec;
-    const { asOf } = resolved;
-    return { window, timeZone: (timeZone && ianaTimeZone(timeZone)) || 'UTC', ...(asOf ? { asOf } : {}) };
-}
-
-/**
- * The day a block's answer over the dates `range` was drawn on: undefined for today, null when
- * its window has those dates on no day it could have been drawn. A window ends on its day, or the day before.
- */
-export function dayShown(
-    def: ReadDefinition,
-    plans: MetricRuns | undefined,
-    { block, range }: { block: string; range: ClosedRange },
-    values: ParamValues,
-    ctx: ResolveContext,
-): string | null | undefined {
-    const source = blockSource(def as DashboardDefinition, block);
-    const plan = source && plans?.get(source.block);
-    const { reads, dated } =
-        plan && 'reads' in plan ? plan : { reads: source ? [{ query: source.query }] : [], dated: undefined };
-    const dates = reads.length ? datesOf(def, { reads, dated } as MetricPlan, values, ctx) : undefined;
-    if (!dates) {
-        return null;
-    }
-    const today = todayIn(dates.timeZone, ctx.at ?? Date.now());
-    const day = [today, range.to, addDays(range.to, 1)].find(
-        (one) => one <= today && isDeepStrictEqual(windowRange(dates.window, one), { from: range.from, to: range.to }),
-    );
-    return day === today ? undefined : (day ?? null);
+    return { window, timeZone: (timeZone && ianaTimeZone(timeZone)) || 'UTC' };
 }
 
 /** Why a block's named step has no answer over the range its reader chose: more points than it draws. */
@@ -387,12 +361,20 @@ export function steppedPlans(
     );
 }
 
+/**
+ * Whether the day has changed since the answer asked about was drawn, in the block's zone or in the
+ * one levels are recorded in: a level that was today's is then what was recorded, never its table's.
+ */
+const dayOver = ({ at, now }: Pick<RunHow, 'at' | 'now'>, ...zones: string[]) =>
+    now !== undefined && zones.some((zone) => todayIn(zone, at) !== todayIn(zone, now));
+
 /** What `plan` is compared with; undefined for nothing, or for dates that haven't started. */
 function earlierOf({ compare, bucket }: MetricPlan, dates: BlockDates | undefined, at: number): Earlier | undefined {
     if (!compare || !dates) {
         return undefined;
     }
-    const { window, today } = dates.asOf ?? { window: dates.window, today: todayIn(dates.timeZone, at) };
+    const { window, timeZone } = dates;
+    const today = todayIn(timeZone, at);
     const range = comparedRange(window, compare, today);
     return range
         ? {
@@ -977,8 +959,8 @@ export class DashboardRuns {
         const dates = datesOf(def, plan, values, ctx);
         const earlier = opened ? opened.earlier : earlierOf(plan, dates, how.at);
         const { levels } = this.ports;
-        const block =
-            dates && levels ? levelBlock(plan, dates, ctx.workspaceTimeZone, how.at, opened?.onDates) : undefined;
+        const onlyPast = opened?.onDates || (!!dates && dayOver(how, dates.timeZone, ctx.workspaceTimeZone));
+        const block = dates && levels ? levelBlock(plan, dates, ctx.workspaceTimeZone, how.at, onlyPast) : undefined;
         const asked = opened && plan.dated ? { ...plan, dated: { ...plan.dated, filtered: true as const } } : plan;
         const own = plan.reads.length;
         const reads = readsOf(plan, earlier, opened?.ranges).map(({ query, scope }, i): Read => {
@@ -997,8 +979,7 @@ export class DashboardRuns {
                 return now;
             }
             const one = { read, use: plan.uses[i % own]! };
-            return (free) =>
-                readLevel(levels!, who, asked, one, block, range, opened?.onDates ? undefined : () => now(free));
+            return (free) => readLevel(levels!, who, asked, one, block, range, onlyPast ? undefined : () => now(free));
         });
         return { reads, earlier, choices: () => block?.choices };
     }
@@ -1014,7 +995,7 @@ export class DashboardRuns {
         plan: MetricRun,
         values: ParamValues,
         ctx: ResolveContext,
-        at: number,
+        how: Pick<RunHow, 'at' | 'now'>,
         days?: ClosedRange,
     ): ReadonlyMap<number, Read> {
         const { bucket: _, compare: _c, ...rest } = plan;
@@ -1022,7 +1003,8 @@ export class DashboardRuns {
         const { levels } = this.ports;
         const all = plan.dated && datesOf(def, plan, values, ctx);
         const dates = all && days ? { ...all, window: { between: [days.from, days.to] as [string, string] } } : all;
-        const block = dates && levels ? levelBlock(whole, dates, ctx.workspaceTimeZone, at) : undefined;
+        const over = !!dates && dayOver(how, dates.timeZone, ctx.workspaceTimeZone);
+        const block = dates && levels ? levelBlock(whole, dates, ctx.workspaceTimeZone, how.at, over) : undefined;
         return new Map(
             plan.reads.flatMap((read, i): Array<[number, Read]> => {
                 const of = { read, use: plan.uses[i]! };

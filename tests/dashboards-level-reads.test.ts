@@ -463,43 +463,62 @@ it('explains a past figure by its sample, to clients that say its day', async ()
     expect(now).not.toHaveProperty('recordedZone');
 });
 
-it('explains a level drawn yesterday by what was recorded then, with its day, never by today’s table', async () => {
-    const f = await world();
+it.each([
+    // The day changes for the block and for the records at once; then for the block alone, and for the records alone.
+    { block: 'UTC', recorded: 'UTC', drawn: '2026-12-10T12:00:00Z', asked: '2026-12-11T00:10:00Z' },
+    { block: 'Asia/Tokyo', recorded: 'America/New_York', drawn: '2026-12-10T14:00:00Z', asked: '2026-12-10T16:00:00Z' },
+    { block: 'UTC', recorded: 'America/New_York', drawn: '2026-12-10T03:00:00Z', asked: '2026-12-10T06:00:00Z' },
+])('explains a level of the day before by what was recorded, never by its table: $block, $recorded', async (zones) => {
+    const f = await world(zones.recorded);
+    vi.setSystemTime(Date.parse(zones.drawn));
     const window = { last_n: { count: 30, unit: 'day' } };
-    // Beside a figure with dates, the block's answer has them. Alone, today's level has none to say back.
-    const id = await f.make({ metrics: ['open_orders', 'gross_sales'], window });
-    const alone = await f.make({ ...open, window });
-    const drawn = await f.result(id);
-    expect(drawn).toMatchObject({ totals: { open_orders: 740 }, window: { from: '2026-11-11', to: '2026-12-10' } });
-    expect((await f.result(alone)).window).toBeUndefined();
     const range = { from: '2026-11-11', to: '2026-12-10' };
-    vi.setSystemTime(Date.parse('2026-12-11T00:10:00Z'));
-    /** How often its table was asked for the level, not for the figure beside it. */
+    const more = { timeZone: zones.block };
+    /** How often its table was asked for the level, not for a figure beside it. */
     const reads = () => f.runs.mock.calls.filter((call) => JSON.stringify(call[1]).includes('"name":"open"')).length;
-    const asked = reads();
-    expect(asked).toBeGreaterThan(0);
-    const explained = async (dated = true) =>
-        (
-            await f.dashboards.explain(
-                'alice',
-                id,
-                { block: 'b', metric: 'open_orders', range } as never,
-                undefined,
-                dated,
-            )
-        ).answer;
-    expect(await explained()).toMatchObject({ value: null, empty: 'not_sampled', range });
-    await f.keep('2026-12-10', 735);
-    const recorded = await explained();
-    expect(recorded).toMatchObject({ value: 735, range, reads: [{ recorded: { day: '2026-12-10' } }] });
-    expect(recorded).not.toHaveProperty('asOf');
-    // A client that can't say the day gets no figure of it.
-    expect(await explained(false)).toMatchObject({ status: 'error' });
-    expect(reads()).toBe(asked);
-    // Loaded again, the block is today's.
-    expect((await f.result(id)).totals).toMatchObject({ open_orders: 740 });
-    // Asked about without dates it is today's, and says so.
-    const { answer } = await f.dashboards.explain('alice', alone, { block: 'b', metric: 'open_orders' } as never);
+    // On its own, and beside a figure with dates.
+    for (const query of [
+        { ...open, window },
+        { metrics: ['open_orders', 'gross_sales'], window },
+    ]) {
+        const id = await f.make(query, more);
+        const { at, blocks } = await f.dashboards.run('alice', id, {}, undefined, true);
+        expect((blocks.b as { result: SpecResult }).result.totals).toMatchObject({ open_orders: 740 });
+        vi.setSystemTime(Date.parse(zones.asked));
+        const asked = reads();
+        expect(asked).toBeGreaterThan(0);
+        const body = { block: 'b', metric: 'open_orders', at };
+        const explained = async (dated = true) =>
+            (await f.dashboards.explain('alice', id, body, undefined, dated)).answer;
+        expect(await explained()).toMatchObject({ value: null, empty: 'not_sampled', range });
+        await f.keep('2026-12-10', 735);
+        const recorded = await explained();
+        expect(recorded).toMatchObject({ value: 735, range, reads: [{ recorded: { day: '2026-12-10' } }] });
+        expect(recorded).not.toHaveProperty('asOf');
+        // A client that can't say the day gets no figure of it.
+        expect(await explained(false)).toMatchObject({ status: 'error' });
+        for (const answer of [
+            (await f.dashboards.explainRows('alice', id, body)).answer,
+            (await f.dashboards.explainQuery('alice', id, body)).answer,
+        ]) {
+            expect(answer).toEqual({ status: 'recorded' });
+        }
+        expect(reads()).toBe(asked);
+        // Asked about without the moment it is today's, and says so.
+        expect((await f.dashboards.explain('alice', id, { block: 'b', metric: 'open_orders' })).answer).toMatchObject({
+            value: 740,
+        });
+        f.db.prepare("DELETE FROM metric_samples WHERE day = '2026-12-10'").run();
+        vi.setSystemTime(Date.parse(zones.drawn));
+    }
+});
+
+it('explains a level without any dates as it is now, with today’s day, whenever it was drawn', async () => {
+    const f = await world();
+    const id = await f.make(open);
+    const { at } = await f.dashboards.run('alice', id, {}, undefined, true);
+    vi.setSystemTime(Date.parse('2026-12-11T00:10:00Z'));
+    const { answer } = await f.dashboards.explain('alice', id, { block: 'b', metric: 'open_orders', at });
     expect(answer).toMatchObject({ value: 740, asOf: '2026-12-11' });
 });
 
