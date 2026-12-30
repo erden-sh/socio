@@ -112,6 +112,18 @@ beforeEach(() => {
             }
             case 'PUT /db1':
                 return server.save();
+            case 'PUT /db1/newer': {
+                for (const [metric, version] of Object.entries(body.keep as Record<string, number | null>)) {
+                    const { newer, ...rest } = server.names[metric] as { newer?: { version: number; kept?: true } };
+                    // As the server: a late one never undoes one for a newer version.
+                    const kept = newer && version !== null && (newer.kept || version >= newer.version);
+                    server.names[metric] = {
+                        ...rest,
+                        ...(newer ? { newer: { version: newer.version, ...(kept ? { kept } : {}) } } : {}),
+                    };
+                }
+                return Response.json(dashboard());
+            }
             default:
                 return Response.json(dashboard());
         }
@@ -141,6 +153,7 @@ const open = async (shows = 'What changed') => {
         [
             { path: '/dashboards/:id/compare', element: <CompareVersions id="db1" /> },
             { path: '/dashboards/:id', element: <p>The dashboard</p> },
+            { path: '/elsewhere', element: <p>Elsewhere</p> },
         ],
         { initialEntries: ['/dashboards/db1/compare'] },
     );
@@ -152,6 +165,7 @@ const open = async (shows = 'What changed') => {
         ),
     );
     await until(() => text().includes(shows), shows);
+    return router;
 };
 const button = (name: string) =>
     [...host.querySelectorAll('button')].find((one) => one.textContent === name || one.ariaLabel === name)!;
@@ -305,6 +319,55 @@ it('says what is there now when a newer version came before they kept theirs', a
     expect(button('Keep version 2 of Net sales')).toBeDefined();
 });
 
+it('compares again when the dashboard was saved, or another metric published, by the time they kept theirs', async () => {
+    server.names.orders = info('Orders');
+    server.compare = (metric) => {
+        const { label, version, newer } = server.names[metric] as ReturnType<typeof info> & {
+            newer: { version: number };
+        };
+        const { from, to, ...rest } = comparisonOf(metric, label);
+        return { ...rest, from: { ...from, version }, to: { ...to, version: newer.version } };
+    };
+    await open();
+    await until(() => host.querySelectorAll('table').length === 2, 'both');
+    // Someone moves it to version 3 of Net sales, which has a version 4.
+    server.version = 8;
+    server.names.net = { ...info('Net sales', { version: 4, kept: true }), version: 3 };
+    await click('Keep version 2 of Net sales');
+    await until(() => text().includes('You’re keeping version 3.'), 'the dashboard as it is now');
+    await until(() => host.querySelectorAll('table').length === 2, 'both again');
+    expect(text()).not.toContain('You’re keeping version 2.');
+    // Another metric than the one they keep.
+    server.names.orders = info('Orders', { version: 5 });
+    await click('Tell me about Net sales again');
+    await until(() => text().includes('What changed in version 5'), 'the newer orders');
+});
+
+it('shows the dashboard as it is when a metric that can’t be compared has left it', async () => {
+    server.names.orders = info('Orders');
+    server.compare = (metric) =>
+        metric === 'net' ? comparisonOf('net', 'Net sales') : Response.json({ error: 'No.' }, { status: 404 });
+    await open('Try again');
+    server.version = 8;
+    delete server.names.orders;
+    await click('Try again');
+    await until(() => !text().includes('Orders') && host.querySelectorAll('table').length === 1, 'without it');
+});
+
+it('asks for nothing more once the page is left', async () => {
+    await open();
+    const asked = () => posted('POST /db1/newer/compare').length;
+    expect(asked()).toBe(1);
+    server.names.net = info('Net sales', { version: 4 });
+    act(() => {
+        button('Keep version 2 of Net sales').click();
+        root.render(null);
+    });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(posted('PUT /db1/newer')).toHaveLength(1);
+    expect(asked()).toBe(1);
+});
+
 it('says no difference between cents and whole amounts, whichever comes first', async () => {
     const [cents, dollars] = [tile('net', 100_00), tile('net', 100, {}, { minorUnits: false })];
     server.compare = () =>
@@ -379,6 +442,30 @@ it('moves what is ticked in one save, for everyone where it is published', async
     expect(posted('PUT /db1')).toEqual([
         { baseVersion: 7, definition: { ...definition, metrics: { net: { version: 3 }, orders: { version: 3 } } } },
     ]);
+});
+
+it('unticks a metric that is compared again, so that no save leaves it out unsaid', async () => {
+    server.compare = () => comparisonOf('net', 'Net sales', { unsteady: true });
+    await open('The data changed while');
+    await click('Move Net sales to version 3');
+    expect(button('Update for everyone').disabled).toBe(false);
+    await click('Compare again');
+    await until(() => host.querySelectorAll('table').length === 1, 'the figures again');
+    expect(host.querySelectorAll('[aria-checked="true"]')).toHaveLength(0);
+    expect(button('Update for everyone').disabled).toBe(true);
+});
+
+it('takes nobody back to the dashboard who left while it was saved', async () => {
+    let answer = (_: Response) => {};
+    server.save = () => new Promise<Response>((resolve) => (answer = resolve)) as never;
+    const router = await open();
+    await click('Move Net sales to version 3');
+    await click('Update for everyone');
+    await act(() => router.navigate('/elsewhere'));
+    expect(text()).toBe('Elsewhere');
+    await act(async () => answer(Response.json(dashboard())));
+    expect(posted('PUT /db1')).toHaveLength(1);
+    expect(text()).toBe('Elsewhere');
 });
 
 it('says before anything is ticked that the dashboard can’t be saved, unless moving mends it', async () => {

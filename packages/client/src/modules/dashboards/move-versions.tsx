@@ -76,6 +76,14 @@ export function useMoveVersions(
     }>();
     const [busy, setBusy] = useState(false);
     const alert = useRef<HTMLDivElement>(null);
+    /** The page was left: what is answered after that takes nobody anywhere. */
+    const left = useRef(false);
+    useEffect(() => {
+        left.current = false;
+        return () => {
+            left.current = true;
+        };
+    }, []);
 
     /** What a save of it would say; nothing when that can't be told now: then the save does. */
     const problemsOf = useCallback(
@@ -164,10 +172,16 @@ export function useMoveVersions(
         if (answer.ok) {
             postWrite(path);
             toast.success(t('dashboards.newer:saved'));
-            await navigate(path);
+            if (!left.current) {
+                await navigate(path);
+            }
             return;
         }
         const { checks, problems, error } = answer;
+        if (left.current) {
+            toast.error(errorText(error, t('dashboards.newer:save-error')));
+            return;
+        }
         if ('code' in error && error.code === DASHBOARD_ROUTE_CODES.conflict) {
             setRefused({ refreshed: true });
             await reload();

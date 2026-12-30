@@ -48,6 +48,7 @@ export function CompareVersions({ id }: { id: string }) {
     const [dashboard, setDashboard] = useState<Dashboard>();
     const [failure, setFailure] = useState<unknown>();
     const [compared, setCompared] = useState<Record<string, Compared>>({});
+    /** The newest one is stopped only when the page is left. */
     const reading = useRef<AbortController>(undefined);
 
     const compare = useCallback(
@@ -175,15 +176,21 @@ export function CompareVersions({ id }: { id: string }) {
     }
     const again = async (metric: string) => {
         const { signal } = reading.current!;
+        // They choose once they see it again.
+        move.tick(metric, false);
         const found = await compare(metric, signal);
-        if (!found) {
+        if (signal.aborted) {
             return;
         }
-        // It isn't the dashboard they look at any more, or has nothing newer, or something newer still.
-        const after = isOf(found, dashboard, metric) ? await read(signal) : undefined;
-        if (!signal.aborted && !(after && isSame(dashboard, after))) {
-            await load();
+        if (!found || isOf(found, dashboard, metric)) {
+            // It may have failed because the metric isn't on the dashboard any more, or the dashboard is gone.
+            const after = await read(signal);
+            if (!after || isSame(dashboard, after)) {
+                return;
+            }
         }
+        // It isn't the dashboard they look at any more, or has nothing newer, or something newer still.
+        await load();
     };
     /** `version`: the newer one they were shown. */
     const keep = async (metric: string, version: number, kept: boolean) => {
@@ -195,24 +202,27 @@ export function CompareVersions({ id }: { id: string }) {
             return;
         }
         postWrite(path);
-        const { dashboard: after } = answer.data;
-        if (versionsOf(after)[metric] !== version) {
-            // They were told of that one, and there is another by now.
+        if (reading.current!.signal.aborted) {
+            return;
+        }
+        const after = answer.data.dashboard;
+        if (!isSame(dashboard, after)) {
+            // Someone saved it, or published a metric, since the figures were read: those are of what was there then.
             await load();
             return;
         }
         if (kept) {
             move.tick(metric, false);
         }
-        // Only that they keep it, in what the page shows by now: another answer or a newer save may have come first.
+        const told = after.metrics?.names[metric];
+        // Only what is kept of it, in what the page shows by now: another answer or a newer save may have come first.
         setDashboard((now) => {
             const metrics = now?.metrics;
             const shown = metrics?.names[metric];
-            if (!now || !metrics || !shown || !('newer' in shown) || shown.newer?.version !== version) {
+            if (!now || !metrics || !told || !shown || !('newer' in shown) || shown.newer?.version !== version) {
                 return now;
             }
-            const newer = { version, ...(kept ? { kept } : {}) };
-            return { ...now, metrics: { ...metrics, names: { ...metrics.names, [metric]: { ...shown, newer } } } };
+            return { ...now, metrics: { ...metrics, names: { ...metrics.names, [metric]: told } } };
         });
     };
     return (
