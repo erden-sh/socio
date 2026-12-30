@@ -104,9 +104,13 @@ export function noFigureText(figure: ExplainedFigure, split?: string): ExplainTe
         : say(`empty.${figure.empty ?? 'unknown'}`);
 }
 
-/** Under a level's past figure: when it was recorded, the days since that weren't, and whose days they are. */
+/** Whether a level's past has a figure. A row may have none on a day that was recorded: nothing was kept for it then. */
+export const hasRecorded = ({ recorded, value }: Pick<ExplainedRead, 'recorded' | 'value'>): boolean =>
+    !!recorded && 'day' in recorded && value !== null;
+
+/** Under a level's past figure: when it was recorded, and the days since that weren't. */
 export function recordedTexts(figure: ExplainedFigure): ExplainText[] {
-    const { reads, range, timeZone, recordedZone, value } = figure;
+    const { reads, range, value } = figure;
     const today = todayOf(figure);
     const [read] = reads;
     const recorded = reads.length === 1 ? read!.recorded : undefined;
@@ -117,10 +121,15 @@ export function recordedTexts(figure: ExplainedFigure): ExplainText[] {
         ...(taken && value !== null && end !== undefined && taken.day < end
             ? [say('recorded.gap', { ...daysBetween({ from: addDays(taken.day, 1), to: end }, today) })]
             : []),
-        ...(recordedZone !== undefined && recordedZone !== timeZone
-            ? [blockText({ key: 'zone', values: { zone: zoneName(recordedZone, today) } })]
-            : []),
     ];
+}
+
+/** Whose days a figure's levels are recorded by, where they aren't the dashboard's. */
+export function recordedZoneText(figure: ExplainedFigure): ExplainText | undefined {
+    const { timeZone, recordedZone } = figure;
+    return recordedZone === undefined || recordedZone === timeZone
+        ? undefined
+        : blockText({ key: 'zone', values: { zone: zoneName(recordedZone, todayOf(figure)) } });
 }
 
 /** A ratio's part that is a recorded level, in place of its arithmetic; undefined for any other part. */
