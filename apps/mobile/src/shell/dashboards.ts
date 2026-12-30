@@ -547,6 +547,8 @@ export interface CellView {
     readonly share?: number;
     /** The day a balance's past figure was recorded, where that isn't its period's last. */
     readonly day?: Line;
+    /** The two as a screen reader says them: "168, recorded November 27". */
+    readonly spoken?: Words;
 }
 
 export interface TableRowView {
@@ -955,6 +957,40 @@ function chartNotes(block: ChartBlock, result: SpecResult, titles: readonly stri
     });
 }
 
+/**
+ * What a screen reader says for a chart: its points, and which of its periods or groups have no figure.
+ * One with a reason isn't named: the line under the chart says it, with why.
+ */
+function chartSummary(block: ChartBlock, result: SpecResult, model: ChartModel): Words {
+    // A period with only the figure it is compared with has a point too.
+    const drawn = [...model.series, ...(model.comparison ? [model.comparison] : [])];
+    const missing = [...model.titles.keys()].filter((i) => drawn.every(({ values }) => values[i] == null));
+    // The reason of a figure it is compared with names the earlier period, not this one.
+    const reasoned = (i: number) =>
+        block.series.some(({ column }) => {
+            const recorded = result.rows[i]?.recorded?.[column];
+            return recorded !== undefined && 'notSampled' in recorded;
+        });
+    const unsaid = missing.filter((i) => !reasoned(i)).map((i) => model.titles[i]!);
+    const values = {
+        title: block.title,
+        series: block.series.map((series) => series.label),
+        x: block.xLabel,
+        count: model.titles.length - missing.length,
+    };
+    if (unsaid.length === 0) {
+        return dashboards('chart.summary', values);
+    }
+    const named = unsaid.length > MOST_MISSING ? unsaid.slice(0, MOST_MISSING - 1) : unsaid;
+    const more = unsaid.length - named.length;
+    return dashboards('chart.summary-missing', {
+        ...values,
+        missing: [...named, ...(more > 0 ? [webBlocks('recorded.more', { count: more })] : [])],
+    });
+}
+/** The most of a chart's missing periods a screen reader says by name. */
+const MOST_MISSING = 4;
+
 /** Why one of its columns lacks a figure: as of a chart of that column alone, whose name is said already. */
 function columnReasons(block: ChartBlock, result: SpecResult, title: string, i: number, words: BlockWords) {
     // One group's own reason isn't of the whole, which only an answer without any group has beside it.
@@ -974,17 +1010,15 @@ function chartView(block: ChartBlock, result: SpecResult, words: ValueWords): Ch
     const model = chartModel(result, input);
     const note = chartNote(result, input, model);
     const unverified = model.titles.filter((_, i) => model.unverified[i] === true);
+    const named = [{ column: x, label: block.xLabel }, ...block.series];
+    const columns = chartColumns(
+        model,
+        (i) => columnReasons(block, result, model.titles[i]!, i, words),
+        (i) => asksOf(result, result.rows[i]!, model.titles[i]!, x, named),
+    );
     return {
         model,
-        columns: chartColumns(
-            model,
-            (i) => columnReasons(block, result, model.titles[i]!, i, words),
-            (i) =>
-                asksOf(result, result.rows[i]!, model.titles[i]!, x, [
-                    { column: x, label: block.xLabel },
-                    ...block.series,
-                ]),
-        ),
+        columns,
         stacked: block.type === 'bar' && block.stacked === true,
         legend: [
             ...block.series.map((series, slot) => ({ label: series.label, slot })),
@@ -993,12 +1027,7 @@ function chartView(block: ChartBlock, result: SpecResult, words: ValueWords): Ch
         partialNote: note && noteWords(note, (key, values) => dashboards(`chart.${key}`, values)),
         unverifiedNote: unverified.length === 0 ? null : dashboards('chart.unverified', { labels: unverified }),
         recorded: chartNotes(block, result, model.titles, words).notes.map(recordedWords),
-        summary: dashboards('chart.summary', {
-            title: block.title,
-            series: block.series.map((series) => series.label),
-            x: block.xLabel,
-            count: model.labels.length,
-        }),
+        summary: chartSummary(block, result, model),
     };
 }
 
@@ -1061,10 +1090,19 @@ function cellsOf(
             };
         }
         const on = dated && value !== null ? sampledOn(recorded, column.column) : undefined;
-        const day = on && recordedDay(on, source.today, 'short');
+        const text = cellText(source, values[column.column], column.column, words);
+        if (!on) {
+            return { text };
+        }
+        const day = recordedDay(on, source.today, 'short');
+        const uses = usesDay(recorded, column.column);
         return {
-            text: cellText(source, values[column.column], column.column, words),
-            ...(day ? { day: usesDay(recorded, column.column) ? webBlocks('recorded.uses-day', { day }) : day } : {}),
+            text,
+            day: uses ? webBlocks('recorded.uses-day', { day }) : day,
+            spoken: dashboards(uses ? 'table.figure-uses' : 'table.figure-recorded', {
+                figure: text,
+                day: recordedDay(on, source.today),
+            }),
         };
     });
 }

@@ -29,23 +29,27 @@ const hashed = (value: unknown) => createHash('sha256').update(canonicalJson(val
 
 /** The metrics in the order the dashboard names them, for who may change it. */
 export function reviewed(used: readonly UsedMetric[]): ReviewedMetric[] {
-    return used.map(({ standing, metric, parts, reads, newer }) => {
+    return used.map(({ standing, metric, parts, reads, readsParts, newer }) => {
         const said = (
             { definition, unit }: Pick<UsedMetric['metric'], 'definition' | 'unit'>,
             of: MetricStanding,
+            read: boolean,
         ): ReviewedPart => {
             const { label, meaning } = definition;
             return {
                 ...{ metric: of.metric, version: of.version, label, meaning, ownerUserId: of.ownerUserId },
                 revision: hashed([of.versionId, definition, unit]).slice(0, 16),
-                ...(reads ? { unit } : {}),
+                ...(read ? { unit } : {}),
                 ...(isDraft(of) ? { draft: true as const } : {}),
             };
         };
-        const divided = metric.parts ? [metric.parts.numerator, metric.parts.denominator] : [];
+        // One whose data they can't read isn't named: they may never see that metric otherwise.
+        const divided = (metric.parts ? [metric.parts.numerator, metric.parts.denominator] : []).flatMap((part, i) =>
+            readsParts[i] ? [{ ...said(part, parts[i]!, true), ...(i ? { divides: true as const } : {}) }] : [],
+        );
         return {
-            ...said(metric, standing),
-            ...(divided.length ? { parts: divided.map((part, i) => said(part, parts[i]!)) } : {}),
+            ...said(metric, standing, reads),
+            ...(divided.length ? { parts: divided } : {}),
             ...(newer ? { newer } : {}),
         };
     });

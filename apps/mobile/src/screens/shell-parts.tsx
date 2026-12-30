@@ -20,6 +20,7 @@ import { signInAgain } from '../platform/session';
 import type { SocioState } from '../shell/home';
 import {
     type dashboardScreen,
+    type erdenScreen,
     type issueScreen,
     LAST_SCREEN_KEY,
     type ShellScreen,
@@ -180,6 +181,7 @@ export function useRememberScreen(
         | ReturnType<typeof spaceScreen>
         | ReturnType<typeof pageScreen>
         | ReturnType<typeof dashboardScreen>
+        | ReturnType<typeof erdenScreen>
         | ReturnType<typeof issueScreen>,
 ): void {
     const viewState = useViewState();

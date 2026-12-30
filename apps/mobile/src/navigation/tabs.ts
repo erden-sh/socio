@@ -371,6 +371,10 @@ const MORE_PAGES: Partial<Record<MoreItem, 'Settings' | 'Approvals' | ShellPage>
 export const dashboardAction = (id: string) =>
     ({ type: 'PUSH', payload: { name: 'Dashboard', params: { id } } }) as const;
 
+/** An Erden project, pushed from their list. */
+export const erdenProjectAction = (id: string) =>
+    ({ type: 'PUSH', payload: { name: 'ErdenProject', params: { id } } }) as const;
+
 /**
  * Home opening a kept dashboard (`keptDashboard`), by restoreAction's rule: only while Home is
  * focused. It opens in the More tab over the Dashboards list, so Back leads to the list.
@@ -380,6 +384,15 @@ export function restoreDashboardAction(id: string | null, homeFocused: boolean) 
         return null;
     }
     const routes = [{ name: tabRootName('More') }, { name: 'Dashboards' }, { name: 'Dashboard', params: { id } }];
+    return { type: 'NAVIGATE', payload: { name: 'More', params: { state: { routes } } } } as const;
+}
+
+/** Home opening a kept Erden project (`keptErdenProject`), as a kept dashboard: in More, over its list. */
+export function restoreErdenProjectAction(id: string | null, homeFocused: boolean) {
+    if (!homeFocused || id === null) {
+        return null;
+    }
+    const routes = [{ name: tabRootName('More') }, { name: 'Erden' }, { name: 'ErdenProject', params: { id } }];
     return { type: 'NAVIGATE', payload: { name: 'More', params: { state: { routes } } } } as const;
 }
 

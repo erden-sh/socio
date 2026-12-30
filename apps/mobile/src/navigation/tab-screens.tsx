@@ -11,6 +11,7 @@ import { DatasetPreviewScreen } from '../screens/dataset-preview';
 import { DatasetViewScreen } from '../screens/dataset-view';
 import { DevicesScreen } from '../screens/devices';
 import { ErdenScreen } from '../screens/erden';
+import { ErdenProjectScreen } from '../screens/erden-project';
 import { IssueScreen } from '../screens/issue';
 import { LearningScreen } from '../screens/learning';
 import { MediaScreen } from '../screens/media';
@@ -53,6 +54,7 @@ export const TAB_ROUTE_COMPONENTS = {
     Dashboards: DashboardsScreen,
     Dashboard: DashboardScreen,
     Erden: ErdenScreen,
+    ErdenProject: ErdenProjectScreen,
     Space: SpaceScreen,
     SpaceMemory: SpaceMemoryScreen,
     SpaceRadar: SpaceRadarScreen,
