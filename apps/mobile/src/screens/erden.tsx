@@ -49,7 +49,9 @@ function Projects() {
                     first={index === 0}
                     testID={`erden-project-${row.id}`}
                     title={row.name}
+                    titleLines={2}
                     subtitle={row.line}
+                    subtitleLines={2}
                     trailing={<AppSymbol name="chevron-right" color="muted-foreground" />}
                     accessibilityLabel={`${row.name}, ${row.line}`}
                     onPress={() => navigation.dispatch(erdenProjectAction(row.id))}
