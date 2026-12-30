@@ -4,6 +4,8 @@ import { expect, it } from 'vitest';
 import { ERDEN_WORD_LIMITS, type ErdenProject, type ErdenProjectWords } from '@socio/shared/erden/api';
 import { erdenExample } from '@socio/shared/erden/example';
 
+import { writtenProject } from '../src/server/erden/project.js';
+import { ErdenRunner } from '../src/server/erden/runner.js';
 import { wordsOf } from '../src/server/erden/words.js';
 
 import { json, makeWorld } from './helpers/dv-e2e.js';
@@ -13,11 +15,12 @@ const HEAD = `@prefix : <https://example.com/words#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix sh: <http://www.w3.org/ns/shacl#> .
 `;
-const words = (files: Record<string, string>, locale = 'en-US') =>
-    wordsOf(Object.fromEntries(Object.entries(files).map(([file, text]) => [file, HEAD + text])), locale);
+const words = (files: Record<string, string>, ...languages: string[]) => wordsOf(withHead(files), languages);
+const withHead = (files: Record<string, string>) =>
+    Object.fromEntries(Object.entries(files).map(([file, text]) => [file, HEAD + text]));
 
 it('puts the example in words', () => {
-    const read = wordsOf(erdenExample('https://example.com/words#'), 'en-US');
+    const read = wordsOf(erdenExample('https://example.com/words#'), ['en-US']);
     expect(read.words.map(({ kind, name, label }) => [kind, name, label?.text])).toEqual([
         ['class', 'Customer', 'customer'],
         ['class', 'ActiveCustomer', 'active customer'],
@@ -53,9 +56,75 @@ it('says so whenever it leaves something for the files', () => {
     expect(rest(`:R ${rule} ; sh:nodeKind sh:IRI .`)).toBe(false);
     expect(rest(`:R ${rule} ; sh:or ( :A :B ) .`)).toBe(true);
     expect(rest(`:R ${rule} . :S sh:targetClass :Ink ; sh:message "Flows." .`)).toBe(true);
-    expect(rest(`:R ${rule} . :Pen rdfs:comment "${'x'.repeat(ERDEN_WORD_LIMITS.text + 1)}" .`)).toBe(true);
-    expect(rest(`:Pen rdfs:subClassOf ${Array.from({ length: 21 }, (_, i) => `:K${i}`).join(', ')} .`)).toBe(true);
+    expect(rest(`:R ${rule} ; sh:targetNode :pen .`)).toBe(true);
+    const part = 'sh:targetClass :Pen ; sh:property [ sh:path :ink ; sh:minCount 1 ; sh:message "Has ink." ]';
+    expect(rest(`:R ${part} .`)).toBe(false);
+    expect(rest(`:R ${part} ; sh:closed true .`)).toBe(true);
+    expect(rest(`:R ${rule} ; sh:severity sh:Warning .`)).toBe(true);
+    expect(rest(`:R ${rule} . :S sh:message "Of nothing." .`)).toBe(true);
+    expect(rest(`:R ${rule} . :Pen rdfs:label "quill" .`)).toBe(true);
+    expect(rest(`:R ${rule} . :Pen a rdfs:Class .`)).toBe(true);
+
+    const said = (more: string) => words({ 'a.ttl': `${pen} ${more}` }).rest;
+    expect(said(':Quill rdfs:subClassOf :Pen .')).toBe(false);
+    for (const more of [
+        `:Pen rdfs:comment "${'x'.repeat(ERDEN_WORD_LIMITS.text + 1)}" .`,
+        `:Pen rdfs:subClassOf ${Array.from({ length: 21 }, (_, i) => `:K${i}`).join(', ')} .`,
+        `:${'x'.repeat(ERDEN_WORD_LIMITS.name + 1)} a owl:Class .`,
+        `:Pen rdfs:subClassOf :${'x'.repeat(ERDEN_WORD_LIMITS.name + 1)} .`,
+        ':Pen a :Tracked .',
+        ':Pen a owl:ObjectProperty .',
+        ':pen rdfs:label "a pen" .',
+        '[] a owl:Class .',
+        `:R a sh:NodeShape ; ${rule} .`,
+    ]) {
+        expect([more, said(more)]).toEqual([more, true]);
+    }
 });
+
+it('takes a word that is declared as two kinds for a class, in whichever order', () => {
+    for (const kinds of ['owl:Class, owl:ObjectProperty', 'owl:ObjectProperty, owl:Class']) {
+        const read = words({
+            'a.ttl': `:A a ${kinds} ; rdfs:subClassOf :B ; rdfs:subPropertyOf :p .`,
+            'a.shapes.ttl': ':R sh:targetClass :A ; sh:message "Of the class." .',
+        });
+        expect(read).toMatchObject({ rest: true, words: [{ kind: 'class', kindOf: [{ text: 'B' }] }] });
+        expect(read.words[0]!.rules).toHaveLength(1);
+    }
+});
+
+it('gives a word the rules that Erden has it keep, and no others', async () => {
+    const base = `:A a owl:Class . :B a owl:Class . :p a owl:ObjectProperty . :q a owl:ObjectProperty .
+        :n a owl:DatatypeProperty . :i a :A ; :p :j . :j a owl:NamedIndividual .\n`;
+    const asks = 'sh:property [ sh:path :n ; sh:minCount 1 ; sh:message "Has one." ] .\n';
+    const rule = (target: string) => `:R a sh:NodeShape ; ${target} ; ${asks}`;
+    const [subClass, subProperty] = [':A rdfs:subClassOf :B .', ':p rdfs:subPropertyOf :q .'];
+    const cases: [word: 'A' | 'p', keeps: boolean, words: string, rules: string][] = [
+        ['A', true, subClass, rule('sh:targetClass :B')],
+        ['A', false, '', rule('sh:targetClass :B') + subClass],
+        ['p', true, subProperty, rule('sh:targetSubjectsOf :q')],
+        ['p', true, subProperty, rule('sh:targetObjectsOf :q')],
+        ['p', false, '', rule('sh:targetSubjectsOf :q') + subProperty],
+        ['A', false, ':R sh:targetClass :A .', `:R a sh:NodeShape ; ${asks}`],
+        ['A', true, '', `:A a rdfs:Class, sh:NodeShape ; ${asks}`],
+        ['A', false, '', `:A a owl:Class, sh:NodeShape ; ${asks}`],
+    ];
+    const runner = new ErdenRunner({});
+    try {
+        for (const [word, keeps, more, rules] of cases) {
+            const files = withHead({ 'a.ttl': base + more, 'a.shapes.ttl': rules });
+            const checked = await runner.check(writtenProject(files, 'https://example.com/words#'));
+            const read = wordsOf(files, []);
+            expect([rules, JSON.stringify(checked).includes('Has one.')]).toEqual([rules, keeps]);
+            expect([rules, read.words.find(({ name }) => name === word)!.rules.length > 0]).toEqual([rules, keeps]);
+        }
+    } finally {
+        await runner.close();
+    }
+    // Erden finishes no check of a rule that is among the words.
+    const among = words({ 'a.ttl': base + rule('sh:targetClass :A') });
+    expect(among).toMatchObject({ rules: [], rest: true });
+}, 120_000);
 
 it('cuts no character in two', () => {
     const text = `${'x'.repeat(ERDEN_WORD_LIMITS.text - 1)}😀`;
@@ -77,6 +146,9 @@ it('takes the reader’s language, then the same elsewhere, English, none, and a
         'fr',
     ]);
     expect(label('en-US', '"cliente"@es', '"customer"@en')?.text).toBe('customer');
+    expect(label('en-GB', '"truck"@en-US', '"lorry"@en-GB')?.text).toBe('lorry');
+    const second = words({ 'a.ttl': ':A a owl:Class ; rdfs:label "x"@en, "y"@pt-BR .' }, 'fr-CA', 'pt');
+    expect(second.words[0]!.label!.lang).toBe('pt-br');
 });
 
 it('shows every definition of a word, and a translation as none', () => {
@@ -85,6 +157,7 @@ it('shows every definition of a word, and a translation as none', () => {
             :Shop a owl:Class ; rdfs:label "shop"@en, "store"@en .`,
         'shops.ttl': ':Customer a owl:Class ; rdfs:label "customer"@en ; rdfs:comment "Has an account."@en .',
         'uses.ttl': ':Regular rdfs:subClassOf :Customer .',
+        'z.ttl': ':Shop rdfs:subClassOf :Place .',
     });
     expect(read.map(({ name, meaning, also }) => [name, meaning?.text, also])).toEqual([
         [
@@ -92,7 +165,14 @@ it('shows every definition of a word, and a translation as none', () => {
             'Bought something.',
             [{ file: 'shops.ttl', labels: [], meanings: [{ text: 'Has an account.', lang: 'en' }] }],
         ],
-        ['Shop', undefined, [{ file: 'customers.ttl', labels: [{ text: 'store', lang: 'en' }], meanings: [] }]],
+        [
+            'Shop',
+            undefined,
+            [
+                { file: 'customers.ttl', labels: [{ text: 'store', lang: 'en' }], meanings: [] },
+                { file: 'z.ttl', labels: [], meanings: [] },
+            ],
+        ],
         ['Regular', undefined, []],
     ]);
 });
@@ -115,13 +195,14 @@ it('shows another meaning in a language the reader didn’t ask for, but no tran
 
 it('gives a word its own rules, then those of what it is a kind of, once each, round in circles too', () => {
     const read = words({
-        'a.ttl': ':A rdfs:subClassOf :B . :B rdfs:subClassOf :A, :Outside ; rdfs:label "bee" .',
+        'a.ttl': `:A rdfs:subClassOf :B . :B rdfs:subClassOf :A, :Outside ; rdfs:label "bee" .
+            :P a owl:ObjectProperty . :Self a owl:Class .`,
         'a.shapes.ttl': `:RA sh:targetClass :A ; sh:property [ sh:message "Of A." ], [ sh:property [ sh:message "Deep." ] ] .
             :RB sh:targetClass :B ; sh:message "Of B.", "Von B."@de .
             :Same sh:targetClass :A, :B ; sh:message "Both." .
             :Off sh:targetClass :A ; sh:message "Never." ; sh:deactivated true .
-            :P a owl:ObjectProperty . :RP sh:targetSubjectsOf :P ; sh:message "Of P." .
-            :Self a owl:Class, sh:NodeShape ; sh:message "Of itself." .`,
+            :RP sh:targetSubjectsOf :P ; sh:message "Of P." .
+            :Self a rdfs:Class, sh:NodeShape ; sh:message "Of itself." .`,
     });
     const said = Object.fromEntries(
         read.words.map(({ name, rules }) => [
@@ -169,6 +250,10 @@ it('answers a member in their language, for each save, and reads one for all who
         expect(await read()).toEqual([2, ['B']]);
         expect(await read('?revision=1')).toEqual([1, ['customer']]);
         expect(await read('?revision=1', 'es-US,en;q=0.5')).toEqual([1, ['cliente']]);
+        // What they chose in their settings comes before their browser's.
+        await json(w.bob('/preferences', 'PATCH', { locale: 'es-419' }));
+        expect(await read('?revision=1', 'en-US')).toEqual([1, ['cliente']]);
+        await json(w.bob('/preferences', 'PATCH', { locale: null }));
         // More than may wait, were each read on its own.
         const together = await Promise.all(Array.from({ length: 12 }, () => read('?revision=1', 'pt-BR')));
         expect(together).toEqual(Array(12).fill([1, ['customer']]));

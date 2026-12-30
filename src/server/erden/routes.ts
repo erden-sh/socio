@@ -4,13 +4,11 @@
  */
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { getCookie } from 'hono/cookie';
 import type { z } from 'zod';
 
 import { requireFlag, type FlagGate } from '@socio/foundation/flags/guard';
 import type { AppEnv } from '@socio/foundation/http/app-env';
-import { LOCALE_COOKIE, resolveRequestLocale } from '@socio/i18n/negotiate';
-import { PSEUDO_LOCALE, SUPPORTED_LOCALES } from '@socio/i18n/registry';
+import { normalizeTag, parseAcceptLanguage } from '@socio/i18n/negotiate';
 import {
     archiveErdenProjectBody,
     checkErdenProjectBody,
@@ -19,6 +17,8 @@ import {
     ERDEN_PROJECT_LIMITS,
     saveErdenProjectBody,
 } from '@socio/shared/erden/api';
+
+import { requestLocaleSources } from '../i18n/request-locale.js';
 
 import { ErdenProjectError, tooLarge, type ErdenProjects } from './service.js';
 
@@ -48,15 +48,26 @@ const askedRevision = (c: Context) => {
     return revision === undefined ? undefined : Number(revision);
 };
 
-/** Any language Socio knows, offered yet or not: a project may have words in it. */
-const LANGUAGES = SUPPORTED_LOCALES.filter((locale) => locale !== PSEUDO_LOCALE);
-const localeOf = (c: Context) =>
-    resolveRequestLocale(
-        { cookie: getCookie(c, LOCALE_COOKIE) ?? null, acceptLanguage: c.req.header('Accept-Language') ?? null },
-        LANGUAGES,
-    );
+/** Of each request: more would only read the same words again. */
+const MOST_LANGUAGES = 5;
+/**
+ * The languages someone reads, the one they want most first: the one they chose
+ * in Socio, then their browser's, as it asks for them. Socio needn't have them:
+ * the words are the project's own.
+ */
+const languagesOf = (c: Context, saved: string | null | undefined) => {
+    const { preference, cookie, acceptLanguage } = requestLocaleSources(c, saved);
+    const wanted = [preference ?? cookie ?? '', ...parseAcceptLanguage(acceptLanguage)];
+    const tags = wanted.map((tag) => (tag.length > 35 ? null : normalizeTag(tag))).filter((tag) => tag !== null);
+    return [...new Set(tags)].slice(0, MOST_LANGUAGES);
+};
 
-export function erdenRoutes(service: ErdenProjects, flags: FlagGate) {
+/** `savedLocale`: the language someone chose in their settings, if they did. */
+export function erdenRoutes(
+    service: ErdenProjects,
+    flags: FlagGate,
+    savedLocale: (userId: string) => string | null | undefined,
+) {
     const app = new Hono<AppEnv>();
     app.use(AT, requireFlag(flags, 'erden-projects'));
     app.use(`${AT}/*`, requireFlag(flags, 'erden-projects'));
@@ -96,7 +107,9 @@ export function erdenRoutes(service: ErdenProjects, flags: FlagGate) {
     );
     app.get(
         `${AT}/:id/words`,
-        answer((c, userId) => service.inWords(userId, c.req.param('id')!, localeOf(c), askedRevision(c))),
+        answer((c, userId) =>
+            service.inWords(userId, c.req.param('id')!, languagesOf(c, savedLocale(userId)), askedRevision(c)),
+        ),
     );
     app.put(
         `${AT}/:id`,

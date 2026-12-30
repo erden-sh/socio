@@ -3,20 +3,21 @@ import { fileProblem } from './files.js';
 import { placesIn } from './places.js';
 import { wordsOf } from './words.js';
 
-/** What is asked of it: the files' problems or, with `addresses`, where they stand, or, with a reader's `locale`, the words. */
+/** What is asked of it: the files' problems or, with `addresses`, where they stand, or, with a reader's `languages`, the words. */
 export interface Asked {
     files: Record<string, string>;
     addresses?: string[];
-    locale?: string;
+    /** Those they read, the one they want most first. */
+    languages?: readonly string[];
 }
 
-function answerTo({ files, addresses, locale }: Asked) {
+function answerTo({ files, addresses, languages }: Asked) {
     const began = (file: string) => void process.send!({ file });
     if (addresses) {
         return [...placesIn(files, new Set(addresses), began)];
     }
-    if (locale !== undefined) {
-        return wordsOf(files, locale, began);
+    if (languages) {
+        return wordsOf(files, languages, began);
     }
     return Object.entries(files).flatMap(([file, text]) => {
         began(file);
