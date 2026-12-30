@@ -122,6 +122,8 @@ export function DateField(props: {
                         themeVariant={scheme}
                         accentColor={colors.primary}
                         onValueChange={(_event, date) => setDraft(date)}
+                        // It takes its own width, past the screen's at the largest text sizes, but no more than this.
+                        style={{ maxWidth: '100%' }}
                         testID={`${props.testID}-picker`}
                     />
                     <View className="flex-row justify-end gap-3">

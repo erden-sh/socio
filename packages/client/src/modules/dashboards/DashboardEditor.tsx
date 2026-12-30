@@ -16,11 +16,12 @@ import { MODULE_IDS } from '@socio/shared/modules';
 import { useErrorText } from '../../i18n/error-text';
 import { useProblemText } from '../../i18n/problem-text';
 import { api, ApiError } from '../../lib/api';
+import { useCodeEditor } from '../../lib/code-editor/use-code-editor';
 import { useCrumbTitle } from '../../shell/crumb-title';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
-import { CodeEditor, useCodeEditor } from './code-editor';
+import { CodeEditor } from './code-editor';
 import { FailingChecks } from './FailingChecks';
 import { send } from './send';
 

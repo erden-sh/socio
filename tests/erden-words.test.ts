@@ -31,6 +31,7 @@ it('puts the example in words', () => {
         name: 'ActiveCustomer',
         label: { text: 'active customer', lang: 'en' },
         meaning: { text: 'A customer who still buys from us.', lang: 'en' },
+        file: 'customers.ttl',
         also: [],
         kindOf: [{ text: 'customer', lang: 'en', word: 0 }],
         rules: [{ rule: 0 }],

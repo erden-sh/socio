@@ -578,15 +578,36 @@ it('offers each of a card’s metrics', async () => {
 });
 
 it('tells who can’t read the data what it means and whom to ask', async () => {
-    server.explain = () => explained({ status: 'no_access', source: 'payments' });
+    const { unit: _, ...words } = info('Net sales');
+    const part = (label: string, version: number, ownerUserId: string) => ({
+        ...{ metric: label.toLowerCase(), label, version, ownerUserId, meaning: `What ${label} means.` },
+    });
+    server.dashboard.dashboard.metrics!.names.net = {
+        ...words,
+        reads: false,
+        parts: [part('Refunds', 4, 'u-bob'), part('Sales', 7, 'u-ada')],
+    };
+    server.explain = () => ({
+        ...explained({ status: 'no_access', source: 'Net sales' }),
+        metric: { metric: 'net', ...words },
+    });
     await page();
     await open();
-    await until(() => panel()!.textContent!.includes('Ask them about access'), 'whom to ask');
+    await until(() => panel()!.textContent!.includes('ask them about access'), 'whom to ask');
     const text = panel()!.textContent!;
-    expect(text).toContain('You don’t have access to payments, so there is no figure to show.');
-    expect(text).toContain('Bob defined this figure.');
-    expect(text).toContain('What Net sales means.');
+    const refused = 'You don’t have access to the data behind this figure, so the figure and its formula aren’t shown.';
+    expect(text).toContain(`${refused} Bob defined it; ask them about access.What Net sales means.`);
+    // Neither the tabs nor what is in them: no rows are asked for, and no definition is there.
+    expect(panel()!.querySelectorAll('[role="tablist"], [role="tab"], table, pre')).toHaveLength(0);
+    expect(asked.filter(({ path }) => path.endsWith('/explain/rows'))).toEqual([]);
+    // A ratio's two parts the same way, each with its own owner and version.
+    const parts = [...panel()!.querySelectorAll('section')].map((section) => section.textContent);
+    expect(parts).toEqual([
+        'RefundsWhat Refunds means.Defined byBobVersion4',
+        'Divided by SalesWhat Sales means.Defined byAdaVersion7',
+    ]);
     expect(panel()!.querySelector('.explain-figure')).toBeNull();
+    expect((await axe.run(panel()!)).violations).toEqual([]);
 });
 
 it('says why a figure is empty, and what the server refuses, with a way to try again', async () => {

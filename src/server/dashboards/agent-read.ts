@@ -387,7 +387,8 @@ export function dataReads({ specs, dashboards }: { specs: DataSpecsShape; dashbo
         readDashboard: (reader: DataReader, id: string) =>
             guarded(async () => {
                 const { dashboard } = (await dashboards.read(reader, id)).answer;
-                const { definition, ...summary } = dashboard;
+                const definition = await dashboards.written(reader, dashboard);
+                const { definition: _, ...summary } = dashboard;
                 return {
                     dashboard: {
                         id: summary.id,

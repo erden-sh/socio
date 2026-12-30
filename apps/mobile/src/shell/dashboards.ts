@@ -52,7 +52,7 @@ import {
     type DashboardFigures,
 } from '@socio/shared/dashboards/evaluate';
 import { keptFigures, keptNote, keptTime, type ShownRun } from '@socio/shared/dashboards/kept';
-import { encodeWindow } from '@socio/shared/dashboards/params';
+import { acceptParam, encodeWindow } from '@socio/shared/dashboards/params';
 import { checksOtherDates, RANGE_PARAM, rangeDays, rangeParam, sameDates } from '@socio/shared/dashboards/range';
 import {
     blockDatesLine,
@@ -299,6 +299,9 @@ export type BlockState =
 
 const LOADING: BlockState = { kind: 'loading' };
 
+/** A block over data the person can't read: its title, above, says which. */
+const NO_ACCESS = dashboards('block.no-access');
+
 /** A block's state from its answer: none when it has figures. */
 export function answerState(answer: BlockAnswer | undefined, ran: boolean): BlockState | null {
     if (answer === undefined) {
@@ -308,7 +311,7 @@ export function answerState(answer: BlockAnswer | undefined, ran: boolean): Bloc
         case 'ok':
             return null;
         case 'no_access':
-            return { kind: 'no-access', line: dashboards('block.no-access', { source: answer.source }) };
+            return { kind: 'no-access', line: NO_ACCESS };
         case 'error':
             return { kind: 'error', line: runCodeLine(answer.code) };
     }
@@ -923,10 +926,7 @@ function detailView(block: TableBlock, detail: RowDetail | undefined, timeZone: 
     if (answer.status !== 'ok') {
         return {
             kind: 'failed',
-            line:
-                answer.status === 'no_access'
-                    ? dashboards('block.no-access', { source: answer.source })
-                    : runCodeLine(answer.code),
+            line: answer.status === 'no_access' ? NO_ACCESS : runCodeLine(answer.code),
         };
     }
     const result = answer.result;
@@ -1278,8 +1278,10 @@ export function rangeView(
     if (param === undefined) {
         return null;
     }
-    const shown = (state.params[RANGE_PARAM] ?? param.default) as QueryWindow;
-    const value = (state.asked?.[RANGE_PARAM] ?? shown) as QueryWindow;
+    // A value the definition before a save took may not be one this takes.
+    const taken = (values: ParamValues | null) => acceptParam(param, values?.[RANGE_PARAM]) as QueryWindow | undefined;
+    const shown = taken(state.params) ?? param.default;
+    const value = taken(state.asked) ?? shown;
     const own = typeof value === 'object' && 'between' in value;
     const days = own
         ? { from: value.between[0], to: value.between[1] }

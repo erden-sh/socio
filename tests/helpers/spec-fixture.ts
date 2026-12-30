@@ -13,6 +13,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { expect } from 'vitest';
+
 import { WORKSPACE_OWNER_ID, type ColumnType } from '@socio/shared/data-types';
 import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
@@ -166,13 +168,30 @@ function finish(
     socio: { kind: 'dot'; userId: string; dotId: string },
 ) {
     const settings = new Map(tables.map((t) => [t.name, t.settings ?? []]));
+    /** The statement about to run as a person copies it (`RanStatement`); the text must give the same answer. */
+    let readable: string | undefined;
+    const alsoReadable = async <Raw extends { rows: unknown[] }>(
+        params: readonly unknown[],
+        sql: string,
+        ask: (sql: string, params: Array<string | number | null>) => Promise<Raw>,
+    ) => {
+        const text = readable;
+        readable = undefined;
+        const raw = await ask(sql, [...params] as Array<string | number | null>);
+        if (text !== undefined) {
+            expect((await ask(text, [])).rows, text).toEqual(raw.rows);
+        }
+        return raw;
+    };
     const sources: SpecRunSources = {
         detailFor: (userId, id) => space.detailFor(userId, id),
         datasetVersion: (userId, id) => space.datasetVersion(userId, id),
         specPeople: () => space.specPeople(),
-        query: (actor, id, sql, params) => space.query(actor, id, sql, params),
+        query: (actor, id, sql, params) =>
+            alsoReadable(params, sql, (text, bound) => space.query(actor, id, text, bound)),
         socioReach: (socio, id) => space.socioReach(socio, id),
-        specAnalyticsQuery: (...asked) => space.specAnalyticsQuery(...asked),
+        specAnalyticsQuery: (who, id, sql, params, ...more) =>
+            alsoReadable(params, sql, (text, bound) => space.specAnalyticsQuery(who, id, text, bound, ...more)),
         // The field settings hook (build step 4 stores them).
         fieldSettings: (_datasetId, table) => settings.get(table) ?? [],
     };
@@ -205,6 +224,7 @@ function finish(
             extra.exact,
             undefined,
             extra.figure ?? { zeroFilled: extra.zeroFilled ?? [] },
+            { onStatement: ({ steps }) => (readable = steps.map(({ sql }) => sql).join('\n')) },
         );
         if ('ok' in answer) {
             throw new Error(`Spec refused: ${JSON.stringify((answer as SpecRunRefusal).problems)}`);

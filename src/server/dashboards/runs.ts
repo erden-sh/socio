@@ -56,7 +56,7 @@ import {
 import { behindFigure, ROWS_BEHIND_LIMIT, rowsBehind, type RowsBehind } from '@socio/shared/metrics/rows-behind';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
-import { engineBusy, type DataReader, type DataSpecsShape } from '../dataspace/contract.js';
+import { engineBusy, type DataReader, type DataSpecsShape, type RanStatement } from '../dataspace/contract.js';
 
 import { levelBlock, readLevel, type BlockDates, type LevelBlock, type LevelSource } from './level-reads.js';
 import type { MetricRun, MetricRuns, NotRun } from './metric-reads.js';
@@ -445,6 +445,13 @@ interface Asked {
     plan?: MetricRun | undefined;
 }
 /** A table whose row is opened: its own query, the one it opens to, and its label column. */
+/**
+ * A block's refusal for want of access by the block's own title: its source's
+ * name is mostly its table's, which isn't for someone who can't read it.
+ */
+export const untold = (answer: BlockAnswer, title = ''): BlockAnswer =>
+    answer.status === 'no_access' ? { status: 'no_access', source: title } : answer;
+
 export interface OpenedTable {
     table: Asked;
     detail: Asked;
@@ -755,6 +762,8 @@ export class DashboardRuns {
             whole?: boolean;
             /** What the server says of a metric's measures. */
             figure?: FigureMeasures;
+            /** Given the statement it runs. */
+            onStatement?: (statement: RanStatement) => void;
         } = {},
         /** Told when the query waits in the engine's line. */
         onWait?: () => void,
@@ -783,7 +792,7 @@ export class DashboardRuns {
                     scope.exact,
                     scope.figure,
                     how.signal,
-                    onWait ? { onWait } : {},
+                    { ...(onWait ? { onWait } : {}), ...(scope.onStatement ? { onStatement: scope.onStatement } : {}) },
                 );
                 if ('ok' in answer) {
                     return {
@@ -980,7 +989,7 @@ export class DashboardRuns {
             const mine = answers.slice(next, (next += reads.length));
             const answer = notRun ?? (plan ? mergedAnswer(plan, mine, reading?.earlier, reading?.choices()) : mine[0]!);
             for (const name of names) {
-                blocks[name] = answer;
+                blocks[name] = notRun ? answer : untold(answer, def.blocks[name]?.title);
             }
         }
         const sideAnswers = answers.slice(read.length);
@@ -1001,7 +1010,6 @@ export class DashboardRuns {
         const figures: CheckFigures = {};
         let reason: string | undefined;
         let reasonCode: DashboardCheckResult['reasonCode'];
-        let reasonParams: DashboardCheckResult['reasonParams'];
         let format: ReturnType<typeof columnOf> | undefined;
         let whole: ReturnType<typeof columnOf> | undefined;
         const figure = (result: SpecResult, name: string): number | null => {
@@ -1014,20 +1022,25 @@ export class DashboardRuns {
             return typeof value === 'string' && /^-?\d+$/.test(value) ? Number(value) : figure(result, name);
         };
         const why = refusalOf(sides.map(({ answer }) => answer));
+        // Neither the figure of a side they do read: beside its check it says something of the other.
+        if (sides.some(({ answer }) => answer.status === 'no_access')) {
+            return evaluateCheck(check, {}, at, {
+                reason: 'You don’t have access to the data this check reads.',
+                reasonCode: 'no_access',
+                // For clients from before, whose words need a name: the check's own, never the source's.
+                reasonParams: { source: check.label },
+            });
+        }
         for (const { side, answer } of sides) {
             if (answer.status !== 'ok') {
                 if (answer === why) {
-                    if (answer.status === 'no_access') {
-                        reason = `You can’t read the source "${answer.source}".`;
-                        reasonCode = 'no_access';
-                        reasonParams = { source: answer.source };
-                    } else if (answer.code === DASHBOARD_RUN_CODES.sourceUnavailable) {
+                    if (answer.status === 'error' && answer.code === DASHBOARD_RUN_CODES.sourceUnavailable) {
                         reason = 'Plugin data sources aren’t available yet.';
                         reasonCode = 'source_unavailable';
-                    } else if (answer.code === DASHBOARD_RUN_CODES.rateLimited) {
+                    } else if (answer.status === 'error' && answer.code === DASHBOARD_RUN_CODES.rateLimited) {
                         reason = 'Too many queries just now. Wait a minute, then try again.';
                         reasonCode = 'rate_limited';
-                    } else if (answer.code === DASHBOARD_RUN_CODES.analyticsBusy) {
+                    } else if (answer.status === 'error' && answer.code === DASHBOARD_RUN_CODES.analyticsBusy) {
                         reason = 'Too much is being asked for right now. Try again in a moment.';
                         reasonCode = 'busy';
                     } else {
@@ -1059,7 +1072,6 @@ export class DashboardRuns {
         return evaluateCheck(check, figures, at, {
             ...(reason ? { reason } : {}),
             ...(reasonCode ? { reasonCode } : {}),
-            ...(reasonParams ? { reasonParams } : {}),
             ...(format ? { format } : {}),
             ...(whole ? { whole } : {}),
         });
