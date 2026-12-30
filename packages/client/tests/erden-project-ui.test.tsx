@@ -165,7 +165,8 @@ it('folds a long meaning, and opens it for the button and for what the browserâ€
     vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
         return Math.ceil(this.textContent.length / 50) * 20;
     });
-    HTMLElement.prototype.scrollIntoView = () => {};
+    const scrolled = vi.fn<() => void>();
+    HTMLElement.prototype.scrollIntoView = scrolled;
     const [first, second, third] = WORDS!.words;
     const long = 'x'.repeat(8 * 50);
     const all = [
@@ -194,8 +195,11 @@ it('folds a long meaning, and opens it for the button and for what the browserâ€
     await act(async () => buttons()[0]!.click());
     expect(folded()).toEqual([false, false, true]);
     expect(buttons()[0]!.textContent).toBe('Show less');
+    // Opened, the page stays at the text; folded again, it goes back to the button.
+    expect(scrolled).not.toHaveBeenCalled();
     await act(async () => buttons()[0]!.click());
     expect(folded()).toEqual([true, false, true]);
+    expect(scrolled).toHaveBeenCalledOnce();
     // The browser moves the text to what its search found.
     meanings[2]!.scrollTop = 40;
     await act(async () => meanings[2]!.dispatchEvent(new Event('scroll')));

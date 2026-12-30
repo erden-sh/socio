@@ -73,8 +73,10 @@ function Meaning({ of }: { of: ErdenText }) {
                     aria-controls={id}
                     onClick={() => {
                         flushSync(() => setAll(!all));
-                        // Folding a very long one would leave the reader further down the page.
-                        button.current?.scrollIntoView({ block: 'nearest' });
+                        // Folding a very long one would leave the reader further down the page. Opened, it stays put.
+                        if (all) {
+                            button.current?.scrollIntoView({ block: 'nearest' });
+                        }
                     }}
                 >
                     {t(all ? 'erden:words.show-less' : 'erden:words.show-all')}
