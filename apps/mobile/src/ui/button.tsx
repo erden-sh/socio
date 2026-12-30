@@ -1,3 +1,4 @@
+import { use } from 'react';
 import { ActivityIndicator, type Insets, Platform, PlatformColor, Pressable } from 'react-native';
 
 import { useColorValue } from '../theme/native-colors';
@@ -5,6 +6,7 @@ import { useColorValue } from '../theme/native-colors';
 import { AppSymbol } from './app-symbol';
 import { buttonLook, type ButtonVariant } from './button-look';
 import { cx } from './cx';
+import { ButtonTextLimit } from './in-sheet';
 import type { SymbolName } from './symbols';
 import { Text } from './text';
 
@@ -82,6 +84,7 @@ export function Button({
     const look = buttonLook(variant, Platform.OS);
     const paint = BUTTON_BOXES[ios ? 'ios' : 'android'][variant];
     const inactive = disabled || busy;
+    const limit = use(ButtonTextLimit);
     // The fill and the words: iOS's gray fill and Increase Contrast's accents (native-colors.ts).
     const primary = useColorValue('primary');
     const tint = useColorValue(look.words === 'white' ? 'primary' : look.words);
@@ -120,7 +123,12 @@ export function Button({
                 <AppSymbol name={icon} weight="semibold" color={{ value: words }} />
             )}
             {iconOnly ? null : (
-                <Text variant="button" className="shrink text-center" style={{ color: words }}>
+                <Text
+                    variant="button"
+                    className="shrink text-center"
+                    style={{ color: words }}
+                    maxFontSizeMultiplier={limit}
+                >
                     {label}
                 </Text>
             )}

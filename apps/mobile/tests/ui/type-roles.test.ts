@@ -157,7 +157,7 @@ describe('the screens', () => {
         expect(src('screens/issue.tsx')).toContain(
             '<ReplyMarkdown text={view.body} testID="issue-body" prose="issue" />',
         );
-        expect(src('ui/button.tsx')).toContain(
+        expect(src('ui/button.tsx').replace(/\s+/g, ' ')).toContain(
             '<Text variant="button" className="shrink text-center" style={{ color: words }}',
         );
     });

@@ -14,14 +14,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FULL_SHEET } from '../navigation/presets';
 import { createRouteSheets, fitsMedium, newSheetId, sheetRoute } from '../navigation/route-sheets';
 import { BAR_TITLE_MAX_SCALE, keyboardScroll, Text } from '../ui';
-import { InSheet, revealOffset, SheetReveal } from '../ui/in-sheet';
+import { ButtonTextLimit, InSheet, revealOffset, SheetReveal } from '../ui/in-sheet';
 import { useKeyboardHeight } from '../ui/use-keyboard-height';
 
 // A screen's picker in a native sheet (CB-421, navigation/route-sheets.ts):
 // the screen calls `useRouteSheet` with what the sheet shows, or null while
 // it is closed; the `Sheet` and `TallSheet` routes draw it. On iOS the sheet's
-// root is its ScrollView, its title row sticking at the top. That row's words stop
-// growing where a bar's do: at the largest text sizes they would break within a word
+// root is its ScrollView, its title row sticking at the top. That row's words, its
+// buttons' too, stop growing where a bar's do: at the largest text sizes they would break within a word
 // and stand over half of the sheet. There a sheet
 // whose content doesn't fit the medium detent opens at full height: measured
 // as it is first laid out, before it draws, and again as its content grows.
@@ -202,7 +202,7 @@ export function RouteSheetScreen({ route }: StaticScreenProps<{ id: string }>) {
                             </Text>
                         )}
                     </View>
-                    {content.actions}
+                    <ButtonTextLimit value={BAR_TITLE_MAX_SCALE}>{content.actions}</ButtonTextLimit>
                 </View>
             )}
             <InSheet value={true}>
