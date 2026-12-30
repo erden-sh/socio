@@ -8,7 +8,8 @@
 # The scenarios are the model-free subset of scripts/ui-smoke.mjs (CB-316):
 # shell, tabs, routes, issues, notifications, releases, whats-new,
 # operations, ops-activity and operations-knowledge. Each creates at most a
-# little (a conversation, an issue, a page) and cleans up after itself.
+# little (a conversation, an issue, a page) and cleans up after itself. Then
+# add-block, on a second server with metrics and dashboards on.
 # releases checks /releases loads every release as it scrolls (#94) and
 # that /releases/<tag> deep links open the release; whats-new checks Home
 # shows the five most recent releases (CB-333) while the header's list
@@ -39,24 +40,37 @@ model_pid=$!
 # The built server: mock auth (alice and bob), the fake model as its
 # backend, a throwaway database, Telegram off, no APP_ORIGIN (loopback
 # only). SESSION_SECRET is fixed so sign-ins survive across the run.
-HOST=127.0.0.1 \
-PORT="$port" \
-DATABASE_PATH="$db" \
-AUTH_PROVIDER=mock \
-APP_ORIGIN='' \
-SESSION_SECRET='ci-ui-smoke-session-secret-0123456789' \
-OPENAI_BASE_URL="$model_base" \
-OPENAI_MODEL=fake-model \
-OPENAI_API_KEY=unused \
-TELEGRAM_BOT_TOKEN='' \
-PUSH_ENDPOINT_HOSTS=push.invalid \
-node dist/server/server/index.js &
-server_pid=$!
+# start_server <port> <database> [NAME=value...]: extra settings go last.
+# Sets server_pid.
+start_server() {
+    local server_port="$1" database="$2"
+    shift 2
+    env HOST=127.0.0.1 \
+        PORT="$server_port" \
+        DATABASE_PATH="$database" \
+        AUTH_PROVIDER=mock \
+        APP_ORIGIN='' \
+        SESSION_SECRET='ci-ui-smoke-session-secret-0123456789' \
+        OPENAI_BASE_URL="$model_base" \
+        OPENAI_MODEL=fake-model \
+        OPENAI_API_KEY=unused \
+        TELEGRAM_BOT_TOKEN='' \
+        PUSH_ENDPOINT_HOSTS=push.invalid \
+        "$@" \
+        node dist/server/server/index.js &
+    server_pid=$!
+}
+
+stop_server() {
+    kill "$server_pid" 2>/dev/null || true
+    wait "$server_pid" 2>/dev/null || true
+}
+
+start_server "$port" "$db"
 
 cleanup() {
-    kill "$server_pid" 2>/dev/null || true
+    stop_server
     kill "$model_pid" 2>/dev/null || true
-    wait "$server_pid" 2>/dev/null || true
     wait "$model_pid" 2>/dev/null || true
     rm -f "$db" "${db}-wal" "${db}-shm" 2>/dev/null || true
 }
@@ -73,6 +87,26 @@ scenarios=(shell tabs routes issues notifications releases whats-new operations 
 failed=0
 for s in "${scenarios[@]}"; do
     echo "::group::ui-smoke: $s"
+    if ! node scripts/ui-smoke.mjs --base "$base" --scenario "$s"; then
+        echo "::error::ui-smoke scenario $s failed"
+        failed=1
+    fi
+    echo "::endgroup::"
+done
+
+# add-block needs metrics and dashboards on, on an internal deployment: a
+# second server, on a fresh database and port, so the scenarios above keep
+# testing what customers run (both flags off). The same fake model serves it.
+stop_server
+rm -f "$db" "${db}-wal" "${db}-shm"
+port="$(free_port)"
+while [ "$port" = "$model_port" ]; do port="$(free_port)"; done
+base="http://127.0.0.1:${port}"
+start_server "$port" "$db" SOCIO_DEPLOYMENT_KIND=internal FEATURE_FLAGS=dashboards=on,metrics=on
+wait_ready 30 "$base/api/auth/session" "$server_pid:$port" "$model_pid:$model_port"
+flag_scenarios=(add-block)
+for s in "${flag_scenarios[@]}"; do
+    echo "::group::ui-smoke: $s (metrics and dashboards on)"
     if ! node scripts/ui-smoke.mjs --base "$base" --scenario "$s"; then
         echo "::error::ui-smoke scenario $s failed"
         failed=1
