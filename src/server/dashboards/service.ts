@@ -555,10 +555,11 @@ export class Dashboards {
         const d = await this.visible(reader, id);
         const state = await this.ports.repo.state(id, reader.userId);
         const summary = this.summary(reader, d);
+        const open = state && (await this.openTo(who, d, state.open));
         // The state by its content, not its time: two saves in one millisecond still differ.
         const stateTag = state
             ? createHash('sha256')
-                  .update(JSON.stringify([state.params, state.open]))
+                  .update(JSON.stringify([state.params, open]))
                   .digest('base64url')
                   .slice(0, 16)
             : '-';
@@ -574,7 +575,7 @@ export class Dashboards {
             answer: {
                 schema: DASHBOARDS_SCHEMA,
                 dashboard,
-                state: state ? { params: state.params, open: state.open } : null,
+                state: state && open ? { params: state.params, open } : null,
             },
             etag,
         };
@@ -639,8 +640,25 @@ export class Dashboards {
     }
 
     /** An answered dashboard's definition without how it reads data the reader can't (`lockedForm`): whole to who may change it. */
-    private opened(reader: DataReader, { canEdit, definition }: DashboardResponse['dashboard']): LockedForm {
+    private opened(
+        reader: DataReader,
+        { canEdit, definition }: Pick<DashboardResponse['dashboard'], 'canEdit' | 'definition'>,
+    ): LockedForm {
         return canEdit ? { definition, locked: [] } : lockedForm(definition, this.datasetsOf(reader));
+    }
+
+    /**
+     * A person's open rows without those of tables they can't read now: a row's key
+     * is made of its table's values. They stay saved, for when they can again.
+     */
+    private async openTo(who: string | DataReader, d: StoredDashboard, rows: Record<string, string[]>) {
+        const { canEdit } = this.summary(who, d);
+        if (canEdit || !Object.keys(rows).length) {
+            return rows;
+        }
+        const open = this.opened(readerOf(who), { canEdit, definition: d.definition });
+        const locked = [...open.locked, ...((await this.reading(who, open.definition, d.metrics))?.locked ?? [])];
+        return Object.fromEntries(Object.entries(rows).filter(([name]) => !locked.includes(name)));
     }
 
     /** A definition's metrics for who may open its dashboard; undefined without any. */
@@ -1378,7 +1396,7 @@ export class Dashboards {
         };
         // Merged with the state before inside the write, so a person's
         // concurrent saves (open rows here, a parameter there) don't undo each other.
-        return this.ports.repo.updateState(
+        const saved = await this.ports.repo.updateState(
             id,
             userId,
             (before) => ({
@@ -1389,6 +1407,7 @@ export class Dashboards {
             }),
             this.now(),
         );
+        return { ...saved, open: await this.openTo(userId, d, saved.open) };
     }
 
     // Runs ---------------------------------------------------------------------

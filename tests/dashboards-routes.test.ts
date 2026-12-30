@@ -1206,6 +1206,23 @@ it('says nothing of the side of a check someone reads when they can’t read the
     }
 });
 
+it('keeps the rows someone had open in a table they can’t read now, and doesn’t send their keys', async () => {
+    const f = await fixture();
+    await f.seed(PAYMENTS);
+    const id = await shared(f);
+    const share = (spaceId: string | null) =>
+        f.db.prepare('UPDATE data_datasets SET sharedSpaceId=? WHERE id=?').run(spaceId, f.dataset.id);
+    const save = (body: object) => json<DashboardState>(f.bob(`/dashboards/${id}/state`, 'PUT', body));
+    const read = async () => (await json<DashboardResponse>(f.bob(`/dashboards/${id}`))).state;
+    share(f.spaceId);
+    expect(await save({ open: { by_kind: ['["card"]'] } })).toMatchObject({ open: { by_kind: ['["card"]'] } });
+    share(null);
+    expect((await read())!.open).toEqual({});
+    expect((await save({ params: { measure: 'id' } })).open).toEqual({});
+    share(f.spaceId);
+    expect((await read())!.open).toEqual({ by_kind: ['["card"]'] });
+});
+
 it('sends a check’s own form again once someone may read its data, whatever copy they kept', async () => {
     const f = await fixture();
     await f.seed(PAYMENTS);
