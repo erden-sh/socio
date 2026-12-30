@@ -396,8 +396,9 @@ function useWholeNames() {
 }
 
 /**
- * A table or detail row's name: two lines, cut with an ellipsis when it doesn't fit those; `whole`, as many
- * as it takes: on lines of its own at large text, or tapped. Its Unverified tag goes under it, so the tag
+ * A table or detail row's name: `whole`, on as many lines as it takes, unless it is known not to fit two and
+ * can be opened: then those, with an ellipsis. `nameLines` is an estimate; one too low costs a line, and never
+ * cuts a name that nothing opens. Its Unverified tag goes under it, so the tag
  * never squeezes the name (#349).
  */
 function RowLabel(props: {
@@ -682,7 +683,7 @@ function Detail(props: {
                                 variant="footnote"
                                 partial={row.partial}
                                 unverified={row.unverified}
-                                whole={layout.stacked || whole.has(row.key)}
+                                whole={!cut || whole.has(row.key)}
                                 {...(lines > 1 ? { drop: (lineOf('subheadline') - lineOf('footnote')) / 2 } : {})}
                                 testID={testID}
                             />
@@ -878,7 +879,7 @@ function Table(props: {
                                     partial={one.partial}
                                     variant="subheadline"
                                     unverified={one.unverified}
-                                    whole={stacked || (tapsName && whole.has(one.key))}
+                                    whole={(!cut && available > 0) || stacked || (tapsName && whole.has(one.key))}
                                     testID={`dashboard-row-${name}-${one.key}`}
                                 />
                             </>

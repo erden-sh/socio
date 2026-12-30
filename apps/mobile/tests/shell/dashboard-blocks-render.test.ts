@@ -641,14 +641,13 @@ describe('a table at a phone’s width (#349)', () => {
                 node.props.testID.endsWith('-label'),
         );
 
-    it('keeps each row’s name on two lines at most, cut with an ellipsis', () => {
+    it('shows each row’s name whole where it fits', () => {
         const table = views().find((view) => view.name === 'by_region')!;
         const rows = table.kind === 'table' ? table.table!.rows : [];
         const found = labels(laidOut(table, 323), 'dashboard-row-by_region-');
         expect(found).toHaveLength(rows.length);
         for (const label of found) {
-            expect(label.props.numberOfLines).toBe(2);
-            expect(label.props.ellipsizeMode).toBe('tail');
+            expect(label.props.numberOfLines).toBeUndefined();
         }
     });
 
@@ -719,7 +718,7 @@ describe('a table at a phone’s width (#349)', () => {
         expect(said[0]!.startsWith(partial('Dec 2026'))).toBe(true);
     });
 
-    it('keeps a detail row’s name on two lines too, its tag under it', () => {
+    it('shows a detail row’s name whole too, its tag under it', () => {
         const base = views().find((view) => view.name === 'by_region');
         const key = base?.kind === 'table' ? base.table!.rows[1]!.key : '';
         const opened = dashboardBlocks({
@@ -759,8 +758,7 @@ describe('a table at a phone’s width (#349)', () => {
             said.map((row, i) => row.startsWith(`${i === 2 ? partial(names[i]!.slice(0, -1)) : names[i]!}, `)),
         ).toEqual(names.map(() => true));
         for (const label of found) {
-            expect(label.props.numberOfLines).toBe(2);
-            expect(label.props.ellipsizeMode).toBe('tail');
+            expect(label.props.numberOfLines).toBeUndefined();
             expect(hostParent(label).props.className).not.toMatch(/flex-row/);
         }
     });
@@ -899,15 +897,12 @@ describe('figures at the reader’s text size', () => {
         }
     });
 
-    it('stands a name over its figures at large text, whole, and cuts it after two below that', () => {
-        for (const [scale, lines] of [
-            [1, 2],
-            [3.1, undefined],
-        ] as const) {
+    it('stands a name over its figures at large text, whole', () => {
+        for (const scale of [1, 3.1]) {
             phone.fontScale = scale;
             const renderer = tableOf(COLUMNS);
             for (const id of ['dashboard-row-t-October 2026-label', 'dashboard-detail-t-Front-label']) {
-                expect(hosts(renderer, id)[0]!.props.numberOfLines).toBe(lines);
+                expect(hosts(renderer, id)[0]!.props.numberOfLines).toBeUndefined();
             }
             // Its arrow is as tall as the name.
             const arrow = renderer.root.find((node) => node.props.name === 'chevron-down');
@@ -1057,6 +1052,35 @@ describe('figures at the reader’s text size', () => {
             expect(button!.props.accessibilityRole).toBeUndefined();
             // One that fits has nothing to show.
             expect(hosts(renderer, id('Bob')).some(({ type }) => String(type) === 'Pressable')).toBe(false);
+        });
+
+        it('is cut only with an ellipsis and a tap that shows it, however its width was estimated', () => {
+            // From one line to well past two: some of them the phone breaks where the estimate doesn't.
+            const names = ['i', 'n', 'W', 'Ö', '語'].flatMap((letter) =>
+                [4, 8, 10, 12, 16, 20, 24, 30, 40].map((long) => letter.repeat(long)),
+            );
+            const label = (renderer: ReactTestRenderer, id: string) => hosts(renderer, `${id}-label`)[0]!.props;
+            const pressable = (renderer: ReactTestRenderer, id: string) =>
+                hosts(renderer, id).some(({ type }) => String(type) === 'Pressable');
+            const detail = { kind: 'rows', rows: names.map((n) => row(n)), truncated: null, recorded: [] };
+            const plain = draw(names.map((n) => row(n)));
+            const opened = draw(
+                names.map((n) => row(n, { open: true, detail: n === names[0] ? detail : { kind: 'loading' } })),
+                { opens: true },
+            );
+            const cuts = names.map((name) => {
+                const id = `dashboard-row-t-${name}`;
+                const cut = label(plain, id).numberOfLines !== undefined;
+                expect(label(plain, id).ellipsizeMode).toBe(cut ? 'tail' : undefined);
+                expect(pressable(plain, id)).toBe(cut);
+                expect(hosts(opened, `${id}-whole`)).toHaveLength(
+                    label(opened, id).numberOfLines === undefined ? 0 : 1,
+                );
+                const inside = `dashboard-detail-t-${name}`;
+                expect(pressable(opened, `${inside}-name`)).toBe(label(opened, inside).numberOfLines !== undefined);
+                return cut;
+            });
+            expect(new Set(cuts)).toEqual(new Set([true, false]));
         });
 
         it('is over what its row opens to, where it is cut', () => {
