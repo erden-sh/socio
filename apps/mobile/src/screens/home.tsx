@@ -38,6 +38,7 @@ import {
     keptPage,
     keptSpace,
     LAST_SCREEN_KEY,
+    LAST_TAB_KEY,
     lastScreen,
 } from '../shell/last-screen';
 import { shellQuery, sociosQuery, shellRows } from '../shell/queries';
@@ -198,7 +199,11 @@ function HomeLists() {
     const [issueKept] = useState(() => keptIssue(viewState.get(LAST_SCREEN_KEY)));
     useEffect(() => {
         const action =
-            restoreAction(lastScreen(viewState.get(LAST_SCREEN_KEY)), navigation.isFocused()) ??
+            restoreAction(
+                lastScreen(viewState.get(LAST_SCREEN_KEY)),
+                viewState.get(LAST_TAB_KEY),
+                navigation.isFocused(),
+            ) ??
             restoreChatAction(chatKept, navigation.isFocused()) ??
             restoreSpaceAction(spaceKept, navigation.isFocused()) ??
             restorePageAction(pageKept, navigation.isFocused()) ??

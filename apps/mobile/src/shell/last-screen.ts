@@ -20,6 +20,8 @@ import { issueNumber } from '@socio/shared/issues/issue-board';
 import { isLocalIssue } from '../sync/local-ids';
 
 export const LAST_SCREEN_KEY = 'lastScreen';
+/** The tab the last screen showed in: a module's list opens from Home's tiles, from More and from Search. */
+export const LAST_TAB_KEY = 'lastTab';
 
 export const SHELL_SCREENS = [
     'Home',
