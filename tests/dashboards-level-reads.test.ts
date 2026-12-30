@@ -13,7 +13,7 @@ import { dataReads } from '../src/server/dashboards/agent-read.js';
 import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboards.js';
 import { Dashboards } from '../src/server/dashboards/service.js';
 
-import { flowMetric, metricsWorld, published, ratioMetric } from './helpers/metrics-world.js';
+import { flowMetric, metricsWorld, publishAsIs, published, ratioMetric } from './helpers/metrics-world.js';
 
 type Json = Record<string, unknown>;
 const cleanup: Array<() => unknown> = [];
@@ -263,6 +263,57 @@ it('shows the past only to who reads the data now, in the unit it was saved with
     expect(await f.run(id)).toMatchObject({ status: 'error', code: 'dashboards.figure_changed' });
 });
 
+it('explains to who can’t read the data neither a past figure, nor its day, nor why there is none', async () => {
+    const f = await world();
+    await f.keep('2026-11-30', 450);
+    const told = async (id: string) => {
+        const asked = { block: 'b', metric: 'open_orders' } as never;
+        const { metric, answer } = await f.dashboards.explain('bob', id, asked, undefined, true);
+        const [rows, query] = [
+            await f.dashboards.explainRows('bob', id, asked),
+            await f.dashboards.explainQuery('bob', id, asked),
+        ];
+        expect(query).toEqual(rows);
+        return { answer, words: Object.keys(metric!).sort(), rows };
+    };
+    const kept = await f.make({ ...open, window: NOVEMBER });
+    const never = await f.make({ ...open, window: { between: ['2026-10-01', '2026-10-31'] } });
+    // The same words whether there is a record or not: all of the answer, so nothing else is in it.
+    const refused = { status: 'no_access', source: expect.any(String) };
+    const nothing = {
+        answer: refused,
+        words: ['label', 'meaning', 'metric', 'ownerUserId', 'version'],
+        rows: { schema: 1, version: expect.any(Number), answer: refused },
+    };
+    await f.share(f.sales, false);
+    expect(await told(kept)).toEqual(nothing);
+    expect(await told(never)).toEqual(nothing);
+    // Lost while the samples were read.
+    const between = f.samples.between.bind(f.samples);
+    vi.spyOn(f.samples, 'between').mockImplementation(async (...asked) => {
+        const samples = await between(...asked);
+        await f.share(f.sales, false);
+        return samples;
+    });
+    for (const id of [kept, never]) {
+        await f.share(f.sales);
+        expect(await told(id)).toEqual(nothing);
+    }
+    // Lost before anyone is told that it was recorded.
+    vi.mocked(f.samples.between).mockRestore();
+    const used = f.service.used.bind(f.service);
+    for (const ask of ['explainRows', 'explainQuery'] as const) {
+        await f.share(f.sales);
+        vi.spyOn(f.service, 'used').mockImplementationOnce(async (...asked) => {
+            const found = await used(...asked);
+            await f.share(f.sales, false);
+            return found;
+        });
+        const { answer } = await f.dashboards[ask]('bob', kept, { block: 'b', metric: 'open_orders' });
+        expect(answer).toEqual(refused);
+    }
+});
+
 it('never shows a sample of another dataset', async () => {
     const f = await world();
     await f.keep('2026-11-30', 450, f.ledger);
@@ -351,18 +402,97 @@ it('doesn’t explain the past from today’s rows, and explains what stands bes
     expect(await explained(now, 'open_orders')).toMatchObject({ status: 'ok', value: 740 });
 });
 
+it('explains a past figure by its sample, to clients that say its day', async () => {
+    const f = await world('America/New_York');
+    await f.keep('2026-11-28', 450);
+    const explained = async (query: Json, metric = 'open_orders', dated = true) =>
+        (await f.dashboards.explain('alice', await f.make(query), { block: 'b', metric } as never, undefined, dated))
+            .answer;
+    const november = { ...open, window: NOVEMBER };
+    const asked = f.runs.mock.calls.length;
+    expect(await explained(november)).toMatchObject({
+        ...{ status: 'ok', value: 450, range: { from: '2026-11-01', to: '2026-11-30' } },
+        ...{ timeZone: 'America/New_York', recordedZone: 'America/New_York' },
+        reads: [
+            {
+                ...{ metric: 'open_orders', version: 1, value: 450, measures: [], leftOut: [] },
+                // In the zone it was recorded in, which isn't the workspace's any more.
+                recorded: { day: '2026-11-28', takenAt: 1, timeZone: 'UTC' },
+            },
+        ],
+    });
+    // Its table, which only says what it is now, isn't asked, and today isn't its day.
+    expect(f.runs.mock.calls).toHaveLength(asked);
+    expect(await explained(november)).not.toHaveProperty('asOf');
+    expect(await explained(november, 'open_orders', false)).toEqual({
+        ...{ status: 'error', code: 'dashboards.query_failed' },
+    });
+    const october = { ...open, window: { between: ['2026-10-01', '2026-10-31'] } };
+    expect(await explained(october)).toMatchObject({
+        ...{ value: null, empty: 'not_sampled' },
+        reads: [{ value: null, recorded: { notSampled: { since: '2026-11-28' } } }],
+    });
+    // One row of a block over the past has no answer yet, with its day or without.
+    const id = await f.make({ ...november, groupBy: ['region'] });
+    await f.keep('2026-11-28', [{ group: 'n', value: 400 }]);
+    const row = { block: 'b', metric: 'open_orders', row: JSON.stringify(['n']) } as never;
+    for (const dated of [true, false]) {
+        const { answer } = await f.dashboards.explain('alice', id, row, undefined, dated);
+        expect(answer).toEqual({ status: 'error', code: 'dashboards.query_failed' });
+    }
+    // What it is now is worked out from its table, whoever asks.
+    const now = await explained({ ...open, window: OCTOBER_ON });
+    expect(now).toMatchObject({ value: 740, asOf: '2026-12-10' });
+    expect(now).not.toHaveProperty('recordedZone');
+});
+
+it('explains a past figure by the version it was recorded with, whatever the metric has become', async () => {
+    const f = await world();
+    await f.keep('2026-11-30', 450);
+    const id = await f.make({ ...open, window: NOVEMBER });
+    const first = (await f.repo.get('open_orders'))!.versions[0]!.definition as Json;
+    const where = { field: 'region', op: 'is', value: 'n' };
+    const measures = [{ name: 'open', op: 'sum', field: 'amount_cents', where }];
+    const next = { ...first, meaning: 'Open orders in the north.', measures };
+    const draft = { version: 1, baseRevision: 2, definition: next };
+    expect((await f.service.save('alice', 'open_orders', draft)).metric.version).toBe(2);
+    await publishAsIs(f, 'open_orders');
+    const versionId = (await f.service.versionId('alice', { metric: 'open_orders', version: 2 }))!;
+    const taken = { day: '2026-11-30', split: '', datasetId: f.sales, takenAt: 1, timeZone: 'UTC' };
+    await f.samples.record({ versionId, ...taken, state: 'taken', figure: { value: 300 }, groups: null });
+    const { answer } = await f.dashboards.explain(
+        'alice',
+        id,
+        { block: 'b', metric: 'open_orders' } as never,
+        undefined,
+        true,
+    );
+    expect(answer).toMatchObject({
+        value: 450,
+        reads: [{ version: 1, definition: first, recorded: { day: '2026-11-30' } }],
+    });
+});
+
 it('never lists today’s rows behind a past figure, nor those of a ratio over one', async () => {
     const f = await world();
     await f.keep('2026-11-30', 450);
     const listed = async (id: string, metric: string, read = 0) => {
         vi.mocked(f.specs.run).mockClear();
         const { answer } = await f.dashboards.explainRows('alice', id, { block: 'b', metric, read });
-        return { answer, asked: vi.mocked(f.specs.run).mock.calls.length };
+        const rows = vi.mocked(f.specs.run).mock.calls.length;
+        // The query behind it the same way: of the same parts, and none for what was recorded.
+        const query = (await f.dashboards.explainQuery('alice', id, { block: 'b', metric, read })).answer;
+        expect(query.status).toBe(answer.status);
+        expect('steps' in query && query.steps.map(({ sql }) => sql).join('\n')).toEqual(
+            answer.status === 'ok' && expect.stringContaining('payments'),
+        );
+        expect(vi.mocked(f.specs.run).mock.calls).toHaveLength(2 * rows);
+        return { answer, asked: rows };
     };
-    // Refused as its explanation is, and the table isn't asked.
-    const refused = { answer: { status: 'error', code: 'dashboards.query_failed' }, asked: 0 };
+    // It says that it was recorded, and the table isn't asked.
+    const recorded = { answer: { status: 'recorded' }, asked: 0 };
     const past = await f.make({ metrics: ['open_orders', 'gross_sales'], window: NOVEMBER });
-    expect(await listed(past, 'open_orders')).toEqual(refused);
+    expect(await listed(past, 'open_orders')).toEqual(recorded);
     expect(await listed(past, 'gross_sales')).toMatchObject({ answer: { status: 'ok', total: { rows: 3 } } });
     const rate = {
         numerator: { metric: 'gross_sales', version: 1 },
@@ -380,8 +510,9 @@ it('never lists today’s rows behind a past figure, nor those of a ratio over o
         return id;
     };
     const then = await ratio(NOVEMBER);
-    expect(await listed(then, 'sold_rate')).toEqual(refused);
-    expect(await listed(then, 'sold_rate', 1)).toEqual(refused);
+    // Its sales are counted over the same days as ever.
+    expect(await listed(then, 'sold_rate')).toMatchObject({ answer: { status: 'ok', total: { rows: 3 } }, asked: 1 });
+    expect(await listed(then, 'sold_rate', 1)).toEqual(recorded);
     // Up to today, they are the rows of now.
     const now = await f.make({ ...open, window: OCTOBER_ON });
     const rows = { answer: { status: 'ok', total: { rows: 3 } }, asked: 1 };
