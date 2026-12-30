@@ -52,7 +52,7 @@ import {
     type DashboardFigures,
 } from '@socio/shared/dashboards/evaluate';
 import { keptFigures, keptNote, keptTime, type ShownRun } from '@socio/shared/dashboards/kept';
-import { encodeWindow } from '@socio/shared/dashboards/params';
+import { acceptParam, encodeWindow } from '@socio/shared/dashboards/params';
 import { checksOtherDates, RANGE_PARAM, rangeDays, rangeParam, sameDates } from '@socio/shared/dashboards/range';
 import {
     blockDatesLine,
@@ -1207,8 +1207,10 @@ export function rangeView(
     if (param === undefined) {
         return null;
     }
-    const shown = (state.params[RANGE_PARAM] ?? param.default) as QueryWindow;
-    const value = (state.asked?.[RANGE_PARAM] ?? shown) as QueryWindow;
+    // A value the definition before a save took may not be one this takes.
+    const taken = (values: ParamValues | null) => acceptParam(param, values?.[RANGE_PARAM]) as QueryWindow | undefined;
+    const shown = taken(state.params) ?? param.default;
+    const value = taken(state.asked) ?? shown;
     const own = typeof value === 'object' && 'between' in value;
     const days = own
         ? { from: value.between[0], to: value.between[1] }

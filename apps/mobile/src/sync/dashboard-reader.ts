@@ -658,6 +658,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             dashboard,
             definition,
             unreadable: definition === null,
+            // Saved without its date range, there is none to try again.
+            rangeFailed: definition !== null && rangeParam(definition) !== undefined ? state.rangeFailed : null,
             run: paired,
             // The settings shown are the ones the shown run ran with.
             params:
@@ -701,6 +703,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             return shown !== null &&
                 !fresh &&
                 before !== null &&
+                // Its value is a window only while the definition has a date range.
+                rangeParam(def) !== undefined &&
                 !sameDates(before.wanted, ran[RANGE_PARAM] as QueryWindow)
                 ? before
                 : null;

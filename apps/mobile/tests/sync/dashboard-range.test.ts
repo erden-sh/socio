@@ -39,9 +39,22 @@ function setUp() {
         fail: (error: DashboardSourceError) => Promise<void>;
     }
     const saved: unknown[] = [];
+    let current = dashboard;
+    const tag = () => `v${current.dashboard.version}`;
+    /** Someone saves the dashboard with other settings. */
+    const save = (parameters: readonly unknown[]) => {
+        current = {
+            ...current,
+            dashboard: {
+                ...current.dashboard,
+                version: current.dashboard.version + 1,
+                definition: { ...definition, parameters },
+            },
+        } as unknown as DashboardResponse;
+    };
     const source = {
-        read: async (_id: string, tag: string | null) =>
-            tag === 'v3' ? { status: 'unchanged' } : { status: 'fresh', response: dashboard, tag: 'v3' },
+        read: async (_id: string, known: string | null) =>
+            known === tag() ? { status: 'unchanged' } : { status: 'fresh', response: current, tag: tag() },
         run: (_id: string, body: DashboardRunBody, signal?: AbortSignal) =>
             new Promise<DashboardRunResponse>((resolve, reject) => {
                 const params = body.params ?? {};
@@ -57,7 +70,15 @@ function setUp() {
                     params,
                     signal,
                     settle: {
-                        answer: () => settled(() => resolve({ ...salesRun, params, at } as DashboardRunResponse)),
+                        answer: () =>
+                            settled(() =>
+                                resolve({
+                                    ...salesRun,
+                                    version: current.dashboard.version,
+                                    params,
+                                    at,
+                                } as DashboardRunResponse),
+                            ),
                         fail: (error) => settled(() => reject(error)),
                     },
                 });
@@ -89,7 +110,7 @@ function setUp() {
             await Promise.resolve();
         }
     };
-    return { reader, asked, saved, view, checked, flush, later };
+    return { reader, asked, saved, view, checked, flush, later, save };
 }
 async function opened() {
     const made = setUp();
@@ -204,6 +225,52 @@ describe('choosing a date range', () => {
         await asked[2]!.settle.answer();
         expect(reader.state()).toMatchObject({ params: { range: days(30) }, error: null });
         expect(rangeFailedOf(reader.state())).toMatchObject({ wanted: days(90) });
+        reader.close();
+    });
+
+    it('lets go of a range that failed once the dashboard is saved without it, or with another kind', async () => {
+        const others = [
+            salesDashboard.parameters,
+            [
+                ...salesDashboard.parameters,
+                { name: 'range', label: 'Dates', kind: 'date_range', default: ['2026-01-01', '2026-01-31'] },
+            ],
+            [
+                ...salesDashboard.parameters,
+                {
+                    name: 'range',
+                    label: 'Kind',
+                    kind: 'choice',
+                    default: 'a',
+                    choices: [
+                        { value: 'a', label: 'A' },
+                        { value: 'b', label: 'B' },
+                    ],
+                },
+            ],
+        ];
+        for (const parameters of others) {
+            for (const ends of ['answered', 'failed'] as const) {
+                const { reader, asked, flush, later, save } = await opened();
+                reader.choose('range', days(90));
+                await asked[1]!.settle.fail(new DashboardSourceError('offline', 'No answer.'));
+                save(parameters);
+                later();
+                void reader.catchUp();
+                await flush();
+                await (ends === 'answered' ? asked[2]!.settle.answer() : asked[2]!.settle.fail(failure(500)));
+                expect(reader.state()).toMatchObject({ running: false, rangeFailed: null });
+                expect(reader.state().run === null).toBe(ends === 'failed');
+                expect(rangeView(reader.state(), 0)).toBeNull();
+                reader.close();
+            }
+        }
+    });
+
+    it('draws the range while a value from before a save is still asked for', async () => {
+        const { reader } = await opened();
+        const stale = { ...reader.state(), asked: { range: ['2026-01-01', '2026-01-31'] as [string, string] } };
+        expect(rangeView(stale, 0)).toMatchObject({ value: { key: 'dashboards:range.last-day' }, still: null });
         reader.close();
     });
 
