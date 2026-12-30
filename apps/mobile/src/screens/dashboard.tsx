@@ -208,6 +208,7 @@ function Dashboard({ id }: { id: string }) {
                   words: {
                       none: say(dashboards('value.none')),
                       other: say(webBlocks('recorded.other-values')),
+                      total: say(dashboards('table.total')),
                       checked: say(dashboards('value.checked')),
                       unchecked: say(dashboards('value.unchecked')),
                       yes: say(dashboards('value.yes')),

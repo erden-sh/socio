@@ -8,7 +8,7 @@ export const net: MetricSummary = {
     ...{ status: 'published', unit: usd, ownerUserId: 'u-bob', canEdit: false },
 };
 export const choices = {
-    ...{ metric: 'net', version: 3, kind: 'flow', label: 'Net sales', dates: 'any', overTime: true },
+    ...{ metric: 'net', version: 3, kind: 'flow', label: 'Net sales', dates: 'any', overTime: true, addsUp: true },
     splits: [{ field: 'region', label: 'Region' }],
 };
 export const written = (extra: object = {}): WrittenDashboard => ({

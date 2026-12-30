@@ -44,6 +44,7 @@
     "full.metrics": "In place of the choices, when the dashboard uses 20 metrics.",
     "stuck.unread": "In place of the list of metrics, for someone who may change the dashboard but can't read some of its data.",
     "stuck.problems": "In place of the list of metrics, over a list of what is wrong with the dashboard already.",
+    "full.size": "In place of the choices, when what is written on the dashboard is over 256 KB with the new block.",
     "block.range": "Name of the date range a dashboard gets, saved with it: people see it as the control's name.",
     "block.time": "Name of a chart's time axis, saved with the dashboard.",
     "block.share": "Column heading, saved with the dashboard: how much of the total each row is.",

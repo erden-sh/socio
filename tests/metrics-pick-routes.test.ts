@@ -125,7 +125,15 @@ it('says how a dashboard may show a metric, by the names its fields have', async
     await w.publish(rate());
     const region = { field: 'region', label: 'Sales region' };
     expect(await choicesOf(w, 'gross_sales')).toEqual({
-        ...{ metric: 'gross_sales', version: 1, kind: 'flow', label: 'Gross sales', dates: 'any', overTime: true },
+        ...{
+            metric: 'gross_sales',
+            version: 1,
+            kind: 'flow',
+            label: 'Gross sales',
+            dates: 'any',
+            overTime: true,
+            addsUp: true,
+        },
         splits: [region, { field: 'kind', label: 'kind' }],
     });
     expect((await choicesOf(w, 'refund_rate', '?version=1')).splits).toEqual([region]);
