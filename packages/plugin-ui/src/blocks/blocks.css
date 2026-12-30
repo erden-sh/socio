@@ -364,6 +364,11 @@
 /* Tables */
 .block-scroll {
     overflow-x: auto;
+    /* A shade at the right edge while there is more: the card's color, at the table's own end, covers it. */
+    background:
+        linear-gradient(to left, var(--card) 40%, transparent) right / 40px 100% no-repeat local,
+        linear-gradient(to left, color-mix(in srgb, var(--foreground) 16%, transparent), transparent) right / 14px 100%
+            no-repeat scroll;
 }
 .block-table {
     width: 100%;
@@ -405,13 +410,8 @@
         opacity: 0;
     }
 }
-/* Rows as high as a finger needs, so that no target covers the next row's, and in sight when the table is wider. */
+/* Rows as high as a finger needs, so that no target covers the next row's. */
 @media (hover: none), (pointer: coarse) {
-    .block-table .row-explain {
-        position: sticky;
-        right: 0;
-        background: var(--card);
-    }
     .block-table td.row-explain {
         width: 44px;
         height: 44px;
