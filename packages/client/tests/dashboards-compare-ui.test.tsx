@@ -12,7 +12,7 @@ import type { WorkspaceState } from '@socio/shared/types';
 import { CompareVersions } from '../src/modules/dashboards/CompareVersions';
 import { ShellContext, type Shell } from '../src/shell/shell-context';
 
-// A dashboard's metrics beside their newer versions.
+// A dashboard's metrics beside their newer versions, and the one save that moves it.
 
 declare global {
     var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -62,6 +62,8 @@ let server: {
     status: string;
     names: Record<string, unknown>;
     compare: (metric: string) => unknown;
+    problems: (metrics: Record<string, { version: number }>) => unknown[];
+    save: () => Response;
 };
 const dashboard = () => ({
     schema: 1,
@@ -78,6 +80,8 @@ beforeEach(() => {
     server = {
         ...{ version: 7, status: 'published', names: { net: info('Net sales'), orders: info('Orders', null) } },
         compare: (metric) => comparisonOf(metric, metric === 'net' ? 'Net sales' : 'Orders'),
+        problems: () => [],
+        save: () => Response.json(dashboard()),
     };
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
@@ -96,6 +100,12 @@ beforeEach(() => {
                     ? found
                     : Response.json({ schema: 1, version: server.version, comparison: found });
             }
+            case 'POST /validate': {
+                const problems = server.problems((body.definition as typeof definition).metrics);
+                return Response.json({ ok: !problems.length, problems });
+            }
+            case 'PUT /db1':
+                return server.save();
             default:
                 return Response.json(dashboard());
         }
@@ -221,9 +231,11 @@ it('keeps a version for the person, and tries a failed comparison again', async 
     server.compare = (metric) => comparisonOf(metric, 'Orders');
     await click('Try again');
     await until(() => host.querySelectorAll('table').length === 2, 'both');
+    await click('Move Net sales to version 3');
     await click('Keep version 2 of Net sales');
     const kept = 'You’re keeping version 2. You’ll hear again when there’s a version 4.';
     await until(() => text().includes(kept), 'what that means');
+    expect(button('Move Net sales to version 3').ariaChecked).toBe('false');
     expect(button('Keep version 2 of Net sales')).toBeUndefined();
     await click('Tell me about Net sales again');
     await until(() => !text().includes(kept), 'the way back');
@@ -244,4 +256,105 @@ it('shows the dashboard as it is when a second try finds another one, and gives 
     root = createRoot(host);
     await open('Try again');
     expect(posted('POST /db1/newer/compare')).toHaveLength(5);
+});
+
+it('moves what is ticked in one save, for everyone where it is published', async () => {
+    server.names.orders = info('Orders');
+    await open();
+    await until(() => host.querySelectorAll('table').length === 2, 'both');
+    // Nothing is ticked at first.
+    expect(host.querySelectorAll('[aria-checked="true"]')).toHaveLength(0);
+    expect(button('Update for everyone').disabled).toBe(true);
+    await click('Move Net sales to version 3');
+    await click('Move Orders to version 3');
+    expect(text()).toContain('everyone who sees it gets the new figures at once');
+    await click('Update for everyone');
+    await until(() => text() === 'The dashboard', 'the dashboard');
+    expect(posted('PUT /db1')).toEqual([
+        { baseVersion: 7, definition: { ...definition, metrics: { net: { version: 3 }, orders: { version: 3 } } } },
+    ]);
+});
+
+it('says before anything is ticked that the dashboard can’t be saved, unless moving mends it', async () => {
+    const problem = { path: 'blocks.regions.query', message: 'You can’t read Orders.' };
+    server.problems = () => [problem];
+    await open('This dashboard can’t be changed as it is');
+    expect(text()).toContain('You can’t read Orders.');
+    expect(button('Move Net sales to version 3').hasAttribute('disabled')).toBe(true);
+    expect(button('Update for everyone').disabled).toBe(true);
+
+    server.problems = (metrics) => (metrics.net!.version === 2 ? [problem] : []);
+    act(() => root.unmount());
+    root = createRoot(host);
+    await open();
+    await click('Move Net sales to version 3');
+    expect(text()).not.toContain('can’t be changed as it is');
+    expect(button('Update for everyone').disabled).toBe(false);
+});
+
+it('says what the choice can’t do before it is saved, and why a save was refused', async () => {
+    server.status = 'draft';
+    server.problems = (metrics) =>
+        metrics.net!.version === 3 ? [{ path: 'blocks.regions', message: 'It can’t be split by region.' }] : [];
+    await open();
+    await click('Move Net sales to version 3');
+    await until(() => text().includes('This can’t be saved as chosen:'), 'the problem');
+    expect(text()).toContain('It can’t be split by region.');
+    expect(button('Update dashboard').disabled).toBe(true);
+    await click('Move Net sales to version 3');
+    expect(text()).not.toContain('can’t be saved');
+
+    server.problems = () => [];
+    const check = { name: 'a', label: 'Totals match', status: 'fail', rows: 3, unmatched: 1, at: 1 };
+    server.save = () =>
+        Response.json({ error: 'No.', code: 'dashboards.checks_failing', checks: [check] }, { status: 409 });
+    await click('Move Net sales to version 3');
+    await click('Update dashboard');
+    await until(() => text().includes('Totals match'), 'the check');
+    expect(text()).not.toContain('The dashboard now uses');
+});
+
+it('changes nothing once the dashboard isn’t what they looked at, and shows it as it is', async () => {
+    await open();
+    server.save = () => {
+        server.version = 8;
+        return Response.json(
+            { error: 'No.', code: 'dashboards.conflict', current: dashboard().dashboard },
+            { status: 409 },
+        );
+    };
+    await click('Move Net sales to version 3');
+    await click('Update for everyone');
+    await until(() => text().includes('Nothing was changed. Someone else'), 'the message');
+    await until(() => text().includes('What changed'), 'the comparison again');
+    expect(button('Move Net sales to version 3').ariaChecked).toBe('false');
+    expect(posted('POST /db1/newer/compare')).toHaveLength(2);
+    server.names.net = info('Net sales', null);
+    act(() => root.unmount());
+    root = createRoot(host);
+    await open('Every metric on this dashboard uses the newest version');
+});
+
+it('says which days are lost with a level’s newer version', async () => {
+    const level = (from: string | null, to: string | null) => () => {
+        const one = comparisonOf('net', 'Open orders');
+        return { ...one, from: { ...one.from, recordedFrom: from }, to: { ...one.to, recordedFrom: to } };
+    };
+    const lossOf = async (from: string | null, to: string | null) => {
+        server.compare = level(from, to);
+        act(() => root.unmount());
+        root = createRoot(host);
+        await open();
+        expect(host.querySelector('[data-slot="compare-loss"]')).toBeNull();
+        await click('Move Net sales to version 3');
+        return host.querySelector('[data-slot="compare-loss"]')?.textContent;
+    };
+    expect(await lossOf('2025-10-01', '2025-12-30')).toBe(
+        'Version 3 of Open orders has figures from Dec 30, 2025 on. Earlier days will be missing on this dashboard.',
+    );
+    expect(await lossOf('2025-10-01', null)).toBe(
+        'Version 3 of Open orders has no recorded figures yet. Past days will be missing on this dashboard.',
+    );
+    expect(await lossOf('2025-10-01', '2025-10-01')).toBeUndefined();
+    expect(await lossOf(null, null)).toBeUndefined();
 });

@@ -10,16 +10,21 @@ import { useErrorText } from '../../i18n/error-text';
 import { useFilterWords, VersionChanges } from './VersionChanges';
 
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Skeleton } from '@/components/ui/skeleton';
 
 export type Compared = VersionComparison | { failure: unknown } | undefined;
 export const isCompared = (compared: Compared): compared is VersionComparison => !!compared && 'figures' in compared;
 
-/** One metric's two versions: both figures, and what they count differently. */
+/** One metric's two versions: whether to move, both figures, and what they count differently. */
 export function ComparedMetric({
     info,
     compared,
     titleOf,
+    ticked,
+    disabled,
+    busy,
+    onTick,
     onKeep,
     onRetry,
 }: {
@@ -27,6 +32,11 @@ export function ComparedMetric({
     /** Undefined while it is worked out. */
     compared: Compared;
     titleOf: (block: string) => string;
+    ticked: boolean;
+    /** It can't be moved. */
+    disabled: boolean;
+    busy: boolean;
+    onTick: (ticked: boolean) => void;
     /** Whether they keep the version it has, or take that back. */
     onKeep: (keep: boolean) => void;
     onRetry: () => void;
@@ -76,6 +86,16 @@ export function ComparedMetric({
                         <p role="status" className="w-full empty:hidden">
                             {kept && t('dashboards.newer:kept', { version, next: newer + 1 })}
                         </p>
+                        {/* oxlint-disable-next-line jsx-a11y/label-has-associated-control -- Checkbox renders its button inside */}
+                        <label className="flex min-h-11 items-center gap-2 font-medium">
+                            <Checkbox
+                                checked={ticked}
+                                disabled={disabled}
+                                onCheckedChange={(is) => onTick(is === true)}
+                                aria-label={t('dashboards.newer:move-of', { version: newer, label })}
+                            />
+                            {t('dashboards.newer:move', { version: newer })}
+                        </label>
                         <Button
                             variant="outline"
                             size="sm"
@@ -85,6 +105,7 @@ export function ComparedMetric({
                                     ? t('dashboards.newer:undo-of', { label })
                                     : t('dashboards.newer:keep-of', { version, label })
                             }
+                            disabled={busy}
                             onClick={() => onKeep(!kept)}
                         >
                             {kept ? t('dashboards.newer:undo') : t('dashboards.newer:keep', { version })}

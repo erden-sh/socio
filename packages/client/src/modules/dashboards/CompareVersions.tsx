@@ -3,12 +3,7 @@ import { Link } from 'react-router';
 import { toast } from 'sonner';
 
 import { useTranslation } from '@socio/i18n/react';
-import {
-    DASHBOARD_EDIT_FORM,
-    DASHBOARD_ROUTE_CODES,
-    type DashboardMetricInfo,
-    type DashboardResponse,
-} from '@socio/shared/dashboards/api';
+import { DASHBOARD_EDIT_FORM, DASHBOARD_ROUTE_CODES, type DashboardResponse } from '@socio/shared/dashboards/api';
 import type { CompareVersionsResponse } from '@socio/shared/dashboards/newer-version';
 import { MODULE_IDS } from '@socio/shared/modules';
 
@@ -19,27 +14,18 @@ import { useCrumbTitle } from '../../shell/crumb-title';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { type Compared, ComparedMetric } from './ComparedMetric';
+import { type Dashboard, newerIn, useMoveVersions, writtenOf } from './move-versions';
 import { send } from './send';
 import './compare.css';
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 
-type Dashboard = DashboardResponse['dashboard'];
-/** As it was written, with the versions its metrics are at. */
-type Written = { metrics: Record<string, { version: number }>; blocks: Record<string, { title?: string }> };
-const writtenOf = (dashboard: Dashboard) => dashboard.definition as unknown as Written;
-/** Its metrics that have a newer version. */
-const newerIn = (dashboard: Dashboard) =>
-    Object.entries(dashboard.metrics?.names ?? {}).flatMap(([name, info]) =>
-        'newer' in info && info.newer
-            ? [[name, { ...info, newer: info.newer } as DashboardMetricInfo & { newer: { version: number } }] as const]
-            : [],
-    );
-
 /**
  * A dashboard's metrics that have a newer version: both figures for the dates
- * its blocks show, and what the definitions count differently.
+ * its blocks show, what the definitions count differently, and one save that
+ * moves it to those the person ticks. What is saved is what they compared: when
+ * the dashboard or a version isn't that any more, nothing is, and they look again.
  */
 export function CompareVersions({ id }: { id: string }) {
     const { t } = useTranslation(['dashboards.newer', 'dashboards']);
@@ -120,6 +106,7 @@ export function CompareVersions({ id }: { id: string }) {
         void load();
         return () => reading.current?.abort();
     }, [load]);
+    const move = useMoveVersions(dashboard, compared, load);
     useCrumbTitle(id, dashboard?.title ?? '');
 
     const page = { slot: 'dashboard-compare', module: MODULE_IDS.dashboards, title: t('dashboards.newer:title') };
@@ -171,6 +158,9 @@ export function CompareVersions({ id }: { id: string }) {
             toast.error(errorText(answer.error, t('dashboards.newer:keep-error')));
             return;
         }
+        if (kept) {
+            move.tick(metric, false);
+        }
         // Only that they keep it: someone may have saved the dashboard since the figures were read.
         const { metrics, ...rest } = dashboard;
         setDashboard({
@@ -185,17 +175,22 @@ export function CompareVersions({ id }: { id: string }) {
     return (
         <WorkspacePage {...page} description={t('dashboards.newer:description', { title: dashboard.title })}>
             <div className="grid max-w-3xl gap-4 text-sm">
+                {move.stuck}
                 {all.map(([metric, info]) => (
                     <ComparedMetric
                         key={metric}
                         info={info}
                         compared={compared[metric]}
                         titleOf={(block) => writtenOf(dashboard).blocks[block]?.title ?? block}
+                        ticked={move.ticked.has(metric)}
+                        disabled={move.disabled}
+                        busy={move.busy}
+                        onTick={(is) => move.tick(metric, is)}
                         onKeep={(kept) => void keep(metric, info, kept)}
                         onRetry={() => void again(metric)}
                     />
                 ))}
-                <div>{back}</div>
+                {move.save(back)}
             </div>
         </WorkspacePage>
     );
