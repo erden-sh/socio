@@ -12,7 +12,7 @@
  * It knows nothing of who asks: whoever reads the samples has to check that they
  * read the level's data now.
  */
-import { bucketsOf, containsDay, type ClosedRange } from '../dataset-query/dates.js';
+import { bucketsOf, containsDay, todayIn, type ClosedRange } from '../dataset-query/dates.js';
 import type { RecordedFigures, SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
 import type { DateBucket, QueryMeasure } from '../dataset-query/spec.js';
 import type { Figure } from '../metrics/figure.js';
@@ -56,6 +56,8 @@ export interface LevelAsked {
     /** What the dates are called (`SpecWindow.label`). */
     label?: string;
     at: number;
+    /** Asked about an answer from before today, when the figure with that day in it was the level then. */
+    drawn?: boolean;
 }
 export interface LevelKnown {
     whole: LevelSamples;
@@ -87,6 +89,7 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         return live;
     }
     const names = splits.map(({ name }) => name);
+    const lastNight = todayIn(recordedZone, at);
     /** Whether any figure is a sample's. */
     let some = false;
     /**
@@ -94,10 +97,17 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
      * whole step (`end`): "November" of a range that ends on the 15th is of the 15th.
      */
     const sampled = ({ samples, first }: LevelSamples, { end, ...period }: Period) => {
-        const { sample, note } = sampleAtEnd(samples, period, first);
+        // As of `at`, no later night is recorded: of a period that isn't over by then, what one says is of days its figure doesn't count.
+        const until = period.to > lastNight ? { ...period, to: lastNight } : period;
+        const { sample, note } = sampleAtEnd(samples, until, first);
         some ||= !!sample;
         return { sample, ...('sampledOn' in note && note.sampledOn === end ? {} : { note }) };
     };
+    /** Nothing recorded, of a period: for one that had its day in it when drawn, not that there was nothing. */
+    const unsaid = (note: SampleNote, period: Period): ReadRow => ({
+        ...missing(note),
+        ...(asked.drawn && containsDay(period, today) ? { drawn: true as const } : {}),
+    });
     const wholeAt = (period: Period): ReadRow => {
         if (live && containsDay(period, today)) {
             return live.total ?? { values: live.totals ?? {} };
@@ -106,11 +116,11 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
             return { values: {}, figure: { value: null, why: 'no_dates' } };
         }
         if (never === 'filtered') {
-            return missing({ notSampled: { never } });
+            return unsaid({ notSampled: { never } }, period);
         }
         const { sample, note } = sampled(whole, period);
         if (!sample) {
-            return missing(note!);
+            return unsaid(note!, period);
         }
         return {
             values: {},
@@ -128,7 +138,7 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
             return { absent: wholeAt(period) };
         }
         if (never || !split) {
-            return { absent: missing({ notSampled: never ? { never } : {} }) };
+            return { absent: unsaid({ notSampled: never ? { never } : {} }, period) };
         }
         const { sample, note } = sampled(split, period);
         return sample
@@ -141,7 +151,7 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
                   })),
                   ...sampleOf(sample),
               }
-            : { absent: missing(note!) };
+            : { absent: unsaid(note!, period) };
     };
 
     const all: Period = { ...range, end: range.to };

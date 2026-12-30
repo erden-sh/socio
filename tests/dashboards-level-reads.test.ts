@@ -459,9 +459,27 @@ it('explains a past figure by its sample, to clients that say its day', async ()
 
 it.each([
     // The day changes for the block and for the records at once; then for the block alone, and for the records alone.
-    { block: 'UTC', recorded: 'UTC', drawn: '2026-12-10T12:00:00Z', asked: '2026-12-11T00:10:00Z' },
-    { block: 'Asia/Tokyo', recorded: 'America/New_York', drawn: '2026-12-10T14:00:00Z', asked: '2026-12-10T16:00:00Z' },
-    { block: 'UTC', recorded: 'America/New_York', drawn: '2026-12-10T03:00:00Z', asked: '2026-12-10T06:00:00Z' },
+    {
+        block: 'UTC',
+        recorded: 'UTC',
+        drawn: '2026-12-10T12:00:00Z',
+        asked: '2026-12-11T00:10:00Z',
+        night: '2026-12-10',
+    },
+    {
+        block: 'Asia/Tokyo',
+        recorded: 'America/New_York',
+        drawn: '2026-12-10T14:00:00Z',
+        asked: '2026-12-10T16:00:00Z',
+        night: '2026-12-10',
+    },
+    {
+        block: 'UTC',
+        recorded: 'America/New_York',
+        drawn: '2026-12-10T03:00:00Z',
+        asked: '2026-12-10T06:00:00Z',
+        night: '2026-12-09',
+    },
 ])('explains a level of the day before by what was recorded, never by its table: $block, $recorded', async (zones) => {
     const f = await world(zones.recorded);
     vi.setSystemTime(Date.parse(zones.drawn));
@@ -485,9 +503,9 @@ it.each([
         const explained = async (dated = true) =>
             (await f.dashboards.explain('alice', id, body, undefined, dated)).answer;
         expect(await explained()).toMatchObject({ value: null, empty: 'not_sampled', range });
-        await f.keep('2026-12-10', 735);
+        await f.keep(zones.night, 735);
         const recorded = await explained();
-        expect(recorded).toMatchObject({ value: 735, range, reads: [{ recorded: { day: '2026-12-10' } }] });
+        expect(recorded).toMatchObject({ value: 735, range, reads: [{ recorded: { day: zones.night } }] });
         expect(recorded).not.toHaveProperty('asOf');
         // A client that can't say the day gets no figure of it.
         expect(await explained(false)).toMatchObject({ status: 'error' });
@@ -502,7 +520,7 @@ it.each([
         expect((await f.dashboards.explain('alice', id, { block: 'b', metric: 'open_orders' })).answer).toMatchObject({
             value: 740,
         });
-        f.db.prepare("DELETE FROM metric_samples WHERE day = '2026-12-10'").run();
+        f.db.prepare('DELETE FROM metric_samples').run();
         vi.setSystemTime(Date.parse(zones.drawn));
     }
 });

@@ -51,6 +51,8 @@ export interface ReadRow extends SpecRow {
     note?: SampleNote;
     /** The sample it is of. */
     sample?: SampleOf;
+    /** It has no figure any more, and had one when its block was drawn (`LevelAsked.drawn`): what stood beside that as 0 still does. */
+    drawn?: true;
 }
 /** A sample's day, in which zone, and when it was taken. */
 export interface SampleOf {
@@ -106,7 +108,7 @@ function figuresOf(
         (read, i) =>
             rows[i]?.figure ?? readFigure(read.metric, read.kind, read, rows[i]?.values, results[i]!.truncated),
     );
-    const some = found.some(({ value }) => value !== null);
+    const some = found.some(({ value }) => value !== null) || rows.some((row) => row?.drawn);
     const figure = (of: MetricFigure): Figure => {
         if ('read' in of) {
             const own = found[of.read]!;

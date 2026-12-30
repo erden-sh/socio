@@ -156,7 +156,16 @@ import {
     type DashboardMetrics,
 } from './metric-saves.js';
 import { fingerprint, goingLive, onDashboard, reviewed } from './review.js';
-import { DashboardRuns, detailProbes, detailProblems, tableFor, untold, type RunHow, steppedPlans } from './runs.js';
+import {
+    clockOf,
+    DashboardRuns,
+    detailProbes,
+    detailProblems,
+    tableFor,
+    untold,
+    type RunHow,
+    steppedPlans,
+} from './runs.js';
 
 /** The other values' name for clients from before they had one of their own. */
 const OTHER_VALUES = 'Other values';
@@ -181,11 +190,6 @@ export class DashboardError extends Error {
     }
 }
 
-/** Of a question about one block's answer: which, and when it was drawn. */
-interface Asked {
-    block?: string;
-    at?: number | undefined;
-}
 /** How far a client's clock, or another server's, may be ahead. */
 const CLOCKS_MS = 60_000;
 
@@ -1692,17 +1696,10 @@ export class Dashboards {
 
     // Runs ---------------------------------------------------------------------
 
-    /**
-     * The moment relative dates are read as of: now, or for a question about an answer on someone's
-     * screen the one it was drawn at. A level in a block without dates is only ever what it is now.
-     */
-    private momentOf(
-        def: ReadDefinition,
-        metrics: MetricRuns | undefined,
-        { block, at }: Asked,
-    ): Pick<RunHow, 'at' | 'now'> {
+    /** The moment relative dates are read as of: now, or for a question about an answer on someone's screen the one it was drawn at. */
+    private momentOf({ at }: { at?: number | undefined }): Pick<RunHow, 'at' | 'now'> {
         const now = this.now();
-        if (at === undefined || block === undefined) {
+        if (at === undefined) {
             return { at: now };
         }
         if (at > now + CLOCKS_MS || at < now - DRAWN_MS) {
@@ -1712,16 +1709,14 @@ export class Dashboards {
                 DASHBOARD_ROUTE_CODES.drawnTooLongAgo,
             );
         }
-        const plan = metrics?.get(blockSource(def as DashboardDefinition, block)?.block ?? '');
-        const undated = !!plan && 'reads' in plan && !plan.dated && plan.reads.some(({ kind }) => kind === 'balance');
-        return at >= now || undated ? { at: now } : { at, now };
+        return at >= now ? { at: now } : { at, now };
     }
 
     /** A dashboard the person sees, its definition as read, and the values it runs with. */
     private async runnable(
         who: string | DataReader,
         id: string,
-        body: { params?: Record<string, unknown> | undefined } & Asked,
+        body: { params?: Record<string, unknown> | undefined } & { at?: number | undefined },
     ) {
         const d = await this.visible(who, id);
         const { def, metrics, used } = await this.readable(who, d);
@@ -1730,7 +1725,7 @@ export class Dashboards {
         }
         const state = await this.ports.repo.state(id, readerOf(who).userId);
         const values = resolveParams(def, state?.params, body.params);
-        const moment = this.momentOf(def, metrics, body);
+        const moment = this.momentOf(body);
         const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone(), at: moment.at };
         return { d, def, metrics: steppedPlans(def, metrics, values, ctx), used, values, ctx, moment };
     }
@@ -1945,7 +1940,7 @@ export class Dashboards {
     ): Promise<Omit<DashboardDetailResponse, 'version'>> {
         const { def, metrics, after } = await this.unsaved(who, input, unreadable === 'blocks');
         const values = resolveParams(def, undefined, body.params);
-        const moment = this.momentOf(def, metrics, body);
+        const moment = this.momentOf(body);
         const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone(), at: moment.at };
         const answer = await this.rowDetail(
             who,
@@ -1995,7 +1990,6 @@ export class Dashboards {
         recorded = false,
     ) {
         const { d, def, metrics, used, values, ctx, moment } = await this.runnable(who, id, body);
-        const how: RunHow = { ...asOf, ...moment };
         const source = blockSource(def as DashboardDefinition, body.block);
         const written = metricQueries((d.definition as DashboardDefinition).blocks).find(
             ({ block, path }) => block === source?.block && !path.includes('detail', 2),
@@ -2015,6 +2009,7 @@ export class Dashboards {
         if ('status' in run || !metric) {
             return refused('status' in run ? run : { status: 'error', code: DASHBOARD_RUN_CODES.figureGone });
         }
+        const how = clockOf(run, { ...asOf, ...moment });
         const block = def.blocks[body.block];
         const label = block?.type === 'table' ? block.label.column : ((block as { x?: string } | undefined)?.x ?? '');
         // Only then whether the row is there, which says something of the figures too.
