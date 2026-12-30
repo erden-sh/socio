@@ -12,7 +12,6 @@ import {
 } from '@socio/shared/dashboards/api';
 import { formatMoment } from '@socio/shared/dashboards/blocks';
 import type { DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
-import { metricQueries, queryMetrics } from '@socio/shared/dashboards/metric-refs';
 import type { SpecProblem } from '@socio/shared/dataset-query/spec';
 
 import { useErrorText } from '../../i18n/error-text';
@@ -20,17 +19,13 @@ import { postWrite } from '../../lib/change-channel';
 
 import { type Compared, isCompared } from './ComparedMetric';
 import { FailingChecks } from './FailingChecks';
+import { certainOf, movedTo, type Written } from './move-choice';
 import { useProblemLine } from './problem-line';
 import { send } from './send';
 
 import { Button } from '@/components/ui/button';
 
 export type Dashboard = DashboardResponse['dashboard'];
-/** As it was written, with the versions its metrics are at. */
-type Written = {
-    metrics: Record<string, { version: number }>;
-    blocks: Record<string, { title?: string; query?: { block?: string } }>;
-};
 export const writtenOf = (dashboard: Dashboard) => dashboard.definition as unknown as Written;
 /** Its metrics that have a newer version. */
 export const newerIn = (dashboard: Dashboard) =>
@@ -39,38 +34,6 @@ export const newerIn = (dashboard: Dashboard) =>
             ? [[name, { ...info, newer: info.newer } as DashboardMetricInfo & { newer: { version: number } }] as const]
             : [],
     );
-const idOf = ({ path, code }: SpecProblem) => `${path} ${code ?? ''}`;
-/**
- * Whether a problem that is there with none of `movable` moved, and with all of them, is sure to be there whatever is
- * chosen: with one of them it is, and so where its place depends on one at most. With two, moving one alone may be
- * what mends it, and where that can't be told, the choice is theirs to try.
- */
-function isAlways({ path }: SpecProblem, { blocks }: Written, movable: readonly string[]): boolean {
-    const [, where, name = ''] = /^\$\.(blocks|metrics)\.(\w+)/.exec(path) ?? [];
-    if (movable.length <= 1 || where === 'metrics') {
-        return true;
-    }
-    if (where !== 'blocks') {
-        return false;
-    }
-    // A block may show another one's query.
-    const shared = blocks[name]?.query?.block;
-    const read = { [name]: blocks[name], ...(shared === undefined ? {} : { [shared]: blocks[shared] }) };
-    const named = metricQueries(read).flatMap(({ query }) => queryMetrics(query));
-    return named.length > 0 && movable.filter((metric) => named.includes(metric)).length <= 1;
-}
-
-/** The definition with these metrics at those versions. */
-const movedTo = (definition: Written, versions: Record<string, number>): Written => ({
-    ...definition,
-    metrics: {
-        ...definition.metrics,
-        ...Object.fromEntries(
-            Object.entries(versions).map(([name, version]) => [name, { ...definition.metrics[name], version }]),
-        ),
-    },
-});
-
 /**
  * One save that moves a dashboard to the versions a person ticks, as they compared them. What keeps it from being
  * saved is said before anything is ticked (`stuck`), and what the choice can't do before it is saved. When the
@@ -135,13 +98,8 @@ export function useMoveVersions(
             // Moving may be what mends it, such as after a unit changed.
             const versions = JSON.parse(newest) as Record<string, number>;
             const after = await problemsOf(movedTo(written, versions));
-            const moved = new Set(after.map(idOf));
             if (!gone) {
-                setStuck(
-                    asIs.filter(
-                        (problem) => moved.has(idOf(problem)) && isAlways(problem, written, Object.keys(versions)),
-                    ),
-                );
+                setStuck(certainOf(written, asIs, after, Object.keys(versions)));
             }
         })();
         return () => {
