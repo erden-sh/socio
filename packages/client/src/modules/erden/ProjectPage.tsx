@@ -1,4 +1,4 @@
-import { Check, Copy, Download } from 'lucide-react';
+import { Check, Copy, Download, Pencil } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 
@@ -22,6 +22,7 @@ import { LocalTime } from '../../lib/local-time';
 import { useCrumbTitle } from '../../shell/crumb-title';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
+import { ProjectEditor } from './ProjectEditor';
 import { ProjectWords } from './ProjectWords';
 
 import { Badge } from '@/components/ui/badge';
@@ -47,8 +48,15 @@ export function ProjectPage({ id }: { id: string }) {
     /** Counts the readings: each more reads again, and leaves what is shown when that fails. */
     const [round, setRound] = useState(0);
     const again = () => setRound((before) => before + 1);
+    /** The revision this page saved last. */
+    const [savedAs, setSavedAs] = useState(0);
     // Back in this tab: whatever changed meanwhile shows.
-    useLiveTopic('erden', again);
+    useLiveTopic('erden', () => {
+        // Who edits keeps what they started from: saving says what changed meanwhile.
+        if (!search.has('edit')) {
+            again();
+        }
+    });
     useEffect(() => {
         let current = true;
         api<ErdenProject>(`/erden/projects/${encodeURIComponent(id)}${save && `?revision=${save}`}`).then(
@@ -69,7 +77,7 @@ export function ProjectPage({ id }: { id: string }) {
         return () => {
             current = false;
         };
-    }, [id, round]);
+    }, [id, round, savedAs]);
 
     // The name stays while another save is read; its files don't.
     const known = shown?.project;
@@ -79,7 +87,7 @@ export function ProjectPage({ id }: { id: string }) {
     const asked = search.get('file') ?? '';
     const file = files.includes(asked) ? asked : files[0];
     /** The same page with another file or save, the rest of the address as it is. */
-    const to = (change: { file?: string; save?: string }) => {
+    const to = (change: { file?: string; save?: string; edit?: string }) => {
         const next = new URLSearchParams(search);
         for (const [key, value] of Object.entries(change)) {
             if (value) {
@@ -118,15 +126,40 @@ export function ProjectPage({ id }: { id: string }) {
         </>
     );
 
+    const title = (
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="min-w-0 wrap-anywhere">{known?.name ?? t('erden:title')}</span>
+            {known?.archivedAt != null && <Badge variant="secondary">{t('erden:list.archived')}</Badge>}
+        </span>
+    );
+    const editable = !save && project?.canEdit && project.archivedAt === null;
+    if (editable && search.has('edit')) {
+        return (
+            <ProjectEditor
+                key={id}
+                project={project}
+                title={title}
+                to={to}
+                onSaved={(now) => {
+                    setShown({ save, project: now });
+                    setSavedAs(now.revision);
+                }}
+            />
+        );
+    }
     return (
         <WorkspacePage
             slot="erden-project-page"
             module={MODULE_IDS.erden}
-            title={
-                <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span className="min-w-0 wrap-anywhere">{known?.name ?? t('erden:title')}</span>
-                    {known?.archivedAt != null && <Badge variant="secondary">{t('erden:list.archived')}</Badge>}
-                </span>
+            title={title}
+            actions={
+                editable && (
+                    <Button variant="outline" asChild>
+                        <Link to={to({ edit: '1', file: file ?? '' })}>
+                            <Pencil /> {t('erden:edit.edit')}
+                        </Link>
+                    </Button>
+                )
             }
         >
             {error ? (

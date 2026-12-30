@@ -1,0 +1,257 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import type { SaveErdenProjectBody } from '@socio/shared/erden/api';
+
+import { closeChangeChannel, refreshShown } from '../src/lib/change-channel';
+import { useDraftGuard } from '../src/modules/chat/use-draft-guard';
+import { ProjectPage } from '../src/modules/erden/ProjectPage';
+import { ShellContext, type Shell } from '../src/shell/shell-context';
+
+// Changing a project's files: one save of them all, on top of what others saved,
+// and nothing typed is lost before someone leaves. jsdom has no room for Monaco:
+// the editor is the plain text box.
+
+declare global {
+    var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+
+/** The project as the server keeps it: each save on top of the newest one only. */
+let saves: { by: string | null; files: Record<string, string> }[];
+let sent: SaveErdenProjectBody[];
+let refuse: Response | undefined;
+let canEdit: boolean;
+let archivedAt: number | null;
+/** Runs as each save arrives, before it is looked at. */
+let arrives: () => void;
+let host: HTMLDivElement;
+let root: Root;
+let router: ReturnType<typeof createMemoryRouter>;
+
+const store = (by: string | null, changes: Record<string, string | null>) => {
+    const files = Object.entries({ ...saves.at(-1)?.files, ...changes }).filter((file) => file[1] !== null);
+    saves.push({ by, files: Object.fromEntries(files) as Record<string, string> });
+};
+const project = (revision = saves.length) => ({
+    id: 'p1',
+    name: 'Acme words',
+    namespace: 'https://example.com/words#',
+    revision,
+    latestRevision: saves.length,
+    createdAt: 1,
+    updatedAt: 1,
+    archivedAt,
+    canEdit,
+    files: saves[revision - 1]!.files,
+});
+
+function Frame() {
+    const { setDirty } = useDraftGuard();
+    return (
+        <ShellContext value={{ setDirty } as unknown as Shell}>
+            <Outlet />
+        </ShellContext>
+    );
+}
+
+beforeEach(async () => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    saves = [];
+    store('Ada', { 'a.ttl': 'a', 'b.ttl': 'b', 'c.ttl': 'c' });
+    [sent, refuse, canEdit, archivedAt, arrives] = [[], undefined, true, null, () => {}];
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), 'https://socio.example.com');
+        if (url.pathname.endsWith('/saves')) {
+            const all = saves.map(({ by }, i) => ({ revision: i + 1, savedByName: by, savedAt: Date.now() }));
+            return Response.json({ saves: all.reverse() });
+        }
+        if (url.pathname.endsWith('/words')) {
+            return Response.json({ revision: 1, words: null });
+        }
+        if (init?.method === 'PUT') {
+            const body = JSON.parse(String(init.body)) as SaveErdenProjectBody;
+            sent.push(body);
+            arrives();
+            if (refuse) {
+                return refuse;
+            }
+            if (body.baseRevision !== saves.length) {
+                return Response.json({ error: 'Changed.', code: 'erden.conflict' }, { status: 409 });
+            }
+            store('Alice', body.files ?? {});
+        }
+        return Response.json(project(Number(url.searchParams.get('revision') ?? saves.length)));
+    });
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+});
+afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    closeChangeChannel();
+    vi.unstubAllGlobals();
+});
+
+const show = async (at = '/erden/p1?edit=1&file=a.ttl') => {
+    const children = [
+        { path: 'erden/:id', element: <ProjectPage id="p1" /> },
+        { path: 'erden', element: <p>all projects</p> },
+    ];
+    router = createMemoryRouter([{ path: '/', element: <Frame />, children }], { initialEntries: [at] });
+    await act(async () => root.render(<RouterProvider router={router} />));
+};
+/** What is on the screen, the question over it too. */
+const all = (what: string) => [...document.querySelectorAll<HTMLElement>(what)];
+const button = (name: string) =>
+    all('a, button').find((item) => (item.getAttribute('aria-label') ?? item.textContent.trim()) === name) as
+        | HTMLButtonElement
+        | undefined;
+const press = (name: string) => act(async () => button(name)!.click());
+const write = (text: string) =>
+    act(async () => {
+        const field = host.querySelector('textarea')!;
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+const text = () => host.querySelector('textarea')?.value;
+const part = (slot: string) => host.querySelector(`[data-slot="${slot}"]`)?.textContent;
+const changes = () => [...host.querySelectorAll('[data-slot="erden-changes"] li')].map((line) => line.textContent);
+
+it('saves the changed files together', async () => {
+    await show('/erden/p1');
+    await press('Edit');
+    expect(text()).toBe('a');
+    expect(button('Save')!.disabled).toBe(true);
+    await write('A');
+    await press('b.ttl');
+    await write('B');
+    expect(changes()).toEqual(['a.ttlChangedUndo', 'b.ttlChangedUndo']);
+    await press('Save');
+    expect(sent).toEqual([{ baseRevision: 1, files: { 'a.ttl': 'A', 'b.ttl': 'B' } }]);
+    expect(part('erden-saved')?.trim()).toBe('Saved.');
+    expect(changes()).toEqual([]);
+    await press('Done');
+    expect(router.state.location.search).not.toContain('edit');
+    expect(part('erden-saves')).toContain('Alice');
+});
+
+it('saves on top of somebody who changed other files, and says so', async () => {
+    await show();
+    await write('A');
+    store('Bob', { 'b.ttl': 'Bob’s', 'd.ttl': 'd' });
+    // Again, while the first try is under way.
+    arrives = () => {
+        arrives = () => {};
+        store('Bob', { 'c.ttl': null });
+    };
+    await press('Save');
+    expect(saves.at(-1)).toEqual({ by: 'Alice', files: { 'a.ttl': 'A', 'b.ttl': 'Bob’s', 'd.ttl': 'd' } });
+    expect(part('erden-saved')).toBe('Saved. Bob had changed b.ttl, c.ttl, and d.ttl in the meantime.');
+    expect(button('Bob')!.getAttribute('href')).toBe('/erden/p1?file=b.ttl&save=3');
+    expect(text()).toBe('A');
+});
+
+it('lets someone choose for a file that both changed, and loses neither text', async () => {
+    await show();
+    await write('mine');
+    store('Bob', { 'a.ttl': 'Bob’s', 'b.ttl': 'b2' });
+    await press('Save');
+    expect(saves).toHaveLength(2);
+    expect(part('erden-both')).toMatch(
+        /^Bob saved this project at .*, while you were editing\.You both changed a\.ttl/,
+    );
+    expect(part('erden-both')).toContain('The change to b.ttl is kept either way.');
+    expect(text()).toBe('mine');
+    expect(button('Save')!.disabled).toBe(true);
+
+    await press('Take Bob’s');
+    expect(part('erden-both')).toBeUndefined();
+    expect(text()).toBe('Bob’s');
+    expect(changes()).toEqual(['a.ttlYour text, set asidePut back']);
+    await press('Put your text of a.ttl back');
+    expect(text()).toBe('mine');
+    // Taking a change back loses nothing either.
+    await press('Undo the change of a.ttl');
+    expect(text()).toBe('Bob’s');
+    await press('Put your text of a.ttl back');
+    await press('Save');
+    expect(saves.at(-1)).toEqual({ by: 'Alice', files: { 'a.ttl': 'mine', 'b.ttl': 'b2', 'c.ttl': 'c' } });
+});
+
+it('keeps mine, also when somebody took the file out', async () => {
+    await show();
+    await write('mine');
+    store('Bob', { 'a.ttl': null });
+    store(null, { 'b.ttl': 'theirs' });
+    await press('Save');
+    // Two people: no one name.
+    expect(part('erden-both')).toContain('Someone removed a.ttl, which you changed.');
+    await press('Keep mine');
+    expect(part('erden-both')).toBeUndefined();
+    expect(changes()).toEqual(['a.ttlNewUndo']);
+    await press('Save');
+    expect(saves.at(-1)!.files).toEqual({ 'a.ttl': 'mine', 'b.ttl': 'theirs', 'c.ttl': 'c' });
+});
+
+it('keeps what was typed when a save is refused, and says where it can’t be read', async () => {
+    await show();
+    await write('A');
+    await press('b.ttl');
+    const problem = { path: '$', message: 'x', code: 'turtle_syntax', params: { file: 'a.ttl', line: 7 } };
+    refuse = Response.json({ error: 'Problems.', code: 'erden.invalid', problems: [problem] }, { status: 400 });
+    await press('Save');
+    expect(part('erden-refused')).toBe(
+        'Line 7 of a.ttl isn’t Turtle that can be read.Nothing was saved. What you typed is still here.',
+    );
+    await press('Line 7 of a.ttl isn’t Turtle that can be read.');
+    expect(text()).toBe('A');
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('offline')));
+    await press('Save');
+    expect(part('erden-refused')).toContain('Nothing was saved.');
+    expect(changes()).toEqual(['a.ttlChangedUndo']);
+});
+
+it('asks before someone leaves with changes, and not without', async () => {
+    await show();
+    await write('A');
+    const dialog = () => all('[role="alertdialog"]')[0]?.textContent;
+    for (const leave of [() => press('Cancel'), () => act(() => router.navigate('/erden'))]) {
+        await leave();
+        expect(dialog()).toContain('Your changes to a.ttl will be lost.');
+        await press('Keep editing');
+        expect(dialog()).toBeUndefined();
+        expect(text()).toBe('A');
+    }
+    // Another file is the same page.
+    await press('b.ttl');
+    expect(dialog()).toBeUndefined();
+    await act(() => router.navigate('/erden'));
+    await press('Leave without saving');
+    expect(host.textContent).toBe('all projects');
+    await show();
+    await press('Done');
+    expect(dialog()).toBeUndefined();
+    expect(part('erden-file')).toContain('a');
+});
+
+it('keeps the text while the page is looked at again, and offers only admins an editor', async () => {
+    await show();
+    await write('A');
+    archivedAt = 5;
+    await act(() => refreshShown());
+    expect(text()).toBe('A');
+    act(() => root.render(null));
+    await show();
+    expect(text()).toBeUndefined();
+    expect(button('Edit')).toBeUndefined();
+    archivedAt = null;
+    canEdit = false;
+    act(() => root.render(null));
+    await show();
+    expect(text()).toBeUndefined();
+    expect(button('Edit')).toBeUndefined();
+});
