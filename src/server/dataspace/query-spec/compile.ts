@@ -63,7 +63,7 @@ import {
     type FieldKind,
 } from '@socio/shared/dataset-query/kinds';
 import type { FilterOp } from '@socio/shared/dataset-query/operators';
-import type { SqlStepName } from '@socio/shared/dataset-query/result';
+import type { SpecColumn, SqlStepName } from '@socio/shared/dataset-query/result';
 import {
     specSegments,
     type BaseMeasure,
@@ -187,7 +187,12 @@ const unitOf = (field: SpecField): ColumnUnit =>
         ? { ...(field.currency ? { currency: field.currency } : {}), ...(field.minorUnits ? { minorUnits: true } : {}) }
         : {};
 
-export interface PlanGroup extends ColumnUnit {
+/** A choice field's choices, as its column carries them, so that a client says "North" for `north`. */
+export type ColumnChoices = Pick<SpecColumn, 'options'>;
+const choicesIn = ({ options }: SpecField): ColumnChoices =>
+    options?.length ? { options: options.map(({ id, label }) => ({ id, label })) } : {};
+
+export interface PlanGroup extends ColumnUnit, ColumnChoices {
     /** The column name: the field, the segment, or `<field>:<bucket>` in a view. */
     name: string;
     field?: string;
@@ -216,7 +221,7 @@ export interface Plan {
     timeZone: string;
     sourceRange: DateRange;
     /** Rows: the table fields shown, in column order. */
-    fields: Array<{ name: string; kind: FieldKind } & ColumnUnit>;
+    fields: Array<{ name: string; kind: FieldKind } & ColumnUnit & ColumnChoices>;
     /** Rows: the key columns (none: the rowid). */
     keys: string[];
     groups: PlanGroup[];
@@ -800,6 +805,7 @@ class Compiler {
             field: group.field,
             kind: shownKind,
             ...(shownKind === 'currency' ? unitOf(field) : {}),
+            ...choicesIn(field),
             ...(kind === 'checkbox' ? { checkbox: true } : {}),
             order,
         };
@@ -1024,7 +1030,7 @@ class Compiler {
                 today: this.today,
                 timeZone: this.zone,
                 sourceRange: range ?? { from: null, to: null },
-                fields: shown.map((f) => ({ name: f.name, kind: f.kind, ...unitOf(f) })),
+                fields: shown.map((f) => ({ name: f.name, kind: f.kind, ...unitOf(f), ...choicesIn(f) })),
                 keys,
                 groups: [...groups.map(({ order: _, ...g }) => g), ...segmentCols],
                 measures: [],
@@ -1107,7 +1113,7 @@ class Compiler {
                 today: this.today,
                 timeZone: this.zone,
                 sourceRange: range ?? { from: null, to: null },
-                fields: shown.map((f) => ({ name: f.name, kind: f.kind, ...unitOf(f) })),
+                fields: shown.map((f) => ({ name: f.name, kind: f.kind, ...unitOf(f), ...choicesIn(f) })),
                 keys,
                 groups: [],
                 measures: [],
