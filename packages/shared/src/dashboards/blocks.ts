@@ -262,6 +262,21 @@ export function bucketLabel(value: SpecCell, bucket: Bucket | undefined, size: '
     }
 }
 
+/** The words for values that have none of their own, as a dataset's views say them. */
+export interface ValueWords {
+    /** A row without a value ("No value"). */
+    none: string;
+    /** A row of a yes or no field ("Checked", "Not checked"), and a cell of one ("Yes", "No"). */
+    checked: string;
+    unchecked: string;
+    yes: string;
+    no: string;
+}
+
+/** For a client that gives none. */
+export const NO_WORDS: ValueWords = { none: '—', checked: 'true', unchecked: 'false', yes: 'true', no: 'false' };
+const isYes = (value: SpecCell) => value === true || value === 1;
+
 /** A choice's label or a person's name for the id a cell holds; anything else, or an id nobody knows now, as it is. */
 export function cellName(value: SpecCell, column: SpecColumn | undefined, users: SpecResult['users']): SpecCell {
     if (typeof value !== 'string') {
@@ -271,20 +286,44 @@ export function cellName(value: SpecCell, column: SpecColumn | undefined, users:
     return choice ?? (column?.kind === 'person' && users && Object.hasOwn(users, value) ? users[value]!.name : value);
 }
 
-/** A row's label as it is read: its bucket, its choice's or person's name, its value, or `noValue` without one. */
+/** A table's cell that is no label: a figure, a name, yes or no, or a dash without one. */
+export function cellText(
+    result: Pick<SpecResult, 'columns' | 'users'>,
+    value: SpecCell | undefined,
+    name: string,
+    { yes, no }: Pick<ValueWords, 'yes' | 'no'>,
+): string {
+    const column = columnOf(result, name);
+    // Listed as rows, an empty one is a no, as in a dataset's views.
+    if (column?.kind === 'checkbox' && value !== undefined && (value !== null || column.role === 'field')) {
+        return isYes(value) ? yes : no;
+    }
+    const amount = figure(value);
+    return amount !== null
+        ? formatFigure(amount, column)
+        : value === null || value === undefined
+          ? '—'
+          : String(cellName(value, column, result.users));
+}
+
+/** A row's label as it is read: its bucket, its choice's or person's name, its value, or `words` where it has none. */
 export function rowLabel(
     result: Pick<SpecResult, 'columns' | 'users'>,
     row: Pick<SpecRow, 'values' | 'other'>,
     label: { column: string; bucket?: Bucket },
     size: 'short' | 'full',
-    noValue: string,
+    words: Pick<ValueWords, 'none' | 'checked' | 'unchecked'>,
 ): string {
     const value = row.values[label.column] ?? null;
+    const column = columnOf(result, label.column);
     // The values that aren't choices, together, are no row without a value.
     if (value === null) {
-        return row.other ? '' : noValue;
+        return row.other ? '' : words.none;
     }
-    return bucketLabel(cellName(value, columnOf(result, label.column), result.users), label.bucket, size);
+    if (column?.kind === 'checkbox') {
+        return isYes(value) ? words.checked : words.unchecked;
+    }
+    return bucketLabel(cellName(value, column, result.users), label.bucket, size);
 }
 
 /** A chart's series as a block names it: a measure column and its label. */
@@ -302,8 +341,8 @@ export interface ChartInput {
     series: SeriesInput[];
     /** A comparison window's column (`net:previous_year`), drawn in gray. */
     comparison?: SeriesInput;
-    /** What a column without a value on the x axis is called ("No value"). */
-    noValue?: string;
+    /** What the x axis says for values without words of their own (`NO_WORDS` without). */
+    words?: ValueWords;
 }
 
 export interface ChartSeries {
@@ -352,7 +391,8 @@ export const rowPartial = (row: SpecRow) => {
 export function chartModel(result: Pick<SpecResult, 'columns' | 'rows' | 'users'>, input: ChartInput): ChartModel {
     const rows = result.rows;
     const x = { column: input.x, bucket: input.bucket };
-    const labels = (size: 'short' | 'full') => rows.map((row) => rowLabel(result, row, x, size, input.noValue ?? ''));
+    const labels = (size: 'short' | 'full') =>
+        rows.map((row) => rowLabel(result, row, x, size, input.words ?? NO_WORDS));
     const column = columnOf(result, input.series[0]?.column ?? '');
     const values = (name: string) => rows.map((row) => figure(row.values[name]));
     return {

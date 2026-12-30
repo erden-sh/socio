@@ -717,6 +717,40 @@ describe('charts', () => {
         ]);
     });
 
+    it('says a yes or no as a dataset’s views do: a row by "Checked", a cell by "Yes"', () => {
+        const net = { name: 'net', measure: 'net', kind: 'number', role: 'measure' } as const;
+        const paid = { name: 'paid', kind: 'checkbox', role: 'group' } as const;
+        const answer = (role: 'group' | 'field', values: Array<boolean | number | null>) =>
+            result(
+                [{ ...paid, role }, net],
+                values.map((value) => ({ values: { paid: value, net: 1 } })),
+                {
+                    totals: { net: 4 },
+                },
+            );
+        const says = (shown: ReturnType<typeof result>) => {
+            const view = render(
+                <DataTable
+                    title="Net"
+                    result={shown}
+                    label={{ column: 'paid', label: 'Paid' }}
+                    columns={[{ column: 'paid', label: 'Paid' }]}
+                />,
+            );
+            return [...view.querySelectorAll('tbody tr, tfoot tr')].map((row) =>
+                [...row.querySelectorAll('th, td')].map((cell) => cell.textContent),
+            );
+        };
+        expect(says(answer('group', [true, false, null]))).toEqual([
+            ['Checked', 'Yes'],
+            ['Not checked', 'No'],
+            ['No value', '—'],
+            ['Total', '—'],
+        ]);
+        // Listed as rows, the table's own 1 and 0, and an empty one is a no.
+        expect(says(answer('field', [1, 0, null])).map(([, cell]) => cell)).toEqual(['Yes', 'No', 'No', '—']);
+    });
+
     it('names each card by its own heading, whatever its title', () => {
         const view = render(
             <>

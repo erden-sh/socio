@@ -12,6 +12,7 @@ import {
 import { useId, type ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
+import type { ValueWords } from '@socio/shared/dashboards/blocks';
 
 import { useInlinedOrOnDemand } from '@/i18n/on-demand';
 
@@ -22,6 +23,18 @@ export const BLOCK_NAMESPACES = ['blocks', 'charts'] as const;
 
 /** Whether the blocks' words are in; a block renders nothing until they are. */
 export const useBlockWords = () => useInlinedOrOnDemand(BLOCK_NAMESPACES);
+
+/** The words for values that have none of their own: none, and yes or no. */
+export function useValueWords(): ValueWords {
+    const { t } = useTranslation(['blocks']);
+    return {
+        none: t('blocks:value.none'),
+        checked: t('blocks:value.checked'),
+        unchecked: t('blocks:value.unchecked'),
+        yes: t('blocks:value.yes'),
+        no: t('blocks:value.no'),
+    };
+}
 
 /**
  * A block that has no figures to show: still loading, its query failed,

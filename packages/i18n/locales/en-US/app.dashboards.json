@@ -112,7 +112,13 @@
         "summary_one": "{{title}}: {{series, list}} by {{x}}, {{count, number}} point",
         "summary_other": "{{title}}: {{series, list}} by {{x}}, {{count, number}} points"
     },
-    "no-value": "No value",
+    "value": {
+        "none": "No value",
+        "checked": "Checked",
+        "unchecked": "Not checked",
+        "yes": "Yes",
+        "no": "No"
+    },
     "table": {
         "total": "Total",
         "excluded": "Unverified, not in total",

@@ -3,7 +3,7 @@ import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 're
 
 import { useTranslation } from '@socio/i18n/react';
 import {
-    cellName,
+    cellText,
     change,
     columnOf,
     figure,
@@ -18,7 +18,7 @@ import {
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { numberFormat } from '@socio/shared/locale';
 
-import { BlockCard, BlockState, Mark, TruncatedNote, useBlockWords, type BlockStatus } from './Block';
+import { BlockCard, BlockState, Mark, TruncatedNote, useBlockWords, useValueWords, type BlockStatus } from './Block';
 
 export interface TableColumn {
     /** The result's column. */
@@ -69,6 +69,7 @@ export function DataTable(props: DataTableProps) {
     const [details, setDetails] = useState<Record<string, Detail>>({});
     const regionId = useId();
     const words = useBlockWords();
+    const values = useValueWords();
     const { result, label, columns, loadDetail } = props;
     const expanded = props.expanded ?? own;
     // The latest request for each open row; an answer to an older one is dropped.
@@ -173,12 +174,7 @@ export function DataTable(props: DataTableProps) {
                 </span>
             );
         }
-        const raw = row.values[column.column] ?? null;
-        return value !== null
-            ? formatFigure(value, spec)
-            : raw === null
-              ? '—'
-              : String(cellName(raw, spec, source.users));
+        return cellText(source, row.values[column.column], column.column, values);
     };
 
     return (
@@ -214,7 +210,7 @@ export function DataTable(props: DataTableProps) {
                                 const open = expanded.includes(key);
                                 const detail = details[key];
                                 const detailId = `${regionId}-d${index}`;
-                                const name = rowLabel(result!, row, label, 'full', t('blocks:no-value'));
+                                const name = rowLabel(result!, row, label, 'full', values);
                                 return (
                                     <Fragment key={key || index}>
                                         <tr>
@@ -325,6 +321,7 @@ function DetailRows({
     onRetry: () => void;
 }) {
     const { t } = useTranslation(['blocks']);
+    const values = useValueWords();
     if (detail.status !== 'ready' || !detail.result.rows.length) {
         return (
             <tr data-detail data-detail-last id={id}>
@@ -360,7 +357,7 @@ function DetailRows({
                 >
                     <th scope="row">
                         <span className="row-label">
-                            {rowLabel(detail.result, row, named, 'full', t('blocks:no-value'))}
+                            {rowLabel(detail.result, row, named, 'full', values)}
                             {rowPartial(row) && <Mark tone="partial">{t('blocks:mark.partial')}</Mark>}
                             {row.unverified && <Mark tone="warning">{t('blocks:mark.unverified')}</Mark>}
                         </span>

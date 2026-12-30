@@ -11,6 +11,7 @@ import {
 import {
     bucketLabel,
     cellName,
+    cellText,
     change,
     chartModel,
     chartNote,
@@ -22,6 +23,8 @@ import {
     formatMoment,
     formatRatio,
     formatShare,
+    NO_WORDS,
+    rowLabel,
     rowPartial,
     tableRowKey,
     tileFigure,
@@ -32,6 +35,7 @@ import {
     type CheckStatus,
     type FigureColumn,
     type NoteText,
+    type ValueWords,
 } from '@socio/shared/dashboards/blocks';
 import type {
     DashboardBlock,
@@ -309,12 +313,15 @@ export function labelText(
     row: Pick<SpecRow, 'values' | 'other'>,
     { column: name, bucket }: { column: string; bucket: Bucket | undefined },
     timeZone: string,
-    noValue: string,
+    words: ValueWords,
 ): string {
     const column = columnOf(result, name);
     const value = cellName(row.values[name] ?? null, column, result.users);
     if (value === null) {
-        return row.other ? '—' : noValue;
+        return row.other ? '—' : words.none;
+    }
+    if (column?.kind === 'checkbox') {
+        return rowLabel(result, row, { column: name }, 'full', words);
     }
     if (bucket !== undefined) {
         return bucketLabel(value, bucket, 'full');
@@ -710,7 +717,7 @@ function noteWords({ key, values }: NoteText): Words {
 function chartView(
     block: Extract<DashboardBlock, { type: 'bar' | 'line' }>,
     result: SpecResult,
-    noValue: string,
+    words: ValueWords,
 ): ChartView {
     const x = columnOrTime(result, block.x).name;
     const input = {
@@ -718,7 +725,7 @@ function chartView(
         ...(block.bucket ? { bucket: block.bucket } : {}),
         series: block.series,
         ...(block.comparison ? { comparison: block.comparison } : {}),
-        noValue,
+        words,
     };
     const model = chartModel(result, input);
     const note = chartNote(result, input, model);
@@ -748,6 +755,7 @@ function cellsOf(
     values: SpecRow['values'],
     columns: TableBlock['columns'],
     total: boolean,
+    words: ValueWords,
 ): CellView[] {
     return columns.map((column) => {
         const spec = columnOf(source, column.column);
@@ -769,15 +777,7 @@ function cellsOf(
                 share: Math.min(1, Math.abs(share)),
             };
         }
-        const raw = values[column.column] ?? null;
-        return {
-            text:
-                value !== null
-                    ? formatFigure(value, spec)
-                    : raw === null
-                      ? '—'
-                      : String(cellName(raw, spec, source.users)),
-        };
+        return { text: cellText(source, values[column.column], column.column, words) };
     });
 }
 
@@ -789,18 +789,18 @@ function rowsOf(
     block: TableBlock,
     label: { column: string; bucket: Bucket | undefined },
     timeZone: string,
-    noValue: string,
+    words: ValueWords,
 ): TableRowView[] {
     return result.rows.map((row) => ({
         key: tableRowKey(result, row, block.label.column),
-        label: labelText(result, row, label, timeZone, noValue),
+        label: labelText(result, row, label, timeZone, words),
         partial: rowPartial(row),
         unverified: row.unverified === true,
-        cells: cellsOf(result, row.values, block.columns, false),
+        cells: cellsOf(result, row.values, block.columns, false, words),
     }));
 }
 
-function detailView(block: TableBlock, detail: RowDetail | undefined, timeZone: string, noValue: string): DetailView {
+function detailView(block: TableBlock, detail: RowDetail | undefined, timeZone: string, words: ValueWords): DetailView {
     if (detail === undefined || detail.status === 'loading') {
         return { kind: 'loading' };
     }
@@ -834,7 +834,7 @@ function detailView(block: TableBlock, detail: RowDetail | undefined, timeZone: 
             block,
             { column: column.name, bucket: column.fellBack ? 'day' : undefined },
             timeZone,
-            noValue,
+            words,
         ),
         truncated: truncatedLine(result),
     };
@@ -844,7 +844,7 @@ function tableView(
     block: TableBlock,
     result: SpecResult,
     timeZone: string,
-    noValue: string,
+    words: ValueWords,
     open: readonly string[],
     details: Readonly<Record<string, RowDetail>>,
     name: string,
@@ -865,15 +865,15 @@ function tableView(
     return {
         label: block.label.label,
         columns: block.columns.map((column) => column.label),
-        rows: rowsOf(result, block, { column: label.name, bucket }, timeZone, noValue).map((row) => {
+        rows: rowsOf(result, block, { column: label.name, bucket }, timeZone, words).map((row) => {
             const isOpen = opens && open.includes(row.key);
             return {
                 ...row,
                 open: isOpen,
-                detail: isOpen ? detailView(block, details[detailKey(name, row.key)], timeZone, noValue) : null,
+                detail: isOpen ? detailView(block, details[detailKey(name, row.key)], timeZone, words) : null,
             };
         }),
-        total: result.totals ? cellsOf(result, result.totals, block.columns, true) : null,
+        total: result.totals ? cellsOf(result, result.totals, block.columns, true, words) : null,
         excluded,
         truncated: truncatedLine(result),
         opens,
@@ -894,8 +894,8 @@ export interface BlocksInput {
     readonly details: Readonly<Record<string, RowDetail>>;
     /** The device's clock, for "Checked 3 minutes ago". */
     readonly now: number;
-    /** What a row without a value is called, in the app's language ("No value"); a dash when it isn't given. */
-    readonly noValue?: string;
+    /** The words for values that have none of their own, in the app's language ("No value", "Yes"). */
+    readonly words?: ValueWords;
 }
 
 /**
@@ -903,7 +903,7 @@ export interface BlocksInput {
  * its figures, or why it has none (loading, the person can't read its source, its error's line).
  */
 export function dashboardBlocks(input: BlocksInput): BlockView[] {
-    const { definition, run, noValue = '—' } = input;
+    const { definition, run, words = NO_WORDS } = input;
     const figures = figuresOf(run);
     const ran = run !== null;
     const views: BlockView[] = [];
@@ -916,7 +916,7 @@ export function dashboardBlocks(input: BlocksInput): BlockView[] {
             if (!shown(block, run, figures)) {
                 continue;
             }
-            const view = blockView(name, block, input, figures, ran, noValue);
+            const view = blockView(name, block, input, figures, ran, words);
             if (view !== null) {
                 views.push(view);
             }
@@ -931,7 +931,7 @@ function blockView(
     input: BlocksInput,
     figures: DashboardFigures,
     ran: boolean,
-    noValue: string,
+    words: ValueWords,
 ): BlockView | null {
     const { run } = input;
     const note = keptNote(name, block, run);
@@ -960,7 +960,7 @@ function blockView(
                 state:
                     state ??
                     (result && result.rows.length === 0 ? { kind: 'empty', line: dashboards('block.empty') } : null),
-                chart: result && result.rows.length > 0 ? chartView(block, result, noValue) : null,
+                chart: result && result.rows.length > 0 ? chartView(block, result, words) : null,
                 unverified: blockUnverified(block, figures),
             };
         case 'table':
@@ -972,7 +972,7 @@ function blockView(
                     (result && result.rows.length === 0 ? { kind: 'empty', line: dashboards('block.empty') } : null),
                 table:
                     result && result.rows.length > 0
-                        ? tableView(block, result, timeZone, noValue, input.open[name] ?? [], input.details, name)
+                        ? tableView(block, result, timeZone, words, input.open[name] ?? [], input.details, name)
                         : null,
                 unverified: blockUnverified(block, figures),
             };

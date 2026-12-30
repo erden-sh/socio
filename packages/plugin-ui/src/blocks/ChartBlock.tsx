@@ -13,7 +13,7 @@ import {
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 import { listFormat } from '@socio/shared/locale';
 
-import { BlockCard, Mark, TruncatedNote, useBlockWords, type BlockStatus } from './Block';
+import { BlockCard, Mark, TruncatedNote, useBlockWords, useValueWords, type BlockStatus } from './Block';
 import { SeriesSwatch } from './patterns';
 import { SeriesChart, type TooltipWords } from './SeriesChart';
 
@@ -44,6 +44,7 @@ export const LineChart = (props: ChartBlockProps) => <ChartBlock kind="line" {..
  */
 function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line' }) {
     const { t, i18n } = useTranslation(['blocks', 'charts']);
+    const valueWords = useValueWords();
     const [view, setView] = useState(props.view ?? 'chart');
     const { result } = props;
     // The model's bucket labels are in the reader's locale, so it's rebuilt when that changes.
@@ -55,7 +56,7 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
                       bucket: props.bucket,
                       series: props.series,
                       comparison: props.comparison,
-                      noValue: t('blocks:no-value'),
+                      words: valueWords,
                   })
                 : undefined,
         // oxlint-disable-next-line react/exhaustive-deps -- the labels follow the locale.
