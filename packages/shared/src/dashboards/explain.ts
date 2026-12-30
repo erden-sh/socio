@@ -27,6 +27,8 @@ export const dashboardExplainBody = z
         metric: dashboardName,
         /** One row of a table or column of a chart, by its key (`tableRowKey`); everything the block shows without it. */
         row: z.string().min(1).max(4_096).optional(),
+        /** What a table's rows open to instead, over all of them: for a metric only they show (`DashboardMetricsInfo.details`). */
+        detail: z.literal(true).optional(),
         /** As the page runs with them. */
         params: paramValues.optional(),
         fresh: z.boolean().optional(),

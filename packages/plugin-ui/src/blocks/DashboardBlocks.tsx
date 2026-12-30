@@ -64,6 +64,8 @@ export interface ExplainAsked {
     block: string;
     /** The metrics to choose from, the first one shown unless `metric` says which. */
     metrics: string[];
+    /** Of what the block's rows open to, rather than of the block itself. */
+    detail?: true;
     metric?: string;
     /**
      * One of its rows, by its key (`tableRowKey`) and as the block calls it: "Nov 2026".

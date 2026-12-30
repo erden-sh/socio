@@ -15,9 +15,9 @@
 import { todayIn, windowRange } from '../dataset-query/dates.js';
 import { GROUPABLE_KINDS, type FieldKind } from '../dataset-query/kinds.js';
 import type { DateBucket, QueryWindow } from '../dataset-query/spec.js';
-import type { MetricKind } from '../metrics/definition.js';
+import { exprMeasures, type MetricKind } from '../metrics/definition.js';
 
-import { DASHBOARD_LIMITS, type DashboardDefinition } from './definition.js';
+import { DASHBOARD_LIMITS, unreadableDefinition, type DashboardDefinition } from './definition.js';
 import {
     endsToday,
     METRIC_REF_LIMITS,
@@ -46,6 +46,8 @@ export interface MetricChoices {
     dates: MetricDates;
     /** Whether it may be shown over time. */
     overTime: boolean;
+    /** Whether its groups add up to the whole, so that each has a share of it. */
+    addsUp: boolean;
     splits: MetricSplit[];
 }
 /** What was chosen: one figure, its steps over time, or a field to split it by. */
@@ -61,6 +63,13 @@ const NOT_A_SPLIT: readonly FieldKind[] = ['number', 'currency', 'percent', 'dat
 function datesOf(metric: DashboardMetric): MetricDates {
     const levels = readsOf(metric).map(({ kind }) => kind === 'balance');
     return levels.every(Boolean) ? 'none' : levels.some(Boolean) ? 'to_today' : 'any';
+}
+
+/** A flow adds up; a level does when all it counts is added, as an average or a highest isn't. */
+function addsUp({ definition: { kind, measures = [], value } }: DashboardMetric): boolean {
+    const used = value === undefined ? [] : exprMeasures(value).map(({ name }) => name);
+    const added = measures.every(({ name, op }) => !used.includes(name) || op === 'sum' || op === 'count');
+    return (kind === 'flow' || kind === 'balance') && added;
 }
 
 /** The step of a block over time, by the dates it opens on. */
@@ -83,6 +92,7 @@ export function metricChoices(
         label: definition.label,
         dates,
         overTime: dates === 'any',
+        addsUp: addsUp(metric),
         splits: sharedDimensions([metric]).flatMap((field) => {
             const found = taken.includes(field) ? undefined : fieldOf(field);
             return found && GROUPABLE_KINDS.includes(found.kind) && !NOT_A_SPLIT.includes(found.kind)
@@ -121,8 +131,8 @@ export type AddedBlock =
           /** The date range the dashboard got with it, when it had none. */
           newRange?: QueryWindow;
       }
-    /** The dashboard holds no more blocks, or no more metrics. */
-    | { ok: false; full: 'blocks' | 'metrics' };
+    /** The dashboard holds no more blocks, no more metrics, or no more text. */
+    | { ok: false; full: 'blocks' | 'metrics' | 'size' };
 
 /** The version of a metric a dashboard uses already: a dashboard has one of each, so another block uses it too. */
 export const versionOn = (def: Pick<WrittenDashboard, 'metrics'>, metric: string): number | undefined =>
@@ -158,6 +168,10 @@ const titled = (text: string) => [...text].slice(0, DASHBOARD_LIMITS.title).join
  * `def` with a block over `metric` in a new last row. `metric`: at the version
  * the dashboard uses already, when it does (`versionOn`). `at`: the zone its
  * days are in, and the time now.
+ *
+ * One limit isn't looked at here: how many tables a dashboard reads. Its
+ * definition names its metrics, not their tables, so only the server can count
+ * them: a save says it (`sources_max`), as it says what else it refuses.
  */
 export function addMetricBlock(
     def: WrittenDashboard,
@@ -202,28 +216,24 @@ export function addMetricBlock(
                 label: { column: show.split, label: titled(by) },
                 columns: [
                     { column: name },
-                    // A ratio and a distinct count don't add up, so a row is no share of them.
-                    ...(kind === 'flow' || kind === 'balance'
-                        ? [{ column: name, label: words.share, show: 'share' }]
-                        : []),
+                    ...(metric.addsUp ? [{ column: name, label: words.share, show: 'share' }] : []),
                 ],
             };
         }
         return { type: 'tiles', title: titled(label), query, tiles: [{ measure: name }] };
     };
     const block = freeName(def.blocks, name);
-    return {
-        ok: true,
-        block,
-        ...(range?.parameters ? { newRange: range.opensOn } : {}),
-        definition: {
-            ...def,
-            ...(range?.parameters ? { parameters: range.parameters } : {}),
-            metrics: { ...def.metrics, [name]: { version: pinned ?? metric.version } },
-            layout: { ...def.layout, rows: [...def.layout.rows, { blocks: [block] }] },
-            blocks: { ...def.blocks, [block]: written() },
-        },
+    const definition = {
+        ...def,
+        ...(range?.parameters ? { parameters: range.parameters } : {}),
+        metrics: { ...def.metrics, [name]: { version: pinned ?? metric.version } },
+        layout: { ...def.layout, rows: [...def.layout.rows, { blocks: [block] }] },
+        blocks: { ...def.blocks, [block]: written() },
     };
+    if (unreadableDefinition(definition)) {
+        return { ok: false, full: 'size' };
+    }
+    return { ok: true, block, ...(range?.parameters ? { newRange: range.opensOn } : {}), definition };
 }
 
 /** A dashboard of one of its blocks over a metric, to run before it is added: nothing else is read for it. */
