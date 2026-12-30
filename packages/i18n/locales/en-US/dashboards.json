@@ -372,6 +372,35 @@
         "definition": "Definition",
         "definition-of": "Definition of {{label}}",
         "show-all": "Show all",
-        "show-less": "Show less"
+        "show-less": "Show less",
+        "tabs": "What it is made of",
+        "rows": {
+            "tab": "Rows",
+            "of": "Rows of {{label}}",
+            "loading": "Reading the rows…",
+            "error": "Couldn’t read the rows.",
+            "too-many": "There are too many rows to list for these dates. Choose a shorter period.",
+            "none": "No rows.",
+            "row": "Row",
+            "amount": "Amount",
+            "no-amount": "No amount",
+            "unnamed": "No name",
+            "more_one": "Show {{count, number}} more",
+            "more_other": "Show {{count, number}} more",
+            "all_one": "{{count, number}} row.",
+            "all_other": "All {{count, number}} rows.",
+            "add-up_one": "This row is all of {{value}}.",
+            "add-up_other": "All {{count, number}} rows add up to {{value}}.",
+            "with-amount-add-up_one": "The {{count, number}} row with an amount is all of {{value}}. {{more}}",
+            "with-amount-add-up_other": "The {{count, number}} rows with an amount add up to {{value}}. {{more}}",
+            "more-without_one": "{{count, number}} more has no amount.",
+            "more-without_other": "{{count, number}} more have no amount.",
+            "without_one": "{{count, number}} row has no amount.",
+            "without_other": "{{count, number}} rows have no amount.",
+            "first_one": "The first row.",
+            "first_other": "The first {{count, number}} rows.",
+            "first-of_one": "The first of {{total, number}} rows.",
+            "first-of_other": "The first {{count, number}} of {{total, number}} rows."
+        }
     }
 }

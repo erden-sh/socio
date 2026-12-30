@@ -2,13 +2,16 @@
  * The rows behind an explained figure as the lines a panel shows: what each
  * brings to it, and whether they add up to it. Web and phone draw the same ones.
  */
+import type { SpecCell } from '../dataset-query/result.js';
+import { cellDay, cellInstant } from '../dataset-views/format.js';
+import { dateTimeFormat } from '../locale.js';
 import { exprMeasures } from '../metrics/definition.js';
 import { addAmounts, type RowBehind } from '../metrics/rows-behind.js';
 import type { AmountUnit } from '../metrics/units.js';
 
-import { formatExact } from './blocks.js';
+import { formatExact, formatMoment } from './blocks.js';
 import { measureLabel, negated, terms, unitColumn } from './explain-lines.js';
-import type { ExplainedRead, ExplainedRows } from './explain.js';
+import type { ExplainedField, ExplainedRead, ExplainedRow, ExplainedRows } from './explain.js';
 
 export interface RowAmount {
     /** Which of the figure's measures it goes to, when that isn't plain. */
@@ -16,6 +19,28 @@ export interface RowAmount {
     /** Exact, in `unit`; what is taken away is negative. Null when the row holds none. */
     value: string | null;
     unit: AmountUnit;
+}
+
+/** The first of a figure's dates that a row has, as its query takes them: text that is no date doesn't date it. */
+export const datedBy = <Field extends Pick<ExplainedField, 'field' | 'kind'>>(
+    dates: readonly Field[],
+    values: Readonly<Record<string, SpecCell>>,
+): Field | undefined =>
+    dates.find(({ field, kind }) => (kind === 'date' ? cellDay : cellInstant)(values[field]) !== undefined);
+
+/**
+ * The day a row counts on, as text; none for a level's. A time counts on its day in the
+ * dashboard's zone, and a day without one in a column of times as midnight UTC, as the query has it.
+ */
+export function rowDay({ values }: Pick<ExplainedRow, 'values'>, { dates, timeZone }: ExplainedRows) {
+    const by = datedBy(dates, values);
+    if (!by) {
+        return undefined;
+    }
+    const value = values[by.field];
+    return by.kind === 'date'
+        ? formatMoment(cellDay(value)!)
+        : dateTimeFormat({ dateStyle: 'medium', timeZone }).format(cellInstant(value)!);
 }
 
 type Made = Pick<ExplainedRead, 'arithmetic' | 'measures'>;
