@@ -94,6 +94,8 @@ for (const scheme of SCHEMES) {
     // Code, on the page (screens/erden-file.tsx).
     for (const color of ['status-info', 'status-passed', 'status-warning']) {
         token(color, 'screen', WORDS);
+        // The line a problem's link leads to.
+        token(color, 'secondary', WORDS);
     }
 
     // The banners (src/ui/banner.tsx), each over the screen and a sheet: info's

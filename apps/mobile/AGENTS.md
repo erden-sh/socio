@@ -2713,7 +2713,10 @@ Account sheet is a root stack route over them:
   rules, then the other words. Files (`erden-file.tsx`) shows one file at a time, chosen from the system's
   menu, a row for each numbered line (`codeLines` and `turtleTokens`, shared with the web, and the client's
   status colors, which the theme carries). Saves lists who saved it and when; a tap shows the words and files as
-  that save left them, under "You are reading an earlier save.", with no Edit on the web. A link goes to its
+  that save left them, under "You are reading an earlier save.", with no Edit on the web. Check (`erden-check.tsx`, `src/sync/erden-check.ts`), for whom the server says `canCheck`, asks
+  Erden about the save that shows, online only and once: nothing queues, repeats or keeps it. The card with the
+  answer is of that save alone; whoever scrolled past it hears of it in an `UndoToast` that leads back, and a
+  problem's link opens its file at the line. A link goes to its
   word below the bar and takes the screen reader along
   (`jump-list.tsx`: UIKit's insets aren't React Native's, so a jump needs `scrollToOverflowEnabled`; it
   looks again once the rows around a far one are measured;
