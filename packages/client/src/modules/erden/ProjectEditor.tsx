@@ -1,20 +1,20 @@
-import { ExternalLink, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { Suspense, useEffect, useId, useState, type ReactNode } from 'react';
 import { Link, useSearchParams, type To } from 'react-router';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
 import type { SpecProblem } from '@socio/shared/dataset-query/spec';
 import { ERDEN_FILE_NAME, ERDEN_SHAPES_SUFFIX, erdenFilesInOrder, type ErdenProject } from '@socio/shared/erden/api';
-import { dateTimeFormat, listFormat } from '@socio/shared/locale';
+import { listFormat } from '@socio/shared/locale';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useErrorText } from '../../i18n/error-text';
 import { useProblemText } from '../../i18n/problem-text';
 import { useCodeEditor } from '../../lib/code-editor/use-code-editor';
-import { LocalTime } from '../../lib/local-time';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
+import { BothChanged } from './BothChanged';
 import { drafted, draftKind, startOf, withDraft, type Drafts } from './edits';
 import { saveProject, type SaveAnswer, type Theirs } from './save-project';
 import { TurtleEditor } from './turtle-editor';
@@ -33,12 +33,6 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 
-/** The time of day, with the day when it wasn't today. */
-const moment = (at: number) =>
-    dateTimeFormat({
-        ...(new Date(at).toDateString() === new Date().toDateString() ? {} : { dateStyle: 'medium' }),
-        timeStyle: 'short',
-    }).format(at);
 const linkClass = 'underline underline-offset-4 hover:text-foreground';
 const fileOf = (problem: SpecProblem) => String(problem.params?.file ?? '');
 
@@ -175,7 +169,7 @@ export function ProjectEditor({
             <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
                 <div className="grid min-w-0 gap-3">
                     {both && unsettled.length > 0 && (
-                        <Both
+                        <BothChanged
                             theirs={both.theirs}
                             paths={unsettled.map((path) => ({
                                 path,
@@ -390,79 +384,6 @@ export function ProjectEditor({
                 </AlertDialogContent>
             </AlertDialog>
         </WorkspacePage>
-    );
-}
-
-/** What somebody else saved meanwhile, and the files to choose for: whole ones, theirs or mine. */
-function Both({
-    theirs: { name, savedAt, files },
-    paths,
-    see,
-    keep,
-    take,
-}: {
-    theirs: Theirs;
-    /** Each file's two texts, `null` for one that was taken out. */
-    paths: { path: string; mine: string | null; other: string | null }[];
-    see: (path: string) => To;
-    keep: (path: string) => void;
-    take: (path: string) => void;
-}) {
-    const { t } = useTranslation(['erden']);
-    const who = name ?? t('erden:edit.someone');
-    return (
-        <div
-            role="alert"
-            data-slot="erden-both"
-            className="grid gap-3 rounded-xl border border-(--status-warning)/50 bg-(--status-warning)/10 px-4 py-3 text-sm"
-        >
-            <p className="font-medium">
-                {savedAt ? (
-                    <Trans
-                        t={t}
-                        i18nKey="erden:both.title-at"
-                        values={{ who }}
-                        components={{ time: <LocalTime value={savedAt} format={moment} /> }}
-                    />
-                ) : (
-                    t('erden:both.title', { who })
-                )}
-            </p>
-            <ul className="grid gap-3">
-                {paths.map(({ path, mine, other }) => (
-                    <li key={path} className="grid gap-2">
-                        <span className="wrap-anywhere">
-                            {mine === null
-                                ? t('erden:both.mine-removed', { who, file: path })
-                                : other === null
-                                  ? t('erden:both.theirs-removed', { who, file: path })
-                                  : t('erden:both.changed', { file: path })}
-                        </span>
-                        <span className="flex flex-wrap items-center gap-2">
-                            <Button size="sm" variant="outline" onClick={() => keep(path)}>
-                                {t('erden:both.keep')}
-                            </Button>
-                            <Button size="sm" variant="outline" onClick={() => take(path)}>
-                                {name ? t('erden:both.take', { name }) : t('erden:both.take-theirs')}
-                            </Button>
-                            {other !== null && (
-                                <Button size="sm" variant="ghost" asChild>
-                                    <Link to={see(path)} target="_blank">
-                                        {name ? t('erden:both.see', { name }) : t('erden:both.see-theirs')}
-                                        <ExternalLink />
-                                    </Link>
-                                </Button>
-                            )}
-                        </span>
-                    </li>
-                ))}
-            </ul>
-            {files.length > 0 && (
-                <p className="text-muted-foreground">
-                    {t('erden:both.others', { files: listFormat().format(files), count: files.length })}
-                </p>
-            )}
-        </div>
     );
 }
 
