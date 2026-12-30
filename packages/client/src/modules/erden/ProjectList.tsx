@@ -245,7 +245,7 @@ function NoProjects({ onStart }: { onStart?: () => void }) {
             <p className="max-w-md text-sm text-muted-foreground">{t('erden:empty.line')}</p>
             {onStart && (
                 <Button className="mt-2" onClick={onStart}>
-                    {t('erden:empty.start')}
+                    {t('erden:list.new')}
                 </Button>
             )}
         </div>

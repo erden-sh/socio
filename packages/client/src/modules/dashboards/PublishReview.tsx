@@ -14,8 +14,6 @@ import {
 import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
 import { defaultParams } from '@socio/shared/dashboards/resolve';
 import type { SpecProblem } from '@socio/shared/dataset-query/spec';
-import { currencyName } from '@socio/shared/locale';
-import type { MetricUnit } from '@socio/shared/metrics/units';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useErrorText } from '../../i18n/error-text';
@@ -29,6 +27,7 @@ import { ExplainPanel } from './ExplainPanel';
 import { useProblemLine } from './problem-line';
 import { PublishAudience } from './PublishAudience';
 import { send } from './send';
+import { useUnitWords } from './unit-words';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -473,10 +472,7 @@ function Words({
 }) {
     const { t } = useTranslation(['dashboards']);
     const owner = usePeopleNames([of.ownerUserId], {})[of.ownerUserId]?.name;
-    const unit = (is: MetricUnit) =>
-        is.unit === 'money'
-            ? t(`dashboards:review.money.${is.basis}`, { currency: currencyName(is.currency) })
-            : t(`dashboards:review.unit.${is.unit}`);
+    const unit = useUnitWords();
     return (
         <div className="grid min-w-0 gap-1 [overflow-wrap:anywhere]">
             <p className="flex flex-wrap items-center gap-2 font-medium">
