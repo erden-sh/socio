@@ -79,6 +79,17 @@ export function wordFile(
     }
     return { home: fileOf(thing, languages), isWord: !!thing.kind };
 }
+/** Whether it is a word that is shown: something says what kind it is, and it has an address of the project's or another's own. */
+const isShown = (iri: string, { kind }: Thing) =>
+    !!kind && !iri.startsWith('_:') && !iri.startsWith('http://www.w3.org/');
+/** The words that show, of all the words files say in their order, each with every label it has. */
+export function shownWords(statements: Iterable<{ iri: string; file: string; says: string; object: Term }>) {
+    const things = new Map<string, Thing>();
+    for (const { iri, file, says, object } of statements) {
+        noteWord(of(things, iri, Thing), says, object, file);
+    }
+    return [...things].flatMap(([iri, thing]) => (isShown(iri, thing) ? [{ iri, labels: thing.labels }] : []));
+}
 /** What the rules files say of one thing. */
 class Rule {
     shape = false;
@@ -174,7 +185,7 @@ export function wordsOf(
     const words: { iri: string; thing: Thing; kind: Kind }[] = [];
     for (const [iri, thing] of things) {
         const { kind, kinds, labels, meanings } = thing;
-        if (kind && !iri.startsWith('_:') && !iri.startsWith('http://www.w3.org/')) {
+        if (kind && isShown(iri, thing)) {
             words.push({ iri, thing, kind });
             rest ||= kinds.size > 1;
         } else {
