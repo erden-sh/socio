@@ -664,6 +664,36 @@ export function needed(def: ReadDefinition, names: readonly string[]): { blocks:
     return { blocks, checks };
 }
 
+/** A row `found` in `parent`, the answer of a block of `def`. */
+interface FoundRow {
+    def: ReadDefinition;
+    values: ParamValues;
+    ctx: ResolveContext;
+    parent: Pick<SpecResult, 'columns' | 'timeZone'>;
+    found: SpecRow;
+}
+
+/** What narrows `query` to a row that `table` groups; null when nothing can. */
+function placeOf(
+    { def, values, ctx, parent, found }: FoundRow,
+    query: SourceQuery,
+    table: SourceQuery,
+): RowGroup[] | null {
+    if (undatedTable(table)) {
+        return null;
+    }
+    const resolved = resolveBlockQuery(def as DashboardDefinition, table, values, ctx);
+    const groups = resolved.ok ? rowConditions(parent, found, resolved.spec) : null;
+    // A day group is a day in the table's zone: a detail reading days in another can't be narrowed to it.
+    const detail = resolveBlockQuery(def as DashboardDefinition, query, values, ctx);
+    const zone = detail.ok ? (detail.spec.timeZone && ianaTimeZone(detail.spec.timeZone)) || 'UTC' : undefined;
+    // A segment's rules may read dates as well.
+    const days = parent.columns.some(
+        (c) => c.role === 'segment' || ((c.role === 'group' || c.role === 'time') && c.kind === 'date'),
+    );
+    return days && zone !== undefined && zone !== parent.timeZone ? null : groups;
+}
+
 export class DashboardRuns {
     constructor(private ports: RunPorts) {}
 
@@ -1067,22 +1097,8 @@ export class DashboardRuns {
             return 'no_detail';
         }
         const shown = plan ? tableOf(plan) : block.table.query;
-        /** What narrows one of the detail's queries to the row; null when nothing can. */
-        const placeIn = (query: SourceQuery, table: SourceQuery): RowGroup[] | null => {
-            if (undatedTable(table)) {
-                return null;
-            }
-            const resolved = resolveBlockQuery(def as DashboardDefinition, table, values, ctx);
-            const groups = resolved.ok ? rowConditions(parent.result, found, resolved.spec) : null;
-            // A day group is a day in the table's zone: a detail reading days in another can't be narrowed to it.
-            const detail = resolveBlockQuery(def as DashboardDefinition, query, values, ctx);
-            const zone = detail.ok ? (detail.spec.timeZone && ianaTimeZone(detail.spec.timeZone)) || 'UTC' : undefined;
-            // A segment's rules may read dates as well.
-            const days = parent.result.columns.some(
-                (c) => c.role === 'segment' || ((c.role === 'group' || c.role === 'time') && c.kind === 'date'),
-            );
-            return days && zone !== undefined && zone !== parent.result.timeZone ? null : groups;
-        };
+        const placeIn = (query: SourceQuery, table: SourceQuery) =>
+            placeOf({ def, values, ctx, parent: parent.result, found }, query, table);
         const opened = block.detail.plan;
         if (!opened) {
             const { query } = block.detail;
