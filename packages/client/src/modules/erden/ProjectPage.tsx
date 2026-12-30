@@ -1,6 +1,6 @@
 import { Check, Copy, Download, Pencil } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useSearchParams } from 'react-router';
 
 import { useTranslation } from '@socio/i18n/react';
 import {
@@ -22,6 +22,7 @@ import { LocalTime } from '../../lib/local-time';
 import { useCrumbTitle } from '../../shell/crumb-title';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
+import { CheckResult, useCheck } from './CheckResult';
 import { ProjectEditor } from './ProjectEditor';
 import { ProjectWords } from './ProjectWords';
 
@@ -36,12 +37,18 @@ const isRules = (file: string) => file.endsWith(ERDEN_SHAPES_SUFFIX);
 /**
  * `/erden/:id`: what a project says in words, and its files to read, copy and
  * download, as they are now or as an earlier save left them. `?file=` (none:
- * the words) and `?save=` in the address say which, so a link shows the same.
+ * the words) and `?save=` in the address say which, so a link shows the same,
+ * and `?line=` goes to a line of the file.
  */
 export function ProjectPage({ id }: { id: string }) {
     const { t } = useTranslation(['erden']);
     const errorText = useErrorText(['erden']);
     const [search] = useSearchParams();
+    const check = useCheck(id);
+    const { key } = useLocation();
+    const line = /^[1-9]\d{0,6}$/.exec(search.get('line') ?? '')?.[0];
+    // The same link again has another `key`, and goes there again.
+    const seek = useMemo(() => (line && key ? { line: Number(line) } : undefined), [line, key]);
     const save = /^[1-9]\d{0,8}$/.exec(search.get('save') ?? '')?.[0] ?? '';
     const [shown, setShown] = useState<{ save: string; project?: ErdenProject; error?: unknown }>();
     const [saves, setSaves] = useState<ErdenProjectSave[] | 'failed'>();
@@ -87,8 +94,10 @@ export function ProjectPage({ id }: { id: string }) {
     const asked = search.get('file') ?? '';
     const file = files.includes(asked) ? asked : files[0];
     /** The same page with another file or save, the rest of the address as it is. */
-    const to = (change: { file?: string; save?: string; edit?: string }) => {
+    const to = (change: { file?: string; save?: string; edit?: string; line?: string }) => {
         const next = new URLSearchParams(search);
+        // A line is of the file it came with.
+        next.delete('line');
         for (const [key, value] of Object.entries(change)) {
             if (value) {
                 next.set(key, value);
@@ -122,7 +131,12 @@ export function ProjectPage({ id }: { id: string }) {
                     </Link>
                 ))}
             </nav>
-            <ProjectFile key={`${project.revision}:${file}`} name={file} text={project.files[file]!} />
+            <ProjectFile
+                key={`${project.revision}:${file}`}
+                name={file}
+                text={project.files[file]!}
+                seek={file === asked ? seek : undefined}
+            />
         </>
     );
 
@@ -140,6 +154,8 @@ export function ProjectPage({ id }: { id: string }) {
                 project={project}
                 title={title}
                 to={to}
+                seek={seek}
+                check={check}
                 onSaved={(now) => {
                     setShown({ save, project: now });
                     setSavedAs(now.revision);
@@ -153,13 +169,24 @@ export function ProjectPage({ id }: { id: string }) {
             module={MODULE_IDS.erden}
             title={title}
             actions={
-                editable && (
-                    <Button variant="outline" asChild>
-                        <Link to={to({ edit: '1', file: file ?? '' })}>
-                            <Pencil /> {t('erden:edit.edit')}
-                        </Link>
-                    </Button>
-                )
+                <>
+                    {project?.canCheck && (
+                        <Button
+                            variant="outline"
+                            disabled={check.busy}
+                            onClick={() => void check.run(project.revision)}
+                        >
+                            {t('erden:check.check')}
+                        </Button>
+                    )}
+                    {editable && (
+                        <Button variant="outline" asChild>
+                            <Link to={to({ edit: '1', file: file ?? '' })}>
+                                <Pencil /> {t('erden:edit.edit')}
+                            </Link>
+                        </Button>
+                    )}
+                </>
             }
         >
             {error ? (
@@ -188,6 +215,13 @@ export function ProjectPage({ id }: { id: string }) {
                         {save && project && project.revision < project.latestRevision && (
                             <EarlierSave save={earlier} back={to({ save: '' })} />
                         )}
+                        {project?.canCheck === false && (
+                            <p className="text-sm text-muted-foreground">{t('erden:check.nowhere')}</p>
+                        )}
+                        <CheckResult
+                            asked={project && check.of(project.revision)}
+                            toLine={(name, at) => to({ file: name, line: String(at) })}
+                        />
                         {!project ? (
                             <Skeleton className="h-72" />
                         ) : !file ? (
@@ -298,7 +332,7 @@ function EarlierSave({ save, back }: { save: ErdenProjectSave | undefined; back:
 }
 
 /** One file, with what can be done with it. */
-function ProjectFile({ name, text }: { name: string; text: string }) {
+function ProjectFile({ name, text, seek }: { name: string; text: string; seek: { line: number } | undefined }) {
     const { t } = useTranslation(['erden']);
     const [copied, setCopied] = useState<'copied' | 'failed'>();
     const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -338,7 +372,7 @@ function ProjectFile({ name, text }: { name: string; text: string }) {
                     <Download /> {t('erden:file.download')}
                 </Button>
             </header>
-            <CodeLines text={text} tokens={turtleTokens} label={name} />
+            <CodeLines text={text} tokens={turtleTokens} label={name} seek={seek} />
         </section>
     );
 }

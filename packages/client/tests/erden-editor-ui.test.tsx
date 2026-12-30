@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import type { SaveErdenProjectBody } from '@socio/shared/erden/api';
+import type { ErdenProjectCheck, SaveErdenProjectBody } from '@socio/shared/erden/api';
 
 import { closeChangeChannel, refreshShown } from '../src/lib/change-channel';
 import { useDraftGuard } from '../src/modules/chat/use-draft-guard';
@@ -31,10 +31,14 @@ declare global {
 let saves: { by: string | null; files: Record<string, string> }[];
 let sent: SaveErdenProjectBody[];
 let refuse: Response | undefined;
+/** Saves Erden was asked about, and what it says; undefined where it isn't installed. */
+let checked: number[];
+let finds: Partial<ErdenProjectCheck> | undefined;
 let canEdit: boolean;
 let archivedAt: number | null;
 /** Runs as each save arrives, before it is looked at. */
 let arrives: () => void;
+const scrolled = vi.fn<() => void>();
 let host: HTMLDivElement;
 let root: Root;
 let router: ReturnType<typeof createMemoryRouter>;
@@ -53,6 +57,7 @@ const project = (revision = saves.length) => ({
     updatedAt: 1,
     archivedAt,
     canEdit,
+    ...(canEdit && { canCheck: finds !== undefined }),
     files: saves[revision - 1]!.files,
 });
 
@@ -70,6 +75,7 @@ beforeEach(async () => {
     saves = [];
     store('Ada', { 'a.ttl': 'a', 'b.ttl': 'b', 'c.ttl': 'c' });
     [sent, refuse, canEdit, archivedAt, arrives] = [[], undefined, true, null, () => {}];
+    [checked, finds] = [[], { status: 'passed' }];
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = new URL(String(input), 'https://socio.example.com');
         if (url.pathname.endsWith('/saves')) {
@@ -78,6 +84,11 @@ beforeEach(async () => {
         }
         if (url.pathname.endsWith('/words')) {
             return Response.json({ revision: 1, words: null });
+        }
+        if (url.pathname.endsWith('/check')) {
+            const { revision } = JSON.parse(String(init?.body)) as { revision: number };
+            checked.push(revision);
+            return Response.json({ revision, problems: [], notes: [], ...finds });
         }
         if (init?.method === 'PUT') {
             const body = JSON.parse(String(init.body)) as SaveErdenProjectBody;
@@ -93,6 +104,7 @@ beforeEach(async () => {
         }
         return Response.json(project(Number(url.searchParams.get('revision') ?? saves.length)));
     });
+    Element.prototype.scrollIntoView = scrolled;
     host = document.createElement('div');
     document.body.append(host);
     root = createRoot(host);
@@ -251,6 +263,77 @@ it('gives the code editor one list of problems, however much is typed, so that i
     expect(placed).toEqual([problem]);
     await write('textarea', 'A, and more');
     expect(code.problems.at(-1)).toBe(placed);
+});
+
+const WRONG = { path: '$', message: 'x', code: 'turtle_syntax', params: { file: 'b.ttl', line: 2 } };
+
+it('saves what is typed before Erden checks it, and leads to the line of a problem', async () => {
+    finds = { status: 'failed', problems: [WRONG] };
+    await show();
+    await write('textarea', 'A');
+    expect(button('Check')).toBeUndefined();
+    await press('Save and check');
+    expect(saves.at(-1)!.files['a.ttl']).toBe('A');
+    expect(checked).toEqual([2]);
+    expect(part('erden-check')).toContain('Erden found 1 problem.');
+    await press('b.ttl');
+    await write('textarea', 'one\ntwo\nthree');
+    // Still there to work through, though the text has moved on.
+    await press('b.ttl, line 2');
+    const box = host.querySelector('textarea')!;
+    expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe('two');
+    expect(document.activeElement).toBe(box);
+    // Nor does it lead into another file once that one is out.
+    await press('Remove file');
+    await press('b.ttl, line 2');
+    expect(text()).toBe('A');
+    expect(host.querySelector('textarea')!.selectionStart).toBe(host.querySelector('textarea')!.selectionEnd);
+});
+
+it('checks nothing when the save is refused, and never calls what is typed since right', async () => {
+    await show();
+    await press('Check');
+    expect(checked).toEqual([1]);
+    expect(part('erden-check')).toBe('Erden found nothing wrong.');
+    await write('textarea', 'A');
+    expect(part('erden-check')).toBeUndefined();
+    refuse = Response.json({ error: 'Problems.', code: 'erden.invalid', problems: [WRONG] }, { status: 400 });
+    await press('Save and check');
+    expect(part('erden-refused')).toContain('Nothing was saved.');
+    expect(checked).toEqual([1]);
+});
+
+it('checks the save that is shown, and says each outcome for what it is', async () => {
+    store('Bob', { 'a.ttl': 'a2' });
+    finds = { status: 'passed', notes: [{ ...WRONG, params: { file: 'b.ttl', line: 1 } }] };
+    await show('/erden/p1?save=1');
+    await press('Check');
+    expect(checked).toEqual([1]);
+    expect(part('erden-check')).toMatch(/^Erden found nothing wrong\.Worth a look.*b\.ttl, line 1$/);
+    scrolled.mockClear();
+    await press('b.ttl, line 1');
+    expect(scrolled).toHaveBeenCalledOnce();
+    expect(host.querySelector('[data-sought]')!.textContent).toBe('b\n');
+    await press('Read the newest');
+    expect(part('erden-check')).toBeUndefined();
+    finds = { status: 'unfinished' };
+    await press('Check');
+    expect(part('erden-check')).toContain('That doesn’t mean that anything in it is wrong.');
+    finds = { status: 'not_checked' };
+    await press('Check');
+    expect(part('erden-check')).toBe('Couldn’t check this project: Erden doesn’t work on this server.');
+});
+
+it('says once where nothing can be checked, and only to those who could', async () => {
+    finds = undefined;
+    await show('/erden/p1');
+    expect(button('Check')).toBeUndefined();
+    expect(host.textContent).toContain('Erden isn’t installed on this server.');
+    canEdit = false;
+    act(() => root.render(null));
+    await show('/erden/p1');
+    expect(button('Check')).toBeUndefined();
+    expect(host.textContent).not.toContain('installed');
 });
 
 it('asks before someone leaves with changes, and not without', async () => {

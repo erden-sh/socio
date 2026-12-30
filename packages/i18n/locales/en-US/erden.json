@@ -117,6 +117,20 @@
         "others_one": "The change to {{files}} is kept either way.",
         "others_other": "The changes to {{files}} are kept either way."
     },
+    "check": {
+        "check": "Check",
+        "save-and-check": "Save and check",
+        "busy": "Erden is checking this project…",
+        "passed": "Erden found nothing wrong.",
+        "failed_one": "Erden found {{count, number}} problem.",
+        "failed_other": "Erden found {{count, number}} problems.",
+        "unfinished": "Couldn’t finish the check: this project takes too long. That doesn’t mean that anything in it is wrong.",
+        "not_checked": "Couldn’t check this project: Erden doesn’t work on this server.",
+        "nowhere": "Projects can’t be checked here: Erden isn’t installed on this server.",
+        "error": "Couldn’t check this project. Try again in a moment.",
+        "notes": "Worth a look",
+        "place": "{{file}}, line {{line, number}}"
+    },
     "leave": {
         "title": "Leave without saving?",
         "line": "Your changes to {{files}} will be lost.",

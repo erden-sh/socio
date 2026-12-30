@@ -173,6 +173,7 @@ export class ErdenRunner {
                 missing: 'the erden program isn’t installed on this server',
                 unconfined: 'its network couldn’t be shut off on this server',
                 broken: 'erden doesn’t work on this server',
+                unknown: `erden’s report isn’t ${REPORT}, the one this server reads`,
             }[reason];
             this.options.log?.(`Erden checks can't run: ${why}.`);
         }
@@ -239,6 +240,10 @@ export class ErdenRunner {
             let ran = await run('install');
             if (ran.code === 0) {
                 ran = await run('check');
+                // Never taken for a fault in the files: a newer Erden may say it another way.
+                if (isUnknownReport(ran)) {
+                    return this.unavailable('unknown');
+                }
                 const answer = await answerOf(ran, files);
                 if (answer) {
                     return answer;
@@ -353,7 +358,10 @@ interface Stage {
     status?: unknown;
     failureCodes?: unknown[];
 }
+/** The form of Erden's report that is read here. */
+const REPORT = 'erden.check-report/v1';
 interface Report {
+    schema?: unknown;
     outcome?: unknown;
     undeclaredAnnotationProperties?: Array<{ property?: unknown; firstUse?: { file?: unknown; line?: unknown } }>;
     stages?: Record<string, Stage> & {
@@ -475,6 +483,18 @@ async function notesOf(report: Report, files: ProjectFiles, problems: readonly E
         }));
     const notes = [...(await idleRules(report.stages ?? {}, files)), ...undeclared].slice(0, MAX_PROBLEMS);
     return notes.length ? { notes } : {};
+}
+
+/** Whether a check came to its end and its report is of another form. */
+function isUnknownReport({ code, stdout }: Ran) {
+    if (code !== 0 && code !== 1) {
+        return false;
+    }
+    try {
+        return (JSON.parse(stdout) as Report | null)?.schema !== REPORT;
+    } catch {
+        return false;
+    }
 }
 
 /** What a finished check says; undefined when it isn't Erden's report. */

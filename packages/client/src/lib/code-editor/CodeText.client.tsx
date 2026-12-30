@@ -55,6 +55,8 @@ export interface CodeTextProps<Problem> {
     problems: readonly Problem[] | undefined;
     locate: (text: string, problems: readonly Problem[]) => { start: number; end: number }[];
     say: (problem: Problem) => string;
+    /** The line to go to; a new object goes there again. */
+    seek?: { line: number } | undefined;
 }
 
 /**
@@ -62,7 +64,7 @@ export interface CodeTextProps<Problem> {
  * with, so an earlier render can never overwrite what was typed since.
  */
 export function CodeText<Problem>(props: CodeTextProps<Problem>) {
-    const { readOnly, label, slot, problems, say } = props;
+    const { readOnly, label, slot, problems, say, seek } = props;
     const host = useRef<HTMLDivElement>(null);
     const instance = useRef<editor.IStandaloneCodeEditor>(null);
     const { resolved, themeId } = useThemeChoice();
@@ -165,6 +167,15 @@ export function CodeText<Problem>(props: CodeTextProps<Problem>) {
             tracked.clear();
         };
     }, [problems, said]);
+
+    useEffect(() => {
+        const made = instance.current;
+        if (made && seek) {
+            made.setPosition({ lineNumber: seek.line, column: 1 });
+            made.revealLineInCenter(seek.line);
+            made.focus();
+        }
+    }, [seek]);
 
     return (
         <div

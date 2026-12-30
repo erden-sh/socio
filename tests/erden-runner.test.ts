@@ -162,7 +162,7 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
         unfinished: true,
         problems: [{ message: 'Erden couldn’t finish checking this project.' }],
     };
-    const PASS = `echo '{"outcome":"passed"}'`;
+    const PASS = `echo '{"schema":"erden.check-report/v1","outcome":"passed"}'`;
     const runner = (options: RunnerOptions = {}) => new ErdenRunner({ tmp: join(dir, 'tmp'), ...options });
     const marked = (): ProjectFiles => ({ ...good(), 'mark.ttl': '' });
     const left = () => readdirSync(join(dir, 'tmp'));
@@ -383,6 +383,23 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
         expect(await one.check(marked())).toEqual(UNFINISHED);
         expect(left()).toEqual([]);
     });
+
+    it.each([
+        ['passed', 0, { schema: 'erden.check-report/v2', outcome: 'passed' }],
+        ['failed', 1, { schema: 'erden.check-report/v2', outcome: 'failed', stages: {} }],
+        ['failed', 1, { outcome: 'failed', stages: {} }],
+    ])(
+        'takes a report of a form it doesn’t know for no answer, and never for a fault: %s, exit %i',
+        async (_, code, report) => {
+            const lines: string[] = [];
+            const bin = program(`echo '${JSON.stringify(report)}'; exit ${code}`);
+            const one = runner({ bin, log: (line) => void lines.push(line) });
+            expect(await one.check(good())).toEqual({ status: 'unavailable', reason: 'unknown' });
+            expect(lines).toEqual([
+                "Erden checks can't run: erden’s report isn’t erden.check-report/v1, the one this server reads.",
+            ]);
+        },
+    );
 
     it('is unavailable where erden is missing or never works, and says why once', async () => {
         const lines: string[] = [];
