@@ -26,7 +26,7 @@ export interface ShownRun extends DashboardRunResponse {
     again?: Readonly<Record<string, number>>;
 }
 
-/** When the figures a block shows were read: the `at` to ask about them with (`drawnAt`). */
+/** When the figures a block shows were read: what a question about one of them names (`drawnAt`). */
 export const readAt = (run: ShownRun, name: string) => run.kept?.blocks[name] ?? run.again?.[name] ?? run.at;
 
 /** Whether a failure says only "not now": asked again in a while, it may answer. */
