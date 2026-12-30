@@ -32,6 +32,8 @@ let stored: { definition: WrittenDashboard; version: number; status: 'draft' | '
 let problems: object[];
 /** What is wrong with a dashboard once it has the new block. */
 let problemsThen: object[];
+/** What the check of the finished dashboard waits for. */
+let slowly: Promise<void> | undefined;
 let checks: Array<{ definition: WrittenDashboard; dashboard: string }>;
 let puts: Array<{ baseVersion: number; definition: WrittenDashboard }>;
 let previews: Array<{ definition: WrittenDashboard; params: object }>;
@@ -64,6 +66,7 @@ const conflict = () =>
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     stored = { definition: written(range), version: 1, status: 'draft' };
+    slowly = undefined;
     [problems, problemsThen, checks, puts, previews, refusals] = [[], [], [], [], [], []];
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     Element.prototype.scrollIntoView = () => undefined;
@@ -86,6 +89,9 @@ beforeEach(() => {
         if (path === '/api/dashboards/validate') {
             checks.push(body);
             const found = 'net' in body.definition.blocks ? problemsThen : problems;
+            if ('net' in body.definition.blocks) {
+                await slowly;
+            }
             return found === undefined
                 ? new Response('', { status: 503 })
                 : Response.json({ ok: !found.length, problems: found });
@@ -302,4 +308,23 @@ it('leaves it to the save when the check can’t be made', async () => {
     add('Add to dashboard');
     await until(() => !sheet(), 'the save');
     expect(puts).toHaveLength(1);
+});
+
+it('doesn’t wait long for the check, and still minds what it says later', async () => {
+    let answer!: () => void;
+    slowly = new Promise((resolve) => (answer = resolve));
+    problemsThen = [{ path: '$.sources', code: 'sources_max', message: 'No.', params: { max: 10 } }];
+    page();
+    await pick();
+    const adding = button('Add to dashboard', sheet()!) as HTMLButtonElement;
+    expect(adding.disabled).toBe(true);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    // Another choice, so that its wait is counted by this clock.
+    choose('Over time');
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    vi.useRealTimers();
+    await until(() => !adding.disabled, 'the button');
+    await act(async () => answer());
+    await until(() => text().includes('reads as many tables as it can'), 'the reason');
+    expect(adding.getAttribute('aria-disabled')).toBe('true');
 });
