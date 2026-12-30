@@ -67,11 +67,11 @@ const BLOCKS = {
         columns,
     },
 };
-const show = (name: keyof typeof BLOCKS, result: SpecResult) => {
+const show = (name: keyof typeof BLOCKS, result: SpecResult, blocks: object = BLOCKS) => {
     const def = {
         ...{ schema: 1, title: 'Acme', sources: {} },
         layout: { rows: [{ blocks: [name] }] },
-        blocks: BLOCKS,
+        blocks,
     };
     const run = { blocks: { [name]: { status: 'ok', result } }, checks: [], params: {} };
     render(
@@ -143,7 +143,7 @@ it('says under a table which of its figures are missing, and why, each reason on
     expect(notes()).toEqual([
         'No figure for Refund rate, Sep 2026: nothing to divide by.',
         'No figure for Oct 2026: the rows have no amounts.',
-        'No figure for Net sales, Dec 2026: no rows.',
+        'No rows for Net sales, Dec 2026.',
     ]);
     // A whole column by its name; and all of them, as of a block without rows.
     show('table', answer([month('11', 5, null, { rate: 'no_divisor' }), month('12', 5, null, { rate: 'no_divisor' })]));
@@ -151,8 +151,15 @@ it('says under a table which of its figures are missing, and why, each reason on
     const empty = { net: 'no_rows', rate: 'no_rows' } as const;
     show('table', answer([month('11', null, null, empty)], { ...none, newest: { net: null, rate: null } }));
     expect(notes()).toEqual(['No rows in these dates. There are no rows before these dates either.']);
+    // Of what isn't a month, a day say, it isn't “in”.
+    const days = { ...BLOCKS.table, label: { column: 'month', label: 'Day', bucket: 'day' }, columns: series };
+    show('table', answer([month('11', 5, null), month('12', null, null, { net: 'no_rows' })]), {
+        ...BLOCKS,
+        table: days,
+    });
+    expect(notes()).toEqual([expect.stringMatching(/^No rows for Dec 1/)]);
     show('line', answer([month('10', 3, null), ...['11', '12'].map((n) => month(n, null, null, { net: 'no_rows' }))]));
-    expect(notes()).toEqual(['No figure for Nov 2026 and Dec 2026: no rows.']);
+    expect(notes()).toEqual(['No rows in Nov 2026 and Dec 2026.']);
 });
 
 it('says once under a block that rows without an amount aren’t counted', () => {
@@ -166,16 +173,27 @@ it('says once under a block that rows without an amount aren’t counted', () =>
         show(name, answer([month('11', 5, 0.5)], { totals, totalsMissing, ...more } as Partial<SpecResult>));
         return notes();
     };
-    const three = '3 rows have no amount, so they aren’t counted.';
-    // The ratio's part is the other tile's metric: the same rows, once.
-    for (const name of ['tiles', 'table'] as const) {
-        expect(said(name, { net: lacks('net', 3), rate: lacks('net', 3) })).toEqual([three]);
-    }
+    const line = (rest: string) => [`${rest}, so they aren’t counted.`];
+    // Alone it needs no name.
+    expect(said('line', { net: lacks('net', 3) })).toEqual(line('3 rows have no amount'));
     expect(said('line', { net: lacks('net', 1) })).toEqual(['1 row has no amount, so it isn’t counted.']);
     // One row may lack two amounts: no number then.
-    expect(said('table', { net: [...lacks('net', 3), ...lacks('net', 2, 'refunded')] })).toEqual([
-        'Some rows have no amount, so they aren’t counted.',
+    const both = [...lacks('net', 3), ...lacks('net', 2, 'refunded')];
+    expect(said('line', { net: both })).toEqual(line('Some rows have no amount'));
+    // Beside another it says of which. The rate's part is the other figure itself: the same rows, once.
+    for (const name of ['tiles', 'table'] as const) {
+        expect(said(name, { net: lacks('net', 3), rate: lacks('net', 3) })).toEqual(
+            line('3 rows have no amount for Net sales'),
+        );
+    }
+    expect(said('table', { net: both, rate: lacks('refunds', 2) })).toEqual([
+        ...line('Some rows have no amount for Net sales'),
+        ...line('2 rows have no amount for Refund rate'),
     ]);
+    // Three and more, in one line.
+    expect(said('tiles', { net: lacks('net', 3), rate: [...lacks('refunds', 2), ...lacks('gross', 1)] })).toEqual(
+        line('Some rows have no amount'),
+    );
     // Not of a figure that isn't there, nor of the dates it is compared with.
     expect(said('tiles', { net: lacks('net', 3) }, { totals: { net: null, rate: 1 } })).toEqual([]);
     expect(said('table', { 'net:previous': lacks('net', 3) })).toEqual([]);

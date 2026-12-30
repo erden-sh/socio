@@ -207,20 +207,36 @@ function emptyText(
     });
 }
 
-/** The one line on the rows that the figures of these `columns` leave out for want of an amount; none when there are none. */
+/**
+ * That rows without an amount aren't in the figures of these `columns`, each with its label. Beside other
+ * metrics it says of which: a line each for two, one for them all from three on.
+ */
 export function missingAmounts(
     { totals, totalsMissing }: Pick<SpecResult, 'totals' | 'totalsMissing'>,
-    columns: readonly string[],
+    columns: ReadonlyMap<string, string>,
 ): RecordedText[] {
-    const lacks = new Map(
-        columns
-            .filter((column) => typeof totals?.[column] === 'number')
-            .flatMap((column) => totalsMissing?.[column] ?? [])
-            .map(({ metric, measure, rows }) => [JSON.stringify([metric, measure]), rows]),
-    );
-    const [count] = lacks.values();
-    // One row may lack the amounts of several measures, so their counts don't add up.
-    return count === undefined ? [] : [lacks.size === 1 ? text('no-amount', { count }) : text('no-amount-some')];
+    /** What is lacking, by the figures it is said of: the metric's own, or where only a part of others, those. */
+    const lacks = new Map<string, { others: Set<string>; rows: Map<string, number> }>();
+    const shown = [...columns].filter(([column]) => typeof totals?.[column] === 'number');
+    for (const [column, label] of shown) {
+        for (const { metric, measure, rows } of totalsMissing?.[column] ?? []) {
+            const own = shown.find(([name]) => name === metric)?.[1];
+            const known = lacks.get(metric) ?? { others: new Set(), rows: new Map() };
+            known.others.add(own ?? label);
+            known.rows.set(measure, rows);
+            lacks.set(metric, known);
+        }
+    }
+    if (lacks.size > 2) {
+        return [text('no-amount-some')];
+    }
+    return [...lacks.values()].map(({ others, rows }) => {
+        const [count = 0] = rows.values();
+        // One row may lack the amounts of several measures, so their counts don't add up.
+        const key = rows.size === 1 ? 'no-amount' : 'no-amount-some';
+        const values: RecordedText['values'] = rows.size === 1 ? { count } : {};
+        return columns.size > 1 ? text(`${key}-for`, { ...values, others: [...others] }) : text(key, values);
+    });
 }
 
 /** Why the empty figures of these `columns` are, each reason once and with the figures it is of where it isn't all of them. */
@@ -230,6 +246,7 @@ function emptyReasons(
     lineNames: readonly string[],
     /** The total has a row of its own. */
     totalled: boolean,
+    bucket: Bucket | undefined,
 ): RecordedText[] {
     const { rows, totalsEmpty } = result;
     const all = [...columns.keys()];
@@ -269,7 +286,14 @@ function emptyReasons(
                       ),
             ),
         ];
-        return text('empty-for', { others: atMost(parts), why: text(`why-${why.replaceAll('_', '-')}`) });
+        const others = atMost(parts);
+        if (why === 'no_rows') {
+            // A month without rows is no missing figure: beside another metric it is a 0.
+            const long = bucket !== undefined && bucket !== 'day' && bucket !== 'week';
+            const periods = long && parts.every((part) => typeof part === 'string' && lineNames.includes(part));
+            return text(periods ? 'no-rows-in' : 'no-rows-for', { others });
+        }
+        return text('empty-for', { others, why: text(`why-${why.replaceAll('_', '-')}`) });
     });
 }
 
@@ -522,7 +546,7 @@ export function recordedNotes(
             result.columns.some(({ name, window }) => name === column && window !== undefined) ? [] : [[column, label]],
         ),
     );
-    reasons.push(...emptyReasons(result, own, lineNames, total !== undefined && !!totals));
+    reasons.push(...emptyReasons(result, own, lineNames, total !== undefined && !!totals, bucket));
     /** The columns whose rows, of another day than their total, don't add up to it, where they otherwise would. */
     const apart = columns.filter(({ column, dated }) => {
         const whole = totals?.[column];
@@ -574,7 +598,7 @@ export function recordedNotes(
                   ? [text('total-day')]
                   : [text('total-day-for', { others: named([...apartFrom]) })]),
             ...reasons,
-            ...missingAmounts(result, [...own.keys()]),
+            ...missingAmounts(result, own),
         ],
     };
 }

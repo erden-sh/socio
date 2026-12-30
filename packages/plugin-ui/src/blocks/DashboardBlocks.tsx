@@ -342,7 +342,7 @@ function OneBlock({
                         <RecordedLines
                             notes={missingAmounts(
                                 result,
-                                block.tiles.map(({ measure }) => measure),
+                                new Map(block.tiles.map(({ measure, label }) => [measure, label])),
                             )}
                         />
                     )}

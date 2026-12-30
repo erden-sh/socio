@@ -1141,10 +1141,9 @@ function blockView(
                 state,
                 tiles: tilesView(block, result, figures, ran),
                 recorded: result
-                    ? missingAmounts(
-                          result,
-                          block.tiles.map(({ measure }) => measure),
-                      ).map(recordedWords)
+                    ? missingAmounts(result, new Map(block.tiles.map(({ measure, label }) => [measure, label]))).map(
+                          recordedWords,
+                      )
                     : [],
             };
         case 'bar':
