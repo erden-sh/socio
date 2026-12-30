@@ -126,7 +126,7 @@ import {
     type StoredDashboardSummary,
 } from './domain/repositories.js';
 import { explainedWords, explainedRows, explainFigure, readsBehind } from './explain.js';
-import { readMetrics, type MetricRun, type MetricRuns, type NotRun } from './metric-reads.js';
+import { readMetrics, type MetricReading, type MetricRun, type MetricRuns, type NotRun } from './metric-reads.js';
 import {
     authored,
     checkMetricPage,
@@ -167,6 +167,13 @@ const notFound = () => new DashboardError('There is no such dashboard.', 404, DA
 const forbidden = (message: string) => new DashboardError(message, 403, DASHBOARD_ROUTE_CODES.forbidden);
 const invalid = (problems: SpecProblem[]) =>
     new DashboardError('This dashboard has problems.', 400, DASHBOARD_ROUTE_CODES.invalid, { problems });
+
+/**
+ * The saved definition: whole to who may change it, since a save of anything less
+ * would lose the rest; to others without what they may not know (`MetricReading.told`).
+ */
+const asWritten = ({ canEdit, definition }: DashboardResponse['dashboard'], reading: MetricReading | undefined) =>
+    canEdit || !reading || [...reading.used.values()].every(({ reads }) => reads) ? definition : reading.told;
 
 /** Why a person may not move a dashboard. */
 const MOVE_REFUSED: Record<DashboardMove, string> = {
@@ -571,7 +578,7 @@ export class Dashboards {
 
     /**
      * An answered dashboard as a client gets it. To edit (`whole`), it is as it was
-     * saved; to read, as every client draws it: its metrics filled in, its checks in
+     * saved, for who may change it; to read, as every client draws it: its metrics filled in, its checks in
      * `readerForm`. What its metrics are comes beside it for who has them.
      */
     async shown(
@@ -585,10 +592,13 @@ export class Dashboards {
             reading && this.hasMetrics(userId)
                 ? await this.ports.metrics!.unrecorded(
                       userId,
-                      [...reading.used.values()].flatMap(({ standing, parts }) => [standing, ...parts]),
+                      // That one is a level, and why it stopped, says something of its data: its owner knows both.
+                      [...reading.used.values()].flatMap(({ standing, parts, reads }) =>
+                          [standing, ...parts].filter((one) => reads || one.ownerUserId === userId),
+                      ),
                   )
                 : [];
-        const shown = whole ? definition : readerForm(reading?.drawn ?? definition);
+        const shown = whole ? asWritten(dashboard, reading) : readerForm(reading?.drawn ?? definition);
         return shown === definition && !reading
             ? dashboard
             : {
@@ -598,6 +608,11 @@ export class Dashboards {
                       ? { metrics: { ...reading.info, ...(unrecorded.length ? { unrecorded } : {}) } }
                       : {}),
               };
+    }
+
+    /** An answered dashboard's definition as its author wrote it, as far as the reader may know it: an agent's. */
+    async written(who: string | DataReader, dashboard: DashboardResponse['dashboard']) {
+        return asWritten(dashboard, await this.reading(who, dashboard.definition, this.answered.get(dashboard)));
     }
 
     /** A definition's metrics for who may open its dashboard; undefined without any. */

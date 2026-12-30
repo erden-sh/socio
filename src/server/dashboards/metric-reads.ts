@@ -20,11 +20,14 @@ import {
     type MetricsMissing,
 } from '@socio/shared/dashboards/metric-expand';
 import {
+    isMetricQuery,
     metricDashboard,
     metricQueries,
     metricsOf,
     queryMetrics,
     type DashboardMetric,
+    type MetricDashboard,
+    type MetricQueryForm,
 } from '@socio/shared/dashboards/metric-refs';
 import type { ResolvedPart } from '@socio/shared/metrics/units';
 
@@ -42,7 +45,9 @@ export type MetricRuns = ReadonlyMap<string, MetricRun | NotRun>;
 
 export interface MetricReading {
     expanded: ExpandedDashboard;
-    /** The same to draw, without the tables of the metrics whose data the reader can't read. */
+    /** What its author wrote, without how the blocks over data the reader can't read narrow and split it. */
+    told: MetricDashboard;
+    /** `told` to draw, without the tables of those metrics. */
     drawn: DashboardDefinition;
     info: DashboardMetricsInfo;
     /** How each query over metrics runs, or why it doesn't: by its block, and `<block>.detail` for a table's detail. */
@@ -92,6 +97,52 @@ function unnamed({ metric }: UsedMetric): DashboardMetric {
 }
 /** One for all of them, so a dashboard never has more tables than it does. */
 const HIDDEN_TABLE = { dataset: 'hidden', table: 'hidden' };
+
+/** `value` with the columns in `names` called something else, wherever it says a column. */
+function renamed(value: unknown, names: ReadonlyMap<string, string>): unknown {
+    if (Array.isArray(value)) {
+        return value.map((item) => renamed(item, names));
+    }
+    if (typeof value !== 'object' || value === null) {
+        return value;
+    }
+    return Object.fromEntries(
+        Object.entries(value).map(([key, inner]) => [
+            key,
+            (key === 'column' || key === 'field') && typeof inner === 'string'
+                ? (names.get(inner) ?? inner)
+                : renamed(inner, names),
+        ]),
+    );
+}
+
+/** A block, or a row's detail, over metrics without its filter, and with the columns it is split by unnamed. */
+function unsplit<T extends { query: MetricQueryForm }>(shown: T): T {
+    const { filter: _, groupBy, ...query } = shown.query;
+    const names = new Map((groupBy ?? []).map((field, i) => [field, `split_${i + 1}`]));
+    const rest = renamed({ ...shown, query }, names) as T;
+    return { ...rest, query: { ...rest.query, ...(groupBy ? { groupBy: [...names.values()] } : {}) } };
+}
+
+/**
+ * `def` for who can't read the data of the metrics in `unread`: the columns and
+ * the values their blocks narrow by say something of it. A block none of whose
+ * figures they get needs neither to be drawn.
+ */
+function veiled(def: MetricDashboard, unread: ReadonlySet<string>): MetricDashboard {
+    const hides = (query: unknown): query is MetricQueryForm =>
+        isMetricQuery(query) && queryMetrics(query).some((name) => unread.has(name));
+    const blocks = Object.entries(def.blocks).map(([name, block]) => {
+        if (!('query' in block)) {
+            return [name, block];
+        }
+        const { detail, ...own } = block as typeof block & { detail?: { query: unknown } };
+        const inside = detail && hides(detail.query) ? unsplit(detail as { query: MetricQueryForm }) : detail;
+        const shown = hides(own.query) ? unsplit(own as { query: MetricQueryForm }) : own;
+        return [name, { ...shown, ...(inside ? { detail: inside } : {}) }];
+    });
+    return { ...def, blocks: Object.fromEntries(blocks) as MetricDashboard['blocks'] };
+}
 
 const failed = (code: DashboardRunCode, message?: string): NotRun => ({
     status: 'error',
@@ -163,15 +214,13 @@ export async function readMetrics(
         const plan = expanded.plans.get(block)![detail ? 'detail' : 'query']!;
         return [detail ? `${block}.detail` : block, runOf(queryMetrics(query), plan)] as const;
     });
-    const unread = found.some(([, use]) => !use.reads);
+    const unread = new Set(found.flatMap(([name, use]) => (use.reads ? [] : [name])));
+    const told = unread.size ? veiled(def, unread) : def;
+    const unnamedOnes = () => new Map(found.map(([name, use]) => [name, use.reads ? use.metric : unnamed(use)]));
     return {
         expanded,
-        drawn: unread
-            ? expandMetricDashboard(
-                  def,
-                  new Map(found.map(([name, use]) => [name, use.reads ? use.metric : unnamed(use)])),
-              ).definition
-            : expanded.definition,
+        told,
+        drawn: unread.size ? expandMetricDashboard(told, unnamedOnes()).definition : expanded.definition,
         runs: new Map(runs),
         used: metrics,
         info: {
