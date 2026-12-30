@@ -7,6 +7,7 @@ import { AppSymbol } from './app-symbol';
 import { buttonLook, type ButtonVariant } from './button-look';
 import { cx } from './cx';
 import { ButtonTextLimit } from './in-sheet';
+import { usePillRadius } from './pill';
 import type { SymbolName } from './symbols';
 import { Text } from './text';
 
@@ -27,7 +28,7 @@ export type { ButtonVariant } from './button-look';
 // 44 pt tall at least (a phone's target), as wide as its label in a row or a
 // centered column and across a plain column (a form's actions). Disabled keeps
 // a filled button's words readable on the primary's disabled shade, the others
-// at half opacity. It grows with its label at large text sizes.
+// at half opacity. It grows with its label at large text sizes, with the corners of one line (pill.ts).
 
 export interface ButtonProps {
     /** Its words, or what a screen reader says for an icon-only button. */
@@ -85,6 +86,7 @@ export function Button({
     const paint = BUTTON_BOXES[ios ? 'ios' : 'android'][variant];
     const inactive = disabled || busy;
     const limit = use(ButtonTextLimit);
+    const radius = usePillRadius('button', 9, limit);
     // The fill and the words: iOS's gray fill and Increase Contrast's accents (native-colors.ts).
     const primary = useColorValue('primary');
     const tint = useColorValue(look.words === 'white' ? 'primary' : look.words);
@@ -112,6 +114,7 @@ export function Button({
                 paint.box,
             )}
             style={({ pressed }) => [
+                iconOnly ? null : radius,
                 fill === null ? null : { backgroundColor: fill },
                 ios && pressed ? { opacity: look.pressedOpacity } : null,
                 inactive && !busy && !look.disabledShade ? { opacity: 0.5 } : null,

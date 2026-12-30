@@ -28,6 +28,7 @@ it('puts the example in words', () => {
     ]);
     expect(read.words[1]).toEqual({
         kind: 'class',
+        iri: 'https://example.com/words#ActiveCustomer',
         name: 'ActiveCustomer',
         label: { text: 'active customer', lang: 'en' },
         meaning: { text: 'A customer who still buys from us.', lang: 'en' },

@@ -25,4 +25,8 @@ export class RateLimits {
         window.count++;
         return window.count <= this.max;
     }
+    /** How long until `key` can be used again, once it is over the limit. */
+    waitMs(key: string, now = Date.now()) {
+        return Math.max(0, (this.windows.get(key)?.resetAt ?? now) - now);
+    }
 }

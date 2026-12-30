@@ -125,7 +125,7 @@ const ZOD = 'packages/shared/src/dataset-query/spec.ts';
 const PRODUCERS: Record<string, string[]> = {
     dashboards: ['definition', 'resolve', 'row-limit', 'metric-refs']
         .map((one) => `packages/shared/src/dashboards/${one}.ts`)
-        .concat(ZOD),
+        .concat('src/server/dashboards/metric-saves.ts', ZOD),
     'dataspace.views': [
         'packages/shared/src/dataset-views/definition.ts',
         'src/server/dataspace/view-writes.ts',
