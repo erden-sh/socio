@@ -1,6 +1,6 @@
 import { createElement as h, type ReactNode } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import {
     DASHBOARD_ROUTE_CODES,
@@ -120,13 +120,21 @@ function show(metrics: string[], result: Partial<SpecResult> | 'no_access', more
     } as DashboardReadState;
 }
 
+/** `asked`: one per question, to be settled by `settle` where `answer` is null. */
 const reader = {
-    explain: (block: string, metric: string) => {
+    explain: (block: string, metric: string, signal: AbortSignal) => {
         asked.push(`${block}.${metric}`);
-        return answer === null ? new Promise(() => {}) : Promise.resolve(answer);
+        signals.push(signal);
+        return answer === null ? new Promise((settled) => (settleLast = settled)) : Promise.resolve(answer);
     },
-    names: async () => ({ ada: 'Ada', bob: 'Bob' }),
+    names: async () => people,
+    refresh: async () => void (refreshes += 1),
 } as unknown as DashboardReader;
+let signals: AbortSignal[];
+let settleLast: (answer: DashboardExplained) => void;
+let people: Record<string, string>;
+let refreshes: number;
+const settle = (with_: DashboardExplained) => act(async () => settleLast(with_));
 
 function Page(): ReactNode {
     const explain = useExplainSheet(reader, state);
@@ -137,7 +145,11 @@ function Page(): ReactNode {
         metrics: state.dashboard?.dashboard.metrics,
     });
     const actions = { toggleRow: () => {}, retryRow: () => {}, openWeb: () => {}, explain };
-    return views.map((view) => h(DashboardBlock, { key: view.name, view, actions }));
+    // The sheet's body stays mounted while it is open, as the sheet's route keeps it.
+    return [
+        ...views.map((view) => h(DashboardBlock, { key: view.name, view, actions })),
+        h(Sheet, { key: 'sheet' }, sheet?.body),
+    ];
 }
 const Sheet = ({ children }: Host) => children;
 
@@ -147,23 +159,21 @@ async function open() {
         page = create(h(Page));
     });
 }
+/** The dashboard changed under the open sheet. */
+const update = () => act(async () => page.update(h(Page)));
 const find = (root: ReactTestInstance, id: string) =>
     root.findAll((node) => typeof node.type === 'string' && node.props.testID === id)[0];
 async function tap(id: string) {
     await act(async () => find(page.root, id)!.props.onPress());
 }
-/** What the sheet says, from top to bottom. */
-async function read() {
-    let drawn!: ReactTestRenderer;
-    await act(async () => {
-        drawn = create(h(Sheet, null, sheet!.body));
-    });
-    const texts = drawn.root
+/** What the open sheet says, from top to bottom. */
+const read = () =>
+    page.root
+        .findByType(Sheet)
         .findAll((node) => ['Text', 'Button'].includes(node.type as unknown as string))
-        .map((node) => node.props.label ?? [node.props.children].flat().join(''));
-    act(() => drawn.unmount());
-    return texts as string[];
-}
+        .map((node): string => node.props.label ?? [node.props.children].flat().join(''));
+const tryAgain = () =>
+    act(async () => page.root.findAll(({ props }) => props.label === 'Try again')[0]!.props.onPress());
 
 const readOf = (more: Partial<ExplainedRead> = {}): ExplainedRead => ({
     ...{ metric: 'net', version: 2, label: 'Net sales', meaning: '', unit: USD, ownerUserId: 'ada', kind: 'flow' },
@@ -195,13 +205,28 @@ function ready(metric: string, of: DashboardExplainResponse['answer'], changed =
 
 beforeEach(() => {
     names = { net: info('Net sales', { unit: USD }), open: info('Open orders') };
-    [answer, asked, sheet] = [null, [], null];
+    [answer, asked, signals, sheet, refreshes] = [null, [], [], null, 0];
+    people = { ada: 'Ada', bob: 'Bob' };
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 });
+afterEach(() => act(() => page.unmount()));
+
+const offline: DashboardExplained = { status: 'failed', error: new DashboardSourceError('offline', 'no answer') };
+const OFFLINE = ['Couldn’t reach the server. Showing how this is worked out needs a connection.', 'Try again'];
+const WORKED_OUT = [
+    ...['Net sales · Collected', '$1,251', DAYS, 'What Net sales means.'],
+    ...['Payments (126 rows)', '$1,500.50', 'Refunds (12 rows)', '-$250.00', 'Net sales', '$1,250.50'],
+    ...['Data', 'Acme shop, table payments', 'Dated by', 'paid_on'],
+    ...['Left out', 'Test orders (3 rows, $42.00)', 'Defined by', 'Ada'],
+];
+const NO_ACCESS = [
+    ...['Net sales'],
+    'You don’t have access to the data behind this figure, so the figure and its formula aren’t shown. Ada defined it; ask them about access.',
+    ...['What Net sales means.', 'Defined by', 'Ada', 'Version', '2'],
+];
 
 it('opens from a tile, which is a button that says what a tap does, and asks only then', async () => {
     show(['net'], { totals: { net: 125_050 } });
-    answer = ready('net', figure([readOf()]));
     await open();
     const tile = find(page.root, 'dashboard-tile-kpis-0')!.props;
     expect([tile.accessibilityRole, tile.accessibilityLabel, tile.accessibilityHint]).toEqual([
@@ -210,15 +235,19 @@ it('opens from a tile, which is a button that says what a tap does, and asks onl
     expect([sheet, asked]).toEqual([null, []]);
     await tap('dashboard-tile-kpis-0');
     expect(sheet!.title).toBe('How it’s worked out');
-    expect(await read()).toEqual([
-        ...['Net sales · Collected', '$1,251', DAYS, 'What Net sales means.'],
-        ...['Payments (126 rows)', '$1,500.50', 'Refunds (12 rows)', '-$250.00', 'Net sales', '$1,250.50'],
-        ...['Data', 'Acme shop, table payments', 'Dated by', 'paid_on'],
-        ...['Left out', 'Test orders (3 rows, $42.00)', 'Defined by', 'Ada'],
-    ]);
+    await settle(ready('net', figure([readOf()])));
+    expect(read()).toEqual(WORKED_OUT);
     expect(asked).toEqual(['kpis.net']);
+});
+
+it('takes its question back when it is swiped down', async () => {
+    show(['net'], { totals: { net: 125_050 } });
+    await open();
+    await tap('dashboard-tile-kpis-0');
+    expect(signals.map(({ aborted }) => aborted)).toEqual([false]);
     act(() => swipe());
-    expect(sheet).toBeNull();
+    expect([sheet, read()]).toEqual([null, []]);
+    expect(signals.map(({ aborted }) => aborted)).toEqual([true]);
 });
 
 it('leaves a tile without a metric, or on a server without metrics, as it was', async () => {
@@ -232,46 +261,111 @@ it('leaves a tile without a metric, or on a server without metrics, as it was', 
 it('gives someone without access the name, meaning, owner and version alone, from the block’s own line', async () => {
     names.net = info('Net sales', { reads: false, unit: undefined as never });
     show(['net'], 'no_access');
-    answer = ready('net', { status: 'no_access', source: 'd1' });
     await open();
     await tap('dashboard-block-kpis-explain');
-    const said = [
-        ...['Net sales'],
-        'You don’t have access to the data behind this figure, so the figure and its formula aren’t shown. Ada defined it; ask them about access.',
-        ...['What Net sales means.', 'Defined by', 'Ada', 'Version', '2'],
-    ];
-    expect(await read()).toEqual(said);
     // The same before the server answers, and offline.
-    answer = null;
-    expect(await read()).toEqual(said);
+    expect(read()).toEqual(NO_ACCESS);
+    await settle(offline);
+    expect(read()).toEqual(NO_ACCESS);
+    await update();
+    expect(read()).toEqual(NO_ACCESS);
+});
+
+it.each([
+    ['a run', () => show(['net'], 'no_access')],
+    ['the metric’s own words', () => (names.net = info('Net sales', { unit: USD, reads: false }))],
+])('takes the figure and its calculation away once %s says that access is lost', async (_, lose) => {
+    show(['net'], { totals: { net: 125_050 } });
+    await open();
+    await tap('dashboard-tile-kpis-0');
+    await settle(ready('net', figure([readOf()])));
+    expect(read()).toEqual(WORKED_OUT);
+    lose();
+    await update();
+    expect(read()).toEqual(NO_ACCESS);
+    // Asked again, since the figure from before is no answer any more; what this says stands.
+    expect(asked).toHaveLength(2);
+    await settle(ready('net', { status: 'no_access', source: 'd1' }));
+    expect(read()).toEqual(NO_ACCESS);
+});
+
+it('drops an answer still out when access is lost', async () => {
+    show(['net'], { totals: { net: 125_050 } });
+    await open();
+    await tap('dashboard-tile-kpis-0');
+    const late = settleLast;
+    show(['net'], 'no_access');
+    await update();
+    expect(signals.map(({ aborted }) => aborted)).toEqual([true, false]);
+    await act(async () => late(ready('net', figure([readOf()]))));
+    expect(read()).toEqual(NO_ACCESS);
+});
+
+it('waits for the server where the block can’t be read for another of its metrics', async () => {
+    names.open = info('Open orders', { reads: false });
+    show(['net', 'open'], 'no_access');
+    await open();
+    await tap('dashboard-block-kpis-explain');
+    expect(read()).toContain('Working it out…');
+    expect(read().join()).not.toContain('You don’t have access');
 });
 
 it('shows what the phone has while it waits, and offline says that the rest takes a connection', async () => {
     show(['open', 'net'], { totals: { open: 412, net: 1 }, totalsRecorded: { open: { sampledOn: '2026-11-28' } } });
+    people = {};
     await open();
     await tap('dashboard-tile-kpis-0');
     const kept = ['Open orders', '412', DAYS, 'Recorded on November 28.', 'What Open orders means.'];
     // Several metrics: which one is a choice.
-    expect(await read()).toEqual(['Open orders', 'Net sales', ...kept, 'Working it out…', 'Defined by', 'Ada']);
-    answer = { status: 'failed', error: new DashboardSourceError('offline', 'no answer') };
-    expect(await read()).toEqual([
-        ...['Open orders', 'Net sales', ...kept],
-        ...['Couldn’t reach the server. Showing how this is worked out needs a connection.', 'Try again'],
-        ...['Defined by', 'Ada'],
-    ]);
+    expect(read()).toEqual(['Open orders', 'Net sales', ...kept, 'Working it out…']);
+    await settle(offline);
+    expect(read()).toEqual(['Open orders', 'Net sales', ...kept, ...OFFLINE]);
+    // Back online, Try again brings the calculation, and the name that couldn't be read either.
+    people = { ada: 'Ada' };
+    await tryAgain();
+    expect(read()).toEqual(['Open orders', 'Net sales', ...kept, 'Working it out…', 'Defined by', 'Ada']);
+    expect([asked, refreshes]).toEqual([['kpis.open', 'kpis.open'], 0]);
+    // Another metric of the block: its own question, in place of this one.
+    await tap('dashboard-explain-choice-net');
+    expect(signals.map(({ aborted }) => aborted)).toEqual([true, true, false]);
+    await settle(ready('net', figure([readOf()])));
+    expect(read()).toEqual(['Open orders', 'Net sales', ...WORKED_OUT]);
+});
+
+it('reads the dashboard again first where it has no figures to ask about', async () => {
+    show(['net'], { totals: { net: 125_050 } });
+    await open();
+    await tap('dashboard-tile-kpis-0');
+    await settle(ready('net', figure([readOf()])));
+    // Saved anew meanwhile, and its run got no answer.
+    const { run } = state;
+    state = { ...state, run: null, error: new DashboardSourceError('offline', 'no answer') };
+    await update();
+    expect(read()).toEqual(['Net sales · Collected', 'What Net sales means.', ...OFFLINE, 'Defined by', 'Ada']);
+    await tryAgain();
+    expect([refreshes, asked.length]).toEqual([1, 1]);
+    state = { ...state, reading: true };
+    await update();
+    expect(read()).toContain('Working it out…');
+    state = { ...state, run: { ...run!, version: 2 }, error: null, reading: false };
+    await update();
+    expect(asked).toHaveLength(2);
+    await settle(ready('net', figure([readOf()])));
+    expect(read()).toEqual(WORKED_OUT);
 });
 
 it('says so when the figure is another by now, and closes when the dashboard shows it no more', async () => {
     show(['net'], { totals: { net: 100 } });
-    answer = ready('net', figure([readOf()]), true);
     await open();
     await tap('dashboard-tile-kpis-0');
-    expect(await read()).toContain('This is now $1,251.');
+    await settle(ready('net', figure([readOf()]), true));
+    expect(read()).toContain('This is now $1,251.');
     show(['net'], { totals: { net: 125_050 } });
-    await act(async () => page.update(h(Page)));
-    expect(await read()).toContain('This is now $1,251. The dashboard shows it too.');
+    await update();
+    expect(read()).toContain('This is now $1,251. The dashboard shows it too.');
+    expect(asked).toHaveLength(1);
     names.net = { version: 2, gone: true };
-    await act(async () => page.update(h(Page)));
+    await update();
     expect(sheet).toBeNull();
 });
 
@@ -280,20 +374,13 @@ it('says that figures too old take a reload, without a button, and asks again on
     await open();
     await tap('dashboard-tile-kpis-0');
     const error = new DashboardSourceError('refused', 'x', 409, DASHBOARD_ROUTE_CODES.drawnTooLongAgo);
-    answer = { status: 'failed', error, at: 1 };
-    const texts = await read();
-    expect(texts).toContain('Reload the dashboard to see how it’s worked out.');
-    expect(texts).not.toContain('Try again');
+    await settle({ status: 'failed', error, at: 1 });
+    expect(read()).toContain('Reload the dashboard to see how it’s worked out.');
+    expect(read()).not.toContain('Try again');
     expect(asked).toHaveLength(1);
-    let drawn!: ReactTestRenderer;
-    await act(async () => {
-        drawn = create(h(Sheet, null, sheet!.body));
-    });
-    answer = ready('net', figure([readOf()]));
     state = { ...state, run: { ...state.run!, at: 2 } };
-    await act(async () => page.update(h(Page)));
-    await act(async () => drawn.update(h(Sheet, null, sheet!.body)));
-    expect(asked).toHaveLength(3);
-    expect(drawn.root.findAll((node) => node.props.testID === 'dashboard-explain-failed')).toEqual([]);
-    act(() => drawn.unmount());
+    await update();
+    expect(asked).toHaveLength(2);
+    await settle(ready('net', figure([readOf()])));
+    expect(read()).toEqual(WORKED_OUT);
 });

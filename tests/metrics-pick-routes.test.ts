@@ -45,11 +45,13 @@ const november = { between: ['2026-11-01', '2026-11-30'] as [string, string] };
 async function world(flags: Record<string, boolean> = { metrics: true, dashboards: true }) {
     const w = await makeWorld({ flags });
     cleanup.push(w.dispose);
-    await w.table('payments', METRIC_COLUMNS as Parameters<typeof w.table>[1], [
+    const columns = [...METRIC_COLUMNS, { name: 'entered_at', type: 'DATETIME' }];
+    await w.table('payments', columns as Parameters<typeof w.table>[1], [
         row('1', 500, 'East', '2026-11-03'),
         row('2', 1500, 'West', '2026-11-20'),
         row('3', 200, 'West', '2026-11-21', 'refund'),
-        row('4', 900, 'West', '2026-10-05'),
+        // Entered on December 1 in UTC, and still on November 30 in New York.
+        { ...row('4', 900, 'West', '2026-10-05'), entered_at: '2026-12-01T02:00:00Z' },
     ]);
     const { id } = await w.dataset();
     await w.share(id);
@@ -104,6 +106,28 @@ it('answers a metric’s figure over the dashboard’s dates, for who reads its 
     expect(await code(ask(w.bob, { version: 2 }), 404)).toBe('metrics.not_found');
     await w.share(w.id, null);
     expect(await code(ask(w.bob), 404)).toBe('metrics.not_found');
+});
+
+it('counts the days of a dashboard with a time zone of its own', async () => {
+    const w = await world();
+    await w.publish(flow(w.id, 'evening_sales', { time: { field: 'entered_at' } }));
+    const ask = (body: object) => w.bob('/metrics/evening_sales/query', 'POST', { range: november, ...body });
+    expect(await json(ask({}))).toMatchObject({ value: null, timeZone: 'UTC' });
+    expect(await json(ask({ timeZone: 'America/New_York' }))).toMatchObject({
+        value: 900,
+        timeZone: 'America/New_York',
+    });
+    // As the time zone database spells it, however it was sent.
+    expect(await json(ask({ timeZone: ' america/new_york ' }))).toMatchObject({
+        value: 900,
+        timeZone: 'America/New_York',
+    });
+    expect(await code(ask({ timeZone: 'Nowhere/Else' }), 400)).toBe('metrics.bad_request');
+    // A level's day is in it too.
+    const level = { kind: 'balance', time: undefined, value: { mul: ['charges', 2] } };
+    await w.publish(flow(w.id, 'open_sales', level));
+    const now = w.bob('/metrics/open_sales/query', 'POST', { timeZone: ' UTC ' });
+    expect(await json(now)).toMatchObject({ timeZone: 'UTC', asOf: expect.any(String) });
 });
 
 it('says whose data it can’t read to who sees the metric only through a dashboard', async () => {

@@ -763,7 +763,7 @@ describe('figures at the reader’s text size', () => {
     const tiles = (values: string[], explain: string | null = null) => {
         const base = { name: 'kpis', title: 'T', description: null, kept: null, dates: null, explains: [] };
         const shown = values.map((value) => tile(value, explain));
-        const renderer = render({ ...base, kind: 'tiles', state: null, tiles: shown } as never);
+        const renderer = render({ ...base, kind: 'tiles', state: null, tiles: shown, recorded: [] } as never);
         layOut(renderer, 'dashboard-tiles-kpis');
         const element = explain === null ? 'View' : 'Pressable';
         const views = renderer.root.findAll(

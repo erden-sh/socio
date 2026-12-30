@@ -1,0 +1,27 @@
+{
+    "find": "Find a metric",
+    "loading": "Loading metrics…",
+    "error": "Couldn’t load the metrics.",
+    "no-match": "No metrics match.",
+    "found_one": "{{count, number}} metric",
+    "found_other": "{{count, number}} metrics",
+    "found-more_one": "The first {{count, number}} metric",
+    "found-more_other": "The first {{count, number}} metrics",
+    "figures": "Figures for {{dates}}",
+    "figures-days": "Figures for {{dates}}, {{days}}",
+    "more": "Show more",
+    "row": {
+        "now": "now",
+        "draft": "Still a draft. Publish the metric first.",
+        "unit-changed": "Its unit changed. Its owner has to confirm it.",
+        "unit-changed-owner": "Its unit changed. {{name}}, who owns it, has to confirm it.",
+        "unit-changed-own": "Its unit changed. Confirm it by publishing a new version."
+    },
+    "none": {
+        "title": "No metrics you can use yet",
+        "line": "A metric is a number your team defined once, such as net sales.",
+        "line-socio": "A metric is a number your team defined once, such as net sales. A socio can make one with you from your data.",
+        "ask": "Ask a socio",
+        "prompt": "Help me define a metric: "
+    }
+}

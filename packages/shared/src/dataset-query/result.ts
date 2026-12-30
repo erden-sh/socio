@@ -117,9 +117,9 @@ export interface SpecRow {
     /** With a level's past beside an earlier one: the first day of the step this one is compared with. */
     earlierStep?: string;
     /**
-     * All the values of its split that aren't among the field's choices,
-     * together. The split's own cell is empty, as it is for the rows without
-     * a value: look at this first, or the two are taken for one.
+     * The other values of its splits, together: those that aren't among the field's
+     * choices, or those past the first groups it was asked for (`SpecResult.limited`). The splits' own cells
+     * are empty, as they are for the rows without a value: look at this first, or the two are taken for one.
      */
     other?: true;
     /** A row behind a figure: what it brings to each measure that takes it (`RowBehind.brings`). */
@@ -148,6 +148,11 @@ export interface SpecResult {
     totals: Record<string, SpecCell> | null;
     /** A metric query's: why its empty totals are. */
     totalsEmpty?: EmptyFigures;
+    /**
+     * A metric query's, of its totals that are empty as `no_rows` in a window: the day of the newest row
+     * it counts up to the window's end, or null when there is none. Without one, that isn't known.
+     */
+    newest?: Record<string, string | null>;
     /** A metric query's: the amounts its totals lack. */
     totalsMissing?: MissingFigures;
     /** A metric query's: the metrics whose missing amounts couldn't be counted, so that none are named says nothing. */
@@ -173,6 +178,8 @@ export interface SpecResult {
     excluded?: { rows: number; value: Record<string, number | null> };
     /** More rows than the caps allowed were left out (totals are still whole). */
     truncated: boolean;
+    /** Asked for its first groups alone, with more there: how many are shown, and of how many. */
+    limited?: { groups: number; of: number };
     /** The spec's zone, and today in it. */
     timeZone: string;
     today: string;

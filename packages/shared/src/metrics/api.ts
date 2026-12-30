@@ -29,6 +29,7 @@ import type { MetricChoices } from '../dashboards/metric-block.js';
 import type { EmptyReason, MissingAmounts, SpecColumn, SpecRow } from '../dataset-query/result.js';
 import { DATE_BUCKETS, queryWindow, type SpecProblem } from '../dataset-query/spec.js';
 import type { WriteVia } from '../dataspace/write-via.js';
+import { ianaTimeZone } from '../time-zone.js';
 
 import {
     METRIC_KINDS,
@@ -324,7 +325,19 @@ export interface MetricRange {
 /** What a saved metric is asked for, as `TryMetricBody` asks it of a definition. */
 export const queryMetricBody = tryMetricBody
     .pick({ range: true, bucket: true })
-    .extend({ version: version.optional() })
+    .extend({
+        version: version.optional(),
+        /**
+         * The zone its days are in, for a dashboard with one of its own; the workspace's
+         * when absent, and always for a level's past, which is recorded by the workspace's days.
+         */
+        timeZone: z
+            .string()
+            .max(64)
+            .refine((zone) => ianaTimeZone(zone) !== undefined)
+            .transform((zone) => ianaTimeZone(zone)!)
+            .optional(),
+    })
     .strict();
 export type QueryMetricBody = z.infer<typeof queryMetricBody>;
 

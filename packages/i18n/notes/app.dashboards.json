@@ -38,6 +38,7 @@
     "route.row-not-found": "Shown when a table row the person opened is no longer in the newest figures.",
     "run.source-unavailable": "Shown in a block (one chart, table or set of figures) of a dashboard when its data comes from a kind of source the server can't read yet.",
     "run.query-failed": "Shown in a block of a dashboard when its figures couldn't be calculated.",
+    "run.too-many-to-sort": "Shown in a block of a dashboard that lists, for example, the largest customers first, when it has more rows than are read at once: the largest might be missing. A filter is added on the website.",
     "run.figure-gone": "Shown in a block of a dashboard when the number it shows was deleted by the person who defined it; another can be chosen on the website.",
     "run.figure-changed": "Shown in a block of a dashboard when its number was defined over amounts in one unit (such as US dollars) that are now recorded as another; the person who defined the number has to confirm it.",
     "run.spec-problems": "Shown in a block of a dashboard when its query no longer matches its data (for example a column was removed); it must be fixed on the website.",

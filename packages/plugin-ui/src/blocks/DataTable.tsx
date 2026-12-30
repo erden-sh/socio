@@ -20,6 +20,7 @@ import {
     recordedNotes,
     sampledOn,
     usesDay,
+    type FigureReasons,
     type RecordedNotes,
 } from '@socio/shared/dashboards/recorded-notes';
 import { NUMBER_KINDS } from '@socio/shared/dataset-query/kinds';
@@ -45,7 +46,8 @@ export interface TableColumn {
 }
 
 type TableResult = Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'excluded' | 'truncated'> &
-    Partial<Pick<SpecResult, 'totalsRecorded' | 'users' | 'ungrouped' | 'window' | 'windows' | 'today'>>;
+    Partial<Pick<SpecResult, 'totalsRecorded' | 'users' | 'ungrouped' | 'window' | 'windows' | 'today'>> &
+    FigureReasons;
 type LabelColumn = TableColumn & { bucket?: Bucket };
 type CellOf = (
     source: TableResult,

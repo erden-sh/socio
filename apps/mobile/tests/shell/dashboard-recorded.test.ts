@@ -246,6 +246,15 @@ it('says of a tapped point its day, one its figure uses, or why it has none', ()
         ['Oct 2026', 'Open 32', 'Sold 2', 'Total 34'],
         ['Nov 2026', 'Open 40 (Nov 28)', 'Sold 5 (uses Nov 27)', 'Total 45'],
     ]);
+    // Any metric's reason, of the month that was tapped.
+    const why: SpecRow[] = [
+        { ...month('2026-10-01', null, null), empty: { open: 'no_rows', rate: 'no_rows' } },
+        { ...month('2026-11-01', null, 5), empty: { open: 'no_amounts' } },
+    ];
+    expect(tapped(answer([MONTH, OPEN, RATE], why, { window }))).toEqual([
+        ['Oct 2026', 'Open —', 'Sold —', 'No rows in these dates.'],
+        ['Nov 2026', 'Open —', 'Sold 5', 'Total 5', 'No figure for Open: the rows have no amounts.'],
+    ]);
     // By group, one without a figure is said to lack it, not the field.
     const byRegion = { ...BLOCKS.line, type: 'bar', x: 'region', xLabel: 'Region', bucket: undefined };
     const groups = [
@@ -330,7 +339,8 @@ it('says to a screen reader whose day it is, and which months a chart has no fig
     const months: SpecRow[] = [
         { values: { month: '2026-08-01', open: null } },
         { values: { month: '2026-09-01', open: null }, recorded: late },
-        { values: { month: '2026-10-01', open: 32 } },
+        { values: { month: '2026-10-01', open: null }, empty: { open: 'no_amounts' } },
+        { values: { month: '2026-11-01', open: 32 } },
     ];
     const window = { ...NOVEMBER, from: '2026-08-01' };
     const { view, renderer: chart } = draw('line', answer([MONTH, OPEN], months, { window }));
@@ -339,6 +349,7 @@ it('says to a screen reader whose day it is, and which months a chart has no fig
     expect([en(said), ...under.map(en)]).toEqual([
         'By month: Open by Month, 1 point. No figure for Aug 2026',
         'Not recorded in September 2026: reading it took too long.',
+        'No figure for Oct 2026: the rows have no amounts.',
     ]);
     // The reason of what a month is compared with is of the earlier month, so the month itself is named.
     const before: SpecRow = {
@@ -379,4 +390,27 @@ it('asks for past figures with their days, for the blocks and for an opened row'
     await source.run('db 1', {}).catch(() => {});
     await source.detail('db 1', { block: 'b', row: '["North"]' }).catch(() => {});
     expect(asked).toEqual(['/api/dashboards/db%201/run?levels=dated', '/api/dashboards/db%201/detail?levels=dated']);
+});
+
+it('says why any metric has no figure, and once per block that rows without an amount aren’t counted', () => {
+    const newest = 'No rows in these dates. The newest row is from Oct 28.';
+    const none = { totals: { open: null }, totalsEmpty: { open: 'no_rows' as const }, newest: { open: '2026-10-28' } };
+    expect(read('tile', answer([OPEN], [], none))).toEqual(['Open', '—', newest]);
+    expect(read('line', answer([MONTH, OPEN], [], none))).toEqual([newest]);
+    // Nor is a chart drawn of months that are all empty.
+    const bare: SpecRow = { values: { month: '2026-11-01', open: null }, empty: { open: 'no_rows' } };
+    expect(read('line', answer([MONTH, OPEN], [bare], none))).toEqual([newest]);
+    expect(read('months', answer([MONTH, OPEN], [], none))).toEqual([newest]);
+    const lacks = { totalsMissing: { open: [{ metric: 'open', measure: 'all', rows: 3 }] } };
+    const three = '3 rows have no amount, so they aren’t counted.';
+    const totals = { open: 0 };
+    // A zero is a figure.
+    expect(read('tile', answer([OPEN], [], { totals, ...lacks }))).toEqual(['Open', '0', three]);
+    const rows: SpecRow[] = [
+        { values: { month: '2026-10-01', open: null }, empty: { open: 'no_amounts' } },
+        { values: { month: '2026-11-01', open: 0 } },
+    ];
+    const why = 'No figure for Oct 2026: the rows have no amounts.';
+    expect(read('line', answer([MONTH, OPEN], rows, { totals, ...lacks }))).toEqual([why, three]);
+    expect(read('months', answer([MONTH, OPEN], rows, { totals, ...lacks })).slice(-2)).toEqual([why, three]);
 });

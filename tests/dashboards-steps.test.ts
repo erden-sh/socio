@@ -6,7 +6,6 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { sqliteData } from '@socio/data/open';
 import { dashboardDetailBody, type UnsavedRunResponse } from '@socio/shared/dashboards/api';
 import { chartModel, chartX } from '@socio/shared/dashboards/blocks';
 import { checkDashboardDefinition, readDashboardDefinition } from '@socio/shared/dashboards/definition';
@@ -15,12 +14,9 @@ import { autoStep } from '@socio/shared/dashboards/steps';
 import { addDays, bucketsOf } from '@socio/shared/dataset-query/dates';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 
-import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboards.js';
-import { Dashboards } from '../src/server/dashboards/service.js';
+import { flowMetric, published, ratioMetric, refundsMetric } from './helpers/metrics-world.js';
+import { between, payment, RANGE, rangeWorld, resultOf, type Json } from './helpers/range-world.js';
 
-import { flowMetric, metricsWorld, published, ratioMetric, refundsMetric } from './helpers/metrics-world.js';
-
-type Json = Record<string, unknown>;
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
     vi.useRealTimers();
@@ -29,65 +25,12 @@ afterEach(async () => {
     }
 });
 
-const RANGE = { $param: 'range' };
-const between = (from: string, to: string) => ({ range: { between: [from, to] as [string, string] } });
-const payment = (id: string, day: string, amount_cents: number) => ({
-    id,
-    amount_cents,
-    kind: 'charge',
-    paid_on: `${day}T12:00:00Z`,
-});
-
 const PAYMENTS = [
     payment('p1', '2026-01-05', 1000),
     payment('p2', '2026-01-06', 500),
     payment('p3', '2026-03-20', 300),
 ];
-async function fixture(rows = PAYMENTS, zone = 'UTC') {
-    const f = await metricsWorld(cleanup, rows);
-    const dashboards: Dashboards = new Dashboards({
-        repo: new SqliteDashboards(sqliteData(f.db)),
-        spaces: { spaces: () => [], readsSpace: () => true, editsSpace: () => true },
-        specs: f.specs,
-        metrics: {
-            on: () => true,
-            used: (...asked) => f.service.used(...asked),
-            unrecorded: (...asked) => f.service.unrecorded(...asked),
-            kept: (...asked) => f.service.kept(...asked),
-            publishWith: (...asked) => f.service.publishWith(...asked),
-            publishProblems: (...asked) => f.service.publishProblems(...asked),
-        },
-        workspaceTimeZone: () => zone,
-    });
-    const table = { source: 'pay', measures: [{ name: 'sum', op: 'sum', field: 'amount_cents' }] };
-    const plain = (bucket: string, window: unknown = RANGE): Json => ({
-        ...table,
-        time: { field: 'paid_on', bucket },
-        ...(window ? { window } : {}),
-    });
-    const chart = (query: Json, more: Json = {}) => ({
-        type: 'bar',
-        title: 'Sales',
-        query,
-        xLabel: 'When',
-        series: [{ column: query.metric ?? 'sum', label: 'Sales' }],
-        ...more,
-    });
-    const definition = (blocks: Json, extra: Json = {}) => ({
-        schema: 1,
-        title: 'Acme',
-        sources: { pay: { dataset: f.sales, table: 'payments' } },
-        parameters: [{ name: 'range', label: 'Dates', kind: 'window', default: 'trailing_12_months', remember: 'url' }],
-        layout: { rows: Object.keys(blocks).map((name) => ({ blocks: [name] })) },
-        blocks,
-        ...extra,
-    });
-    return { ...f, dashboards, plain, chart, definition };
-}
-const resultOf = ({ blocks }: UnsavedRunResponse, name = 'one') => {
-    expect(blocks[name]).toMatchObject({ status: 'ok' });
-    return (blocks[name] as { result: SpecResult }).result;
-};
+const fixture = (rows = PAYMENTS, zone = 'UTC') => rangeWorld(cleanup, rows, zone);
 
 describe('the step for some dates', () => {
     const days = (count: number, from = '2024-01-01') => autoStep({ from, to: addDays(from, count - 1) });

@@ -184,6 +184,8 @@ export const DASHBOARD_RUN_CODES = {
     analyticsOff: 'dataspace.analytics_off',
     /** Too many queries from this person just now: try again shortly. */
     rateLimited: 'dataspace.query_rate_limited',
+    /** More rows than are read at once, and an order that only all of them together have: the first ones shown might not be. */
+    tooManyToSort: 'dashboards.too_many_to_sort',
     /** The window holds more buckets than a chart draws. */
     tooManyBuckets: 'dataspace.spec_too_many_buckets',
 } as const;
@@ -517,6 +519,11 @@ export interface DashboardRunResponse {
 export interface UnsavedRunResponse extends Omit<DashboardRunResponse, 'version' | 'windows'> {
     /** To who draws it and whose definition names metrics (a plugin's page, a block to add): that definition with them filled in. */
     definition?: unknown;
+    /**
+     * To a plugin's page: a row's detail may name the moment its table was read (`dashboardDetailBody.at`).
+     * The page's own copy of these blocks can be newer than the server, and an older one refuses a field it doesn't know.
+     */
+    rowsAsRead?: true;
 }
 
 /**

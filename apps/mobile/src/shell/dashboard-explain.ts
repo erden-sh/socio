@@ -306,6 +306,20 @@ export const explainPeople = (info: DashboardMetricsInfo | undefined, metric: st
 };
 
 /**
+ * Whether the dashboard says that the person can't read the metric's data. A run can say so before the
+ * metric's own words do; not where they name another of the block's metrics as the one that can't be read.
+ */
+export function isDenied(state: DashboardReadState, { block, metric }: ExplainAsked): boolean {
+    const info = state.dashboard?.dashboard.metrics;
+    const reads = (name: string) => {
+        const is = info?.names[name];
+        return is === undefined || 'gone' in is || is.reads;
+    };
+    const answer = state.run && Object.hasOwn(state.run.blocks, block) ? state.run.blocks[block] : undefined;
+    return !reads(metric) || (answer?.status === 'no_access' && explainable(info, block).every(reads));
+}
+
+/**
  * The sheet for what was asked; null once the dashboard doesn't show it any more (saved since, or lost).
  * `answer`: the server's, null until it came. `say`: for the words that go inside others. `now`: for
  * dates that went on when the figures were read, and may be over.
@@ -342,13 +356,14 @@ export function explainView(
         noAccess: null,
     };
     const result = response?.answer;
-    if (result?.status === 'no_access' || (response === undefined && !known.reads)) {
+    if (result?.status === 'no_access' || (response === undefined && isDenied(state, asked))) {
         const name = names[ownerUserId];
         // Parts only as the server gives them to someone without access, never those from before it was lost.
         const parts = known.reads ? [] : known.parts;
         return {
             ...base,
-            ...{ value: null, none: null, under: [], state: 'done' },
+            // Not the row's name either: it is of the data.
+            ...{ name: words.label, basis: null, value: null, none: null, under: [], state: 'done' },
             noAccess: name ? explain('no-data-owner', { name }) : explain('no-data'),
             sections: outline({ version: words.version, ...(parts ? { parts } : {}) }, names, ownerUserId),
         };
@@ -360,7 +375,7 @@ export function explainView(
                 ? failedState(answer.error, asked.row)
                 : result?.status === 'error'
                   ? { failed: runCodeLine(result.code), again: true }
-                  : state.run === null && !state.running && state.error !== null
+                  : state.run === null && !state.reading && state.error !== null
                     ? failedState(state.error)
                     : null;
         const owner = names[ownerUserId];
