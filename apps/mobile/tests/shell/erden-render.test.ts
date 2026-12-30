@@ -380,6 +380,8 @@ describe('a project', () => {
         copies = { project: () => read(project()), words: () => read(said(WORDS)) };
         openProject();
         expect(byId('erden-file')).toHaveLength(0);
+        // At the largest text sizes no choice's name is cut.
+        expect(byId('erden-parts')[0]!.props.stacks).toBe(true);
         act(() => byId('erden-parts')[0]!.props.onSelect('files'));
         const [picker] = byId('erden-file');
         expect(picker!.props.label).toBe('shop.ttl, What words mean');

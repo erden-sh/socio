@@ -315,6 +315,7 @@ function Reading(props: {
                             onSelect={props.setPart}
                             accessibilityLabel={say(erden('project.views'))}
                             testID="erden-parts"
+                            stacks
                         />
                         {part === 'saves' ? (
                             <Unread copy={saves} failed="saves.failed" testID="erden-saves" />
