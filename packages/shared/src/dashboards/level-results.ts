@@ -298,7 +298,7 @@ export function withoutRecorded(result: SpecResult, otherLabel: string): SpecRes
         };
     };
     const rowsOf = (rows: readonly SpecRow[]) =>
-        rows.map(({ recorded, other, empty, ...row }): SpecRow => {
+        rows.map(({ recorded, earlierStep: _step, other, empty, ...row }): SpecRow => {
             const { values, why } = emptied(row.values, recorded);
             const all = { ...empty, ...why };
             const named = other
