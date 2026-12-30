@@ -180,7 +180,7 @@ it('reads for the turn’s person only within the socio’s grants and the chat�
     expect(await f.call('preview_dashboard', { id: personal.id })).toMatchObject({
         blocks: [
             { name: 'kpis', status: 'ok', sample: [{ total: 12 }] },
-            { name: 'books', status: 'no_access', source: 'ledger' },
+            { name: 'books', status: 'no_access', source: 'Books' },
         ],
     });
     expect(await f.call('validate_dashboard', { definition })).toMatchObject({

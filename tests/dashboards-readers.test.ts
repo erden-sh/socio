@@ -141,7 +141,7 @@ it('runs a dashboard for a socio within its grants, and for a connected agent as
     // The socio reaches the granted dataset only: the other block is no_access, the check unknown.
     const asSocio = await f.service.run(socio, dashboard.id, {});
     expect(asSocio.blocks.kpis).toMatchObject({ status: 'ok' });
-    expect(asSocio.blocks.by_kind).toEqual({ status: 'no_access', source: 'ledger' });
+    expect(asSocio.blocks.by_kind).toEqual({ status: 'no_access', source: 'By kind' });
     expect(asSocio.checks).toMatchObject([{ name: 'books_match', status: 'unknown' }]);
     expect((await f.service.validate(socio, definitionOf(f.granted, f.ungranted))).problems).toEqual([
         {

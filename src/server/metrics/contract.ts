@@ -139,6 +139,16 @@ export interface MetricPinsShape {
 
 export class MetricPins extends Context.Service<MetricPins, MetricPinsShape>()('socio/metrics/MetricPins') {}
 
+/** Which dashboards use a metric's version: a port as `MetricPins` is, for the same reason. */
+export interface MetricDashboardsShape {
+    /** Whether the reader can open a published dashboard that uses it (`MetricStanding.versionId`). */
+    shows(reader: DataReader, versionId: string): Promise<boolean>;
+}
+
+export class MetricDashboards extends Context.Service<MetricDashboards, MetricDashboardsShape>()(
+    'socio/metrics/MetricDashboards',
+) {}
+
 /** Which dashboards use a dataset's column: a port as `MetricPins` is, for the same reason. */
 export interface ColumnUsesShape {
     /** The titles of those the person sees now, by title. */

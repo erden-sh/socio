@@ -287,7 +287,7 @@ it('gives a ratio’s two lists, one at a time, and neither to who can’t read 
     // Bob reads the refunds, not the sales they are divided by.
     for (const read of [0, 1]) {
         const told = await f.rows(id, 'refund_rate', { read }, 'bob');
-        expect(told).toEqual({ status: 'no_access', source: expect.stringMatching(/^payments(_2)?$/) });
+        expect(told).toEqual({ status: 'no_access', source: 'Refund rate' });
     }
     const alone = await f.make(['refunds'], { metric: 'refunds', window: NOVEMBER });
     await expect(f.rows(alone, 'refunds', { read: 1 })).rejects.toMatchObject({ code: 'dashboards.no_metric' });
@@ -309,7 +309,7 @@ it('lists no rows when access ends, or the unit changes, while they are read', a
     meanwhile(async () => f.share(f.sales, false));
     expect(await f.rows(id, 'gross_sales', { fresh: true }, 'bob')).toEqual({
         status: 'no_access',
-        source: 'payments',
+        source: 'Gross sales',
     });
     meanwhile(() => f.declare(f.sales, 'amount_cents', { kind: 'currency', settings: { currency: 'EUR' } }, 1));
     expect(await f.rows(id, 'gross_sales', { fresh: true })).toMatchObject({ code: 'dashboards.figure_changed' });
@@ -404,17 +404,18 @@ it('tells who can’t read the data what it means and whom to ask, and nothing o
     await make(f, ratioMetric());
     await publishMetric(f, 'refund_rate', 1, 1);
     // One of its own, and a ratio of which Bob reads one part.
-    for (const metric of ['gross_sales', 'refund_rate']) {
+    for (const [metric, label] of [
+        ['gross_sales', 'Gross sales'],
+        ['refund_rate', 'Refund rate'],
+    ] as const) {
         const id = await f.make([metric], { metric, window: NOVEMBER });
         const told = await f.explain(id, metric, 'bob');
         const run = await f.dashboards.run('bob', id, {});
         expect(told.answer).toEqual(run.blocks.b);
-        expect(told.answer).toEqual({ status: 'no_access', source: expect.stringMatching(/^payments(_2)?$/) });
+        expect(told.answer).toEqual({ status: 'no_access', source: label });
         expect(told.metric).toMatchObject({ metric, ownerUserId: 'alice', meaning: expect.any(String) });
-        expect(Object.keys(told.metric!).sort()).toEqual(
-            ['label', 'meaning', 'metric', 'ownerUserId', 'unit', 'version'].sort(),
-        );
-        expect(JSON.stringify(told)).not.toMatch(/Acme ledger|Test orders|is_test|amount_cents/);
+        expect(Object.keys(told.metric!).sort()).toEqual(['label', 'meaning', 'metric', 'ownerUserId', 'version']);
+        expect(JSON.stringify(told)).not.toMatch(/Acme ledger|Test orders|is_test|amount_cents|payments/);
         expect(JSON.stringify(told)).not.toContain(f.ledger);
     }
 });
@@ -631,7 +632,7 @@ it('says that a row is gone only to who may read the figure', async () => {
     const gone = { status: 'rejected', reason: { status: 404, code: 'dashboards.row_not_found' } };
     expect(await ask('alice', '["2025-10-01"]')).toMatchObject([gone, gone]);
     await f.share(f.sales, false);
-    const refused = { status: 'no_access', source: 'payments' };
+    const refused = { status: 'no_access', source: 'Gross sales' };
     for (const key of ['["2025-10-01"]', '["2025-11-01"]']) {
         expect(await ask('bob', key)).toMatchObject([{ value: { answer: refused } }, { value: refused }]);
     }
@@ -721,9 +722,27 @@ it('gives no statement to who can’t read its data, before or by the time it is
         await f.share(f.sales, false);
         return answer;
     });
-    const refused = { status: 'no_access', source: 'payments' };
+    const refused = { status: 'no_access', source: 'Net sales' };
     expect(await ask()).toEqual(refused);
     vi.mocked(f.specs.run).mockClear();
     expect(await ask()).toEqual(refused);
     expect(f.specs.run).not.toHaveBeenCalled();
+});
+
+it('says the same of any row to who can’t read the figure’s data, there or not, and names nothing of it', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.ledger, 'gross_sales'));
+    const id = await f.make(['gross_sales'], { metric: 'gross_sales', window: NOVEMBER, groupBy: ['region'] });
+    for (const row of ['["West"]', '["Nowhere"]', '[null]']) {
+        const asked = { block: 'b', metric: 'gross_sales', row };
+        const told = [
+            await f.dashboards.explain('bob', id, asked),
+            await f.dashboards.explainRows('bob', id, asked),
+            await f.dashboards.explainQuery('bob', id, asked),
+        ];
+        for (const { answer } of told) {
+            expect(answer).toEqual({ status: 'no_access', source: 'Gross sales' });
+        }
+        expect(JSON.stringify(told)).not.toMatch(/payments|region|West|Nowhere|USD|amount/);
+    }
 });
