@@ -30,8 +30,8 @@ afterEach(async () => {
     }
 });
 
-async function world(metrics = true) {
-    const w = await makeWorld({ flags: { metrics } });
+async function world(flags: boolean | Record<string, boolean> = true) {
+    const w = await makeWorld({ flags: typeof flags === 'boolean' ? { metrics: flags } : flags });
     cleanup.push(w.dispose);
     await w.table('payments', METRIC_COLUMNS as Parameters<typeof w.table>[1]);
     const { id } = await w.dataset();
@@ -97,6 +97,37 @@ const answers = async (call: Call, id: string) => {
 };
 const all = (answer: string) =>
     Object.fromEntries(everyRoute('').map(([path, method]) => [`${method} ${path}`, answer]));
+
+it('shows a metric through a dashboard only to who has dashboards', async () => {
+    for (const dashboards of [true, false]) {
+        const w = await world({ metrics: true, dashboards });
+        await w.publish(flow(w.id));
+        const { definition } = (await json<MetricResponse>(w.alice('/metrics/gross_sales'))).metric;
+        expect(definition).toMatchObject({ metric: 'gross_sales' });
+        const { id: versionId } = w.db.prepare('SELECT id FROM metric_versions').get() as { id: string };
+        w.db
+            .exec(`INSERT INTO dashboards (id, ownerUserId, spaceId, title, definition, version, status, createdAt, updatedAt, updatedBy)
+            VALUES ('d1', 'alice', '${w.spaceId}', 'Sales', '{"metrics":{"gross_sales":{"version":1}}}', 1, 'published', 1, 1, 'alice')`);
+        w.db
+            .prepare('INSERT INTO dashboard_metrics (dashboardId, metric, version, versionId) VALUES (?, ?, 1, ?)')
+            .run('d1', 'gross_sales', versionId);
+        await w.platform.data.updateDataset('alice', w.id, { sharedSpaceId: null });
+        const bobs = await w.bob('/metrics/gross_sales');
+        expect([dashboards, bobs.status]).toEqual([dashboards, dashboards ? 200 : 404]);
+        const said = await bobs.json();
+        expect(said).toEqual(
+            dashboards
+                ? {
+                      schema: 1,
+                      outline: {
+                          ...{ metric: 'gross_sales', version: 1, ownerUserId: 'alice' },
+                          ...{ label: 'Gross sales', meaning: 'Payments received.' },
+                      },
+                  }
+                : expect.objectContaining({ code: 'metrics.not_found' }),
+        );
+    }
+});
 
 it('answers as absent on every route while the metrics flag is off', async () => {
     const w = await withDraft(false);

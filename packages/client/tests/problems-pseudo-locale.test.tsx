@@ -162,7 +162,9 @@ it('words a check’s reason in en-XA from its code', () => {
             <ChecksCard
                 now={0}
                 checks={[
-                    check('You can’t read the source "Ledger".', 'no_access', { source: 'Ledger' }),
+                    check('You don’t have access to the data this check reads.', 'no_access', {
+                        source: 'Books match',
+                    }),
                     check('Plugin data sources aren’t available yet.', 'source_unavailable'),
                     check('Its query didn’t run.', 'query_failed'),
                 ]}
@@ -174,8 +176,8 @@ it('words a check’s reason in en-XA from its code', () => {
     for (const line of figures) {
         expect(line, line).toMatch(/^\[/);
     }
-    expect(figures[0]).toContain('Ledger');
-    expect(figures.join(' ')).not.toMatch(/You can’t read|aren’t available|didn’t run/);
+    expect(figures[0]).not.toContain('Books match');
+    expect(figures.join(' ')).not.toMatch(/You don’t have|aren’t available|didn’t run/);
 });
 
 it('words the Private group of the sidebar in en-XA, its error line too', async () => {

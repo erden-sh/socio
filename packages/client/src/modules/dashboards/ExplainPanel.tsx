@@ -189,7 +189,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
 
     // The page knows the words already: they are there while the figure is worked out.
     const known = props.info.names[metric];
-    const words: Pick<DashboardMetricInfo, 'label' | 'meaning' | 'unit' | 'ownerUserId'> | undefined =
+    const words: Pick<DashboardMetricInfo, 'version' | 'label' | 'meaning' | 'unit' | 'ownerUserId'> | undefined =
         (answer && 'response' in answer ? answer.response.metric : undefined) ??
         (known && !('gone' in known) ? known : undefined);
     const owner = words?.ownerUserId;
@@ -207,7 +207,8 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
             again();
         }
     };
-    const basis = words?.unit.unit === 'money' ? words.unit.basis : undefined;
+    const unit = words?.unit ?? { unit: 'number' as const };
+    const basis = unit.unit === 'money' ? unit.basis : undefined;
     return (
         <div className="explain">
             <SheetHeader className="p-0 pr-10">
@@ -264,28 +265,32 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                     <div className="explain-no-access">
                         <p>
                             <LockKeyhole aria-hidden="true" />
-                            {t('dashboards:explain.no-access', { source: result.source })}
+                            {ownerName
+                                ? t('dashboards:explain.no-data-owner', { name: ownerName })
+                                : t('dashboards:explain.no-data')}
                         </p>
-                        {ownerName && <p>{t('dashboards:explain.ask-owner', { name: ownerName })}</p>}
                     </div>
                 ) : (
                     result &&
                     words && (
                         <Figure
                             figure={result}
-                            unit={words.unit}
+                            unit={unit}
                             changed={answer.changed}
-                            shownToo={same(props.shown(block, metric), figureOf(result.value), words.unit)}
+                            shownToo={same(props.shown(block, metric), figureOf(result.value), unit)}
                         />
                     )
                 )}
             </div>
             {words?.meaning && <p>{words.meaning}</p>}
+            {result?.status === 'no_access' && words && (
+                <Outline version={words.version} parts={known && !('gone' in known) ? known.parts : undefined} />
+            )}
             {result?.status === 'ok' && words ? (
                 <Details
                     figure={result}
                     label={words.label}
-                    unit={words.unit}
+                    unit={unit}
                     owner={ownerName}
                     ownerUserId={words.ownerUserId}
                     asked={{
@@ -307,6 +312,33 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 )
             )}
         </div>
+    );
+}
+
+/** What someone who can't read the data sees of its definition: the version, and of a ratio what it divides. */
+function Outline({ version, parts = [] }: Pick<DashboardMetricInfo, 'version' | 'parts'>) {
+    const { t } = useTranslation(['dashboards']);
+    const people = usePeopleNames([...new Set(parts.map((part) => part.ownerUserId))], {});
+    return (
+        <>
+            <dl>
+                <Row label={t('dashboards:explain.version')}>{version}</Row>
+            </dl>
+            {parts.map((part, i) => {
+                const owner = people[part.ownerUserId]?.name;
+                return (
+                    // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
+                    <section key={i} aria-label={part.label}>
+                        <h3>{i ? t('dashboards:explain.divided-by', { label: part.label }) : part.label}</h3>
+                        {part.meaning && <p>{part.meaning}</p>}
+                        <dl>
+                            {owner && <Row label={t('dashboards:explain.owner')}>{owner}</Row>}
+                            <Row label={t('dashboards:explain.version')}>{part.version}</Row>
+                        </dl>
+                    </section>
+                );
+            })}
+        </>
     );
 }
 

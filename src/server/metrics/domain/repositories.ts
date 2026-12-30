@@ -141,7 +141,7 @@ export interface MetricRepository {
     /** What a version's saves came through, each once (`savedVia`). */
     savers(name: string, version: number): Promise<Array<string | null>>;
     /** The person's draft ratios saved over the version of this id, by name. */
-    draftsUsing(ownerUserId: string, versionId: string): Promise<string[]>;
+    draftsUsing(ownerUserId: string, versionId: string): Promise<Array<{ name: string; id: string | null }>>;
     /**
      * Archived, or (`archived: false`) brought back; false when it isn't at
      * `baseRevision` or already is so. `MetricMoved` when what it brings back

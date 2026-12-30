@@ -28,11 +28,13 @@
 import { bucketCuts, bucketStart, type ClosedRange } from '../dataset-query/dates.js';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
 import type { MeasureExpr, QuerySort } from '../dataset-query/spec.js';
+import type { BaseMeasure } from '../dataset-query/spec.js';
 import { amountsUnchecked, dividedFigure, readFigure, type Figure } from '../metrics/figure.js';
 import { noteOfBoth, type SampleNote } from '../metrics/samples.js';
 import type { MetricUnit } from '../metrics/units.js';
 
-import type { MetricFigure, MetricPlan } from './metric-expand.js';
+import { terms } from './explain-lines.js';
+import type { MetricFigure, MetricPlan, MetricRead } from './metric-expand.js';
 import { METRIC_TIME_COLUMN } from './metric-refs.js';
 
 /** The same reads over the dates `plan.compare` names. */
@@ -83,6 +85,15 @@ function figureColumn(metric: string, unit: MetricUnit): SpecColumn {
         ? { ...column, kind: 'currency', currency: unit.currency, ...(unit.minorUnits ? { minorUnits: true } : {}) }
         : { ...column, kind: unit.unit === 'percent' ? 'percent' : 'number' };
 }
+
+/** Whether a balance's groups add up to its total: it only adds and takes away sums and counts. */
+const addsUp = ({ kind, value, query }: MetricRead) =>
+    kind === 'balance' &&
+    !!terms(value)?.every(({ name }) =>
+        (query.measures as readonly BaseMeasure[]).some(
+            (one) => one.name === name && (one.op === 'sum' || one.op === 'count'),
+        ),
+    );
 
 /** The figures of one row from each read's values there (`undefined` where a read has no row), and why the empty ones are. */
 function figuresOf(
@@ -417,8 +428,10 @@ export function mergeMetricResults(
         engine: first.engine,
         columns: [
             ...splits.map((column) => ({ ...column, name: nameOf(column) })),
-            ...plan.figures.flatMap(({ metric, unit }) => {
-                const own = figureColumn(metric, unit);
+            ...plan.figures.flatMap((of) => {
+                const { metric, unit } = of;
+                const adds = 'read' in of && addsUp(plan.reads[of.read]!);
+                const own = { ...figureColumn(metric, unit), ...(adds ? { adds: true as const } : {}) };
                 return compare ? [own, { ...own, name: `${metric}:${compare}`, window: label! }] : [own];
             }),
         ],

@@ -47,6 +47,8 @@ export default defineConfig({
                     name: 'node',
                     environment: 'node',
                     include: [TESTS],
+                    // Without what Hermes, which runs the app, doesn't have.
+                    setupFiles: ['tests/helpers/hermes.ts'],
                     // The checks that walk the whole app (the dependency graph, no Effect, the
                     // platform bindings, Diagnostics' route) take 3 s or more alone, and run beside
                     // shards.test.ts's four runs of the suite: 5 s timed out on a loaded machine.

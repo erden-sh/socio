@@ -95,7 +95,7 @@ export function metricRoutes(service: Metrics, flags: FlagGate) {
             if (version !== undefined && !/^[1-9]\d{0,8}$/.test(version)) {
                 throw badRequest();
             }
-            return service.read(userId, c.req.param('name')!, version === undefined ? undefined : Number(version));
+            return service.open(userId, c.req.param('name')!, version === undefined ? undefined : Number(version));
         }),
     );
     app.put(

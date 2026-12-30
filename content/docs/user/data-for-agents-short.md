@@ -33,6 +33,15 @@ Check with `validate_dashboard`, look with `preview_dashboard`, then save with `
         "schema": 1,
         "title": "Sales",
         "sources": { "orders": { "dataset": "ds_example", "table": "orders" } },
+        "parameters": [
+            {
+                "name": "range",
+                "label": "Date range",
+                "kind": "window",
+                "default": "trailing_12_months",
+                "remember": "url"
+            }
+        ],
         "layout": { "rows": [{ "blocks": ["this_month", "per_month"], "widths": [1, 2] }] },
         "blocks": {
             "this_month": {
@@ -55,7 +64,7 @@ Check with `validate_dashboard`, look with `preview_dashboard`, then save with `
                 "query": {
                     "source": "orders",
                     "time": { "field": "paid_on", "bucket": "month" },
-                    "window": "trailing_12_months",
+                    "window": { "$param": "range" },
                     "measures": [{ "name": "net", "op": "sum", "field": "net" }]
                 },
                 "series": [{ "column": "net", "label": "Net sales" }]
@@ -64,6 +73,8 @@ Check with `validate_dashboard`, look with `preview_dashboard`, then save with `
     }
 }
 ```
+
+`range` is the date range over the whole dashboard: start with one when the data has dates, in exactly this shape. Blocks with `"window": { "$param": "range" }` follow it; one with a comparison (`windows`) keeps its own dates. "Give this dashboard a date range": read `/docs/data-for-agents/examples/date-range` first.
 
 ## Change a dashboard
 
@@ -122,8 +133,8 @@ The answer has `version` 2. A `dashboards.conflict` answer means someone saved f
 - `access`: scopes, limits, reading an answer
 - `tools`: every tool's input and answer
 - `query-spec`, `fields`: the spec in full; operators per kind
-- `definition`, `blocks`, `parameters`: sources, limits, block fields, parameters and checks
+- `definition`, `blocks`, `parameters`, `date-range`: sources, limits, block fields, parameters and checks, the date range
 - `patches`, `versions`: JSON Patch; versions and conflicts
 - `views`: the view tools and definition
 - `codes`: every error code
-- `examples/look-at-data`, `examples/dashboard`, `examples/monthly-chart`, `examples/array-count`, `examples/patch`, `examples/view`
+- `examples/look-at-data`, `examples/dashboard`, `examples/monthly-chart`, `examples/array-count`, `examples/date-range`, `examples/patch`, `examples/view`

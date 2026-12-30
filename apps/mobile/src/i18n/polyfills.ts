@@ -13,7 +13,7 @@
 //   the others fill in only what is missing (polyfill), which is all of them
 //   on Hermes today.
 // - DateTimeFormat and Collator stay Hermes' own (they work on both), and
-//   DateTimeFormat's formatRange stays missing: nothing uses it.
+//   DateTimeFormat's formatRange stays missing: shared's daysText does without it.
 // - en-XA formats as en-US (`intlLocale`): the words are its pseudo transform.
 // Exact versions in package.json; tests/i18n/polyfills.test.ts runs this
 // file with the four constructors taken away, as on Hermes.

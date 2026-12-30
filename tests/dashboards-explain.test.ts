@@ -8,7 +8,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { sqliteData } from '@socio/data/open';
 import type { BlockAnswer } from '@socio/shared/dashboards/api';
 import { tableRowKey } from '@socio/shared/dashboards/blocks';
-import type { ExplainedFigure, ExplainedRows } from '@socio/shared/dashboards/explain';
+import type { ExplainedFigure, ExplainedQuery, ExplainedRows } from '@socio/shared/dashboards/explain';
 import { addsUp, rowAmounts } from '@socio/shared/dashboards/explain-rows';
 import type { MetricPlan } from '@socio/shared/dashboards/metric-expand';
 
@@ -287,7 +287,7 @@ it('gives a ratio’s two lists, one at a time, and neither to who can’t read 
     // Bob reads the refunds, not the sales they are divided by.
     for (const read of [0, 1]) {
         const told = await f.rows(id, 'refund_rate', { read }, 'bob');
-        expect(told).toEqual({ status: 'no_access', source: expect.stringMatching(/^payments(_2)?$/) });
+        expect(told).toEqual({ status: 'no_access', source: 'Refund rate' });
     }
     const alone = await f.make(['refunds'], { metric: 'refunds', window: NOVEMBER });
     await expect(f.rows(alone, 'refunds', { read: 1 })).rejects.toMatchObject({ code: 'dashboards.no_metric' });
@@ -309,7 +309,7 @@ it('lists no rows when access ends, or the unit changes, while they are read', a
     meanwhile(async () => f.share(f.sales, false));
     expect(await f.rows(id, 'gross_sales', { fresh: true }, 'bob')).toEqual({
         status: 'no_access',
-        source: 'payments',
+        source: 'Gross sales',
     });
     meanwhile(() => f.declare(f.sales, 'amount_cents', { kind: 'currency', settings: { currency: 'EUR' } }, 1));
     expect(await f.rows(id, 'gross_sales', { fresh: true })).toMatchObject({ code: 'dashboards.figure_changed' });
@@ -404,17 +404,18 @@ it('tells who can’t read the data what it means and whom to ask, and nothing o
     await make(f, ratioMetric());
     await publishMetric(f, 'refund_rate', 1, 1);
     // One of its own, and a ratio of which Bob reads one part.
-    for (const metric of ['gross_sales', 'refund_rate']) {
+    for (const [metric, label] of [
+        ['gross_sales', 'Gross sales'],
+        ['refund_rate', 'Refund rate'],
+    ] as const) {
         const id = await f.make([metric], { metric, window: NOVEMBER });
         const told = await f.explain(id, metric, 'bob');
         const run = await f.dashboards.run('bob', id, {});
         expect(told.answer).toEqual(run.blocks.b);
-        expect(told.answer).toEqual({ status: 'no_access', source: expect.stringMatching(/^payments(_2)?$/) });
+        expect(told.answer).toEqual({ status: 'no_access', source: label });
         expect(told.metric).toMatchObject({ metric, ownerUserId: 'alice', meaning: expect.any(String) });
-        expect(Object.keys(told.metric!).sort()).toEqual(
-            ['label', 'meaning', 'metric', 'ownerUserId', 'unit', 'version'].sort(),
-        );
-        expect(JSON.stringify(told)).not.toMatch(/Acme ledger|Test orders|is_test|amount_cents/);
+        expect(Object.keys(told.metric!).sort()).toEqual(['label', 'meaning', 'metric', 'ownerUserId', 'version']);
+        expect(JSON.stringify(told)).not.toMatch(/Acme ledger|Test orders|is_test|amount_cents|payments/);
         expect(JSON.stringify(told)).not.toContain(f.ledger);
     }
 });
@@ -631,7 +632,7 @@ it('says that a row is gone only to who may read the figure', async () => {
     const gone = { status: 'rejected', reason: { status: 404, code: 'dashboards.row_not_found' } };
     expect(await ask('alice', '["2025-10-01"]')).toMatchObject([gone, gone]);
     await f.share(f.sales, false);
-    const refused = { status: 'no_access', source: 'payments' };
+    const refused = { status: 'no_access', source: 'Gross sales' };
     for (const key of ['["2025-10-01"]', '["2025-11-01"]']) {
         expect(await ask('bob', key)).toMatchObject([{ value: { answer: refused } }, { value: refused }]);
     }
@@ -669,4 +670,79 @@ it('says nothing of a group one of its reads has no rows of, as the block does, 
     });
     const west = (await byRow(f, both, 'one_more')).find(({ key }) => key === '["west"]')!;
     expect(west.figure).toMatchObject({ value: 0, reads: [{ leftOut: [{ rows: 1 }] }] });
+});
+
+/** The statements behind a figure, run as someone would who copied them: the figure is among what each gives. */
+async function copied(f: Awaited<ReturnType<typeof world>>, id: string, metric: string, more: Json = {}) {
+    const { answer } = await f.dashboards.explainQuery('alice', id, { block: 'b', metric, ...more } as never);
+    expect(answer).toMatchObject({ status: 'ok', engine: 'sqlite' });
+    const { steps } = answer as ExplainedQuery;
+    const sql = steps.map((step) => step.sql).join('\n');
+    const { rows: got } = await f.data.query({ kind: 'user', userId: 'alice' }, f.sales, sql, []);
+    return { steps, sql, values: got.flat() };
+}
+
+it('gives the statement that worked a figure out, which gives the same figure when it is run as copied', async () => {
+    const f = await world([...ROWS, row('p6', 'charge', 700, '2025-11-05', { region: "Ada's '?1' \"b\"" })]);
+    await published(f, f.net);
+    const query = { metric: 'net_sales', window: NOVEMBER, bucket: 'month', groupBy: ['region'] };
+    const id = await f.make(['net_sales'], query);
+    const { steps, sql, values } = await copied(f, id, 'net_sales');
+    expect(values).toContain((await f.figure(id, 'net_sales')).value);
+    expect(steps.map(({ step }) => step)).toEqual(['read', 'convert', 'keep', 'group', 'add_up', 'measure', 'result']);
+    // Its values are in it, and nothing stands for them.
+    expect(sql).toContain("counted_on >= '2025-11-01'");
+    expect(sql).not.toMatch(/\bc_(?:t|rows)\b/);
+    expect(sql).not.toMatch(/\?\d|\$\d/);
+    for (const { key, figure } of await byRow(f, id, 'net_sales')) {
+        const own = await copied(f, id, 'net_sales', { row: key });
+        expect(own.values, key).toContain(figure.value);
+    }
+    // One statement for each part of a ratio.
+    await published(f, flowMetric(f.sales));
+    await published(f, refundsMetric(f.sales));
+    await make(f, ratioMetric());
+    await publishMetric(f, 'refund_rate', 1, 1);
+    const rate = await f.make(['refund_rate'], { metric: 'refund_rate', window: NOVEMBER });
+    expect((await copied(f, rate, 'refund_rate')).values).toContain(25_000);
+    expect((await copied(f, rate, 'refund_rate', { read: 1 })).values).toContain(150_750);
+    const none = { block: 'b', metric: 'net_sales', read: 1 as const };
+    await expect(f.dashboards.explainQuery('alice', id, none)).rejects.toMatchObject({ status: 400 });
+});
+
+it('gives no statement to who can’t read its data, before or by the time it is read', async () => {
+    const f = await world();
+    await published(f, f.net);
+    const id = await f.make(['net_sales'], { metric: 'net_sales', window: NOVEMBER });
+    const ask = async () => (await f.dashboards.explainQuery('bob', id, { block: 'b', metric: 'net_sales' })).answer;
+    expect(await ask()).toMatchObject({ status: 'ok' });
+    const run = f.specs.run;
+    vi.spyOn(f.specs, 'run').mockImplementation(async (...asked) => {
+        const answer = await run(...asked);
+        await f.share(f.sales, false);
+        return answer;
+    });
+    const refused = { status: 'no_access', source: 'Net sales' };
+    expect(await ask()).toEqual(refused);
+    vi.mocked(f.specs.run).mockClear();
+    expect(await ask()).toEqual(refused);
+    expect(f.specs.run).not.toHaveBeenCalled();
+});
+
+it('says the same of any row to who can’t read the figure’s data, there or not, and names nothing of it', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.ledger, 'gross_sales'));
+    const id = await f.make(['gross_sales'], { metric: 'gross_sales', window: NOVEMBER, groupBy: ['region'] });
+    for (const row of ['["West"]', '["Nowhere"]', '[null]']) {
+        const asked = { block: 'b', metric: 'gross_sales', row };
+        const told = [
+            await f.dashboards.explain('bob', id, asked),
+            await f.dashboards.explainRows('bob', id, asked),
+            await f.dashboards.explainQuery('bob', id, asked),
+        ];
+        for (const { answer } of told) {
+            expect(answer).toEqual({ status: 'no_access', source: 'Gross sales' });
+        }
+        expect(JSON.stringify(told)).not.toMatch(/payments|region|West|Nowhere|USD|amount/);
+    }
 });

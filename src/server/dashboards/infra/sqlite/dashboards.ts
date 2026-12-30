@@ -261,6 +261,15 @@ export class SqliteDashboards implements DashboardRepository {
         return rows.map(({ versionId }) => versionId);
     }
 
+    async savedOver(versionId: string) {
+        return this.db
+            .selectDistinct(summaryColumns)
+            .from(d)
+            .innerJoin(dashboardMetrics, eq(d.id, dashboardMetrics.dashboardId))
+            .where(and(eq(dashboardMetrics.versionId, versionId), isNull(d.deletedAt)))
+            .all();
+    }
+
     async versions(id: string) {
         const rows = await this.db
             .select({

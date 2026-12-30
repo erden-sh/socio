@@ -40,6 +40,7 @@ import {
     type Plan,
 } from './compile.js';
 import { DUCKDB } from './duckdb.js';
+import { ranStatement } from './statement.js';
 
 /** What the runner reads, as the person asking. */
 export interface SpecRunSources {
@@ -471,6 +472,9 @@ export class SpecRunner {
             people,
             ...(engine === 'duckdb' ? { dialect: DUCKDB } : {}),
         });
+        if (compiled.steps) {
+            patient?.onStatement?.(ranStatement(engine, compiled.steps, compiled.params));
+        }
         const version = this.sources.datasetVersion(userId, source.dataset);
         // The plan too: names, labels and windows shape the answer, and the statement doesn't hold them.
         const scheduled = reader.kind === 'user' && reader.scheduled;
@@ -821,13 +825,17 @@ export function shapeResult(
 ): Omit<SpecResult, 'cached'> {
     const plan = compiled.plan;
     const index = new Map(raw.columns.map((c, i) => [c, i]));
+    const measured = new Set(plan.measureColumns);
     const get = (row: CellValue[], column: string) => {
         const i = index.get(column);
         const value = i === undefined ? null : scalar(row[i]);
         // DuckDB keeps integer measures exact past BIGINT (HUGEINT), where
         // SQLite has turned to REAL: a number there too. Within BIGINT,
         // both answer exact text past 2^53.
-        return plan.engine === 'duckdb' && typeof value === 'string' && /^c_[rx]\d/.test(column) && beyondInt64(value)
+        return plan.engine === 'duckdb' &&
+            typeof value === 'string' &&
+            (measured.has(column) || /^c_x\d/.test(column)) &&
+            beyondInt64(value)
             ? Number(value)
             : value;
     };
@@ -1018,7 +1026,7 @@ export function shapeResult(
                 }
             }
             plan.measures.forEach((m, i) => {
-                target.values[suffix(m.name, w)] = get(row, `c_r${i}`);
+                target.values[suffix(m.name, w)] = get(row, plan.measureColumns![i]!);
             });
             const unverified = get(row, 'c_unv');
             if (kind === 9 && typeof unverified === 'number' && unverified > 0) {
@@ -1046,7 +1054,7 @@ export function shapeResult(
                 continue;
             }
             plan.measures.forEach((m, i) => {
-                totals![suffix(m.name, w)] = get(row, `c_r${i}`);
+                totals![suffix(m.name, w)] = get(row, plan.measureColumns![i]!);
             });
         }
     }

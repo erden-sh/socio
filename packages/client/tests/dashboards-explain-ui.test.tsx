@@ -583,15 +583,40 @@ it('offers each of a card’s metrics', async () => {
 });
 
 it('tells who can’t read the data what it means and whom to ask', async () => {
-    server.explain = () => explained({ status: 'no_access', source: 'payments' });
+    const { unit: _, ...words } = info('Net sales');
+    const part = (label: string, version: number, ownerUserId: string) => ({
+        ...{ metric: label.toLowerCase(), label, version, ownerUserId, meaning: `What ${label} means.` },
+    });
+    server.dashboard.dashboard.metrics!.names.net = {
+        ...words,
+        reads: false,
+        parts: [part('Refunds', 4, 'u-bob'), part('Sales', 7, 'u-ada')],
+    };
+    server.explain = () => ({
+        ...explained({ status: 'no_access', source: 'Net sales' }),
+        metric: { metric: 'net', ...words },
+    });
     await page();
     await open();
-    await until(() => panel()!.textContent!.includes('Ask them about access'), 'whom to ask');
+    await until(() => panel()!.textContent!.includes('ask them about access'), 'whom to ask');
     const text = panel()!.textContent!;
-    expect(text).toContain('You don’t have access to payments, so there is no figure to show.');
-    expect(text).toContain('Bob defined this figure.');
-    expect(text).toContain('What Net sales means.');
+    const refused = 'You don’t have access to the data behind this figure, so the figure and its formula aren’t shown.';
+    expect(text).toContain(`${refused} Bob defined it; ask them about access.What Net sales means.`);
+    // Neither the tabs nor what is in them: no rows are asked for, and no definition is there.
+    expect(panel()!.querySelectorAll('[role="tablist"], [role="tab"], table, pre')).toHaveLength(0);
+    expect(asked.filter(({ path }) => path.endsWith('/explain/rows'))).toEqual([]);
+    // A ratio's two parts the same way, each with its own owner and version.
+    const parts = [...panel()!.querySelectorAll('section')].map((section) => section.textContent);
+    expect(parts).toEqual([
+        'RefundsWhat Refunds means.Defined byBobVersion4',
+        'Divided by SalesWhat Sales means.Defined byAdaVersion7',
+    ]);
     expect(panel()!.querySelector('.explain-figure')).toBeNull();
+    // Nor whether it was ever recorded, nor a tab that would say so.
+    expect(panel()!.querySelector('.explain-recorded, [role="tab"]')).toBeNull();
+    expect(text).not.toMatch(/recorded|kept/i);
+    expect(lists()).toEqual([]);
+    expect((await axe.run(panel()!)).violations).toEqual([]);
 });
 
 it('says why a figure is empty, and what the server refuses, with a way to try again', async () => {
@@ -766,6 +791,27 @@ it('says when a level’s past figure was recorded, and that it can’t be worke
     expect([...panel()!.querySelectorAll('[role="tabpanel"] section')].at(-1)!.textContent).toBe(
         `Rows of Open orders${NO_FIGURE}`,
     );
+    await escape();
+    await until(() => !panel(), 'the panel closed');
+
+    // Nor a dash for one that was recorded empty.
+    const blank = { ...past(evening('2025-11-28'), null), label: 'Open orders', empty: 'no_level' as const };
+    server.explain = () =>
+        explained(figure({ value: null, empty: 'no_level', recordedZone: zone, timeZone: zone, reads: [base, blank] }));
+    await open();
+    await until(() => !!panel()?.querySelector('section[aria-label="Open orders"]'), 'its parts again');
+    expect(panel()!.querySelector('section[aria-label="Open orders"] p')!.textContent).toBe(
+        'No figure: nothing says how much there was.',
+    );
+});
+
+it('says that the rows weren’t kept when only their own answer says it was recorded', async () => {
+    server.rows = () => rowsOf({ status: 'recorded' });
+    await page();
+    await open();
+    const rows = () => panel()?.querySelector('[role="tabpanel"]')?.textContent;
+    const said = 'The rows behind this figure weren’t kept, so it can’t be worked out again.';
+    await until(() => rows() === said, 'why there are none');
 });
 
 it('takes "from before" off a block it refreshed, and leaves it on one that is still busy', async () => {

@@ -2,21 +2,16 @@ import { CalendarDays, Check, ChevronDown } from 'lucide-react';
 import { useId, useState } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import { daysText, useRangeWords } from '@socio/plugin-ui/blocks';
+import { useRangeWords } from '@socio/plugin-ui/blocks';
 import { encodeWindow } from '@socio/shared/dashboards/params';
 import { rangeDays, sameDates, type RangeParam } from '@socio/shared/dashboards/range';
+import { rangeChoices, rangeName, rangeStillLine } from '@socio/shared/dashboards/range-lines';
 import type { QueryWindow } from '@socio/shared/dataset-query/spec';
+import { daysText } from '@socio/shared/locale';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-
-const last = (count: number): QueryWindow => ({ last_n: { count, unit: 'day' } });
-/** The ranges offered: up to today, then finished ones. */
-const RANGES: readonly (readonly QueryWindow[])[] = [
-    [last(7), last(30), last(90), 'this_month', 'ytd', 'trailing_12_months'],
-    ['previous_month', 'previous_year'],
-];
 
 /**
  * The dashboard's date range, over its blocks: the range chosen and its
@@ -39,20 +34,11 @@ export function DateRange({
     timeZone?: string | undefined;
     onChange: (window: QueryWindow) => void;
 }) {
-    const { t } = useTranslation(['dashboards']);
-    const { name, within } = useRangeWords();
+    const said = useRangeWords();
     const [open, setOpen] = useState(false);
     const labelId = useId();
     const own = typeof value === 'object' && 'between' in value;
     const days = !own && timeZone ? rangeDays(value, timeZone) : undefined;
-    // The author's default and the range in use are offered too, when they are neither's usual one.
-    const known = RANGES.flat();
-    const extra = [param.default, value].filter(
-        (window, i, all) =>
-            !(typeof window === 'object' && 'between' in window) &&
-            !known.some((one) => sameDates(one, window)) &&
-            all.findIndex((one) => sameDates(one, window)) === i,
-    );
     const pick = (window: QueryWindow) => {
         setOpen(false);
         onChange(window);
@@ -71,7 +57,7 @@ export function DateRange({
                         aria-labelledby={`${labelId} ${labelId}-button`}
                     >
                         <CalendarDays />
-                        <span className="truncate">{name(value)}</span>
+                        <span className="truncate">{said(rangeName(value))}</span>
                         {days && (
                             <span className="truncate font-normal text-muted-foreground">
                                 {daysText(days.from, days.to)}
@@ -86,7 +72,7 @@ export function DateRange({
                     aria-labelledby={labelId}
                 >
                     <div className="p-1">
-                        {[...RANGES, ...(extra.length ? [extra] : [])].map((group) => (
+                        {rangeChoices(param, value).map((group) => (
                             <div key={encodeWindow(group[0]!)} className="grid border-b py-1 last:border-b-0">
                                 {group.map((window) => {
                                     const current = sameDates(window, value);
@@ -99,7 +85,7 @@ export function DateRange({
                                             className="w-full justify-between px-2 font-normal has-[>svg]:px-2 aria-[current]:font-medium"
                                             onClick={() => pick(window)}
                                         >
-                                            {name(window)}
+                                            {said(rangeName(window))}
                                             {current && <Check />}
                                         </Button>
                                     );
@@ -112,7 +98,7 @@ export function DateRange({
             </Popover>
             {shown && (
                 <span className="text-xs text-muted-foreground" data-slot="dashboard-range-shown">
-                    {t('dashboards:range.still', { dates: within(shown) })}
+                    {said(rangeStillLine(shown))}
                 </span>
             )}
         </div>
