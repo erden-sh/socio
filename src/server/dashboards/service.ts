@@ -1962,11 +1962,8 @@ export class Dashboards {
                 ? block === body.block && path.includes('detail', 2)
                 : block === source?.block && !path.includes('detail', 2),
         );
-        const refusedIn = (runs: MetricRuns | undefined) =>
-            plans.flatMap((name) => {
-                const one = runs?.get(name);
-                return one && 'status' in one ? [one] : [];
-            })[0];
+        const refusedIn = (runs: MetricRuns | undefined): NotRun | undefined =>
+            plans.map((name) => runs?.get(name)).find((one): one is NotRun => !!one && 'status' in one);
         const run = refusedIn(metrics) ?? metrics?.get(plans.at(-1) ?? '');
         if (!run || !written || !queryMetrics(written.query).includes(body.metric)) {
             throw this.noMetric(body);
