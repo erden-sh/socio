@@ -27,7 +27,7 @@ const PAYMENTS = [
     payment('e', '2026-02-05', 300, 'West'),
     payment('f', '2026-02-07', 20, 'North'),
 ];
-const fixture = (rows = PAYMENTS) => rangeWorld(cleanup, rows);
+const fixture = (rows = PAYMENTS, maxRows?: number) => rangeWorld(cleanup, rows, 'UTC', maxRows);
 /** A table by region, over its own query. */
 const byRegion = (query: Json) => ({
     ...{ type: 'table', title: 'T', query, label: { column: 'region', label: 'Region' } },
@@ -286,6 +286,72 @@ describe('a query over a table that compares', () => {
         expect(result.columns.map(({ name }) => name)).toEqual(['paid_on', 'sum', 'sum:previous']);
         expect(cells(result, 'sum:previous')).toEqual([[null], [null]]);
         expect(result).not.toHaveProperty('windows');
+    });
+});
+
+describe.each(['table', 'metric'])('the largest first, over a %s', (kind) => {
+    const regions = ['Ash', 'Birch', 'Cedar', 'Dogwood', 'Elm', 'Fir'];
+    /** Each has 10 more than the one before in February; in January the first had the most. */
+    const rows = regions.flatMap((region, i) => [
+        payment(`now${i}`, '2026-02-10', 100 + 10 * i, region),
+        payment(`then${i}`, '2026-01-20', i ? 5 : 900, region),
+    ]);
+    const world = async (maxRows?: number) => {
+        const f = await fixture(rows, maxRows);
+        await published(f, flowMetric(f.sales, 'gross_sales', { dimensions: ['region'] }));
+        const column = kind === 'table' ? 'sum' : 'gross_sales';
+        const window = { between: ['2026-02-01', '2026-02-28'] };
+        return async (sort: Json[] | undefined, compare: string | undefined = 'previous') => {
+            const more = { window, ...(compare ? { compare } : {}), ...(sort ? { sort } : {}) };
+            const query =
+                kind === 'table'
+                    ? { ...f.plain('day'), time: { field: 'paid_on' }, groupBy: [{ field: 'region' }], ...more }
+                    : { metric: 'gross_sales', groupBy: ['region'], ...more };
+            const block = { ...byRegion(query), columns: [{ column, label: 'Sales' }] };
+            const definition = f.definition(
+                { one: block },
+                kind === 'metric' ? { metrics: { gross_sales: { version: 1 } } } : {},
+            );
+            const answer = (await f.dashboards.preview('alice', definition)).blocks.one!;
+            return answer.status === 'ok'
+                ? { cut: answer.result.truncated, first: answer.result.rows.map(({ values }) => values.region) }
+                : answer;
+        };
+    };
+    const name = kind === 'table' ? 'sum' : 'gross_sales';
+    const largest = [{ field: name, dir: 'desc' }];
+
+    it('has all of them in order while they are all read, by either date’s figure', async () => {
+        const first = await world();
+        expect(await first(largest)).toEqual({ cut: false, first: [...regions].reverse() });
+        // The least of February was the largest of January.
+        expect(await first([{ field: `${name}:previous`, dir: 'desc' }, ...largest])).toEqual({
+            cut: false,
+            first: ['Ash', 'Fir', 'Elm', 'Dogwood', 'Cedar', 'Birch'],
+        });
+    });
+
+    it('is refused once some aren’t read, and nothing is where the first ones are the first read', async () => {
+        const first = await world(4);
+        const refused = { status: 'error', code: 'dashboards.too_many_to_sort' };
+        for (const sort of [
+            largest,
+            [{ field: `${name}:previous`, dir: 'desc' }],
+            [{ field: 'region', dir: 'desc' }],
+        ]) {
+            expect(await first(sort)).toMatchObject(refused);
+        }
+        // A metric's total is one of the rows read.
+        const plain = { cut: true, first: regions.slice(0, kind === 'table' ? 4 : 3) };
+        expect(await first([{ field: 'region' }, ...largest])).toEqual(plain);
+        expect(await first(undefined)).toEqual(plain);
+        // Without a comparison a table's rows are put in order before any are left out; a metric's aren't.
+        const alone = await first(largest, '');
+        if (kind === 'table') {
+            expect(alone).toEqual({ cut: true, first: ['Fir', 'Elm', 'Dogwood', 'Cedar'] });
+        } else {
+            expect(alone).toMatchObject(refused);
+        }
     });
 });
 

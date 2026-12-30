@@ -9,12 +9,19 @@ import { bucketCuts, bucketStart, type ClosedRange } from '@socio/shared/dataset
 import type { SpecCell, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import type { DateBucket, QuerySort } from '@socio/shared/dataset-query/spec';
 
+/** A result's columns that aren't figures, its step first: what a query orders its rows by where it isn't told. */
+export const placesOf = ({ columns }: Pick<SpecResult, 'columns'>): string[] =>
+    [
+        ...columns.filter(({ role }) => role === 'time'),
+        ...columns.filter(({ role }) => role !== 'measure' && role !== 'time'),
+    ].map(({ name }) => name);
+
 /**
  * `now` with a second column for each figure, `<measure>:previous`, from `then`: the same query over the
  * earlier dates, or null when there are none to compare with. Rows match by their groups and by the step
  * each is compared with (`time.steps`), so an earlier step no other is compared with is in the total and
  * on no row. A group only the earlier dates have gets a row, in its place by `sort`; a figure without one
- * stays empty.
+ * stays empty, and says so where it may be among rows that were left out.
  */
 export function compareResults(
     now: SpecResult,
@@ -25,7 +32,6 @@ export function compareResults(
 ): SpecResult {
     const measures = now.columns.filter(({ role }) => role === 'measure');
     const step = now.columns.find(({ role }) => role === 'time')?.name;
-    const groups = now.columns.filter(({ role }) => role !== 'measure' && role !== 'time').map(({ name }) => name);
     const label = comparedLabel(compare);
     const own = (values: SpecRow['values'] | null | undefined) =>
         Object.fromEntries(measures.map(({ name }) => [name, values?.[name] ?? null]));
@@ -70,15 +76,24 @@ export function compareResults(
                   : [{ at: [start, ...at.slice(1)], row: { ...row, ...(start === running ? { partial: true } : {}) } }];
         });
         const rows = mergeRows(
-            (_, [one, other]) => ({ values: { ...own(one?.values), ...beside(other?.values) } }),
+            (_, [one, other]) => {
+                const cut = [
+                    ...(!one && now.truncated ? Object.keys(own(null)) : []),
+                    ...(!other && then?.result.truncated ? Object.keys(beside(null)) : []),
+                ];
+                return {
+                    values: { ...own(one?.values), ...beside(other?.values) },
+                    ...(cut.length
+                        ? { empty: Object.fromEntries(cut.map((name) => [name, 'cut_short' as const])) }
+                        : {}),
+                };
+            },
             [parts(mine), earlier],
             by,
             order,
         );
         return stepped ? rows.map(withCut) : rows;
     };
-    const dims = [...(step === undefined ? [] : [step]), ...groups];
-
     const both = then ? [now, then.result] : [now];
     const [from, to] = [both.map((one) => one.sourceRange.from), both.map((one) => one.sourceRange.to)];
     const users = Object.assign({}, ...both.map((one) => one.users)) as NonNullable<SpecResult['users']>;
@@ -92,7 +107,7 @@ export function compareResults(
                 window: label,
             })),
         ],
-        rows: merged(now.rows, then?.result.rows ?? [], dims, sort),
+        rows: merged(now.rows, then?.result.rows ?? [], placesOf(now), sort),
         totals: now.totals && { ...now.totals, ...beside(then?.result.totals) },
         ...(now.subtotals
             ? {

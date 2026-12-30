@@ -21,8 +21,8 @@ export const payment = (id: string, day: string, amount_cents: number, region?: 
     ...(region ? { region } : {}),
 });
 
-export async function rangeWorld(cleanup: Array<() => unknown>, rows: Json[], zone = 'UTC') {
-    const f = await metricsWorld(cleanup, rows);
+export async function rangeWorld(cleanup: Array<() => unknown>, rows: Json[], zone = 'UTC', queryMaxRows?: number) {
+    const f = await metricsWorld(cleanup, rows, undefined, queryMaxRows ? { queryMaxRows } : {});
     const dashboards: Dashboards = new Dashboards({
         repo: new SqliteDashboards(sqliteData(f.db)),
         spaces: { spaces: () => [], readsSpace: () => true, editsSpace: () => true },

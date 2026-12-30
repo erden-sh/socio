@@ -183,6 +183,8 @@ export const DASHBOARD_RUN_CODES = {
     analyticsOff: 'dataspace.analytics_off',
     /** Too many queries from this person just now: try again shortly. */
     rateLimited: 'dataspace.query_rate_limited',
+    /** More rows than are read at once, and an order that only all of them together have: the first ones shown might not be. */
+    tooManyToSort: 'dashboards.too_many_to_sort',
     /** The window holds more buckets than a chart draws. */
     tooManyBuckets: 'dataspace.spec_too_many_buckets',
 } as const;

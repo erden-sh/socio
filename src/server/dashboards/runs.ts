@@ -28,6 +28,7 @@ import { withOthersTogether } from '@socio/shared/dashboards/level-results';
 import { comparedDates, comparedRange, comparedSteps, overlap } from '@socio/shared/dashboards/metric-compare';
 import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-expand';
 import {
+    cutBeforeSort,
     mergeMetricResults,
     type EarlierAnswers,
     type ReadResult,
@@ -73,7 +74,7 @@ import { ianaTimeZone } from '@socio/shared/time-zone';
 
 import { engineBusy, type DataReader, type DataSpecsShape, type RanStatement } from '../dataspace/contract.js';
 
-import { compareResults } from './compare-results.js';
+import { compareResults, placesOf } from './compare-results.js';
 import { levelBlock, readLevel, type BlockDates, type LevelBlock, type LevelSource } from './level-reads.js';
 import type { MetricRun, MetricRuns, NotRun } from './metric-reads.js';
 
@@ -437,6 +438,10 @@ function mergedAnswer(
                 : answer.result,
         ];
     });
+    const dims = [...(plan.bucket ? [METRIC_TIME_COLUMN] : []), ...plan.splits];
+    if (!why && results.some(({ truncated }) => truncated) && cutBeforeSort(plan.sort, dims)) {
+        return { status: 'error', code: DASHBOARD_RUN_CODES.tooManyToSort };
+    }
     return (
         why ?? {
             status: 'ok',
@@ -903,7 +908,7 @@ export class DashboardRuns {
             return { status: 'error', code: DASHBOARD_RUN_CODES.tooManyBuckets };
         }
         // Compared rows are ordered once both dates' are together: each comes in its groups' own order.
-        const { sort, ...unsorted } = spec;
+        const { sort: _, ...unsorted } = spec;
         const asked = compare ? unsorted : spec;
         const specs = earlier
             ? [asked, { ...asked, window: { between: [earlier.from, earlier.to] as [string, string] } }]
@@ -943,12 +948,19 @@ export class DashboardRuns {
             }
         }
         const [first, second] = results;
+        if (
+            compare &&
+            results.some(({ truncated }) => truncated) &&
+            cutBeforeSort(resolved.sort ?? [], placesOf(first!))
+        ) {
+            return { status: 'error', code: DASHBOARD_RUN_CODES.tooManyToSort };
+        }
         const result = compare
             ? compareResults(
                   first!,
                   earlier && second ? { range: earlier, result: second } : null,
                   compare,
-                  sort,
+                  resolved.sort,
                   step && steps && { bucket: step, steps },
               )
             : second

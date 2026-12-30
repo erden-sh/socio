@@ -23,6 +23,7 @@ import {
     querySpec,
     specPath,
     zodProblems,
+    type QuerySort,
     type QuerySpec,
     type SpecProblem,
 } from '../dataset-query/spec.js';
@@ -250,9 +251,9 @@ class Filler {
     }
 }
 
-/** `compare`: the earlier dates its figures are shown beside, which the spec knows nothing of. */
+/** `compare`: the earlier dates its figures are shown beside, which the spec knows nothing of; `sort`: the order of both, which may be by one of those. */
 export type ResolvedQuery =
-    | { ok: true; spec: QuerySpec; compare?: MetricComparison }
+    | { ok: true; spec: QuerySpec; compare?: MetricComparison; sort?: QuerySort[] }
     | { ok: false; problems: SpecProblem[] };
 
 /**
@@ -311,7 +312,18 @@ export function resolveBlockQuery(
         ),
     ];
     if (parsed.success && !problems.length && !filler.bad.length) {
-        return { ok: true, spec: parsed.data, ...(isComparison(compare) ? { compare } : {}) };
+        if (!isComparison(compare)) {
+            return { ok: true, spec: parsed.data };
+        }
+        const { sort, ...spec } = parsed.data;
+        const earlier = new Set(spec.measures?.map(({ name }) => `${name}:${compare}`));
+        const own = sort?.filter(({ field }) => !earlier.has(field));
+        return {
+            ok: true,
+            spec: { ...spec, ...(own?.length ? { sort: own } : {}) },
+            compare,
+            ...(sort ? { sort } : {}),
+        };
     }
     // A switch on a value its parameter doesn't offer: the save reports the parameter itself.
     return {

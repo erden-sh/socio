@@ -247,6 +247,16 @@ function placesOf(lists: ReadonlyArray<readonly Part[]>, at: number): Map<SpecCe
     return new Map(order.map((value, i) => [value, i]));
 }
 
+/**
+ * Whether rows cut short may lack some that belong first: each read has its rows in the order of `dims`, so
+ * only an order that begins the same way has its first ones among them. "The largest" need all rows.
+ */
+export const cutBeforeSort = (sort: readonly QuerySort[], dims: readonly string[]): boolean =>
+    // Past all of them no two rows are left to put in order.
+    sort
+        .slice(0, dims.length)
+        .some(({ field, dir, empty }, i) => field !== dims[i] || dir === 'desc' || empty === 'first');
+
 /** The reads' rows as one list, matched by `dims` and ordered by `sort`, then by those, as a query orders them. */
 export function mergeRows(
     /** The cells of a row, from its place and each read's values there. */
