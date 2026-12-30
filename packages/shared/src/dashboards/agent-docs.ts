@@ -40,6 +40,10 @@ export const compactAgentDocs = (flagOn: boolean, contextWindow?: number) =>
 export const DATE_RANGE_HELP =
     'Over dated data, start a new dashboard with a date range: a parameter { "name": "range", "label": "Date range", "kind": "window", "default": "trailing_12_months", "remember": "url" }, without choices, and "window": { "$param": "range" } on each block that follows it; a block with a comparison (windows) keeps its own dates. When you give an existing dashboard one, tell the person before you save which blocks follow, which keep their dates and which figures change.';
 
+/** What a dashboard's own text tells people who can't read its data. */
+export const MENUS_HELP =
+    'People who see a dashboard may also see the choices in its menus, even if they can’t read all of its data.';
+
 /** Said once with any list of problems: where the format is written down. */
 export const FORMAT_HELP = `Read the format reference with read_docs ${DATA_DOCS_PATH} (the query spec, the dashboard definition and a worked example), then fix each problem at its path.`;
 

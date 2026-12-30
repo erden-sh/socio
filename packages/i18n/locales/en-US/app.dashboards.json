@@ -203,13 +203,13 @@
         "last_year_other": "Last {{count, number}} years"
     },
     "move": {
-        "lose_one": "{{count, number}} person loses access: everyone in {{space}} except you.",
-        "lose_other": "{{count, number}} people lose access: everyone in {{space}} except you.",
+        "lose_one": "{{count, number}} other person in {{space}} will no longer see it.",
+        "lose_other": "{{count, number}} other people in {{space}} will no longer see it.",
         "unshare-after": "It moves to your own list with its versions.",
         "offline": "Couldn’t reach the server. Check your connection, then try again."
     },
     "share": {
-        "gain_one": "{{count, number}} person gains access: everyone else in {{space}}.",
-        "gain_other": "{{count, number}} people gain access: everyone else in {{space}}."
+        "gain_one": "{{count, number}} other person in {{space}} will see it.",
+        "gain_other": "{{count, number}} other people in {{space}} will see it."
     }
 }

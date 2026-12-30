@@ -128,7 +128,7 @@
     "window.to": "Label of the end date field of a date range in a dashboard's settings.",
     "window.between": "A date range in a dashboard's settings, from one date to another.",
     "window.last": "A period in a dashboard's settings counting back from today: the last N days, weeks, months, quarters or years.",
-    "move.lose": "In the phone app's confirmation before a dashboard is unshared or becomes a draft again: how many people will no longer see it. {{space}} is the Space's (shared area's) name; \"you\" is its owner, reading this. Plain text: the system's dialog shows no bold.",
+    "move.lose": "In the phone app's confirmation before a dashboard is unshared or becomes a draft again: how many people will no longer see it. {{space}} is the Space's (shared area's) name; The count leaves out the person reading. Plain text: the system's dialog shows no bold.",
     "move.unshare-after": "Second sentence of the phone app's confirmation to take a dashboard out of its Space. Keep it short: it is in the system's dialog.",
     "move.offline": "Shown in the phone app when publishing a dashboard, returning it to draft or unsharing it got no answer from the server: the phone is offline, or the server is down.",
     "share.gain": "In the phone app's sheet for sharing a dashboard to a Space (a shared area of the workspace): how many people will see it. {{space}} is the Space's name. Plain text, with no bold.",
