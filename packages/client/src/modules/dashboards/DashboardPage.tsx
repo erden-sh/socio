@@ -508,6 +508,7 @@ function OpenDashboard({ id }: { id: string }) {
         if (!run || parent?.status !== 'ok') {
             throw new Error(t('dashboards:page.run-error'));
         }
+        const shownSince = latest.current;
         const answer = await api<DashboardDetailResponse>(
             `/dashboards/${encodeURIComponent(id)}/detail?${DASHBOARD_DATED_LEVELS}`,
             'POST',
@@ -520,8 +521,8 @@ function OpenDashboard({ id }: { id: string }) {
             },
             here.current?.signal,
         ).catch((error: unknown) => {
-            if (isTooLongAgo(error)) {
-                // The totals are too old to open: they are read again, and then the row opens.
+            if (isTooLongAgo(error) && shownSince === latest.current) {
+                // The totals are too old to open: they are read again, unless they are already, and then the row opens.
                 runNow(false);
             }
             checkAccess(error);

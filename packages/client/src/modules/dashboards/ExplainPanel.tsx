@@ -133,7 +133,10 @@ export function ExplainPanel(props: ExplainPanelProps) {
 }
 
 /** `at`: the moment it was asked about, which its rows and its query are of too. */
-type Answer = { response: DashboardExplainResponse; changed: boolean; at: number | undefined } | { failure: unknown };
+type Answer = { at: number | undefined } & (
+    | { response: DashboardExplainResponse; changed: boolean }
+    | { failure: unknown }
+);
 
 function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: ExplainAsked; open: boolean }) {
     const { t } = useTranslation(['dashboards']);
@@ -203,7 +206,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 if (ended.signal.aborted) {
                     return;
                 }
-                setAnswer({ failure });
+                setAnswer({ failure, at });
                 if (isRowGone(failure)) {
                     // The page still shows it. Nothing else is gone.
                     onChanged(block);
@@ -223,6 +226,15 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
     const owner = words?.ownerUserId;
     const ownerName = usePeopleNames(owner ? [owner] : [], {})[owner ?? '']?.name;
     const { response, at } = answer && 'response' in answer ? answer : {};
+    /** Too old to be worked out, until the page has read it again. */
+    const tooOld = answer && 'failure' in answer && isTooLongAgo(answer.failure) ? answer : undefined;
+    const readAt = props.readAt(block);
+    const readAgain = !!tooOld && readAt !== undefined && readAt !== tooOld.at;
+    useEffect(() => {
+        if (readAgain) {
+            setTries((n) => n + 1);
+        }
+    }, [readAgain]);
     const result = response?.answer;
     const again = () => setTries((n) => n + 1);
     /** Asked again for its rows' sake once while it is open, never in a loop. */
@@ -276,7 +288,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                     </div>
                 ) : 'failure' in answer && asked.row && isRowGone(answer.failure) ? (
                     <p className="explain-empty">{t('dashboards:explain.row-gone', { row: asked.row.title })}</p>
-                ) : 'failure' in answer && isTooLongAgo(answer.failure) ? (
+                ) : tooOld ? (
                     <p className="explain-empty">{t('dashboards:explain.too-long-ago')}</p>
                 ) : 'failure' in answer ? (
                     <BlockState
@@ -343,6 +355,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                         },
                         version: response!.version,
                         onStale,
+                        onTooLongAgo: (failure) => setAnswer({ failure, at }),
                         onRefused: props.onRefused,
                     }}
                 />

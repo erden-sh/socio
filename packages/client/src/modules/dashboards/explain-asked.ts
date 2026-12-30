@@ -16,6 +16,8 @@ export interface FigureAsked {
     version: number;
     /** The dashboard, or what this person may see of it, has changed since: the figure is asked for again. */
     onStale: () => void;
+    /** The figure is from too long ago by now. */
+    onTooLongAgo: (error: unknown) => void;
     /** The server refused it: the page checks that the dashboard may still be read. */
     onRefused: (error: unknown) => void;
 }
@@ -68,6 +70,8 @@ export function useExplained<Response extends { version: number; answer: { statu
                 setAnswer({ failure });
                 if (isRowGone(failure)) {
                     latest.current.onStale();
+                } else if (isTooLongAgo(failure)) {
+                    latest.current.onTooLongAgo(failure);
                 } else {
                     latest.current.onRefused(failure);
                 }

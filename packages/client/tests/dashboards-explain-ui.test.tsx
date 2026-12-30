@@ -163,7 +163,7 @@ beforeEach(() => {
             : path.endsWith('/explain/rows')
               ? (server.rows?.() ?? rowsOf(noRows, explainedAt))
               : path.endsWith('/explain/query') && server.query
-                ? rowsOf(server.query(body.read), explainedAt)
+                ? ((given) => (given instanceof Response ? given : rowsOf(given, explainedAt)))(server.query(body.read))
                 : path.endsWith('/run')
                   ? body.blocks
                       ? ((await server.refresh?.()) ?? run(130_000, body.blocks))
@@ -1256,14 +1256,42 @@ it('says that a balance on the screen is another than the one recorded that nigh
     await until(() => panel()!.textContent!.includes('This is now $1,190.'), 'the note');
 });
 
-it('says to reload a page that was loaded too long ago', async () => {
+it('says to reload a page that was loaded too long ago, until its figures are read again', async () => {
     const code = DASHBOARD_ROUTE_CODES.drawnTooLongAgo;
-    server.explain = () => Response.json({ error: 'Too long ago.', code }, { status: 409 });
+    const refused = () => Response.json({ error: 'Too long ago.', code }, { status: 409 });
+    const reload = () => panel()!.querySelector('.explain-empty')?.textContent;
+    const RELOAD = 'Reload the dashboard to see how it’s worked out.';
+    const answered = server.explain;
+    server.explain = refused;
     await page();
     await open();
-    await until(() => !!panel()?.querySelector('.explain-empty'), 'the refusal');
-    expect(panel()!.querySelector('[aria-live]')!.textContent).toBe('Reload the dashboard to see how it’s worked out.');
+    await until(() => !!reload(), 'the refusal');
+    expect(panel()!.querySelector('[aria-live]')!.textContent).toBe(RELOAD);
     expect(panel()!.querySelector('[aria-live] button')).toBeNull();
+    server.explain = answered;
+    server.run = { ...run(125_050), at: 9 };
+    await act(async () =>
+        [...host.querySelectorAll('button')].find((one) => one.textContent!.includes('Refresh'))!.click(),
+    );
+    await until(() => !!panel()!.querySelector('.explain-figure'), 'the figure asked for again');
+    expect(explains().map(({ body }) => body.at)).toEqual([1, 9]);
+    await escape();
+    await until(() => !panel(), 'the panel closed');
+
+    // The time runs out between the figure and what it is made of.
+    server.rows = refused;
+    await open();
+    await until(() => reload() === RELOAD, 'the refusal of its rows');
+    expect(panel()!.querySelector('[role="tabpanel"]')).toBeNull();
+    await escape();
+    await until(() => !panel(), 'the panel closed again');
+    server.rows = () => rowsOf(noRows);
+    server.query = refused;
+    await open();
+    await until(() => !!panel()!.querySelector('[role="tab"]'), 'its tabs');
+    expect(reload()).toBeUndefined();
+    await tab('Query');
+    await until(() => reload() === RELOAD, 'the refusal of its query');
 });
 
 it('explains one row of a level’s past by its own record, or says why it has none', async () => {
