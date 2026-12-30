@@ -532,7 +532,9 @@ export interface TableLayout {
     readonly label: number;
     /** Each figure column's width. */
     readonly figure: number;
-    /** The whole table's width: the space it has, or more when it scrolls. */
+    /** The space it has. */
+    readonly available: number;
+    /** The whole table's width: that space, or more when it scrolls. */
     readonly width: number;
     /** Whether the columns need more than the space: the table scrolls sideways. */
     readonly scrolls: boolean;
@@ -579,7 +581,7 @@ export function tableLayout(available: number, columns: number, need: TableNeeds
     const across = (figure: number, count = columns) => count * (figure + TABLE_GAP) - TABLE_GAP;
     if (stacked && available > 0 && across(least) <= available) {
         const figure = (available + TABLE_GAP) / columns - TABLE_GAP;
-        return { stacked, label, figure, width: available, scrolls: false, stops: [] };
+        return { stacked, label, figure, available, width: available, scrolls: false, stops: [] };
     }
     const wanted = Math.max(TABLE_FIGURE_MIN, least);
     const figureOf = start + across(wanted) <= available ? wanted : least;
@@ -587,7 +589,7 @@ export function tableLayout(available: number, columns: number, need: TableNeeds
         const share = (available - start - across(figureOf)) / (columns + 1.6);
         return {
             ...{ stacked, label: label + share * 1.6, figure: figureOf + share },
-            ...{ width: available, scrolls: false, stops: [] },
+            ...{ available, width: available, scrolls: false, stops: [] },
         };
     }
     // One wider than the whole card is as wide as that: its figures shrink.
@@ -596,7 +598,7 @@ export function tableLayout(available: number, columns: number, need: TableNeeds
     const figure = (space + TABLE_GAP) / whole - TABLE_GAP;
     const width = start + across(figure) + TABLE_SHADE;
     const stops = Array.from({ length: columns - whole + 1 }, (_, i) => i * (figure + TABLE_GAP));
-    return { stacked, label, figure, width, scrolls: true, stops };
+    return { stacked, label, figure, available, width, scrolls: true, stops };
 }
 
 export interface CheckView {

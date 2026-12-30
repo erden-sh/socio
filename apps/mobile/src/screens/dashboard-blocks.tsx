@@ -408,6 +408,25 @@ function EdgeShade({ side, name, at = 0 }: { side: 'left' | 'right'; name: strin
     );
 }
 
+/** What an opened row says besides its figures: as wide as the card, and in sight wherever they are scrolled to. */
+function DetailNote(props: { layout: TableLayout; scrolled: Animated.Value | null; children: ReactNode }) {
+    const { layout, scrolled } = props;
+    if (!layout.stacked && scrolled === null) {
+        return props.children;
+    }
+    return (
+        <Animated.View
+            style={[
+                { width: layout.available, paddingLeft: layout.stacked ? 8 : DETAIL_INSET, paddingRight: TABLE_SHADE },
+                scrolled && { transform: [{ translateX: scrolled }] },
+            ]}
+            testID="dashboard-detail-note"
+        >
+            {props.children}
+        </Animated.View>
+    );
+}
+
 /** A detail's names stand in from the row's (its box's `ml-5` and `pl-2`): their column gives that up, so its figures stand under the row's. */
 const DETAIL_INSET = 20 + 8;
 
@@ -420,29 +439,37 @@ function Detail(props: {
     scrolled: Animated.Value | null;
 }) {
     const say = useSay();
-    const { detail } = props;
+    const { detail, layout, scrolled } = props;
     if (detail.kind === 'loading') {
-        return <ActivityIndicator size="small" />;
+        return (
+            <DetailNote layout={layout} scrolled={scrolled}>
+                <ActivityIndicator size="small" />
+            </DetailNote>
+        );
     }
     if (detail.kind === 'empty') {
         return (
-            <Text variant="footnote" tone="muted">
-                {say(dashboards('table.detail-empty'))}
-            </Text>
+            <DetailNote layout={layout} scrolled={scrolled}>
+                <Text variant="footnote" tone="muted">
+                    {say(dashboards('table.detail-empty'))}
+                </Text>
+            </DetailNote>
         );
     }
     if (detail.kind === 'failed') {
         return (
-            <View className="gap-2">
-                <Text variant="footnote" tone="muted">
-                    {say(detail.line)}
-                </Text>
-                <Button
-                    variant="secondary"
-                    label={say(dashboards('table.retry'))}
-                    onPress={() => props.actions.retryRow(props.name, props.row)}
-                />
-            </View>
+            <DetailNote layout={layout} scrolled={scrolled}>
+                <View className="gap-2">
+                    <Text variant="footnote" tone="muted">
+                        {say(detail.line)}
+                    </Text>
+                    <Button
+                        variant="secondary"
+                        label={say(dashboards('table.retry'))}
+                        onPress={() => props.actions.retryRow(props.name, props.row)}
+                    />
+                </View>
+            </DetailNote>
         );
     }
     return (
@@ -450,8 +477,8 @@ function Detail(props: {
             {detail.rows.map((row) => (
                 <Line
                     key={row.key}
-                    layout={props.layout}
-                    scrolled={props.scrolled}
+                    layout={layout}
+                    scrolled={scrolled}
                     kind="detail"
                     inset={DETAIL_INSET}
                     name={
@@ -460,19 +487,21 @@ function Detail(props: {
                             variant="footnote"
                             partial={row.partial}
                             unverified={row.unverified}
-                            whole={props.layout.stacked}
+                            whole={layout.stacked}
                             testID={`dashboard-detail-${props.name}-${row.key}`}
                         />
                     }
                     figures={row.cells.map((cell, i) => (
-                        <Cell key={i} cell={cell} width={props.layout.figure} />
+                        <Cell key={i} cell={cell} width={layout.figure} />
                     ))}
                 />
             ))}
             {detail.truncated === null ? null : (
-                <Text variant="caption1" tone="muted">
-                    {say(detail.truncated)}
-                </Text>
+                <DetailNote layout={layout} scrolled={scrolled}>
+                    <Text variant="caption1" tone="muted">
+                        {say(detail.truncated)}
+                    </Text>
+                </DetailNote>
             )}
         </View>
     );

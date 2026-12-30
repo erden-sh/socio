@@ -470,12 +470,12 @@ describe('figures at the reader’s text size', () => {
     });
 
     /** A table of `columns` figures with an opened row, laid out. */
-    const tableOf = (columns: string[]) => {
+    const tableOf = (columns: string[], opened?: object) => {
         const row = (key: string, text: string, more = {}) => ({
             ...{ key, label: key, partial: false, unverified: false, cells: columns.map(() => ({ text })) },
             ...more,
         });
-        const detail = { kind: 'rows', rows: [row('Front', '$82,000')], truncated: null };
+        const detail = opened ?? { kind: 'rows', rows: [row('Front', '$82,000')], truncated: null };
         const table = {
             ...{ label: 'Region', columns, total: columns.map(() => ({ text: '$1,293,265' })), excluded: null },
             ...{ truncated: null, opens: true, rows: [row('October 2026', '$123,500', { open: true, detail })] },
@@ -499,6 +499,24 @@ describe('figures at the reader’s text size', () => {
             for (const id of ['dashboard-row-t-October 2026-label', 'dashboard-detail-t-Front-label']) {
                 expect(hosts(renderer, id)[0]!.props.numberOfLines).toBe(lines);
             }
+        }
+    });
+
+    it.each([1, 3.1])('keeps what an opened row says besides its figures within the card, at %s times', (scale) => {
+        phone.fontScale = scale;
+        const line = { key: 'app.dashboards:table.detail-empty' };
+        for (const detail of [
+            { kind: 'loading' },
+            { kind: 'empty' },
+            { kind: 'failed', line },
+            { kind: 'rows', rows: [], truncated: line },
+        ]) {
+            const [note, ...more] = hosts(tableOf(COLUMNS, detail), 'dashboard-detail-note');
+            expect(more).toEqual([]);
+            const { width, transform } = flat(note!.props.style);
+            expect(width).toBe(ROOM);
+            // It moves with the scroll, as the names do.
+            expect(transform).toEqual([{ translateX: expect.anything() }]);
         }
     });
 
