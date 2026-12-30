@@ -835,8 +835,9 @@ export class Dashboards {
 
     /**
      * Writes what others see from then on, with the published `metrics` it uses, in
-     * one unit of work that looks at them once more: archived meanwhile, or their
-     * data no longer the person's to read, a new use (not among `shown`) is refused.
+     * one unit of work that looks at them once more: archived meanwhile, in another
+     * unit, or their data no longer the person's to read, a new use (not among
+     * `shown`) is refused.
      * Such a refusal is then a problem of the definition, which `check` says.
      */
     private async withMetrics<T>(

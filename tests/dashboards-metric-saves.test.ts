@@ -668,6 +668,39 @@ describe('where others see it', () => {
         expect(await now(f, other)).toMatchObject({ version: 2, definition: plain(f.sales) });
     });
 
+    it('writes nothing when a unit changed after the checks, a ratio’s part’s too', async () => {
+        const f = await fixture();
+        await published(f, flow(f.sales));
+        await published(f, refunds(f.ledger));
+        await published(f, rate());
+        const other = await f.dashboards.publish('alice', (await create(f, plain(f.sales))).dashboard.id);
+        let changes = 0;
+        const declare = (currency: string) =>
+            f.declare(
+                f.ledger,
+                'amount_cents',
+                { kind: 'currency', settings: { currency, minorUnits: true } },
+                ++changes,
+            );
+        for (const metric of ['refunds', 'refund_rate']) {
+            const draft = await create(f, over(metric));
+            for (const work of [
+                () => f.dashboards.publish('alice', draft.dashboard.id),
+                () => update(f, other, over(metric)),
+            ]) {
+                meanwhile(f, () => declare('EUR'));
+                expect(await codes(work()), metric).toEqual(['metric_unit_changed']);
+                await declare('USD');
+            }
+            expect(await now(f, draft)).toMatchObject({ status: 'draft', version: 1 });
+        }
+        expect(await now(f, other)).toMatchObject({ version: 2, definition: plain(f.sales) });
+        // One that others see already stays as it is, and says so itself.
+        const seen = await f.dashboards.publish('alice', (await create(f, over('refunds'))).dashboard.id);
+        meanwhile(f, () => declare('EUR'));
+        expect((await update(f, seen, { ...over('refunds'), title: 'Renamed' })).dashboard.version).toBe(3);
+    });
+
     it('answers a conflict when the dashboard was saved after the checks', async () => {
         const f = await fixture();
         await published(f, flow(f.sales));
