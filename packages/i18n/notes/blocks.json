@@ -94,6 +94,7 @@
     "checks.fresh": "A check’s line for whether data is up to date: {{newest}} is the date (or date and time) of the newest row, {{limit}} the oldest that passes. Both are already formatted. Keep the <b> tags around them.",
     "checks.gaps": "Small heading in the checks card over a list of known gaps in the data (informational, not failures).",
     "pill.status": "Pill in a dashboard's header summing up its checks, linking to the checks card: all pass, how many fail, or how many couldn't run. The base form is not shown.",
+    "pill.own-dates": "The same pill, on a dashboard with a date range, when every check passes but at least one covers other dates than the ones shown.",
     "callout.tone": "Hidden word for screen readers at the start of a callout band, standing for its icon: a note, a warning, or a success.",
     "notes.summary": "Folded section at the bottom of a dashboard that explains where its figures come from and how they are counted.",
     "tile.points": "A tile's change for a figure that is itself a percent, in percentage points (\"2.1 pts\" when occupancy went from 73.9% to 71.8%). {{value}} is the number of points; the arrow beside it gives the direction.",

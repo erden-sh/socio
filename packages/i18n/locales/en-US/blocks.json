@@ -158,7 +158,8 @@
         "status_fail_one": "{{count, number}} check failing",
         "status_fail_other": "{{count, number}} checks failing",
         "status_unknown_one": "{{count, number}} check can’t run",
-        "status_unknown_other": "{{count, number}} checks can’t run"
+        "status_unknown_other": "{{count, number}} checks can’t run",
+        "own-dates": "All checks pass for their own dates"
     },
     "callout": {
         "tone": "Note:",

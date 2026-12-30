@@ -43,8 +43,8 @@ export function ChecksCard({
     state,
     id,
 }: {
-    /** Each with how its own figures read, when it has one. */
-    checks: ReadonlyArray<CheckResult & { format?: FigureColumn }>;
+    /** Each with how its own figures read, and the dates it covers in words, when it has one. */
+    checks: ReadonlyArray<CheckResult & { format?: FigureColumn; dates?: string }>;
     /** Known gaps: informational counts, already in words. */
     gaps?: readonly string[];
     /** How the compared figures read (a currency's column), for a check without its own. */
@@ -82,6 +82,7 @@ export function ChecksCard({
                                     </span>
                                     {check.label}
                                 </p>
+                                {check.dates && <p className="check-figures">{check.dates}</p>}
                                 <p className="check-figures">
                                     {check.status === 'unknown' ? (
                                         reasonText(t as unknown as Parameters<typeof reasonText>[0], check)
@@ -161,7 +162,16 @@ export function ChecksCard({
  * The status pill: the worst state of a set of checks,
  * with its icon and words ("1 check failing"), linking to the checks card.
  */
-export function StatusPill({ checks, href }: { checks: readonly Pick<CheckResult, 'status'>[]; href?: string }) {
+export function StatusPill({
+    checks,
+    href,
+    otherDates = false,
+}: {
+    checks: readonly Pick<CheckResult, 'status'>[];
+    href?: string;
+    /** One of them covers other dates than the ones shown: passing, they say nothing of these. */
+    otherDates?: boolean;
+}) {
     const { t } = useTranslation(['blocks']);
     if (!useBlockWords()) {
         return null;
@@ -170,7 +180,11 @@ export function StatusPill({ checks, href }: { checks: readonly Pick<CheckResult
     // No checks yet is neither passing nor failing.
     const Icon = status ? ICONS[status] : CircleDashed;
     const count = checks.filter((check) => check.status === status).length;
-    const text = status ? t('blocks:pill.status', { context: status, count }) : t('blocks:checks.none');
+    const text = !status
+        ? t('blocks:checks.none')
+        : status === 'pass' && otherDates
+          ? t('blocks:pill.own-dates')
+          : t('blocks:pill.status', { context: status, count });
     const body = (
         <>
             <Icon aria-hidden="true" />
