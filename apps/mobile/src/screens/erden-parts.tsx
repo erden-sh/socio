@@ -51,9 +51,11 @@ export function useErdenCopy<T>(name: string, pick: (copies: ErdenProjectCopies)
     const hold = () => ({ erdenProjects, name, item: pick(erdenProjects) ?? NOTHING });
     // A copy the store dropped answers nothing more: reading again starts with the store's new one. Only
     // then: a new one for each drop would ask for what is gone again and again.
-    const [held, setHeld] = useState(hold);
-    if (held.erdenProjects !== erdenProjects || held.name !== name) {
-        setHeld(hold());
+    const [last, setHeld] = useState(hold);
+    // Another name's copy from this very render on: what a caller keeps of the one before would be taken for it.
+    const held = last.erdenProjects === erdenProjects && last.name === name ? last : hold();
+    if (held !== last) {
+        setHeld(held);
     }
     const item: BoundedItem<T> = held.item;
     useEffect(() => item.use(), [item]);
