@@ -184,7 +184,14 @@ export const validateMetricDashboardBody = validateDashboardBody.extend({
 export const previewBlockBody = z
     .object({
         definition: z
-            .object({ blocks: z.record(z.string(), z.unknown()).refine((all) => Object.keys(all).length === 1) })
+            .object({
+                blocks: z.record(z.string(), z.unknown()).refine((all) => {
+                    const [block, ...others] = Object.values(all);
+                    return !others.length && isObject(block) && isMetricQuery(block.query);
+                }),
+                // Only its metrics are read for it.
+                sources: z.object({}).strict(),
+            })
             .loose()
             .refine((def) => !Object.hasOwn(def, 'checks')),
         params: paramValues.optional(),
