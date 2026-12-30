@@ -64,6 +64,60 @@ function render(custom: CustomWindowRow) {
     };
 }
 
+describe('a Dates window, rendered', () => {
+    it('names From and To, says each date as one, and can’t be cleared', () => {
+        const chosen: ParamValue[] = [];
+        const custom: CustomWindowRow = { kind: 'dates', from: '2026-11-30', to: '2026-12-29' };
+        let renderer: ReactTestRenderer | undefined;
+        act(() => {
+            renderer = create(h(CustomWindow, { name: 'span', custom, choose: (_, value) => chosen.push(value) }));
+        });
+        rendered.push(renderer!);
+        const fields = renderer!.root.findAll((node) => String(node.type) === 'DateField').map((node) => node.props);
+        expect(fields.map(({ label, text, required }) => [JSON.parse(label).key, text, required])).toEqual([
+            ['app.dashboards:window.from', 'Nov 30, 2026', true],
+            ['app.dashboards:window.to', 'Dec 29, 2026', true],
+        ]);
+        fields[0]!.onChange('2026-12-01');
+        expect(chosen).toEqual([{ between: ['2026-12-01', '2026-12-29'] }]);
+    });
+
+    it('says why when From is after To, sends nothing until it’s put right, and follows what applies', () => {
+        const chosen: ParamValue[] = [];
+        const drawn = (from: string, to: string) =>
+            h(CustomWindow, {
+                name: 'span',
+                custom: { kind: 'dates', from, to },
+                choose: (_, value) => chosen.push(value),
+            });
+        let renderer: ReactTestRenderer | undefined;
+        act(() => {
+            renderer = create(drawn('2026-11-30', '2026-12-29'));
+        });
+        rendered.push(renderer!);
+        const field = (end: string) =>
+            renderer!.root.find(
+                (node) => String(node.type) === 'DateField' && node.props.testID === `dashboard-param-span-${end}`,
+            ).props;
+        const said = () =>
+            renderer!.root
+                .findAll(
+                    (node) => String(node.type) === 'Text' && node.props.testID === 'dashboard-param-span-backwards',
+                )
+                .map((node) => JSON.parse(node.props.children).key);
+        expect(said()).toEqual([]);
+        act(() => field('from').onChange('2026-12-31'));
+        // The date picked stays to be seen beside the reason.
+        expect([field('from').value, said(), chosen]).toEqual(['2026-12-31', ['dashboards:range.backwards'], []]);
+        act(() => field('to').onChange('2027-01-05'));
+        expect([said(), chosen]).toEqual([[], [{ between: ['2026-12-31', '2027-01-05'] }]]);
+        // Those dates couldn't be loaded: the ones that apply are back.
+        act(() => renderer!.update(drawn('2026-12-31', '2027-01-05')));
+        act(() => renderer!.update(drawn('2026-11-30', '2026-12-29')));
+        expect([field('from').value, field('to').value]).toEqual(['2026-11-30', '2026-12-29']);
+    });
+});
+
 describe('a Last… window, rendered', () => {
     it('sends the count being typed with the unit tapped, for every unit', () => {
         for (const unit of RELATIVE_UNITS) {
