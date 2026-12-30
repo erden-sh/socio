@@ -75,9 +75,11 @@ export async function filesWithWord(
     files: Record<string, string>,
     word: WriteErdenWordBody,
     languages: readonly string[],
+    /** The files in the revision the `word` names. */
+    seen: Record<string, string>,
     options: ReadOptions = {},
 ): Promise<WordsWritten> {
-    const read = await saves(() => ask<WordsWritten>({ files, word, languages }, options));
+    const read = await saves(() => ask<WordsWritten>({ files, word, languages, seen }, options));
     return 'answer' in read ? read.answer : { refused: 'unsure', file: read.at };
 }
 

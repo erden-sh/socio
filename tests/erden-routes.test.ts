@@ -37,7 +37,7 @@ const everyRoute = (id: string) =>
         [
             `${AT}/${id}/words`,
             'PUT',
-            { iri: 'https://example.com/words#Product', label: { was: null, now: 'product' } },
+            { revision: 1, iri: 'https://example.com/words#Product', label: { was: null, now: 'product' } },
         ],
         [`${AT}/${id}/check`, 'POST', {}],
         [`${AT}/${id}/archive`, 'POST', { baseRevision: 1 }],
@@ -269,9 +269,9 @@ it('changes a word in the language of whoever reads it, and answers the new save
 :Pen a rdfs:Class ; rdfs:label "pen"@en ; rdfs:comment "Writes."@en .
 `;
     const { id } = await json<ErdenProject>(w.alice(AT, 'POST', { ...NEW, files: { 'words.ttl': file } }), 201);
-    const { words } = await json<ErdenProjectWords>(w.alice(`${AT}/${id}/words`));
+    const { words, revision } = await json<ErdenProjectWords>(w.alice(`${AT}/${id}/words`));
     const [{ iri, meaning } = {}] = words!.words;
-    const change = { iri, meaning: { was: meaning, now: 'Writes,\r\n"well".' } };
+    const change = { revision, iri, meaning: { was: meaning, now: 'Writes,\r\n"well".' } };
     expect(await json(w.alice(`${AT}/${id}/words`, 'PUT', change))).toMatchObject({
         revision: 2,
         latestRevision: 2,
@@ -279,7 +279,12 @@ it('changes a word in the language of whoever reads it, and answers the new save
     });
     const again = await json<object>(w.alice(`${AT}/${id}/words`, 'PUT', change), 409);
     expect(readApiErrorBody(again)?.code).toBe('erden.word_changed');
-    for (const wrong of [{}, { iri, meaning: { was: null, now: ' ' } }, { iri, meaning: { now: 'x' } }]) {
+    for (const wrong of [
+        {},
+        { revision, iri, meaning: { was: null, now: ' ' } },
+        { revision, iri, meaning: { now: 'x' } },
+        { iri, meaning: { was: null, now: 'x' } },
+    ]) {
         await json(w.alice(`${AT}/${id}/words`, 'PUT', wrong), 400);
     }
 });

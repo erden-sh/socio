@@ -280,10 +280,11 @@ export class ErdenProjects {
     ): Promise<ErdenProject> {
         await this.found(id);
         this.editor(userId);
+        const { files: seen } = await this.read(userId, id, word.revision);
         this.countSave(userId);
         for (let tries = 1; ; tries++) {
             const { revision, files } = await this.read(userId, id);
-            const written = await filesWithWord(files, word, languages).catch(readerBusy);
+            const written = await filesWithWord(files, word, languages, seen).catch(readerBusy);
             if ('refused' in written) {
                 throw written.refused === 'changed'
                     ? new ErdenProjectError(

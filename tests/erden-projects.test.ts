@@ -468,7 +468,8 @@ const PENS = `@prefix : <https://example.com/words#> .
 :Pen rdfs:label "pen" ; rdfs:comment "Writes." . # Ada
 :Ink rdfs:label "ink" ; rdfs:comment "Flows." .
 `;
-const meaning = (name: string, was: string, now: string) => ({
+const meaning = (name: string, was: string, now: string, revision = 1) => ({
+    revision,
     iri: `https://example.com/words#${name}`,
     meaning: { was: { text: was }, now },
 });
@@ -492,15 +493,29 @@ it('saves a changed meaning on top of what others changed, unless they changed t
         '409 erden.word_changed',
     );
     // The same text again is no save.
-    expect((await service.writeWord('ada', id, meaning('Pen', 'Writes well.', 'Writes well.'), ['en'])).revision).toBe(
-        revision,
-    );
+    expect(
+        (await service.writeWord('ada', id, meaning('Pen', 'Writes well.', 'Writes well.', revision), ['en'])).revision,
+    ).toBe(revision);
     await save(id, { baseRevision: revision, files: { 'a.ttl': `${files['a.ttl']}:Pen rdfs:comment "Draws." .\n` } });
-    const unsure = service.writeWord('ada', id, meaning('Pen', 'Writes well.', 'Writes.'), ['en']);
+    const unsure = service.writeWord('ada', id, meaning('Pen', 'Writes well.', 'Writes.', revision), ['en']);
     await expect(unsure).rejects.toMatchObject({
         code: 'erden.word_in_files',
         extra: { params: { file: 'a.ttl', line: 3 } },
     });
+});
+
+it('changes a text only in the file it was in at the revision that was read', async () => {
+    const { service, create, save } = world();
+    const copies = { 'a.ttl': PENS, 'b.ttl': PENS };
+    const { id } = await create('alice', { files: copies });
+    await save(id, { baseRevision: 1, files: { 'a.ttl': null } });
+    const change = (revision: number) =>
+        service.writeWord('alice', id, meaning('Pen', 'Writes.', 'Draws.', revision), ['en']);
+    expect(await refusal(change(1))).toBe('409 erden.word_changed');
+    expect(await refusal(change(3))).toBe('404 erden.not_found');
+    expect((await service.read('alice', id)).files).toEqual({ 'b.ttl': PENS });
+    // Read again, it is the other file's that shows.
+    expect((await change(2)).files).toEqual({ 'b.ttl': PENS.replace('Writes.', 'Draws.') });
 });
 
 it('changes a word for admins, in a project in use, a few times a minute, and says when it goes on', async () => {
