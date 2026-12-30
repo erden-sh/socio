@@ -4,12 +4,13 @@
  * most points a named step gives over a range the reader chose. It runs, and
  * isn't saved yet.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { sqliteData } from '@socio/data/open';
-import type { UnsavedRunResponse } from '@socio/shared/dashboards/api';
+import { dashboardDetailBody, type UnsavedRunResponse } from '@socio/shared/dashboards/api';
 import { chartModel, chartX } from '@socio/shared/dashboards/blocks';
 import { checkDashboardDefinition, readDashboardDefinition } from '@socio/shared/dashboards/definition';
+import { dashboardExplainBody } from '@socio/shared/dashboards/explain';
 import { autoStep } from '@socio/shared/dashboards/steps';
 import { addDays, bucketsOf } from '@socio/shared/dataset-query/dates';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
@@ -22,6 +23,7 @@ import { flowMetric, metricsWorld, published, ratioMetric, refundsMetric } from 
 type Json = Record<string, unknown>;
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
+    vi.useRealTimers();
     for (const fn of cleanup.splice(0).reverse()) {
         await fn();
     }
@@ -41,7 +43,7 @@ const PAYMENTS = [
     payment('p2', '2026-01-06', 500),
     payment('p3', '2026-03-20', 300),
 ];
-async function fixture(rows = PAYMENTS) {
+async function fixture(rows = PAYMENTS, zone = 'UTC') {
     const f = await metricsWorld(cleanup, rows);
     const dashboards: Dashboards = new Dashboards({
         repo: new SqliteDashboards(sqliteData(f.db)),
@@ -55,7 +57,7 @@ async function fixture(rows = PAYMENTS) {
             publishWith: (...asked) => f.service.publishWith(...asked),
             publishProblems: (...asked) => f.service.publishProblems(...asked),
         },
-        workspaceTimeZone: () => 'UTC',
+        workspaceTimeZone: () => zone,
     });
     const table = { source: 'pay', measures: [{ name: 'sum', op: 'sum', field: 'amount_cents' }] };
     const plain = (bucket: string, window: unknown = RANGE): Json => ({
@@ -315,6 +317,178 @@ describe('a block that says "auto"', () => {
             expect(refused.extra?.problems.map(({ path, code }) => `${path} ${code}`)).toEqual(problems);
         }
     });
+});
+
+/** `block` of a dashboard as Alice's, though a save might refuse it yet. */
+async function stored(f: Awaited<ReturnType<typeof fixture>>, block: Json) {
+    const named = { timeZone: 'workspace', metrics: { gross_sales: { version: 1 } } };
+    const plain = {
+        type: 'bar',
+        title: 'T',
+        query: { metric: 'gross_sales', window: 'this_month', bucket: 'month' },
+        xLabel: 'When',
+        series: [{ column: 'gross_sales', label: 'Sales' }],
+    };
+    const { dashboard } = await f.dashboards.create('alice', { definition: f.definition({ one: plain }, named) });
+    f.db
+        .prepare('UPDATE dashboards SET definition = ? WHERE id = ?')
+        .run(JSON.stringify(f.definition({ one: block }, named)), dashboard.id);
+    const { id } = dashboard;
+    const row = (key: string) => JSON.stringify([key]);
+    return {
+        run: () => f.dashboards.run('alice', id, {}),
+        explained: async (more: Json) =>
+            (await f.dashboards.explain('alice', id, { block: 'one', metric: 'gross_sales', params: {}, ...more }))
+                .answer,
+        rows: async (more: Json) =>
+            (await f.dashboards.explainRows('alice', id, { block: 'one', metric: 'gross_sales', params: {}, ...more }))
+                .answer,
+        opened: async (key: string, at?: number) => {
+            const asked = { block: 'one', row: row(key), params: {}, ...(at ? { at } : {}) };
+            const { answer } = await f.dashboards.detail('alice', id, asked);
+            return resultOf({ blocks: { one: answer } } as unknown as UnsavedRunResponse).totals;
+        },
+        row,
+    };
+}
+const salesTable = (query: Json, detail: Json) => ({
+    type: 'table',
+    title: 'T',
+    query: { metric: 'gross_sales', ...query },
+    label: { column: 'time', label: 'When' },
+    columns: [{ column: 'gross_sales', label: 'Sales' }],
+    detail: { query: { metric: 'gross_sales', groupBy: ['region'], ...detail } },
+});
+const clock = (time: string) => vi.setSystemTime(Date.parse(time));
+
+it('explains a bar, and opens a row, by the step they were drawn with, though it would be another by now', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-01-31T12:00:00Z') });
+    const f = await fixture([payment('a', '2026-01-19', 100), payment('b', '2026-01-21', 40)]);
+    await published(f, flowMetric(f.sales));
+    const window = 'this_quarter';
+    const page = await stored(f, salesTable({ window, bucket: 'auto' }, { window }));
+    const drawn = await page.run();
+    expect(resultOf(drawn).step).toBe('day');
+    // On February 1 this quarter has 32 days, and that Monday starts a week.
+    clock('2026-02-01T12:00:00Z');
+    expect(resultOf(await page.run()).step).toBe('week');
+    const row = page.row('2026-01-19');
+    const { at } = drawn;
+    expect(await page.explained({ row, at })).toMatchObject({ value: 100, range: { to: '2026-01-19' } });
+    expect(await page.explained({ row })).toMatchObject({ value: 140, range: { to: '2026-01-25' } });
+    expect(await page.rows({ row, at })).toMatchObject({ status: 'ok', total: { rows: 1 } });
+    expect(await page.opened('2026-01-19', at)).toEqual({ gross_sales: 100 });
+    expect(await page.opened('2026-01-19')).toEqual({ gross_sales: 140 });
+});
+
+it.each([
+    { zone: 'UTC', drawnAt: '2026-01-31T12:00:00Z', before: '2026-01-31T23:50:00Z', after: '2026-02-01T00:10:00Z' },
+    // The server's day has changed when it is drawn, the workspace's hasn't.
+    {
+        zone: 'America/New_York',
+        drawnAt: '2026-02-01T03:00:00Z',
+        before: '2026-02-01T04:50:00Z',
+        after: '2026-02-01T05:10:00Z',
+    },
+    // And the other way around.
+    {
+        zone: 'Asia/Tokyo',
+        drawnAt: '2026-01-31T03:00:00Z',
+        before: '2026-01-31T14:50:00Z',
+        after: '2026-01-31T15:10:00Z',
+    },
+])('explains a bar over the dates on the screen after midnight in $zone', async (times) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse(times.drawnAt) });
+    // 30 days to January 31 start on the 2nd, a Friday: one of these is in the week's first bar, and a day later isn't.
+    const f = await fixture(
+        [payment('a', '2026-01-02', 100), payment('b', '2026-01-04', 40), payment('c', '2025-01-03', 7)],
+        times.zone,
+    );
+    await published(f, flowMetric(f.sales));
+    const window = { last_n: { count: 30, unit: 'day' } };
+    // Compared by a rule of its own: a year back, not a number of days.
+    const page = await stored(f, salesTable({ window, bucket: 'week' }, { window: 'ytd', compare: 'previous' }));
+    const drawn = await page.run();
+    const { at } = drawn;
+    expect(resultOf(drawn).window).toMatchObject({ from: '2026-01-02', to: '2026-01-31' });
+    expect(resultOf(drawn).rows[0]!.values).toMatchObject({ gross_sales: 140 });
+    const row = page.row('2025-12-29');
+    clock(times.before);
+    expect(await page.explained({ row })).toMatchObject({ value: 140 });
+    expect(await page.explained({ row, at })).toMatchObject({ value: 140 });
+    clock(times.after);
+    // Turn by turn: an answer kept for one day is never the other's.
+    for (let turn = 0; turn < 2; turn++) {
+        expect(await page.explained({ row, at })).toMatchObject({
+            value: 140,
+            range: { from: '2026-01-02', to: '2026-01-04' },
+        });
+        expect(await page.explained({ row })).toMatchObject({
+            value: 40,
+            range: { from: '2026-01-03', to: '2026-01-04' },
+        });
+    }
+    expect(await page.explained({ at })).toMatchObject({ value: 140, range: { from: '2026-01-02', to: '2026-01-31' } });
+    expect(await page.opened('2025-12-29', at)).toEqual({ gross_sales: 140, 'gross_sales:previous': 7 });
+});
+
+it('reads a relative filter as of when the figure was drawn', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-01-31T13:00:00Z') });
+    const f = await fixture([payment('a', '2026-01-31', 100)]);
+    await published(f, flowMetric(f.sales, 'gross_sales', { dimensions: ['paid_on'] }));
+    const filter = { field: 'paid_on', op: 'within', value: { relative: 'past', count: 1, unit: 'day' } };
+    const page = await stored(f, {
+        type: 'tiles',
+        title: 'T',
+        query: { metric: 'gross_sales', window: 'this_month', filter },
+        tiles: [{ measure: 'gross_sales', label: 'Sales' }],
+    });
+    const drawn = await page.run();
+    expect(resultOf(drawn).totals).toEqual({ gross_sales: 100 });
+    clock('2026-02-01T13:00:00Z');
+    expect(await page.explained({ at: drawn.at })).toMatchObject({ value: 100 });
+    expect(await page.rows({ at: drawn.at })).toMatchObject({ status: 'ok', total: { rows: 1 } });
+});
+
+it('opens a row of a month that was over by the day it was drawn, not by the first with those dates', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-02-27T12:00:00Z') });
+    const f = await fixture([payment('a', '2026-01-20', 100), payment('b', '2026-02-10', 40)]);
+    await published(f, flowMetric(f.sales, 'gross_sales', { dimensions: ['region'] }));
+    const table = salesTable({ window: 'previous_month', groupBy: ['region'] }, { window: 'ytd' });
+    const page = await stored(f, { ...table, label: { column: 'region', label: 'Region' } });
+    const drawn = await page.run();
+    const key = resultOf(drawn).rows[0]!.values.region as string;
+    expect(await page.opened(key)).toEqual({ gross_sales: 140 });
+    clock('2026-03-01T12:00:00Z');
+    expect(await page.opened(key, drawn.at)).toEqual({ gross_sales: 140 });
+});
+
+it('goes back a week at most, and to no moment still to come', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-01-31T12:00:00Z') });
+    const f = await fixture([payment('a', '2026-01-19', 100)]);
+    await published(f, flowMetric(f.sales));
+    const page = await stored(f, salesTable({ window: 'this_month', bucket: 'month' }, { window: 'this_month' }));
+    const now = Date.now();
+    const refused = { status: 409, code: 'dashboards.drawn_too_long_ago' };
+    const week = 7 * 86_400_000;
+    // Within a minute, another clock is only a little ahead.
+    for (const at of [now - week, now, now + 60_000]) {
+        expect(await page.explained({ at })).toMatchObject({ status: 'ok' });
+    }
+    for (const at of [now - week - 1, now + 60_001]) {
+        await expect(page.explained({ at })).rejects.toMatchObject(refused);
+        await expect(page.rows({ at })).rejects.toMatchObject(refused);
+        await expect(page.opened('2026-01-01', at)).rejects.toMatchObject(refused);
+    }
+    for (const [schema, asked] of [
+        [dashboardExplainBody, { block: 'one', metric: 'gross_sales' }],
+        [dashboardDetailBody, { block: 'one', row: '["a"]' }],
+    ] as const) {
+        expect(schema.safeParse({ ...asked, at: now }).success).toBe(true);
+        for (const more of [{ at: 0 }, { at: -1 }, { at: 1.5 }, { at: '2026-01-31' }, { at: now, step: 'day' }]) {
+            expect(schema.safeParse({ ...asked, ...more }).success).toBe(false);
+        }
+    }
 });
 
 it('asks for a shorter range where a named step gives more than 400 points over the one chosen, and only there', async () => {
