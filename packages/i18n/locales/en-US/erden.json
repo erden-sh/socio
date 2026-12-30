@@ -71,6 +71,23 @@
         "more-rules_one": "{{count, number}} more rule is in the files.",
         "more-rules_other": "{{count, number}} more rules are in the files."
     },
+    "edit": {
+        "someone": "Someone"
+    },
+    "both": {
+        "title": "{{who}} saved this project while you were editing.",
+        "title-at": "{{who}} saved this project at <time/>, while you were editing.",
+        "changed": "You both changed {{file}}. Which one should stay?",
+        "theirs-removed": "{{who}} removed {{file}}, which you changed. What should stay?",
+        "mine-removed": "{{who}} changed {{file}}, which you removed. What should stay?",
+        "keep": "Keep mine",
+        "take": "Take {{name}}’s",
+        "take-theirs": "Take theirs",
+        "see": "See {{name}}’s",
+        "see-theirs": "See theirs",
+        "others_one": "The change to {{files}} is kept either way.",
+        "others_other": "The changes to {{files}} are kept either way."
+    },
     "problems": {
         "check_failed": "Erden found a problem and didn’t say more.",
         "class_undeclared": "This rule is about “{{name}}”, which nothing here declares.",
