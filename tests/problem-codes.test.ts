@@ -114,7 +114,9 @@ function codesIn(files: readonly string[]): Set<string> {
             }
         }
         // Codes a table maps to, and the one for the rest.
-        for (const [table] of text.matchAll(/^(?:export )?const (?:CODES|FIELDS|shapeCode|DRAFT_UNIT_CHANGED)\b[^]*?;$/gm)) {
+        for (const [table] of text.matchAll(
+            /^(?:export )?const (?:CODES|FIELDS|shapeCode|DRAFT_UNIT_CHANGED)\b[^]*?;$/gm,
+        )) {
             for (const literal of table.matchAll(/'([a-z]+(?:_[a-z]+)+)'/g)) {
                 codes.add(literal[1]!);
             }

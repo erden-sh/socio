@@ -992,14 +992,14 @@ describe('where others see it', () => {
 
         it('says what is wrong with a draft whose table changed since, and to save it again where nothing is', async () => {
             const { f, review } = await drafted();
-            const declare = (kind: string, revision: number, settings?: Json) =>
-                f.declare(f.ledger, 'amount_cents', { kind, ...(settings ? { settings } : {}) }, revision);
+            const declare = (kind: string, revision: number, settings: Json = {}) =>
+                f.declare(f.ledger, 'amount_cents', { kind, settings }, revision);
             const found = async () => {
                 const { problems = [] } = await review();
                 problems.forEach(worded);
                 return problems.map(({ path, code, params }) => ({ path, code, params }));
             };
-            await declare('percent', 1);
+            await declare('number', 1);
             expect(await found()).toEqual([
                 {
                     path: '$.metrics.refund_rate',
@@ -1008,23 +1008,20 @@ describe('where others see it', () => {
                 },
                 {
                     path: '$.metrics.refunds',
-                    code: 'percent_sum',
-                    params: { field: 'amount_cents', label: 'Refunds' },
+                    code: 'basis_not_money',
+                    params: { label: 'Refunds' },
                 },
             ]);
-            // Dollars in whole amounts now, for cents: another currency than the other part's is a problem of the two.
+            // Euros now, beside the other part's dollars.
             await declare('currency', 2, { currency: 'EUR', minorUnits: true });
             expect(await found()).toMatchObject([{ path: '$.metrics.refund_rate', code: 'ratio_currencies' }]);
-            // Alone, it only has another unit.
-            const alone = await create(f, over('gross_sales'));
-            await f.declare(
-                f.sales,
-                'amount_cents',
-                { kind: 'currency', settings: { currency: 'EUR', minorUnits: true } },
-                1,
-            );
-            expect((await f.dashboards.review('alice', alone.dashboard.id)).problems).toMatchObject([
-                { code: 'metric_unit_changed' },
+            // Alone, euros are as good as dollars, but not what was saved.
+            const alone = await create(f, plain(f.sales));
+            await declare('currency', 3, { currency: 'USD', minorUnits: true });
+            const { dashboard: refundsOnly } = await update(f, alone, over('refunds'));
+            await declare('currency', 4, { currency: 'EUR', minorUnits: true });
+            expect((await f.dashboards.review('alice', refundsOnly.id)).problems).toMatchObject([
+                { path: '$.metrics.refunds', code: 'metric_draft_unit_changed', params: { label: 'Refunds' } },
             ]);
         });
 
