@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 
 import type { ReviewedMetric, ReviewedPart } from '@socio/shared/dashboards/api';
+import { metricQueries, queryMetrics } from '@socio/shared/dashboards/metric-refs';
 import { uniqueProblems } from '@socio/shared/dashboards/resolve';
 import type { SpecProblem } from '@socio/shared/dataset-query/spec';
 import type { MetricProblem } from '@socio/shared/metrics/api';
@@ -80,7 +81,8 @@ export function fingerprint(
 
 /**
  * `refused` with the `exact` problems of its metrics in place of what a save says for want of them: that a draft's
- * unit changed, and what a block's query, worked out from the metric, has against the table.
+ * unit changed, and what a block's query, worked out from the metric, has against the table. That one doesn't say
+ * which of its query's metrics it is about: it stays unless each of them has its own, said twice rather than not.
  */
 export function withExact(
     refused: readonly SpecProblem[],
@@ -88,17 +90,15 @@ export function withExact(
     definition: unknown,
 ): SpecProblem[] {
     const known = new Set(exact.map(({ path }) => path));
-    const { blocks = {} } = definition as {
-        blocks?: Record<string, { query?: { metric?: string; metrics?: string[] } }>;
-    };
+    const queries = metricQueries((definition as { blocks?: unknown } | null)?.blocks);
     const isKnown = ({ code, path }: SpecProblem) => {
         if (code === DRAFT_UNIT_CHANGED) {
             return known.has(path);
         }
-        const [, block, i] = /^\$\.blocks\.([^.[]+)\..*\bmetrics?(?:\[(\d+)\])?$/.exec(path) ?? [];
-        const { metric, metrics = [] } = blocks[block ?? '']?.query ?? {};
-        const names = metric !== undefined ? [metric] : i === undefined ? metrics : metrics.slice(+i, +i + 1);
-        return code === undefined && names.some((name) => known.has(`$.metrics.${name}`));
+        const read = queries.find(({ path: at }) =>
+            ['metric', 'metrics'].some((field) => path === `$.${at.join('.')}.${field}`),
+        );
+        return code === undefined && !!read && queryMetrics(read.query).every((one) => known.has(`$.metrics.${one}`));
     };
     return uniqueProblems([...refused.filter((problem) => !isKnown(problem)), ...exact]);
 }

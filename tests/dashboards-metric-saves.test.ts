@@ -1084,6 +1084,45 @@ describe('where others see it', () => {
             ]);
         });
 
+        it('hides nothing of one metric behind what is said of another, in a table, its detail or one query', async () => {
+            /** Two metrics whose dates stop being dates: `gross_sales` published, `refunds` a draft. */
+            const found = async (blocks: Json, broken: { draft?: true; live?: true }) => {
+                const f = await fixture();
+                for (const id of [f.sales, f.ledger]) {
+                    await f.declare(id, 'id', { kind: 'date', settings: {} });
+                }
+                const time = { field: 'id' };
+                await published(f, flow(f.sales, 'gross_sales', { time }));
+                await make(f, { ...refunds(f.ledger), time });
+                const board = dashboard(blocks, { metrics: { gross_sales: { version: 1 }, refunds: { version: 1 } } });
+                const { dashboard: made } = await create(f, board);
+                for (const id of [...(broken.live ? [f.sales] : []), ...(broken.draft ? [f.ledger] : [])]) {
+                    await f.declare(id, 'id', { kind: 'text', settings: {} }, 1);
+                }
+                const { problems = [] } = await f.dashboards.review('alice', made.id);
+                problems.forEach(worded);
+                return problems.map(({ path, code }) => (code ? `${path} ${code}` : path));
+            };
+            const window = 'this_month';
+            const table = (metric: string, detail: string) => ({
+                ...{ type: 'table', title: 'By region' },
+                query: { metric, window, groupBy: ['region'] },
+                label: { column: 'region', label: 'Region' },
+                columns: [{ column: metric }],
+                detail: { query: { metric: detail, window, bucket: 'month' } },
+            });
+            const draft = '$.metrics.refunds time_unfit';
+            // A sound table, and a broken draft in its detail: once, by name.
+            expect(await found({ one: table('gross_sales', 'refunds') }, { draft: true })).toEqual([draft]);
+            // Both broken: the published one has only what its query says.
+            expect(await found({ one: table('refunds', 'gross_sales') }, { draft: true, live: true })).toEqual([
+                '$.blocks.one.detail.query.metric',
+                draft,
+            ]);
+            const together = { one: tiles({ metrics: ['gross_sales', 'refunds'], window }, 'gross_sales') };
+            expect(await found(together, { draft: true, live: true })).toEqual(['$.blocks.one.query.metrics', draft]);
+        });
+
         it('publishes nothing that Erden refuses or is too busy to check', async () => {
             const { f, review, publish, statuses } = await drafted();
             const seen = await review();
