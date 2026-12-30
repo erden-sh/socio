@@ -529,6 +529,7 @@ describe('the blocks', () => {
             name: 'map',
             title: 'Orders on a map',
             kept: null,
+            dates: null,
             description: null,
             kind: 'unsupported',
         });

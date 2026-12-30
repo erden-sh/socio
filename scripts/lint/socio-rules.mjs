@@ -85,6 +85,14 @@ const UNSUPPORTED_METHODS = new Map([
     ['toSorted', 'Hermes does not implement Array#toSorted. Copy the array first: [...array].sort(...).'],
     ['toReversed', 'Hermes does not implement Array#toReversed. Copy the array first: [...array].reverse().'],
     [
+        'formatRange',
+        'Hermes does not implement Intl.DateTimeFormat#formatRange. For two dates, use daysText from shared’s locale.ts.',
+    ],
+    [
+        'formatRangeToParts',
+        'Hermes does not implement Intl.DateTimeFormat#formatRangeToParts. Format each date on its own.',
+    ],
+    [
         'toSpliced',
         'Hermes does not implement Array#toSpliced. Copy the array first: const copy = [...array]; copy.splice(...); use copy.',
     ],
