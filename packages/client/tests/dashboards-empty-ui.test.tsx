@@ -1,0 +1,177 @@
+// @vitest-environment jsdom
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+
+import { DashboardBlocks } from '@socio/plugin-ui/blocks';
+import type { DashboardRunResponse } from '@socio/shared/dashboards/api';
+import type { ReadDefinition } from '@socio/shared/dashboards/definition';
+import type { EmptyReason, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
+
+// Figures that aren't there say why, on every kind of block that shows one, and
+// what those shown leave out is said once under them.
+
+declare global {
+    var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+
+let root: Root | undefined;
+let host: HTMLDivElement;
+beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    host = document.createElement('div');
+    document.body.append(host);
+});
+afterEach(() => {
+    act(() => root?.unmount());
+    root = undefined;
+    host.remove();
+});
+function render(node: ReactNode) {
+    root ??= createRoot(host);
+    act(() => root!.render(<main>{node}</main>));
+}
+
+const measure = (name: string, more: Partial<SpecColumn> = {}): SpecColumn => ({
+    ...{ name, measure: name, kind: 'number', role: 'measure' },
+    ...more,
+});
+const COLUMNS: SpecColumn[] = [
+    { name: 'month', kind: 'date', role: 'time' },
+    measure('net'),
+    measure('rate'),
+    measure('net:previous', { window: 'previous' }),
+];
+const answer = (rows: SpecRow[], more: Partial<SpecResult> = {}): SpecResult => ({
+    ...{ engine: 'sqlite', columns: COLUMNS, rows, totals: null, truncated: false, timeZone: 'UTC' },
+    ...{ today: '2026-12-10', sourceRange: { from: null, to: null }, at: 1, cached: false },
+    window: { label: 'between', from: '2026-12-01', to: '2026-12-10', partial: true },
+    ...more,
+});
+const query = { source: 's', measures: [{ name: 'net', op: 'count' }] };
+const series = [{ column: 'net', label: 'Net sales' }];
+const columns = [...series, { column: 'rate', label: 'Refund rate' }];
+const BLOCKS = {
+    tiles: {
+        type: 'tiles',
+        title: 'Totals',
+        query,
+        tiles: columns.map(({ column, label }) => ({ measure: column, label })),
+    },
+    line: { type: 'line', title: 'Chart', query, x: 'month', xLabel: 'Month', bucket: 'month', series },
+    table: {
+        type: 'table',
+        title: 'Table',
+        query,
+        label: { column: 'month', label: 'Month', bucket: 'month' },
+        columns,
+    },
+};
+const show = (name: keyof typeof BLOCKS, result: SpecResult) => {
+    const def = {
+        ...{ schema: 1, title: 'Acme', sources: {} },
+        layout: { rows: [{ blocks: [name] }] },
+        blocks: BLOCKS,
+    };
+    const run = { blocks: { [name]: { status: 'ok', result } }, checks: [], params: {} };
+    render(
+        <DashboardBlocks
+            def={def as unknown as ReadDefinition}
+            run={run as unknown as DashboardRunResponse}
+            loadDetail={() => Promise.reject(new Error('none'))}
+            open={{}}
+            onOpen={() => {}}
+        />,
+    );
+};
+const states = () => [...host.querySelectorAll('.block-state')].map((one) => one.textContent);
+const notes = () => [...host.querySelectorAll('[data-slot="block-recorded"]')].map((note) => note.textContent);
+const month = (n: string, net: number | null, rate: number | null, empty?: Record<string, EmptyReason>): SpecRow => ({
+    values: { month: `2026-${n}-01`, net, rate },
+    ...(empty ? { empty } : {}),
+});
+const none = { totals: { net: null, rate: null }, totalsEmpty: { net: 'no_rows', rate: 'no_rows' } } as const;
+
+it('says on a tile why it has no figure, with the newest row before', () => {
+    const tiles = (more: Partial<SpecResult>) => {
+        show('tiles', answer([], more));
+        return states();
+    };
+    expect(tiles({ ...none, newest: { net: '2026-11-28', rate: null } })).toEqual([
+        'No rows in these dates. The newest row is from Nov 28.',
+        'No rows in these dates. There are no rows before these dates either.',
+    ]);
+    // Another year is said, and what isn't known isn't.
+    expect(tiles({ ...none, newest: { net: '2025-11-28' } })).toEqual([
+        'No rows in these dates. The newest row is from Nov 28, 2025.',
+        'No rows in these dates.',
+    ]);
+    expect(tiles({ ...none, window: undefined as never })).toEqual([
+        'There are no rows yet.',
+        'There are no rows yet.',
+    ]);
+    const why = (net: EmptyReason, rate: EmptyReason) => tiles({ ...none, totalsEmpty: { net, rate } });
+    expect(why('no_amounts', 'no_divisor')).toEqual(['Its rows have no amounts.', 'Nothing to divide by.']);
+    expect(why('cut_short', 'no_level')).toEqual(['Too much to read.', 'No row says how much there is.']);
+    // A zero is a figure, and one whose reason isn't known has none.
+    expect(tiles({ totals: { net: 0, rate: null } })).toEqual(['No figures in this period']);
+    expect(host.querySelector('.tile-value')!.textContent).toBe('0');
+});
+
+it('says on a chart and a table without any row why there is nothing', () => {
+    const newest = { net: '2026-11-03', rate: '2026-11-28' };
+    show('line', answer([], { ...none, newest }));
+    expect(states()).toEqual(['No rows in these dates. The newest row is from Nov 3.']);
+    // Of all it shows, the newest.
+    show('table', answer([], { ...none, newest }));
+    expect(states()).toEqual(['No rows in these dates. The newest row is from Nov 28.']);
+});
+
+it('says under a table which of its figures are missing, and why, each reason once', () => {
+    const rows = [
+        month('09', 5, null, { rate: 'no_divisor' }),
+        month('10', null, null, { net: 'no_amounts', rate: 'no_amounts' }),
+        month('11', 0, 0.5),
+        month('12', null, 0.5, { net: 'no_rows' }),
+    ];
+    show('table', answer(rows, { totals: { net: 5, rate: 0.5 } }));
+    expect(notes()).toEqual([
+        'No figure for Refund rate, Sep 2026: nothing to divide by.',
+        'No figure for Oct 2026: the rows have no amounts.',
+        'No figure for Net sales, Dec 2026: no rows.',
+    ]);
+    // A whole column by its name; and all of them, as of a block without rows.
+    show('table', answer([month('11', 5, null, { rate: 'no_divisor' }), month('12', 5, null, { rate: 'no_divisor' })]));
+    expect(notes()).toEqual(['No figure for Refund rate: nothing to divide by.']);
+    const empty = { net: 'no_rows', rate: 'no_rows' } as const;
+    show('table', answer([month('11', null, null, empty)], { ...none, newest: { net: null, rate: null } }));
+    expect(notes()).toEqual(['No rows in these dates. There are no rows before these dates either.']);
+    show('line', answer([month('10', 3, null), ...['11', '12'].map((n) => month(n, null, null, { net: 'no_rows' }))]));
+    expect(notes()).toEqual(['No figure for Nov 2026 and Dec 2026: no rows.']);
+});
+
+it('says once under a block that rows without an amount aren’t counted', () => {
+    const lacks = (metric: string, rows: number, measure = 'charges') => [{ metric, measure, rows }];
+    const totals = { net: 5, rate: 0.5 };
+    const said = (
+        name: keyof typeof BLOCKS,
+        totalsMissing: SpecResult['totalsMissing'],
+        more: Partial<SpecResult> = {},
+    ) => {
+        show(name, answer([month('11', 5, 0.5)], { totals, totalsMissing, ...more } as Partial<SpecResult>));
+        return notes();
+    };
+    const three = '3 rows have no amount, so they aren’t counted.';
+    // The ratio's part is the other tile's metric: the same rows, once.
+    for (const name of ['tiles', 'table'] as const) {
+        expect(said(name, { net: lacks('net', 3), rate: lacks('net', 3) })).toEqual([three]);
+    }
+    expect(said('line', { net: lacks('net', 1) })).toEqual(['1 row has no amount, so it isn’t counted.']);
+    // One row may lack two amounts: no number then.
+    expect(said('table', { net: [...lacks('net', 3), ...lacks('net', 2, 'refunded')] })).toEqual([
+        'Some rows have no amount, so they aren’t counted.',
+    ]);
+    // Not of a figure that isn't there, nor of the dates it is compared with.
+    expect(said('tiles', { net: lacks('net', 3) }, { totals: { net: null, rate: 1 } })).toEqual([]);
+    expect(said('table', { 'net:previous': lacks('net', 3) })).toEqual([]);
+});

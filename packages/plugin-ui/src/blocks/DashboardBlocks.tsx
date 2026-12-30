@@ -15,6 +15,7 @@ import {
 import { isNotNow, keptNote, keptTime, type KeptNote, type ShownRun } from '@socio/shared/dashboards/kept';
 import { checksOtherDates } from '@socio/shared/dashboards/range';
 import { blockDatesLine, checkDatesLine, tooManyLine } from '@socio/shared/dashboards/range-lines';
+import { missingAmounts } from '@socio/shared/dashboards/recorded-notes';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { dateTimeFormat } from '@socio/shared/locale';
 
@@ -24,7 +25,7 @@ import { ChecksCard, StatusPill } from './Checks';
 import { DataTable } from './DataTable';
 import { ExplainButton, type ExplainRow } from './ExplainButton';
 import { useRangeWords } from './range-words';
-import { RecordedZone } from './Recorded';
+import { RecordedLines, RecordedZone } from './Recorded';
 import { Callout, Notes, TextBlock } from './Text';
 import { Tiles, type TileProps } from './Tiles';
 import './dashboard.css';
@@ -337,6 +338,14 @@ function OneBlock({
             return (
                 <div id={id} className="dashboard-block" data-block={name}>
                     <Tiles label={block.title} tiles={tiles} />
+                    {result && (
+                        <RecordedLines
+                            notes={missingAmounts(
+                                result,
+                                block.tiles.map(({ measure }) => measure),
+                            )}
+                        />
+                    )}
                     {kept}
                 </div>
             );

@@ -1,10 +1,11 @@
 /**
- * What a block says of its levels' past figures (`SpecRow.recorded`): the day one is
- * from when that isn't the last of its dates, or why there is none. As keys of the
+ * What a block says of its figures. Of its levels' past ones (`SpecRow.recorded`): the day one is
+ * from when that isn't the last of its dates, or why there is none. Of any metric's: why it is
+ * empty (`SpecRow.empty`), and that rows without an amount aren't in it (`SpecRow.missing`). As keys of the
  * client's words (`recorded.<key>`) and what fills them, so web and phone say the same.
  */
 import { bucketEnd, bucketStart, type ClosedRange } from '../dataset-query/dates.js';
-import type { RecordedFigures, SpecResult, SpecRow } from '../dataset-query/result.js';
+import type { EmptyReason, RecordedFigures, SpecResult, SpecRow } from '../dataset-query/result.js';
 import { dateTimeFormat, daysText, listFormat } from '../locale.js';
 import { METRIC_SAMPLE_LIMITS, type NotSampled, type SampleNote } from '../metrics/samples.js';
 
@@ -176,9 +177,106 @@ export function notSampledText({ never, why, since, last }: NotSampled, of: Reco
     return last ? text('with-last', { reason: reason(), day: recordedDay(last, today) }) : reason();
 }
 
-/** A tile's own note and that of what it is compared with, over the dates its figure is of. */
+/** The parts of an answer that say why figures are empty, and what those shown leave out. */
+export type FigureReasons = Partial<Pick<SpecResult, 'totalsEmpty' | 'totalsMissing' | 'newest'>>;
+type Reason = Exclude<EmptyReason, 'not_sampled'>;
+/** Why a figure is empty, but for a level's past one, which its own note says (`notSampledText`). */
+const reasonOf = (why: EmptyReason | undefined): Reason | undefined => (why === 'not_sampled' ? undefined : why);
+
+/** Why there is no figure; of one without rows in its dates, with the newest row of these `columns` until then. */
+function emptyText(
+    why: Reason,
+    { newest, today, window }: Pick<SpecResult, 'newest' | 'today'> & Partial<Pick<SpecResult, 'window'>>,
+    columns: readonly string[],
+): RecordedText {
+    if (why !== 'no_rows') {
+        return text(`empty-${why.replaceAll('_', '-')}`);
+    }
+    const reason = text(window ? 'empty-no-rows' : 'empty-no-rows-ever');
+    const days = columns.map((column) => newest?.[column]);
+    if (!window || !days.length || days.includes(undefined)) {
+        return reason;
+    }
+    const last = days
+        .flatMap((day) => day ?? [])
+        .sort()
+        .at(-1);
+    return text('with-newest', {
+        reason,
+        newest: last ? text('newest', { day: recordedDay(last, today, 'short') }) : text('newest-none'),
+    });
+}
+
+/** The one line on the rows that the figures of these `columns` leave out for want of an amount; none when there are none. */
+export function missingAmounts(
+    { totals, totalsMissing }: Pick<SpecResult, 'totals' | 'totalsMissing'>,
+    columns: readonly string[],
+): RecordedText[] {
+    const lacks = new Map(
+        columns
+            .filter((column) => typeof totals?.[column] === 'number')
+            .flatMap((column) => totalsMissing?.[column] ?? [])
+            .map(({ metric, measure, rows }) => [JSON.stringify([metric, measure]), rows]),
+    );
+    const [count] = lacks.values();
+    // One row may lack the amounts of several measures, so their counts don't add up.
+    return count === undefined ? [] : [lacks.size === 1 ? text('no-amount', { count }) : text('no-amount-some')];
+}
+
+/** Why the empty figures of these `columns` are, each reason once and with the figures it is of where it isn't all of them. */
+function emptyReasons(
+    result: Pick<SpecResult, 'rows' | 'today'> & FigureReasons & Partial<Pick<SpecResult, 'window'>>,
+    columns: ReadonlyMap<string, string>,
+    lineNames: readonly string[],
+    /** The total has a row of its own. */
+    totalled: boolean,
+): RecordedText[] {
+    const { rows, totalsEmpty } = result;
+    const all = [...columns.keys()];
+    const lines = rows.length ? rows.map(({ empty }) => empty) : [totalsEmpty];
+    /** By reason: the lines each column is empty in. */
+    const reasons = new Map<Reason, Map<string, number[]>>();
+    const look = (empty: SpecRow['empty'], line: number, only?: ReadonlySet<Reason>) => {
+        for (const column of all) {
+            const why = reasonOf(empty?.[column]);
+            if (why && !only?.has(why)) {
+                const own = reasons.get(why) ?? new Map<string, number[]>();
+                own.set(column, [...(own.get(column) ?? []), line]);
+                reasons.set(why, own);
+            }
+        }
+    };
+    lines.forEach((empty, line) => look(empty, line));
+    if (rows.length && totalled) {
+        // The total is empty as the last of its rows is: named only when it is alone in that.
+        look(totalsEmpty, rows.length, new Set(reasons.keys()));
+    }
+    return [...reasons].map(([why, cells]) => {
+        const has = (column: string, line: number) => !!cells.get(column)?.includes(line);
+        const everyLine = (column: string) => lines.every((_, line) => has(column, line));
+        if (all.every(everyLine)) {
+            return emptyText(why, result, all);
+        }
+        const parts = [
+            ...all.flatMap((column) => (everyLine(column) ? [columns.get(column)!] : [])),
+            ...lineNames.flatMap((name, line): (string | RecordedText)[] =>
+                all.every((column) => has(column, line))
+                    ? [name]
+                    : all.flatMap((column) =>
+                          has(column, line) && !everyLine(column)
+                              ? [text('named', { first: columns.get(column)!, second: name })]
+                              : [],
+                      ),
+            ),
+        ];
+        return text('empty-for', { others: atMost(parts), why: text(`why-${why.replaceAll('_', '-')}`) });
+    });
+}
+
+/** A tile's own note and that of what it is compared with, over the dates its figure is of; and why it has none. */
 export function tileRecorded(
-    result: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'totalsRecorded' | 'window' | 'windows' | 'today'>,
+    result: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'totalsRecorded' | 'window' | 'windows' | 'today'> &
+        Pick<FigureReasons, 'totalsEmpty' | 'newest'>,
     measure: string,
     comparison: string | undefined,
 ): { on?: RecordedText; none?: RecordedText; against?: RecordedText } {
@@ -186,6 +284,8 @@ export function tileRecorded(
         (result.totals && column in result.totals ? result.totalsRecorded : result.rows[0]?.recorded)?.[column];
     const { today, window, windows } = result;
     const own = noteOf(measure);
+    const inTotals = !!result.totals && measure in result.totals;
+    const why = reasonOf((inTotals ? result.totalsEmpty : result.rows[0]?.empty)?.[measure]);
     const before = comparison === undefined ? undefined : noteOf(comparison);
     const label = result.columns.find(({ name }) => name === comparison)?.window;
     const earlier = windows?.find((one) => one.label === label);
@@ -195,7 +295,11 @@ export function tileRecorded(
         text(ofPart ? 'against-uses' : 'against', { day: recordedDay(day, today) });
     return {
         ...(own && 'sampledOn' in own ? { on: onText(own, today) } : {}),
-        ...(own && 'notSampled' in own ? { none: reason(own.notSampled, window) } : {}),
+        ...(own && 'notSampled' in own
+            ? { none: reason(own.notSampled, window) }
+            : why
+              ? { none: emptyText(why, result, [measure]) }
+              : {}),
         ...(before
             ? {
                   against:
@@ -250,6 +354,7 @@ function addUpTo(figures: readonly number[], whole: number): boolean {
 /** The notes under a chart or a table: each reason once, with the columns and rows it is of where it isn't all of them. */
 export function recordedNotes(
     result: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'today'> &
+        FigureReasons &
         Partial<Pick<SpecResult, 'totalsRecorded' | 'ungrouped' | 'window' | 'windows' | 'truncated'>>,
     shown: {
         columns: readonly RecordedColumn[];
@@ -411,6 +516,13 @@ export function recordedNotes(
             ]),
         });
     });
+    /** The figures themselves, without those they are compared with. */
+    const own = new Map(
+        columns.flatMap(({ column, label }) =>
+            result.columns.some(({ name, window }) => name === column && window !== undefined) ? [] : [[column, label]],
+        ),
+    );
+    reasons.push(...emptyReasons(result, own, lineNames, total !== undefined && !!totals));
     /** The columns whose rows, of another day than their total, don't add up to it, where they otherwise would. */
     const apart = columns.filter(({ column, dated }) => {
         const whole = totals?.[column];
@@ -462,6 +574,7 @@ export function recordedNotes(
                   ? [text('total-day')]
                   : [text('total-day-for', { others: named([...apartFrom]) })]),
             ...reasons,
+            ...missingAmounts(result, [...own.keys()]),
         ],
     };
 }

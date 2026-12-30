@@ -64,6 +64,7 @@ import {
     tooManyLine,
 } from '@socio/shared/dashboards/range-lines';
 import {
+    missingAmounts,
     recordedDay,
     recordedNotes,
     type RecordedNotes,
@@ -475,7 +476,7 @@ export interface TileView {
     readonly value: string;
     /** No figure in the period. */
     readonly empty: boolean;
-    /** Why there is none, for a balance's past; null for any other reason. */
+    /** Why there is none; null when that isn't known. */
     readonly none: Words | null;
     /** The day its figure is from, and that of the one it is compared with, where that isn't its period's last. */
     readonly recorded: readonly Words[];
@@ -526,7 +527,7 @@ export interface TableRowView {
 export type DetailView =
     | { readonly kind: 'loading' }
     | { readonly kind: 'failed'; readonly line: Words }
-    /** `lines`: why, for a balance's past; empty for no other reason than that there are no rows. */
+    /** `lines`: why; empty when all that is known is that there are no rows. */
     | { readonly kind: 'empty'; readonly lines: readonly Words[] }
     | {
           readonly kind: 'rows';
@@ -621,6 +622,8 @@ export type BlockView =
           readonly kind: 'tiles';
           readonly state: BlockState | null;
           readonly tiles: readonly TileView[];
+          /** Said once under them all: that rows without an amount aren't in their figures. */
+          readonly recorded: readonly Words[];
       })
     | (Base & {
           readonly kind: 'chart';
@@ -815,11 +818,11 @@ function noteWords(
     return line(key, Object.fromEntries(filled));
 }
 
-/** What is said of a balance's past figures (`recorded-notes.ts`), in the web's words. */
+/** What is said of a block's figures (`recorded-notes.ts`), in the web's words. */
 export const recordedWords = (note: RecordedText): Words =>
     noteWords(note, (key, values) => webBlocks(`recorded.${key}`, values));
 
-/** A chart or table without any row: why, where a balance's past has none, else that there is nothing. */
+/** A chart or table without any row: why, where that is known, else that there is nothing. */
 function emptyState(reasons: readonly RecordedText[]): BlockState {
     const [line, ...more] = reasons.map(recordedWords);
     return { kind: 'empty', line: line ?? dashboards('block.empty'), ...(more.length ? { more } : {}) };
@@ -1131,7 +1134,18 @@ function blockView(
     const timeZone = run?.timeZone ?? 'UTC';
     switch (block.type) {
         case 'tiles':
-            return { ...base, kind: 'tiles', state, tiles: tilesView(block, result, figures, ran) };
+            return {
+                ...base,
+                kind: 'tiles',
+                state,
+                tiles: tilesView(block, result, figures, ran),
+                recorded: result
+                    ? missingAmounts(
+                          result,
+                          block.tiles.map(({ measure }) => measure),
+                      ).map(recordedWords)
+                    : [],
+            };
         case 'bar':
         case 'line':
             return {

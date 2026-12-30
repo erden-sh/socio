@@ -11,7 +11,13 @@ import {
     formatRatio,
     type ChartInput,
 } from '@socio/shared/dashboards/blocks';
-import { recordedDay, recordedNotes, sampledOn, usesDay } from '@socio/shared/dashboards/recorded-notes';
+import {
+    type FigureReasons,
+    recordedDay,
+    recordedNotes,
+    sampledOn,
+    usesDay,
+} from '@socio/shared/dashboards/recorded-notes';
 import type { RecordedFigures, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { listFormat } from '@socio/shared/locale';
 
@@ -27,7 +33,8 @@ export interface ChartBlockProps extends ChartInput {
     /** What the x axis is, for the table's first column and the summary ("Month"). */
     xLabel: string;
     result?: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'truncated' | 'today'> &
-        Partial<Pick<SpecResult, 'totalsRecorded' | 'users' | 'ungrouped' | 'window' | 'windows'>>;
+        Partial<Pick<SpecResult, 'totalsRecorded' | 'users' | 'ungrouped' | 'window' | 'windows'>> &
+        FigureReasons;
     /** Bars: stacked (the default) or side by side. */
     stacked?: boolean;
     /** Instead of the chart: loading, an error, no access, or nothing to show. */

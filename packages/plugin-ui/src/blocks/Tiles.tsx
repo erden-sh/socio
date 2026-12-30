@@ -11,7 +11,7 @@ import {
     tileFigure,
     type Better,
 } from '@socio/shared/dashboards/blocks';
-import { tileRecorded } from '@socio/shared/dashboards/recorded-notes';
+import { type FigureReasons, tileRecorded } from '@socio/shared/dashboards/recorded-notes';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 
 import { BlockState, Mark, useBlockWords, type BlockStatus } from './Block';
@@ -21,7 +21,8 @@ export interface TileProps {
     label: string;
     /** The query's answer, and the measure column the tile shows. */
     result?: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'window'> &
-        Partial<Pick<SpecResult, 'totalsRecorded' | 'windows' | 'today'>>;
+        Partial<Pick<SpecResult, 'totalsRecorded' | 'windows' | 'today'>> &
+        FigureReasons;
     measure: string;
     /** A comparison window's column (`net:previous_year`) and how it reads ("vs previous year"). */
     comparison?: string;
