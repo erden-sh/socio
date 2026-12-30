@@ -201,6 +201,9 @@ export const SQLITE: Dialect = {
     calendar: (name, first, last, bucket, max) =>
         `${name}(c_b, c_i) AS (SELECT ${first}, 0 WHERE ${first} IS NOT NULL UNION ALL SELECT ${nextBucket('c_b', bucket)}, c_i + 1 FROM ${name} WHERE ${nextBucket('c_b', bucket)} <= ${last} LIMIT ${max + 1})`,
     same: (a, b) => `${a} IS ${b}`,
+    // SQLite puts a subquery's expressions wherever its columns are named, and works them out again at each. One
+    // with a LIMIT it leaves whole, and runs row by row beside what reads it.
+    once: (name, select) => `${name} AS NOT MATERIALIZED (${select} LIMIT -1)`,
     real: (x) => `(${x}) * 1.0`,
     total: (op) => op,
     arith: (op, parts) => `(${parts.map((p) => p.sql).join({ add: ' + ', sub: ' - ', mul: ' * ' }[op])})`,
