@@ -22,6 +22,7 @@ const spies = vi.hoisted(() => ({
     copied: vi.fn(async (_: string) => true),
     announced: vi.fn(),
     kept: vi.fn(),
+    pulled: vi.fn((_: () => Promise<void>) => null),
 }));
 let language = 'en-US';
 let copies: Record<string, unknown> = {};
@@ -63,7 +64,7 @@ vi.mock('../../src/screens/jump-list', () => ({
 vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ dispatch: spies.dispatched }) }));
 vi.mock('../../src/ui', () => ({
     ...hosts('AppSymbol', 'Banner', 'Button', 'GroupedCard', 'Screen', 'SegmentedControl', 'Text'),
-    usePullToRefresh: () => null,
+    usePullToRefresh: spies.pulled,
 }));
 vi.mock('../../src/ui/empty-state', () => ({ ...hosts('EmptyState'), useWayBack: () => null }));
 vi.mock('../../src/ui/announce', () => ({ announce: spies.announced }));
@@ -489,6 +490,61 @@ describe('a project', () => {
         act(() => byId('erden-save-3')[0]!.props.onPress());
         expect(byId('erden-earlier')).toHaveLength(0);
         expect(byId('erden-word-0')).toHaveLength(1);
+    });
+
+    it('goes by the saves’ own numbers when the list and the project were not read together', async () => {
+        const listed = (...revisions: number[]) =>
+            read(revisions.map((revision) => ({ revision, savedByName: 'Ada', savedAt: READ_AT })));
+        const older = read(project({ revision: 2, files: { 'old.ttl': ':a a :B .' } }));
+        const held4 = read(project({ revision: 4 }));
+        copies = { project: () => held4, words: () => read(said(WORDS)), saves: () => listed(3, 2), save: () => older };
+        openProject();
+        act(() => byId('erden-parts')[0]!.props.onSelect('saves'));
+        // The list is behind: its first save isn't the newest, and opens as what it is.
+        expect(byId('erden-save-3')[0]!.props.accessibilityLabel).not.toMatch(/Newest/);
+        act(() => byId('erden-save-3')[0]!.props.onPress());
+        expect(byId('erden-earlier')).toHaveLength(1);
+        act(() => byId('erden-parts')[0]!.props.onSelect('files'));
+        expect(textOf(byId('erden-line-1')[0]!)).toBe('1:a a :B .');
+        held4.refresh.mockClear();
+        await act(async () => byId('erden-earlier-back')[0]!.props.onPress());
+        expect(held4.refresh).toHaveBeenCalledTimes(1);
+        act(() => renderer!.unmount());
+
+        // The project is behind: the newest save opens by its number, and isn't called an earlier one.
+        const save = vi.fn(() => read(project({ revision: 5, files: { 'new.ttl': ':c a :D .' } })));
+        copies = { ...copies, saves: () => listed(5, 4), save };
+        openProject();
+        act(() => byId('erden-parts')[0]!.props.onSelect('saves'));
+        expect(byId('erden-save-5')[0]!.props.accessibilityLabel).toMatch(/Newest$/);
+        await act(async () => byId('erden-save-5')[0]!.props.onPress());
+        expect(save).toHaveBeenLastCalledWith('p1', 5);
+        expect(byId('erden-earlier')).toHaveLength(0);
+        act(() => byId('erden-parts')[0]!.props.onSelect('saves'));
+        await act(async () => byId('erden-save-4')[0]!.props.onPress());
+        expect(byId('erden-earlier')).toHaveLength(1);
+    });
+
+    it('says how fresh what shows is, and pulling reads all of it again', async () => {
+        const [saves, save] = [
+            held({ value: SAVED.state.value, fetchedAt: READ_AT, failed: true }),
+            held<ErdenProject>({ failed: true }),
+        ];
+        const now = read(project());
+        copies = { project: () => now, words: () => read(said(WORDS)), saves: () => saves, save: () => save };
+        openProject();
+        expect(byId('erden-project-updated')).toHaveLength(1);
+        act(() => byId('erden-parts')[0]!.props.onSelect('saves'));
+        expect(byId('erden-project-offline')).toHaveLength(1);
+        act(() => byId('erden-save-2')[0]!.props.onPress());
+        act(() => byId('erden-parts')[0]!.props.onSelect('files'));
+        for (const copy of [now, saves, save]) {
+            copy.refresh.mockClear();
+        }
+        await act(async () => spies.pulled.mock.lastCall![0]());
+        expect([now, saves, save].map((copy) => copy.refresh.mock.calls.length)).toEqual([1, 1, 1]);
+        act(() => save.becomes({ value: project({ revision: 2 }), fetchedAt: READ_AT, failed: true }));
+        expect(byId('erden-project-offline')).toHaveLength(1);
     });
 
     it('never shows one save’s words as another’s, and says when a save or the list couldn’t be read', async () => {

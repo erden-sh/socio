@@ -51,6 +51,7 @@ const PART_NAMES = { words: 'project.words', files: 'project.files', saves: 'sav
 type SaveRow = ErdenProjectSave & {
     readonly kind: 'save';
     readonly key: string;
+    readonly first: boolean;
     readonly newest: boolean;
 };
 
@@ -91,12 +92,18 @@ function Project({ id }: { id: string }) {
     /** Which part shows, and the file someone chose. */
     const [part, setPart] = useState<Part>('words');
     const [chosen, setChosen] = useState('');
-    /** The earlier save someone reads; none: the newest, whatever is saved meanwhile. */
+    /** The save someone chose; none: the project as it is, whatever is saved meanwhile. */
     const [save, setSave] = useState<ErdenProjectSave | null>(null);
     const earlier = useErdenCopy(`save/${save?.revision}`, (copies) =>
         save === null ? null : copies.save(id, save.revision),
     );
     const source = save === null ? project : earlier;
+    const saves = useErdenCopy(`saves/${project.value !== null}`, (copies) =>
+        project.value === null ? null : copies.saves(id),
+    );
+    // The project and its saves are read apart, and either copy may be the older one.
+    const newest = Math.max(project.value?.revision ?? 0, saves.value?.[0]?.revision ?? 0);
+    const isEarlier = save !== null && save.revision < newest;
     const words = useWords(id, save?.revision ?? project.value?.revision, save?.revision ?? 'newest');
     const files = erdenFilesInOrder(source.value?.files ?? {});
     const file = files.includes(chosen) ? chosen : files[0];
@@ -110,7 +117,7 @@ function Project({ id }: { id: string }) {
             () => announce(say(erden('file.copy-failed'))),
         );
     };
-    const edits = save === null && project.value !== null && !project.gone && editsOnWeb(project.value);
+    const edits = !isEarlier && project.value !== null && !project.gone && editsOnWeb(project.value);
     const actions = [
         ...(text !== undefined ? [{ name: 'copy', label: say(erdenPhone('file.copy')) }] : []),
         ...(edits ? [{ name: 'edit', label: say(erdenPhone('project.edit')), icon: 'safari' }] : []),
@@ -146,8 +153,15 @@ function Project({ id }: { id: string }) {
                 copy={project}
                 save={save}
                 source={source}
+                saves={saves}
+                newest={newest}
+                isEarlier={isEarlier}
                 openSave={(one) => {
-                    setSave(one);
+                    const held = project.value?.revision;
+                    setSave(one?.revision === newest && newest === held ? null : one);
+                    if (one === null || one.revision > (held ?? 0)) {
+                        void project.again();
+                    }
                     setPart('words');
                 }}
                 words={words}
@@ -228,7 +242,7 @@ function SaveLine({ row, open }: { row: SaveRow; open: () => void }) {
     const newest = row.newest ? say(erden('saves.newest')) : null;
     return (
         <ListRow
-            first={row.newest}
+            first={row.first}
             testID={`erden-${row.key}`}
             title={when}
             titleLines={2}
@@ -250,9 +264,14 @@ function SaveLine({ row, open }: { row: SaveRow; open: () => void }) {
 function Reading(props: {
     project: ErdenProject;
     copy: Copy<ErdenProject>;
-    /** The earlier save that shows, and its files; the project's own without one. */
+    /** The save that shows, and its files; the project's own without one. */
     save: ErdenProjectSave | null;
     source: Copy<ErdenProject>;
+    saves: Copy<readonly ErdenProjectSave[]>;
+    /** The newest save the phone knows of, and whether the one that shows came before it. */
+    newest: number;
+    isEarlier: boolean;
+    /** Shows a save; null: the project as it is now, read again. */
     openSave: (save: ErdenProjectSave | null) => void;
     words: ReturnType<typeof useWords>;
     part: Part;
@@ -262,16 +281,23 @@ function Reading(props: {
     reading: string | undefined;
     openFile: (file?: string) => void;
 }) {
-    const { project, copy, save, source, part, files, reading, openFile } = props;
+    const { project, copy, save, source, saves, part, files, reading, openFile } = props;
     const { read, last, shown } = props.words;
     const say = useSay();
-    const saves = useErdenCopy('saves', (copies) => copies.saves(project.id));
-    const status =
-        shown === null || part !== 'words'
-            ? copy
-            : together(copy, read.value === null ? { ...last, failed: read.failed || read.gone, gone: false } : read);
+    // What is said about how fresh it is goes for what shows; until that is there, for the project.
+    const showing: Copy<unknown> =
+        part === 'saves'
+            ? saves
+            : part === 'files' || shown === null
+              ? source
+              : together(
+                    source,
+                    read.value === null ? { ...last, failed: read.failed || read.gone, gone: false } : read,
+                );
+    const status = showing.value === null ? copy : showing;
     const refreshControl = usePullToRefresh(async () => {
-        await Promise.all([copy.again(), read.again(), saves.again()]);
+        // Without a chosen save, the project is the source too.
+        await Promise.all([...new Set<Copy<unknown>>([copy, source, read, saves])].map((one) => one.again()));
     });
     const list = useRef<JumpListRef>(null);
     const names = useRef(new Map<number, ComponentRef<typeof View>>());
@@ -284,7 +310,8 @@ function Reading(props: {
                 ...one,
                 kind: 'save',
                 key: `save-${one.revision}`,
-                newest: i === 0,
+                first: i === 0,
+                newest: one.revision === props.newest,
             }));
         }
         return reading !== undefined ? lines : words && files.length > 0 ? wordsRows(say, words) : [];
@@ -319,7 +346,9 @@ function Reading(props: {
                                 {projectRow(say, project).line}
                             </Text>
                         )}
-                        {save === null ? null : <EarlierSave save={save} back={() => props.openSave(null)} />}
+                        {save === null || !props.isEarlier ? null : (
+                            <EarlierSave save={save} back={() => props.openSave(null)} />
+                        )}
                         <SegmentedControl
                             options={PARTS.map((value) => ({ value, label: say(erden(PART_NAMES[value])) }))}
                             selected={part}
@@ -364,7 +393,7 @@ function Reading(props: {
                 }
                 renderItem={({ item }) =>
                     item.kind === 'save' ? (
-                        <SaveLine row={item} open={() => props.openSave(item.newest ? null : item)} />
+                        <SaveLine row={item} open={() => props.openSave(item)} />
                     ) : item.kind === 'line' ? (
                         <CodeLine row={item} digits={String(lines.length).length} />
                     ) : (
