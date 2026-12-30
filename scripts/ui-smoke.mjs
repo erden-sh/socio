@@ -2804,7 +2804,9 @@ try {
             await page.locator('[data-slot="dataset-page"]').waitFor();
             await page.getByRole('tab', { name: /smoke_prices/ }).waitFor();
             await page.getByText('pear', { exact: true }).waitFor();
-            if ((await page.locator('[data-slot="rows-range"]').innerText()) !== '1–3 of 3') {
+            // A table's view says "3 rows"; with table views off, the plain table "1–3 of 3".
+            const counted = page.locator('[data-slot="view-count"], [data-slot="rows-range"]').first();
+            if (!['3 rows', '1–3 of 3'].includes(await counted.innerText())) {
                 throw new Error('The table browser shows the wrong rows');
             }
             step('browsed smoke_prices (3 rows)');
@@ -2818,7 +2820,11 @@ try {
             await page.getByLabel('SQL query').fill('DELETE FROM smoke_prices');
             tolerated = /status of 400/;
             await page.getByRole('button', { name: 'Run query' }).click();
-            await page.getByText(/read-only SELECT/).waitFor();
+            // The refusal, not the card's own "One read-only SELECT".
+            await page
+                .getByText(/Only read-only SELECT/)
+                .first()
+                .waitFor();
             step('ran a read-only query; a DELETE was refused');
             await shot('dataset-light');
             const [download] = await Promise.all([
@@ -2918,7 +2924,7 @@ try {
             if (!watchlist) {
                 throw new Error('The approved dataset isn’t the socio’s');
             }
-            await goto(`${base}/approvals`);
+            await goto(`${base}/approvals?dot=${socio}`);
             await page.getByLabel('Show decisions').selectOption('auto');
             const row = page.locator('[data-request]').filter({ hasText: 'Smoke watchlist' }).first();
             await row.getByText('Approved (auto)').waitFor({ timeout: 15_000 });
