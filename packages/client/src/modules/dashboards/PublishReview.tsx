@@ -81,12 +81,12 @@ export function PublishReview({ id }: { id: string }) {
             }
         }
     }, [path, navigate]);
+    /** The page is left: what is still being read is for nobody. */
+    const leave = useCallback(() => void latest.current++, []);
     useEffect(() => {
         void load();
-        return () => {
-            latest.current++;
-        };
-    }, [load]);
+        return leave;
+    }, [load, leave]);
     useEffect(() => {
         if (refused) {
             alert.current?.focus();
