@@ -122,4 +122,8 @@ export interface DashboardRepository {
         merge: (before: DashboardState | undefined) => DashboardState,
         at: number,
     ): Promise<DashboardState>;
+    /** By metric, the newest version the person chose not to move the dashboard to. */
+    keptFrom(id: string, userId: string): Promise<Record<string, number>>;
+    /** Adds `versions` to those. */
+    keepFrom(id: string, userId: string, versions: Readonly<Record<string, number>>, at: number): Promise<void>;
 }
