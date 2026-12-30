@@ -119,7 +119,8 @@ it('offers a level neither time nor the dashboard’s dates, and says so', async
     await show();
     expect(labels()).toEqual(['One figure', 'Split by Region']);
     expect(text()).toContain('Always shows how much there is now');
-    expect(previews[0]!.params).toEqual({});
+    expect(previews[0]!.definition.blocks.net).toMatchObject({ query: { metric: 'net' } });
+    expect(JSON.stringify(previews[0]!.definition.blocks)).not.toContain('window');
 });
 
 it('says before the button what else the block changes', async () => {
