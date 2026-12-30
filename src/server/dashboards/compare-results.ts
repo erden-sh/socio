@@ -21,7 +21,7 @@ export const placesOf = ({ columns }: Pick<SpecResult, 'columns'>): string[] =>
  * earlier dates, or null when there are none to compare with. Rows match by their groups and by the step
  * each is compared with (`time.steps`), so an earlier step no other is compared with is in the total and
  * on no row. A group only the earlier dates have gets a row, in its place by `sort`; a figure without one
- * stays empty, and says so where it may be among rows that were left out.
+ * stays empty, and says so where it may be among rows that were left out. `limited`: the others come last.
  */
 export function compareResults(
     now: SpecResult,
@@ -31,6 +31,7 @@ export function compareResults(
     time?: { bucket: DateBucket; steps: ReadonlyMap<string, string | null> },
     /** The labels of the segments it is grouped by, in their rules' order. */
     segments: ReadonlyMap<string, readonly string[]> = new Map(),
+    limited = false,
 ): SpecResult {
     const measures = now.columns.filter(({ role }) => role === 'measure');
     const step = now.columns.find(({ role }) => role === 'time')?.name;
@@ -100,6 +101,7 @@ export function compareResults(
             by,
             order,
             orders,
+            limited,
         );
         return stepped ? rows.map(withCut) : rows;
     };

@@ -9,7 +9,8 @@ import {
     type DashboardValidation,
 } from '@socio/shared/dashboards/api';
 import type { DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
-import { versionOn, type AddedBlock, type WrittenDashboard } from '@socio/shared/dashboards/metric-block';
+import { FIRST_RANGE, versionOn, type AddedBlock, type WrittenDashboard } from '@socio/shared/dashboards/metric-block';
+import { rangeParam } from '@socio/shared/dashboards/range';
 import type { QueryWindow, SpecProblem } from '@socio/shared/dataset-query/spec';
 import type { MetricSummary } from '@socio/shared/metrics/api';
 
@@ -21,7 +22,7 @@ import { postWrite } from '../../lib/change-channel';
 import { FailingChecks } from './FailingChecks';
 import { MetricList } from './MetricList';
 import { send } from './send';
-import { Problems, ShowMetric } from './ShowMetric';
+import { CHECK_WAIT_MS, Problems, ShowMetric } from './ShowMetric';
 import './add-block.css';
 
 import { Badge } from '@/components/ui/badge';
@@ -40,13 +41,22 @@ interface Picked {
 export interface AddBlockProps {
     dashboardId: string;
     open: boolean;
-    /** The dates the page shows its figures for, and the zone its days are in, once it is known. */
-    range: QueryWindow;
+    /** The dates chosen on the page, when they aren't the dashboard's own. */
+    chosenRange: QueryWindow | undefined;
+    /** The zone the page's days are in, once it is known. */
     timeZone: string | undefined;
     onClose: () => void;
     /** It was saved with the block of this name. */
     onAdded: (block: string) => void;
 }
+
+/** What a person sees before they add a block: who will see it, what it shows and over which dates. */
+const looksLike = ({ status, spaceId }: Dashboard, added: AddedBlock, metric: string) =>
+    added.ok &&
+    JSON.stringify([
+        ...[status, spaceId, added.definition.timeZone, added.newRange, rangeParam(added.definition)?.default],
+        ...[added.definition.metrics[metric], added.definition.blocks[added.block]],
+    ]);
 
 /**
  * Adds a block to a dashboard by picking a metric: which one, how to show it,
@@ -79,13 +89,13 @@ function WordedAddBlock({ open, onClose, ...props }: AddBlockProps) {
     );
 }
 
-function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlockProps, 'open'>) {
+function Steps({ dashboardId, chosenRange, timeZone, onClose, onAdded }: Omit<AddBlockProps, 'open'>) {
     const { t } = useTranslation(['dashboards.add', 'dashboards']);
     const errorText = useErrorText(['dashboards']);
     const [dashboard, setDashboard] = useState<Dashboard>();
     const [failure, setFailure] = useState<unknown>();
     /** What keeps the dashboard from being saved as it is, so with anything added too. */
-    const [stuck, setStuck] = useState<SpecProblem[]>();
+    const [stuck, setStuck] = useState<{ version: number; problems: SpecProblem[] }>();
     const [tries, setTries] = useState(0);
     const [picked, setPicked] = useState<Picked>();
     const [busy, setBusy] = useState(false);
@@ -114,12 +124,15 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
                 if (ended.signal.aborted) {
                     return;
                 }
-                setDashboard(answer.dashboard);
                 // Someone who can't read all its data can't save it: said before they choose anything.
+                const open = () => !ended.signal.aborted && setDashboard((newer) => newer ?? answer.dashboard);
+                const late = setTimeout(open, CHECK_WAIT_MS);
                 void check(answer.dashboard.definition as WrittenDashboard).then((problems) => {
+                    clearTimeout(late);
                     if (!ended.signal.aborted && problems?.length) {
-                        setStuck(problems);
+                        setStuck({ version: answer.dashboard.version, problems });
                     }
+                    open();
                 });
             },
             (error: unknown) => !ended.signal.aborted && setFailure(error),
@@ -133,6 +146,7 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
         const picks = picked!;
         const from = dashboard!;
         let on = from;
+        const seen = looksLike(from, block(from.definition as WrittenDashboard), picks.metric.metric);
         // Someone else's save in between changes nothing here: the block goes on theirs, a few times at most.
         for (let tried = 0; tried < 3; tried++) {
             const next = block(on.definition as WrittenDashboard);
@@ -162,14 +176,8 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
                 return;
             }
             on = current;
-            // What the person read on the button and beside it isn't so any more: they look again.
-            const used = versionOn(on.definition as WrittenDashboard, picks.metric.metric);
-            const again = block(on.definition as WrittenDashboard);
-            if (
-                on.status !== from.status ||
-                (used !== undefined && used !== picks.version) ||
-                (again.ok && !!again.newRange !== !!next.newRange)
-            ) {
+            // What the person looked at isn't so any more: they look again.
+            if (looksLike(on, block(on.definition as WrittenDashboard), picks.metric.metric) !== seen) {
                 break;
             }
         }
@@ -183,6 +191,8 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
     };
 
     const def = dashboard?.definition as WrittenDashboard | undefined;
+    // The page's own may be older than this dashboard, which is what a save changes.
+    const range = chosenRange ?? (def && rangeParam(def)?.default) ?? FIRST_RANGE;
     const go = (to: Picked | undefined) => {
         setPicked(to);
         setRefused(undefined);
@@ -220,14 +230,14 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
                         {t('dashboards:page.retry')}
                     </Button>
                 </div>
-            ) : stuck ? (
+            ) : stuck && stuck.version === dashboard?.version ? (
                 <div role="alert" className="grid gap-2 text-sm" data-slot="add-block-stuck">
-                    {stuck.some(({ code }) => code === 'metric_unread') ? (
+                    {stuck.problems.some(({ code }) => code === 'metric_unread') ? (
                         <p>{t('dashboards.add:stuck.unread')}</p>
                     ) : (
                         <>
                             <p>{t('dashboards.add:stuck.problems')}</p>
-                            <Problems problems={stuck} />
+                            <Problems problems={stuck.problems} />
                         </>
                     )}
                 </div>

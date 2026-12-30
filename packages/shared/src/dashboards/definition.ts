@@ -650,6 +650,9 @@ export function dashboardDefinitionJsonSchema(
             } else if (jsonSchema.enum?.includes(AUTO_STEP)) {
                 jsonSchema.enum = [...DATE_BUCKETS];
             }
+            if (jsonSchema.properties?.limit && (jsonSchema.properties.metric || jsonSchema.properties.metrics)) {
+                delete jsonSchema.properties.limit;
+            }
         },
     }) as {
         properties: Record<string, unknown>;
@@ -762,6 +765,13 @@ export function notSavedYet({
             } else if (key === 'compare' && typeof value === 'string' && Object.hasOwn(node, 'source')) {
                 const message = 'A dashboard can\'t be saved with "compare" over a table yet: use a comparison window.';
                 problems.push(coded(specPath(at), 'compare_not_saved', message));
+            } else if (key === 'limit' && ['source', 'metric', 'metrics'].some((one) => Object.hasOwn(node, one))) {
+                // Also waits for the phone app. On a dashboard without metrics, 0.2.23 and older write the row of all
+                // the others as "—", as they do a group without a value; and until an app says "20 of 137 shown", a
+                // limit without that row looks like all there is, over a total of more. So not before 0.2.24, or the
+                // app that says so if that is later, is out to the app's testers (it has no public release).
+                const message = 'A dashboard can\'t be saved with a "limit" in a query yet.';
+                problems.push(coded(specPath(at), 'limit_not_saved', message));
             } else if (key === 'windows' && Array.isArray(value)) {
                 value.forEach((one, i) => check(one, [...at, i]));
             }
@@ -1057,6 +1067,10 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
         if (block.type === 'table' && block.detail && Object.hasOwn(block.detail.query, 'compare')) {
             const message = 'A row opens to its own dates alone: compare in the table itself.';
             problem([...at, 'detail', 'query', 'compare'], 'compare_detail', message);
+        }
+        if (block.type === 'table' && block.detail && Object.hasOwn(block.detail.query, 'limit')) {
+            const message = 'A row opens to all of its rows: put the limit in the table itself.';
+            problem([...at, 'detail', 'query', 'limit'], 'limit_detail', message);
         }
         switch (block.type) {
             case 'tiles':
