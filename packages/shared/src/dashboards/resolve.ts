@@ -23,12 +23,14 @@ import {
     querySpec,
     specPath,
     zodProblems,
+    type QuerySort,
     type QuerySpec,
     type SpecProblem,
 } from '../dataset-query/spec.js';
 import { ianaTimeZone } from '../time-zone.js';
 
 import type { BlockQuery, DashboardCheck, DashboardDefinition, DashboardParam, DateRangeValue } from './definition.js';
+import { METRIC_COMPARISONS, type MetricComparison } from './metric-compare.js';
 import { autoStep, isAutoStep } from './steps.js';
 
 /** A parameter's value: a choice's value, a window, or a date range. */
@@ -249,7 +251,10 @@ class Filler {
     }
 }
 
-export type ResolvedQuery = { ok: true; spec: QuerySpec } | { ok: false; problems: SpecProblem[] };
+/** `compare`: the earlier dates its figures are shown beside, which the spec knows nothing of; `sort`: the order of both, which may be by one of those. */
+export type ResolvedQuery =
+    | { ok: true; spec: QuerySpec; compare?: MetricComparison; sort?: QuerySort[] }
+    | { ok: false; problems: SpecProblem[] };
 
 /**
  * A block query (`{ source }` form) as a query spec, for `values`.
@@ -263,7 +268,7 @@ export function resolveBlockQuery(
     path: Path = [],
 ): ResolvedQuery {
     const filler = new Filler(def, values);
-    const { source, ...rest } = query;
+    const { source, compare, ...rest } = query;
     const filled = filler.fill(rest, path, undefined) as Record<string, unknown>;
     const resolvedSource = Object.hasOwn(def.sources, source) ? def.sources[source] : undefined;
     if (!resolvedSource) {
@@ -284,6 +289,18 @@ export function resolveBlockQuery(
             filler.problem([...path, 'time', 'bucket'], 'auto_step_window', message);
         }
     }
+    if (compare !== undefined) {
+        const at = [...path, 'compare'];
+        if (!isComparison(compare)) {
+            filler.problem(at, 'compare_with', 'Compare with "previous" or "previous_year".');
+        } else if (filled.window === undefined) {
+            filler.problem(at, 'compare_window', 'A comparison needs dates to compare: add "window".');
+        } else if (filled.windows !== undefined) {
+            filler.problem(at, 'compare_windows', 'Use "compare" or a list of "windows", not both.');
+        } else if (!Array.isArray(filled.measures) || !filled.measures.length) {
+            filler.problem(at, 'compare_measures', 'A comparison is of figures: add a measure.');
+        }
+    }
     const candidate = { ...filled, source: resolvedSource, ...(zone ? { timeZone: zone } : {}) };
     const parsed = querySpec.safeParse(candidate);
     const within = (at: string) =>
@@ -295,7 +312,18 @@ export function resolveBlockQuery(
         ),
     ];
     if (parsed.success && !problems.length && !filler.bad.length) {
-        return { ok: true, spec: parsed.data };
+        if (!isComparison(compare)) {
+            return { ok: true, spec: parsed.data };
+        }
+        const { sort, ...spec } = parsed.data;
+        const earlier = new Set(spec.measures?.map(({ name }) => `${name}:${compare}`));
+        const own = sort?.filter(({ field }) => !earlier.has(field));
+        return {
+            ok: true,
+            spec: { ...spec, ...(own?.length ? { sort: own } : {}) },
+            compare,
+            ...(sort ? { sort } : {}),
+        };
     }
     // A switch on a value its parameter doesn't offer: the save reports the parameter itself.
     return {
@@ -305,6 +333,9 @@ export function resolveBlockQuery(
             : [coded(filler.bad[0]!, 'switch_no_case', 'This switch has no case for the chosen value.')],
     };
 }
+
+const isComparison = (value: unknown): value is MetricComparison =>
+    (METRIC_COMPARISONS as readonly unknown[]).includes(value);
 
 /** The query a block runs: its own, or the block it names (`{ block }`); none for a block without one. */
 export function blockSource(

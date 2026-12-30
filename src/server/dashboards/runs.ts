@@ -28,6 +28,7 @@ import { withOthersTogether } from '@socio/shared/dashboards/level-results';
 import { comparedDates, comparedRange, comparedSteps, overlap } from '@socio/shared/dashboards/metric-compare';
 import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-expand';
 import {
+    cutBeforeSort,
     mergeMetricResults,
     type EarlierAnswers,
     type ReadResult,
@@ -73,6 +74,7 @@ import { ianaTimeZone } from '@socio/shared/time-zone';
 
 import { engineBusy, type DataReader, type DataSpecsShape, type RanStatement } from '../dataspace/contract.js';
 
+import { compareResults, placesOf } from './compare-results.js';
 import { levelBlock, readLevel, type BlockDates, type LevelBlock, type LevelSource } from './level-reads.js';
 import type { MetricRun, MetricRuns, NotRun } from './metric-reads.js';
 
@@ -436,6 +438,10 @@ function mergedAnswer(
                 : answer.result,
         ];
     });
+    const dims = [...(plan.bucket ? [METRIC_TIME_COLUMN] : []), ...plan.splits];
+    if (!why && results.some(({ truncated }) => truncated) && cutBeforeSort(plan.sort, dims)) {
+        return { status: 'error', code: DASHBOARD_RUN_CODES.tooManyToSort };
+    }
     return (
         why ?? {
             status: 'ok',
@@ -884,16 +890,30 @@ export class DashboardRuns {
         }
         const spec = scope.whole ? wholeWindow(resolved.spec) : resolved.spec;
         const step = spec.time?.bucket;
+        const today = todayIn((spec.timeZone && ianaTimeZone(spec.timeZone)) || 'UTC', how.at);
         // A row's detail has the row's days alone.
         if (step && spec.window && !scope.exact) {
-            const zone = (spec.timeZone && ianaTimeZone(spec.timeZone)) || 'UTC';
-            const refused = tooManyPoints(def, query.window, step, windowRange(spec.window, todayIn(zone, how.at)));
+            const refused = tooManyPoints(def, query.window, step, windowRange(spec.window, today));
             if (refused) {
                 return refused;
             }
         }
         const results: SpecResult[] = [];
-        for (const one of runSpecs(spec)) {
+        const { compare } = resolved;
+        const earlier = compare && comparedRange(spec.window!, compare, today);
+        let steps: ReturnType<typeof comparedSteps> | undefined;
+        try {
+            steps = compare && step && comparedSteps(spec.window!, compare, step, today);
+        } catch {
+            return { status: 'error', code: DASHBOARD_RUN_CODES.tooManyBuckets };
+        }
+        // Compared rows are ordered once both dates' are together: each comes in its groups' own order.
+        const { sort: _, ...unsorted } = spec;
+        const asked = compare ? unsorted : spec;
+        const specs = earlier
+            ? [asked, { ...asked, window: { between: [earlier.from, earlier.to] as [string, string] } }]
+            : runSpecs(asked);
+        for (const one of specs) {
             try {
                 const answer = await this.ports.specs.run(
                     who,
@@ -928,7 +948,27 @@ export class DashboardRuns {
             }
         }
         const [first, second] = results;
-        const result = second ? mergeResults(first!, second, step) : first!;
+        if (
+            compare &&
+            results.some(({ truncated }) => truncated) &&
+            cutBeforeSort(resolved.sort ?? [], placesOf(first!))
+        ) {
+            return { status: 'error', code: DASHBOARD_RUN_CODES.tooManyToSort };
+        }
+        const result = compare
+            ? compareResults(
+                  first!,
+                  earlier && second ? { range: earlier, result: second } : null,
+                  compare,
+                  resolved.sort,
+                  step && steps && { bucket: step, steps },
+                  new Map(
+                      specSegments(spec).map(({ name, rules, other }) => [name, [...rules.map((r) => r.label), other]]),
+                  ),
+              )
+            : second
+              ? mergeResults(first!, second, step)
+              : first!;
         return { status: 'ok', result: step && isAutoStep(query) ? { ...result, step } : result };
     }
 
