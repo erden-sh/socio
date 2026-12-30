@@ -413,6 +413,13 @@ const tolerated404s = new Set();
 let autoRestore;
 // Datasets the data scenario made (owner id, dataset id), deleted at the end.
 const createdDatasets = [];
+// The admin's own socios that scenarios made: their datasets are deleted at the end, and they are archived.
+const createdSocios = [];
+/** The datasets of the signed-in person that this socio made. */
+const datasetsMadeBy = async (api, socio) =>
+    (await api('/data')).datasets.filter(
+        (one) => one.access === 'owner' && [one.scratchForDotId, one.createdByDotId].includes(socio),
+    );
 // Jobs the schedules scenario saved (owner, job id), deleted at the end.
 const createdJobs = [];
 // Files the media scenario's attachments left (owner, path), deleted at the end.
@@ -569,7 +576,7 @@ try {
         await page.getByLabel('Start a conversation').waitFor({ timeout: 15_000 });
     };
     // A socio of the admin's own, in a new chat. What it keeps is hers, so it is on her Data page (a socio of
-    // the workspace keeps its scratch dataset for everyone). Nothing deletes a socio, so it stays.
+    // the workspace keeps its scratch dataset for everyone), and only that is used and deleted.
     const openOwnSocio = async (api) => {
         const { id } = await api('/dots', 'POST', {
             spaceId: (await api('/workspace')).spaces[0].id,
@@ -578,20 +585,18 @@ try {
             researchAllowed: false,
             memoryAllowed: false,
         });
+        createdSocios.push(id);
         await goto(`${base}/dots/${id}/new`);
         return id;
     };
-    // The admin's datasets that this socio made: the only ones a scenario may use, and deletes at the end.
-    const datasetsMadeBy = async (api, dotId) => {
-        const made = (await api('/data')).datasets.filter(
-            (one) => one.access === 'owner' && [one.scratchForDotId, one.createdByDotId].includes(dotId),
-        );
-        createdDatasets.push(...made.map(({ id }) => [admin, id]));
-        const scratch = made.find((one) => one.scratchForDotId === dotId);
+    // Its scratch dataset's id, and the id of the "Smoke watchlist" it asked for, if it did.
+    const keptBy = async (api, socio) => {
+        const made = await datasetsMadeBy(api, socio);
+        const scratch = made.find((one) => one.scratchForDotId === socio)?.id;
         if (!scratch) {
             throw new Error('No scratch dataset after the turn');
         }
-        return { made, scratch };
+        return { scratch, watchlist: made.find((one) => one.name === 'Smoke watchlist')?.id };
     };
     // The ⌘K / Ctrl+K palette: type, wait for the entry, pick it.
     const palette = () => page.getByRole('dialog', { name: 'Search Socio' });
@@ -2785,15 +2790,15 @@ try {
                 timeout: 15_000,
             });
             step('approved the new dataset in the chat card');
-            const { made, scratch } = await datasetsMadeBy(api, socio);
-            if (!made.some((one) => one.name === 'Smoke watchlist')) {
+            const { scratch, watchlist } = await keptBy(api, socio);
+            if (!watchlist) {
                 throw new Error('The approved dataset isn’t the socio’s');
             }
             await navItem('Data').click();
             await waitForPath('/data');
             const row = page
                 .locator('[data-dataset]')
-                .filter({ has: page.locator(`a[href="/data/datasets/${scratch.id}"]`) });
+                .filter({ has: page.locator(`a[href="/data/datasets/${scratch}"]`) });
             await row.waitFor({ timeout: 15_000 });
             await page.locator('[data-dataset="Smoke watchlist"]').first().waitFor();
             await shot('data-list');
@@ -2888,28 +2893,16 @@ try {
                 step('metrics is off here: its routes answer 404');
                 return;
             }
-            // A socio of her own: what it keeps is hers, so a metric can read it.
-            const socio = await api('/dots', 'POST', {
-                spaceId: (await api('/workspace')).spaces[0].id,
-                name: 'Smoke helper',
-                instructions: 'Keep smoke data.',
-                researchAllowed: false,
-                memoryAllowed: false,
-            });
             await goto(base);
             await signIn(admin);
-            await goto(`${base}/dots/${socio.id}/new`);
+            // What it keeps is hers, so a metric can read it.
+            const socio = await openOwnSocio(api);
             await page
                 .getByLabel('Start a conversation')
                 .fill('Please keep some smoke data for me: three fruit prices.');
             await page.getByLabel('Start conversation').click();
             await waitForText(/Saved 3 prices in smoke_prices/);
-            // Only what this run's own socio keeps: whatever else she has is left alone, and isn't cleaned up.
-            const dataset = (await api('/data')).datasets.find((one) => one.scratchForDotId === socio.id)?.id;
-            if (!dataset) {
-                throw new Error('No scratch dataset after the turn');
-            }
-            createdDatasets.push([admin, dataset]);
+            const { scratch: dataset } = await keptBy(api, socio);
             await api(`/data/datasets/${dataset}/tables/smoke_prices/fields/price`, 'PUT', {
                 ...{ schema: 1, kind: 'currency', settings: { currency: 'USD' }, baseVersion: 0 },
             });
@@ -3035,16 +3028,19 @@ try {
                 .getByText(/as the smoke test’s guidance allows/)
                 .waitFor();
             await card.getByText(/Created dataset “Smoke watchlist”/).waitFor();
+            const request = await card
+                .locator('xpath=ancestor-or-self::*[@data-approval-id]')
+                .getAttribute('data-approval-id');
             step('the dataset request was approved by auto review, with its reason');
             await shot('chat-auto-card');
-            const { made } = await datasetsMadeBy(api, socio);
-            const watchlist = made.find((one) => one.name === 'Smoke watchlist')?.id;
+            const { watchlist } = await keptBy(api, socio);
             if (!watchlist) {
                 throw new Error('The approved dataset isn’t the socio’s');
             }
             await goto(`${base}/approvals?dot=${socio}`);
             await page.getByLabel('Show decisions').selectOption('auto');
-            const row = page.locator('[data-request]').filter({ hasText: 'Smoke watchlist' }).first();
+            // This run's own request: another's may be about a dataset of the same name.
+            const row = page.locator(`[data-request="${request}"]`);
             await row.getByText('Approved (auto)').waitFor({ timeout: 15_000 });
             await row.getByRole('button', { name: 'Undo' }).click();
             await row.getByText(/Undone: Deleted dataset “Smoke watchlist”/).waitFor({ timeout: 15_000 });
@@ -3099,7 +3095,7 @@ try {
             await page.getByLabel('Start conversation').click();
             await waitForText(/Added the Smoke sales view/);
             step('the socio embedded a view with insert_dataset_view');
-            const { scratch } = await datasetsMadeBy(api, socio);
+            const { scratch } = await keptBy(api, socio);
             await goto(`${base}${reportPath}`);
             const views = page.locator('[data-slot="dataset-view"]');
             const first = views.first();
@@ -3149,7 +3145,7 @@ try {
             const second = views.nth(1);
             const insert = second.getByRole('form', { name: 'Edit dataset view' });
             await insert.waitFor();
-            await insert.getByLabel('Dataset').selectOption(scratch.id);
+            await insert.getByLabel('Dataset').selectOption(scratch);
             await insert.getByLabel('View query').fill('SELECT month, total FROM smoke_sales ORDER BY total DESC');
             await insert.getByLabel('View title').fill('Best months');
             await insert.getByRole('button', { name: 'Run', exact: true }).click();
@@ -3200,7 +3196,7 @@ try {
             }
             step('bob sees the no-access placeholder on both views');
             await shot('views-denied-light');
-            await api(`/data/datasets/${scratch.id}`, 'PATCH', {
+            await api(`/data/datasets/${scratch}`, 'PATCH', {
                 sharedSpaceId: space,
             });
             await reload();
@@ -5721,6 +5717,16 @@ async function cleanUp() {
             await as(owner)
         )(`/media/folders?path=${encodeURIComponent(path)}&recursive=1`, 'DELETE').catch(() => {});
         step(`cleanup: deleted folder ${path}`);
+    }
+    for (const socio of createdSocios) {
+        const api = await as(users.admin);
+        for (const { id } of await datasetsMadeBy(api, socio)) {
+            await api(`/data/datasets/${id}`, 'DELETE').catch(() => {});
+            step(`cleanup: deleted dataset ${id}`);
+        }
+        // Nothing deletes a socio; an archived one doesn't count toward a person's limit.
+        await api(`/dots/${socio}/archive`, 'POST');
+        step(`cleanup: archived socio ${socio}`);
     }
     for (const [owner, id] of createdDatasets) {
         await (await as(owner))(`/data/datasets/${id}`, 'DELETE').catch(() => {});
