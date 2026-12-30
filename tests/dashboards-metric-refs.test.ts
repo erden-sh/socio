@@ -338,6 +338,58 @@ describe('what the metrics allow', () => {
         expect(brief(problemsOf(table))).toEqual([['$.blocks.sales.columns[1].show', 'share_not_additive']]);
     });
 
+    it('stacks and shares out a level only when what it counts is added', () => {
+        const share = (column: string) => ({
+            type: 'table',
+            title: 'Orders',
+            label: { column: 'region', label: 'Region' },
+            columns: [{ column, show: 'share' }],
+        });
+        const levels = (op: string, more: Json[] = []) => {
+            const level = part(openOrders, usd('booked'), (def) => {
+                def.measures = [{ name: 'open', op, ...(op === 'count' ? {} : { field: 'amount_cents' }) }, ...more];
+                def.dimensions = ['region'];
+            });
+            const metrics = new Map([...METRICS, ['open_orders', level]]);
+            const table = dashboard({ metric: 'open_orders', groupBy: ['region'] }, share('open_orders'));
+            delete table.blocks.sales.tiles;
+            const series = [{ column: 'open_orders' }, { column: 'second' }];
+            const second = { ...level, definition: { ...level.definition, metric: 'second' } };
+            const bars = chart({ metrics: ['open_orders', 'second'], groupBy: ['region'] }, 'bar', { series });
+            return [problemsOf(table, metrics), problemsOf(bars, new Map([...metrics, ['second', second]]))];
+        };
+        for (const op of ['avg', 'min', 'max', 'count_distinct']) {
+            expect(levels(op).map(brief), op).toEqual([
+                [['$.blocks.sales.columns[0].show', 'share_not_additive']],
+                [['$.blocks.sales.stacked', 'stack_not_additive']],
+            ]);
+        }
+        expect(levels('avg')[0]![0]!.message).toBe(
+            '"open_orders" doesn’t add up across rows, so a row has no share of it. Show its value instead.',
+        );
+        for (const op of ['sum', 'count']) {
+            expect(levels(op), op).toEqual([[], []]);
+        }
+        // One it doesn't use says nothing of it.
+        expect(levels('sum', [{ name: 'highest', op: 'max', field: 'amount_cents' }])).toEqual([[], []]);
+
+        // A block over a table, beside one over a metric, is held to nothing new.
+        const beside = dashboard({ metric: 'net_sales', ...month });
+        const averages = [
+            { name: 'mean', op: 'avg', field: 'amount' },
+            { name: 'highest', op: 'max', field: 'amount' },
+        ];
+        const query = { source: 'orders', measures: averages, groupBy: [{ field: 'region' }], totals: true };
+        Object.assign(beside, {
+            sources: { orders: { dataset: 'ds_acme', table: 'orders' } },
+            layout: { rows: [{ blocks: ['sales', 'shares', 'bars'] }] },
+        });
+        const series = averages.map(({ name }) => ({ column: name, label: name }));
+        beside.blocks.shares = { ...share('mean'), columns: [{ column: 'mean', label: 'Mean', show: 'share' }], query };
+        beside.blocks.bars = { type: 'bar', title: 'Orders', xLabel: 'Region', query, series, stacked: true };
+        expect(problemsOf(beside)).toEqual([]);
+    });
+
     it('leaves a metric the server didn’t find to the server', () => {
         const def = chart({ metrics: ['net_sales', 'buyers'], groupBy: ['nowhere'] });
         expect(problemsOf(def, new Map([['net_sales', net]]))).toEqual([]);
