@@ -12,13 +12,7 @@ import { BUNDLED } from '../../src/i18n/bundled';
 import { createAppI18n } from '../../src/i18n/instance';
 import { say, type Words } from '../../src/i18n/words';
 import { DashboardBlock } from '../../src/screens/dashboard-blocks';
-import {
-    type BlockView,
-    dashboardBlocks,
-    TABLE_FIGURE_MIN,
-    TABLE_GAP,
-    TABLE_LABEL_MIN,
-} from '../../src/shell/dashboards';
+import { type BlockView, dashboardBlocks } from '../../src/shell/dashboards';
 
 // A dashboard's table and chart, rendered (CB-452): a table row and a detail
 // row holding unverified figures say "Unverified", and a chart marks each
@@ -33,7 +27,17 @@ vi.mock('react-native', () => {
         (name: string) =>
         (props: Record<string, unknown>): ReactNode =>
             h(name, props);
+    /** As the native driver does: the listener hears of each scroll. */
+    const Animated = {
+        View: host('View'),
+        ScrollView: host('ScrollView'),
+        Value: class {
+            setValue() {}
+        },
+        event: (_: unknown, options: { listener: (event: object) => void }) => options.listener,
+    };
     return {
+        Animated,
         View: host('View'),
         Pressable: host('Pressable'),
         ActivityIndicator: host('ActivityIndicator'),
@@ -50,6 +54,8 @@ vi.mock('react-native-svg', () => {
             h(name, props);
     return {
         default: host('Svg'),
+        LinearGradient: host('LinearGradient'),
+        Stop: host('Stop'),
         Circle: host('Circle'),
         Defs: host('Defs'),
         G: host('G'),
@@ -258,6 +264,8 @@ describe('unverified figures, rendered', () => {
             (node) =>
                 String(node.type) === 'Text' &&
                 typeof node.props.numberOfLines === 'number' &&
+                // On its one line a figure shrinks before it would be cut.
+                node.props.adjustsFontSizeToFit !== true &&
                 node.props.className === 'text-right',
         );
         expect(cut).toEqual([]);
@@ -331,7 +339,9 @@ describe('a table at a phone’s width (#349)', () => {
             (node) => String(node.type) === 'ScrollView' && node.props.testID === 'dashboard-table-by_region-scroll',
         );
         const grid = scroll.findAll((node) => String(node.type) === 'View')[0]!;
-        expect(grid.props.style.width).toBe(TABLE_LABEL_MIN + columns * (TABLE_FIGURE_MIN + TABLE_GAP));
+        // Its end, with every column whole, is where the last stop shows it.
+        expect(scroll.props.snapToOffsets.at(-1) + 323).toBeCloseTo(grid.props.style.width);
+        expect(grid.props.style.width).toBeGreaterThan(323);
     });
 
     it('scrolls sideways, with a scroll bar that stays, when the columns don’t fit', () => {
@@ -457,6 +467,54 @@ describe('figures at the reader’s text size', () => {
         for (const { props } of tiles(['$1,234,567,890']).texts) {
             expect(props).toMatchObject({ numberOfLines: 1, adjustsFontSizeToFit: true });
         }
+    });
+
+    /** A table of `columns` figures with an opened row, laid out. */
+    const tableOf = (columns: string[]) => {
+        const row = (key: string, text: string, more = {}) => ({
+            ...{ key, label: key, partial: false, unverified: false, cells: columns.map(() => ({ text })) },
+            ...more,
+        });
+        const detail = { kind: 'rows', rows: [row('Front', '$82,000')], truncated: null };
+        const table = {
+            ...{ label: 'Region', columns, total: columns.map(() => ({ text: '$1,293,265' })), excluded: null },
+            ...{ truncated: null, opens: true, rows: [row('October 2026', '$123,500', { open: true, detail })] },
+        };
+        const base = { name: 't', title: 'T', description: null, kept: null, dates: null, unverified: false };
+        const renderer = render({ ...base, kind: 'table', state: null, table } as never);
+        layOut(renderer, 'dashboard-table-t');
+        return renderer;
+    };
+    const hosts = (renderer: ReactTestRenderer, testID: string) =>
+        renderer.root.findAll((node) => typeof node.type === 'string' && node.props.testID === testID);
+    const COLUMNS = ['Net sales', 'Orders', 'Open orders', 'Refund rate'];
+
+    it('stands a name over its figures at large text, whole, and cuts it on one line below that', () => {
+        for (const [scale, lines] of [
+            [1, 1],
+            [3.1, undefined],
+        ] as const) {
+            phone.fontScale = scale;
+            const renderer = tableOf(COLUMNS);
+            for (const id of ['dashboard-row-t-October 2026-label', 'dashboard-detail-t-Front-label']) {
+                expect(hosts(renderer, id)[0]!.props.numberOfLines).toBe(lines);
+            }
+        }
+    });
+
+    it('shades the edge a table goes on behind, and only that one', () => {
+        const renderer = tableOf(COLUMNS);
+        const shades = () => ['left', 'right'].filter((side) => hosts(renderer, `dashboard-table-t-${side}-shade`)[0]);
+        const scroll = hosts(renderer, 'dashboard-table-t-scroll')[0]!;
+        const stops = scroll.props.snapToOffsets as number[];
+        const to = (x: number) =>
+            act(() => (scroll.props.onScroll as (event: object) => void)({ nativeEvent: { contentOffset: { x } } }));
+        expect(shades()).toEqual(['right']);
+        to(stops[1]!);
+        expect(shades()).toEqual(['left', 'right']);
+        to(stops.at(-1)!);
+        expect(shades()).toEqual(['left']);
+        expect(hosts(tableOf(['Net sales']), 'dashboard-table-t-right-shade')).toEqual([]);
     });
 });
 
