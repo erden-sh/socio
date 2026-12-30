@@ -37,9 +37,9 @@ const PAGE = 20;
 const SEARCH_WAIT_MS = 250;
 
 export interface MetricListProps {
-    /** The dates the page shows its figures for, and the zone its days are in. */
+    /** The dates the page shows its figures for, and the zone its days are in, where it is known. */
     range: QueryWindow;
-    timeZone: string;
+    timeZone?: string;
     /** The version of a metric the dashboard uses already. */
     versionOn: (metric: string) => number | undefined;
     /** Whether others see what is added at once: a draft can't go there. */
@@ -62,10 +62,14 @@ function WordedMetricList({ range, timeZone, versionOn, live, onPick, onAsk }: M
     const { workspace } = useShell();
     const [typed, setTyped] = useState('');
     const words = typed.trim();
-    const [found, setFound] = useState<{ words: string; metrics: MetricListItem[]; next?: string }>();
+    /** What was found, and for what: the words, and the dashboard's status, which orders them. */
+    const [found, setFound] = useState<{ words: string; live: boolean; metrics: MetricListItem[]; next?: string }>();
     const [failure, setFailure] = useState<unknown>();
     const [tries, setTries] = useState(0);
-    const [more, setMore] = useState<string>();
+    /** Where the next page starts, in the list it is a place in. */
+    const [more, setMore] = useState<{ words: string; live: boolean; after: string }>();
+    const after = more?.words === words && more.live === live ? more.after : undefined;
+    const current = found?.words === words && found.live === live;
     const reads = useRef<FigureReads>(undefined);
     reads.current ??= new FigureReads();
     /** Whether anything was found before: the first answer comes without a pause. */
@@ -78,7 +82,7 @@ function WordedMetricList({ range, timeZone, versionOn, live, onPick, onAsk }: M
             pick: live ? 'published' : 'draft',
             limit: String(PAGE),
             ...(words ? { q: words } : {}),
-            ...(more ? { after: more } : {}),
+            ...(after ? { after } : {}),
         });
         const ask = () => {
             started.current = true;
@@ -90,19 +94,23 @@ function WordedMetricList({ range, timeZone, versionOn, live, onPick, onAsk }: M
                     setFailure(undefined);
                     setFound((before) => ({
                         words,
-                        metrics: more && before ? [...before.metrics, ...metrics] : metrics,
+                        live,
+                        metrics:
+                            after && before?.words === words && before.live === live
+                                ? [...before.metrics, ...metrics]
+                                : metrics,
                         ...(next ? { next } : {}),
                     }));
                 },
                 (error: unknown) => !ended.signal.aborted && setFailure(error),
             );
         };
-        const timer = setTimeout(ask, started.current && !more ? SEARCH_WAIT_MS : 0);
+        const timer = setTimeout(ask, started.current && !after ? SEARCH_WAIT_MS : 0);
         return () => {
             clearTimeout(timer);
             ended.abort();
         };
-    }, [words, more, tries, live]);
+    }, [words, after, tries, live]);
 
     const none = found && !found.words && !found.metrics.length;
     if (none && !failure && !words) {
@@ -126,7 +134,7 @@ function WordedMetricList({ range, timeZone, versionOn, live, onPick, onAsk }: M
     }
     const dates = said(datesText(range));
     const own = typeof range === 'object' && 'between' in range;
-    const days = own ? undefined : rangeDays(range, timeZone);
+    const days = own || !timeZone ? undefined : rangeDays(range, timeZone);
     return (
         <div className="add-block-list">
             <label className="grid gap-1 text-xs text-muted-foreground">
@@ -143,13 +151,12 @@ function WordedMetricList({ range, timeZone, versionOn, live, onPick, onAsk }: M
                         value={typed}
                         onChange={(event) => {
                             setTyped(event.target.value);
-                            setMore(undefined);
                         }}
                     />
                 </span>
             </label>
             <p role="status" className="sr-only">
-                {found?.words && found.words === words
+                {found?.words && current
                     ? found.next
                         ? t('dashboards.add:found-more', { count: found.metrics.length })
                         : t('dashboards.add:found', { count: found.metrics.length })
@@ -178,7 +185,7 @@ function WordedMetricList({ range, timeZone, versionOn, live, onPick, onAsk }: M
                             ? t('dashboards.add:figures-days', { dates, days: daysText(days.from, days.to) })
                             : t('dashboards.add:figures', { dates })}
                     </p>
-                    <ul aria-busy={found.words !== words}>
+                    <ul aria-busy={!current}>
                         {found.metrics.map((metric) => (
                             <MetricRow
                                 key={metric.metric}
@@ -186,13 +193,19 @@ function WordedMetricList({ range, timeZone, versionOn, live, onPick, onAsk }: M
                                 reads={reads.current!}
                                 version={versionOn(metric.metric) ?? metric.version}
                                 range={range}
+                                {...(timeZone ? { timeZone } : {})}
                                 live={live}
                                 onPick={onPick}
                             />
                         ))}
                     </ul>
                     {found.next && (
-                        <Button variant="outline" onClick={() => setMore(found.next)}>
+                        // Off while another list is on its way: the next page is this one's.
+                        <Button
+                            variant="outline"
+                            disabled={!current}
+                            onClick={() => setMore({ words, live, after: found.next! })}
+                        >
                             {t('dashboards.add:more')}
                         </Button>
                     )}
@@ -207,9 +220,10 @@ function MetricRow({
     reads,
     version,
     range,
+    timeZone,
     live,
     onPick,
-}: Pick<MetricListProps, 'range' | 'live' | 'onPick'> & {
+}: Pick<MetricListProps, 'range' | 'timeZone' | 'live' | 'onPick'> & {
     metric: MetricListItem;
     reads: FigureReads;
     version: number;
@@ -217,7 +231,7 @@ function MetricRow({
     const { t } = useTranslation(['dashboards.add', 'dashboards']);
     const me = useShell().workspace.user.id;
     const known = listed.version === version ? listed.cannotAdd : undefined;
-    const { row, figure } = useListedFigure(reads, listed, version, range, !!known);
+    const { row, figure } = useListedFigure(reads, listed, version, range, timeZone, !!known);
     const answer = typeof figure === 'object' ? figure : undefined;
     // The dashboard may use an earlier version, whose words may be others.
     const metric = answer?.metric ?? listed;
