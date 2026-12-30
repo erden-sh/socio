@@ -31,6 +31,7 @@ import { useAnnouncement } from '../ui/use-announcement';
 
 import { useDashboardActions } from './dashboard-actions';
 import { DashboardBlock } from './dashboard-blocks';
+import { useExplainSheet } from './dashboard-explain';
 import { RangeButton, RangeSheet } from './dashboard-range';
 import { CustomWindow, SettingDates } from './dashboard-window';
 import { useOpenLink } from './open-link';
@@ -47,7 +48,8 @@ import { useCatchUp } from './use-catch-up';
 // The date range, when it has one, is a button of its own with its sheet (dashboard-range.tsx).
 // Settings (its other parameters) open in a native sheet; a change runs again and
 // is remembered for the person. Publish, Return to draft and Unshare are
-// `useDashboardActions`' (dashboard-actions.tsx).
+// `useDashboardActions`' (dashboard-actions.tsx). A figure that comes from a metric opens
+// "How it's worked out" (dashboard-explain.tsx).
 
 const MODULE = moduleEntry(MODULE_IDS.dashboards);
 
@@ -193,6 +195,7 @@ function Dashboard({ id }: { id: string }) {
             : null,
         () => setChoosing(false),
     );
+    const explain = useExplainSheet(reader, state);
     const failed = state.run === null && state.error !== null && !state.running ? sourceErrorLine(state.error) : null;
     const blocks =
         definition === null
@@ -233,6 +236,7 @@ function Dashboard({ id }: { id: string }) {
         toggleRow: (block: string, row: string) => reader?.toggleRow(block, row),
         retryRow: (block: string, row: string) => reader?.retryRow(block, row),
         openWeb,
+        explain,
     };
     return (
         <View testID="dashboard-screen" className="flex-1 bg-screen" collapsable={false}>
