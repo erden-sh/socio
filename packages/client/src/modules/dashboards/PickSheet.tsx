@@ -22,12 +22,15 @@ export function PickSheet({
     open,
     onClose,
     about,
+    opener,
     children,
 }: {
     open: boolean;
     onClose: () => void;
     /** For screen readers: what this is for. */
     about: string;
+    /** What opened it, which has the focus again once it closes. */
+    opener: HTMLElement | null | undefined;
     children: ReactNode;
 }) {
     const narrow = useIsMobile();
@@ -45,6 +48,13 @@ export function PickSheet({
                 onOpenAutoFocus={(event) => {
                     event.preventDefault();
                     (event.currentTarget as HTMLElement).focus();
+                }}
+                onCloseAutoFocus={(event) => {
+                    event.preventDefault();
+                    // Unless the page moved the focus meanwhile, to a block just added.
+                    if (!document.activeElement || document.activeElement === document.body) {
+                        opener?.focus();
+                    }
                 }}
             >
                 <SheetDescription className="sr-only">{about}</SheetDescription>

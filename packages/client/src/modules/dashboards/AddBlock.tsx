@@ -36,6 +36,8 @@ interface Picked {
 export interface AddBlockProps {
     dashboardId: string;
     open: boolean;
+    /** The button that opens it. */
+    opener: HTMLElement | null;
     /** The dates chosen on the page, when they aren't the dashboard's own. */
     chosenRange: QueryWindow | undefined;
     /** The zone the page's days are in, once it is known. */
@@ -58,16 +60,16 @@ const looksLike = ({ status, spaceId }: Dashboard, added: AddedBlock, metric: st
  * and what it will look like. Beside the page on a wide screen, over it on a
  * narrow one. It reads the dashboard afresh each time it opens.
  */
-function WordedAddBlock({ open, onClose, ...props }: AddBlockProps) {
+function WordedAddBlock({ open, opener, onClose, ...props }: AddBlockProps) {
     const { t } = useTranslation(['dashboards.add']);
     return (
-        <PickSheet open={open} onClose={onClose} about={t('dashboards.add:about')}>
+        <PickSheet open={open} opener={opener} onClose={onClose} about={t('dashboards.add:about')}>
             <Steps {...props} onClose={onClose} />
         </PickSheet>
     );
 }
 
-function Steps({ dashboardId, chosenRange, timeZone, onClose, onAdded }: Omit<AddBlockProps, 'open'>) {
+function Steps({ dashboardId, chosenRange, timeZone, onClose, onAdded }: Omit<AddBlockProps, 'open' | 'opener'>) {
     const { t } = useTranslation(['dashboards.add', 'dashboards']);
     const errorText = useErrorText(['dashboards']);
     const [dashboard, setDashboard] = useState<Dashboard>();

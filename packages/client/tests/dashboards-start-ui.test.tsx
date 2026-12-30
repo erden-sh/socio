@@ -33,10 +33,13 @@ let made: WrittenDashboard[];
 let previews: number;
 /** What the next save answers instead. */
 let refusal: Response | undefined;
+/** What a save waits for. */
+let slowly: Promise<void> | undefined;
+let lists: number;
 
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-    [made, previews, refusal] = [[], 0, undefined];
+    [made, previews, refusal, slowly, lists] = [[], 0, undefined, undefined, 0];
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
         const [path = ''] = url.split('?');
@@ -47,6 +50,7 @@ beforeEach(() => {
             if (refused) {
                 return refused;
             }
+            await slowly;
             made.push(body.definition);
             return Response.json({ schema: 1, dashboard: { id: 'db9' }, state: null }, { status: 201 });
         }
@@ -55,7 +59,10 @@ beforeEach(() => {
             return Response.json({ ...run(body.definition), definition: drawn(body.definition) });
         }
         const answers: Record<string, () => object> = {
-            '/api/dashboards': () => ({ schema: 1, dashboards: [] }),
+            '/api/dashboards': () => {
+                lists++;
+                return { schema: 1, dashboards: [] };
+            },
             '/api/data': () => ({ datasets: [], grants: [], usage: {} }),
             '/api/metrics': () => ({ schema: 1, metrics: [net] }),
             '/api/metrics/net/query': () => ({ metric: net, value: 12_300, range: null, timeZone: 'UTC', at: 1 }),
@@ -87,10 +94,6 @@ async function until(check: () => unknown, what: string) {
 const button = (label: string) =>
     [...document.querySelectorAll('button')].find((one) => one.textContent?.includes(label));
 async function list(on: string[]) {
-    const shell = {
-        workspace: { user: { id: 'u-ada', name: 'Ada', role: 'member' }, flags: { on }, spaces: [], dots: [] },
-        refresh: async () => undefined,
-    } as unknown as Shell & { workspace: WorkspaceState };
     router = createMemoryRouter(
         [
             { path: '/dashboards', element: <DashboardList /> },
@@ -98,6 +101,15 @@ async function list(on: string[]) {
         ],
         { initialEntries: ['/dashboards'] },
     );
+    draw(on);
+    await until(() => host.querySelector('[data-slot="dashboard-empty"]'), 'the list');
+}
+/** The page in the shell of the person signed in. */
+const draw = (on: string[], person = 'u-ada') => {
+    const shell = {
+        workspace: { user: { id: person, name: 'Ada', role: 'member' }, flags: { on }, spaces: [], dots: [] },
+        refresh: async () => undefined,
+    } as unknown as Shell & { workspace: WorkspaceState };
     act(() =>
         root.render(
             <ShellContext value={shell}>
@@ -105,8 +117,7 @@ async function list(on: string[]) {
             </ShellContext>,
         ),
     );
-    await until(() => host.querySelector('[data-slot="dashboard-empty"]'), 'the list');
-}
+};
 /** To the preview of the metric picked. */
 async function pick() {
     act(() => button('Start from a metric')!.click());
@@ -167,4 +178,40 @@ it('offers it only where metrics are on', async () => {
     await list(['dashboards']);
     expect(button('Start from a metric')).toBeUndefined();
     expect(button('New dashboard')!.getAttribute('aria-haspopup')).toBeNull();
+});
+
+it('shows another person in the shell nothing of what the one before picked', async () => {
+    await list(['dashboards', 'metrics']);
+    await pick();
+    expect(text()).toContain('$123');
+    draw(['dashboards', 'metrics'], 'u-bob');
+    await until(() => !sheet(), 'it gone');
+    // Nor does it open by itself for the first one, should they come back.
+    draw(['dashboards', 'metrics']);
+    await until(() => button('Start from a metric'), 'the list');
+    expect(sheet()).toBeNull();
+});
+
+it('leaves a person where they are when the save ends after they closed it', async () => {
+    let answer!: () => void;
+    slowly = new Promise((resolve) => (answer = resolve));
+    await list(['dashboards', 'metrics']);
+    await pick();
+    act(() => button('Make dashboard')!.click());
+    act(() => button('Close')!.click());
+    await until(() => !sheet(), 'it closed');
+    const before = lists;
+    await act(async () => answer());
+    await until(() => made.length === 1 && lists > before, 'the list read again');
+    expect(router.state.location.pathname).toBe('/dashboards');
+});
+
+it('gives the focus back to what opened it', async () => {
+    await list(['dashboards', 'metrics']);
+    const opener = button('Start from a metric')!;
+    act(() => opener.click());
+    await until(() => text().includes('Net sales'), 'the metrics');
+    expect(sheet()!.contains(document.activeElement)).toBe(true);
+    act(() => button('Close')!.click());
+    await until(() => document.activeElement === opener, 'the focus');
 });

@@ -32,7 +32,6 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
-import { DialogReturnFocus } from '@/components/ui/return-focus';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
@@ -67,7 +66,8 @@ export function DashboardList() {
     const person = workspace.user.id;
     const newDashboard = useNewDashboard();
     const metrics = useFlag('metrics');
-    const [starting, setStarting] = useState(false);
+    /** What opened "Start from a metric", and for whom: another person in the shell doesn't see what was picked. */
+    const [starting, setStarting] = useState<{ by: HTMLElement; person: string }>();
     const newButton = useRef<HTMLButtonElement>(null);
     const [list, setList] = useState<DashboardListItem[]>();
     const [error, setError] = useState<unknown>();
@@ -131,6 +131,7 @@ export function DashboardList() {
         setQuery('');
         setWhere(EVERYWHERE);
         setStatus('all');
+        setStarting(undefined);
         void readList();
         return () => {
             // Unmounted: no answer asked for until now applies.
@@ -243,7 +244,10 @@ export function DashboardList() {
                                 <DropdownMenuItem className="max-[700px]:min-h-11" onSelect={newDashboard}>
                                     <Sparkles /> {t('dashboards:list.empty-ask')}
                                 </DropdownMenuItem>
-                                <DropdownMenuItem className="max-[700px]:min-h-11" onSelect={() => setStarting(true)}>
+                                <DropdownMenuItem
+                                    className="max-[700px]:min-h-11"
+                                    onSelect={() => setStarting({ by: newButton.current!, person })}
+                                >
                                     <ChartNoAxesColumn /> {t('dashboards:list.from-metric')}
                                 </DropdownMenuItem>
                             </DropdownMenuContent>
@@ -257,9 +261,12 @@ export function DashboardList() {
             }
         >
             {metrics && (
-                <DialogReturnFocus value={newButton.current}>
-                    <StartDashboard open={starting} onClose={() => setStarting(false)} />
-                </DialogReturnFocus>
+                <StartDashboard
+                    key={person}
+                    opener={starting?.person === person ? starting.by : undefined}
+                    onClose={() => setStarting(undefined)}
+                    onLate={readList}
+                />
             )}
             {error ? (
                 <p role="alert" className="text-sm text-destructive">
@@ -272,7 +279,10 @@ export function DashboardList() {
                     <Skeleton className="h-56" />
                 </div>
             ) : !list.length ? (
-                <NoDashboards onAsk={newDashboard} {...(metrics ? { onStart: () => setStarting(true) } : {})} />
+                <NoDashboards
+                    onAsk={newDashboard}
+                    {...(metrics ? { onStart: (by: HTMLElement) => setStarting({ by, person }) } : {})}
+                />
             ) : (
                 // A size container: the toolbar follows the list's own width (a docked
                 // side panel narrows it), not the window's.
@@ -545,7 +555,7 @@ function DashboardCard({
 }
 
 /** A workspace without dashboards for the person: what one is, and how to start (`onStart`: from a metric, where there are any). */
-function NoDashboards({ onAsk, onStart }: { onAsk: () => void; onStart?: () => void }) {
+function NoDashboards({ onAsk, onStart }: { onAsk: () => void; onStart?: (by: HTMLElement) => void }) {
     const { t } = useTranslation(['dashboards']);
     return (
         <div
@@ -565,7 +575,7 @@ function NoDashboards({ onAsk, onStart }: { onAsk: () => void; onStart?: () => v
                     <Sparkles /> {t('dashboards:list.empty-ask')}
                 </Button>
                 {onStart && (
-                    <Button variant="outline" onClick={onStart}>
+                    <Button variant="outline" onClick={(event) => onStart(event.currentTarget)}>
                         <ChartNoAxesColumn /> {t('dashboards:list.from-metric')}
                     </Button>
                 )}

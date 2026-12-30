@@ -400,3 +400,10 @@ it('keeps the newer dashboard when the first check answers after it', async () =
     expect(button('Add and publish', sheet()!)).toBeDefined();
     expect(text()).not.toContain('You can’t read all the data');
 });
+
+it('gives the focus back to its button when it is closed', async () => {
+    page();
+    await pick();
+    act(() => button('Close', sheet()!)!.click());
+    await until(() => document.activeElement === button('Add a block'), 'the focus');
+});

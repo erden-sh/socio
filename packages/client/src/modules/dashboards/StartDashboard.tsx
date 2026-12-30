@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { useTranslation } from '@socio/i18n/react';
@@ -19,21 +19,34 @@ import { Input } from '@/components/ui/input';
 
 const EMPTY: Omit<WrittenDashboard, 'title'> = { schema: 1, sources: {}, layout: { rows: [] }, blocks: {} };
 
+interface StartDashboardProps {
+    /** What opened it; nothing while it is closed. */
+    opener: HTMLElement | undefined;
+    onClose: () => void;
+    /** One was made after the person closed this: it is in their list, no more. */
+    onLate: () => void;
+}
+
 /**
  * Makes a dashboard from a metric: which one, how to show it, and the
  * dashboard's name. It is a draft of the person's own, and opens once it is
  * there, where more can be added.
  */
-function WordedStartDashboard({ open, onClose }: { open: boolean; onClose: () => void }) {
+function WordedStartDashboard({ opener, onClose, onLate }: StartDashboardProps) {
     const { t } = useTranslation(['dashboards.add']);
+    // Kept while it closes, to give the focus back.
+    const last = useRef(opener);
+    if (opener) {
+        last.current = opener;
+    }
     return (
-        <PickSheet open={open} onClose={onClose} about={t('dashboards.add:start.about')}>
-            <Steps onClose={onClose} />
+        <PickSheet open={!!opener} opener={last.current} onClose={onClose} about={t('dashboards.add:start.about')}>
+            <Steps open={!!opener} onClose={onClose} onLate={onLate} />
         </PickSheet>
     );
 }
 
-function Steps({ onClose }: { onClose: () => void }) {
+function Steps({ open, onClose, onLate }: Omit<StartDashboardProps, 'opener'> & { open: boolean }) {
     const { t } = useTranslation(['dashboards.add']);
     const errorText = useErrorText(['dashboards']);
     const navigate = useNavigate();
@@ -42,6 +55,14 @@ function Steps({ onClose }: { onClose: () => void }) {
     const [busy, setBusy] = useState(false);
     const [refused, setRefused] = useState<Refusal>();
     const title = useRef<HTMLHeadingElement>(null);
+    /** Whether the person is still here: one who closed it, or left, isn't taken to what is made after that. */
+    const here = useRef(open);
+    useEffect(() => {
+        here.current = open;
+        return () => {
+            here.current = false;
+        };
+    }, [open]);
 
     const go = (to: typeof picked) => {
         setPicked(to);
@@ -62,6 +83,12 @@ function Steps({ onClose }: { onClose: () => void }) {
         const answered = await send<DashboardResponse>(`/dashboards?${DASHBOARD_EDIT_FORM}`, 'POST', {
             definition: made.definition,
         });
+        if (!here.current) {
+            if (answered.ok) {
+                onLate();
+            }
+            return;
+        }
         setBusy(false);
         if (answered.ok) {
             onClose();
