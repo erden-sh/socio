@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import type { ChartModel } from '@socio/shared/dashboards/blocks';
+import { type ChartModel, sumOf } from '@socio/shared/dashboards/blocks';
 import { BLOCK_STEPS, barPath, niceTicks, PAGE_STEPS } from '@socio/shared/dashboards/scale';
 import { numberFormat } from '@socio/shared/locale';
 import type { OpsBucket } from '@socio/shared/operations/operations';
@@ -825,8 +825,7 @@ function tooltipRows(
     if (model.comparison) {
         rows.push({ key: 'c', label: model.comparison.label, value: shown(model.comparison), slot: 'comparison' });
     }
-    const present = model.series.map((s) => s.values[index]).filter((v): v is number => v !== null && v !== undefined);
-    const total = present.length ? present.reduce((sum, v) => sum + v, 0) : null;
+    const total = sumOf(model.series.map((s) => s.values[index]));
     if (model.series.length > 1 && total !== null) {
         rows.push({ key: 't', label: words.total, value: format(total), slot: 'total' });
     }

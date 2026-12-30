@@ -2,15 +2,18 @@ import { describe, expect, it } from 'vitest';
 
 import {
     chartX,
+    besideLimit,
     bucketLabel,
     cellText,
     change,
     chartModel,
     chartNote,
     figure,
+    formatExact,
     formatFigure,
     type FigureColumn,
     rowPartial,
+    sumOf,
     tileFigure,
     worstStatus,
 } from '@socio/shared/dashboards/blocks';
@@ -98,7 +101,7 @@ describe('figures', () => {
             { name: 'order', role: 'field', kind: 'number' },
         ] as SpecColumn[];
         const text = (name: string) => cellText({ columns }, '9007199254740993', name, { yes: 'yes', no: 'no' });
-        expect(text('net')).toBe('$90,071,992,547,410');
+        expect(text('net')).toBe('$90.1T');
         // An order's number isn't an amount: it stays its digits.
         expect(text('order')).toBe('9007199254740993');
         const rows = [{ values: { order: 'a', net: '9007199254740993' } }];
@@ -107,6 +110,44 @@ describe('figures', () => {
             series: [{ column: 'net', label: 'Net' }],
         });
         expect(series[0]!.values).toEqual([9_007_199_254_740_992]);
+    });
+
+    it('never shows a rounded number as if it were exact', () => {
+        const usd: FigureColumn = { kind: 'currency', currency: 'USD', minorUnits: true };
+        // The last whole number of cents a number holds, and the next.
+        expect(formatFigure(Number.MAX_SAFE_INTEGER, usd)).toBe('$90,071,992,547,410');
+        expect(formatFigure(Number.MAX_SAFE_INTEGER + 1, usd)).toBe('$90.1T');
+        expect(formatFigure(-Number.MAX_SAFE_INTEGER - 1, usd)).toBe('-$90.1T');
+        // To the last cent only from the digits.
+        expect(formatExact('9007199254740993', usd)).toBe('$90,071,992,547,409.93');
+        expect(formatExact(9_007_199_254_740_992, usd)).toBe('$90.1T');
+    });
+
+    it('compares and subtracts whole numbers past 2^53 to their last digit', () => {
+        // As numbers the first two are the same, and the last two differ by 2.
+        expect(change('9007199254740993', '9007199254740992')).toMatchObject({ difference: 1, direction: 'up' });
+        expect(change('9007199254740993', 9_007_199_254_740_990)).toMatchObject({ difference: 3, direction: 'up' });
+        expect(change('9007199254740993', '9007199254740993')?.direction).toBe('flat');
+        expect(change('9907199254740993', 0)?.ratio).toBeNull();
+        expect(change('18014398509481986', '9007199254740993')?.ratio).toBeCloseTo(1, 10);
+        expect(change('9007199254740993', 0.5)?.difference).toBeCloseTo(9_007_199_254_740_992, -1);
+        const limit = Number.MAX_SAFE_INTEGER + 1;
+        expect(['9007199254740991', '9007199254740992', '9007199254740993'].map((n) => besideLimit(n, limit))).toEqual([
+            null,
+            0,
+            1,
+        ]);
+        expect([limit - 1, 'West', null].map((n) => besideLimit(n, limit))).toEqual([-1, null, null]);
+    });
+
+    it('adds a chart’s figures up, but not where only their rounding would be left', () => {
+        expect(sumOf([1, null, 2, undefined])).toBe(3);
+        expect(sumOf([5, -5])).toBe(0);
+        expect(sumOf([null, undefined])).toBeNull();
+        expect(sumOf([9e15, 9e15])).toBe(18e15);
+        expect(sumOf([Number.MAX_SAFE_INTEGER + 1, 9e15])).toBeCloseTo(18e15, -14);
+        expect(sumOf([9_007_199_254_740_992, -9_007_199_254_740_990])).toBeNull();
+        expect(sumOf([1e30, -1e30, 1e17])).toBeNull();
     });
 
     it('reads a change against which way is good', () => {

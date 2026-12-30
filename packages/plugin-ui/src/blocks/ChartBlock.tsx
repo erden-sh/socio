@@ -11,6 +11,7 @@ import {
     formatRatio,
     hasPoints,
     type ChartInput,
+    sumOf,
 } from '@socio/shared/dashboards/blocks';
 import {
     type FigureReasons,
@@ -284,7 +285,7 @@ function ChartTable({
     title: string;
     xLabel: string;
     model: NonNullable<ReturnType<typeof chartModel>>;
-    totals: Record<string, unknown> | null;
+    totals: SpecResult['totals'];
     /** `SpecResult.totalsRecorded`, and the answer's day. */
     recorded: RecordedFigures | undefined;
     today: string | undefined;
@@ -300,12 +301,8 @@ function ChartTable({
     const { t } = useTranslation(['blocks']);
     const several = model.series.length > 1;
     const show = (value: number | null | undefined) => (value === null || value === undefined ? '—' : format(value));
-    const rowTotal = (i: number) => {
-        const present = model.series.map((s) => s.values[i]).filter((v): v is number => v !== null && v !== undefined);
-        return present.length ? present.reduce((sum, v) => sum + v, 0) : null;
-    };
-    const total = (column: string | undefined) =>
-        column && totals && typeof totals[column] === 'number' ? (totals[column] as number) : null;
+    const rowTotal = (i: number) => sumOf(model.series.map((s) => s.values[i]));
+    const total = (column: string | undefined) => (column && totals ? figure(totals[column]) : null);
     const seriesTotals = seriesColumns.map(total);
     const totalCell = (column: string | undefined) => {
         const day = dated && column ? sampledOn(recorded, column) : undefined;

@@ -22,6 +22,38 @@ export const figure = (value: SpecCell | undefined): number | null => {
     return typeof number === 'number' && Number.isFinite(number) ? number : null;
 };
 
+/** The figure to its last digit, to compare or subtract: a number past 2^53 is only the nearest one. */
+const exactOf = (value: SpecCell | undefined): number | bigint | null =>
+    typeof value === 'string' && isPastSafe(value) ? BigInt(value) : figure(value);
+
+/** Whether a figure is under (-1), at (0) or over (1) a limit, to its last digit; null without a figure. */
+export function besideLimit(value: SpecCell | undefined, limit: number): -1 | 0 | 1 | null {
+    const exact = exactOf(value);
+    return exact === null ? null : exact < limit ? -1 : exact > limit ? 1 : 0;
+}
+
+/** `a` − `b`, whole numbers past 2^53 to their last digit: two rounded ones would differ by another number. */
+function differenceOf(a: number | bigint, b: number | bigint): number {
+    const whole = (value: number | bigint) => typeof value === 'bigint' || Number.isInteger(value);
+    return typeof a === 'number' && typeof b === 'number'
+        ? a - b
+        : whole(a) && whole(b)
+          ? Number(BigInt(a) - BigInt(b))
+          : Number(a) - Number(b);
+}
+
+/**
+ * What a chart's figures add up to; null without any, or where figures past 2^53, which are rounded, all but
+ * cancel each other: what is left of them would be made of their rounding.
+ */
+export function sumOf(values: readonly (number | null | undefined)[]): number | null {
+    const present = values.filter((value): value is number => value !== null && value !== undefined);
+    const sum = present.reduce((all, value) => all + value, 0);
+    const size = present.reduce((all, value) => all + Math.abs(value), 0);
+    const rounded = present.some((value) => Math.abs(value) > Number.MAX_SAFE_INTEGER);
+    return !present.length || (rounded && Math.abs(sum) < Math.max(Number.MAX_SAFE_INTEGER, size * 1e-6)) ? null : sum;
+}
+
 /** The column a result names `name`, if it has one. */
 export const columnOf = (result: Pick<SpecResult, 'columns'>, name: string) =>
     result.columns.find((column) => column.name === name);
@@ -40,12 +72,12 @@ export function chartX(result: Pick<SpecResult, 'columns'>, x: string | undefine
  * One measure's figure for a tile: the database's total when the result
  * has one, else the first row's value (an ungrouped query has one row).
  */
-export function tileFigure(result: Pick<SpecResult, 'totals' | 'rows'>, column: string): number | null {
-    if (result.totals && column in result.totals) {
-        return figure(result.totals[column]);
-    }
-    return figure(result.rows[0]?.values[column]);
-}
+export const tileFigure = (result: Pick<SpecResult, 'totals' | 'rows'>, column: string): number | null =>
+    figure(tileCell(result, column));
+
+/** `tileFigure` as the result gives it, a whole number past 2^53 as its digits. */
+export const tileCell = (result: Pick<SpecResult, 'totals' | 'rows'>, column: string): SpecCell | undefined =>
+    result.totals && column in result.totals ? result.totals[column] : result.rows[0]?.values[column];
 
 /**
  * A table row's key, as a table's open rows hold it: the row's own key,
@@ -79,14 +111,19 @@ export interface Change {
 }
 
 /** How a figure moved from `previous`, or null when either is missing. */
-export function change(current: number | null, previous: number | null, better: Better = 'up'): Change | null {
-    if (current === null || previous === null) {
+export function change(
+    current: SpecCell | undefined,
+    previous: SpecCell | undefined,
+    better: Better = 'up',
+): Change | null {
+    const [now, before] = [exactOf(current), exactOf(previous)];
+    if (now === null || before === null) {
         return null;
     }
-    const difference = current - previous;
+    const difference = differenceOf(now, before);
     const direction = difference > 0 ? 'up' : difference < 0 ? 'down' : 'flat';
     const tone: ChangeTone = direction === 'flat' || better === 'none' ? 'flat' : direction === better ? 'good' : 'bad';
-    return { difference, ratio: previous === 0 ? null : difference / Math.abs(previous), direction, tone };
+    return { difference, ratio: before === 0 ? null : difference / Math.abs(Number(before)), direction, tone };
 }
 
 /** What a figure's format needs to know of its column. */
@@ -117,7 +154,8 @@ function formatHuge(amount: number, style: Intl.NumberFormatOptions) {
 
 /**
  * A figure as text, by its column's kind: `full` in tiles, tables and
- * tooltips ($142,600; cents only under 1,000, and not on whole amounts; from 1e15 compact, or scientific when that stays long), `short` on
+ * tooltips ($142,600; cents only under 1,000, and not on whole amounts; from 1e15, and past 2^53 cents, compact,
+ * or scientific when that stays long), `short` on
  * axes ($50K). `fractionDigits` is how many digits `short` keeps after the point (1 by
  * default; an axis asks for more when its neighboring ticks would read the same).
  */
@@ -139,7 +177,8 @@ export function formatFigure(
         }
         return numberFormat(currency ? { ...options, style: 'currency', currency } : options).format(amount);
     }
-    if (Math.abs(amount) >= HUGE_FIGURE) {
+    // Past 2^53 a number is rounded, cents and all: it never shows as if it were exact.
+    if (Math.abs(amount) >= HUGE_FIGURE || Math.abs(value) > Number.MAX_SAFE_INTEGER) {
         return formatHuge(
             amount,
             currency ? { style: 'currency', currency } : column?.kind === 'percent' ? { style: 'percent' } : {},
@@ -171,6 +210,10 @@ function movePoint(digits: string, places: number): string {
 export function formatExact(value: SpecCell, column: FigureColumn | undefined): string {
     if (value === null || value === '' || !Number.isFinite(Number(value))) {
         return '';
+    }
+    if (typeof value === 'number' && Math.abs(value) > Number.MAX_SAFE_INTEGER) {
+        // Only its digits as text are exact: this one is rounded already.
+        return formatFigure(value, column);
     }
     const money = column?.kind === 'currency' && column.currency ? column.currency : undefined;
     const format = numberFormat(

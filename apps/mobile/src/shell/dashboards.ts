@@ -29,6 +29,8 @@ import {
     rowLabel,
     rowPartial,
     tableRowKey,
+    sumOf,
+    tileCell,
     tileFigure,
     worstStatus,
     type Better,
@@ -78,7 +80,7 @@ import {
     zoneName,
 } from '@socio/shared/dashboards/recorded-notes';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
-import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
+import type { SpecCell, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import {
     NAMED_WINDOWS,
     type QueryWindow,
@@ -437,8 +439,8 @@ export interface ChangeView {
  * as a share of the previous figure ("6.3%"), or the difference when the previous figure was 0.
  */
 export function tileChange(
-    value: number | null,
-    previous: number | null,
+    value: SpecCell | undefined,
+    previous: SpecCell | undefined,
     column: FigureColumn | undefined,
     better: Better | undefined,
 ): ChangeView | null {
@@ -457,8 +459,8 @@ export function tileChange(
 
 /** A table's change cell: signed; a percent in points; none when the previous figure was 0. */
 export function cellChange(
-    value: number | null,
-    previous: number | null,
+    value: SpecCell | undefined,
+    previous: SpecCell | undefined,
     column: FigureColumn | undefined,
     better: Better | undefined,
 ): ChangeView | null {
@@ -867,7 +869,10 @@ function tilesView(
             none: value === null && said.none ? recordedWords(said.none) : null,
             recorded:
                 value === null ? [] : [said.on, said.against].flatMap((note) => (note ? [recordedWords(note)] : [])),
-            change: tileChange(value, previous, column, tile.better),
+            change:
+                result && tile.comparison
+                    ? tileChange(tileCell(result, tile.measure), tileCell(result, tile.comparison), column, tile.better)
+                    : null,
             versus: tile.comparisonLabel ?? versusLine(result, tile.comparison),
             previous:
                 tile.showPrevious === true && previous !== null
@@ -918,7 +923,7 @@ function chartColumns(
                 ...(day ? { day: uses?.[i] ? webBlocks('recorded.uses-day', { day }) : day } : {}),
             };
         };
-        const present = model.series.flatMap(({ values }) => values[i] ?? []);
+        const total = sumOf(model.series.map(({ values }) => values[i]));
         return {
             title,
             partial: model.partial[i] === true,
@@ -930,12 +935,12 @@ function chartColumns(
                 ...(model.comparison
                     ? [{ slot: 'comparison' as const, label: model.comparison.label, ...shown(model.comparison) }]
                     : []),
-                ...(model.series.length > 1 && present.length > 0
+                ...(model.series.length > 1 && total !== null
                     ? [
                           {
                               slot: 'total' as const,
                               label: dashboards('table.total'),
-                              value: text(present.reduce((sum, value) => sum + value, 0)),
+                              value: text(total),
                           },
                       ]
                     : []),
@@ -1117,7 +1122,7 @@ function cellsOf(
         const spec = columnOf(source, column.column);
         const value = figure(values[column.column]);
         if (column.show === 'change') {
-            const moved = cellChange(value, figure(values[column.comparison ?? '']), spec, column.better);
+            const moved = cellChange(values[column.column], values[column.comparison ?? ''], spec, column.better);
             return moved === null ? { text: '—' } : { text: moved.text, tone: moved.tone };
         }
         if (column.show === 'share') {
