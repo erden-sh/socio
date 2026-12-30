@@ -54,8 +54,11 @@ function Meaning({ of }: { of: ErdenText }) {
                 onScroll={({ currentTarget }) => folded && currentTarget.scrollTop > 0 && setAll(true)}
                 className={cn(
                     'max-w-prose text-sm whitespace-pre-line',
-                    folded &&
+                    folded && [
                         'pointer-events-none max-h-[6lh] overflow-y-auto [scrollbar-width:none] print:max-h-none [&::-webkit-scrollbar]:hidden',
+                        // The end of the sixth line fades, as the text goes on; what the search finds there can still be read.
+                        'print:mask-none [mask:linear-gradient(#000_0_0)_top/100%_5lh_no-repeat,linear-gradient(to_right,#000_60%,rgb(0_0_0/0.3))_bottom/100%_1lh_no-repeat]',
+                    ],
                 )}
             >
                 {of.text}
