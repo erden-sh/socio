@@ -513,6 +513,8 @@ export interface CellView {
     readonly share?: number;
     /** The day a balance's past figure was recorded, where that isn't its period's last. */
     readonly day?: Line;
+    /** The two as a screen reader says them: "168, recorded November 27". */
+    readonly spoken?: Words;
 }
 
 export interface TableRowView {
@@ -840,6 +842,28 @@ function chartNotes(block: ChartBlock, result: SpecResult, titles: readonly stri
     });
 }
 
+/** What a screen reader says for a chart: its points, and which of its periods or groups have no figure. */
+function chartSummary(block: ChartBlock, model: ChartModel): Words {
+    const missing = model.titles.filter((_, i) => model.series.every(({ values }) => values[i] == null));
+    const values = {
+        title: block.title,
+        series: block.series.map((series) => series.label),
+        x: block.xLabel,
+        count: model.titles.length - missing.length,
+    };
+    if (missing.length === 0) {
+        return dashboards('chart.summary', values);
+    }
+    const named = missing.length > MOST_MISSING ? missing.slice(0, MOST_MISSING - 1) : missing;
+    const more = missing.length - named.length;
+    return dashboards('chart.summary-missing', {
+        ...values,
+        missing: [...named, ...(more > 0 ? [webBlocks('recorded.more', { count: more })] : [])],
+    });
+}
+/** The most of a chart's missing periods a screen reader says by name. */
+const MOST_MISSING = 4;
+
 function chartView(block: ChartBlock, result: SpecResult, words: ValueWords): ChartView {
     const x = columnOrTime(result, block.x).name;
     const input = {
@@ -862,12 +886,7 @@ function chartView(block: ChartBlock, result: SpecResult, words: ValueWords): Ch
         partialNote: note && noteWords(note, (key, values) => dashboards(`chart.${key}`, values)),
         unverifiedNote: unverified.length === 0 ? null : dashboards('chart.unverified', { labels: unverified }),
         recorded: chartNotes(block, result, model.titles, words).notes.map(recordedWords),
-        summary: dashboards('chart.summary', {
-            title: block.title,
-            series: block.series.map((series) => series.label),
-            x: block.xLabel,
-            count: model.labels.length,
-        }),
+        summary: chartSummary(block, model),
     };
 }
 
@@ -930,10 +949,19 @@ function cellsOf(
             };
         }
         const on = dated && value !== null ? sampledOn(recorded, column.column) : undefined;
-        const day = on && recordedDay(on, source.today, 'short');
+        const text = cellText(source, values[column.column], column.column, words);
+        if (!on) {
+            return { text };
+        }
+        const day = recordedDay(on, source.today, 'short');
+        const uses = usesDay(recorded, column.column);
         return {
-            text: cellText(source, values[column.column], column.column, words),
-            ...(day ? { day: usesDay(recorded, column.column) ? webBlocks('recorded.uses-day', { day }) : day } : {}),
+            text,
+            day: uses ? webBlocks('recorded.uses-day', { day }) : day,
+            spoken: dashboards(uses ? 'table.figure-uses' : 'table.figure-recorded', {
+                figure: text,
+                day: recordedDay(on, source.today),
+            }),
         };
     });
 }

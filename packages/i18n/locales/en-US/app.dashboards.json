@@ -114,7 +114,9 @@
         "unverified": "{{labels, list}}: includes figures that aren’t checked yet",
         "undrawable": "These values are too large to draw as a chart.",
         "summary_one": "{{title}}: {{series, list}} by {{x}}, {{count, number}} point",
-        "summary_other": "{{title}}: {{series, list}} by {{x}}, {{count, number}} points"
+        "summary_other": "{{title}}: {{series, list}} by {{x}}, {{count, number}} points",
+        "summary-missing_one": "{{title}}: {{series, list}} by {{x}}, {{count, number}} point. No figure for {{missing, list}}.",
+        "summary-missing_other": "{{title}}: {{series, list}} by {{x}}, {{count, number}} points. No figure for {{missing, list}}."
     },
     "value": {
         "none": "No value",
@@ -127,6 +129,8 @@
         "total": "Total",
         "excluded": "Unverified, not in total",
         "partial-row": "{{label}}, partial",
+        "figure-recorded": "{{figure}}, recorded {{day}}",
+        "figure-uses": "{{figure}}, uses a figure recorded {{day}}",
         "truncated_one": "Showing the first {{count, number}} row. Totals count every row.",
         "truncated_other": "Showing the first {{count, number}} rows. Totals count every row.",
         "open": "Shows this row’s detail",
