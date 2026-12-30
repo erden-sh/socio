@@ -156,6 +156,36 @@ it('says first what the words mean, all of it in view', async () => {
     expect(host.querySelector('[data-slot="erden-words"] details, [data-slot="erden-words"] [hidden]')).toBeNull();
 });
 
+it('leads from a word to the others that are called the same, and back', async () => {
+    HTMLElement.prototype.scrollIntoView = () => {};
+    const word = (name: string, label?: string, kind: 'class' | 'property' = 'class') => ({
+        ...WORDS!.words[2]!,
+        kind,
+        name,
+        ...(label && { label: { text: label } }),
+    });
+    const all = [
+        word('Customer', 'customer'),
+        word('ShopCustomer', 'Customer '),
+        word('Pen', 'pen'),
+        ...Array.from({ length: 7 }, (_, i) => word(`Order${i}`, 'order')),
+        word('customer', undefined, 'property'),
+    ];
+    words = () => Response.json({ revision: 3, words: { ...WORDS, words: all } });
+    await show('/erden/p1');
+    const line = (i: number) =>
+        host.querySelectorAll('[data-slot="erden-word"]')[i]!.querySelector('[data-slot="erden-called"]')?.textContent;
+    expect(line(0)).toBe('Also called customer: ShopCustomer, customer');
+    expect(line(1)).toBe('Also called Customer : Customer, customer');
+    expect(line(2)).toBeUndefined();
+    expect(line(3)).toBe('Also called order: Order1, Order2, Order3, Order4, Order5 and 1 more');
+    expect(line(10)).toBe('Also called customer: Customer, ShopCustomer');
+    await press('ShopCustomer');
+    expect(document.activeElement!.querySelector('h3')!.textContent).toBe('Customer ');
+    await press('Customer');
+    expect(document.activeElement!.querySelector('h3')!.textContent).toBe('customer');
+});
+
 it('folds a long meaning, which the browser’s search still finds and opens', async () => {
     let height = 7 * 20;
     vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(() => height);

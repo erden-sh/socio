@@ -59,6 +59,9 @@
     "words": {
         "kind-of": "A kind of <words/>",
         "also": "Also defined in <file/>",
+        "called": "Also called <name/>: <words/>",
+        "called-more_one": "and {{count, number}} more",
+        "called-more_other": "and {{count, number}} more",
         "rules": "Rules",
         "from": "from <word/>",
         "properties": "Details about them",

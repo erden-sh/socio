@@ -131,6 +131,22 @@ export function ProjectWords({
     return <WordList {...words} toFile={toFile} />;
 }
 
+/** Other words called the same that show under one. */
+const MOST_CALLED = 5;
+/** What someone reads as a word's name. */
+const calledOf = ({ label, name }: ErdenWord): ErdenText => label ?? { text: name };
+
+/** The places of the words that read the same, whatever their case, by how they read. */
+function byName(words: readonly ErdenWord[]) {
+    const places = new Map<string, number[]>();
+    for (const [i, word] of words.entries()) {
+        const key = keyOf(word);
+        places.set(key, [...(places.get(key) ?? []), i]);
+    }
+    return places;
+}
+const keyOf = (word: ErdenWord) => calledOf(word).text.trim().replace(/\s+/g, ' ').toLowerCase();
+
 function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFile: (file?: string) => To }) {
     const { t } = useTranslation(['erden']);
     const page = useId();
@@ -165,6 +181,31 @@ function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFi
         </>
     );
 
+    const same = byName(words);
+    const called = (word: ErdenWord, i: number) => {
+        const others = same.get(keyOf(word))!.filter((other) => other !== i);
+        const more = others.length - MOST_CALLED;
+        return (
+            others.length > 0 && (
+                <p data-slot="erden-called" className="text-sm text-muted-foreground">
+                    <Trans
+                        t={t}
+                        i18nKey="erden:words.called"
+                        components={{
+                            name: <Said of={calledOf(word)} />,
+                            words: refs(
+                                others
+                                    .slice(0, MOST_CALLED)
+                                    .map((other) => ({ text: words[other]!.name, word: other })),
+                            ),
+                        }}
+                    />
+                    {more > 0 && ` ${t('erden:words.called-more', { count: more })}`}
+                </p>
+            )
+        );
+    };
+
     const entry = (word: ErdenWord, i: number) => (
         <li
             key={i}
@@ -176,6 +217,7 @@ function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFi
             <h3 className={word.label ? 'text-base font-medium' : 'text-base font-normal text-muted-foreground'}>
                 {word.label ? <Said of={word.label} /> : word.name}
             </h3>
+            {called(word, i)}
             {word.kindOf.length > 0 && (
                 <p className="text-sm text-muted-foreground">
                     <Trans t={t} i18nKey="erden:words.kind-of" components={{ words: refs(word.kindOf) }} />
