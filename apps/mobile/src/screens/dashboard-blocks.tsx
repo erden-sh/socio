@@ -1,5 +1,13 @@
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Animated, Platform, Pressable, useWindowDimensions, View } from 'react-native';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import {
+    ActivityIndicator,
+    Animated,
+    Platform,
+    Pressable,
+    type ScrollViewInstance,
+    useWindowDimensions,
+    View,
+} from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import type { CheckStatus } from '@socio/shared/dashboards/blocks';
@@ -543,17 +551,30 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
     const { scrolls, stacked, width } = layout;
     const [x] = useState(() => new Animated.Value(0));
     const [from, setFrom] = useState(0);
-    // Another width begins at its left edge again.
+    // Once its columns change, such as when a row opens, it stays at the column it was at.
+    const scroller = useRef<ScrollViewInstance>(null);
+    const offset = useRef(0);
+    const step = layout.figure + TABLE_GAP;
+    const stepBefore = useRef(step);
     useEffect(() => {
-        x.setValue(0);
-        setFrom(0);
-    }, [x, scrolls, width]);
+        const column = Math.round(offset.current / stepBefore.current);
+        stepBefore.current = step;
+        if (!scrolls) {
+            offset.current = 0;
+            x.setValue(0);
+            setFrom(0);
+        } else if (column > 0) {
+            scroller.current?.scrollTo({ x: column * step, animated: false });
+        }
+    }, [x, scrolls, step]);
     const onScroll = useMemo(
         () =>
             Animated.event([{ nativeEvent: { contentOffset: { x } } }], {
                 useNativeDriver: true,
-                listener: (event: { nativeEvent: { contentOffset: { x: number } } }) =>
-                    setFrom(Math.round(event.nativeEvent.contentOffset.x)),
+                listener: (event: { nativeEvent: { contentOffset: { x: number } } }) => {
+                    offset.current = event.nativeEvent.contentOffset.x;
+                    setFrom(Math.round(offset.current));
+                },
             }),
         [x],
     );
@@ -682,6 +703,7 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
             {scrolls ? (
                 <View>
                     <Animated.ScrollView
+                        ref={scroller}
                         horizontal
                         testID={`dashboard-table-${name}-scroll`}
                         showsHorizontalScrollIndicator

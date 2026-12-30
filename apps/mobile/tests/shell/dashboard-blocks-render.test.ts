@@ -21,7 +21,7 @@ import { type BlockView, dashboardBlocks } from '../../src/shell/dashboards';
 // react-native-svg's shapes are stood in for by host elements of the same
 // names, with their props as given.
 
-const phone = vi.hoisted(() => ({ fontScale: 1 }));
+const phone = vi.hoisted(() => ({ fontScale: 1, scrolledTo: [] as number[] }));
 vi.mock('react-native', () => {
     const host =
         (name: string) =>
@@ -30,7 +30,12 @@ vi.mock('react-native', () => {
     /** As the native driver does: the listener hears of each scroll. */
     const Animated = {
         View: host('View'),
-        ScrollView: host('ScrollView'),
+        ScrollView: ({ ref, ...props }: Record<string, unknown>) => {
+            if (ref) {
+                (ref as { current: object }).current = { scrollTo: ({ x }: { x: number }) => phone.scrolledTo.push(x) };
+            }
+            return h('ScrollView', props);
+        },
         Value: class {
             setValue() {}
         },
@@ -118,6 +123,7 @@ const actions = { toggleRow: () => {}, retryRow: () => {}, openWeb: () => {} };
 const rendered: ReactTestRenderer[] = [];
 afterEach(() => {
     phone.fontScale = 1;
+    phone.scrolledTo = [];
     for (const renderer of rendered.splice(0)) {
         act(() => renderer.unmount());
     }
@@ -431,10 +437,10 @@ describe('a table at a phone’s width (#349)', () => {
 describe('figures at the reader’s text size', () => {
     /** The points a phone 390 points wide leaves within a card. */
     const ROOM = 326;
-    const layOut = (renderer: ReactTestRenderer, testID: string) =>
+    const layOut = (renderer: ReactTestRenderer, testID: string, width = ROOM) =>
         act(() => {
             const box = renderer.root.find((node) => node.type === ('View' as never) && node.props.testID === testID);
-            (box.props.onLayout as (event: object) => void)({ nativeEvent: { layout: { width: ROOM } } });
+            (box.props.onLayout as (event: object) => void)({ nativeEvent: { layout: { width } } });
         });
     const flat = (style: unknown): Record<string, unknown> =>
         Object.assign({}, ...([style].flat(9).filter(Boolean) as object[])) as Record<string, unknown>;
@@ -527,6 +533,20 @@ describe('figures at the reader’s text size', () => {
         expect(hosts(whole, 'dashboard-table-t-shade')).toEqual([]);
         expect(pressed(whole)).toBe(true);
         expect(pressed(tableOf(COLUMNS))).toBe(false);
+    });
+
+    it('stays at its column when the columns get wider', () => {
+        phone.fontScale = 3.1;
+        const renderer = tableOf(COLUMNS, { kind: 'loading' });
+        const scroll = () => hosts(renderer, 'dashboard-table-t-scroll')[0]!.props;
+        const stops = () => scroll().snapToOffsets as number[];
+        const x = stops()[2]!;
+        act(() => (scroll().onScroll as (event: object) => void)({ nativeEvent: { contentOffset: { x } } }));
+        expect(phone.scrolledTo).toEqual([]);
+        // The card gets wider: every column with it.
+        layOut(renderer, 'dashboard-table-t', ROOM + 60);
+        expect(stops()[2]).toBeGreaterThan(x);
+        expect(phone.scrolledTo).toEqual([stops()[2]]);
     });
 
     it.each([1, 3.1])('shades the edge while the table goes on behind it, at %s times', (scale) => {
