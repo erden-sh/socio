@@ -10,10 +10,12 @@ import type { ShownRun } from '@socio/shared/dashboards/kept';
 
 import { BUNDLED } from '../../src/i18n/bundled';
 import { createAppI18n } from '../../src/i18n/instance';
-import { say, type Words } from '../../src/i18n/words';
+import { dashboards, say, webBlocks, type Words } from '../../src/i18n/words';
 import { DashboardBlock } from '../../src/screens/dashboard-blocks';
+import { chartGeometry } from '../../src/shell/dashboard-chart';
 import {
     type BlockView,
+    type TileView,
     dashboardBlocks,
     TABLE_FIGURE_MIN,
     TABLE_GAP,
@@ -27,6 +29,7 @@ import {
 // react-native-svg's shapes are stood in for by host elements of the same
 // names, with their props as given.
 
+const phone = vi.hoisted(() => ({ fontScale: 1 }));
 vi.mock('react-native', () => {
     const host =
         (name: string) =>
@@ -37,6 +40,8 @@ vi.mock('react-native', () => {
         Pressable: host('Pressable'),
         ActivityIndicator: host('ActivityIndicator'),
         ScrollView: host('ScrollView'),
+        Platform: { OS: 'ios' },
+        useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: phone.fontScale }),
     };
 });
 
@@ -104,10 +109,13 @@ const run: DashboardRunResponse = {
     },
 };
 
+const wordsOf = (line: unknown) => (typeof line === 'string' ? line : JSON.stringify(line));
+
 const actions = { toggleRow: () => {}, retryRow: () => {}, openWeb: () => {} };
 
 const rendered: ReactTestRenderer[] = [];
 afterEach(() => {
+    phone.fontScale = 1;
     for (const renderer of rendered.splice(0)) {
         act(() => renderer.unmount());
     }
@@ -126,6 +134,90 @@ const ids = (renderer: ReactTestRenderer) =>
     renderer.root
         .findAll((node) => typeof node.type === 'string' && typeof node.props.testID === 'string')
         .map((node) => String(node.props.testID));
+
+const { i18n } = createAppI18n('en-US', BUNDLED);
+const en = (line: Words) => say((key, options) => i18n.t(key, options as never) as unknown as string, line);
+
+/** How wide a phone's proportional letters are, near enough: digits of one width only where the style says so. */
+const widthOf = (text: string, tabular: boolean) =>
+    [...text].reduce((sum, letter) => {
+        if (/\d/.test(letter)) {
+            return sum + (tabular || letter !== '1' ? 8 : 5);
+        }
+        return sum + (/[ijl.,() ]/.test(letter) ? 3 : /[MwmN—]/.test(letter) ? 12 : 7);
+    }, 0);
+
+/** What each class of the legend does to its layout; one that isn't here fails the test, so none goes unmeasured. */
+const LAID: Readonly<Record<string, Readonly<Record<string, number | true>>>> = {
+    ...{ 'flex-row': { row: true }, 'flex-wrap': { wrap: true }, 'w-full': { full: true } },
+    ...{ 'gap-1': { x: 4, y: 4 }, 'gap-1.5': { x: 6, y: 6 }, 'gap-x-2': { x: 8 }, 'gap-x-4': { x: 16 } },
+    ...{ 'gap-y-1': { y: 4 }, 'shrink-0': {}, 'max-w-full': {}, 'items-baseline': {}, 'items-center': {} },
+    'opacity-0': {},
+};
+
+/** The size a part of the legend takes in a room so wide, at a text size, as the phone's flexbox lays it out. */
+function sizeOf(node: ReactTestInstance, room: number, scale: number): { width: number; height: number } {
+    const drawnIn = (parent: ReactTestInstance): ReactTestInstance[] =>
+        parent.children.flatMap((child) =>
+            typeof child === 'string' ? [] : typeof child.type === 'string' ? [child] : drawnIn(child),
+        );
+    /** Puts boxes beside each other, on a new line when one doesn't fit. */
+    const lines = (boxes: readonly { width: number; height: number }[], x: number, y: number) => {
+        let [width, height, line] = [0, 0, 0];
+        for (const box of boxes) {
+            const fits = line === 0 || width + x + box.width <= room;
+            height += fits ? Math.max(0, box.height - line) : y + box.height;
+            width = line > 0 && fits ? width + x + box.width : box.width;
+            line = fits ? Math.max(line, box.height) : box.height;
+        }
+        return height;
+    };
+    const { className = '', style = {} } = node.props;
+    if ((node.type as unknown) === 'Text') {
+        const words = (part: ReactTestInstance | string, tabular: boolean): number[] =>
+            typeof part === 'string'
+                ? (part.startsWith('{') ? en(JSON.parse(part) as Words) : part)
+                      .split(/(?<= )/)
+                      .map((word) => widthOf(word, tabular) * scale)
+                : part.children.flatMap((child) =>
+                      words(child, tabular || part.props.style?.fontVariant !== undefined),
+                  );
+        const said = words(node, false).map((width) => ({ width, height: 18 * scale }));
+        return {
+            width: Math.min(
+                room,
+                said.reduce((sum, { width }) => sum + width, 0),
+            ),
+            height: lines(said, 0, 0),
+        };
+    }
+    if ((node.type as unknown) === 'Svg' || 'height' in style) {
+        const { width, height } = 'height' in style ? style : node.props;
+        return { width, height };
+    }
+    const laid = Object.assign({}, ...className.split(' ').map((name: string) => LAID[name] ?? { unknown: name }));
+    expect([laid.unknown, Object.keys(style).filter((key) => key !== 'marginLeft')]).toEqual([undefined, []]);
+    const { row, wrap, full, x = 0, y = 0 } = laid;
+    const children = drawnIn(node);
+    if (row && !wrap && children.every((child) => String(child.props.className).includes('w-full'))) {
+        // One over the other: each but the first drawn back by the row's own width.
+        expect(children.map((child) => child.props.style?.marginLeft)).toEqual(
+            children.map((_, i) => (i === 0 ? undefined : '-100%')),
+        );
+        return { width: room, height: Math.max(...children.map((child) => sizeOf(child, room, scale).height)) };
+    }
+    if (row && !wrap) {
+        // A mark, then the text in what is left.
+        const [first, ...rest] = children;
+        const mark = rest.length ? sizeOf(first!, room, scale) : { width: -x, height: 0 };
+        const text = sizeOf(rest[0] ?? first!, room - mark.width - x, scale);
+        return { width: mark.width + x + text.width, height: Math.max(mark.height, text.height) };
+    }
+    const boxes = children.map((child) => sizeOf(child, room, scale));
+    const stacked = boxes.reduce((sum, { height }) => sum + height, 0) + y * Math.max(0, boxes.length - 1);
+    const widest = Math.max(0, ...boxes.map(({ width }) => width));
+    return { width: full ? room : widest, height: wrap ? lines(boxes, x, y) : stacked };
+}
 
 describe('unverified figures, rendered', () => {
     it('says "Unverified" on a table row holding them, and only there', () => {
@@ -209,6 +301,9 @@ describe('unverified figures, rendered', () => {
         expect(box.props.accessibilityLabel).not.toContain('chart.undrawable');
         act(() => box.props.onLayout({ nativeEvent: { layout: { width: 360 } } }));
         expect(ids(renderer)).toContain('dashboard-chart-by_month-undrawable');
+        // Nothing to tap, and nothing that says to.
+        expect(box.props.onPress).toBeUndefined();
+        expect(ids(renderer)).not.toContain('dashboard-chart-by_month-figures');
         // No chart drawing (the legend's swatches stay), and no path with a non-finite number.
         expect(renderer.root.findAll((node) => (node.type as unknown) === 'Svg' && node.props.width === 360)).toEqual(
             [],
@@ -221,6 +316,186 @@ describe('unverified figures, rendered', () => {
         );
         expect(label).toContain(JSON.stringify(view.chart.summary));
         expect(label).toContain('app.dashboards:chart.undrawable');
+    });
+
+    describe('a tap on a chart', () => {
+        const chartOf = (name: string) =>
+            dashboardBlocks({ definition, run: salesRun, failed: null, open: {}, details: {}, now: Date.now() }).find(
+                (view) => view.name === name,
+            )! as Extract<BlockView, { kind: 'chart' }>;
+        const boxOf = (renderer: ReactTestRenderer) =>
+            renderer.root.find((node) => node.props.testID === 'dashboard-chart-by_month').props;
+        const layOut = (renderer: ReactTestRenderer) =>
+            act(() => boxOf(renderer).onLayout({ nativeEvent: { layout: { width: 360 } } }));
+        /** Taps the middle of a column. */
+        const tap = (renderer: ReactTestRenderer, view: Extract<BlockView, { kind: 'chart' }>, column: number) => {
+            const { left, band } = chartGeometry(view.chart!.model, view.type, view.chart!.stacked, 360);
+            act(() => boxOf(renderer).onPress({ nativeEvent: { locationX: left + band * (column + 0.5) } }));
+        };
+        /** The strings under the chart, in order. */
+        const said = (renderer: ReactTestRenderer) => {
+            const texts = (node: ReactTestInstance | string): string =>
+                typeof node === 'string' ? node : node.children.map(texts).join('');
+            return texts(renderer.root.find((node) => node.props.testID === 'dashboard-chart-by_month-figures'));
+        };
+
+        it('says the figures of the column nearest to it, and the same one again takes them away', () => {
+            const view = chartOf('by_month');
+            const renderer = render(view);
+            layOut(renderer);
+            const { columns } = view.chart!;
+            expect(said(renderer)).toContain('chart.tap');
+            expect(ids(renderer)).not.toContain('dashboard-chart-by_month-picked');
+            for (const column of [3, 4]) {
+                tap(renderer, view, column);
+                expect(said(renderer)).toContain(columns[column]!.title);
+                for (const { value } of columns[column]!.figures) {
+                    expect(said(renderer)).toContain(value);
+                }
+                expect(said(renderer)).not.toContain('chart.tap');
+                expect(ids(renderer)).toContain('dashboard-chart-by_month-picked');
+            }
+            tap(renderer, view, 4);
+            expect(said(renderer)).toContain('chart.tap');
+            expect(ids(renderer)).not.toContain('dashboard-chart-by_month-picked');
+        });
+
+        it('says of a month that isn’t over that it is partial, to sight and to screen readers', () => {
+            const view = chartOf('by_month');
+            const renderer = render(view);
+            layOut(renderer);
+            const last = view.chart!.columns.length - 1;
+            const partial = JSON.stringify(dashboards('table.partial-row', { label: 'Dec 2026' }));
+            tap(renderer, view, last - 1);
+            expect(said(renderer)).not.toContain('table.partial-row');
+            tap(renderer, view, last);
+            expect(said(renderer)).toContain(partial);
+            expect(boxOf(renderer).accessibilityValue.text).toContain(partial);
+        });
+
+        it('keeps the place with new figures, and lets it go when the columns are other ones', () => {
+            const view = chartOf('by_month');
+            const renderer = render(view);
+            layOut(renderer);
+            tap(renderer, view, 3);
+            const columns = view.chart!.columns.map((column) => ({
+                ...column,
+                figures: column.figures.map((entry) => ({ ...entry, value: '$7' })),
+            }));
+            const show = (next: typeof columns) =>
+                act(() =>
+                    renderer.update(
+                        h(DashboardBlock, { view: { ...view, chart: { ...view.chart!, columns: next } }, actions }),
+                    ),
+                );
+            show(columns);
+            expect(said(renderer)).toContain('$7');
+            // Other columns, the one in its place another or the same: what was tapped is gone for good.
+            const others = [columns.map((column) => ({ ...column, title: `${column.title}, other` })), []];
+            for (const other of [...others, columns.slice(0, 6)]) {
+                tap(renderer, view, 4);
+                expect(said(renderer)).toContain('$7');
+                show(other);
+                expect(said(renderer)).toContain('chart.tap');
+                show(columns);
+                expect(said(renderer)).toContain('chart.tap');
+            }
+        });
+
+        it('leaves the figures to the chart’s own words for a screen reader, on both phones', () => {
+            const renderer = render(chartOf('by_month'));
+            layOut(renderer);
+            for (const part of ['figures', 'room']) {
+                const { props } = renderer.root.find(
+                    (node) =>
+                        (node.type as unknown) === 'View' && node.props.testID === `dashboard-chart-by_month-${part}`,
+                );
+                expect(props.accessibilityElementsHidden).toBe(true);
+                expect(props.importantForAccessibility).toBe('no-hide-descendants');
+            }
+        });
+
+        it('stays as high on every tap, at every width and text size', () => {
+            const view = chartOf('by_month');
+            // Names of one length and several widths, figures likewise, and both marks.
+            const values = ['$11,111', '—', '$1.11', '$888', '$777', '$88,888,888'];
+            const days = [undefined, undefined, undefined, 'Nov 3', webBlocks('recorded.uses-day', { day: 'May 4' })];
+            const columns = view.chart!.columns.map((column, i) => ({
+                ...column,
+                title: ['Little Hill Jul 2026', 'Main Market May 2026', 'Hill 11'][i % 3]!,
+                partial: i % 4 === 1,
+                unverified: i % 5 === 1,
+                figures: column.figures.map((entry, slot) => {
+                    const day = days[(i + slot) % 6];
+                    return { ...entry, value: values[(i + slot) % 6]!, ...(day ? { day } : {}) };
+                }),
+                reasons: i % 6 === 1 ? [webBlocks('recorded.end', { period: 'September' })] : [],
+            }));
+            const renderer = render({ ...view, chart: { ...view.chart!, columns } });
+            layOut(renderer);
+            const heights = () => {
+                const legend = renderer.root.find(
+                    (node) =>
+                        (node.type as unknown) === 'View' && node.props.testID === 'dashboard-chart-by_month-legend',
+                );
+                return [1, 1.35, 2, 3.1].map((scale) =>
+                    Array.from({ length: 20 }, (_, i) => sizeOf(legend, 230 + i * 10, scale).height),
+                );
+            };
+            const before = heights();
+            for (const column of columns.keys()) {
+                tap(renderer, view, column);
+                expect(ids(renderer)).toContain('dashboard-chart-by_month-picked');
+                expect(heights()).toEqual(before);
+            }
+        });
+
+        it('says a figure’s day and why one is missing, to sight and to screen readers', () => {
+            const view = chartOf('by_month');
+            const reason = webBlocks('recorded.end-period');
+            const columns = view.chart!.columns.map((column) => ({
+                ...column,
+                figures: [
+                    { slot: 0, label: 'Open', value: '412', day: 'Nov 28' },
+                    { slot: 1, label: 'Sold', value: '—' },
+                ],
+                reasons: [reason],
+            }));
+            const renderer = render({ ...view, chart: { ...view.chart!, columns } });
+            layOut(renderer);
+            tap(renderer, view, 2);
+            expect(said(renderer)).toBe(`Mar 2026Open 412 (Nov 28)Sold —${JSON.stringify(reason)}`);
+            expect(boxOf(renderer).accessibilityValue.text).toBe(
+                `Mar 2026. Open 412 (Nov 28). Sold —. ${JSON.stringify(reason)}`,
+            );
+        });
+
+        it('moves along the columns by a screen reader’s swipes, each said with its figures', () => {
+            const view = chartOf('by_month');
+            const renderer = render(view);
+            layOut(renderer);
+            const { columns } = view.chart!;
+            const swipe = (actionName: string) =>
+                act(() => boxOf(renderer).onAccessibilityAction({ nativeEvent: { actionName } }));
+            expect(boxOf(renderer).accessibilityRole).toBe('adjustable');
+            expect(boxOf(renderer).accessibilityValue).toBeUndefined();
+            swipe('increment');
+            expect(boxOf(renderer).accessibilityValue.text).toBe(
+                [
+                    columns[0]!.title,
+                    ...columns[0]!.figures.map(({ label, value }) => `${wordsOf(label)} ${value}`),
+                ].join('. '),
+            );
+            swipe('increment');
+            expect(boxOf(renderer).accessibilityValue.text).toContain(columns[1]!.title);
+            swipe('decrement');
+            swipe('decrement');
+            // No further than the first.
+            expect(boxOf(renderer).accessibilityValue.text).toContain(columns[0]!.title);
+            // A double tap has no place on the chart, so it changes nothing.
+            act(() => boxOf(renderer).onPress({ nativeEvent: {} }));
+            expect(boxOf(renderer).accessibilityValue.text).toContain(columns[0]!.title);
+        });
     });
 
     it('draws no mark where nothing is unverified', () => {
@@ -414,9 +689,58 @@ describe('a table at a phone’s width (#349)', () => {
     });
 });
 
+describe('figures at the reader’s text size', () => {
+    /** The points a phone 390 points wide leaves within a card. */
+    const ROOM = 326;
+    const layOut = (renderer: ReactTestRenderer, testID: string) =>
+        act(() => {
+            const box = renderer.root.find((node) => node.type === ('View' as never) && node.props.testID === testID);
+            (box.props.onLayout as (event: object) => void)({ nativeEvent: { layout: { width: ROOM } } });
+        });
+    const flat = (style: unknown): Record<string, unknown> =>
+        Object.assign({}, ...([style].flat(9).filter(Boolean) as object[])) as Record<string, unknown>;
+    const tile = (value: string): TileView => ({
+        ...{ label: 'Net sales', value, empty: false, change: null, previous: null, versus: null },
+        ...{
+            explain: null,
+            none: null,
+            recorded: [],
+            spark: null,
+            partial: false,
+            unverified: false,
+            warning: false,
+            highlight: false,
+        },
+    });
+    const tiles = (values: string[]) => {
+        const base = { name: 'kpis', title: 'T', description: null, kept: null, dates: null };
+        const renderer = render({ ...base, kind: 'tiles', state: null, tiles: values.map(tile) } as never);
+        layOut(renderer, 'dashboard-tiles-kpis');
+        const views = renderer.root.findAll(
+            (node) => node.type === ('View' as never) && /^dashboard-tile-kpis-\d+$/.test(String(node.props.testID)),
+        );
+        const texts = renderer.root.findAll(
+            (node) => node.type === ('Text' as never) && String(node.props.testID).endsWith('-value'),
+        );
+        return { widths: views.map(({ props }) => flat(props.style).minWidth), texts };
+    };
+
+    it('keeps tiles side by side while their figures fit, and one below the other once they don’t', () => {
+        expect(tiles(['$293,265', '412']).widths).toEqual([undefined, undefined]);
+        expect(tiles(['$1,234,567,890', '412']).widths).toEqual(['100%', '100%']);
+        phone.fontScale = 3.1;
+        expect(tiles(['9', '412']).widths).toEqual(['100%', '100%']);
+    });
+
+    it('never breaks or cuts a tile’s figure: one line, and smaller where that isn’t enough', () => {
+        phone.fontScale = 3.1;
+        for (const { props } of tiles(['$1,234,567,890']).texts) {
+            expect(props).toMatchObject({ numberOfLines: 1, adjustsFontSizeToFit: true });
+        }
+    });
+});
+
 it('shows the asterisk before a chart’s note, and leaves it out of what a screen reader says', () => {
-    const { i18n } = createAppI18n('en-US', BUNDLED);
-    const en = (line: Words) => say((key, options) => i18n.t(key, options as never) as unknown as string, line);
     const views = dashboardBlocks({ definition, run, failed: null, open: {}, details: {}, now: Date.now() });
     const chart = views.find((view) => view.name === 'by_month')!;
     // The note in words, as the app says it (this file's `useSay` leaves a line as it is).

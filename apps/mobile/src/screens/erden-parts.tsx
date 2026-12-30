@@ -104,7 +104,7 @@ export function together(one: Copy<unknown>, other: Copy<unknown>): Copy<true> {
  * Its content while the workspace has Erden projects. A link or a kept last screen reaches a screen with
  * the flag off too: then nothing of them shows, what the phone kept included.
  */
-export function WithErden({ route, children }: { route: 'Erden'; children: ReactNode }) {
+export function WithErden({ route, children }: { route: 'Erden' | 'ErdenProject'; children: ReactNode }) {
     const { data } = useLiveQuery({ query: shellQuery(useCollections()) });
     const { workspace } = shellRows(data);
     if (workspace === null) {
@@ -113,7 +113,7 @@ export function WithErden({ route, children }: { route: 'Erden'; children: React
     return erdenOn(workspace) ? children : <NotHere route={route} />;
 }
 
-function NotHere({ route }: { route: 'Erden' }) {
+function NotHere({ route }: { route: 'Erden' | 'ErdenProject' }) {
     const say = useSay();
     const back = useWayBack(route);
     useNativeBar({ title: '' });

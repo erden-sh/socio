@@ -90,18 +90,22 @@ export function zoneName(timeZone: string, today: string): string {
         return 'UTC';
     }
     // An engine that lacks a style refuses it or leaves the name out. "Eastern Standard Time" still names the zone, and so does its id.
+    // iOS cuts the generic one to "Eastern", which names no zone in a sentence: a name of one word waits for the next.
+    let short: string | undefined;
     for (const timeZoneName of ['longGeneric', 'long'] as const) {
         try {
             const parts = dateTimeFormat({ timeZone, timeZoneName }).formatToParts(utc(today));
             const name = parts.find(({ type }) => type === 'timeZoneName')?.value;
-            if (name) {
+            if (name && /\s/.test(name)) {
                 return name;
             }
+            // In a language written without spaces, the last name is as whole as the first; an offset is no name.
+            short = name && !/^(?:GMT|UTC)/.test(name) ? name : short;
         } catch {
             // The next.
         }
     }
-    return timeZone;
+    return short ?? timeZone;
 }
 
 /** A whole month or year by its name, a month with its year unless that is `today`'s; none for any other dates. */
@@ -258,8 +262,6 @@ export function recordedNotes(
         split?: string;
         /** What the total row is called, where there is one. */
         total?: string;
-        /** The days are said nowhere else (the phone's chart has no table): every one is listed, however many. */
-        listAll?: boolean;
     },
 ): RecordedNotes {
     const { today, rows, totals } = result;
@@ -445,9 +447,7 @@ export function recordedNotes(
     const listed = (key: 'on-list' | 'uses-list') => {
         const some = early.filter((one) => one.uses === (key === 'uses-list') && !(oneDay && one.shown));
         const parts = new Map(some.map(({ part }) => [JSON.stringify(part), part]));
-        return parts.size
-            ? [text(key, { parts: shown.listAll ? [...parts.values()] : atMost([...parts.values()]) })]
-            : [];
+        return parts.size ? [text(key, { parts: atMost([...parts.values()]) })] : [];
     };
     return {
         oneDay,

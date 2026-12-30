@@ -32,7 +32,7 @@ const said = (metric: string, label: string, more: Partial<ReviewedMetric> = {})
 const rate = said('refund_rate', 'Refund rate', {
     draft: true,
     unit: { unit: 'percent' },
-    parts: [said('refunds', 'Refunds', { draft: true }), said('gross_sales', 'Gross sales')],
+    parts: [said('refunds', 'Refunds', { draft: true }), { ...said('gross_sales', 'Gross sales'), divides: true }],
 });
 const net = said('net', 'Net sales', {
     ...{ version: 2, newer: 3 },
@@ -438,4 +438,12 @@ it('opens how a metric is worked out that only a table’s rows open to', async 
     );
     await until(() => explained.length > 0, 'the question');
     expect(explained[0]).toEqual({ block: 'orders', metric: 'net', detail: true, params: { who: 'a' } });
+});
+
+it('says of the one part someone may read that the ratio divides by it', async () => {
+    server.review = () => reviewed({ metrics: [{ ...rate, parts: [rate.parts![1]!] }] });
+    await open();
+    await until(() => text('review-new').includes('Refund rate'), 'the ratio');
+    expect(text('review-new')).toContain('Divided by Gross sales');
+    expect(text('review-new')).not.toContain('Refunds');
 });

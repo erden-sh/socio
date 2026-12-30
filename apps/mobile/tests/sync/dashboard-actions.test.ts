@@ -88,6 +88,8 @@ function server(start: DashboardSummary = PUBLISHED) {
         return at;
     }
     const source: DashboardSource = {
+        explain: () => Promise.reject(new Error('Not asked.')),
+        names: async () => ({}),
         list: () =>
             answer('list', (): DashboardListResponse => ({
                 schema: 1,
