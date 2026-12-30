@@ -1,14 +1,17 @@
 /**
  * Figures by a date and time, on both engines, against the same worked out
  * here row by row: times in several forms, rows without one, and days in a
- * zone whose clocks change. On SQLite each row's time is worked out once,
- * after the filter, and nothing is stored on the way (`Dialect.once`).
+ * zone whose clocks change. And how often SQLite works out a time: once for
+ * each row that a range, steps or a grouping by it reads, and otherwise only
+ * where a figure takes the row (`Dialect.once`).
  */
 import { DatabaseSync } from 'node:sqlite';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ExactGroup, FirstGroups } from '@socio/shared/dataset-query/spec';
+
+import { SQLITE } from '../src/server/dataspace/query-spec/sqlite.js';
 
 import { specFixture } from './helpers/spec-fixture.js';
 
@@ -135,37 +138,89 @@ describe.each(['sqlite', 'duckdb'] as const)('figures by a date and time on %s',
     }, 60_000);
 });
 
-it('works each row out once on SQLite, after the filter, and stores none of them', async () => {
-    const f = await world('sqlite');
-    const read = new DatabaseSync(f.space.datasetPath({ id: f.dataset.id, ownerUserId: 'u_ana' }), { readOnly: true });
-    cleanup.unshift(() => read.close());
-    const day: ExactGroup[] = [{ time: ['at'], bucket: 'day', value: LATE }];
-    for (const { name, filter, exact } of [...FILTERS, { name: 'a day opened', filter: undefined, exact: day }].map(
-        (one) => ({ exact: undefined, ...one }),
-    )) {
-        let sql = '';
-        const spec = { ...QUERY, ...(filter ? { filter } : {}), time: { field: 'at' } };
-        await f.runner.run(
+/** How often SQLite works out a time (`Dialect.instantOf`) to answer a spec, and how it plans to. */
+async function worked(f: Awaited<ReturnType<typeof world>>, spec: Record<string, unknown>, exact?: ExactGroup[]) {
+    const real = SQLITE.instantOf;
+    const spy = vi.spyOn(SQLITE, 'instantOf').mockImplementation((...of) => `counted(${real(...of)})`);
+    let sql = '';
+    // The data space's own connection doesn't have `counted`: the statement runs on the one below.
+    await f.runner
+        .run(
             'u_ana',
             { spec: { source: { dataset: f.dataset.id, table: 'events' }, ...spec }, timeZone: ZONE },
             ...(['view', 'person', undefined, exact, undefined, undefined] as const),
-            { onStatement: ({ steps }) => (sql = steps.map((step) => step.sql).join('\n')) },
-        );
-        const plan = read
-            .prepare(`EXPLAIN QUERY PLAN ${sql}`)
-            .all()
-            .map(({ detail }) => String(detail));
-        // It runs beside each of the two that read it, the total and the rows.
-        expect(
-            plan.filter((one) => one === 'CO-ROUTINE q2'),
-            name,
-        ).toHaveLength(2);
-        expect(
-            plan.filter((one) => /^MATERIALIZE q\d/.test(one)),
-            name,
-        ).toEqual([]);
-        // The day comes after the filter, unless only the rows of one day are asked for.
-        const step = (from: string, to: string) => sql.slice(sql.indexOf(`${from} AS`), sql.indexOf(`${to} AS`));
-        expect(step('q2', 'q3').includes('_local_day'), name).toBe(!!exact);
+            {
+                onStatement: ({ steps }) => (sql = steps.map((step) => step.sql).join('\n')),
+            },
+        )
+        .catch(() => undefined);
+    spy.mockRestore();
+    const read = new DatabaseSync(f.space.datasetPath({ id: f.dataset.id, ownerUserId: 'u_ana' }), { readOnly: true });
+    try {
+        let times = 0;
+        read.function('counted', { deterministic: true }, (value) => {
+            times++;
+            return value as number | null;
+        });
+        read.prepare(sql).all();
+        const plan = read.prepare(`EXPLAIN QUERY PLAN ${sql}`).all();
+        return { times, plan: plan.map(({ detail }) => String(detail)) };
+    } finally {
+        read.close();
     }
+}
+
+describe('on SQLite, a time is worked out', () => {
+    // The total and the rows each read the table.
+    const READERS = 2;
+    const RARE = { field: 'amount', op: 'eq', value: 37 };
+    const rare = ROWS.filter(({ amount }) => amount === 37).length;
+
+    it('once for each row a figure by it reads, and none are stored', async () => {
+        const f = await world('sqlite');
+        const time = { field: 'at' };
+        for (const [name, spec, rows] of [
+            ['a total', { ...QUERY, time }, ROWS.length],
+            ['by day', { ...QUERY, time: { ...time, bucket: 'day' }, fill: false }, ROWS.length],
+            ['a filter by something else', { ...QUERY, time, filter: RARE }, rare],
+        ] as const) {
+            const { times, plan } = await worked(f, spec);
+            expect(times, name).toBe(READERS * rows);
+            expect(
+                plan.filter((one) => one === 'CO-ROUTINE q2'),
+                name,
+            ).toHaveLength(READERS);
+            expect(
+                plan.filter((one) => /^MATERIALIZE q\d/.test(one)),
+                name,
+            ).toEqual([]);
+        }
+    });
+
+    it('only for the rows a figure with a filter of its own takes', async () => {
+        const f = await world('sqlite');
+        const latest = { measures: [{ name: 'latest', op: 'max', field: 'at', where: RARE }] };
+        const { times } = await worked(f, latest);
+        expect(rare).toBeGreaterThan(0);
+        // As often as SQLite names it for one of them, whatever the others are.
+        const alone = await worked(f, { measures: [{ name: 'latest', op: 'max', field: 'at' }], filter: RARE });
+        expect(times).toBe(alone.times);
+        expect(times).toBeLessThan(ROWS.length);
+        // Dates that nothing reads, without a range or steps, change nothing.
+        expect((await worked(f, { ...latest, time: { field: 'at' } })).times).toBe(times);
+    });
+
+    it('again where the filter itself asks for it, a few times at most', async () => {
+        const f = await world('sqlite');
+        const day: ExactGroup[] = [{ time: ['at'], bucket: 'day', value: LATE }];
+        const spec = { ...QUERY, time: { field: 'at' } };
+        const byDate = await worked(f, { ...spec, filter: { field: 'at', op: 'on_or_after', value: LATE } });
+        const opened = await worked(f, spec, day);
+        const late = ROWS.filter(({ at }) => at !== null && dayOf(at) >= LATE);
+        // Once to filter every row, and once more for each that is kept.
+        expect(byDate.times).toBe(READERS * (ROWS.length + late.length));
+        // A day is made of its time named three times: to tell that there is one, its zone's offset, and itself.
+        const one = late.filter(({ at }) => dayOf(at!) === LATE);
+        expect(opened.times).toBeLessThanOrEqual(READERS * (3 * ROWS.length + 4 * one.length));
+    });
 });
