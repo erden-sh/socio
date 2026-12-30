@@ -1136,10 +1136,22 @@ describe('someone who can open it but not read its metrics’ data', () => {
                 label: { column: 'region', label: 'Place' },
             },
         });
+        const chart = {
+            ...{ type: 'bar', title: 'In a chart', x: 'region', xLabel: 'Place' },
+            query: { metric: 'refunds', window: 'this_month', groupBy: ['region'], filter: west },
+            series: [{ column: 'refunds' }],
+        };
+        const { query: _, detail: _d, ...borrowed } = table('refunds');
         const saved = await create(
             f,
             dashboard(
-                { theirs: table('refunds'), ours: table('gross_sales') },
+                {
+                    theirs: table('refunds'),
+                    chart,
+                    // Another block's figures, whose columns it names itself.
+                    same: { ...borrowed, query: { block: 'theirs' } },
+                    ours: table('gross_sales'),
+                },
                 { metrics: { refunds: { version: 1 }, gross_sales: { version: 1 } } },
             ),
         );
@@ -1157,7 +1169,12 @@ describe('someone who can open it but not read its metrics’ data', () => {
         };
         f.editors.delete('bob');
         for (const blocks of [await seen('bob', false), await seen('bob', true), await agents('bob')]) {
-            expect(JSON.stringify(blocks.theirs)).not.toMatch(/region|West/);
+            const { ours, ...locked } = blocks;
+            expect(JSON.stringify(locked)).not.toMatch(/region|West/);
+            expect(locked).toMatchObject({
+                chart: { x: 'split_1', xLabel: 'Place' },
+                same: { label: { column: 'split_1', label: 'Place' } },
+            });
             // Still a block every client can draw, with its author's own words.
             expect(blocks.theirs).toMatchObject({
                 title: 'By place',
@@ -1165,7 +1182,7 @@ describe('someone who can open it but not read its metrics’ data', () => {
                 detail: { label: { column: 'split_1' } },
             });
             // What he reads the data of is as it was.
-            expect(blocks.ours).toMatchObject({ label: { column: 'region' }, query: { filter: west } });
+            expect(ours).toMatchObject({ label: { column: 'region' }, query: { filter: west } });
         }
         expect(
             readDashboardDefinition(

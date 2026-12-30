@@ -98,6 +98,9 @@ function unnamed({ metric }: UsedMetric): DashboardMetric {
 /** One for all of them, so a dashboard never has more tables than it does. */
 const HIDDEN_TABLE = { dataset: 'hidden', table: 'hidden' };
 
+/** Where a block says a column by its name: of its table, its chart's axis, its query's order. */
+const COLUMN_KEYS = new Set(['column', 'field', 'x']);
+
 /** `value` with the columns in `names` called something else, wherever it says a column. */
 function renamed(value: unknown, names: ReadonlyMap<string, string>): unknown {
     if (Array.isArray(value)) {
@@ -109,19 +112,23 @@ function renamed(value: unknown, names: ReadonlyMap<string, string>): unknown {
     return Object.fromEntries(
         Object.entries(value).map(([key, inner]) => [
             key,
-            (key === 'column' || key === 'field') && typeof inner === 'string'
-                ? (names.get(inner) ?? inner)
-                : renamed(inner, names),
+            COLUMN_KEYS.has(key) && typeof inner === 'string' ? (names.get(inner) ?? inner) : renamed(inner, names),
         ]),
     );
 }
 
-/** A block, or a row's detail, over metrics without its filter, and with the columns it is split by unnamed. */
-function unsplit<T extends { query: MetricQueryForm }>(shown: T): T {
+/** What the columns a query is split by are called for who can't read its data. */
+const splitNames = ({ groupBy = [] }: MetricQueryForm) => new Map(groupBy.map((field, i) => [field, `split_${i + 1}`]));
+
+/** A block, or a row's detail, without its own query's filter, and with the columns `of` is split by unnamed. */
+function unsplit<T extends { query: unknown }>(shown: T, of: MetricQueryForm): T {
+    const names = splitNames(of);
+    if (!isMetricQuery(shown.query)) {
+        return renamed(shown, names) as T;
+    }
     const { filter: _, groupBy, ...query } = shown.query;
-    const names = new Map((groupBy ?? []).map((field, i) => [field, `split_${i + 1}`]));
     const rest = renamed({ ...shown, query }, names) as T;
-    return { ...rest, query: { ...rest.query, ...(groupBy ? { groupBy: [...names.values()] } : {}) } };
+    return { ...rest, query: { ...(rest.query as object), ...(groupBy ? { groupBy: [...names.values()] } : {}) } };
 }
 
 /**
@@ -130,16 +137,26 @@ function unsplit<T extends { query: MetricQueryForm }>(shown: T): T {
  * figures they get needs neither to be drawn.
  */
 function veiled(def: MetricDashboard, unread: ReadonlySet<string>): MetricDashboard {
-    const hides = (query: unknown): query is MetricQueryForm =>
-        isMetricQuery(query) && queryMetrics(query).some((name) => unread.has(name));
+    /** The query over such metrics that a block's figures are from, its own or another block's. */
+    const hidden = (query: unknown): MetricQueryForm | undefined => {
+        const other = (query as { block?: unknown } | null)?.block;
+        const from = typeof other === 'string' ? (def.blocks[other] as { query?: unknown } | undefined)?.query : query;
+        return isMetricQuery(from) && queryMetrics(from).some((name) => unread.has(name)) ? from : undefined;
+    };
     const blocks = Object.entries(def.blocks).map(([name, block]) => {
         if (!('query' in block)) {
             return [name, block];
         }
         const { detail, ...own } = block as typeof block & { detail?: { query: unknown } };
-        const inside = detail && hides(detail.query) ? unsplit(detail as { query: MetricQueryForm }) : detail;
-        const shown = hides(own.query) ? unsplit(own as { query: MetricQueryForm }) : own;
-        return [name, { ...shown, ...(inside ? { detail: inside } : {}) }];
+        const from = hidden(own.query);
+        const inside = detail && hidden(detail.query);
+        return [
+            name,
+            {
+                ...(from ? unsplit(own, from) : own),
+                ...(detail ? { detail: inside ? unsplit(detail, inside) : detail } : {}),
+            },
+        ];
     });
     return { ...def, blocks: Object.fromEntries(blocks) as MetricDashboard['blocks'] };
 }
