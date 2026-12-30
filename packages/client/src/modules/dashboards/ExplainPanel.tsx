@@ -332,7 +332,9 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
             </div>
             {words?.meaning && <p>{words.meaning}</p>}
             {result?.status === 'no_access' && words && (
-                <Outline version={words.version} parts={known && !('gone' in known) ? known.parts : undefined} />
+                <dl>
+                    <Row label={t('dashboards:explain.version')}>{words.version}</Row>
+                </dl>
             )}
             {result?.status === 'ok' && words ? (
                 <Details
@@ -369,33 +371,6 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 )
             )}
         </div>
-    );
-}
-
-/** What someone who can't read the data sees of its definition: the version, and of a ratio what it divides. */
-function Outline({ version, parts = [] }: Pick<DashboardMetricInfo, 'version' | 'parts'>) {
-    const { t } = useTranslation(['dashboards']);
-    const people = usePeopleNames([...new Set(parts.map((part) => part.ownerUserId))], {});
-    return (
-        <>
-            <dl>
-                <Row label={t('dashboards:explain.version')}>{version}</Row>
-            </dl>
-            {parts.map((part, i) => {
-                const owner = people[part.ownerUserId]?.name;
-                return (
-                    // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
-                    <section key={i} aria-label={part.label}>
-                        <h3>{i ? t('dashboards:explain.divided-by', { label: part.label }) : part.label}</h3>
-                        {part.meaning && <p>{part.meaning}</p>}
-                        <dl>
-                            {owner && <Row label={t('dashboards:explain.owner')}>{owner}</Row>}
-                            <Row label={t('dashboards:explain.version')}>{part.version}</Row>
-                        </dl>
-                    </section>
-                );
-            })}
-        </>
     );
 }
 
