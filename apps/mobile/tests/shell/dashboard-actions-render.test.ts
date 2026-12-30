@@ -366,7 +366,7 @@ describe('sharing to a Space', () => {
         await choose('sales');
         expect(part.reader.gain).not.toHaveBeenCalled();
         expect(texts(renderer!.root)).toContain(
-            'Nobody else sees it yet. It’s a draft, so Sales sees it once you publish it.',
+            'Nobody else sees it yet. It’s a draft, so people in Sales see it only once you publish it.',
         );
         const checks = [{ name: 'match', label: 'Payouts match', status: 'unknown' as const, at: 1 }];
         const code = DASHBOARD_ROUTE_CODES.checksFailing;

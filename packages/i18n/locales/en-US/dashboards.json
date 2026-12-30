@@ -260,7 +260,7 @@
         "gain_other": "<b>{{count, number}} other people</b> in {{space}} will see it.",
         "gain-unknown": "People in {{space}} will see it.",
         "gain-nobody": "Nobody else in {{space}} can see it yet. People who join {{space}} later may.",
-        "gain-draft": "Nobody else sees it yet. It’s a draft, so {{space}} sees it once you publish it.",
+        "gain-draft": "Nobody else sees it yet. It’s a draft, so people in {{space}} see it only once you publish it.",
         "without-data_one": "{{count, number}} of them can’t read all of its data. They see no figures in the parts they can’t read.",
         "without-data_other": "{{count, number}} of them can’t read all of its data. They see no figures in the parts they can’t read.",
         "shared": "Shared to {{space}}."

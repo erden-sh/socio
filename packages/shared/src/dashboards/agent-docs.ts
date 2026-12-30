@@ -42,7 +42,7 @@ export const DATE_RANGE_HELP =
 
 /** What a dashboard's own text tells people who can't read its data. */
 export const MENUS_HELP =
-    'People who see a dashboard may also see the choices in its menus, even if they can’t read all of its data.';
+    'People who see this dashboard may also see the choices in its menus, even if they can’t read all of its data.';
 
 /** Said once with any list of problems: where the format is written down. */
 export const FORMAT_HELP = `Read the format reference with read_docs ${DATA_DOCS_PATH} (the query spec, the dashboard definition and a worked example), then fix each problem at its path.`;

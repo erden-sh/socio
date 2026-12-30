@@ -1160,7 +1160,9 @@ describe('sharing to a Space', () => {
     it('picks the only Space there is, and says nobody gains access to a draft yet', async () => {
         show(inSpaces(sales, reads), { status: 'draft' });
         await open();
-        expect(dialog()!.textContent).toContain('Nobody else sees it yet. It’s a draft, so Sales sees it once');
+        expect(dialog()!.textContent).toContain(
+            'Nobody else sees it yet. It’s a draft, so people in Sales see it only once',
+        );
         expect(counts()).toEqual([]);
         await act(async () => share().click());
         await until(() => loads().length === 2, 'the dashboard loaded again');
