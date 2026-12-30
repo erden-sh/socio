@@ -51,17 +51,27 @@ it('leaves nothing for the files when words say it all', () => {
 
 it('says so whenever it leaves something for the files', () => {
     const pen = ':Pen a owl:Class ; rdfs:label "pen" .';
-    const rule = 'sh:targetClass :Pen ; sh:message "Writes."';
+    const rule = 'a sh:NodeShape ; sh:targetClass :Pen ; sh:message "Writes."';
     const rest = (more: string) => words({ 'a.ttl': pen, 'a.shapes.ttl': more }).rest;
     expect(rest(`:R ${rule} ; sh:nodeKind sh:IRI .`)).toBe(false);
     expect(rest(`:R ${rule} ; sh:or ( :A :B ) .`)).toBe(true);
-    expect(rest(`:R ${rule} . :S sh:targetClass :Ink ; sh:message "Flows." .`)).toBe(true);
+    expect(rest(`:R ${rule} . :S a sh:NodeShape ; sh:targetClass :Ink ; sh:message "Flows." .`)).toBe(true);
     expect(rest(`:R ${rule} ; sh:targetNode :pen .`)).toBe(true);
-    const part = 'sh:targetClass :Pen ; sh:property [ sh:path :ink ; sh:minCount 1 ; sh:message "Has ink." ]';
+    const part =
+        'a sh:NodeShape ; sh:targetClass :Pen ; sh:property [ sh:path :ink ; sh:minCount 1 ; sh:message "Has ink." ]';
     expect(rest(`:R ${part} .`)).toBe(false);
     expect(rest(`:R ${part} ; sh:closed true .`)).toBe(true);
     expect(rest(`:R ${rule} ; sh:severity sh:Warning .`)).toBe(true);
-    expect(rest(`:R ${rule} . :S sh:message "Of nothing." .`)).toBe(true);
+    // About nothing, whatever they say.
+    for (const more of [
+        'sh:message "Of nothing."',
+        'a sh:NodeShape ; sh:class :Pen',
+        'a sh:PropertyShape ; sh:path :ink ; sh:minCount 1',
+        'a sh:NodeShape ; sh:property [ sh:path :ink ; sh:minCount 1 ]',
+    ]) {
+        expect([more, rest(`:R ${rule} . :S ${more} .`)]).toEqual([more, true]);
+    }
+    expect(rest(`:R ${rule} . :S ${rule} ; sh:deactivated true .`)).toBe(true);
     expect(rest(`:R ${rule} . :Pen rdfs:label "quill" .`)).toBe(true);
     expect(rest(`:R ${rule} . :Pen a rdfs:Class .`)).toBe(true);
 
@@ -76,7 +86,7 @@ it('says so whenever it leaves something for the files', () => {
         ':Pen a owl:ObjectProperty .',
         ':pen rdfs:label "a pen" .',
         '[] a owl:Class .',
-        `:R a sh:NodeShape ; ${rule} .`,
+        `:R ${rule} .`,
     ]) {
         expect([more, said(more)]).toEqual([more, true]);
     }
@@ -86,7 +96,7 @@ it('takes a word that is declared as two kinds for a class, in whichever order',
     for (const kinds of ['owl:Class, owl:ObjectProperty', 'owl:ObjectProperty, owl:Class']) {
         const read = words({
             'a.ttl': `:A a ${kinds} ; rdfs:subClassOf :B ; rdfs:subPropertyOf :p .`,
-            'a.shapes.ttl': ':R sh:targetClass :A ; sh:message "Of the class." .',
+            'a.shapes.ttl': ':R a sh:NodeShape ; sh:targetClass :A ; sh:message "Of the class." .',
         });
         expect(read).toMatchObject({ rest: true, words: [{ kind: 'class', kindOf: [{ text: 'B' }] }] });
         expect(read.words[0]!.rules).toHaveLength(1);
@@ -97,6 +107,7 @@ it('gives a word the rules that Erden has it keep, and no others', async () => {
     const base = `:A a owl:Class . :B a owl:Class . :p a owl:ObjectProperty . :q a owl:ObjectProperty .
         :n a owl:DatatypeProperty . :i a :A ; :p :j . :j a owl:NamedIndividual .\n`;
     const asks = 'sh:property [ sh:path :n ; sh:minCount 1 ; sh:message "Has one." ] .\n';
+    const itself = 'sh:path :n ; sh:minCount 1 ; sh:message "Has one." .\n';
     const rule = (target: string) => `:R a sh:NodeShape ; ${target} ; ${asks}`;
     const [subClass, subProperty] = [':A rdfs:subClassOf :B .', ':p rdfs:subPropertyOf :q .'];
     const cases: [word: 'A' | 'p', keeps: boolean, words: string, rules: string][] = [
@@ -108,6 +119,17 @@ it('gives a word the rules that Erden has it keep, and no others', async () => {
         ['A', false, ':R sh:targetClass :A .', `:R a sh:NodeShape ; ${asks}`],
         ['A', true, '', `:A a rdfs:Class, sh:NodeShape ; ${asks}`],
         ['A', false, '', `:A a owl:Class, sh:NodeShape ; ${asks}`],
+        ['A', true, '', `:A a rdfs:Class, sh:PropertyShape ; ${itself}`],
+        ['A', true, subClass, `:B a rdfs:Class, sh:PropertyShape ; ${itself}`],
+        ['A', true, subClass, `:B a rdfs:Class, sh:NodeShape ; ${asks}`],
+        ['A', false, '', `:A a rdfs:Class ; ${asks}`],
+        ['A', false, '', `:A a rdfs:Class ; ${itself}`],
+        ['A', true, `${subClass} :B rdfs:subClassOf :C . :C a owl:Class .`, rule('sh:targetClass :C')],
+        ['A', false, '', rule('sh:targetClass :A ; sh:deactivated true')],
+        ['A', false, '', `:R sh:targetClass :A ; ${asks}`],
+        ['A', true, '', `:R a sh:PropertyShape ; sh:targetClass :A ; ${itself}`],
+        ['A', true, '', ':R a sh:NodeShape ; sh:targetClass :A ; sh:property :P . :P ' + itself],
+        ['A', false, '', ':R a sh:NodeShape ; sh:targetClass :A ; sh:property :P . :P sh:deactivated true ; ' + itself],
     ];
     const runner = new ErdenRunner({});
     try {
@@ -197,11 +219,11 @@ it('gives a word its own rules, then those of what it is a kind of, once each, r
     const read = words({
         'a.ttl': `:A rdfs:subClassOf :B . :B rdfs:subClassOf :A, :Outside ; rdfs:label "bee" .
             :P a owl:ObjectProperty . :Self a owl:Class .`,
-        'a.shapes.ttl': `:RA sh:targetClass :A ; sh:property [ sh:message "Of A." ], [ sh:property [ sh:message "Deep." ] ] .
-            :RB sh:targetClass :B ; sh:message "Of B.", "Von B."@de .
-            :Same sh:targetClass :A, :B ; sh:message "Both." .
-            :Off sh:targetClass :A ; sh:message "Never." ; sh:deactivated true .
-            :RP sh:targetSubjectsOf :P ; sh:message "Of P." .
+        'a.shapes.ttl': `:RA a sh:NodeShape ; sh:targetClass :A ; sh:property [ sh:message "Of A." ], [ sh:property [ sh:message "Deep." ] ] .
+            :RB a sh:NodeShape ; sh:targetClass :B ; sh:message "Of B.", "Von B."@de .
+            :Same a sh:NodeShape ; sh:targetClass :A, :B ; sh:message "Both." .
+            :Off a sh:NodeShape ; sh:targetClass :A ; sh:message "Never." ; sh:deactivated true .
+            :RP a sh:NodeShape ; sh:targetSubjectsOf :P ; sh:message "Of P." .
             :Self a rdfs:Class, sh:NodeShape ; sh:message "Of itself." .`,
     });
     const said = Object.fromEntries(
@@ -226,7 +248,7 @@ it('shows so many words, rules and characters, and says how many more there are'
         'b.ttl': `:C0 rdfs:comment "${'x'.repeat(text + 1)}" .`,
         'c.shapes.ttl': Array.from(
             { length: rules + 2 },
-            (_, i) => `:R${i} sh:targetClass :C0 ; sh:message "${i}" .`,
+            (_, i) => `:R${i} a sh:NodeShape ; sh:targetClass :C0 ; sh:message "${i}" .`,
         ).join('\n'),
     });
     expect(read).toMatchObject({ moreWords: 3, words: { length: most } });

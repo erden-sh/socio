@@ -31,6 +31,7 @@ const PROPERTIES = new Set([
     `${RDF}Property`,
     ...['ObjectProperty', 'DatatypeProperty', 'AnnotationProperty'].map((name) => OWL + name),
 ]);
+const SHAPES = new Set([`${SH}NodeShape`, `${SH}PropertyShape`]);
 /** What a rule may ask for that its message says. Anything else, such as rules made of other rules, is left for the files. */
 const SAID_BY_MESSAGE = new Set(
     `path minCount maxCount datatype class nodeKind minInclusive maxInclusive minExclusive maxExclusive minLength
@@ -183,8 +184,9 @@ export function wordsOf(
     /** Each rule that is about something, and each part of one. */
     const reached = new Set<string>();
     for (const [id, { shape, itself, targets }] of shapes) {
-        const all = shape && itself ? [...targets, keyOf('class', id)] : [...targets];
-        if (!all.length) {
+        const all = itself ? [...targets, keyOf('class', id)] : [...targets];
+        // Erden passes over one that doesn't say it is a rule.
+        if (!shape || !all.length) {
             continue;
         }
         const about: number[] = [];
@@ -219,9 +221,7 @@ export function wordsOf(
     // A rule about no word that is here, or about nothing.
     const known = new Set(words.map(({ iri, kind }) => keyOf(kind, iri)));
     rest ||= [...rulesOf.keys()].some((target) => !known.has(target));
-    rest ||= [...shapes].some(([id, { messages, itself, shape }]) =>
-        reached.has(id) ? itself && !shape : itself || messages.length > 0,
-    );
+    rest ||= [...shapes.keys()].some((id) => !reached.has(id));
 
     const { rules: most } = ERDEN_WORD_LIMITS;
     const read = shown.map(({ iri, thing, kind }): ErdenWord => {
@@ -319,11 +319,12 @@ function noteRule(rule: Rule, says: string, object: Term): boolean {
         rule.messages.push({ text: value, lang: object.language });
     } else if (says === `${SH}deactivated`) {
         rule.off = value === 'true' || value === '1';
+        return !rule.off;
     } else if (says === `${RDF}type` && value === `${RDFS}Class`) {
         rule.itself = true;
     } else if (says === `${RDF}type`) {
-        rule.shape ||= value === `${SH}NodeShape`;
-        return value === `${SH}NodeShape` || value === `${SH}PropertyShape`;
+        rule.shape ||= SHAPES.has(value);
+        return SHAPES.has(value);
     } else {
         rule.asks ||= says !== `${SH}path`;
         return SAID_BY_MESSAGE.has(says);
