@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Browser smoke test for a running Socio server (it starts nothing).
 //
-//   node scripts/ui-smoke.mjs --base http://127.0.0.1:4398 [--scenario chat|users|people|research|learning|links|covers|search|shell|tabs|routes|ssr|skew|issues|operator|byo|data|views|schedules|auto|phases|media|mobile-fit|notifications|releases|whats-new|operations|operations-access|ops-activity|operations-knowledge]
-//     [--shots DIR]                                     (covers, data, views, schedules, media, mobile-fit, notifications, releases, whats-new, operations, operations-access, ops-activity, operations-knowledge: screenshots, light and dark; auto)
+//   node scripts/ui-smoke.mjs --base http://127.0.0.1:4398 [--scenario chat|users|people|research|learning|links|covers|search|shell|tabs|routes|ssr|skew|issues|operator|byo|data|add-block|views|schedules|auto|phases|media|mobile-fit|notifications|releases|whats-new|operations|operations-access|ops-activity|operations-knowledge]
+//     [--shots DIR]                                     (covers, data, add-block, views, schedules, media, mobile-fit, notifications, releases, whats-new, operations, operations-access, ops-activity, operations-knowledge: screenshots, light and dark; auto)
 //     [--chat-id ID]                                    (operations-access: a chat with turns to read)
 //     [--routes home,chat,…]                            (mobile-fit: only these views)
 //     [--insecure] [--admin-user ID --member-user ID] [--operator-user ID]          (mock, loopback)
@@ -57,6 +57,12 @@
 // With the flag learning-analyze-now on, runs a manual analysis (Analyze now);
 // off (the default), checks that the button isn't there and its route
 // answers 404. Then checks that bob sees only published skills.
+// add-block: with the flag metrics on (FEATURE_FLAGS=metrics=on,dashboards=on
+// and SOCIO_DEPLOYMENT_KIND=internal; off, the default, it checks that the
+// metric routes answer 404 and stops), has the scripted model save three
+// prices, defines and publishes a metric over them and makes a dashboard.
+// From the dashboard at 390 px, it adds the metric over time by keyboard:
+// the preview, then the block with the focus, still there after a reload.
 // research: signs in as alice and asks for a web-sourced answer with a URL.
 // links: loopback only, no model needed. Creates two pages and clicks an
 // external, a javascript: and an old-style (`/#/spaces/…`) page link in the
@@ -2833,6 +2839,111 @@ try {
                 throw new Error('The deleted dataset is still listed');
             }
             step('deleted the scratch dataset');
+        },
+        async 'add-block'() {
+            // Creates a dataset, a metric and a dashboard: a throwaway database only.
+            if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(base).hostname)) {
+                throw new Error('The add-block scenario defines a metric: loopback only.');
+            }
+            const api = await apiSignIn(base, admin);
+            if (!(await api('/workspace')).flags?.on.includes('metrics')) {
+                const refused = await api('/metrics').then(
+                    () => undefined,
+                    (error) => String(error),
+                );
+                if (!refused?.includes('404')) {
+                    throw new Error(`With the flag off, /metrics answered ${refused ?? 'a list'}`);
+                }
+                step('metrics is off here: its routes answer 404');
+                return;
+            }
+            // A socio of her own: what it keeps is hers, so a metric can read it.
+            const socio = await api('/dots', 'POST', {
+                spaceId: (await api('/workspace')).spaces[0].id,
+                name: 'Smoke helper',
+                instructions: 'Keep smoke data.',
+                researchAllowed: false,
+                memoryAllowed: false,
+            });
+            await goto(base);
+            await signIn(admin);
+            await goto(`${base}/dots/${socio.id}/new`);
+            await page
+                .getByLabel('Start a conversation')
+                .fill('Please keep some smoke data for me: three fruit prices.');
+            await page.getByLabel('Start conversation').click();
+            await waitForText(/Saved 3 prices in smoke_prices/);
+            const own = (await api('/data')).datasets.filter((one) => one.access === 'owner');
+            for (const { id } of own) {
+                createdDatasets.push([admin, id]);
+            }
+            const dataset = own.find((one) => one.kind === 'scratch')?.id;
+            if (!dataset) {
+                throw new Error('No scratch dataset after the turn');
+            }
+            await api(`/data/datasets/${dataset}/tables/smoke_prices/fields/price`, 'PUT', {
+                ...{ schema: 1, kind: 'currency', settings: { currency: 'USD' }, baseVersion: 0 },
+            });
+            const metric = `smoke_prices_${Date.now()}`;
+            const label = `Smoke prices ${Date.now()}`;
+            const definition = {
+                ...{ schema: 1, metric, label, meaning: 'Prices added up.', kind: 'flow', basis: 'billed' },
+                source: { dataset, table: 'smoke_prices' },
+                time: { field: 'seen_at' },
+                measures: [{ name: 'prices', op: 'sum', field: 'price' }],
+                value: 'prices',
+                dimensions: ['sku'],
+            };
+            const checked = await api('/metrics/validate', 'POST', { definition });
+            if (checked.problems?.length) {
+                throw new Error(`The metric has problems: ${JSON.stringify(checked.problems)}`);
+            }
+            await api('/metrics', 'POST', { definition });
+            await api(`/metrics/${metric}/publish`, 'POST', { version: 1, baseRevision: 1 });
+            const { dashboard } = await api('/dashboards', 'POST', {
+                definition: {
+                    ...{ schema: 1, title: 'Smoke dashboard', sources: {}, layout: { rows: [{ blocks: ['intro'] }] } },
+                    // The days the scripted prices are from.
+                    parameters: [
+                        {
+                            ...{ name: 'range', label: 'Date range', kind: 'window', remember: 'url' },
+                            default: { between: ['2026-10-01', '2026-10-31'] },
+                        },
+                    ],
+                    blocks: { intro: { type: 'text', title: 'About', markdown: 'Smoke.' } },
+                },
+            });
+            try {
+                await page.setViewportSize({ width: 390, height: 844 });
+                await goto(`${base}/dashboards/${dashboard.id}`);
+                const opener = page.getByRole('button', { name: 'Add a block' });
+                await opener.focus();
+                await page.keyboard.press('Enter');
+                const sheet = page.locator('[data-slot="add-block"]');
+                const row = sheet.locator('li').filter({ hasText: label });
+                await row.getByText(/4\.5/).waitFor();
+                step('the list shows the metric with its figure for the dashboard’s dates');
+                await row.getByRole('button').press('Enter');
+                await sheet.getByLabel('One figure', { exact: true }).press('ArrowDown');
+                await sheet.locator('svg[data-chart="bar"]').waitFor();
+                step('“Over time” previews a bar chart');
+                if (args.shots) {
+                    const { mkdirSync } = await import('node:fs');
+                    mkdirSync(args.shots, { recursive: true });
+                    await page.screenshot({ path: `${args.shots}/add-block-light.png` });
+                }
+                await sheet.getByRole('button', { name: 'Add to dashboard' }).press('Enter');
+                await sheet.waitFor({ state: 'detached' });
+                const block = page.locator(`#block-${metric}`);
+                await block.locator('svg[data-chart="bar"]').waitFor();
+                await page.waitForFunction((id) => document.activeElement?.id === id, `block-${metric}`);
+                step('added by keyboard: the block has the focus');
+                await page.reload();
+                await block.locator('svg[data-chart="bar"]').waitFor();
+                step('and is still there after a reload');
+            } finally {
+                await api(`/dashboards/${dashboard.id}`, 'DELETE').catch(() => {});
+            }
         },
         async auto() {
             const shot = async (name) => {
