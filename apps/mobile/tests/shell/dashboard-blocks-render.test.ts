@@ -142,33 +142,76 @@ const widthOf = (text: string, tabular: boolean) =>
         return sum + (/[ijl.,() ]/.test(letter) ? 3 : /[MwmN—]/.test(letter) ? 12 : 7);
     }, 0);
 
-/** The lines a wrapping row of the legend takes at a width: its entries side by side, a long one's words wrapped. */
-function linesOf(row: ReactTestInstance, width: number) {
-    const words = (node: ReactTestInstance | string, tabular = false): number[] =>
-        typeof node === 'string'
-            ? (node.startsWith('{') ? en(JSON.parse(node) as Words) : node)
-                  .split(/(?<= )/)
-                  .map((word) => widthOf(word, tabular))
-            : node.children.flatMap((child) => words(child, tabular || node.props.style?.fontVariant !== undefined));
-    const wrap = (widths: readonly number[], gap: number, room: number) => {
-        let [lines, at] = [1, 0];
-        for (const one of widths) {
-            const next = at === 0 ? one : at + gap + one;
-            [lines, at] = next > room && at > 0 ? [lines + 1, one] : [lines, next];
+/** What each class of the legend does to its layout; one that isn't here fails the test, so none goes unmeasured. */
+const LAID: Readonly<Record<string, Readonly<Record<string, number | true>>>> = {
+    ...{ 'flex-row': { row: true }, 'flex-wrap': { wrap: true }, 'w-full': { full: true } },
+    ...{ 'gap-1': { x: 4, y: 4 }, 'gap-1.5': { x: 6, y: 6 }, 'gap-x-2': { x: 8 }, 'gap-x-4': { x: 16 } },
+    ...{ 'gap-y-1': { y: 4 }, 'shrink-0': {}, 'max-w-full': {}, 'items-baseline': {}, 'items-center': {} },
+    'opacity-0': {},
+};
+
+/** The size a part of the legend takes in a room so wide, at a text size, as the phone's flexbox lays it out. */
+function sizeOf(node: ReactTestInstance, room: number, scale: number): { width: number; height: number } {
+    const drawnIn = (parent: ReactTestInstance): ReactTestInstance[] =>
+        parent.children.flatMap((child) =>
+            typeof child === 'string' ? [] : typeof child.type === 'string' ? [child] : drawnIn(child),
+        );
+    /** Puts boxes beside each other, on a new line when one doesn't fit. */
+    const lines = (boxes: readonly { width: number; height: number }[], x: number, y: number) => {
+        let [width, height, line] = [0, 0, 0];
+        for (const box of boxes) {
+            const fits = line === 0 || width + x + box.width <= room;
+            height += fits ? Math.max(0, box.height - line) : y + box.height;
+            width = line > 0 && fits ? width + x + box.width : box.width;
+            line = fits ? Math.max(line, box.height) : box.height;
         }
-        return lines;
+        return height;
     };
-    const entries = row.children.filter((child) => typeof child !== 'string').map((child) => words(child));
-    const long = entries.map((entry) => entry.reduce((sum, one) => sum + one, 0));
-    const own = entries.reduce((sum, entry, i) => sum + (long[i]! > width ? wrap(entry, 0, width) - 1 : 0), 0);
-    return (
-        own +
-        wrap(
-            long.map((one) => Math.min(one, width)),
-            16,
-            width,
-        )
-    );
+    const { className = '', style = {} } = node.props;
+    if ((node.type as unknown) === 'Text') {
+        const words = (part: ReactTestInstance | string, tabular: boolean): number[] =>
+            typeof part === 'string'
+                ? (part.startsWith('{') ? en(JSON.parse(part) as Words) : part)
+                      .split(/(?<= )/)
+                      .map((word) => widthOf(word, tabular) * scale)
+                : part.children.flatMap((child) =>
+                      words(child, tabular || part.props.style?.fontVariant !== undefined),
+                  );
+        const said = words(node, false).map((width) => ({ width, height: 18 * scale }));
+        return {
+            width: Math.min(
+                room,
+                said.reduce((sum, { width }) => sum + width, 0),
+            ),
+            height: lines(said, 0, 0),
+        };
+    }
+    if ((node.type as unknown) === 'Svg' || 'height' in style) {
+        const { width, height } = 'height' in style ? style : node.props;
+        return { width, height };
+    }
+    const laid = Object.assign({}, ...className.split(' ').map((name: string) => LAID[name] ?? { unknown: name }));
+    expect([laid.unknown, Object.keys(style).filter((key) => key !== 'marginLeft')]).toEqual([undefined, []]);
+    const { row, wrap, full, x = 0, y = 0 } = laid;
+    const children = drawnIn(node);
+    if (row && !wrap && children.every((child) => String(child.props.className).includes('w-full'))) {
+        // One over the other: each but the first drawn back by the row's own width.
+        expect(children.map((child) => child.props.style?.marginLeft)).toEqual(
+            children.map((_, i) => (i === 0 ? undefined : '-100%')),
+        );
+        return { width: room, height: Math.max(...children.map((child) => sizeOf(child, room, scale).height)) };
+    }
+    if (row && !wrap) {
+        // A mark, then the text in what is left.
+        const [first, ...rest] = children;
+        const mark = rest.length ? sizeOf(first!, room, scale) : { width: -x, height: 0 };
+        const text = sizeOf(rest[0] ?? first!, room - mark.width - x, scale);
+        return { width: mark.width + x + text.width, height: Math.max(mark.height, text.height) };
+    }
+    const boxes = children.map((child) => sizeOf(child, room, scale));
+    const stacked = boxes.reduce((sum, { height }) => sum + height, 0) + y * Math.max(0, boxes.length - 1);
+    const widest = Math.max(0, ...boxes.map(({ width }) => width));
+    return { width: full ? room : widest, height: wrap ? lines(boxes, x, y) : stacked };
 }
 
 describe('unverified figures, rendered', () => {
@@ -367,7 +410,7 @@ describe('unverified figures, rendered', () => {
             }
         });
 
-        it('keeps the room any column’s figures take, at every width', () => {
+        it('stays as high on every tap, at every width and text size', () => {
             const view = chartOf('by_month');
             // Names of one length and several widths, figures likewise, and both marks.
             const values = ['$11,111', '—', '$1.11', '$888 (Nov 3)', '$888 (May 4)', '$88,888,888'];
@@ -380,35 +423,20 @@ describe('unverified figures, rendered', () => {
             }));
             const renderer = render({ ...view, chart: { ...view.chart!, columns } });
             layOut(renderer);
-            const rows = (part: string) =>
-                renderer.root
-                    .find(
-                        (node) =>
-                            (node.type as unknown) === 'View' &&
-                            node.props.testID === `dashboard-chart-by_month-${part}`,
-                    )
-                    .findAll(
-                        (node) =>
-                            (node.type as unknown) === 'View' &&
-                            String(node.props.className).startsWith('w-full shrink-0 flex-row flex-wrap'),
-                    );
-            const isTitle = (row: ReactTestInstance) => row.props.className.includes('items-baseline');
-            const highest = (part: string, title: boolean, width: number) =>
-                Math.max(
-                    ...rows(part)
-                        .filter((row) => isTitle(row) === title)
-                        .map((row) => linesOf(row, width)),
+            const heights = () => {
+                const legend = renderer.root.find(
+                    (node) =>
+                        (node.type as unknown) === 'View' && node.props.testID === 'dashboard-chart-by_month-legend',
                 );
-            const widths = Array.from({ length: 60 }, (_, i) => 60 + i * 5);
-            const room = widths.map((width) => [highest('room', true, width), highest('room', false, width)]);
-            for (const column of [null, ...columns.keys()]) {
-                if (column !== null) {
-                    tap(renderer, view, column);
-                }
-                for (const [i, width] of widths.entries()) {
-                    expect(highest('figures', true, width)).toBeLessThanOrEqual(room[i]![0]!);
-                    expect(highest('figures', false, width)).toBeLessThanOrEqual(room[i]![1]!);
-                }
+                return [1, 1.35, 2, 3.1].map((scale) =>
+                    Array.from({ length: 20 }, (_, i) => sizeOf(legend, 230 + i * 10, scale).height),
+                );
+            };
+            const before = heights();
+            for (const column of columns.keys()) {
+                tap(renderer, view, column);
+                expect(ids(renderer)).toContain('dashboard-chart-by_month-picked');
+                expect(heights()).toEqual(before);
             }
         });
 
