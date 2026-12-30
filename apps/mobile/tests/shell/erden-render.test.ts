@@ -457,6 +457,8 @@ describe('a project', () => {
         openProject();
         expect(textOf(byId('erden-words-too-long')[0]!)).toMatch(/Here are its files\.$/);
         expect(byId('erden-line-1')).toHaveLength(1);
+        // The file that shows can be copied there too.
+        expect(spies.bar.mock.lastCall![0].right[0].menu.actions).toMatchObject([{ name: 'copy' }]);
         act(() => renderer!.unmount());
 
         const unread = held<ErdenProjectWords>({ failed: true });

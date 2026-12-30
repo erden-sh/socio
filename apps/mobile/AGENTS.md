@@ -2705,8 +2705,8 @@ Account sheet is a root stack route over them:
 - **Erden** (behind the `erden-projects` flag, `erdenOn`: with it off, More and Search have no row, a link
   says the page isn't available (`WithErden`) and a kept screen opens Home) is the `Erden` route at `/erden` (`screens/erden.tsx`: the projects, then the archived ones) and `ErdenProject` at
   `/erden/:id` (`screens/erden-project.tsx`), over the scope's `erdenProjects` (Sync). To read only: whoever may
-  change a project has "Edit on the web" in the bar's ⋯, and Files adds
-  "Copy file" there. `useErdenCopy` (`erden-parts.tsx`) holds a copy while a
+  change a project has "Edit on the web" in the bar's ⋯, and "Copy file"
+  there while a file shows. `useErdenCopy` (`erden-parts.tsx`) holds a copy while a
   screen shows it, and `CopyLine` says when it was read or that it wasn't. A project's words are rows of a
   `JumpList` (`wordsRows`, `src/shell/erden.ts`, drawn by `erden-words.tsx`), nothing folded: the words are what
   people wrote, so each text is an element of its own in its language, in the order the word, what it means, its
