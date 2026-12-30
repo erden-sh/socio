@@ -458,8 +458,22 @@ export interface TileView {
     readonly spark: readonly (number | null)[] | null;
 }
 
+/** What a legend entry stands for: a series, the comparison, or the series added up. */
+export type ChartSlot = number | 'comparison' | 'total';
+
+/** One column's figures, which a tap on it shows. */
+export interface ChartColumn {
+    /** "Nov 2026". */
+    readonly title: string;
+    readonly partial: boolean;
+    readonly unverified: boolean;
+    /** Each slot's figure in full, "—" for none, in the order they are listed. */
+    readonly figures: readonly { readonly slot: ChartSlot; readonly label: Line; readonly value: string }[];
+}
+
 export interface ChartView {
     readonly model: ChartModel;
+    readonly columns: readonly ChartColumn[];
     readonly stacked: boolean;
     /** The series' and comparison's legend, in order. */
     readonly legend: readonly { readonly label: string; readonly slot: number | 'comparison' }[];
@@ -745,6 +759,62 @@ function tilesView(
     });
 }
 
+/** Each column's figures, as the web's tooltip has them: with several series, what they add up to as well. */
+function chartColumns(model: ChartModel): ChartColumn[] {
+    const text = (value: number) => formatFigure(value, model.column);
+    return model.titles.map((title, i) => {
+        const shown = ({ values, days }: ChartModel['series'][number]) => {
+            const value = values[i] ?? null;
+            const day = days?.[i];
+            return value === null ? '—' : `${text(value)}${day ? ` (${day})` : ''}`;
+        };
+        const present = model.series.flatMap(({ values }) => values[i] ?? []);
+        return {
+            title,
+            partial: model.partial[i] === true,
+            unverified: model.unverified[i] === true,
+            figures: [
+                ...model.series.map((series, slot) => ({ slot, label: series.label, value: shown(series) })),
+                ...(model.comparison
+                    ? [{ slot: 'comparison' as const, label: model.comparison.label, value: shown(model.comparison) }]
+                    : []),
+                ...(model.series.length > 1 && present.length > 0
+                    ? [
+                          {
+                              slot: 'total' as const,
+                              label: dashboards('table.total'),
+                              value: text(present.reduce((sum, value) => sum + value, 0)),
+                          },
+                      ]
+                    : []),
+            ],
+        };
+    });
+}
+
+/**
+ * The most room any column's figures take, each text its longest: it holds their place under the
+ * chart, so that nothing below moves when a column is tapped.
+ */
+export function widestColumn(columns: readonly ChartColumn[]): ChartColumn {
+    const longest = (texts: readonly string[]) => texts.reduce((a, b) => (b.length > a.length ? b : a), '');
+    const most = columns.reduce<ChartColumn['figures']>(
+        (a, { figures }) => (figures.length > a.length ? figures : a),
+        [],
+    );
+    return {
+        title: longest(columns.map(({ title }) => title)),
+        partial: columns.some(({ partial }) => partial),
+        unverified: columns.some(({ unverified }) => unverified),
+        figures: most.map((entry) => ({
+            ...entry,
+            value: longest(
+                columns.flatMap(({ figures }) => figures.find(({ slot }) => slot === entry.slot)?.value ?? []),
+            ),
+        })),
+    };
+}
+
 /** A chart's note in the app's words, its parts too. */
 function noteWords({ key, values }: NoteText): Words {
     const word = (value: string | NoteText) => (typeof value === 'object' ? noteWords(value) : value);
@@ -773,6 +843,7 @@ function chartView(
     const unverified = model.titles.filter((_, i) => model.unverified[i] === true);
     return {
         model,
+        columns: chartColumns(model),
         stacked: block.type === 'bar' && block.stacked === true,
         legend: [
             ...block.series.map((series, slot) => ({ label: series.label, slot })),

@@ -6,6 +6,7 @@ import {
     type DashboardRunResponse,
     type DashboardSummary,
 } from '@socio/shared/dashboards/api';
+import { formatFigure } from '@socio/shared/dashboards/blocks';
 import {
     checkDashboardDefinition,
     readDashboardDefinition,
@@ -53,6 +54,7 @@ import {
     windowLine,
     WINDOW_DATES,
     WINDOW_LAST,
+    widestColumn,
     windowPick,
 } from '../../src/shell/dashboards';
 import { detailKey } from '../../src/sync/dashboard-reader';
@@ -196,9 +198,38 @@ describe('the blocks', () => {
         // No bucket holds unverified figures here.
         expect(bar.chart.unverifiedNote).toBeNull();
         expect(en(bar.chart.summary)).toBe('Net sales by month: Online and In store by Month, 12 points');
+        // Each month's figures, and what they add up to, as the web's tooltip has them.
+        const [online, inStore] = bar.chart.model.series.map(({ values }) => values);
+        const { columns } = bar.chart;
+        expect(columns).toHaveLength(12);
+        expect(columns.at(-1)).toMatchObject({ title: 'Dec 2026', partial: true, unverified: false });
+        for (const [i, { figures }] of columns.entries()) {
+            const said = figures.map(({ slot, label, value }) => [slot, en(label), value]);
+            const text = (value: number) => formatFigure(value, bar.chart!.model.column);
+            expect(said).toEqual([
+                [0, 'Online', text(online![i]!)],
+                [1, 'In store', text(inStore![i]!)],
+                ['total', 'Total', text(online![i]! + inStore![i]!)],
+            ]);
+        }
         const line = byName(blocks(salesRun), 'trend');
         expect(line.kind === 'chart' && line.type).toBe('line');
         expect(line.kind === 'chart' && line.chart?.stacked).toBe(false);
+    });
+
+    it('keeps room for the longest figures of any column, each text its own longest', () => {
+        const figures = (...values: string[]) => values.map((value, slot) => ({ slot, label: `s${slot}`, value }));
+        const column = { partial: false, unverified: false };
+        const widest = widestColumn([
+            { ...column, title: 'May 2026', partial: true, figures: figures('$1', '$22,222') },
+            { ...column, title: 'September 2026', figures: figures('$333', '—', '$4') },
+        ]);
+        expect(widest).toEqual({
+            title: 'September 2026',
+            partial: true,
+            unverified: false,
+            figures: figures('$333', '$22,222', '$4'),
+        });
     });
 
     it('draws a chart that names no x on the result’s time column, as designed (#200)', () => {

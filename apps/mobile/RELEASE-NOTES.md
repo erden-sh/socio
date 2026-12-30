@@ -7,7 +7,7 @@ words, grouped by screen.
 
 ## 0.2.24 (unreleased)
 
-One date range over a whole dashboard, for dashboards that have one.
+One date range over a whole dashboard, for dashboards that have one, and a chart's figures when you tap it.
 
 **What to test**
 
@@ -18,6 +18,13 @@ Dashboards with a date range (on a draft dashboard without one, ask a socio: "Gi
 - Choose your own dates with From after To: Apply is off, and a line says why. Put them right and tap Apply. Try it at the largest text size too: you can scroll to Apply.
 - Turn on airplane mode and choose another range: the button goes back to the range before it, and Try again is there. Turn airplane mode off and tap it.
 - Open a dashboard without a date range: it looks as before.
+
+A chart on any dashboard
+
+- Tap a bar or a point: its month (or week, or region) and its figures show under the chart, and nothing below moves. Tap another one, then the same one again: the figures go away.
+- Scroll the page with your thumb on the chart: no figures show.
+- Try it at the largest text size and in dark mode.
+- With VoiceOver or TalkBack, select the chart and swipe up or down: it says each month with its figures.
 
 ## 0.2.23 (build pending)
 

@@ -12,6 +12,7 @@ import { BUNDLED } from '../../src/i18n/bundled';
 import { createAppI18n } from '../../src/i18n/instance';
 import { say, type Words } from '../../src/i18n/words';
 import { DashboardBlock } from '../../src/screens/dashboard-blocks';
+import { chartGeometry } from '../../src/shell/dashboard-chart';
 import {
     type BlockView,
     dashboardBlocks,
@@ -103,6 +104,8 @@ const run: DashboardRunResponse = {
         },
     },
 };
+
+const wordsOf = (line: unknown) => (typeof line === 'string' ? line : JSON.stringify(line));
 
 const actions = { toggleRow: () => {}, retryRow: () => {}, openWeb: () => {} };
 
@@ -209,6 +212,9 @@ describe('unverified figures, rendered', () => {
         expect(box.props.accessibilityLabel).not.toContain('chart.undrawable');
         act(() => box.props.onLayout({ nativeEvent: { layout: { width: 360 } } }));
         expect(ids(renderer)).toContain('dashboard-chart-by_month-undrawable');
+        // Nothing to tap, and nothing that says to.
+        expect(box.props.onPress).toBeUndefined();
+        expect(ids(renderer)).not.toContain('dashboard-chart-by_month-figures');
         // No chart drawing (the legend's swatches stay), and no path with a non-finite number.
         expect(renderer.root.findAll((node) => (node.type as unknown) === 'Svg' && node.props.width === 360)).toEqual(
             [],
@@ -221,6 +227,99 @@ describe('unverified figures, rendered', () => {
         );
         expect(label).toContain(JSON.stringify(view.chart.summary));
         expect(label).toContain('app.dashboards:chart.undrawable');
+    });
+
+    describe('a tap on a chart', () => {
+        const chartOf = (name: string) =>
+            dashboardBlocks({ definition, run: salesRun, failed: null, open: {}, details: {}, now: Date.now() }).find(
+                (view) => view.name === name,
+            )! as Extract<BlockView, { kind: 'chart' }>;
+        const boxOf = (renderer: ReactTestRenderer) =>
+            renderer.root.find((node) => node.props.testID === 'dashboard-chart-by_month').props;
+        const layOut = (renderer: ReactTestRenderer) =>
+            act(() => boxOf(renderer).onLayout({ nativeEvent: { layout: { width: 360 } } }));
+        /** Taps the middle of a column. */
+        const tap = (renderer: ReactTestRenderer, view: Extract<BlockView, { kind: 'chart' }>, column: number) => {
+            const { left, band } = chartGeometry(view.chart!.model, view.type, view.chart!.stacked, 360);
+            act(() => boxOf(renderer).onPress({ nativeEvent: { locationX: left + band * (column + 0.5) } }));
+        };
+        /** The strings under the chart, in order. */
+        const said = (renderer: ReactTestRenderer) => {
+            const texts = (node: ReactTestInstance | string): string =>
+                typeof node === 'string' ? node : node.children.map(texts).join('');
+            return texts(renderer.root.find((node) => node.props.testID === 'dashboard-chart-by_month-figures'));
+        };
+
+        it('says the figures of the column nearest to it, and the same one again takes them away', () => {
+            const view = chartOf('by_month');
+            const renderer = render(view);
+            layOut(renderer);
+            const { columns } = view.chart!;
+            expect(said(renderer)).toContain('chart.tap');
+            expect(ids(renderer)).not.toContain('dashboard-chart-by_month-picked');
+            for (const column of [3, 4]) {
+                tap(renderer, view, column);
+                expect(said(renderer)).toContain(columns[column]!.title);
+                for (const { value } of columns[column]!.figures) {
+                    expect(said(renderer)).toContain(value);
+                }
+                expect(said(renderer)).not.toContain('chart.tap');
+                expect(ids(renderer)).toContain('dashboard-chart-by_month-picked');
+            }
+            tap(renderer, view, 4);
+            expect(said(renderer)).toContain('chart.tap');
+            expect(ids(renderer)).not.toContain('dashboard-chart-by_month-picked');
+        });
+
+        it('keeps the place with new figures, and lets it go when the columns are other ones', () => {
+            const view = chartOf('by_month');
+            const renderer = render(view);
+            layOut(renderer);
+            tap(renderer, view, 3);
+            const columns = view.chart!.columns.map((column) => ({
+                ...column,
+                figures: column.figures.map((entry) => ({ ...entry, value: '$7' })),
+            }));
+            const show = (next: typeof columns) =>
+                act(() =>
+                    renderer.update(
+                        h(DashboardBlock, { view: { ...view, chart: { ...view.chart!, columns: next } }, actions }),
+                    ),
+                );
+            show(columns);
+            expect(said(renderer)).toContain('$7');
+            show(columns.map((column) => ({ ...column, title: `${column.title}, other` })));
+            expect(said(renderer)).toContain('chart.tap');
+            show([]);
+            expect(said(renderer)).toContain('chart.tap');
+        });
+
+        it('moves along the columns by a screen reader’s swipes, each said with its figures', () => {
+            const view = chartOf('by_month');
+            const renderer = render(view);
+            layOut(renderer);
+            const { columns } = view.chart!;
+            const swipe = (actionName: string) =>
+                act(() => boxOf(renderer).onAccessibilityAction({ nativeEvent: { actionName } }));
+            expect(boxOf(renderer).accessibilityRole).toBe('adjustable');
+            expect(boxOf(renderer).accessibilityValue).toBeUndefined();
+            swipe('increment');
+            expect(boxOf(renderer).accessibilityValue.text).toBe(
+                [
+                    columns[0]!.title,
+                    ...columns[0]!.figures.map(({ label, value }) => `${wordsOf(label)} ${value}`),
+                ].join('. '),
+            );
+            swipe('increment');
+            expect(boxOf(renderer).accessibilityValue.text).toContain(columns[1]!.title);
+            swipe('decrement');
+            swipe('decrement');
+            // No further than the first.
+            expect(boxOf(renderer).accessibilityValue.text).toContain(columns[0]!.title);
+            // A double tap has no place on the chart, so it changes nothing.
+            act(() => boxOf(renderer).onPress({ nativeEvent: {} }));
+            expect(boxOf(renderer).accessibilityValue.text).toContain(columns[0]!.title);
+        });
     });
 
     it('draws no mark where nothing is unverified', () => {
