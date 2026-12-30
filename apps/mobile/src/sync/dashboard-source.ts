@@ -230,6 +230,24 @@ export function createLiveDashboardSource({ fetch, signal }: LiveDashboardSource
             return failure(error);
         }
     }
+    /**
+     * A question about figures on the screen, as of when they were read (`at`). A server from before
+     * `at` refuses a body with it as a bad request, and answers for now without it.
+     */
+    async function askAsOf(path: string, body: { at?: number | undefined }, canceled?: AbortSignal): Promise<unknown> {
+        const post = (json: object) =>
+            request(path, { method: 'POST', json, ...(canceled ? { signal: canceled } : {}) });
+        try {
+            return await post(body);
+        } catch (error) {
+            const { at, ...now } = body;
+            const older = error instanceof DashboardSourceError && error.code === DASHBOARD_ROUTE_CODES.badRequest;
+            if (at === undefined || !older) {
+                throw error;
+            }
+            return post(now);
+        }
+    }
     return {
         list: async () => checkList(DASHBOARD_PATHS.list, await request(DASHBOARD_PATHS.list)),
         async read(id, tag) {
@@ -258,23 +276,9 @@ export function createLiveDashboardSource({ fetch, signal }: LiveDashboardSource
                 }),
             ),
         detail: async (id, body, canceled) =>
-            checkDetail(
-                DASHBOARD_PATHS.detail(id),
-                await request(DASHBOARD_PATHS.detail(id), {
-                    method: 'POST',
-                    json: body,
-                    ...(canceled ? { signal: canceled } : {}),
-                }),
-            ),
+            checkDetail(DASHBOARD_PATHS.detail(id), await askAsOf(DASHBOARD_PATHS.detail(id), body, canceled)),
         explain: async (id, body, canceled) =>
-            checkExplain(
-                DASHBOARD_PATHS.explain(id),
-                await request(DASHBOARD_PATHS.explain(id), {
-                    method: 'POST',
-                    json: body,
-                    ...(canceled ? { signal: canceled } : {}),
-                }),
-            ),
+            checkExplain(DASHBOARD_PATHS.explain(id), await askAsOf(DASHBOARD_PATHS.explain(id), body, canceled)),
         async names(ids) {
             const json = { schema: DATASET_VIEWS_SCHEMA, ids: [...ids] };
             const { users } = peopleLookup.parse(await request(PEOPLE_LOOKUP_PATH, { method: 'POST', json }));
