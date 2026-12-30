@@ -597,7 +597,8 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
                                 accessibilityState={{ expanded: one.open }}
                                 accessibilityHint={say(dashboards(one.open ? 'table.close' : 'table.open'))}
                                 onPress={() => actions.toggleRow(name, one.key)}
-                                className="active:bg-accent"
+                                // Names that stay in place cover a part of the row: it would light up beside them only.
+                                className={cx((stacked || !scrolls) && 'active:bg-accent')}
                             >
                                 {body}
                             </Pressable>
@@ -665,9 +666,8 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
                     >
                         {grid}
                     </Animated.ScrollView>
-                    {from > 1 ? (
-                        <EdgeShade side="left" name={name} at={stacked ? 0 : layout.label + TABLE_GAP} />
-                    ) : null}
+                    {/* Not over names that stand above their figures: the right one says enough. */}
+                    {from > 1 && !stacked ? <EdgeShade side="left" name={name} at={layout.label + TABLE_GAP} /> : null}
                     {available > 0 && from + available < width - 1 ? <EdgeShade side="right" name={name} /> : null}
                 </View>
             ) : (

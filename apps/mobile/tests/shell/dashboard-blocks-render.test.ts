@@ -502,7 +502,20 @@ describe('figures at the reader’s text size', () => {
         }
     });
 
-    it('shades the edge a table goes on behind, and only that one', () => {
+    it('shades nothing on a table that shows whole, and lights a pressed row up whole or not at all', () => {
+        const pressed = (renderer: ReactTestRenderer) =>
+            String(hosts(renderer, 'dashboard-row-t-October 2026')[0]!.props.className).includes('active:bg-accent');
+        const whole = tableOf(['Net sales']);
+        expect(hosts(whole, 'dashboard-table-t-right-shade')).toEqual([]);
+        expect(pressed(whole)).toBe(true);
+        expect(pressed(tableOf(COLUMNS))).toBe(false);
+    });
+
+    it.each([
+        [1, ['left']],
+        [3.1, []],
+    ])('shades the edge a table goes on behind, never the names, at %s times', (scale, left) => {
+        phone.fontScale = scale;
         const renderer = tableOf(COLUMNS);
         const shades = () => ['left', 'right'].filter((side) => hosts(renderer, `dashboard-table-t-${side}-shade`)[0]);
         const scroll = hosts(renderer, 'dashboard-table-t-scroll')[0]!;
@@ -511,10 +524,9 @@ describe('figures at the reader’s text size', () => {
             act(() => (scroll.props.onScroll as (event: object) => void)({ nativeEvent: { contentOffset: { x } } }));
         expect(shades()).toEqual(['right']);
         to(stops[1]!);
-        expect(shades()).toEqual(['left', 'right']);
+        expect(shades()).toEqual([...left, 'right']);
         to(stops.at(-1)!);
-        expect(shades()).toEqual(['left']);
-        expect(hosts(tableOf(['Net sales']), 'dashboard-table-t-right-shade')).toEqual([]);
+        expect(shades()).toEqual(left);
     });
 });
 
