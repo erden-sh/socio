@@ -1128,3 +1128,63 @@ it('closes a tunnel that goes quiet, on both sides, and keeps one that moves', a
     expect(sockets[1].closed).toBe(false);
     moving.socket.destroy();
 });
+
+describe('smoke readiness (smoke-ready.sh)', () => {
+    // Runs a bash script with smoke-ready.sh sourced and two free ports in
+    // $p1 and $p2. `serve <port>` starts an HTTP server answering 200 and
+    // `listen <port>` a bare TCP listener, each exec'd so that $! is the
+    // listening process itself, as in smoke.sh; children are stopped on exit.
+    function ready(script: string) {
+        const result = spawnSync(
+            'bash',
+            [
+                '-c',
+                [
+                    'set -u',
+                    `. '${ci('smoke-ready.sh')}'`,
+                    "trap 'kill $(jobs -p) 2>/dev/null' EXIT",
+                    `serve() { exec node -e "require('http').createServer((q,r)=>r.end('ok')).listen($1,'127.0.0.1')"; }`,
+                    `listen() { exec node -e "require('net').createServer().listen($1,'127.0.0.1')"; }`,
+                    'p1="$(free_port)"; p2="$(free_port)"',
+                    'while [ "$p2" = "$p1" ]; do p2="$(free_port)"; done',
+                    script,
+                ].join('\n'),
+            ],
+            { env: { PATH: process.env.PATH }, timeout: 30_000 },
+        );
+        return { status: result.status, err: result.stderr.toString() };
+    }
+
+    it('is ready when its own server answers and its own model listens', () => {
+        const r = ready(
+            'serve "$p1" & s=$!; listen "$p2" & m=$!\nwait_ready 15 "http://127.0.0.1:$p1/" "$s:$p1" "$m:$p2"',
+        );
+        expect(r.err).toBe('');
+        expect(r.status).toBe(0);
+    });
+
+    it("never counts another process's server on its port as ready", () => {
+        // The foreign server answers 200 on the port; this run's server
+        // stays up but never binds it, so the wait runs out instead.
+        const r = ready(
+            'serve "$p1" & sleep 1; sleep 30 & s=$!; listen "$p2" & m=$!\nwait_ready 3 "http://127.0.0.1:$p1/" "$s:$p1" "$m:$p2"',
+        );
+        expect(r.status).toBe(1);
+        expect(r.err).toContain('did not start in time');
+    });
+
+    it('stops at once when its server exits while another one answers on the port', () => {
+        const r = ready(
+            'serve "$p1" & sleep 1; sleep 1 & s=$!; listen "$p2" & m=$!\nstart=$SECONDS\nwait_ready 20 "http://127.0.0.1:$p1/" "$s:$p1" "$m:$p2"; st=$?\n[ $((SECONDS - start)) -lt 10 ] || echo slow >&2\nexit $st',
+        );
+        expect(r.status).toBe(1);
+        expect(r.err).toContain('exited before the server was ready');
+        expect(r.err).not.toContain('slow');
+    });
+
+    it('stops at once when the fake model exits, even though the server answers', () => {
+        const r = ready('serve "$p1" & s=$!; true & m=$!\nwait_ready 20 "http://127.0.0.1:$p1/" "$s:$p1" "$m:$p2"');
+        expect(r.status).toBe(1);
+        expect(r.err).toContain(`exited before the server was ready`);
+    });
+});
