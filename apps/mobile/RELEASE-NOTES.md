@@ -7,7 +7,7 @@ words, grouped by screen.
 
 ## 0.2.24 (unreleased)
 
-One date range over a whole dashboard, for dashboards that have one, and balances from the past with the day each was recorded.
+One date range over a whole dashboard, for dashboards that have one.
 
 **What to test**
 
@@ -20,14 +20,6 @@ Dashboards with a date range (on a draft dashboard without one, ask a socio: "Gi
 - On an iPhone, tap From, then To: each time the calendar comes into view under the sheet's title, with Cancel and Save. Scroll while it is open: it stays where you put it.
 - Turn on airplane mode and choose another range: the button goes back to the range before it, and Try again is there. Turn airplane mode off and tap it.
 - Open a dashboard without a date range: it looks as before.
-
-Balances from the past, such as "Open orders" at the end of last month (needs a server that records them every night, for at least a few days)
-
-- Open a dashboard that shows a balance for a past month, or by month. Where the figure isn't from the month's last day, its day is there: "Recorded on November 28." under a tile, a small "Nov 28" under a table's figure (one line under the table where all its figures are from the same day), and a line under a chart that names the month and the day.
-- A month without a recorded figure is empty and a line says why, for example "Not recorded at the end of November. Last recorded November 3." A line chart leaves a gap there.
-- Open a row of such a table: the figures in it say their days too.
-- On a dashboard whose time zone differs from the workspace's, a line under the block reads "Days are in the workspace's time zone, Eastern Time." "Eastern Standard Time" is fine; "America/New_York" is not, so please report it.
-- Turn on airplane mode and open the dashboard again: the same figures show with the same days.
 
 Dashboard settings with two dates
 

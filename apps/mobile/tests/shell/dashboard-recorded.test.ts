@@ -79,6 +79,11 @@ const BLOCKS = {
         ...{ type: 'table', title: 'By region', query, label: { column: 'region', label: 'Region' }, columns },
         detail: { query, label: { column: 'region', label: 'Region' } },
     },
+    months: {
+        ...{ type: 'table', title: 'By month', query, columns: columns.slice(0, 1) },
+        label: { column: 'month', label: 'Month', bucket: 'month' },
+        detail: { query, label: { column: 'region', label: 'Region' } },
+    },
 };
 const definition = readDashboardDefinition({
     ...{ schema: 1, title: 'Acme', sources: { s: { dataset: 'd1', table: 'orders' } } },
@@ -174,24 +179,24 @@ it('lists the days of a chart’s points and the months without one, and says wh
 });
 
 it('puts the day under a table’s figures where they differ, with what the small dates are', () => {
+    // A night keeps the regions as one sample and the whole as another: the regions share a day, the total has its own.
+    const of = (day: string) => ({ open: on(day), rate: { ...on(day), ofPart: true as const } });
+    const recorded = of('2026-11-28');
     const rows: SpecRow[] = [
-        {
-            values: { region: 'North', open: 40, rate: 2 },
-            recorded: { open: on('2026-11-28'), rate: { ...on('2026-11-28'), ofPart: true } },
-        },
-        { values: { region: 'South', open: 30, rate: 3 } },
-        { values: { region: null, open: 5, rate: null }, other: true },
+        { values: { region: 'North', open: 40, rate: 2 }, recorded },
+        { values: { region: 'South', open: 30, rate: 3 }, recorded },
+        { values: { region: null, open: 5, rate: null }, recorded, other: true },
     ];
-    const totals = { open: 80, rate: 2.5 };
-    const totalsRecorded = { open: on('2026-11-29') };
-    expect(read('table', answer([REGION, OPEN, RATE], rows, { totals, totalsRecorded }))).toEqual([
+    const more = { totals: { open: 80, rate: 2.5 }, totalsRecorded: of('2026-11-29') };
+    expect(read('table', answer([REGION, { ...OPEN, adds: true }, RATE], rows, more))).toEqual([
         ...['Region', 'Open', 'Sold'],
         ...['North', '40', 'Nov 28', '2', 'uses Nov 28'],
-        ...['South', '30', '3'],
-        ...['Other values', '5', '—'],
-        ...['Total', '80', 'Nov 29', '2.5'],
+        ...['South', '30', 'Nov 28', '3', 'uses Nov 28'],
+        ...['Other values', '5', 'Nov 28', '—'],
+        ...['Total', '80', 'Nov 29', '2.5', 'uses Nov 29'],
         'A small date is the day a figure was recorded, when that isn’t its period’s last day.',
         '“Uses” and a date: worked out with a figure recorded on that day, not on its period’s last day.',
+        'The total of Open was recorded on a different day than the rows, so they don’t add up to it.',
     ]);
     // One day for all is said once, under the table.
     const same = rows
@@ -203,22 +208,27 @@ it('puts the day under a table’s figures where they differ, with what the smal
 });
 
 it('says the days of an opened row’s figures too, or why it has none', () => {
-    const table = answer([REGION, OPEN], [{ values: { region: 'North', open: 40 } }]);
-    const row = '["North"]';
+    const recorded = { open: on('2026-11-28') };
+    const table = answer(
+        [MONTH, OPEN],
+        [{ values: { month: '2026-10-01', open: 32 } }, { values: { month: '2026-11-01', open: 40 }, recorded }],
+        { window: { ...NOVEMBER, from: '2026-10-01' } },
+    );
+    const row = '["2026-11-01"]';
     const inside = answer(
         [REGION, OPEN],
         [
-            { values: { region: 'Alice', open: 25 }, recorded: { open: on('2026-11-28') } },
-            { values: { region: 'Bob', open: 15 }, recorded: { open: on('2026-11-29') } },
+            { values: { region: 'North', open: 25 }, recorded },
+            { values: { region: 'South', open: 15 }, recorded },
         ],
     );
-    expect(read('table', table, { row, result: inside })).toEqual([
-        ...['Region', 'Open', 'Sold', 'North', '40', '—'],
-        ...['Alice', '25', 'Nov 28', '—', 'Bob', '15', 'Nov 29', '—'],
+    expect(read('months', table, { row, result: inside })).toEqual([
+        ...['Month', 'Open', 'Oct 2026', '32', 'Nov 2026', '40', 'Nov 28'],
+        ...['North', '25', 'South', '15', 'Recorded on November 28.'],
         'A small date is the day a figure was recorded, when that isn’t its period’s last day.',
     ]);
     const ungrouped = { open: { notSampled: { never: 'filtered' as const } } };
-    expect(read('table', table, { row, result: answer([REGION, OPEN], [], { ungrouped }) }).at(-1)).toBe(
+    expect(read('months', table, { row, result: answer([REGION, OPEN], [], { ungrouped }) })).toContain(
         'Not recorded for a part of the rows: only for all of them.',
     );
 });
