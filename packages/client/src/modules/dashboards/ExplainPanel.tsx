@@ -3,7 +3,11 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import { BlockState, type ExplainAsked } from '@socio/plugin-ui/blocks';
-import type { DashboardMetricInfo, DashboardMetricsInfo } from '@socio/shared/dashboards/api';
+import {
+    DASHBOARD_DATED_LEVELS,
+    type DashboardMetricInfo,
+    type DashboardMetricsInfo,
+} from '@socio/shared/dashboards/api';
 import {
     figure as figureOf,
     formatDays,
@@ -25,6 +29,7 @@ import { useInlinedOrOnDemand } from '../../i18n/on-demand';
 import { api, ApiError } from '../../lib/api';
 import { usePeopleNames } from '../dataspace/views/people';
 
+import { RecordedFigure, RecordedPart, useNotRecorded } from './ExplainRecorded';
 import { ExplainRows, type RowsAsked } from './ExplainRows';
 import './explain.css';
 
@@ -146,7 +151,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
         const { shown, onChanged, onNewer } = page.current;
         const body = { block, metric, params: JSON.parse(settings) as ParamValues };
         api<DashboardExplainResponse>(
-            `/dashboards/${encodeURIComponent(dashboardId)}/explain`,
+            `/dashboards/${encodeURIComponent(dashboardId)}/explain?${DASHBOARD_DATED_LEVELS}`,
             'POST',
             body,
             ended.signal,
@@ -353,13 +358,14 @@ function Figure({
 }) {
     const { t } = useTranslation(['dashboards']);
     const { range, asOf, empty } = figure;
+    const notRecorded = useNotRecorded(figure);
     const value = numberOf(figure.value);
     const text = formatFigure(value, unitColumn(unit));
     const days = range && formatDays(range.from, range.to);
     return (
         <>
             {value === null ? (
-                <p className="explain-empty">{t(`dashboards:explain.empty.${empty ?? 'unknown'}`)}</p>
+                <p className="explain-empty">{notRecorded ?? t(`dashboards:explain.empty.${empty ?? 'unknown'}`)}</p>
             ) : (
                 <p className="explain-figure">{text}</p>
             )}
@@ -373,6 +379,7 @@ function Figure({
                         : t(shownToo ? 'dashboards:explain.now-shown' : 'dashboards:explain.now', { value: text })}
                 </p>
             )}
+            <RecordedFigure figure={figure} />
             {value === null && <Lacking figure={figure} />}
         </>
     );
@@ -481,6 +488,7 @@ function Details({
                 // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
                 <section key={i} aria-label={read.label}>
                     {ratio && <h3>{read.label}</h3>}
+                    {ratio && <RecordedPart figure={figure} read={read} />}
                     <Read
                         read={read}
                         part={ratio}
@@ -509,7 +517,17 @@ function Details({
                         // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
                         <section key={i}>
                             {ratio && <h3>{t('dashboards:explain.rows.of', { label: read.label })}</h3>}
-                            <ExplainRows asked={asked} read={read} at={i ? 1 : 0} ofTwo={ratio} />
+                            {read.recorded ? (
+                                <p className="explain-quiet">
+                                    {t(
+                                        'day' in read.recorded
+                                            ? 'dashboards:explain.recorded.no-rows'
+                                            : 'dashboards:explain.recorded.no-figure',
+                                    )}
+                                </p>
+                            ) : (
+                                <ExplainRows asked={asked} read={read} at={i ? 1 : 0} ofTwo={ratio} />
+                            )}
                         </section>
                     ))}
                 </TabsContent>
@@ -553,7 +571,7 @@ function Read({
     const { dataset: _, name, table } = read.data;
     return (
         <>
-            {read.value !== null && (!part || adds || formula) && (
+            {read.value !== null && !read.recorded && (!part || adds || formula) && (
                 <Lines
                     lines={lines}
                     {...(formula ? { formula } : {})}
