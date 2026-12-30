@@ -7,7 +7,7 @@ import { AppSymbol } from './app-symbol';
 import { buttonLook, type ButtonVariant } from './button-look';
 import { cx } from './cx';
 import { ButtonTextLimit } from './in-sheet';
-import { usePillRadius } from './pill';
+import { MIN_HEIGHT, usePillIcon, usePillRadius } from './pill';
 import type { SymbolName } from './symbols';
 import { Text } from './text';
 
@@ -87,6 +87,9 @@ export function Button({
     const inactive = disabled || busy;
     const limit = use(ButtonTextLimit);
     const radius = usePillRadius('button', 9, limit);
+    const iconSize = usePillIcon(16, { limit, alone: iconOnly === true });
+    // Round beside words of any height, which would stretch it: from the accessibility text sizes on.
+    const circle = radius && { width: MIN_HEIGHT, height: MIN_HEIGHT };
     // The fill and the words: iOS's gray fill and Increase Contrast's accents (native-colors.ts).
     const primary = useColorValue('primary');
     const tint = useColorValue(look.words === 'white' ? 'primary' : look.words);
@@ -114,16 +117,16 @@ export function Button({
                 paint.box,
             )}
             style={({ pressed }) => [
-                iconOnly ? null : radius,
+                iconOnly ? circle : radius,
                 fill === null ? null : { backgroundColor: fill },
                 ios && pressed ? { opacity: look.pressedOpacity } : null,
                 inactive && !busy && !look.disabledShade ? { opacity: 0.5 } : null,
             ]}
         >
             {busy ? (
-                <ActivityIndicator size="small" color={words} />
+                <ActivityIndicator size={iconSize > 24 ? 'large' : 'small'} color={words} />
             ) : icon === undefined ? null : (
-                <AppSymbol name={icon} weight="semibold" color={{ value: words }} />
+                <AppSymbol name={icon} size={iconSize} weight="semibold" color={{ value: words }} />
             )}
             {iconOnly ? null : (
                 <Text

@@ -34,7 +34,7 @@ import { FIGURE_FITS, isFigure, textWidth, tileMinWidth, wordWidth } from '../sh
 import { useColors, useScheme } from '../theme/scheme';
 import { AppSymbol, Button, Text } from '../ui';
 import { cx } from '../ui/cx';
-import { usePillRadius } from '../ui/pill';
+import { usePillIcon, usePillRadius } from '../ui/pill';
 import { textMetrics, type TextStyleName } from '../ui/type-scale';
 
 import { MarkdownBlock } from './chat-markdown';
@@ -957,6 +957,7 @@ function Table(props: {
 function StatusPill({ status, label, name }: { status: CheckStatus | null; label: string; name: string }) {
     const look = useStatusColors(status ?? 'info');
     const radius = usePillRadius('footnote', 4);
+    const icon = usePillIcon(14);
     return (
         <View
             testID={`dashboard-pill-${name}`}
@@ -965,7 +966,7 @@ function StatusPill({ status, label, name }: { status: CheckStatus | null; label
         >
             <AppSymbol
                 name={status === 'pass' ? 'circle-check' : status === 'fail' ? 'circle-alert' : 'circle-help'}
-                size={14}
+                size={icon}
                 color={{ value: look.ink }}
             />
             <Text

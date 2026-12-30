@@ -36,7 +36,7 @@ vi.mock('../../src/ui/text', () => ({ Text: 'Text' }));
 const { Button } = await import('../../src/ui/button');
 const { ChoicePill } = await import('../../src/ui/choice-pill');
 const { ButtonTextLimit } = await import('../../src/ui/in-sheet');
-const { pillRadius } = await import('../../src/ui/pill');
+const { pillIcon, pillRadius } = await import('../../src/ui/pill');
 const { SegmentedControl } = await import('../../src/ui/segmented-control');
 
 let tree: ReactTestRenderer | undefined;
@@ -184,4 +184,45 @@ it('a button keeps the corners of one line at the largest text sizes, however ma
     expect(buttonShape().radius).toBe(40);
     // An icon alone has no words to cut.
     expect(buttonShape({ icon: 'check', iconOnly: true }).radius).toBeUndefined();
+});
+
+it.each(['ios', 'android'])('a button’s icon grows with its words from the largest text sizes on, on %s', (os) => {
+    phone.os = os;
+    const icon = (props: object = {}) =>
+        draw(h(Button, { label: 'Add', icon: 'plus', onPress: () => {}, ...props })).findByType('AppSymbol' as never)
+            .props.size as number;
+    const sizes = (props?: object) =>
+        [0.8, 1, 1.35, 1.5, 2, 3.1].map((fontScale) => {
+            phone.fontScale = fontScale;
+            return icon(props);
+        });
+    // To twice its size, so the words keep their room; alone, to what its circle holds.
+    expect(sizes()).toEqual([16, 16, 16, 24, 32, 32]);
+    expect(sizes({ iconOnly: true })).toEqual([16, 16, 16, 24, 24, 24]);
+    // Where the words stop growing, so does it.
+    expect(pillIcon(16, 3.1, { limit: 1.35 })).toBe(16);
+});
+
+it('an icon alone stays round beside words of any height, and as it was below the largest text sizes', () => {
+    const shape = () => {
+        const { style, className } = draw(
+            h(Button, { label: 'Add', icon: 'plus', iconOnly: true, onPress: () => {} }),
+        ).findByType('Pressable' as never).props as { style: (state: object) => (object | null)[]; className: string };
+        const { width, height } = Object.assign({}, ...style({ pressed: false })) as Record<string, unknown>;
+        return { width, height, className };
+    };
+    const { className, ...before } = shape();
+    expect(before).toEqual({ width: undefined, height: undefined });
+    phone.fontScale = 3.1;
+    expect(shape()).toEqual({ width: 44, height: 44, className });
+    expect(className).toContain('rounded-full');
+});
+
+it('a busy button’s spinner takes about the room of its icon', () => {
+    const size = () =>
+        draw(h(Button, { label: 'Add', busy: true, onPress: () => {} })).findByType('ActivityIndicator' as never).props
+            .size as string;
+    expect(size()).toBe('small');
+    phone.fontScale = 3.1;
+    expect(size()).toBe('large');
 });

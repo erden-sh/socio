@@ -44,6 +44,7 @@ Dashboard settings with two dates
 - At the largest text size, the sheet's title stays small enough to leave room for the settings under it. Other sheets with a title do the same, and Done beside it is no larger than the title.
 - Still at the largest text size, invite someone to a room: Member and Admin are two rows in your text size, with a check on the chosen one.
 - Still at the largest text size, find a button whose words take two or three lines, such as "Add and make a password link" when you invite someone to the workspace: every word is whole inside it.
+- Still at the largest text size, look at buttons with an icon, such as Continue with Google when you sign in, and at a dashboard's date range: the icon has grown with the words. A button with only an icon is still round.
 
 ## 0.2.23 (build pending)
 
