@@ -350,6 +350,7 @@ it('starts an empty project with its first word, for whoever may write it', asyn
     await show();
     expect(host.textContent).toContain('What does your workspace talk about?');
     expect(host.textContent).not.toContain('no files yet');
+    expect(button('Edit files')).toBeDefined();
     await press('Add the first word');
     await press('Cancel');
     expect(document.activeElement).toBe(button('Add the first word'));
