@@ -2933,6 +2933,8 @@ try {
                             (dark) => document.documentElement.classList.toggle('dark', dark),
                             theme === 'dark',
                         );
+                        // Colors fade from one theme to the other.
+                        await page.waitForTimeout(500);
                         await page.screenshot({ path: `${args.shots}/add-block-${theme}.png` });
                     }
                     await page.evaluate(() => document.documentElement.classList.remove('dark'));
