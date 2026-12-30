@@ -56,6 +56,7 @@ import {
     tilesBlock,
     unreadableDefinition,
 } from './definition.js';
+import { paramValues } from './params.js';
 import { sharedBlock } from './resolve.js';
 import { AUTO_STEP } from './steps.js';
 
@@ -178,6 +179,17 @@ export type UpdateMetricDashboardBody = z.infer<typeof updateMetricDashboardBody
 export const validateMetricDashboardBody = validateDashboardBody.extend({
     dashboard: z.string().min(1).max(64).optional(),
 });
+
+/** A block over a metric, looked at before it is added (`onlyBlock` in `./metric-block.ts`): a definition of that block alone. */
+export const previewBlockBody = z
+    .object({
+        definition: z
+            .object({ blocks: z.record(z.string(), z.unknown()).refine((all) => Object.keys(all).length === 1) })
+            .loose()
+            .refine((def) => !Object.hasOwn(def, 'checks')),
+        params: paramValues.optional(),
+    })
+    .strict();
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
     !!value && typeof value === 'object' && !Array.isArray(value);

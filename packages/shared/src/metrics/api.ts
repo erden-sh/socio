@@ -7,6 +7,8 @@
  *
  * - `GET /metrics` (`listMetricsQuery`): the metrics the person sees, a page at a time.
  * - `GET /metrics/:name`, with `?version=`: one, with its versions.
+ * - `GET /metrics/:name/choices`, with `?version=`: how a dashboard may show one (`MetricChoicesResponse`).
+ * - `POST /metrics/:name/query` (`queryMetricBody`): one's figure over a range (`MetricFigure`).
  * - `POST /metrics/validate` (`createMetricBody`): a definition's problems, or its unit.
  * - `POST /metrics/try` (`tryMetricBody`): a definition's figures and a few of its rows, unsaved.
  * - `POST /metrics` (`createMetricBody`), `PUT /metrics/:name` (`saveMetricBody`),
@@ -23,6 +25,7 @@
  */
 import { z } from 'zod';
 
+import type { MetricChoices } from '../dashboards/metric-block.js';
 import type { EmptyReason, MissingAmounts, SpecColumn, SpecRow } from '../dataset-query/result.js';
 import { DATE_BUCKETS, queryWindow, type SpecProblem } from '../dataset-query/spec.js';
 import type { WriteVia } from '../dataspace/write-via.js';
@@ -308,7 +311,17 @@ export interface MetricRange {
 }
 
 /** What a saved metric is asked for, as `TryMetricBody` asks it of a definition. */
-export type QueryMetricBody = Pick<TryMetricBody, 'range' | 'bucket'> & { version?: number };
+export const queryMetricBody = tryMetricBody
+    .pick({ range: true, bucket: true })
+    .extend({ version: version.optional() })
+    .strict();
+export type QueryMetricBody = z.infer<typeof queryMetricBody>;
+
+/** How a dashboard may show a metric, for who reads its data. */
+export interface MetricChoicesResponse {
+    schema: typeof METRICS_SCHEMA;
+    choices: MetricChoices;
+}
 
 /** A saved metric's figure, with what a person needs to know what it is. */
 export interface MetricFigure extends Pick<

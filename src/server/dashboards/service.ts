@@ -1805,9 +1805,14 @@ export class Dashboards {
         who: string | DataReader,
         input: unknown,
         params?: DashboardRunBody['params'],
-        how: { blocks?: readonly string[]; fresh?: boolean; unreadable?: 'blocks'; signal?: AbortSignal } = {
-            fresh: true,
-        },
+        how: {
+            blocks?: readonly string[];
+            fresh?: boolean;
+            unreadable?: 'blocks';
+            signal?: AbortSignal;
+            /** Whether what its blocks draw is answered too: the definition with its metrics filled in. */
+            drawn?: boolean;
+        } = { fresh: true },
     ): Promise<UnsavedRunResponse> {
         const onPage = how.unreadable === 'blocks';
         const { def, metrics, after } = await this.unsaved(who, input, onPage);
@@ -1839,7 +1844,7 @@ export class Dashboards {
             blocks: now ? this.stillShown(def, blocks, now.metrics) : blocks,
             checks,
             ...this.draftsOf(who, now?.used),
-            ...(onPage && now ? { definition: now.def } : {}),
+            ...((onPage || how.drawn) && now ? { definition: now.def } : {}),
             at,
         };
     }

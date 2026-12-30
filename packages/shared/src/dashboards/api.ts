@@ -20,6 +20,7 @@
  *   `?as=published`: as if it were published where it is),
  *   `DELETE /dashboards/:id`, `GET /dashboards/:id/versions`.
  * - `POST /dashboards/validate`: a definition's problems, with JSON paths.
+ * - `POST /dashboards/preview` (`previewBlockBody`), with metrics: a definition of one block, run before it is saved (`UnsavedRunResponse`).
  * - `POST /dashboards/:id/run` (`dashboardRunBody`): each block's answer
  *   and the checks, every query run as the person asking (`?levels=dated`: `DASHBOARD_DATED_LEVELS`).
  * - `POST /dashboards/:id/detail` (`dashboardDetailBody`): a table row's folded detail (`?levels=dated` too).
@@ -512,7 +513,7 @@ export interface DashboardRunResponse {
 
 /** What a definition that isn't saved answers when it is run. */
 export interface UnsavedRunResponse extends Omit<DashboardRunResponse, 'version' | 'windows'> {
-    /** To a plugin's page whose definition names metrics: that definition with them filled in, which is what its blocks draw. */
+    /** To who draws it and whose definition names metrics (a plugin's page, a block to add): that definition with them filled in. */
     definition?: unknown;
 }
 
