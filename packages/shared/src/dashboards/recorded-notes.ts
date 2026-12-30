@@ -5,7 +5,7 @@
  */
 import { bucketEnd, bucketStart, type ClosedRange } from '../dataset-query/dates.js';
 import type { RecordedFigures, SpecResult, SpecRow } from '../dataset-query/result.js';
-import { dateTimeFormat, daysText } from '../locale.js';
+import { dateTimeFormat, daysText, listFormat } from '../locale.js';
 import { METRIC_SAMPLE_LIMITS, type NotSampled, type SampleNote } from '../metrics/samples.js';
 
 import type { Bucket } from './blocks.js';
@@ -34,6 +34,38 @@ export const recordedDay = (day: string, today: string, month: 'long' | 'short' 
         ...(day.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' }),
     }).format(utc(day));
 
+/**
+ * The days from the first to the last as text: "November 30", "November 29 and 30", "November 27 – 30".
+ * Put together from each date's own parts, since Hermes, which runs the phone app, has no `formatRange`.
+ */
+export function daysBetween({ from, to }: ClosedRange, today: string): { days: string; count: number } {
+    const count = Math.round((utc(to) - utc(from)) / 86_400_000) + 1;
+    if (count < 2) {
+        return { days: recordedDay(to, today), count: 1 };
+    }
+    const thisYear = [from, to].every((day) => day.slice(0, 4) === today.slice(0, 4));
+    const format = dateTimeFormat({
+        timeZone: 'UTC',
+        month: 'long',
+        day: 'numeric',
+        ...(thisYear ? {} : { year: 'numeric' }),
+    });
+    const partsOf = (day: string) => format.formatToParts(utc(day)).map(({ value }) => value);
+    const [first, last] = [partsOf(from), partsOf(to)];
+    // What both begin or end with, such as their month, is said once.
+    let [before, after] = [0, 0];
+    while (before < first.length && first[before] === last[before]) {
+        before += 1;
+    }
+    while (after < first.length - before && first.at(-1 - after) === last.at(-1 - after)) {
+        after += 1;
+    }
+    const own = [first, last].map((parts) => parts.slice(before, parts.length - after).join(''));
+    const both = count === 2 ? listFormat({ type: 'conjunction' }).format(own) : own.join('\u2009–\u2009');
+    const shared = (parts: readonly string[]) => parts.join('');
+    return { days: `${shared(first.slice(0, before))}${both}${shared(first.slice(first.length - after))}`, count };
+}
+
 /** The day a column's figure is from, when that isn't the last of its dates. */
 export function sampledOn(recorded: RecordedFigures | undefined, column: string): string | undefined {
     const note = recorded?.[column];
@@ -53,11 +85,23 @@ const onText = ({ sampledOn: day, ofPart }: Sampled, today: string) =>
 
 /** A zone's name in the reader's language, by the rules it has on `today`: "Eastern Time". */
 export function zoneName(timeZone: string, today: string): string {
-    const name = dateTimeFormat({ timeZone, timeZoneName: 'longGeneric' })
-        .formatToParts(utc(today))
-        .find(({ type }) => type === 'timeZoneName')?.value;
     // Intl has no words for it but an offset.
-    return !name || /^(?:Etc\/)?(?:UTC|UCT|Zulu|Universal)$/.test(timeZone) ? 'UTC' : name;
+    if (/^(?:Etc\/)?(?:UTC|UCT|Zulu|Universal)$/.test(timeZone)) {
+        return 'UTC';
+    }
+    // An engine that lacks a style refuses it or leaves the name out. "Eastern Standard Time" still names the zone, and so does its id.
+    for (const timeZoneName of ['longGeneric', 'long'] as const) {
+        try {
+            const parts = dateTimeFormat({ timeZone, timeZoneName }).formatToParts(utc(today));
+            const name = parts.find(({ type }) => type === 'timeZoneName')?.value;
+            if (name) {
+                return name;
+            }
+        } catch {
+            // The next.
+        }
+    }
+    return timeZone;
 }
 
 /** A whole month or year by its name, a month with its year unless that is `today`'s; none for any other dates. */

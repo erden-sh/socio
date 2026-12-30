@@ -18,5 +18,7 @@
     "row_not_found": "That row isn’t in this table any more. Refresh the dashboard.",
     "source_unavailable": "This block reads a plugin’s data, which this server can’t read yet.",
     "too_large": "Send a smaller dashboard: up to 256 KB.",
-    "unknown_block": "This dashboard has no such block. Refresh it to get its latest version."
+    "unknown_block": "This dashboard has no such block. Refresh it to get its latest version.",
+    "check_again": "This couldn’t be checked just now, so nothing was published. Try again in a moment.",
+    "review_changed": "What this dashboard publishes changed since you looked at it. Look again, then publish."
 }

@@ -44,7 +44,7 @@ interface Explaining {
     values: ParamValues;
     ctx: ResolveContext;
     plan: MetricPlan;
-    /** Its levels whose figure is a past one, none of them this metric's own (`DashboardRuns.pastLevels`). */
+    /** Its levels whose figure is a past one (`DashboardRuns.pastLevels`). */
     past: ReturnType<DashboardRuns['pastLevels']>;
     /** One row of the block alone. */
     place?: RowPlace | undefined;
@@ -177,15 +177,11 @@ export function explainedRows(
     };
 }
 
-/**
- * What a row shows of a level's past, which nothing can read again: whether it has a
- * figure decides if one beside it is 0. A level its block only divides by isn't shown;
- * then the `asked` figure says it, which is only there if one of them has rows.
- */
-const shownIn = ({ parent, row }: RowPlace, { metric }: MetricRead, asked: string) => {
-    const total = { values: {}, figure: { value: row.values[metric] ?? row.values[asked] ?? null } };
-    return { status: 'ok' as const, result: { ...parent, columns: [], rows: [], totals: null, total } };
-};
+/** A row's own figure of a level's past, as its block read it: nothing can work it out again. */
+const levelIn = ({ parent, levels }: RowPlace, i: number) => ({
+    status: 'ok' as const,
+    result: { ...parent, columns: [], rows: [], totals: null, total: levels.get(i)! },
+});
 const daysIn = ({ from, to }: ClosedRange, today: string) => ({ from, to, partial: from <= today && today <= to });
 
 /** The statement one read of the figure is worked out by: `explainFigure`'s own, which this runs or finds kept. */
@@ -237,7 +233,7 @@ export async function explainFigure(
             ...(row ? { exact: row.exact[i]! } : {}),
         });
     const answers = await Promise.all(
-        wholes.map(({ read }, i) => (!past.has(i) ? ask(read, i) : row ? shownIn(row, read, metric) : past.get(i)!())),
+        wholes.map(({ read }, i) => (!past.has(i) ? ask(read, i) : row ? levelIn(row, i) : past.get(i)!())),
     );
     const refused = answers.filter((answer) => answer.status !== 'ok');
     if (refused.length) {
@@ -305,23 +301,43 @@ export async function explainFigure(
     const reads: ExplainedRead[] = [];
     for (const { place, part, standing } of mine) {
         const { read, counted } = wholes[place]!;
-        const result = results[place]!;
+        const result: ReadResult = results[place]!;
+        const { source, time, measures = [] } = part.definition;
+        // A plugin's source has no metrics yet (`metricQuery`).
+        const { dataset, table } = source as { dataset: string; table: string };
+        const of = {
+            ...explainedMetric(standing, part),
+            kind: read.kind,
+            arithmetic: read.value,
+            data: { dataset, name: names.get(dataset) ?? dataset, table },
+            datedBy: time ? (typeof time.field === 'string' ? [time.field] : time.field.coalesce) : [],
+            definition: part.definition,
+        };
+        if (past.has(place)) {
+            // Its table says only what it is now: nothing of that is counted beside a figure from another day.
+            const { figure: kept, note, sample } = result.total!;
+            reads.push({
+                ...of,
+                recorded: sample ?? { notSampled: note && 'notSampled' in note ? note.notSampled : {} },
+                value: kept!.value,
+                ...(kept!.why ? { empty: kept!.why } : {}),
+                ...(kept!.missing ? { missing: kept!.missing } : {}),
+                measures: [],
+                leftOut: [],
+            });
+            continue;
+        }
         const leftOut = await leftOutOf(read, part, place);
         if (!Array.isArray(leftOut)) {
             return leftOut;
         }
         const row = wholeRow(result);
         const { value, why, missing } = figureIn(read, row, place);
-        const { source, time, measures = [] } = part.definition;
-        // A plugin's source has no metrics yet (`metricQuery`).
-        const { dataset, table } = source as { dataset: string; table: string };
         reads.push({
-            ...explainedMetric(standing, part),
-            kind: read.kind,
+            ...of,
             value,
             ...(why ? { empty: why } : {}),
             ...(missing ? { missing } : {}),
-            arithmetic: read.value,
             measures: measures.map(({ name, op }) => ({
                 name,
                 op,
@@ -329,10 +345,7 @@ export async function explainFigure(
                 unit: unitOf(result.columns.find((column) => column.name === name)),
                 rows: countIn(row, counted.get(name)),
             })),
-            data: { dataset, name: names.get(dataset) ?? dataset, table },
-            datedBy: time ? (typeof time.field === 'string' ? [time.field] : time.field.coalesce) : [],
             leftOut,
-            definition: part.definition,
         });
     }
 
@@ -360,8 +373,9 @@ export async function explainFigure(
         range: window
             ? { from: window.from, to: window.to, ...(window.partial ? { partial: true as const } : {}) }
             : null,
-        ...(reads.some(({ kind }) => kind === 'balance') ? { asOf: merged.today } : {}),
+        ...(reads.some(({ kind, recorded }) => kind === 'balance' && !recorded) ? { asOf: merged.today } : {}),
         timeZone: merged.timeZone,
+        ...(reads.some(({ recorded }) => recorded) ? { recordedZone: ctx.workspaceTimeZone } : {}),
         ...(narrowed?.ok && narrowed.spec.filter ? { filter: narrowed.spec.filter } : {}),
         reads,
         ...(definition.kind === 'ratio' ? { definition } : {}),

@@ -18,6 +18,7 @@ import { schemaDrift } from '@socio/data/drift';
 import type {
     DashboardListResponse,
     DashboardResponse,
+    DashboardReview,
     DashboardState,
     DashboardValidation,
     DashboardVersionsResponse,
@@ -706,6 +707,46 @@ it('checks a window and its comparison windows as the two specs they run as', as
             message: 'This window is listed twice.',
         },
     ]);
+});
+
+it('runs a quarter as the date range, says which windows it knows, and saves none', async () => {
+    const f = await fixture();
+    const withRange = (range: string) => {
+        const d = definitionOf(f.dataset.id);
+        (d.parameters as unknown[]).push({
+            name: 'range',
+            label: 'Dates',
+            kind: 'window',
+            default: range,
+            remember: 'url',
+        });
+        Object.assign(d.blocks.by_kind.query, { time: { field: 'paid_on' }, window: { $param: 'range' } });
+        return d;
+    };
+    const problem = {
+        path: '$.parameters[1].default',
+        code: 'window_not_saved',
+        message: `A dashboard can't be saved with "this_quarter" yet: a reader can choose it as the date range.`,
+        params: { window: 'this_quarter' },
+    };
+    const definition = withRange('this_quarter');
+    expect(await json(f.alice('/dashboards/validate', 'POST', { definition }))).toEqual({
+        ok: false,
+        problems: [problem],
+    });
+    const refused = await json<{ problems: unknown[] }>(f.alice('/dashboards', 'POST', { definition }), 400);
+    expect(refused.problems).toEqual([problem]);
+
+    const made = await json<{ dashboard: { id: string } }>(
+        f.alice('/dashboards', 'POST', { definition: withRange('ytd') }),
+        201,
+    );
+    const run = await json<{ params: object; windows: string[]; blocks: Record<string, { status: string }> }>(
+        f.alice(`/dashboards/${made.dashboard.id}/run`, 'POST', { params: { range: 'previous_quarter' } }),
+    );
+    expect(run.params).toMatchObject({ range: 'previous_quarter' });
+    expect(run.windows).toEqual(expect.arrayContaining(['this_quarter', 'previous_quarter', 'ytd']));
+    expect(run.blocks.by_kind!.status).toBe('ok');
 });
 
 it('checks every value a filter value’s choice parameter offers, not just its default', async () => {
@@ -1449,6 +1490,33 @@ it('keeps the rows someone had open in a table they can’t read now, and doesn�
     }
     store(whole);
     expect((await read())!.open).toEqual({ by_kind: ['["card"]'] });
+});
+
+it('shows who may publish a dashboard what it checks and who will see it, and publishes only that', async () => {
+    const f = await fixture();
+    await f.seed(PAYMENTS);
+    const id = await makeDraft(f, gated(f.dataset.id, 'block'), f.spaceId);
+    const review = () => json<DashboardReview>(f.alice(`/dashboards/${id}/review`));
+    const seen = await review();
+    expect(seen).toEqual({
+        ...{ schema: 1, version: 1, spaceId: f.spaceId, review: expect.stringMatching(/^[\w-]{43}$/) },
+        checks: expect.arrayContaining([expect.objectContaining({ label: expect.any(String), status: 'fail' })]),
+        mustPass: expect.any(Array),
+        audience: await json(f.alice(`/dashboards/${id}/audience?as=published`)),
+    });
+    const failing = seen.checks.filter(({ status }) => status !== 'pass').map(({ name }) => name);
+    expect(seen.mustPass.some((name) => failing.includes(name))).toBe(true);
+    const publish = (body: object) => f.alice(`/dashboards/${id}/publish`, 'POST', body);
+    expect(await codeOf(publish({ baseVersion: 1, review: seen.review }), 409)).toBe('dashboards.checks_failing');
+    expect(await codeOf(publish({ review: 'something else' }), 409)).toBe('dashboards.review_changed');
+    // Only for who may change it: others don't know of a draft.
+    expect(await codeOf(f.bob(`/dashboards/${id}/review`), 404)).toBe('dashboards.not_found');
+    // Without metrics it goes live without a review too, as older clients publish it.
+    const plain = await makeDraft(f, definitionOf(f.dataset.id));
+    expect(await json(f.alice(`/dashboards/${plain}/publish`, 'POST', { baseVersion: 1 }))).toMatchObject({
+        dashboard: { status: 'published' },
+    });
+    expect(await codeOf(f.bob(`/dashboards/${plain}/review`), 404)).toBe('dashboards.not_found');
 });
 
 it('sends a check’s own form again once someone may read its data, whatever copy they kept', async () => {

@@ -7,7 +7,7 @@ import type { ParamValue } from '@socio/shared/dashboards/resolve';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useSay } from '../i18n/use-t';
-import { dashboards, webDashboards } from '../i18n/words';
+import { dashboards, webBlocks, webDashboards } from '../i18n/words';
 import { useHasWorkspaceScope, useWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { useFirstFrameWithData } from '../platform/cold-start';
@@ -32,8 +32,7 @@ import { useAnnouncement } from '../ui/use-announcement';
 import { useDashboardActions } from './dashboard-actions';
 import { DashboardBlock } from './dashboard-blocks';
 import { RangeButton, RangeSheet } from './dashboard-range';
-import { CustomWindow } from './dashboard-window';
-import { DateField } from './dataset-date-field';
+import { CustomWindow, SettingDates } from './dashboard-window';
 import { useOpenLink } from './open-link';
 import { useRouteSheet } from './route-sheet';
 import { StatusBanners, useRememberScreen } from './shell-parts';
@@ -208,6 +207,7 @@ function Dashboard({ id }: { id: string }) {
                   now: Date.now(),
                   words: {
                       none: say(dashboards('value.none')),
+                      other: say(webBlocks('recorded.other-values')),
                       checked: say(dashboards('value.checked')),
                       unchecked: say(dashboards('value.unchecked')),
                       yes: say(dashboards('value.yes')),
@@ -335,31 +335,11 @@ function Settings({ rows, choose }: { rows: readonly ParamRow[]; choose: (name: 
                         <Text variant="footnote" weight="semibold" tone="muted">
                             {row.label}
                         </Text>
-                        <DateField
-                            label={say(dashboards('window.from'))}
-                            text={row.from}
-                            value={row.from}
-                            time={false}
-                            timeZone="UTC"
-                            testID={`dashboard-param-${row.name}-from`}
-                            onChange={(to) => {
-                                if (typeof to === 'string' && to <= row.to) {
-                                    choose(row.name, [to, row.to]);
-                                }
-                            }}
-                        />
-                        <DateField
-                            label={say(dashboards('window.to'))}
-                            text={row.to}
-                            value={row.to}
-                            time={false}
-                            timeZone="UTC"
-                            testID={`dashboard-param-${row.name}-to`}
-                            onChange={(to) => {
-                                if (typeof to === 'string' && to >= row.from) {
-                                    choose(row.name, [row.from, to]);
-                                }
-                            }}
+                        <SettingDates
+                            from={row.from}
+                            to={row.to}
+                            testID={`dashboard-param-${row.name}`}
+                            choose={(from, to) => choose(row.name, [from, to])}
                         />
                     </View>
                 ) : (

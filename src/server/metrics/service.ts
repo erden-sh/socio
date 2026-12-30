@@ -1502,9 +1502,26 @@ export class Metrics implements MetricUsesShape {
                     archived: found.metric.archivedAt !== null,
                     reads,
                     ...(reads && (await this.unitChange(access, version)) ? { unitChanged: true as const } : {}),
+                    ...(reads ? await this.newerThan(access, found) : {}),
                 };
             }),
         );
+    }
+
+    /** The newest version published since one, of those whose data the reader reads. */
+    private async newerThan(
+        access: Access,
+        { metric, version }: { metric: StoredMetricWithVersions; version: StoredMetricVersion },
+    ) {
+        const since = metric.versions
+            .filter((one) => isPublished(one) && one.version > version.version)
+            .sort((a, b) => b.version - a.version);
+        for (const one of since) {
+            if (await this.sees(access, metric, one)) {
+                return { newer: one.version };
+            }
+        }
+        return {};
     }
 
     /** `MetricUsesShape.kept`. */
@@ -1587,8 +1604,8 @@ export class Metrics implements MetricUsesShape {
      * draft ratio with its draft parts, or whatever a dashboard uses, which
      * `write` publishes in the same unit of work. Versions already published
      * need nothing, but a new use of one (not `inUse`: what is published
-     * already has it) has to be of a metric that isn't archived, over data the
-     * person reads.
+     * already has it) has to be of a metric that isn't archived, whose unit is
+     * still what it was, over data the person reads.
      *
      * The checks run first, Erden's too, and again but for Erden's in that
      * unit of work: what they say now is a refusal, and a draft that would go
@@ -1599,6 +1616,7 @@ export class Metrics implements MetricUsesShape {
         userId: string,
         pins: readonly PublishPin[],
         write: (drafts: readonly MetricPin[]) => Promise<T>,
+        before?: () => Promise<unknown>,
     ): Promise<T> {
         let first: MetricPublish[] | undefined;
         for (let again = false; ; again = true) {
@@ -1607,6 +1625,7 @@ export class Metrics implements MetricUsesShape {
             const checked = await this.passesErden(userId, going, parts);
             const published = await this.ports.repo
                 .together(async () => {
+                    await before?.();
                     const now = await this.toPublish(userId, pins);
                     const moved = first!.find(
                         (draft, i) => canonicalJson(draft) !== canonicalJson(now.drafts[i] ?? null),
@@ -1629,6 +1648,19 @@ export class Metrics implements MetricUsesShape {
             if (again) {
                 throw this.tryAgain();
             }
+        }
+    }
+
+    /** `MetricUsesShape.publishProblems`. */
+    async publishProblems(userId: string, pins: readonly PublishPin[]): Promise<MetricProblem[]> {
+        try {
+            await this.toPublish(userId, pins);
+            return [];
+        } catch (error) {
+            if (error instanceof MetricError && error.code === METRIC_ROUTE_CODES.invalid) {
+                return error.extra.problems as MetricProblem[];
+            }
+            throw error;
         }
     }
 
@@ -1656,6 +1688,18 @@ export class Metrics implements MetricUsesShape {
         );
     }
 
+    /** Why nothing new may use a published version. */
+    private async unfit(access: Access, { name, archivedAt }: StoredMetric, version: StoredMetricVersion) {
+        if (archivedAt !== null) {
+            return coded('$', 'metric_archived', `"${name}" is archived: use another metric.`, { name });
+        }
+        if (await this.unitChange(access, version)) {
+            const message = `The unit of "${name}" changed since version ${version.version}: its owner has to confirm a new version.`;
+            return coded('$', 'metric_unit_changed', message, { name, version: version.version });
+        }
+        return undefined;
+    }
+
     /**
      * The drafts among `pins`, each as it would go live now; or every problem of
      * them. With what Erden checks: them (`going`), and the published versions their ratios divide.
@@ -1667,7 +1711,7 @@ export class Metrics implements MetricUsesShape {
             revision: number;
             draft: StoredMetricVersion;
         }> = [];
-        const archived: MetricProblem[] = [];
+        const problems: MetricProblem[] = [];
         for (const pin of new Map(pins.map((p) => [pinKey(p), p])).values()) {
             const access = this.access(reader);
             const seen = await this.visible(access, pin.metric);
@@ -1679,13 +1723,9 @@ export class Metrics implements MetricUsesShape {
                 if (!pin.inUse && !(await this.sees(access, seen, version))) {
                     throw notFound();
                 }
-                if (!pin.inUse && seen.archivedAt !== null) {
-                    archived.push({
-                        ...coded('$', 'metric_archived', `"${pin.metric}" is archived: use another metric.`, {
-                            name: pin.metric,
-                        }),
-                        metric: pin.metric,
-                    });
+                const wrong = !pin.inUse && (await this.unfit(access, seen, version));
+                if (wrong) {
+                    problems.push({ ...wrong, metric: pin.metric });
                 }
                 continue;
             }
@@ -1699,7 +1739,6 @@ export class Metrics implements MetricUsesShape {
         const drafts: MetricPublish[] = [];
         const going: VersionedMetric[] = [];
         const parts = new Map<string, VersionedMetric>();
-        const problems = archived;
         for (const { metric, revision, draft } of found) {
             const checked = checkMetricDefinition(draft.definition);
             const wrong = [...checked.problems];

@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { approvalAsk, carryingOn, decidedOnCard, mustOpenFirst, upperStart } from '@socio/shared/approvals-view';
+import { daysBetween, zoneName } from '@socio/shared/dashboards/recorded-notes';
+import type { ErdenWord } from '@socio/shared/erden/api';
+import { calledTheSame } from '@socio/shared/erden/called';
 import { compareBoardOrder, filterIssues, NO_FILTERS } from '@socio/shared/issues/issue-board';
 import type { IssueSummary } from '@socio/shared/issues/issue-types';
 import { APP_LOCALE, daysText, setActiveLocale } from '@socio/shared/locale';
@@ -186,5 +189,88 @@ describe('shared’s two dates without formatRange, as on Hermes', () => {
         expect(said('2026-11-30', '2026-12-29')).toBe('30 nov – 29 dic 2026');
         setActiveLocale('pt-BR');
         expect(said('2026-11-30', '2026-12-29')).toBe('30 de nov. – 29 de dez. de 2026');
+    });
+
+    it('names the days a figure wasn’t recorded on, with what they share said once', () => {
+        const said = (from: string, to: string) => daysBetween({ from, to }, '2026-12-29').days.replaceAll(/\s/g, ' ');
+        expect(said('2026-11-30', '2026-11-30')).toBe('November 30');
+        expect(said('2026-11-29', '2026-11-30')).toBe('November 29 and 30');
+        expect(said('2026-11-27', '2026-11-30')).toBe('November 27 – 30');
+        expect(said('2026-11-30', '2026-12-01')).toBe('November 30 and December 1');
+        expect(said('2025-11-29', '2025-11-30')).toBe('November 29 and 30, 2025');
+        expect(said('2025-12-30', '2026-01-02')).toBe('December 30, 2025 – January 2, 2026');
+        setActiveLocale('es-419');
+        expect(said('2026-11-29', '2026-11-30')).toBe('29 y 30 de noviembre');
+        expect(said('2026-11-27', '2026-11-30')).toBe('27 – 30 de noviembre');
+        setActiveLocale('pt-BR');
+        expect(said('2026-11-29', '2026-11-30')).toBe('29 e 30 de novembro');
+    });
+});
+
+// A project's words that are called the same, folded with normalize('NFC') and toLowerCase, which Hermes has.
+describe('shared’s Erden words, as the app runs them', () => {
+    const word = (name: string, label: string | undefined, file: string): ErdenWord => ({
+        kind: 'class',
+        name,
+        file,
+        ...(label && { label: { text: label } }),
+        also: [],
+        kindOf: [],
+        rules: [],
+        moreRules: 0,
+    });
+
+    it('finds the others with the same name, file by file, and says how many more there are', () => {
+        const words = [
+            word('Cafe', 'CAFÉ', 'a.ttl'),
+            word('Pen', 'pen', 'a.ttl'),
+            word('cafe\u0301', undefined, 'b.ttl'),
+            word('Shop', ' Café', 'a.ttl'),
+            ...Array.from({ length: 7 }, (_, i) => word(`Order${i}`, 'order', i ? 'b.ttl' : 'a.ttl')),
+        ];
+        const lines = calledTheSame(words);
+        expect(lines[0]).toEqual([
+            { file: 'b.ttl', here: false, words: [2], more: 0 },
+            { file: 'a.ttl', here: true, words: [3], more: 0 },
+        ]);
+        expect(lines[1]).toEqual([]);
+        expect(lines[5]).toEqual([
+            { file: 'a.ttl', here: false, words: [4], more: 0 },
+            { file: 'b.ttl', here: true, words: [6, 7, 8, 9], more: 1 },
+        ]);
+    });
+});
+
+// Which names of a zone an engine has is its platform's: Android's Hermes has them all, an iPhone's
+// may refuse one, or leave it out. The line that says whose days a dashboard's are must still name one.
+describe('shared’s time zone name where the engine lacks a style', () => {
+    const original = Object.getOwnPropertyDescriptor(Intl, 'DateTimeFormat')!;
+    afterEach(() => {
+        Object.defineProperty(Intl, 'DateTimeFormat', original);
+    });
+    type Style = Intl.DateTimeFormatOptions['timeZoneName'];
+    /** Without the styles in `lacks`: refused, or with no name among the parts. */
+    const engine = (lacks: readonly Style[], how: 'refuses' | 'leaves out') => {
+        const Real = original.value as typeof Intl.DateTimeFormat;
+        const Without = function (locale?: string, options: Intl.DateTimeFormatOptions = {}) {
+            const lacking = lacks.includes(options.timeZoneName);
+            if (lacking && how === 'refuses') {
+                throw new RangeError(`Invalid timeZoneName: ${options.timeZoneName}`);
+            }
+            const { timeZoneName: _, ...rest } = options;
+            return new Real(locale, lacking ? rest : options);
+        };
+        Object.defineProperty(Intl, 'DateTimeFormat', { ...original, value: Without });
+    };
+    const said = () => ['America/New_York', 'UTC', 'Etc/UTC'].map((zone) => zoneName(zone, '2026-12-29'));
+
+    it('says the next name it has, the zone’s id at last, and never UTC for another zone', () => {
+        expect(said()).toEqual(['Eastern Time', 'UTC', 'UTC']);
+        for (const how of ['refuses', 'leaves out'] as const) {
+            engine(['longGeneric'], how);
+            expect(said()).toEqual(['Eastern Standard Time', 'UTC', 'UTC']);
+            engine(['longGeneric', 'long'], how);
+            expect(said()).toEqual(['America/New_York', 'UTC', 'UTC']);
+        }
     });
 });

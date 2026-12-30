@@ -65,6 +65,8 @@ async function world(stored = ROWS) {
             used: (...asked) => f.service.used(...asked),
             unrecorded: async () => [],
             kept: (...asked) => f.service.kept(...asked),
+            publishWith: (...asked) => f.service.publishWith(...asked),
+            publishProblems: (...asked) => f.service.publishProblems(...asked),
         },
         workspaceTimeZone: () => 'UTC',
     });

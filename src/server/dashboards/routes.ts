@@ -224,6 +224,10 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
             sentIn(c, await service.share(userId, c.req.param('id')!, await body(c, shareDashboardBody))),
         ),
     );
+    app.get(
+        '/dashboards/:id/review',
+        answer((c, userId) => service.review(userId, c.req.param('id')!)),
+    );
     // `?space=<id>`: as if it were shared to that Space; `?as=published`: as if it were published where it is.
     app.get(
         '/dashboards/:id/audience',
@@ -260,7 +264,13 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
         requireFlag(flags, 'metrics'),
         limit,
         answer(async (c, userId) =>
-            service.explain(userId, c.req.param('id')!, await body(c, dashboardExplainBody), c.req.raw.signal),
+            service.explain(
+                userId,
+                c.req.param('id')!,
+                await body(c, dashboardExplainBody),
+                c.req.raw.signal,
+                dated(c),
+            ),
         ),
     );
     app.post(

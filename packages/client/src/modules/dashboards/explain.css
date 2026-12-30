@@ -35,6 +35,7 @@
     margin-top: 8px;
     font-size: 13px;
 }
+.explain-recorded,
 .explain-lacking {
     display: grid;
     gap: 4px;

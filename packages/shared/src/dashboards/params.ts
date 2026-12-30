@@ -6,7 +6,15 @@
  */
 import { z } from 'zod';
 
-import { isCalendarDate, NAMED_WINDOWS, queryWindow, RELATIVE_UNITS, type QueryWindow } from '../dataset-query/spec.js';
+import {
+    isCalendarDate,
+    NAMED_WINDOWS,
+    queryWindow,
+    RELATIVE_UNITS,
+    type QueryWindow,
+    SAVED_WINDOWS,
+    type NamedWindow,
+} from '../dataset-query/spec.js';
 
 import {
     choiceValue,
@@ -93,6 +101,14 @@ export function resolveParams(
     }
     return values;
 }
+
+/** The named windows a window setting offers: its own choices, or those a dashboard is saved with and the one in use. */
+export const offeredWindows = (
+    param: Extract<DashboardParam, { kind: 'window' }>,
+    value: ParamValue | undefined,
+): readonly NamedWindow[] =>
+    param.choices ??
+    NAMED_WINDOWS.filter((name) => name === value || (SAVED_WINDOWS as readonly NamedWindow[]).includes(name));
 
 /** A link's query key for a parameter. */
 export const paramQueryKey = (name: string) => `param.${name}`;

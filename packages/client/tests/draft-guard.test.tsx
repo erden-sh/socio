@@ -12,7 +12,7 @@ declare global {
 
 // A shell with the guard, and a page that reports an unsaved draft.
 let dirty = false;
-let setDirty: (value: boolean) => void = () => {};
+let setDirty: ReturnType<typeof useDraftGuard>['setDirty'] = () => {};
 function Shell() {
     setDirty = useDraftGuard().setDirty;
     return <Outlet />;
@@ -97,4 +97,22 @@ it('asks the browser to confirm a reload or close with unsaved changes', async (
     const clean = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(clean);
     expect(clean.defaultPrevented).toBe(false);
+});
+
+it('lets a page ask in its own words, also about leaving within its path', async () => {
+    const router = start(false);
+    let answer: { leave: () => void; stay: () => void } | undefined;
+    act(() =>
+        setDirty(true, { leaves: ({ search }) => !search.includes('edit'), ask: (answers) => void (answer = answers) }),
+    );
+    await act(() => router.navigate('?edit=1&file=b'));
+    expect(answer).toBeUndefined();
+    await act(() => router.navigate('?file=b'));
+    expect(router.state.location.search).toBe('?edit=1&file=b');
+    act(() => answer!.stay());
+    await act(() => router.navigate('/memories'));
+    expect(at(router)).toBe('/spaces/s1/pages/p1');
+    await act(async () => answer!.leave());
+    expect(at(router)).toBe('/memories');
+    expect(confirm).not.toHaveBeenCalled();
 });
