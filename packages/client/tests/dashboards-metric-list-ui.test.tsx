@@ -201,7 +201,8 @@ it('says why there is no figure, and why a metric can’t be added', async () =>
     const gifts = summary('gifts', 'Gift cards');
     const draft = summary('fresh', 'New customers', { status: 'draft', ownerUserId: 'u-ada' });
     const moved = summary('moved', 'Spend');
-    listed = () => ({ schema: 1, metrics: [gifts, draft, moved] });
+    const known = { ...summary('known', 'Fees', { ownerUserId: 'u-ada' }), cannotAdd: 'unit_changed' };
+    listed = () => ({ schema: 1, metrics: [gifts, draft, moved, known] });
     figures = {
         gifts: () => figure(gifts, null, { empty: 'no_rows' }),
         fresh: () => figure(draft, 100),
@@ -211,7 +212,10 @@ it('says why there is no figure, and why a metric can’t be added', async () =>
     await until(() => text().includes('Bob, who owns it'), 'the owner');
     expect(row('Gift cards').textContent).toContain('No figure: no rows count in this period.');
     expect(row('New customers').textContent).toContain('Still a draft. Publish the metric first.');
-    for (const label of ['New customers', 'Spend']) {
+    // What the list says of one isn't asked for again.
+    expect(row('Fees').textContent).toContain('Confirm it by publishing a new version.');
+    expect(queries().some(({ path }) => path.includes('known'))).toBe(false);
+    for (const label of ['New customers', 'Spend', 'Fees']) {
         const one = button(label);
         expect(one.getAttribute('aria-disabled')).toBe('true');
         expect(document.getElementById(one.getAttribute('aria-describedby')!)).not.toBeNull();
@@ -223,6 +227,9 @@ it('says why there is no figure, and why a metric can’t be added', async () =>
     show({ live: false });
     act(() => button('New customers').click());
     expect(picked).toHaveLength(2);
+    const lists = () => asked.filter(({ path }) => path === '/api/metrics').map(({ query }) => query.get('pick'));
+    await until(() => lists().length === 2, 'the list for a draft');
+    expect(lists()).toEqual(['published', 'draft']);
 });
 
 it('finds by words, and goes on where the list ends', async () => {
