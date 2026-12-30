@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { approvalAsk, carryingOn, decidedOnCard, mustOpenFirst, upperStart } from '@socio/shared/approvals-view';
+import { daysBetween } from '@socio/shared/dashboards/recorded-notes';
 import { compareBoardOrder, filterIssues, NO_FILTERS } from '@socio/shared/issues/issue-board';
 import type { IssueSummary } from '@socio/shared/issues/issue-types';
 import { APP_LOCALE, daysText, setActiveLocale } from '@socio/shared/locale';
@@ -186,5 +187,20 @@ describe('shared’s two dates without formatRange, as on Hermes', () => {
         expect(said('2026-11-30', '2026-12-29')).toBe('30 nov – 29 dic 2026');
         setActiveLocale('pt-BR');
         expect(said('2026-11-30', '2026-12-29')).toBe('30 de nov. – 29 de dez. de 2026');
+    });
+
+    it('names the days a figure wasn’t recorded on, with what they share said once', () => {
+        const said = (from: string, to: string) => daysBetween({ from, to }, '2026-12-29').days.replaceAll(/\s/g, ' ');
+        expect(said('2026-11-30', '2026-11-30')).toBe('November 30');
+        expect(said('2026-11-29', '2026-11-30')).toBe('November 29 and 30');
+        expect(said('2026-11-27', '2026-11-30')).toBe('November 27 – 30');
+        expect(said('2026-11-30', '2026-12-01')).toBe('November 30 and December 1');
+        expect(said('2025-11-29', '2025-11-30')).toBe('November 29 and 30, 2025');
+        expect(said('2025-12-30', '2026-01-02')).toBe('December 30, 2025 – January 2, 2026');
+        setActiveLocale('es-419');
+        expect(said('2026-11-29', '2026-11-30')).toBe('29 y 30 de noviembre');
+        expect(said('2026-11-27', '2026-11-30')).toBe('27 – 30 de noviembre');
+        setActiveLocale('pt-BR');
+        expect(said('2026-11-29', '2026-11-30')).toBe('29 e 30 de novembro');
     });
 });

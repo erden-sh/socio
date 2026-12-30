@@ -1906,7 +1906,14 @@ export class Dashboards {
      * none, as its block says it. `settled` takes what was read and gives it
      * back, or that reason when there is one by then.
      */
-    private async explaining(who: string | DataReader, id: string, body: DashboardExplainBody, how: RunHow) {
+    private async explaining(
+        who: string | DataReader,
+        id: string,
+        body: DashboardExplainBody,
+        how: RunHow,
+        /** Whether a past level may be behind it: shown as what was recorded, with its day, never worked out. */
+        recorded = false,
+    ) {
         const { d, def, metrics, used, values, ctx } = await this.runnable(who, id, body.params);
         const source = blockSource(def as DashboardDefinition, body.block);
         const written = metricQueries((d.definition as DashboardDefinition).blocks).find(
@@ -1942,7 +1949,8 @@ export class Dashboards {
         }
         const place = found?.place;
         const past = this.runs.pastLevels(who, def, run, values, ctx, how.at, place?.days);
-        if (readsBehind(run, body.metric).some((read) => past.has(run.reads.indexOf(read)))) {
+        // Of one row of the block, what was recorded isn't looked up yet.
+        if ((!recorded || place) && readsBehind(run, body.metric).some((read) => past.has(run.reads.indexOf(read)))) {
             // Worked out from the table it would be today's figure, over today's rows, not the one shown.
             return refused({ status: 'error', code: DASHBOARD_RUN_CODES.queryFailed });
         }
@@ -1964,10 +1972,12 @@ export class Dashboards {
         id: string,
         body: DashboardExplainBody,
         signal?: AbortSignal,
+        /** As `run`'s. */
+        dated = false,
     ): Promise<DashboardExplainResponse> {
         // All its reads in the time of one run, and no longer than the panel is open.
         return this.runs.within({ fresh: body.fresh ?? false, at: this.now(), signal }, (how) =>
-            this.explained(who, id, body, how),
+            this.explained(who, id, body, how, dated),
         );
     }
 
@@ -1976,8 +1986,9 @@ export class Dashboards {
         id: string,
         body: DashboardExplainBody,
         how: RunHow,
+        dated: boolean,
     ): Promise<DashboardExplainResponse> {
-        const asked = await this.explaining(who, id, body, how);
+        const asked = await this.explaining(who, id, body, how, dated);
         const { version, metric } = asked;
         const answered = (answer: DashboardExplainResponse['answer']): DashboardExplainResponse => ({
             schema: DASHBOARDS_SCHEMA,
@@ -2017,7 +2028,7 @@ export class Dashboards {
         body: DashboardExplainRowsBody,
         how: RunHow,
     ): Promise<DashboardExplainRowsResponse> {
-        const asked = await this.explaining(who, id, body, how);
+        const asked = await this.explaining(who, id, body, how, true);
         const answered = (answer: DashboardExplainRowsResponse['answer']): DashboardExplainRowsResponse => ({
             schema: DASHBOARDS_SCHEMA,
             version: asked.version,
@@ -2026,11 +2037,15 @@ export class Dashboards {
         if ('notRun' in asked) {
             return answered(asked.notRun);
         }
-        const { def, values, ctx, plan, place, settled } = asked;
+        const { def, values, ctx, plan, place, past, settled } = asked;
         const { parts } = asked.metric.metric;
         const read = readsBehind(plan, body.metric)[body.read ?? 0];
         if (!read) {
             throw this.noMetric(body);
+        }
+        if (past.has(plan.reads.indexOf(read))) {
+            // The rows a level had then weren't kept: today's aren't those of the figure shown.
+            return answered(await settled({ status: 'recorded' as const }));
         }
         const exact = place?.exact[plan.reads.indexOf(read)];
         const answer = await settled(await this.runs.rowsBehind(who, def, read, values, ctx, how, { exact }));
@@ -2053,7 +2068,7 @@ export class Dashboards {
     ): Promise<DashboardExplainQueryResponse> {
         const how = { fresh: body.fresh ?? false, at: this.now(), signal };
         return this.runs.within(how, async (within) => {
-            const asked = await this.explaining(who, id, body, within);
+            const asked = await this.explaining(who, id, body, within, true);
             const answered = (answer: DashboardExplainQueryResponse['answer']): DashboardExplainQueryResponse => ({
                 schema: DASHBOARDS_SCHEMA,
                 version: asked.version,
@@ -2068,10 +2083,15 @@ export class Dashboards {
             if (at && !parts) {
                 throw this.noMetric(body);
             }
+            const { plan, past, settled } = asked;
+            if (past.has(plan.reads.indexOf(readsBehind(plan, body.metric)[at]!))) {
+                // A statement over its table would give today's figure, not the one shown.
+                return answered(await settled({ status: 'recorded' as const }));
+            }
             const part = parts ? (at ? parts.denominator : parts.numerator) : metric;
             const explaining = { ...asked, metric: body.metric };
             return answered(
-                await asked.settled(await explainedQuery(this.runs, explaining, part, at, readerOf(who), within)),
+                await settled(await explainedQuery(this.runs, explaining, part, at, readerOf(who), within)),
             );
         });
     }
