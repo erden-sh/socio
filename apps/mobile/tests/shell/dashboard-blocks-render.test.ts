@@ -713,7 +713,13 @@ describe('figures at the reader’s text size', () => {
     });
     const tiles = (values: string[]) => {
         const base = { name: 'kpis', title: 'T', description: null, kept: null, dates: null };
-        const renderer = render({ ...base, kind: 'tiles', state: null, tiles: values.map(tile) } as never);
+        const renderer = render({
+            ...base,
+            kind: 'tiles',
+            state: null,
+            tiles: values.map(tile),
+            recorded: [],
+        } as never);
         layOut(renderer, 'dashboard-tiles-kpis');
         const views = renderer.root.findAll(
             (node) => node.type === ('View' as never) && /^dashboard-tile-kpis-\d+$/.test(String(node.props.testID)),
