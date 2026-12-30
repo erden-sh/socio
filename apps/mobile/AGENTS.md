@@ -2705,11 +2705,14 @@ Account sheet is a root stack route over them:
 - **Erden** (behind the `erden-projects` flag, `erdenOn`: with it off, More and Search have no row, a link
   says the page isn't available (`WithErden`) and a kept screen opens Home) is the `Erden` route at `/erden` (`screens/erden.tsx`: the projects, then the archived ones) and `ErdenProject` at
   `/erden/:id` (`screens/erden-project.tsx`), over the scope's `erdenProjects` (Sync). To read only: whoever may
-  change a project has "Edit on the web" in the bar's ⋯. `useErdenCopy` (`erden-parts.tsx`) holds a copy while a
+  change a project has "Edit on the web" in the bar's ⋯, and "Copy file"
+  there while a file shows. `useErdenCopy` (`erden-parts.tsx`) holds a copy while a
   screen shows it, and `CopyLine` says when it was read or that it wasn't. A project's words are rows of a
   `JumpList` (`wordsRows`, `src/shell/erden.ts`, drawn by `erden-words.tsx`), nothing folded: the words are what
   people wrote, so each text is an element of its own in its language, in the order the word, what it means, its
-  rules, then the other words. A link goes to its word below the bar and takes the screen reader along
+  rules, then the other words. Files (`erden-file.tsx`) shows one file at a time, chosen from the system's
+  menu, a row for each numbered line (`codeLines` and `turtleTokens`, shared with the web, and the client's
+  status colors, which the theme carries). A link goes to its word below the bar and takes the screen reader along
   (`jump-list.tsx`: UIKit's insets aren't React Native's, so a jump needs `scrollToOverflowEnabled`; it
   looks again once the rows around a far one are measured;
   `tests/shell/jump-list.test.ts` holds it to the ends the phone has). The
@@ -3353,7 +3356,7 @@ The app's colors and radius are the web's, generated rather than copied; its typ
 platform's own (Type, below):
 
 - `scripts/generate-theme.mts` reads the base palette from `@erden-sh/ui/styles.css`, the radius aliases
-  from the client's `globals.css`, `shell/tones.ts` and the app's own `tailwindcss/theme.css`.
+  and code's colors from the client's `globals.css`, `shell/tones.ts` and the app's own `tailwindcss/theme.css`.
   It writes `src/theme/generated/theme.css` (uniwind's
   `@variant light` and `@variant dark`) and `theme.json` (the same values, for native views). Never edit
   them: after a change to any of those, run `node apps/mobile/scripts/generate-theme.mts` and commit
