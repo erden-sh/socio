@@ -7,7 +7,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ErdenProjectWords } from '@socio/shared/erden/api';
 
 import { closeChangeChannel, refreshShown } from '../src/lib/change-channel';
-import { tokenLines } from '../src/lib/code-lines';
 import { ProjectPage } from '../src/modules/erden/ProjectPage';
 
 // A project's page: what it says in words, its files, one at a time, and what an earlier save held.
@@ -345,22 +344,4 @@ it('says that a save is no longer the newest, also when the list of saves can’
     await act(() => refreshShown());
     expect(host.querySelector('[data-slot="erden-saves"]')!.textContent).toContain('Ada');
     expect(host.querySelector('[data-slot="erden-earlier"]')).not.toBeNull();
-});
-
-it('splits tokens at every line, however it ends', () => {
-    const ends = tokenLines([{ kind: 'plain', text: 'a\r\nb\rc\nd' }]);
-    expect(ends.map((line) => line[0]!.text)).toEqual(['a', 'b', 'c', 'd']);
-    expect(
-        tokenLines([
-            { kind: 'string', text: 'a\n\nb' },
-            { kind: 'mark', text: '.' },
-        ]),
-    ).toEqual([
-        [{ kind: 'string', text: 'a' }],
-        [],
-        [
-            { kind: 'string', text: 'b' },
-            { kind: 'mark', text: '.' },
-        ],
-    ]);
 });

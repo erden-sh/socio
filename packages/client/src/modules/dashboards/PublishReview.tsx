@@ -352,7 +352,9 @@ export function PublishReview({ id }: { id: string }) {
                     version={review.version}
                     params={params}
                     waiting={false}
+                    // No figure is on this page: they are worked out as of now.
                     shown={none}
+                    readAt={none}
                     onChanged={none}
                     onNewer={() => void load()}
                     onRefused={none}
