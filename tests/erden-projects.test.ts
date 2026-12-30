@@ -117,24 +117,38 @@ it('reads a project now, and as each save left it', async () => {
         '2 Alice',
         '1 Alice',
     ]);
-    expect((await service.saves(id)).map((s) => s.files)).toEqual([
-        ['b.ttl', 'c.shapes.ttl'],
-        ['a.ttl'],
-        ['a.ttl', 'b.ttl'],
-    ]);
     // A save that changes nothing isn't one.
     expect((await save(id, { baseRevision: 3, name: 'Goods', files: { 'gone.ttl': null } })).revision).toBe(3);
 });
 
-it('names a few of the files a save changed and counts the rest, and none when only the name did', async () => {
+it('says what each save did: a few of its files, the removed ones first, or what it did without any', async () => {
     const { service, create, save } = world();
-    const { id } = await create('alice', { files: {} });
-    await save(id, { baseRevision: 1, files: Object.fromEntries([...'edcba'].map((n) => [`${n}.ttl`, word(n)])) });
-    await save(id, { baseRevision: 2, name: 'Goods' });
-    expect((await service.saves(id)).map(({ files, moreFiles }) => ({ files, moreFiles }))).toEqual([
-        { files: [], moreFiles: 0 },
-        { files: ['a.ttl', 'b.ttl', 'c.ttl'], moreFiles: 2 },
-        { files: [], moreFiles: 0 },
+    const { id } = await create('alice', { files: { 'y.ttl': word('y'), 'z.ttl': word('z') } });
+    const files = { 'a.ttl': word('a'), 'b.ttl': word('b'), 'y.ttl': word('new'), 'z.ttl': null };
+    await save(id, { baseRevision: 1, name: 'Goods', files });
+    await save(id, { baseRevision: 2, name: 'Products' });
+    await service.archive('alice', id, 3);
+    await service.archive('alice', id, 4, false);
+    const nothing = { files: [], moreFiles: 0 };
+    expect((await service.saves(id)).map(({ revision: _, savedAt: __, savedByName: ___, ...said }) => said)).toEqual([
+        { ...nothing, did: 'restored' },
+        { ...nothing, did: 'archived' },
+        { ...nothing, did: 'renamed' },
+        {
+            files: [
+                { name: 'z.ttl', change: 'removed' },
+                { name: 'a.ttl', change: 'added' },
+                { name: 'b.ttl', change: 'added' },
+            ],
+            moreFiles: 1,
+        },
+        {
+            files: [
+                { name: 'y.ttl', change: 'added' },
+                { name: 'z.ttl', change: 'added' },
+            ],
+            moreFiles: 0,
+        },
     ]);
 });
 

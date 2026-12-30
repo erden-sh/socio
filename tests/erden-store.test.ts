@@ -18,6 +18,7 @@ function store() {
     const data = sqliteData(db);
     return { db, data, repo: new SqliteErdenProjects(data) };
 }
+const file = (name: string, change: string) => ({ name, change });
 const project = (id = 'p1') => ({
     id,
     name: 'Products',
@@ -41,14 +42,24 @@ it('reads a project as it was at each save, and stores only what each one change
     expect(await repo.files('other', 3)).toEqual({ 'a.ttl': 'a', 'b.ttl': 'b' });
     expect(await repo.get('p1')).toMatchObject({ name: 'Goods', revision: 3, createdBy: 'alice', updatedAt: 3 });
     expect(await repo.saves('p1', 2)).toEqual([
-        { revision: 3, savedBy: 'alice', savedAt: 3, files: ['b.ttl', 'c.ttl'] },
-        { revision: 2, savedBy: 'ada', savedAt: 2, files: ['a.ttl'] },
+        {
+            revision: 3,
+            savedBy: 'alice',
+            savedAt: 3,
+            did: null,
+            files: [file('b.ttl', 'removed'), file('c.ttl', 'added')],
+        },
+        { revision: 2, savedBy: 'ada', savedAt: 2, did: null, files: [file('a.ttl', 'changed')] },
     ]);
     const count = db.prepare("SELECT count(*) AS n FROM erden_project_files WHERE project='p1'").get();
     expect({ ...count }).toEqual({ n: 5 });
     // One that came back after it was taken out.
     await repo.change('p1', 3, { files: { 'b.ttl': 'again' } }, 'alice', 4);
     expect((await repo.files('p1', 4))['b.ttl']).toBe('again');
+    expect((await repo.saves('p1', 1))[0]!.files).toEqual([file('b.ttl', 'added')]);
+    // A version that doesn't know the column notes nothing.
+    db.exec("INSERT INTO erden_project_saves(project, revision, savedBy, savedAt) VALUES ('p1', 5, 'ada', 5)");
+    expect((await repo.saves('p1', 1))[0]).toMatchObject({ revision: 5, did: null, files: [] });
 });
 
 it('changes a project only at the revision the change started from', async () => {

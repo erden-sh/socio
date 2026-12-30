@@ -108,9 +108,15 @@ export interface ErdenProjectSave {
     /** Null: someone no longer in the workspace. */
     savedByName: string | null;
     savedAt: number;
-    /** The first files it changed, added or took out, by name. None: it changed the project's name, archived it or restored it. */
-    files: string[];
+    /** Some of the files it was about, the removed ones first, then the added ones: what people look for. */
+    files: ErdenSavedFile[];
     moreFiles: number;
+    /** What a save without files did; absent when that isn't known. */
+    did?: 'renamed' | 'archived' | 'restored';
+}
+export interface ErdenSavedFile {
+    name: string;
+    change: 'removed' | 'added' | 'changed';
 }
 
 /** What Erden says of a project as one save left it. */

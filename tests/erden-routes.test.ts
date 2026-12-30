@@ -98,7 +98,15 @@ it('takes a project from new to changed, archived and restored', async () => {
             revision,
             savedByName: 'Alice',
             savedAt: expect.any(Number),
-            files: revision === 2 ? ['more.ttl', 'words.ttl'] : Object.keys(NEW.files).sort(),
+            files:
+                revision === 2
+                    ? [
+                          { name: 'words.ttl', change: 'removed' },
+                          { name: 'more.ttl', change: 'added' },
+                      ]
+                    : Object.keys(NEW.files)
+                          .sort()
+                          .map((name) => ({ name, change: 'added' })),
             moreFiles: 0,
         })),
     });

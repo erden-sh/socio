@@ -89,7 +89,7 @@ beforeEach(async () => {
                 revision: i + 1,
                 savedByName: by,
                 savedAt: Date.now(),
-                files: ['a.ttl'],
+                files: [],
                 moreFiles: 0,
             }));
             return Response.json({ saves: all.reverse() });
