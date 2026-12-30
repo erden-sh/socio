@@ -47,7 +47,8 @@ async function put(id: string, body: SaveErdenProjectBody) {
     return { error, ...(Array.isArray(data.problems) ? { problems: data.problems as SpecProblem[] } : {}) };
 }
 
-async function whoSaved(id: string, after: number, revision: number): Promise<Omit<Theirs, 'files'>> {
+/** Who saved after one save, up to another: their name when it was one person, and when. */
+export async function whoSaved(id: string, after: number, revision: number): Promise<Omit<Theirs, 'files'>> {
     const { saves } = await api<{ saves: ErdenProjectSave[] }>(`/erden/projects/${encodeURIComponent(id)}/saves`).catch(
         () => ({ saves: [] }),
     );

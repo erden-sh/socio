@@ -1,13 +1,23 @@
+import { Pencil } from 'lucide-react';
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Link, type To } from 'react-router';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
-import type { ErdenProjectWords, ErdenText, ErdenWord, ErdenWordRef, ErdenWords } from '@socio/shared/erden/api';
+import type {
+    ErdenProject,
+    ErdenProjectWords,
+    ErdenText,
+    ErdenWord,
+    ErdenWordRef,
+    ErdenWords,
+} from '@socio/shared/erden/api';
 import { calledOf, calledTheSame } from '@socio/shared/erden/called';
 
 import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
+
+import { WordForm } from './WordForm';
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -97,13 +107,16 @@ export function ProjectWords({
     revision,
     toFile,
     otherwise,
+    write,
 }: {
     id: string;
     /** The save whose files the page has: a newer one may be there by now. */
     revision: number;
-    /** Where a file opens; the first one without a name. */
-    toFile: (file?: string) => To;
+    /** Where a file opens, at a line of it if one is given; the first one without a name. */
+    toFile: (file?: string, line?: number) => To;
     otherwise: ReactNode;
+    /** For whoever may change the words: told of each save, and while someone writes. */
+    write?: { onSaved: (project: ErdenProject) => void; onWriting: (writing: boolean) => void } | undefined;
 }) {
     const { t } = useTranslation(['erden']);
     const errorText = useErrorText(['erden']);
@@ -152,12 +165,63 @@ export function ProjectWords({
             </>
         );
     }
-    return <WordList {...words} toFile={toFile} />;
+    return (
+        <WordList
+            {...words}
+            toFile={toFile}
+            write={
+                write && {
+                    project: id,
+                    revision,
+                    onWriting: write.onWriting,
+                    onSaved: (iri, now, project) => {
+                        // Shown at once; what else they change, such as who a word is a kind of, is read again.
+                        const changed = words.words.map((word) => (word.iri === iri ? { ...word, ...now } : word));
+                        setRead({ words: { ...words, words: changed } });
+                        if (project) {
+                            write.onSaved(project);
+                        }
+                    },
+                }
+            }
+        />
+    );
 }
 
-function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFile: (file?: string) => To }) {
+function WordList({
+    words,
+    rules,
+    moreWords,
+    rest,
+    toFile,
+    write,
+}: ErdenWords & {
+    toFile: (file?: string, line?: number) => To;
+    write?:
+        | {
+              project: string;
+              revision: number;
+              onWriting: (writing: boolean) => void;
+              onSaved: (iri: string, now: Pick<ErdenWord, 'label' | 'meaning'>, project?: ErdenProject) => void;
+          }
+        | undefined;
+}) {
     const { t } = useTranslation(['erden']);
     const page = useId();
+    /** The address of the word that is being changed, one at a time, and of the one saved last. */
+    const [open, setOpen] = useState<string>();
+    const [saved, setSaved] = useState<string>();
+    const change = (iri: string | undefined) => {
+        flushSync(() => {
+            setOpen(iri);
+            setSaved(undefined);
+        });
+        write?.onWriting(iri !== undefined);
+        if (open !== undefined && iri === undefined) {
+            // The button the form was opened with is back.
+            document.getElementById(`${page}-change ${open}`)?.focus();
+        }
+    };
     const at = (word: number) => `${page}-${word}`;
     /** Leads to where a word is on the page. */
     const leadTo = (word: number, children: ReactNode) => (
@@ -226,10 +290,53 @@ function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFi
             data-slot="erden-word"
             className="grid scroll-mt-20 gap-1.5 px-4 py-4 wrap-anywhere outline-none focus:bg-accent/50"
         >
-            <h3 className={word.label ? 'text-base font-medium' : 'text-base font-normal text-muted-foreground'}>
-                {word.label ? <Said of={word.label} /> : word.name}
-            </h3>
-            {word.meaning && <Meaning key={word.meaning.text} of={word.meaning} />}
+            {write && word.iri !== undefined && open === word.iri ? (
+                <WordForm
+                    project={write.project}
+                    revision={write.revision}
+                    word={word}
+                    toFile={toFile}
+                    onClose={() => change(undefined)}
+                    onSaved={(now, project) => {
+                        change(undefined);
+                        setSaved(word.iri);
+                        write.onSaved(word.iri!, now, project);
+                    }}
+                />
+            ) : (
+                <>
+                    <div className="flex items-start justify-between gap-2">
+                        <h3
+                            className={
+                                word.label
+                                    ? 'min-w-0 text-base font-medium'
+                                    : 'min-w-0 text-base font-normal text-muted-foreground'
+                            }
+                        >
+                            {word.label ? <Said of={word.label} /> : word.name}
+                        </h3>
+                        {write && word.iri !== undefined && (
+                            <Button
+                                id={`${page}-change ${word.iri}`}
+                                variant="ghost"
+                                size="icon"
+                                className="-my-1.5 -mr-2 shrink-0 text-muted-foreground max-[700px]:-my-2.5 max-[700px]:size-11 print:hidden"
+                                aria-label={t('erden:write.change', { word: calledOf(word).text })}
+                                disabled={open !== undefined}
+                                onClick={() => change(word.iri)}
+                            >
+                                <Pencil />
+                            </Button>
+                        )}
+                    </div>
+                    {word.meaning && <Meaning key={word.meaning.text} of={word.meaning} />}
+                    {saved !== undefined && saved === word.iri && (
+                        <p role="status" className="text-xs text-muted-foreground">
+                            {t('erden:edit.saved')}
+                        </p>
+                    )}
+                </>
+            )}
             {word.rules.length > 0 && (
                 <ul aria-label={t('erden:words.rules')} className="mt-1 grid list-disc gap-1 pl-5 text-sm">
                     {word.rules.map(({ rule, from }) => (

@@ -1,0 +1,294 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import type { ErdenText, ErdenWord, WriteErdenWordBody } from '@socio/shared/erden/api';
+
+import { closeChangeChannel, refreshShown } from '../src/lib/change-channel';
+import { useDraftGuard } from '../src/modules/chat/use-draft-guard';
+import { ProjectPage } from '../src/modules/erden/ProjectPage';
+import { ShellContext, type Shell } from '../src/shell/shell-context';
+
+// Changing what a word means where it stands: one text, one save, and nothing typed is lost.
+
+declare global {
+    var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+
+const en = (text: string): ErdenText => ({ text, lang: 'en' });
+const word = (name: string, over: Partial<ErdenWord> = {}): ErdenWord => ({
+    kind: 'class',
+    iri: `https://example.com/words#${name}`,
+    name,
+    file: 'words.ttl',
+    also: [],
+    kindOf: [],
+    rules: [],
+    moreRules: 0,
+    ...over,
+});
+/** The project as the server keeps it: its words, and who made each save. */
+let words: ErdenWord[];
+let saves: string[];
+let sent: WriteErdenWordBody[];
+/** The next answer to a change, instead of taking it. */
+let refuse: { status: number; body: object } | undefined;
+let canEdit: boolean;
+let host: HTMLDivElement;
+let root: Root;
+let router: ReturnType<typeof createMemoryRouter>;
+
+/** Someone else's save. */
+const meanwhile = (by: string, name: string, over: Partial<ErdenWord> | undefined) => {
+    saves.push(by);
+    words = words.flatMap((one) => (one.name !== name ? one : over ? { ...one, ...over } : []));
+};
+
+function Frame() {
+    const { setDirty } = useDraftGuard();
+    return (
+        <ShellContext value={{ setDirty } as unknown as Shell}>
+            <Outlet />
+        </ShellContext>
+    );
+}
+
+beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    vi.stubGlobal(
+        'ResizeObserver',
+        class {
+            observe() {}
+            unobserve() {}
+            disconnect() {}
+        },
+    );
+    words = [
+        word('Customer', {
+            label: en('customer'),
+            meaning: en('Someone who bought something.'),
+            rules: [{ rule: 0 }],
+            also: [{ file: 'shops.ttl', labels: [], meanings: [] }],
+        }),
+        word('Member'),
+    ];
+    [saves, sent, refuse, canEdit] = [['Ada'], [], undefined, true];
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), 'https://socio.example.com');
+        const revision = Number(url.searchParams.get('revision') ?? saves.length);
+        if (init?.method === 'PUT') {
+            const body = JSON.parse(String(init.body)) as WriteErdenWordBody;
+            sent.push(body);
+            if (refuse) {
+                const { status, body: answer } = refuse;
+                refuse = undefined;
+                return Response.json(answer, { status });
+            }
+            const one = words.find(({ iri }) => iri === body.iri);
+            const parts = (['label', 'meaning'] as const).filter((part) => body[part]);
+            if (!one || parts.some((part) => (one[part]?.text ?? null) !== (body[part]!.was?.text ?? null))) {
+                return Response.json({ error: 'Changed.', code: 'erden.word_changed' }, { status: 409 });
+            }
+            const texts = parts.map((part) => [part, { ...one[part], text: body[part]!.now }]);
+            meanwhile('Alice', one.name, Object.fromEntries(texts) as Partial<ErdenWord>);
+        } else if (url.pathname.endsWith('/words')) {
+            const read = { words, rules: [{ text: 'Has a name.' }], moreWords: 0, rest: false };
+            return Response.json({ revision, words: read });
+        } else if (url.pathname.endsWith('/saves')) {
+            const all = saves.map((savedByName, i) => ({ revision: i + 1, savedByName, savedAt: 1 }));
+            return Response.json({ saves: all.reverse() });
+        }
+        return Response.json({
+            id: 'p1',
+            name: 'Acme words',
+            namespace: 'https://example.com/words#',
+            revision: init?.method === 'PUT' ? saves.length : revision,
+            latestRevision: saves.length,
+            createdAt: 1,
+            updatedAt: 1,
+            archivedAt: null,
+            canEdit,
+            files: { 'words.ttl': '', 'shops.ttl': '' },
+        });
+    });
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+});
+afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    closeChangeChannel();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+});
+
+const show = async (at = '/erden/p1') => {
+    const children = [
+        { path: 'erden/:id', element: <ProjectPage id="p1" /> },
+        { path: 'erden', element: <p>all projects</p> },
+    ];
+    router = createMemoryRouter([{ path: '/', element: <Frame />, children }], { initialEntries: [at] });
+    await act(async () => root.render(<RouterProvider router={router} />));
+};
+const button = (name: string) =>
+    [...document.querySelectorAll<HTMLElement>('a, button')].find(
+        (item) => (item.ariaLabel ?? item.textContent).trim() === name,
+    ) as HTMLButtonElement | undefined;
+const press = (name: string) => act(async () => button(name)!.click());
+const field = (of: 'input' | 'textarea') =>
+    host.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-slot="erden-write"] ${of}`);
+const type = (of: 'input' | 'textarea', text: string) =>
+    act(async () => {
+        const kind = of === 'input' ? HTMLInputElement : HTMLTextAreaElement;
+        Object.getOwnPropertyDescriptor(kind.prototype, 'value')!.set!.call(field(of), text);
+        field(of)!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+const alert = () => host.querySelector('[data-slot="erden-write"] [role="alert"]')?.textContent;
+const said = () => [...host.querySelectorAll('[data-slot="erden-word"]')].map((one) => one.textContent);
+const CHANGE = 'Change “customer”';
+
+it('changes a meaning where it stands, as one save, and gives the focus back', async () => {
+    await show();
+    await press(CHANGE);
+    expect(field('textarea')!.value).toBe('Someone who bought something.');
+    expect(document.activeElement).toBe(field('textarea'));
+    expect(host.textContent).toContain('Its rule stays as it is.');
+    expect(host.textContent).toContain('shops.ttl has this word too.');
+    // One word at a time, and nothing to save yet.
+    expect(button('Change “Member”')!.disabled).toBe(true);
+    expect(button('Save')!.disabled).toBe(true);
+    await type('textarea', '  Someone with an account. ');
+    await press('Save');
+    expect(sent).toEqual([
+        {
+            iri: 'https://example.com/words#Customer',
+            meaning: { was: en('Someone who bought something.'), now: '  Someone with an account. ' },
+        },
+    ]);
+    expect(said()[0]).toContain('Someone with an account.');
+    expect(said()[0]).toContain('Saved.');
+    expect(document.activeElement).toBe(button(CHANGE));
+    expect(host.querySelectorAll('[data-slot="erden-saves"] li')).toHaveLength(2);
+
+    // A word without a name or a meaning gets them.
+    await press('Change “Member”');
+    expect(said()[0]).not.toContain('Saved.');
+    await type('input', 'member');
+    await type('textarea', 'Someone who joined.');
+    await press('Save');
+    expect(sent[1]).toMatchObject({ label: { was: null, now: 'member' }, meaning: { was: null } });
+    expect(said()[1]).toContain('member');
+});
+
+it('shows what someone else made of the same text, and lets the person decide', async () => {
+    await show();
+    await press(CHANGE);
+    await type('textarea', 'Mine.');
+    // Another word, or the name of this one, is in nobody's way.
+    meanwhile('Bob', 'Customer', { label: en('buyer'), meaning: en('Bob’s.') });
+    await press('Save');
+    expect(alert()).toBe('Bob changed this in the meantime. It says now:“Bob’s.”');
+    expect([field('input')!.value, field('textarea')!.value]).toEqual(['buyer', 'Mine.']);
+    await press('Save mine');
+    expect(sent[1]).toEqual({
+        iri: 'https://example.com/words#Customer',
+        meaning: { was: en('Bob’s.'), now: 'Mine.' },
+    });
+    expect(said()[0]).toContain('buyer');
+    expect(said()[0]).toContain('Mine.');
+
+    await press('Change “buyer”');
+    await type('textarea', 'Mine again.');
+    meanwhile('Bob', 'Customer', { meaning: en('Bob’s again.') });
+    await press('Save');
+    await press('Keep Bob’s');
+    expect(field('textarea')).toBeNull();
+    expect(said()[0]).toContain('Bob’s again.');
+
+    // The same as theirs is no question, and a word that is gone keeps what was typed.
+    await press('Change “buyer”');
+    await type('textarea', 'Same.');
+    meanwhile('Bob', 'Customer', { meaning: en('Same.') });
+    await press('Save');
+    expect(said()[0]).toContain('Same.');
+    await press('Change “buyer”');
+    await type('textarea', 'Typed.');
+    meanwhile('Bob', 'Customer', undefined);
+    await press('Save');
+    expect(alert()).toContain('Someone took this word out of the project');
+    expect(field('textarea')!.value).toBe('Typed.');
+    expect(button('Save')!.disabled).toBe(true);
+});
+
+it('says when saving goes on after too many saves, and keeps what was typed', async () => {
+    await show();
+    await press(CHANGE);
+    await type('textarea', 'Mine.');
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    refuse = { status: 429, body: { error: 'Many.', code: 'erden.save_limit', params: { max: 6, seconds: 12 } } };
+    await press('Save');
+    expect(alert()).toContain('What you typed is still here');
+    expect(button('Save in 12 seconds')!.disabled).toBe(true);
+    await act(async () => vi.advanceTimersByTime(11_000));
+    expect(button('Save in 1 second')!.disabled).toBe(true);
+    await act(async () => vi.advanceTimersByTime(1_000));
+    expect(alert()).toBeUndefined();
+    expect(field('textarea')!.value).toBe('Mine.');
+    await press('Save');
+    expect(said()[0]).toContain('Mine.');
+});
+
+it('leads to the file for what can’t be changed here', async () => {
+    words[1] = word('Member', { meaning: { text: 'Long…', cut: true } });
+    await show();
+    await press('Change “Member”');
+    expect(field('textarea')).toBeNull();
+    expect(button('words.ttl')!.getAttribute('href')).toBe('/erden/p1?file=words.ttl');
+    await press('Cancel');
+    await press(CHANGE);
+    await type('textarea', '');
+    expect(host.textContent).toContain('A text can’t be empty here.');
+    expect(button('Save')!.disabled).toBe(true);
+    await type('textarea', 'Mine.');
+    const params = { file: 'words.ttl', line: 5 };
+    refuse = { status: 409, body: { error: 'Files.', code: 'erden.word_in_files', params } };
+    await press('Save');
+    expect(alert()).toBe('This can only be changed in words.ttl. What you typed is still here.');
+    expect(button('words.ttl')!.getAttribute('href')).toBe('/erden/p1?file=words.ttl&line=5');
+    refuse = { status: 503, body: { error: 'Down.' } };
+    await press('Save');
+    expect(alert()).toBe('Down.');
+    expect(field('textarea')!.value).toBe('Mine.');
+});
+
+it('keeps the fields while the page is read again, and asks before they are left', async () => {
+    await show();
+    await press(CHANGE);
+    await type('textarea', 'Mine.');
+    meanwhile('Bob', 'Member', undefined);
+    await act(() => refreshShown());
+    expect(field('textarea')!.value).toBe('Mine.');
+    await press('Files');
+    expect(document.body.textContent).toContain('What you typed will be lost.');
+    await press('Keep editing');
+    expect(field('textarea')!.value).toBe('Mine.');
+    await press('Cancel');
+    // What waited shows now.
+    expect(said()).toHaveLength(1);
+    await press('Files');
+    expect(router.state.location.search).toContain('file=');
+});
+
+it('is for whoever may change the project, as it is now', async () => {
+    saves.push('Ada');
+    await show('/erden/p1?save=1');
+    expect(button(CHANGE)).toBeUndefined();
+    canEdit = false;
+    act(() => root.render(null));
+    await show();
+    expect(said()).toHaveLength(2);
+    expect(button(CHANGE)).toBeUndefined();
+});

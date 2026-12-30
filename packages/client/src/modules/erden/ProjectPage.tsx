@@ -60,9 +60,11 @@ export function ProjectPage({ id }: { id: string }) {
     /** What someone who edits started from. */
     const [started, setStarted] = useState<ErdenProject>();
     const editing = !save && search.has('edit');
+    /** Whether someone is changing a word. */
+    const [writing, setWriting] = useState(false);
     // Back in this tab: whatever changed meanwhile shows; to who edits, once they are done.
     useLiveTopic('erden', () => {
-        if (!editing) {
+        if (!editing && !writing) {
             again();
         }
     });
@@ -256,11 +258,28 @@ export function ProjectPage({ id }: { id: string }) {
                                     reading
                                 ) : (
                                     <ProjectWords
-                                        key={project.revision}
+                                        // The words stay in view while those of a newer save are read.
+                                        key={save}
                                         id={id}
                                         revision={project.revision}
-                                        toFile={(name = file) => to({ file: name })}
+                                        toFile={(name = file, at) => to({ file: name, line: at ? String(at) : '' })}
                                         otherwise={reading}
+                                        write={
+                                            editable
+                                                ? {
+                                                      onWriting: (now) => {
+                                                          setWriting(now);
+                                                          if (!now) {
+                                                              again();
+                                                          }
+                                                      },
+                                                      onSaved: (now) => {
+                                                          setShown({ save, project: now });
+                                                          setSavedAs(now.revision);
+                                                      },
+                                                  }
+                                                : undefined
+                                        }
                                     />
                                 )}
                             </>
