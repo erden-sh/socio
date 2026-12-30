@@ -681,7 +681,11 @@ it('says when a level’s past figure was recorded, and that it can’t be worke
         await until(() => !panel(), 'the panel closed');
         return [...said.filter((words) => !/^This (?:is now|has changed)/.test(words)), tables];
     };
-    const evening = (day: string) => ({ day, takenAt: Date.parse(`${day}T23:12:00-05:00`) });
+    const evening = (day: string) => ({
+        day,
+        takenAt: Date.parse(`${day}T23:12:00-05:00`),
+        timeZone: zone,
+    });
     const NO_ROWS = 'The rows behind this figure weren’t kept, so it can’t be worked out again.';
     const NO_FIGURE = 'There are no rows to show, since no figure was recorded.';
     const DAYS = formatDays('2025-11-01', '2025-11-30');
@@ -710,6 +714,10 @@ it('says when a level’s past figure was recorded, and that it can’t be worke
     expect(await top()).toContain('November 30 wasn’t recorded, so this is the last figure before it.');
     past(evening('2025-11-26'), 125_050);
     expect((await top())[3]).toMatch(/^November 27\s–\s30 weren’t recorded/);
+    // The day and the time are of one zone, also after the workspace has moved to another.
+    const utc = { day: '2025-11-30', takenAt: Date.parse('2025-11-30T23:12:00Z'), timeZone: 'UTC' };
+    past(utc, 125_050, { timeZone: 'Pacific/Kiritimati', recordedZone: 'Pacific/Kiritimati' });
+    expect(await top()).toContain('Recorded on November 30 at 11:12 PM, with version 2 of this metric.');
     past({ notSampled: { last: '2025-11-03' } }, null);
     expect(await top()).toEqual(['No figure: not recorded at the end of November. Last recorded November 3.', DAYS, 0]);
     past({ notSampled: { why: 'timed_out' } }, null);

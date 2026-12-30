@@ -357,7 +357,8 @@ it('explains a past figure by its sample, to clients that say its day', async ()
         reads: [
             {
                 ...{ metric: 'open_orders', version: 1, value: 450, measures: [], leftOut: [] },
-                recorded: { day: '2026-11-28', takenAt: 1 },
+                // In the zone it was recorded in, which isn't the workspace's any more.
+                recorded: { day: '2026-11-28', takenAt: 1, timeZone: 'UTC' },
             },
         ],
     });

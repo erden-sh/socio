@@ -62,8 +62,11 @@ export interface ExplainedLeftOut {
     value: SpecCell;
 }
 
-/** The sample a level's past figure is: the day it is of and when it was taken; or why there is none. */
-export type ExplainedRecorded = { day: string; takenAt: number } | { notSampled: NotSampled };
+/**
+ * The sample a level's past figure is: the day it is of, in the zone it was recorded in,
+ * and when it was taken; or why there is none.
+ */
+export type ExplainedRecorded = { day: string; takenAt: number; timeZone: string } | { notSampled: NotSampled };
 
 /** A figure that reads a table: the metric itself, or one of the two a ratio divides. */
 export interface ExplainedRead extends ExplainedMetric {

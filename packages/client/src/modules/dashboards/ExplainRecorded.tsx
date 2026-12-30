@@ -26,9 +26,10 @@ function useRecordedWords({ range, at, timeZone, recordedZone = timeZone }: Expl
     };
     return {
         today,
-        when: ({ day, takenAt }: Extract<ExplainedRecorded, { day: string }>) => ({
+        when: ({ day, takenAt, timeZone: zone }: Extract<ExplainedRecorded, { day: string }>) => ({
             day: recordedDay(day, today),
-            time: dateTimeFormat({ timeStyle: 'short', timeZone: recordedZone }).format(takenAt),
+            // Its day is one of that zone, whatever the workspace's is by now.
+            time: dateTimeFormat({ timeStyle: 'short', timeZone: zone }).format(takenAt),
         }),
         why: ({ notSampled }: Extract<ExplainedRecorded, { notSampled: unknown }>, alone: boolean) => {
             const text = notSampledText(notSampled, {
