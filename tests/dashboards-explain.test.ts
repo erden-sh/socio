@@ -632,7 +632,7 @@ it('says that a row is gone only to who may read the figure', async () => {
     const gone = { status: 'rejected', reason: { status: 404, code: 'dashboards.row_not_found' } };
     expect(await ask('alice', '["2025-10-01"]')).toMatchObject([gone, gone]);
     await f.share(f.sales, false);
-    const refused = { status: 'no_access', source: 'payments' };
+    const refused = { status: 'no_access', source: 'Gross sales' };
     for (const key of ['["2025-10-01"]', '["2025-11-01"]']) {
         expect(await ask('bob', key)).toMatchObject([{ value: { answer: refused } }, { value: refused }]);
     }
@@ -670,4 +670,18 @@ it('says nothing of a group one of its reads has no rows of, as the block does, 
     });
     const west = (await byRow(f, both, 'one_more')).find(({ key }) => key === '["west"]')!;
     expect(west.figure).toMatchObject({ value: 0, reads: [{ leftOut: [{ rows: 1 }] }] });
+});
+
+it('says the same of any row to who can’t read the figure’s data, there or not, and names nothing of it', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.ledger, 'gross_sales'));
+    const id = await f.make(['gross_sales'], { metric: 'gross_sales', window: NOVEMBER, groupBy: ['region'] });
+    for (const row of ['["West"]', '["Nowhere"]', '[null]']) {
+        const asked = { block: 'b', metric: 'gross_sales', row };
+        const told = [await f.dashboards.explain('bob', id, asked), await f.dashboards.explainRows('bob', id, asked)];
+        for (const { answer } of told) {
+            expect(answer).toEqual({ status: 'no_access', source: 'Gross sales' });
+        }
+        expect(JSON.stringify(told)).not.toMatch(/payments|region|West|Nowhere|USD|amount/);
+    }
 });
