@@ -1,7 +1,7 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import type { DashboardResponse, UnsavedRunResponse } from '@socio/shared/dashboards/api';
+import { DASHBOARD_RUN_CODES, type DashboardResponse, type UnsavedRunResponse } from '@socio/shared/dashboards/api';
 import { readDashboardDefinition, type ReadDefinition } from '@socio/shared/dashboards/definition';
 import {
     addMetricBlock,
@@ -134,7 +134,10 @@ function ShowOne({ dashboard, metric, version, range, timeZone, busy, refused, o
     const ran = preview && 'run' in preview ? preview : undefined;
     const answer = ran?.run.blocks[now.block];
     const rows = answer?.status === 'ok' ? answer.result : undefined;
-    const tooMany = typeof show === 'object' && !!rows && (rows.truncated || rows.rows.length > MOST_ROWS);
+    /** More than are read at once can't be sorted either: that answers without rows, and would each time. */
+    const unsorted = answer?.status === 'error' && answer.code === DASHBOARD_RUN_CODES.tooManyToSort;
+    const tooMany =
+        typeof show === 'object' && (unsorted || (!!rows && (rows.truncated || rows.rows.length > MOST_ROWS)));
     /** Whether a split has too many rows is known only once it was read. */
     const wait = typeof show === 'object' && !preview;
 
