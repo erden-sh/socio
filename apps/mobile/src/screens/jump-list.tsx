@@ -17,22 +17,28 @@ const placeOf = (list: RefObject<LegendListRef | null>, index: number) =>
     list.current?.getState().positionAtIndex(index);
 
 export interface JumpListRef {
-    /** Brings a row to the top, below the bar, or as near as the list's end lets it. */
-    readonly jump: (index: number) => Promise<void>;
+    /**
+     * Brings a row to the top, below the bar, or as near as the list's end lets it. False: another jump or
+     * a finger on the list took over first.
+     */
+    readonly jump: (index: number) => Promise<boolean>;
 }
 
 /** A page's rows under the native bar, with a jump to one of them. */
 export function JumpList<Row>({
     ref,
     ...props
-}: Omit<LegendListProps<Row>, 'ref' | 'contentContainerStyle'> & { ref?: Ref<JumpListRef> }) {
+}: Omit<LegendListProps<Row>, 'ref' | 'contentContainerStyle' | 'onScrollBeginDrag'> & { ref?: Ref<JumpListRef> }) {
     const insets = useSafeAreaInsets();
     const barInset = useBarInset();
     const reduceMotion = useReducedMotion();
     const list = useRef<LegendListRef>(null);
+    /** Counts what moves the list: a jump goes on only while it is the last. */
+    const moves = useRef(0);
     const ios = Platform.OS === 'ios';
     useImperativeHandle(ref, () => ({
         jump: async (index) => {
+            const move = (moves.current += 1);
             // UIKit's inset for the tab bar, which the list doesn't see.
             list.current?.reportContentInset({ bottom: ios ? insets.bottom : 0 });
             // The rows around a far one are measured only once they show, which moves it: again, until it stays.
@@ -48,14 +54,24 @@ export function JumpList<Row>({
                         viewPosition: 0,
                     })
                     .catch(() => {});
+                if (move !== moves.current) {
+                    return false;
+                }
                 await new Promise((measured) => setTimeout(measured, MEASURED));
+                if (move !== moves.current) {
+                    return false;
+                }
             }
+            return true;
         },
     }));
     return (
         <LegendList
             {...(props as LegendListProps<Row>)}
             ref={list}
+            onScrollBeginDrag={() => {
+                moves.current += 1;
+            }}
             contentInsetAdjustmentBehavior="automatic"
             // UIKit's insets aren't in `contentInset`, all that React Native's `scrollTo` goes by: it would keep
             // a jump from the space under the bar and from the end over the tab bar

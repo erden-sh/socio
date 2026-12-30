@@ -45,7 +45,7 @@ vi.mock('../../src/screens/jump-list', () => ({
         ListHeaderComponent: ReactNode;
         renderItem: (row: { item: unknown }) => ReactNode;
     }) => {
-        useImperativeHandle(props.ref, () => ({ jump: async (to: number) => spies.scrolled(to) }) as never);
+        useImperativeHandle(props.ref, () => ({ jump: async (to: number) => spies.scrolled(to) ?? true }) as never);
         return h(
             Fragment,
             null,
@@ -244,6 +244,11 @@ describe('a project', () => {
         });
         await act(async () => link.props.onPress());
         expect(spies.scrolled).toHaveBeenCalledWith(0);
+        expect(spies.focused).toHaveBeenCalledTimes(1);
+        // Another tap or a finger took over: the screen reader stays where that leads.
+        spies.scrolled.mockReturnValueOnce(false);
+        await act(async () => link.props.onPress());
+        expect(spies.focused).toHaveBeenCalledTimes(1);
         expect(spies.focused).toHaveBeenCalledWith(
             expect.objectContaining({ accessibilityLabel: 'customer' }),
             'focus',

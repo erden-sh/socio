@@ -105,8 +105,12 @@ async function laidOut() {
     }
 }
 
-/** Where a row's top is on the screen once the list has jumped to it. */
-async function jumped(heights: readonly number[], index: number) {
+/** Where a row's top is on the screen once the list has jumped to it; `during` runs as it is on its way. */
+async function jumped(
+    heights: readonly number[],
+    index: number,
+    { row: shown = index, during }: { row?: number; during?: (list: JumpListRef) => void } = {},
+) {
     vi.useFakeTimers();
     vi.stubGlobal('requestAnimationFrame', (run: () => void) => setTimeout(run, 16));
     vi.stubGlobal('cancelAnimationFrame', clearTimeout);
@@ -138,11 +142,14 @@ async function jumped(heights: readonly number[], index: number) {
         );
     });
     await laidOut();
-    let done = false;
-    await act(async () => void ref.current!.jump(index).then(() => (done = true)));
+    let arrived: boolean | undefined;
+    await act(async () => {
+        void ref.current!.jump(index).then((did) => (arrived = did));
+        during?.(ref.current!);
+    });
     await laidOut();
-    expect(done).toBe(true);
-    const row = renderer!.root.find((node) => String(node.type) === 'Box' && node.props.row === index);
+    expect(arrived).toBe(during === undefined);
+    const row = renderer!.root.find((node) => String(node.type) === 'Box' && node.props.row === shown);
     let place = row.parent!;
     while (styleOf(place).position !== 'absolute') {
         place = place.parent!;
@@ -177,5 +184,19 @@ describe('a jump to a row', () => {
         const { at, end } = await jumped(heights, index);
         expect(end).toBeCloseTo(0, 0);
         expect(at).toBeGreaterThan(BELOW);
+    });
+
+    it('leaves the list to a later jump', async () => {
+        const { at } = await jumped(LONG, 50, { row: 0, during: (list) => void list.jump(0) });
+        expect(at).toBeCloseTo(BELOW, 0);
+    });
+
+    it('leaves the list to a finger', async () => {
+        const drag = () => {
+            const view = renderer!.root.find(({ type }) => String(type) === 'ScrollView');
+            view.props.onScrollBeginDrag({ nativeEvent: {} });
+            device.scroll(-BAR);
+        };
+        expect((await jumped(LONG, 50, { row: 0, during: drag })).at).toBeCloseTo(PADDING + HEADER + BAR, 0);
     });
 });

@@ -128,9 +128,9 @@ function Words({ project, copy }: { project: ErdenProject; copy: Copy<ErdenProje
     const goTo = async (word: number) => {
         const index = rows.findIndex((row) => row.kind === 'word' && row.word === word);
         setReached(word);
-        await list.current?.jump(index);
+        const arrived = await list.current?.jump(index);
         const name = names.current.get(word);
-        if (name !== undefined) {
+        if (arrived && name !== undefined) {
             AccessibilityInfo.sendAccessibilityEvent(name, 'focus');
         }
     };
