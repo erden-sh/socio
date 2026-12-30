@@ -22,7 +22,7 @@ import { DataError } from '@socio/foundation/dataspace/data-error';
 import { requireFlag, type FlagGate } from '@socio/foundation/flags/guard';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import { errorParamsOf } from '@socio/foundation/http/error-body';
-import { DASHBOARD_ROUTE_CODES } from '@socio/shared/dashboards/api';
+import { DASHBOARD_ROUTE_CODES, type UnsavedRunResponse } from '@socio/shared/dashboards/api';
 import { DASHBOARD_LIMITS } from '@socio/shared/dashboards/definition';
 import { PLUGIN_QUERY_CODES, pluginQueryBody } from '@socio/shared/plugins/plugin-query';
 
@@ -109,14 +109,13 @@ export function pluginQueryRoutes({ dashboards, specs, plugins, flags }: PluginQ
                         : c.json(answer);
                 }
                 if (body.kind === 'dashboard') {
-                    return c.json(
-                        await dashboards.preview(reader, body.definition, body.params, {
-                            ...(body.blocks ? { blocks: body.blocks } : {}),
-                            fresh: body.fresh ?? false,
-                            unreadable: 'blocks',
-                            signal: c.req.raw.signal,
-                        }),
-                    );
+                    const run = await dashboards.preview(reader, body.definition, body.params, {
+                        ...(body.blocks ? { blocks: body.blocks } : {}),
+                        fresh: body.fresh ?? false,
+                        unreadable: 'blocks',
+                        signal: c.req.raw.signal,
+                    });
+                    return c.json({ ...run, rowsAsRead: true } satisfies UnsavedRunResponse);
                 }
                 const { kind: _, definition, ...detail } = body;
                 return c.json(await dashboards.previewDetail(reader, definition, detail, 'blocks', c.req.raw.signal));
