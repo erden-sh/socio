@@ -207,9 +207,8 @@ export function CompareVersions({ id }: { id: string }) {
             return;
         }
         postWrite(path);
-        const { dashboard: after } = answer.data;
-        if (versionsOf(after)[metric] !== version) {
-            // They were told of that one, and there is another by now.
+        if (!isSame(dashboard, answer.data.dashboard)) {
+            // Someone saved it, or published a metric, since the figures were read: those are of what was there then.
             await load();
             return;
         }

@@ -288,6 +288,30 @@ it('says what is there now when a newer version came before they kept theirs', a
     expect(button('Keep version 2 of Net sales')).toBeDefined();
 });
 
+it('compares again when the dashboard was saved, or another metric published, by the time they kept theirs', async () => {
+    server.names.orders = info('Orders');
+    server.compare = (metric) => {
+        const { label, version, newer } = server.names[metric] as ReturnType<typeof info> & {
+            newer: { version: number };
+        };
+        const { from, to, ...rest } = comparisonOf(metric, label);
+        return { ...rest, from: { ...from, version }, to: { ...to, version: newer.version } };
+    };
+    await open();
+    await until(() => host.querySelectorAll('table').length === 2, 'both');
+    // Someone moves it to version 3 of Net sales, which has a version 4.
+    server.version = 8;
+    server.names.net = { ...info('Net sales', { version: 4, kept: true }), version: 3 };
+    await click('Keep version 2 of Net sales');
+    await until(() => text().includes('You’re keeping version 3.'), 'the dashboard as it is now');
+    await until(() => host.querySelectorAll('table').length === 2, 'both again');
+    expect(text()).not.toContain('You’re keeping version 2.');
+    // Another metric than the one they keep.
+    server.names.orders = info('Orders', { version: 5 });
+    await click('Tell me about Net sales again');
+    await until(() => text().includes('What changed in version 5'), 'the newer orders');
+});
+
 it('says no difference between cents and whole amounts, whichever comes first', async () => {
     const [cents, dollars] = [tile('net', 100_00), tile('net', 100, {}, { minorUnits: false })];
     server.compare = () =>
