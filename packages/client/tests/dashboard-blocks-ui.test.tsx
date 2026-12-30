@@ -35,6 +35,7 @@ import {
     truncatedTable,
     westByCategory,
 } from '@socio/shared/dashboards/fixtures';
+import type { SpecCell } from '@socio/shared/dataset-query/result';
 import { activeLocale, setActiveLocale } from '@socio/shared/locale';
 
 // Dashboard blocks (CB-452): every block in each of its states passes axe
@@ -720,7 +721,7 @@ describe('charts', () => {
     it('says a yes or no as a dataset’s views do: a row by "Checked", a cell by "Yes"', () => {
         const net = { name: 'net', measure: 'net', kind: 'number', role: 'measure' } as const;
         const paid = { name: 'paid', kind: 'checkbox', role: 'group' } as const;
-        const answer = (role: 'group' | 'field', values: Array<boolean | number | null>) =>
+        const answer = (role: 'group' | 'field', values: SpecCell[]) =>
             result(
                 [{ ...paid, role }, net],
                 values.map((value) => ({ values: { paid: value, net: 1 } })),
@@ -748,7 +749,43 @@ describe('charts', () => {
             ['Total', '—'],
         ]);
         // Listed as rows, the table's own 1 and 0, and an empty one is a no.
-        expect(says(answer('field', [1, 0, null])).map(([, cell]) => cell)).toEqual(['Yes', 'No', 'No', '—']);
+        const stored = [1, '1', 'true', 0, '0', 'false', null];
+        const listed = says(answer('field', stored));
+        expect(listed.map(([, cell]) => cell)).toEqual(['Yes', 'Yes', 'Yes', 'No', 'No', 'No', 'No', '—']);
+        expect(listed.slice(0, 6).map(([row]) => row)).toEqual([
+            ...['Checked', 'Checked', 'Checked'],
+            ...['Not checked', 'Not checked', 'Not checked'],
+        ]);
+    });
+
+    it('says a chart’s values in words that arrive after its figures', async () => {
+        const i18n = getI18n();
+        const held = i18n.getResourceBundle('en-US', 'blocks') as Record<string, unknown>;
+        // The same props before and after: only the words are new.
+        const props = {
+            ...{ title: 'Net', x: 'region', xLabel: 'Region', view: 'table' as const },
+            series: [{ column: 'net', label: 'Net' }],
+            result: result(
+                [
+                    { name: 'region', kind: 'select', role: 'group' },
+                    { name: 'net', kind: 'number', role: 'measure' },
+                ],
+                [{ values: { region: null, net: 1 } }],
+            ),
+        };
+        i18n.removeResourceBundle('en-US', 'blocks');
+        try {
+            expect(render(<BarChart {...props} />).textContent).toBe('');
+            await act(async () => {
+                i18n.addResourceBundle('en-US', 'blocks', held);
+                i18n.emit('loaded', { 'en-US': ['blocks'] });
+            });
+            expect(host.querySelector('tbody th')!.textContent).toBe('No value');
+        } finally {
+            if (!i18n.hasResourceBundle('en-US', 'blocks')) {
+                i18n.addResourceBundle('en-US', 'blocks', held);
+            }
+        }
     });
 
     it('names each card by its own heading, whatever its title', () => {

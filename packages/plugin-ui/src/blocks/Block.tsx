@@ -9,7 +9,7 @@ import {
     TriangleAlert,
     type LucideIcon,
 } from 'lucide-react';
-import { useId, type ReactNode } from 'react';
+import { useId, useMemo, type ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { ValueWords } from '@socio/shared/dashboards/blocks';
@@ -24,16 +24,16 @@ export const BLOCK_NAMESPACES = ['blocks', 'charts'] as const;
 /** Whether the blocks' words are in; a block renders nothing until they are. */
 export const useBlockWords = () => useInlinedOrOnDemand(BLOCK_NAMESPACES);
 
-/** The words for values that have none of their own: none, and yes or no. */
-export function useValueWords(): ValueWords {
+/** The words for values that have none of their own: none, and yes or no. Empty until the blocks' words are `ready`. */
+export function useValueWords(ready: boolean): ValueWords {
     const { t } = useTranslation(['blocks']);
-    return {
-        none: t('blocks:value.none'),
-        checked: t('blocks:value.checked'),
-        unchecked: t('blocks:value.unchecked'),
-        yes: t('blocks:value.yes'),
-        no: t('blocks:value.no'),
-    };
+    const none = ready ? t('blocks:value.none') : '';
+    const checked = ready ? t('blocks:value.checked') : '';
+    const unchecked = ready ? t('blocks:value.unchecked') : '';
+    const yes = ready ? t('blocks:value.yes') : '';
+    const no = ready ? t('blocks:value.no') : '';
+    // The same object until a word changes: a chart's labels are kept until then.
+    return useMemo(() => ({ none, checked, unchecked, yes, no }), [none, checked, unchecked, yes, no]);
 }
 
 /**

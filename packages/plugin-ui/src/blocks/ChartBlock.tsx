@@ -44,7 +44,8 @@ export const LineChart = (props: ChartBlockProps) => <ChartBlock kind="line" {..
  */
 function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line' }) {
     const { t, i18n } = useTranslation(['blocks', 'charts']);
-    const valueWords = useValueWords();
+    const ready = useBlockWords();
+    const valueWords = useValueWords(ready);
     const [view, setView] = useState(props.view ?? 'chart');
     const { result } = props;
     // The model's bucket labels are in the reader's locale, so it's rebuilt when that changes.
@@ -60,9 +61,9 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
                   })
                 : undefined,
         // oxlint-disable-next-line react/exhaustive-deps -- the labels follow the locale.
-        [result, props.x, props.bucket, props.series, props.comparison, i18n.language],
+        [result, props.x, props.bucket, props.series, props.comparison, valueWords, i18n.language],
     );
-    if (!useBlockWords()) {
+    if (!ready) {
         return null;
     }
     const state: BlockStatus | undefined =

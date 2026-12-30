@@ -69,7 +69,7 @@ export function DataTable(props: DataTableProps) {
     const [details, setDetails] = useState<Record<string, Detail>>({});
     const regionId = useId();
     const words = useBlockWords();
-    const values = useValueWords();
+    const values = useValueWords(words);
     const { result, label, columns, loadDetail } = props;
     const expanded = props.expanded ?? own;
     // The latest request for each open row; an answer to an older one is dropped.
@@ -321,7 +321,7 @@ function DetailRows({
     onRetry: () => void;
 }) {
     const { t } = useTranslation(['blocks']);
-    const values = useValueWords();
+    const values = useValueWords(true);
     if (detail.status !== 'ready' || !detail.result.rows.length) {
         return (
             <tr data-detail data-detail-last id={id}>

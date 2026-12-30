@@ -1,10 +1,11 @@
+import type { BucketCut, SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
 /**
  * The headless half of dashboard blocks (CB-452): what a block draws,
  * worked out from a query spec's result (`SpecResult`) without React, so
  * the web's blocks (`@socio/plugin-ui`) and Socio Mobile read figures,
  * changes, chart series and check states the same way.
  */
-import type { BucketCut, SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
+import { isChecked } from '../dataset-views/format.js';
 import { dateTimeFormat, numberFormat } from '../locale.js';
 
 /** A figure as a number: numbers only; anything else is no figure. */
@@ -275,7 +276,6 @@ export interface ValueWords {
 
 /** For a client that gives none. */
 export const NO_WORDS: ValueWords = { none: '—', checked: 'true', unchecked: 'false', yes: 'true', no: 'false' };
-const isYes = (value: SpecCell) => value === true || value === 1;
 
 /** A choice's label or a person's name for the id a cell holds; anything else, or an id nobody knows now, as it is. */
 export function cellName(value: SpecCell, column: SpecColumn | undefined, users: SpecResult['users']): SpecCell {
@@ -296,7 +296,7 @@ export function cellText(
     const column = columnOf(result, name);
     // Listed as rows, an empty one is a no, as in a dataset's views.
     if (column?.kind === 'checkbox' && value !== undefined && (value !== null || column.role === 'field')) {
-        return isYes(value) ? yes : no;
+        return isChecked(value) ? yes : no;
     }
     const amount = figure(value);
     return amount !== null
@@ -321,7 +321,7 @@ export function rowLabel(
         return row.other ? '' : words.none;
     }
     if (column?.kind === 'checkbox') {
-        return isYes(value) ? words.checked : words.unchecked;
+        return isChecked(value) ? words.checked : words.unchecked;
     }
     return bucketLabel(cellName(value, column, result.users), label.bucket, size);
 }
