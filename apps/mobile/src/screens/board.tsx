@@ -99,7 +99,7 @@ import {
 } from '../ui';
 import { cx } from '../ui/cx';
 import { SearchEmptyState } from '../ui/empty-state';
-import { usePillRadius } from '../ui/pill';
+import { pillWraps, usePillRadius } from '../ui/pill';
 import type { SymbolName } from '../ui/symbols';
 import { useAnnouncement } from '../ui/use-announcement';
 
@@ -1053,6 +1053,7 @@ const FIRST_SECTION = { borderTopLeftRadius: 12, borderTopRightRadius: 12 } as c
 /** A choice in the filter sheet: a chip that toggles, its state said to screen readers. */
 function Chip(props: { label: string; on: boolean; onPress: () => void; testID: string; count?: number }) {
     const radius = usePillRadius('subheadline', 7);
+    const wraps = pillWraps(radius);
     return (
         <Pressable
             testID={props.testID}
@@ -1061,13 +1062,14 @@ function Chip(props: { label: string; on: boolean; onPress: () => void; testID: 
             accessibilityLabel={props.count === undefined ? props.label : `${props.label}, ${props.count}`}
             onPress={props.onPress}
             className={cx(
-                'min-h-11 flex-row items-center gap-2 rounded-full border px-4 py-1.5',
+                'min-h-11 flex-row items-center gap-2 rounded-full border px-4',
                 props.on ? 'border-primary bg-primary/10' : 'border-border active:bg-accent/50',
+                wraps.box,
             )}
             style={radius}
         >
             <Text
-                className="shrink"
+                className={wraps.words}
                 variant="subheadline"
                 weight={props.on ? 'medium' : 'normal'}
                 tone={props.on ? 'default' : 'muted'}

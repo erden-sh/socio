@@ -58,7 +58,7 @@ import { highestIssue, ISSUE_DRAFT, IssueDraftError, type IssueFields } from '..
 import { Button, Field, keyboardScroll, Text, ToneTile } from '../ui';
 import { cx } from '../ui/cx';
 import { KeyboardAvoidingScreen } from '../ui/keyboard-avoiding';
-import { usePillRadius } from '../ui/pill';
+import { pillWraps, usePillRadius } from '../ui/pill';
 
 import { useActionMenu } from './action-menu';
 import { AttachMenu, AttachmentTray, type Tray, useCarriedFiles, useTray } from './attachments';
@@ -486,6 +486,7 @@ function Choices<T extends string | null>(props: {
     onChoose: (value: T) => void;
 }) {
     const radius = usePillRadius('subheadline', 7);
+    const wraps = pillWraps(radius);
     return (
         <View className="gap-2" accessibilityRole="radiogroup" accessibilityLabel={props.label}>
             <Text weight="medium" accessibilityElementsHidden importantForAccessibility="no">
@@ -504,13 +505,15 @@ function Choices<T extends string | null>(props: {
                             disabled={props.disabled}
                             onPress={() => props.onChoose(choice.value)}
                             className={cx(
-                                'min-h-11 flex-row items-center rounded-full border px-4 py-1.5',
+                                'min-h-11 flex-row items-center rounded-full border px-4',
                                 on ? 'border-primary bg-primary/10' : 'border-border active:bg-accent/50',
                                 props.disabled && 'opacity-50',
+                                wraps.box,
                             )}
                             style={radius}
                         >
                             <Text
+                                className={wraps.words}
                                 variant="subheadline"
                                 weight={on ? 'medium' : 'normal'}
                                 tone={on ? 'default' : 'muted'}
