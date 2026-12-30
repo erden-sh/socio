@@ -29,6 +29,7 @@ import {
     DASHBOARD_PROBLEM_CODES,
     DASHBOARD_ROUTE_CODES,
     DASHBOARD_RUN_CODES,
+    DRAWN_MS,
     type CreateDashboardBody,
     type DashboardAudience,
     type DashboardDetailBody,
@@ -155,7 +156,16 @@ import {
     type DashboardMetrics,
 } from './metric-saves.js';
 import { fingerprint, goingLive, onDashboard, reviewed } from './review.js';
-import { DashboardRuns, detailProbes, detailProblems, tableFor, untold, type RunHow, steppedPlans } from './runs.js';
+import {
+    clockOf,
+    DashboardRuns,
+    detailProbes,
+    detailProblems,
+    tableFor,
+    untold,
+    type RunHow,
+    steppedPlans,
+} from './runs.js';
 
 /** The other values' name for clients from before they had one of their own. */
 const OTHER_VALUES = 'Other values';
@@ -179,6 +189,9 @@ export class DashboardError extends Error {
         super(message);
     }
 }
+
+/** How far a client's clock, or another server's, may be ahead. */
+const CLOCKS_MS = 60_000;
 
 const notFound = () => new DashboardError('There is no such dashboard.', 404, DASHBOARD_ROUTE_CODES.notFound);
 const forbidden = (message: string) => new DashboardError(message, 403, DASHBOARD_ROUTE_CODES.forbidden);
@@ -1683,17 +1696,38 @@ export class Dashboards {
 
     // Runs ---------------------------------------------------------------------
 
+    /** The moment relative dates are read as of: now, or for a question about an answer on someone's screen the one it was drawn at. */
+    private momentOf({ at }: { at?: number | undefined }): Pick<RunHow, 'at' | 'now'> {
+        const now = this.now();
+        if (at === undefined) {
+            return { at: now };
+        }
+        if (at > now + CLOCKS_MS || at < now - DRAWN_MS) {
+            throw new DashboardError(
+                'That answer is from too long ago. Load the dashboard again.',
+                409,
+                DASHBOARD_ROUTE_CODES.drawnTooLongAgo,
+            );
+        }
+        return at >= now ? { at: now } : { at, now };
+    }
+
     /** A dashboard the person sees, its definition as read, and the values it runs with. */
-    private async runnable(who: string | DataReader, id: string, params: Record<string, unknown> | undefined) {
+    private async runnable(
+        who: string | DataReader,
+        id: string,
+        body: { params?: Record<string, unknown> | undefined } & { at?: number | undefined },
+    ) {
         const d = await this.visible(who, id);
         const { def, metrics, used } = await this.readable(who, d);
         if (!def) {
             throw notFound();
         }
         const state = await this.ports.repo.state(id, readerOf(who).userId);
-        const values = resolveParams(def, state?.params, params);
-        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone(), at: this.now() };
-        return { d, def, metrics: steppedPlans(def, metrics, values, ctx), used, values, ctx };
+        const values = resolveParams(def, state?.params, body.params);
+        const moment = this.momentOf(body);
+        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone(), at: moment.at };
+        return { d, def, metrics: steppedPlans(def, metrics, values, ctx), used, values, ctx, moment };
     }
 
     /**
@@ -1711,7 +1745,7 @@ export class Dashboards {
         /** The client says that it shows which day a level's figure is from (`DASHBOARD_DATED_LEVELS`). */
         dated = false,
     ): Promise<DashboardRunResponse> {
-        const { d, def, metrics, used, values, ctx } = await this.runnable(who, id, body.params);
+        const { d, def, metrics, used, values, ctx } = await this.runnable(who, id, body);
         const unknown = (body.blocks ?? []).find((name) => !Object.hasOwn(def.blocks, name));
         if (unknown !== undefined) {
             throw new DashboardError(
@@ -1906,13 +1940,15 @@ export class Dashboards {
     ): Promise<Omit<DashboardDetailResponse, 'version'>> {
         const { def, metrics, after } = await this.unsaved(who, input, unreadable === 'blocks');
         const values = resolveParams(def, undefined, body.params);
-        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone(), at: this.now() };
+        const moment = this.momentOf(body);
+        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone(), at: moment.at };
         const answer = await this.rowDetail(
             who,
             def,
             values,
             ctx,
             body,
+            moment,
             steppedPlans(def, metrics, values, ctx),
             signal,
         );
@@ -1949,11 +1985,11 @@ export class Dashboards {
         who: string | DataReader,
         id: string,
         body: DashboardExplainBody,
-        how: RunHow,
+        asOf: RunHow,
         /** Whether a past level may be behind it: shown as what was recorded, with its day, never worked out. */
         recorded = false,
     ) {
-        const { d, def, metrics, used, values, ctx } = await this.runnable(who, id, body.params);
+        const { d, def, metrics, used, values, ctx, moment } = await this.runnable(who, id, body);
         const source = blockSource(def as DashboardDefinition, body.block);
         /** The plans behind it: its block's, or what the rows of that open to, which only shows with the block. */
         const plans = source ? [source.block, ...(body.detail ? [`${body.block}.detail`] : [])] : [];
@@ -1981,6 +2017,7 @@ export class Dashboards {
         if ('status' in run || !metric) {
             return refused('status' in run ? run : { status: 'error', code: DASHBOARD_RUN_CODES.figureGone });
         }
+        const how = clockOf(run, { ...asOf, ...moment });
         const block = def.blocks[body.block];
         const label = block?.type === 'table' ? block.label.column : ((block as { x?: string } | undefined)?.x ?? '');
         // Only then whether the row is there, which says something of the figures too.
@@ -1995,12 +2032,12 @@ export class Dashboards {
             return refused(found === 'no_place' ? { status: 'error', code: DASHBOARD_RUN_CODES.queryFailed } : found);
         }
         const place = found?.place;
-        const past = this.runs.pastLevels(who, def, run, values, ctx, how.at, place?.days);
+        const past = this.runs.pastLevels(who, def, run, values, ctx, how, place?.days);
         if (!recorded && readsBehind(run, body.metric).some((read) => past.has(run.reads.indexOf(read)))) {
             // Worked out from the table it would be today's figure, over today's rows, not the one shown.
             return refused({ status: 'error', code: DASHBOARD_RUN_CODES.queryFailed });
         }
-        return { ...asked, metric, def, values, ctx, plan: run, past, place, query: written.query, settled };
+        return { ...asked, metric, def, values, ctx, plan: run, past, place, query: written.query, settled, how };
     }
 
     private noMetric({ block, metric }: DashboardExplainBody) {
@@ -2047,9 +2084,9 @@ export class Dashboards {
         if ('notRun' in asked) {
             return answered(asked.notRun);
         }
-        const { settled, metric: used, ...rest } = asked;
+        const { settled, metric: used, how: asOf, ...rest } = asked;
         const explaining = { ...rest, metric: body.metric, used };
-        const answer = await explainFigure(this.runs, this.ports.specs, readerOf(who), explaining, how);
+        const answer = await explainFigure(this.runs, this.ports.specs, readerOf(who), explaining, asOf);
         return answered(await settled(answer));
     }
 
@@ -2083,7 +2120,7 @@ export class Dashboards {
         if ('notRun' in asked) {
             return answered(asked.notRun);
         }
-        const { def, values, ctx, plan, place, past, settled } = asked;
+        const { def, values, ctx, plan, place, past, settled, how: asOf } = asked;
         const { parts } = asked.metric.metric;
         const read = readsBehind(plan, body.metric)[body.read ?? 0];
         if (!read) {
@@ -2094,7 +2131,7 @@ export class Dashboards {
             return answered(await settled({ status: 'recorded' as const }));
         }
         const exact = place?.exact[plan.reads.indexOf(read)];
-        const answer = await settled(await this.runs.rowsBehind(who, def, read, values, ctx, how, { exact }));
+        const answer = await settled(await this.runs.rowsBehind(who, def, read, values, ctx, asOf, { exact }));
         if (answer.status !== 'ok') {
             return answered(answer);
         }
@@ -2129,16 +2166,14 @@ export class Dashboards {
             if (at && !parts) {
                 throw this.noMetric(body);
             }
-            const { plan, past, settled } = asked;
+            const { plan, past, settled, how: asOf } = asked;
             if (past.has(plan.reads.indexOf(readsBehind(plan, body.metric)[at]!))) {
                 // A statement over its table would give today's figure, not the one shown.
                 return answered(await settled({ status: 'recorded' as const }));
             }
             const part = parts ? (at ? parts.denominator : parts.numerator) : metric;
             const explaining = { ...asked, metric: body.metric };
-            return answered(
-                await settled(await explainedQuery(this.runs, explaining, part, at, readerOf(who), within)),
-            );
+            return answered(await settled(await explainedQuery(this.runs, explaining, part, at, readerOf(who), asOf)));
         });
     }
 
@@ -2155,8 +2190,8 @@ export class Dashboards {
         /** As `run`'s. */
         dated = false,
     ): Promise<DashboardDetailResponse> {
-        const { d, def, metrics, values, ctx } = await this.runnable(who, id, body.params);
-        const answer = await this.rowDetail(who, def, values, ctx, body, metrics, signal);
+        const { d, def, metrics, values, ctx, moment } = await this.runnable(who, id, body);
+        const answer = await this.rowDetail(who, def, values, ctx, body, moment, metrics, signal);
         const found = metrics
             ? this.rowStillShown(def, body.block, answer, await this.afterReads(who, d), dated)
             : openedRow(answer, body.block);
@@ -2187,6 +2222,7 @@ export class Dashboards {
         values: ParamValues,
         ctx: ResolveContext,
         body: DashboardDetailBody,
+        moment: Pick<RunHow, 'at' | 'now'>,
         metrics?: MetricRuns,
         signal?: AbortSignal,
     ) {
@@ -2220,7 +2256,7 @@ export class Dashboards {
             body.row,
             values,
             ctx,
-            { fresh: body.fresh ?? false, at: this.now(), signal },
+            { fresh: body.fresh ?? false, ...moment, signal },
         );
         return typeof answer === 'string' ? answer : untold(answer, block.title);
     }

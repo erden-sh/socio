@@ -28,6 +28,7 @@
         "done": "Done"
     },
     "route": {
+        "drawn-too-long-ago": "This dashboard was loaded too long ago to answer that. Pull to read it again.",
         "flags-unavailable": "Dashboards aren’t turned on in this workspace.",
         "not-found": "This dashboard was deleted, or you can’t see it anymore.",
         "forbidden": "You can’t do that on this dashboard.",
