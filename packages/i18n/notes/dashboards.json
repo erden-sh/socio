@@ -333,7 +333,7 @@
     "explain.query.error": "Shown when the query can't be shown, with a button to try again.",
     "explain.query.step.read": "Name of a step of the query, a short instruction. This one takes the needed columns from the table.",
     "explain.query.step.convert": "Step: turns the columns' stored values into numbers and calendar days.",
-    "explain.query.step.keep": "Step: leaves out what the definition or the card's filter leaves out.",
+    "explain.query.step.keep": "Step: leaves out the rows the definition or the card's filter leaves out and, for one bar or row of a card, those that aren't its own.",
     "explain.query.step.group": "Step: says of each row which of the figure's sums it goes into, and on which day.",
     "explain.query.step.split": "Step: a cell that holds several values becomes one row for each.",
     "explain.query.step.add_up": "Step: sums and counts the rows in the dates above. Whoever checks a figure looks for these dates.",

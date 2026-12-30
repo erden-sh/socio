@@ -417,7 +417,7 @@
             "step": {
                 "read": "Read the columns",
                 "convert": "Read them as numbers and days",
-                "keep": "Leave out what the definition or the dashboard excludes",
+                "keep": "Keep only the rows this figure counts",
                 "group": "Mark what each row adds to",
                 "split": "Take lists apart",
                 "add_up": "Add up the rows in these dates",

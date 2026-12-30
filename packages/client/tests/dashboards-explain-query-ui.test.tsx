@@ -75,7 +75,7 @@ it('shows the steps by name, the one that keeps rows open, and copies the whole 
     ]);
     expect(steps().map((one) => [one.textContent, one.getAttribute('aria-expanded')])).toEqual([
         ['Read the columns', 'false'],
-        ['Leave out what the definition or the dashboard excludes', 'true'],
+        ['Keep only the rows this figure counts', 'true'],
         ['Add up the rows in these dates', 'true'],
         ['Give the result', 'false'],
     ]);
