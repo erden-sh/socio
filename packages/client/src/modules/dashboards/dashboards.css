@@ -1,4 +1,11 @@
 /* The page's settings above the blocks (the blocks' own layout is @socio/plugin-ui/blocks' dashboard.css). */
+.dashboard-range {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    margin-bottom: 12px;
+}
 .dashboard-params {
     display: flex;
     flex-wrap: wrap;

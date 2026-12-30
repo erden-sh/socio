@@ -373,6 +373,34 @@ it('has no detail for a segment row when the detail reads in another zone', asyn
     expect((await run('UTC')).answer).not.toBe('no_detail');
 });
 
+it('keeps every period of a detail that counts on another date than its table', async () => {
+    const by = (field: string) => ({
+        source: 'orders',
+        time: { field, bucket: 'month' },
+        measures: [{ name: 'net', op: 'sum', field: 'amount' }],
+    });
+    const months = ['2026-10-01', '2026-11-01', '2026-12-01'];
+    const shown = async (field: string) => {
+        const { runs } = runner(async (body) => {
+            const { time } = body.spec as { time: { field: string } };
+            const rows = months.map((month) => ({ [time.field]: month, net: 1 }));
+            return result(
+                [
+                    [time.field, 'time'],
+                    ['net', 'measure'],
+                ],
+                rows,
+            );
+        });
+        const opened = { table: { query: by('paid_on') }, detail: { query: by(field) }, label: 'paid_on' };
+        const answer = await runs.detail('ada', definition(), opened as never, '["2026-11-01"]', {}, ctx, how);
+        return (answer as { result: SpecResult }).result.rows.map(({ values }) => values[field]);
+    };
+    expect(await shown('paid_on')).toEqual(['2026-11-01']);
+    // Paid in November, shipped in any month.
+    expect(await shown('shipped_on')).toEqual(months);
+});
+
 it('probes the detail with only what narrowing reads, and a measure name nothing shares', () => {
     const base = { source: { dataset: 'ds_1', table: 'orders' } };
     const parent = {

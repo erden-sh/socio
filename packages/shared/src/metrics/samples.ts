@@ -87,8 +87,8 @@ export interface NotSampled {
 export type NeverSampled = UnsampledSplit | 'several_splits' | 'filtered';
 /** A split's group and its figure. `other`: all the values that aren't among its field's choices, together; which and how many isn't kept. */
 export type SampleGroup = Figure & { group: SpecCell; other?: true };
-/** The day a level's past figure is from, or why there is none. */
-export type SampleNote = { sampledOn: string } | { notSampled: NotSampled };
+/** The day a level's past figure is from, or why there is none. `ofPart`: a ratio's, which only uses a figure of that day. */
+export type SampleNote = { sampledOn: string; ofPart?: true } | { notSampled: NotSampled };
 
 /** What is said of a figure made of two levels: the one that is missing, else the earlier day. */
 export const noteOfBoth = (a: SampleNote | undefined, b: SampleNote | undefined) => {

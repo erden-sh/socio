@@ -63,7 +63,7 @@ let server: {
     dashboard: () => DashboardResponse | Response | Promise<DashboardResponse | Response>;
     state: () => Promise<unknown> | unknown;
     run: (body: { params: Record<string, unknown> }) => DashboardRunResponse | Promise<DashboardRunResponse>;
-    detail: () => typeof salesDetail;
+    detail: () => typeof salesDetail | Response;
     publish: () => Response;
     move: () => Response;
     audience: () => Response;
@@ -106,7 +106,7 @@ beforeEach(() => {
               : url.pathname.endsWith('/detail')
                 ? server.detail()
                 : {};
-        return Response.json(answer);
+        return answer instanceof Response ? answer : Response.json(answer);
     });
     host = document.createElement('div');
     document.body.append(host);
@@ -421,6 +421,168 @@ it('shows no detail of another version under a row, and loads the dashboard agai
     const details = requests.filter((r) => r.path.endsWith('/detail'));
     expect(details.length).toBeGreaterThanOrEqual(1);
     expect(requests.indexOf(details[0]!)).toBeLessThan(requests.indexOf(loads()[1]!));
+});
+
+const refusal = (status: number) => Response.json({ error: 'No.' }, { status });
+const openRow = () =>
+    act(async () => document.querySelector<HTMLButtonElement>('[data-block="by_region"] button.block-fold')!.click());
+const gone = () => !document.querySelector('[data-block], .status-pill, [data-slot="dashboard-kept"]');
+
+it.each([401, 403, 404])('clears the page when a row is refused with the dashboard (%i)', async (status) => {
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] button.block-fold'), 'the table');
+    server.detail = () => refusal(status);
+    server.dashboard = () => refusal(status);
+    await openRow();
+    await until(gone, 'the page cleared');
+    expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    expect(document.body.textContent).not.toMatch(/431,060|1,418,240/);
+    expect(runs()).toHaveLength(1);
+});
+
+it.each([200, 429, 500, 0])('keeps the page when only the row is gone, or nobody can tell (%i)', async (status) => {
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] button.block-fold'), 'the table');
+    server.detail = () => refusal(404);
+    server.dashboard = () => {
+        if (!status) {
+            throw new TypeError('Failed to fetch');
+        }
+        return status === 200 ? stored(3) : refusal(status);
+    };
+    await openRow();
+    await until(() => loads().length === 2, 'the question');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(gone()).toBe(false);
+    expect(document.body.textContent).toContain('$431,060');
+    expect(runs()).toHaveLength(1);
+});
+
+it('clears the figures when the dashboard, loaded again, may not be read any more', async () => {
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] button.block-fold'), 'the table');
+    // Another version's detail loads the dashboard again.
+    server.detail = () => ({ ...salesDetail, version: 4 });
+    server.dashboard = () => refusal(404);
+    await openRow();
+    await until(gone, 'the page cleared');
+    expect(document.body.textContent).not.toMatch(/431,060|1,418,240/);
+    // With access again, its button brings the dashboard back.
+    server.dashboard = () => stored(3);
+    act(() => [...document.querySelectorAll('button')].find((one) => one.textContent!.includes('Try again'))!.click());
+    await until(() => !!document.querySelector('[data-block="by_region"] button.block-fold'), 'the table again');
+});
+
+const table = () => document.querySelector('[data-block="by_region"] button.block-fold');
+const clickOn = (text: string) =>
+    act(() => [...document.querySelectorAll('button')].find((one) => one.textContent!.includes(text))!.click());
+/** An answer held back until the test gives it; `give` ends once the page has read it. */
+function hold() {
+    let release!: (response: Response) => void;
+    const answer = new Promise<Response>((resolve) => (release = resolve));
+    const give = (response: Response) =>
+        act(async () => {
+            const json = response.json.bind(response);
+            await new Promise<void>((read) => {
+                response.json = () => json().finally(read);
+                release(response);
+            });
+        });
+    return { answer, give };
+}
+/** Asks for something and holds its answer: what the page then waits for, and how that answers when it may be read. */
+const held: Record<string, () => Promise<{ give: (response: Response) => Promise<void>; well: () => Response }>> = {
+    async load() {
+        const { answer, give } = hold();
+        // Another version's detail loads the dashboard again.
+        server.detail = () => ({ ...salesDetail, version: 4 });
+        server.dashboard = () => answer;
+        const before = loads().length;
+        await openRow();
+        await until(() => loads().length === before + 1, 'the load');
+        return { give, well: () => Response.json(stored(3)) };
+    },
+    async question() {
+        const { answer, give } = hold();
+        server.detail = () => refusal(404);
+        server.dashboard = () => answer;
+        const before = loads().length;
+        await openRow();
+        await until(() => loads().length === before + 1, 'the question');
+        return { give, well: () => Response.json(stored(3)) };
+    },
+    async run() {
+        const { answer, give } = hold();
+        server.run = () => answer as never;
+        const before = runs().length;
+        clickOn('Refresh');
+        await until(() => runs().length === before + 1, 'the run');
+        return { give, well: () => Response.json(salesRun) };
+    },
+};
+/** The page finds out that access is lost, by a request made after those held. */
+async function loseAccess(by: string) {
+    if (by === 'run') {
+        server.detail = () => refusal(404);
+        server.dashboard = () => refusal(403);
+        await openRow();
+    } else {
+        server.run = () => refusal(403) as never;
+        clickOn('Refresh');
+    }
+    await until(gone, 'the page cleared');
+}
+
+it.each(['load', 'question', 'run'])('stays cleared when an older %s answers after access was lost', async (kind) => {
+    render('/dashboards/db1');
+    await until(() => !!table(), 'the table');
+    const { give, well } = await held[kind]!();
+    await loseAccess(kind);
+    const asked = requests.length;
+    await give(well());
+    expect(gone()).toBe(true);
+    expect(document.body.textContent).not.toMatch(/Acme sales|431,060|1,418,240/);
+    expect(requests).toHaveLength(asked);
+});
+
+it.each(['load', 'question', 'run'])('stays when an older %s is refused after access came back', async (kind) => {
+    render('/dashboards/db1');
+    await until(() => !!table(), 'the table');
+    const { give } = await held[kind]!();
+    await loseAccess(kind);
+    server.dashboard = () => stored(3);
+    server.run = () => salesRun;
+    clickOn('Try again');
+    await until(() => !!table(), 'the page back');
+    await give(refusal(403));
+    expect(gone()).toBe(false);
+    expect(document.body.textContent).toContain('$431,060');
+});
+
+it.each(['load first', 'question first'])('goes by the newer of a load and a question (%s)', async (order) => {
+    render('/dashboards/db1');
+    await until(() => !!table(), 'the table');
+    // The load is asked first and may be read; the question after it is refused.
+    const load = await held.load!();
+    server.run = () => salesRun;
+    const { answer, give } = hold();
+    server.detail = () => refusal(404);
+    server.dashboard = () => answer;
+    await act(async () =>
+        document.querySelectorAll<HTMLButtonElement>('[data-block="by_region"] button.block-fold')[1]!.click(),
+    );
+    await until(() => loads().length === 3, 'the question');
+    if (order === 'load first') {
+        await load.give(load.well());
+        expect(gone()).toBe(false);
+        await give(refusal(403));
+    } else {
+        await give(refusal(403));
+        expect(gone()).toBe(true);
+        await load.give(load.well());
+    }
+    expect(gone()).toBe(true);
+    expect(document.body.textContent).not.toContain('Acme sales');
 });
 
 it('asks a row’s detail with the settings its totals were run with', async () => {
@@ -869,6 +1031,18 @@ describe('sharing to a Space', () => {
         ]);
     });
 
+    it.each([
+        ['no_access', 'You can’t see all its data yourself, so we can’t say who else can.'],
+        ['shared_area', 'Some of its data is in a socio’s shared area, so we can’t say who else can read it.'],
+    ])('says why it can’t tell who reads the data (%s)', async (unknown, line) => {
+        server.audience = () => Response.json({ schema: 1, people: 12, unknown });
+        show(inSpaces(sales, reads));
+        await open();
+        await until(() => dialog()!.textContent.includes('11 people gain access'), 'the count');
+        expect(dialog()!.textContent).toContain(line);
+        expect(dialog()!.textContent).not.toContain('of them');
+    });
+
     it('picks the only Space there is, and says nobody gains access to a draft yet', async () => {
         show(inSpaces(sales, reads), { status: 'draft' });
         await open();
@@ -970,6 +1144,14 @@ describe('metrics whose nightly history stopped', () => {
         act(() => root.render(null));
         await opened([ORDERS, STOCK]);
         expect(notice()!.textContent).toContain('The nightly history of 2 metrics has stopped.');
+    });
+
+    it('doesn’t say it beside a figure from that history', async () => {
+        const { kpis } = salesRun.blocks;
+        const past = kpis!.status === 'ok' ? { ...kpis!, result: { ...kpis!.result, sampled: true as const } } : kpis!;
+        server.run = without('kpis', past);
+        await opened([ORDERS, STOCK]);
+        expect(notice()!.querySelector('p')!.textContent!.trim()).toBe('The nightly history of 2 metrics has stopped.');
     });
 
     it('doesn’t say it while the header says that something on the page is older', async () => {

@@ -351,6 +351,58 @@ it('runs the blocks of other sources when one source’s grant is revoked, and a
     expect(detail.body.answer).toMatchObject({ status: 'ok' });
 });
 
+it('counts a metric only over data the plugin reaches too, and fills it in for the page', async () => {
+    const { bound, own, alice } = await chartsWorld({ dashboards: true, metrics: true });
+    const names = { shared_total: bound, own_total: own };
+    for (const [metric, dataset] of Object.entries(names)) {
+        const definition = {
+            schema: 1,
+            metric,
+            label: `The ${metric}`,
+            meaning: 'For a test.',
+            kind: 'balance',
+            source: { dataset, table: 'events' },
+            measures: [{ name: 'total', op: 'count' }],
+            value: 'total',
+        };
+        const made = await alice('/metrics', 'POST', { definition });
+        expect(made.status, JSON.stringify(made.body)).toBe(201);
+    }
+    const definition = {
+        schema: 1,
+        title: 'Totals',
+        sources: {},
+        metrics: { shared_total: { version: 1 }, own_total: { version: 1 } },
+        layout: { rows: [{ blocks: ['shared_total', 'own_total'] }] },
+        blocks: Object.fromEntries(
+            Object.keys(names).map((metric) => [
+                metric,
+                { type: 'tiles', title: metric, query: { metric }, tiles: [{ measure: metric }] },
+            ]),
+        ),
+    };
+    const { status, body } = await query(alice, { kind: 'dashboard', definition });
+    expect(status).toBe(200);
+    expect(body.blocks).toMatchObject({
+        shared_total: { status: 'ok', result: { totals: { shared_total: 2 } } },
+        own_total: { status: 'no_access', source: 'own_total' },
+    });
+    expect(body.definition).toMatchObject({ blocks: { shared_total: { tiles: [{ label: 'The shared_total' }] } } });
+    expect(JSON.stringify(body)).not.toContain('The own_total');
+});
+
+it('answers a page without metrics as it always has, for plugins built before those', async () => {
+    const answers = [];
+    for (const metrics of [false, true]) {
+        const { bound, alice } = await chartsWorld({ dashboards: true, metrics });
+        const { status, body } = await query(alice, { kind: 'dashboard', definition: dashboard(bound) });
+        expect(status).toBe(200);
+        answers.push(Object.keys(body));
+    }
+    const parts = ['schema', 'params', 'timeZone', 'blocks', 'checks', 'at'];
+    expect(answers).toEqual([parts, parts]);
+});
+
 it('refuses a body out of shape, and anything but a session', async () => {
     const w = await chartsWorld();
     for (const body of [{}, { kind: 'sql', sql: 'SELECT 1' }, { ...spec(w.bound), extra: 1 }]) {

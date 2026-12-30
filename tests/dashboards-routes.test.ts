@@ -1763,8 +1763,8 @@ it('lets only its owner do either, and an owner who no longer edits the Space on
     expect(bobs.dashboard.canEdit).toBe(true);
     expect(bobs.dashboard).not.toHaveProperty('canReturnToDraft');
     expect(bobs.dashboard).not.toHaveProperty('canUnshare');
-    // An editor may ask who sees it: both of them. Bob can't read Alice's dataset, but he is the one asking.
-    expect(await json(f.bob(`/dashboards/${id}/audience`))).toEqual({ schema: 1, people: 2, withoutData: 0 });
+    // An editor may ask who sees it: both of them. Bob can't read Alice's dataset, so he isn't told who else can.
+    expect(await json(f.bob(`/dashboards/${id}/audience`))).toEqual({ schema: 1, people: 2, unknown: 'no_access' });
     expect(await json(f.alice(`/dashboards/${id}/audience`))).toEqual({ schema: 1, people: 2, withoutData: 1 });
     for (const move of ['draft', 'unshare']) {
         expect(await codeOf(f.bob(`/dashboards/${id}/${move}`, 'POST', { baseVersion: 2 }), 403)).toBe(
@@ -1972,12 +1972,12 @@ it('counts who would see a draft once published where it is, for the person who 
     expect(await codeOf(f.bob(ask('?as=published', live)), 403)).toBe('dashboards.forbidden');
 });
 
-it('counts only others who can’t read the data, never the person asking', async () => {
+it('says how many can’t read the data only to someone who can', async () => {
     const f = await fixture();
     await f.workspace.spaceAccess.setRole(f.spaceId, 'alice', 'bob', 'editor');
     f.workspace.recordUser({ id: 'carol', name: 'Carol', role: 'member' });
     // The blocks over Alice's dataset were removed and its source was left: Bob, who can't read it, may still
-    // publish and share his dashboard. Alice reads it, and Carol doesn't.
+    // publish and share his dashboard, but isn't told how many others lack it, nor that none do.
     const id = await makeDraft(f, {
         schema: 1,
         title: 'Notes',
@@ -1986,7 +1986,7 @@ it('counts only others who can’t read the data, never the person asking', asyn
         blocks: { note: { type: 'text', title: 'Note', markdown: 'Nothing here reads it.' } },
     });
     f.db.prepare(`UPDATE dashboards SET ownerUserId='bob' WHERE id=?`).run(id);
-    const others = { schema: 1, people: 3, withoutData: 1 };
+    const others = { schema: 1, people: 3, unknown: 'no_access' };
     const alone = { schema: 1, people: 1, withoutData: 0 };
     const ask = (query = '') => json(f.bob(`/dashboards/${id}/audience${query}`));
     expect(await ask()).toEqual(alone);
@@ -1997,6 +1997,24 @@ it('counts only others who can’t read the data, never the person asking', asyn
     await json(f.bob(`/dashboards/${id}/draft`, 'POST', { baseVersion: 3 }));
     expect(await ask()).toEqual(alone);
     expect(await ask('?as=published')).toEqual(others);
+    // Alice reads it: she is told that Bob and Carol don't.
+    f.db.prepare(`UPDATE dashboards SET ownerUserId='alice' WHERE id=?`).run(id);
+    const alices = await json(f.alice(`/dashboards/${id}/audience?as=published`));
+    expect(alices).toEqual({ schema: 1, people: 3, withoutData: 2 });
+});
+
+it('never says how many can’t read a socio’s shared area, whoever asks', async () => {
+    const f = await fixture();
+    const id = await shared(f);
+    const ask = (query = '') => json(f.alice(`/dashboards/${id}/audience${query}`));
+    expect(await ask()).toEqual({ schema: 1, people: 2, withoutData: 1 });
+    const owner = `socio:${f.workspace.dots()[0]!.id}`;
+    f.db.prepare('UPDATE data_datasets SET ownerUserId=? WHERE id=?').run(owner, f.dataset.id);
+    // Alice reads it, as an admin (`no_access` otherwise), but nobody can look up who else used the socio.
+    expect(await ask()).toEqual({ schema: 1, people: 2, unknown: 'shared_area' });
+    // With nobody else to speak of, there is nothing to hold back.
+    await json(f.alice(`/dashboards/${id}/draft`, 'POST', { baseVersion: 2 }));
+    expect(await ask()).toEqual({ schema: 1, people: 1, withoutData: 0 });
 });
 
 /** Every definition stored of a dashboard: the current one, then its versions, newest first. */

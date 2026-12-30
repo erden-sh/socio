@@ -711,10 +711,35 @@ it.each(['the run fails', 'the stream breaks'])('leaves nothing "thinking" in th
     await until(() => !!stream, 'the run');
     await act(async () => send({ type: 'REASONING_MESSAGE_CONTENT', messageId: 'r', delta: 'Hm.' }));
     await until(() => !!trace()?.hasAttribute('data-streaming'), 'the thinking');
+    // Held at its end while it works, however late the trace itself is drawn.
+    const held = () => find('[data-slot="home-say-trace"]')!.classList.contains('flex-col-reverse');
+    expect(held()).toBe(true);
     await act(async () =>
         how === 'the run fails' ? send({ type: 'RUN_ERROR' }) : stream.error(new Error('connection lost')),
     );
     await until(() => answer().includes('That didn’t work.'), 'the failure');
     expect(trace()).not.toBeNull();
     expect(trace()!.hasAttribute('data-streaming')).toBe(false);
+    expect(held()).toBe(false);
+});
+
+it('keeps Keep and Undo outside what scrolls in the box over the canvas', async () => {
+    events = [
+        { type: 'TOOL_CALL_START', toolCallId: 'c1', toolCallName: 'arrange_home' },
+        {
+            type: 'TOOL_CALL_RESULT',
+            toolCallId: 'c1',
+            content: JSON.stringify({ operations: [{ op: 'remove', place: 'link-0' }] }),
+        },
+    ];
+    await canvasWith([{ x: 0, y: 0, w: 200, h: 200 }]);
+    await tell('hide what is coming up');
+    await until(() => !!find('[data-slot="home-say"] [data-action="keep"]'), 'the proposal');
+    await until(() => !!find('[data-slot="home-say-trace"]'), 'its steps');
+    for (const action of ['keep', 'undo']) {
+        let node = find(`[data-slot="home-say"] [data-action="${action}"]`)!.parentElement;
+        for (; node && node.dataset.slot !== 'home-say'; node = node.parentElement) {
+            expect(node.className).not.toContain('overflow-y-auto');
+        }
+    }
 });
