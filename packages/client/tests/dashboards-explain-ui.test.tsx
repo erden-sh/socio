@@ -597,6 +597,9 @@ it('tells who can’t read the data what it means and whom to ask', async () => 
     const text = panel()!.textContent!;
     const refused = 'You don’t have access to the data behind this figure, so the figure and its formula aren’t shown.';
     expect(text).toContain(`${refused} Bob defined it; ask them about access.What Net sales means.`);
+    // Neither the tabs nor what is in them: no rows are asked for, and no definition is there.
+    expect(panel()!.querySelectorAll('[role="tablist"], [role="tab"], table, pre')).toHaveLength(0);
+    expect(asked.filter(({ path }) => path.endsWith('/explain/rows'))).toEqual([]);
     // A ratio's two parts the same way, each with its own owner and version.
     const parts = [...panel()!.querySelectorAll('section')].map((section) => section.textContent);
     expect(parts).toEqual([
