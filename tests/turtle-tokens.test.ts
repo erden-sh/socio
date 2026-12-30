@@ -2,6 +2,7 @@
 import { expect, it } from 'vitest';
 
 import { erdenExample } from '@socio/shared/erden/example';
+import { codeLines } from '@socio/shared/text/code-lines';
 import { turtleTokens } from '@socio/shared/text/turtle-tokens';
 
 const kinds = (text: string) =>
@@ -60,4 +61,18 @@ it('keeps the text whole, Turtle or not, however long', () => {
                 .join(''),
         ).toBe(text);
     }
+});
+
+it('gives a line for each line, however it ends, with what spans several on each', () => {
+    const lines = (text: string) =>
+        codeLines(text, turtleTokens).map((line) => line.map(({ kind, text: piece }) => `${kind} ${piece}`));
+    expect(lines(':a :b """one\r\ntwo""" .\n\n# end\n')).toEqual([
+        ['key :a', 'space  ', 'key :b', 'space  ', 'string """one'],
+        ['string two"""', 'space  ', 'mark .'],
+        [],
+        ['mark # end'],
+    ]);
+    // A long text shows plain.
+    const long = `:a :b "${'x'.repeat(64 * 1024)}"\n.`;
+    expect(codeLines(long, turtleTokens).map((line) => line.map(({ kind }) => kind))).toEqual([['plain'], ['plain']]);
 });

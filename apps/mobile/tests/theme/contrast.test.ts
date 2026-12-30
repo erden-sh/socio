@@ -91,6 +91,10 @@ for (const scheme of SCHEMES) {
         token('chat-link', surface, WORDS);
     }
     token('paused-banner-foreground', 'paused-banner', WORDS);
+    // Code, on the page (screens/erden-file.tsx).
+    for (const color of ['status-info', 'status-passed', 'status-warning']) {
+        token(color, 'screen', WORDS);
+    }
 
     // The banners (src/ui/banner.tsx), each over the screen and a sheet: info's
     // words and muted icon on muted/60, error's destructive words on

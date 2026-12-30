@@ -6,6 +6,7 @@ import type { ErdenProject, ErdenProjectSummary, ErdenProjectWords, ErdenWords }
 
 import { dropKeptErden, LAST_SCREEN_KEY } from '../../src/shell/last-screen';
 import type { BoundedItem, BoundedItemState } from '../../src/sync/bounded-kind';
+import { colorsOf } from '../../src/theme/theme';
 
 // The Erden screens rendered over copies the test holds: a word is read in order (its name, what it
 // means, its rules, then the others), a link says where it leads, scrolls there and takes a screen
@@ -20,6 +21,8 @@ const spies = vi.hoisted(() => ({
     bar: vi.fn(),
     listed: vi.fn(),
     inset: vi.fn(),
+    copied: vi.fn(async (_: string) => true),
+    announced: vi.fn(),
     kept: vi.fn(),
 }));
 let language = 'en-US';
@@ -38,6 +41,7 @@ const { hosts } = await vi.hoisted(async () => {
 vi.mock('react-native', () => ({
     ...hosts('Pressable'),
     View: 'View',
+    useWindowDimensions: () => ({ fontScale: 1 }),
     AccessibilityInfo: { sendAccessibilityEvent: spies.focused },
     Platform: { OS: 'ios' },
 }));
@@ -48,6 +52,7 @@ vi.mock('@legendapp/list/react-native', () => ({
         ref: never;
         data: readonly unknown[];
         ListHeaderComponent: ReactNode;
+        ListFooterComponent: ReactNode;
         renderItem: (row: { item: unknown }) => ReactNode;
     }) => {
         spies.listed(props);
@@ -64,15 +69,20 @@ vi.mock('@legendapp/list/react-native', () => ({
             null,
             props.ListHeaderComponent,
             props.data.map((item, index) => h(Fragment, { key: index }, props.renderItem({ item }))),
+            props.ListFooterComponent,
         );
     },
 }));
 vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ dispatch: spies.dispatched }) }));
 vi.mock('../../src/ui', () => ({
-    ...hosts('AppSymbol', 'Banner', 'GroupedCard', 'Screen', 'Text'),
+    ...hosts('AppSymbol', 'Banner', 'GroupedCard', 'Screen', 'SegmentedControl', 'Text'),
     usePullToRefresh: () => null,
 }));
 vi.mock('../../src/ui/empty-state', () => ({ ...hosts('EmptyState'), useWayBack: () => null }));
+vi.mock('../../src/ui/announce', () => ({ announce: spies.announced }));
+vi.mock('../../src/theme/scheme', () => ({ useColors: () => colorsOf('light') }));
+vi.mock('../../src/screens/action-menu', () => hosts('ActionMenu'));
+vi.mock('expo-clipboard', () => ({ setStringAsync: spies.copied }));
 vi.mock('../../src/ui/use-announcement', () => ({ useAnnouncement: () => {} }));
 vi.mock('../../src/screens/shell-parts', () => ({
     ...hosts('ListRow', 'PageIntro', 'Section', 'StatusBanners'),
@@ -145,6 +155,8 @@ function held<T>(state: Partial<BoundedItemState<T>> = {}) {
 
 const READ_AT = Date.UTC(2026, 11, 30, 15);
 const read = <T>(value: T) => held<T>({ value, fetchedAt: READ_AT });
+const SHOP =
+    '@prefix shop: <https://example.com/shop#> .\n\nshop:Customer a shop:Person ;\n    shop:says """two\nlines""" .\n';
 const project = (over: Partial<ErdenProject> = {}): ErdenProject => ({
     id: 'p1',
     name: 'Shop words',
@@ -155,7 +167,7 @@ const project = (over: Partial<ErdenProject> = {}): ErdenProject => ({
     updatedAt: READ_AT,
     archivedAt: null,
     canEdit: false,
-    files: {},
+    files: { 'shop.shapes.ttl': '# Rules', 'shop.ttl': SHOP },
     ...over,
 });
 const WORDS: ErdenWords = {
@@ -368,10 +380,92 @@ describe('a project', () => {
         expect(line('e')).toEqual([['customer', 'e']]);
     });
 
+    it('shows the files one at a time, the words first, their lines numbered and in the web’s colors', () => {
+        copies = { project: () => read(project()), words: () => read(said(WORDS)) };
+        openProject();
+        expect(byId('erden-file')).toHaveLength(0);
+        act(() => byId('erden-parts')[0]!.props.onSelect('files'));
+        const [picker] = byId('erden-file');
+        expect(picker!.props.label).toBe('shop.ttl, What words mean');
+        expect(picker!.props.request.actions).toEqual([
+            { name: 'shop.ttl', label: 'shop.ttl', checked: true },
+            { name: 'shop.shapes.ttl', label: 'shop.shapes.ttl', checked: false },
+        ]);
+        const line = (number: number) => byId(`erden-line-${number}`)[0]!;
+        expect([1, 2, 3, 4, 5].map((number) => textOf(line(number)))).toEqual(
+            SHOP.trimEnd()
+                .split('\n')
+                .map((text, i) => `${i + 1}${text}`),
+        );
+        // Only the text is read aloud, without its number; an empty line isn't.
+        expect(heard(line(3))).toEqual(['shop:Customer a shop:Person ;']);
+        expect(line(2).findAll((node) => node.props.accessible === false).length).toBeGreaterThan(0);
+        const { colors } = { colors: colorsOf('light') };
+        const inks = (number: number) =>
+            line(number)
+                .findAll((node) => String(node.type) === 'Text' && node.props.style?.color !== undefined)
+                .map((node) => [textOf(node), node.props.style.color]);
+        expect(inks(3)).toEqual([
+            ['shop:Customer', colors['status-info']],
+            ['a', colors['status-warning']],
+            ['shop:Person', colors['status-info']],
+        ]);
+        expect(inks(5)).toEqual([['lines"""', colors['status-passed']]]);
+        expect(textOf(byId('erden-address')[0]!)).toBe('Its words are under https://example.com/shop#');
+
+        act(() => picker!.props.request.onAction('shop.shapes.ttl'));
+        expect(byId('erden-file')[0]!.props.label).toBe('shop.shapes.ttl, Rules');
+        expect(textOf(line(1))).toBe('1# Rules');
+        expect(byId('erden-line-2')).toHaveLength(0);
+    });
+
+    it('copies the file that shows from the bar’s menu, for whoever reads', async () => {
+        copies = { project: () => read(project()), words: () => read(said(WORDS)) };
+        openProject();
+        expect(spies.bar.mock.lastCall![0].right).toEqual([]);
+        act(() => byId('erden-parts')[0]!.props.onSelect('files'));
+        const { menu } = spies.bar.mock.lastCall![0].right[0];
+        expect(menu.actions).toMatchObject([{ label: 'Copy file' }]);
+        await act(async () => menu.onAction('copy'));
+        expect(spies.copied).toHaveBeenCalledWith(SHOP);
+        expect(spies.announced).toHaveBeenLastCalledWith('Copied');
+        spies.copied.mockRejectedValueOnce(new Error('no clipboard'));
+        await act(async () => menu.onAction('copy'));
+        expect(spies.announced).toHaveBeenLastCalledWith('Couldn’t copy');
+    });
+
+    it('opens a file from the words, and says when a project has none', () => {
+        const words = {
+            ...WORDS,
+            rest: true,
+            words: [{ ...WORDS.words[0]!, also: [{ file: 'shop.shapes.ttl', labels: [], meanings: [] }] }],
+        };
+        copies = { project: () => read(project()), words: () => read(said(words)) };
+        openProject();
+        const link = (label: string) =>
+            tree().find((node) => String(node.type) === 'Pressable' && node.props.accessibilityLabel === label);
+        expect(link('Also defined in shop.shapes.ttl').props).toMatchObject({
+            accessibilityRole: 'link',
+            accessibilityHint: 'Opens the file',
+        });
+        act(() => link('Also defined in shop.shapes.ttl').props.onPress());
+        expect(byId('erden-file')[0]!.props.label).toBe('shop.shapes.ttl, Rules');
+        act(() => byId('erden-parts')[0]!.props.onSelect('words'));
+        act(() => link('There is more in the files.').props.onPress());
+        expect(byId('erden-file')[0]!.props.label).toBe('shop.ttl, What words mean');
+        act(() => renderer!.unmount());
+
+        copies = { project: () => read(project({ files: {} })), words: () => read(said({ ...WORDS, words: [] })) };
+        openProject();
+        expect(byId('erden-no-files')).toHaveLength(1);
+        expect(byId('erden-parts')).toHaveLength(0);
+    });
+
     it('says when the words take too long, couldn’t be read, or the project is gone, and reads again', async () => {
         copies = { project: () => read(project()), words: () => read(said(null)) };
         openProject();
-        expect(byId('erden-words-too-long')).toHaveLength(1);
+        expect(textOf(byId('erden-words-too-long')[0]!)).toMatch(/Here are its files\.$/);
+        expect(byId('erden-line-1')).toHaveLength(1);
         act(() => renderer!.unmount());
 
         const unread = held<ErdenProjectWords>({ failed: true });
