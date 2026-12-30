@@ -225,7 +225,7 @@
         min-height: 44px;
     }
 }
-/* The JSON editor's colors (code-theme.ts). */
+/* The JSON editor's colors (lib/code-editor/theme.ts). */
 .explain-code [data-token='key'] {
     color: var(--status-info);
 }
