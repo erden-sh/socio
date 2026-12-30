@@ -112,6 +112,8 @@ export interface SpecRunSources {
         scheduled?: ScheduledReads,
         /** Its place in the engine's line. */
         turn?: Turn,
+        /** As `query`'s. */
+        caps?: ReadCaps,
     ): Promise<QueryResult & { datasetId: string }>;
 }
 
@@ -142,7 +144,7 @@ export interface SpecRunOptions {
 
 /** A spec that didn't check: every problem, with its path. */
 /** What `EveryGroup` may read: its groups, and with two groupings each one's totals and the whole's. */
-const capsOf = ({ most }: EveryGroup): ReadCaps => ({ maxRows: 3 * most + 1, maxBytes: 4 * 1024 * 1024 });
+const capsOf = ({ most }: EveryGroup): ReadCaps => ({ maxRows: 3 * most + 1, maxBytes: 8 * 1024 * 1024 });
 
 export interface SpecRunRefusal {
     ok: false;
@@ -623,6 +625,7 @@ export class SpecRunner {
                       plugin,
                       scheduled || undefined,
                       turn,
+                      caps,
                   )
                 : this.sources.query(
                       reader.kind === 'dot'

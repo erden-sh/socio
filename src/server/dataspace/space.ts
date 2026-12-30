@@ -5708,6 +5708,7 @@ export class DataSpace implements DataSpaceShape {
         plugin?: string,
         scheduled?: ScheduledReads,
         turn?: Turn,
+        own?: ReadCaps,
     ): Promise<QueryResult & { dataset: string; datasetId: string }> {
         let actor: Extract<DataActor, { kind: 'user' | 'dot' }>;
         let row: DatasetRow;
@@ -5736,7 +5737,7 @@ export class DataSpace implements DataSpaceShape {
             }
             // A scheduled read never waits, before people's or past its own time: it is tried again later.
             const place: Turn | undefined = turn ?? (scheduled ? { of: 'schedule', asks: 'schedule' } : undefined);
-            const result = await this.runAnalyticsQuery(row, sql, params, undefined, true, place);
+            const result = await this.runAnalyticsQuery(row, sql, params, undefined, true, place, own);
             this.auditRead(actor, 'analytics_query', {
                 datasetId: row.id,
                 target: row.name,
@@ -5804,6 +5805,8 @@ export class DataSpace implements DataSpaceShape {
         maxRows?: number,
         numbersAsDouble = false,
         turn?: Turn,
+        /** As `query`'s. */
+        own?: ReadCaps,
     ) {
         const limits = this.limits;
         return this.analytics.run<QueryResult>(
@@ -5813,8 +5816,9 @@ export class DataSpace implements DataSpaceShape {
                 sql,
                 params,
                 ...(numbersAsDouble ? { numbersAsDouble } : {}),
-                maxRows: Math.min(maxRows ?? limits.analyticsQueryMaxRows, limits.analyticsQueryMaxRows),
-                maxBytes: limits.analyticsQueryMaxBytes,
+                maxRows:
+                    own?.maxRows ?? Math.min(maxRows ?? limits.analyticsQueryMaxRows, limits.analyticsQueryMaxRows),
+                maxBytes: own?.maxBytes ?? limits.analyticsQueryMaxBytes,
                 joinMaxRows: limits.analyticsJoinMaxRows,
                 joinMaxBytes: limits.analyticsJoinMaxBytes,
                 timeoutMs: limits.analyticsQueryTimeoutMs,

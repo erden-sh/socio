@@ -18,7 +18,7 @@ import { expect } from 'vitest';
 import { WORKSPACE_OWNER_ID, type ColumnType } from '@socio/shared/data-types';
 import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
-import type { FigureMeasures, FirstGroups } from '@socio/shared/dataset-query/spec';
+import type { EveryGroup, FigureMeasures, FirstGroups } from '@socio/shared/dataset-query/spec';
 
 import { sqliteApprovals } from '../../src/server/approvals/services.js';
 import type { StageAnswer } from '../../src/server/dataspace/analytics/ipc.js';
@@ -187,8 +187,8 @@ function finish(
         detailFor: (userId, id) => space.detailFor(userId, id),
         datasetVersion: (userId, id) => space.datasetVersion(userId, id),
         specPeople: () => space.specPeople(),
-        query: (actor, id, sql, params) =>
-            alsoReadable(params, sql, (text, bound) => space.query(actor, id, text, bound)),
+        query: (actor, id, sql, params, ...more) =>
+            alsoReadable(params, sql, (text, bound) => space.query(actor, id, text, bound, ...more)),
         socioReach: (socio, id) => space.socioReach(socio, id),
         specAnalyticsQuery: (who, id, sql, params, ...more) =>
             alsoReadable(params, sql, (text, bound) => space.specAnalyticsQuery(who, id, text, bound, ...more)),
@@ -209,7 +209,7 @@ function finish(
             zeroFilled?: readonly string[];
             figure?: FigureMeasures;
             /** Only the first groups (`CompileInput.first`). */
-            first?: FirstGroups;
+            first?: FirstGroups | EveryGroup;
         } = {},
     ) => {
         const answer = await runner.run(
