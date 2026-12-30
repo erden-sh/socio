@@ -3,6 +3,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { DashboardRunResponse } from '@socio/shared/dashboards/api';
+import { tableRowKey } from '@socio/shared/dashboards/blocks';
 import { readDashboardDefinition, type ReadDefinition } from '@socio/shared/dashboards/definition';
 import { salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
 import type { result } from '@socio/shared/dashboards/fixtures';
@@ -489,6 +490,33 @@ describe('unverified figures, rendered', () => {
             );
         });
 
+        it('opens how the tapped column is worked out, never several values together, nor without metrics', () => {
+            const plain = chartOf('by_month');
+            const { chart } = plain;
+            const [first, ...rest] = chart!.columns;
+            const columns = [{ ...first!, asks: null }, ...rest];
+            const view = { ...plain, explains: ['net'], chart: { ...chart!, columns } };
+            const asked = vi.spyOn(actions, 'explain');
+            const renderer = render(view);
+            layOut(renderer);
+            const button = () =>
+                renderer.root.find((node) => node.props.testID === 'dashboard-chart-by_month-explain').props;
+            expect(button().disabled).toBe(true);
+            tap(renderer, view, 0);
+            expect(button().disabled).toBe(true);
+            tap(renderer, view, 2);
+            expect(button().disabled).toBe(false);
+            act(() => button().onPress());
+            expect(asked.mock.calls).toEqual([
+                ['by_month', 'net', { ...columns[2]!.asks, title: 'Mar 2026', key: '["2026-03-01"]' }],
+            ]);
+            asked.mockRestore();
+            const without = render(plain);
+            layOut(without);
+            tap(without, plain, 2);
+            expect(ids(without)).not.toContain('dashboard-chart-by_month-explain');
+        });
+
         it('moves along the columns by a screen reader’s swipes, each said with its figures', () => {
             const view = chartOf('by_month');
             const renderer = render(view);
@@ -733,7 +761,7 @@ describe('figures at the reader’s text size', () => {
         },
     });
     const tiles = (values: string[], explain: string | null = null) => {
-        const base = { name: 'kpis', title: 'T', description: null, kept: null, dates: null };
+        const base = { name: 'kpis', title: 'T', description: null, kept: null, dates: null, explains: [] };
         const shown = values.map((value) => tile(value, explain));
         const renderer = render({ ...base, kind: 'tiles', state: null, tiles: shown, recorded: [] } as never);
         layOut(renderer, 'dashboard-tiles-kpis');
@@ -792,7 +820,15 @@ describe('figures at the reader’s text size', () => {
                 rows: [row('October 2026', '$123,500', { open: true, detail })],
             },
         };
-        const base = { name: 't', title: 'T', description: null, kept: null, dates: null, unverified: false };
+        const base = {
+            name: 't',
+            title: 'T',
+            description: null,
+            kept: null,
+            dates: null,
+            unverified: false,
+            explains: [],
+        };
         const renderer = render({ ...base, kind: 'table', state: null, table } as never);
         layOut(renderer, 'dashboard-table-t');
         return renderer;
@@ -819,7 +855,7 @@ describe('figures at the reader’s text size', () => {
             const rows = [row('Midwest', { unverified: true, ...(opens ? { open: true, detail } : {}) }), row('West')];
             const table = { label: 'Region', columns, rows, total: cells, excluded: cells, truncated: null, opens };
             const base = { name: 't', title: 'T', description: null, kept: null, dates: null, unverified: false };
-            const view = { ...base, kind: 'table', state: null, table: { ...table, recorded: [] } };
+            const view = { ...base, kind: 'table', state: null, explains: [], table: { ...table, recorded: [] } };
             const renderer = render(view as never);
             layOut(renderer, 'dashboard-table-t');
             // The name that stays in place is drawn over the figures in the one that scrolls alone.
@@ -845,6 +881,9 @@ describe('figures at the reader’s text size', () => {
             for (const id of ['dashboard-row-t-October 2026-label', 'dashboard-detail-t-Front-label']) {
                 expect(hosts(renderer, id)[0]!.props.numberOfLines).toBe(lines);
             }
+            // Its arrow is as tall as the name.
+            const arrow = renderer.root.find((node) => node.props.name === 'chevron-down');
+            expect(arrow.props.size).toBe(Math.round(14 * scale));
         }
     });
 
@@ -865,6 +904,66 @@ describe('figures at the reader’s text size', () => {
             // It moves with the scroll, as the names do.
             expect(transform).toEqual([{ translateX: expect.anything() }]);
         }
+    });
+
+    /** The sales table with the first row open, its last row several values together. */
+    const explained = (opens: boolean, explains = ['net']) => {
+        const data = { ...regions, rows: regions.rows.map((row, i, all) => (i < all.length - 1 ? row : other(row))) };
+        const blocks = { ...run.blocks, by_region: { status: 'ok' as const, result: data } };
+        const key = tableRowKey(data, data.rows[0]!, 'region');
+        const open = { by_region: [key] };
+        const input = { definition, run: { ...run, blocks }, failed: null, open, details: {}, now: Date.now() };
+        const view = dashboardBlocks(input).find((one) => one.name === 'by_region')!;
+        if (view.kind !== 'table') {
+            throw new Error('Not a table.');
+        }
+        const rows = view.table!.rows.map((row) => (opens ? row : { ...row, open: false, detail: null }));
+        const renderer = render({ ...view, explains, table: { ...view.table!, opens, rows } });
+        layOut(renderer, 'dashboard-table-by_region');
+        return { renderer, rows, id: (i: number) => `dashboard-row-by_region-${rows[i]!.key}` };
+    };
+    const other = (row: (typeof regions.rows)[number]) => ({
+        ...{ ...row, values: { ...row.values, region: null } },
+        other: true as const,
+    });
+    const marks = (renderer: ReactTestRenderer) =>
+        renderer.root.findAll((node) => (node.type as unknown) === 'AppSymbol' && node.props.name === 'calculator');
+
+    it('links an opened row to how it is worked out, within the card, whatever is in it yet', () => {
+        const asked = vi.spyOn(actions, 'explain');
+        const { renderer, rows, id } = explained(true);
+        // Its detail still loads.
+        const link = hosts(renderer, `${id(0)}-explain`)[0]!;
+        act(() => link.props.onPress());
+        expect(asked.mock.calls).toEqual([['by_region', 'net', rows[0]!.asks]]);
+        expect(rows[0]!.asks).toMatchObject({ key: rows[0]!.key, title: rows[0]!.label });
+        expect(hosts(renderer, 'dashboard-detail-note')).toHaveLength(2);
+        expect(hosts(renderer, `${id(1)}-explain`)).toEqual([]);
+        expect(marks(renderer)).toHaveLength(1);
+        expect(link.props.accessibilityLabel).toContain(rows[0]!.asks!.title);
+        asked.mockRestore();
+        expect(hosts(explained(true, []).renderer, `${id(0)}-explain`)).toEqual([]);
+    });
+
+    it.each([1, 3.1])('opens it by a tap on a row that doesn’t open, never several values, at %s times', (scale) => {
+        phone.fontScale = scale;
+        const asked = vi.spyOn(actions, 'explain');
+        const { renderer, rows, id } = explained(false);
+        const pressable = (i: number) =>
+            hosts(renderer, id(i)).filter((node) => (node.type as unknown) === 'Pressable')[0];
+        act(() => pressable(1)!.props.onPress());
+        expect(asked.mock.calls).toEqual([['by_region', 'net', rows[1]!.asks]]);
+        expect(pressable(rows.length - 1)).toBeUndefined();
+        // Each is said once, its name first, whether a tap opens it or not.
+        const said = spokenRows(renderer).slice(1, 1 + rows.length);
+        expect(said.map((row, i) => row.startsWith(`${rows[i]!.label}, `))).toEqual(rows.map(() => true));
+        expect(pressable(1)!.props.accessibilityLabel).toBe(said[1]);
+        expect(marks(renderer).map(({ props }) => props.size)).toEqual(rows.slice(1).map(() => Math.round(14 * scale)));
+        asked.mockRestore();
+        // Without metrics nothing reacts to a tap.
+        const plain = explained(false, []).renderer;
+        expect(marks(plain)).toEqual([]);
+        expect(plain.root.findAll((node) => (node.type as unknown) === 'Pressable')).toEqual([]);
     });
 
     it('shades nothing on a table that shows whole, and lights a pressed row up whole or not at all', () => {

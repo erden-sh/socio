@@ -69,6 +69,25 @@ beforeEach(() => {
                 : [...projects, project('p-new', body.name, { namespace: body.namespace })];
             return Response.json({ id: 'p-new' });
         }
+        const [, one] = /projects\/([^/?]+)$/.exec(url) ?? [];
+        const its = projects.find(({ id }) => id === one);
+        if (its && init?.method === 'PUT') {
+            // All of it: files sent along would replace or remove someone's.
+            const body = JSON.parse(String(init.body)) as { baseRevision: number; name: string };
+            const { baseRevision, name } = body;
+            sent.push({ path: url, body });
+            if (refusal) {
+                return Response.json(refusal.body, { status: refusal.status });
+            }
+            if (baseRevision !== its.revision) {
+                return Response.json({ error: 'Someone changed it.', code: 'erden.conflict' }, { status: 409 });
+            }
+            projects = projects.map((p) => (p === its ? { ...p, name, revision: p.revision + 1 } : p));
+            return Response.json({});
+        }
+        if (its) {
+            return Response.json(its);
+        }
         if (unread) {
             return Response.json({ error: 'Down.' }, { status: 503 });
         }
@@ -179,6 +198,76 @@ it('keeps what was written when an address can’t be used or the server refuses
     await click('Create project');
     expect(document.querySelector('[role="alert"]')!.textContent).toContain('100 projects');
     expect(fields()[0]!.value).toBe('Words');
+});
+
+const renameField = () => document.querySelector<HTMLInputElement>('[data-slot="erden-rename-dialog"] input');
+/** Someone else's save of the project, while a window is open here. */
+const meanwhile = (over: Partial<ErdenProjectSummary>) => {
+    projects = projects.map((p) => (p.id === 'p-acme' ? { ...p, revision: p.revision + 1, ...over } : p));
+};
+
+it('renames a project, also on top of a change to its files', async () => {
+    await show('admin');
+    await choose('Actions for Acme customers', 'Rename');
+    expect(renameField()!.value).toBe('Acme customers');
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain(
+        'Links to it and the address of its words stay the same.',
+    );
+    meanwhile({});
+    await type(renameField()!, '  Who our customers are ');
+    await click('Rename');
+    expect(sent.map(({ body }) => body)).toEqual([
+        { baseRevision: 3, name: 'Who our customers are' },
+        { baseRevision: 4, name: 'Who our customers are' },
+    ]);
+    expect(renameField()).toBeNull();
+    expect(names('erden-projects')).toEqual(['Sales words', 'Who our customers are']);
+    await act(() => new Promise((done) => setTimeout(done)));
+    expect(document.activeElement).toBe(button('Actions for Who our customers are'));
+});
+
+it('writes nothing over someone else’s new name until the person has seen it', async () => {
+    await show('admin');
+    await choose('Actions for Acme customers', 'Rename');
+    meanwhile({ name: 'Buyers' });
+    await type(renameField()!, 'Customers');
+    await click('Rename');
+    expect(sent).toHaveLength(1);
+    expect(document.querySelector('[role="alert"]')!.textContent).toMatch(/^Someone renamed this project to “Buyers”/);
+    expect(renameField()!.value).toBe('Customers');
+    expect(names('erden-projects')).toEqual(['Buyers', 'Sales words']);
+    await click('Rename');
+    expect(sent.at(-1)!.body).toEqual({ baseRevision: 4, name: 'Customers' });
+    expect(names('erden-projects')).toEqual(['Customers', 'Sales words']);
+});
+
+it('says what a name needs, that another project has it, and why a rename failed', async () => {
+    await show('admin');
+    await choose('Actions for Acme customers', 'Rename');
+    const hint = () => document.querySelector('[data-slot="erden-rename-dialog"] [role="status"]')!.textContent;
+    expect(hint()).toBe('');
+    await type(renameField()!, '  ');
+    expect(hint()).toBe('A project needs a name.');
+    expect(button('Rename')!.disabled).toBe(true);
+    await type(renameField()!, 'old WORDS');
+    expect(hint()).toBe('Another project is called “old WORDS” too. You can still use the name.');
+    refusal = { status: 409, body: { error: 'This project is archived. Restore it first.', code: 'erden.archived' } };
+    await click('Rename');
+    expect(document.querySelector('[role="alert"]')!.textContent).toBe('This project is archived. Restore it first.');
+    expect(renameField()!.value).toBe('old WORDS');
+    refusal = undefined;
+    await click('Rename');
+    expect(names('erden-projects')).toEqual(['old WORDS', 'Sales words']);
+    // The same name again asks for nothing. An archived project is restored first.
+    await choose('Actions for old WORDS', 'Rename');
+    const before = sent.length;
+    await click('Rename');
+    expect(sent).toHaveLength(before);
+    expect(renameField()).toBeNull();
+    await act(async () => {
+        button('Actions for Old words')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+    });
+    expect([...document.querySelectorAll('[role="menuitem"]')].map((i) => i.textContent)).toEqual(['Restore']);
 });
 
 it('archives and restores a project, and says why it couldn’t', async () => {
