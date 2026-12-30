@@ -1,10 +1,10 @@
-import { ExternalLink } from 'lucide-react';
+import { ExternalLink, Plus } from 'lucide-react';
 import { Suspense, useEffect, useId, useState, type ReactNode } from 'react';
 import { Link, useSearchParams, type To } from 'react-router';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
 import type { SpecProblem } from '@socio/shared/dataset-query/spec';
-import { ERDEN_SHAPES_SUFFIX, erdenFilesInOrder, type ErdenProject } from '@socio/shared/erden/api';
+import { ERDEN_FILE_NAME, ERDEN_SHAPES_SUFFIX, erdenFilesInOrder, type ErdenProject } from '@socio/shared/erden/api';
 import { dateTimeFormat, listFormat } from '@socio/shared/locale';
 import { MODULE_IDS } from '@socio/shared/modules';
 
@@ -15,7 +15,7 @@ import { LocalTime } from '../../lib/local-time';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
-import { drafted, draftKind, withDraft, type Drafts } from './edits';
+import { drafted, draftKind, startOf, withDraft, type Drafts } from './edits';
 import { saveProject, type SaveAnswer, type Theirs } from './save-project';
 import { TurtleEditor } from './turtle-editor';
 
@@ -29,6 +29,7 @@ import {
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 
@@ -75,6 +76,7 @@ export function ProjectEditor({
     const [busy, setBusy] = useState(false);
     /** Counts the texts that came from outside the editor: each opens it anew. */
     const [opened, setOpened] = useState(0);
+    const [adding, setAdding] = useState(false);
     const [leaving, setLeaving] = useState<{ leave: () => void; stay: () => void }>();
 
     const files = drafted(base.files, drafts);
@@ -258,7 +260,21 @@ export function ProjectEditor({
                                 )}
                             </Link>
                         ))}
+                        <Button variant="ghost" size="sm" disabled={busy} onClick={() => setAdding(true)}>
+                            <Plus /> {t('erden:edit.add')}
+                        </Button>
                     </nav>
+                    {adding && (
+                        <AddFile
+                            taken={names}
+                            onClose={() => setAdding(false)}
+                            onAdd={(name) => {
+                                replace(name, startOf(name, base.namespace));
+                                open(name);
+                                setAdding(false);
+                            }}
+                        />
+                    )}
                     {!file || !editor ? (
                         <p className="rounded-xl border border-dashed px-6 py-10 text-center text-sm text-muted-foreground">
                             {t('erden:project.no-files')}
@@ -269,6 +285,14 @@ export function ProjectEditor({
                                 <h2 className="text-sm font-medium">
                                     {file.endsWith(ERDEN_SHAPES_SUFFIX) ? t('erden:file.rules') : t('erden:file.words')}
                                 </h2>
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    disabled={busy || unsettled.includes(file)}
+                                    onClick={() => replace(file, null)}
+                                >
+                                    {t('erden:edit.remove')}
+                                </Button>
                             </div>
                             {inCode ? (
                                 <>
@@ -468,5 +492,66 @@ function Change({
                 {action}
             </Button>
         </li>
+    );
+}
+
+/** The name of a new file. */
+function AddFile({
+    taken,
+    onAdd,
+    onClose,
+}: {
+    taken: readonly string[];
+    onAdd: (name: string) => void;
+    onClose: () => void;
+}) {
+    const { t } = useTranslation(['erden']);
+    const id = useId();
+    const [written, setWritten] = useState('');
+    const [error, setError] = useState('');
+    return (
+        <form
+            className="grid gap-1.5 rounded-xl border p-3"
+            onSubmit={(event) => {
+                event.preventDefault();
+                const plain = written.trim().toLowerCase().replace(/\s+/g, '-');
+                const name = plain.endsWith('.ttl') ? plain : `${plain}.ttl`;
+                if (!ERDEN_FILE_NAME.test(name)) {
+                    setError(t('erden:add.wrong'));
+                } else if (taken.includes(name)) {
+                    setError(t('erden:add.taken', { file: name }));
+                } else {
+                    onAdd(name);
+                }
+            }}
+        >
+            <label htmlFor={id} className="text-sm font-medium">
+                {t('erden:add.name')}
+            </label>
+            <div className="flex flex-wrap gap-2">
+                <Input
+                    id={id}
+                    className="w-64 max-w-full"
+                    aria-describedby={`${id}-help`}
+                    aria-invalid={!!error}
+                    placeholder="products.ttl"
+                    value={written}
+                    onChange={(event) => setWritten(event.target.value)}
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    autoFocus
+                />
+                <Button type="submit" variant="outline" disabled={!written.trim()}>
+                    {t('erden:add.add')}
+                </Button>
+                <Button type="button" variant="ghost" onClick={onClose}>
+                    {t('erden:add.cancel')}
+                </Button>
+            </div>
+            <p id={`${id}-help`} role={error ? 'alert' : undefined} className="text-xs text-muted-foreground">
+                {error || t('erden:add.help')}
+            </p>
+        </form>
     );
 }

@@ -1,7 +1,7 @@
 /** What someone changed in a project's files, and what somebody else saved meanwhile (`edits.ts`). */
 import { expect, it } from 'vitest';
 
-import { drafted, draftKind, meanwhile, withDraft } from '../src/modules/erden/edits';
+import { drafted, draftKind, meanwhile, startOf, withDraft } from '../src/modules/erden/edits';
 
 const FILES = { 'a.ttl': 'a', 'b.ttl': 'b', 'c.ttl': 'c' };
 
@@ -32,4 +32,11 @@ it('tells the files both changed from those only one did', () => {
         others: [],
     });
     expect(meanwhile(FILES, { ...FILES, 'c.ttl': 'theirs' }, { 'c.ttl': null }).both).toEqual(['c.ttl']);
+});
+
+it('starts a file with the prefixes it will need', () => {
+    expect(startOf('a.ttl', 'https://example.com/w#')).toBe(
+        '@prefix : <https://example.com/w#> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\n',
+    );
+    expect(startOf('a.shapes.ttl', 'https://example.com/w#')).toContain('@prefix sh: <http://www.w3.org/ns/shacl#> .');
 });
