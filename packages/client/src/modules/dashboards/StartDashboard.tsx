@@ -103,6 +103,7 @@ function Steps({ onClose }: { onClose: () => void }) {
                     range={FIRST_RANGE}
                     timeZone="UTC"
                     busy={busy}
+                    // No `check`: one metric reads two tables at most, and its definition is a quarter of a dashboard's size.
                     making={
                         <label className="grid gap-1 text-xs text-muted-foreground">
                             {t('dashboards.add:start.name')}
