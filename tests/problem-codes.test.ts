@@ -113,6 +113,15 @@ function codesIn(files: readonly string[]): Set<string> {
                 codes.add(literal[1]!);
             }
         }
+        // Codes a table maps to, and the one for the rest.
+        for (const [table] of text.matchAll(/^(?:export )?const (?:CODES|FIELDS|shapeCode|DRAFT_UNIT_CHANGED)\b[^]*?;$/gm)) {
+            for (const literal of table.matchAll(/'([a-z]+(?:_[a-z]+)+)'/g)) {
+                codes.add(literal[1]!);
+            }
+        }
+        for (const rest of text.matchAll(/\?\? '([a-z]+(?:_[a-z]+)+)'/g)) {
+            codes.add(rest[1]!);
+        }
         for (const list of text.matchAll(/\blistOf\([^,]+,\s*'([a-z]+)'\)/g)) {
             codes.add(`cell_${list[1]}_list`);
         }
@@ -125,7 +134,16 @@ const ZOD = 'packages/shared/src/dataset-query/spec.ts';
 const PRODUCERS: Record<string, string[]> = {
     dashboards: ['definition', 'resolve', 'row-limit', 'metric-refs']
         .map((one) => `packages/shared/src/dashboards/${one}.ts`)
-        .concat('src/server/dashboards/metric-saves.ts', ZOD),
+
+        .concat(
+            'src/server/dashboards/metric-saves.ts',
+            // What can come up after a metric's draft was saved, in the review before it is published.
+            'packages/shared/src/metrics/units.ts',
+            'src/server/metrics/checks.ts',
+            'src/server/metrics/service.ts',
+            'src/server/erden/metric-check.ts',
+            ZOD,
+        ),
     'dataspace.views': [
         'packages/shared/src/dataset-views/definition.ts',
         'src/server/dataspace/view-writes.ts',
@@ -134,6 +152,61 @@ const PRODUCERS: Record<string, string[]> = {
     ],
     'dataspace.fields': ['packages/shared/src/dataset-views/field-settings.ts', ZOD],
 };
+
+// Codes no page can show today, so they have no words. A new one has to be put here with its reason, or worded.
+const UNWORDED: Record<string, Record<string, string>> = {
+    dashboards: {
+        // A draft is held to both when it is created, and no page does that (analytics-69).
+        name_taken: 'only a new metric has a new name',
+        metric_renamed: 'a draft with another name than its metric is never saved',
+        // `checkRatioParts` is given the version the ratio names.
+        part_mismatch: 'the store looks a part up by the name and version it is asked for',
+    },
+};
+/**
+ * The rules within a metric's definition. Every save refuses what breaks them, so no stored draft does, and there is
+ * no page to write one on: until there is (analytics-69), agents read the English message. Should one reach a person
+ * anyway, the generic line says the server's sentence.
+ */
+const DEFINITION = ['packages/shared/src/metrics/definition.ts', 'packages/shared/src/metrics/query.ts'];
+const DEFINITION_CODES = [
+    'balance_time',
+    'dimension_twice',
+    'distinct_op',
+    'distinct_value',
+    'exclude_day',
+    'exclude_op',
+    'exclude_range',
+    'exclude_too_long',
+    'exclude_twice',
+    'filter_too_deep',
+    'filter_too_long',
+    'flow_op',
+    'measure_field',
+    'measure_metric_name',
+    'measure_twice',
+    'metric_too_large',
+    'name_format',
+    'name_reserved',
+    'name_taken',
+    'no_measure',
+    'part_needed',
+    'ratio_itself',
+    'ratio_only',
+    'ratio_parts_only',
+    'sample_daily',
+    'shape_wrong',
+    'time_needed',
+    'value_not_additive',
+    'value_too_large',
+    'viewer_slot',
+];
+
+it('lists the rules of a metric’s own definition, whose words wait for a page that writes one', () => {
+    expect([...codesIn(DEFINITION)].sort()).toEqual(DEFINITION_CODES);
+    const have = words('dashboards') as Record<string, string>;
+    expect(DEFINITION_CODES.filter((code) => have[code])).toEqual([]);
+});
 
 it('finds every producer form, so the check below is complete', () => {
     const dashboards = codesIn(PRODUCERS.dashboards!);
@@ -173,7 +246,15 @@ it('has words and a note for every code the rules send, and sends every code it 
         const have = words(ns) as Record<string, string>;
         const noted = notes(ns);
         const sent = codesIn(files);
+        const unworded = UNWORDED[ns] ?? {};
+        expect(
+            Object.keys(unworded).filter((code) => !sent.has(code) || have[code]),
+            `${ns}: not to be listed as unworded`,
+        ).toEqual([]);
         for (const code of sent) {
+            if (unworded[code]) {
+                continue;
+            }
             expect(have[code], `${ns}: no words for "${code}"`).toBeTruthy();
             expect(noted[`problems.${code}`], `${ns}: no note for "${code}"`).toBeTruthy();
         }

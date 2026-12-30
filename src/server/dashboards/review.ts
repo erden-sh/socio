@@ -76,9 +76,20 @@ export function fingerprint(
     return hashed({ id, version, spaceId, metrics });
 }
 
-/** What is wrong with a dashboard's metrics, where the dashboard names them. */
-export const onDashboard = (problems: readonly MetricProblem[]): SpecProblem[] =>
-    problems.map(({ metric, ...problem }) => ({
+/** What is wrong with a dashboard's metrics, where the dashboard names them, each with its metric's `label`. */
+export function onDashboard(problems: readonly MetricProblem[], used: readonly UsedMetric[]): SpecProblem[] {
+    // A part's whose data they can't read stays the name in code that they know it by.
+    const labels = new Map(
+        used.flatMap(({ metric: { definition, parts }, readsParts }) => [
+            ...(parts ? [parts.numerator, parts.denominator] : []).flatMap((part, i) =>
+                readsParts[i] ? [[part.definition.metric, part.definition.label] as const] : [],
+            ),
+            [definition.metric, definition.label] as const,
+        ]),
+    );
+    return problems.map(({ metric, ...problem }) => ({
         ...problem,
         path: metric === undefined ? '$.metrics' : `$.metrics.${metric}`,
+        ...(metric === undefined ? {} : { params: { ...problem.params, label: labels.get(metric) ?? metric } }),
     }));
+}

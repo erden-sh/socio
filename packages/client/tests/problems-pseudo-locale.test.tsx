@@ -79,6 +79,17 @@ const BROKEN_DASHBOARD = {
     layout: { rows: [{ blocks: ['ghost', 'note'] }] },
 };
 
+it('says the server’s sentence for a problem of a metric’s own definition, never its bare code', () => {
+    // These have no words until there is a page to write a definition on (`DEFINITION_CODES` in tests/problem-codes.test.ts).
+    const message = 'The measure "gross" is named twice.';
+    const [line] = shown(
+        <Problems ns="dashboards" problems={[{ code: 'measure_twice', message, params: { name: 'gross' } }]} />,
+    );
+    expect(line).toContain(message);
+    expect(line).not.toBe(message);
+    expect(line).not.toContain('measure_twice');
+});
+
 it('words a dashboard’s problems in en-XA from their codes, never the server’s English', () => {
     const checked = checkDashboardDefinition(BROKEN_DASHBOARD);
     expect(checked.ok).toBe(false);

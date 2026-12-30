@@ -973,11 +973,14 @@ export class Dashboards {
         const d = await this.editable(userId, id);
         const used = await this.usedNow(userId, savedMetrics(d));
         const checked = await this.goesLive(userId, d, { shown: [], drafts: true });
-        const problems = !checked.ok
-            ? checked.problems
-            : used.length
-              ? onDashboard(await this.ports.metrics!.publishProblems(userId, pinsFor(used)))
-              : [];
+        const refused = checked.ok ? [] : checked.problems;
+        // Of a draft whose table changed, the save says no more than that. What is wrong with it is said here.
+        const asked = used.length > 0 && (checked.ok || refused.some(({ code }) => code === DRAFT_UNIT_CHANGED));
+        const own = asked ? await this.publishProblems(userId, used) : [];
+        const problems = [
+            ...refused.filter(({ code, path }) => code !== DRAFT_UNIT_CHANGED || !own.some((o) => o.path === path)),
+            ...own.filter(({ code, path }) => !refused.some((r) => r.path === path && r.code === code)),
+        ];
         const { def } = await this.readable(userId, d);
         if (!def) {
             throw notFound();
@@ -993,6 +996,11 @@ export class Dashboards {
             audience: await this.audience(userId, id, { published: d.status === 'draft' }),
             ...(problems.length ? { problems } : {}),
         };
+    }
+
+    /** What keeps `used` from being published with their dashboard. */
+    private async publishProblems(userId: string, used: readonly UsedMetric[]) {
+        return onDashboard(await this.ports.metrics!.publishProblems(userId, pinsFor(used)), used);
     }
 
     /** These checks of a definition past the cache, with the dashboard's defaults rather than what the person last chose. */
@@ -1038,7 +1046,7 @@ export class Dashboards {
             await check();
             const problems = error.extra?.problems;
             if (problems?.length) {
-                throw invalid(onDashboard(problems));
+                throw invalid(onDashboard(problems, await this.usedNow(userId, metrics)));
             }
             return undefined;
         }

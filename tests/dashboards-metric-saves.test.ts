@@ -99,6 +99,12 @@ const plain = (dataset: string) =>
         { sources: { pay: { dataset, table: 'payments' } } },
     );
 
+/** A sentence without its name or number would show the placeholder. */
+function worded({ code, params = {} }: { code?: string; params?: Json }) {
+    for (const [, name] of (WORDS[code!] ?? '').matchAll(/\{\{(\w+)/g)) {
+        expect(params, code).toHaveProperty(name!);
+    }
+}
 /** What a refused save lists. */
 const refused = async (work: Promise<unknown>) => {
     const error = (await work.then(
@@ -106,12 +112,7 @@ const refused = async (work: Promise<unknown>) => {
         (e: unknown) => e,
     )) as { code?: string; extra?: { problems?: Array<{ path: string; code?: string; message: string }> } };
     expect(error.code).toBe('dashboards.invalid');
-    for (const { code, params = {} } of error.extra!.problems! as Array<{ code?: string; params?: Json }>) {
-        // A sentence without its name or number would show the placeholder.
-        for (const [, name] of (WORDS[code!] ?? '').matchAll(/\{\{(\w+)/g)) {
-            expect(params, code).toHaveProperty(name!);
-        }
-    }
+    error.extra!.problems!.forEach(worded);
     return error.extra!.problems!;
 };
 const codes = async (work: Promise<unknown>) => (await refused(work)).map((p) => `${p.path} ${p.code}`);
@@ -989,6 +990,44 @@ describe('where others see it', () => {
             expect(await statuses()).toEqual(all('draft'));
         });
 
+        it('says what is wrong with a draft whose table changed since, and to save it again where nothing is', async () => {
+            const { f, review } = await drafted();
+            const declare = (kind: string, revision: number, settings?: Json) =>
+                f.declare(f.ledger, 'amount_cents', { kind, ...(settings ? { settings } : {}) }, revision);
+            const found = async () => {
+                const { problems = [] } = await review();
+                problems.forEach(worded);
+                return problems.map(({ path, code, params }) => ({ path, code, params }));
+            };
+            await declare('percent', 1);
+            expect(await found()).toEqual([
+                {
+                    path: '$.metrics.refund_rate',
+                    code: 'part_unfit',
+                    params: { name: 'refunds', label: 'Refund rate' },
+                },
+                {
+                    path: '$.metrics.refunds',
+                    code: 'percent_sum',
+                    params: { field: 'amount_cents', label: 'Refunds' },
+                },
+            ]);
+            // Dollars in whole amounts now, for cents: another currency than the other part's is a problem of the two.
+            await declare('currency', 2, { currency: 'EUR', minorUnits: true });
+            expect(await found()).toMatchObject([{ path: '$.metrics.refund_rate', code: 'ratio_currencies' }]);
+            // Alone, it only has another unit.
+            const alone = await create(f, over('gross_sales'));
+            await f.declare(
+                f.sales,
+                'amount_cents',
+                { kind: 'currency', settings: { currency: 'EUR', minorUnits: true } },
+                1,
+            );
+            expect((await f.dashboards.review('alice', alone.dashboard.id)).problems).toMatchObject([
+                { code: 'metric_unit_changed' },
+            ]);
+        });
+
         it('publishes nothing that Erden refuses or is too busy to check', async () => {
             const { f, review, publish, statuses } = await drafted();
             const seen = await review();
@@ -999,7 +1038,7 @@ describe('where others see it', () => {
                 problems: [{ metric: 'refunds', path: '$.value', code: 'erden_x', message: 'Not so.' }],
             });
             expect(await refused(publish(seen.review))).toMatchObject([
-                { path: '$.metrics.refunds', message: 'Not so.' },
+                { path: '$.metrics.refunds', message: 'Not so.', params: { label: 'Refunds' } },
             ]);
             expect(await statuses()).toEqual(all('draft'));
             // Without Erden, Socio's own checks stand.
