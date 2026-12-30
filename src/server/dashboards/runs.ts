@@ -67,6 +67,7 @@ import { ianaTimeZone } from '@socio/shared/time-zone';
 
 import { engineBusy, type DataReader, type DataSpecsShape, type RanStatement } from '../dataspace/contract.js';
 
+import { compareResults } from './compare-results.js';
 import { levelBlock, readLevel, type BlockDates, type LevelBlock, type LevelSource } from './level-reads.js';
 import type { MetricRun, MetricRuns, NotRun } from './metric-reads.js';
 
@@ -850,16 +851,27 @@ export class DashboardRuns {
         }
         const spec = scope.whole ? wholeWindow(resolved.spec) : resolved.spec;
         const step = spec.time?.bucket;
+        const today = todayIn((spec.timeZone && ianaTimeZone(spec.timeZone)) || 'UTC', how.at);
         // A row's detail has the row's days alone.
         if (step && spec.window && !scope.exact) {
-            const zone = (spec.timeZone && ianaTimeZone(spec.timeZone)) || 'UTC';
-            const refused = tooManyPoints(def, query.window, step, windowRange(spec.window, todayIn(zone, how.at)));
+            const refused = tooManyPoints(def, query.window, step, windowRange(spec.window, today));
             if (refused) {
                 return refused;
             }
         }
         const results: SpecResult[] = [];
-        for (const one of runSpecs(spec)) {
+        const { compare } = resolved;
+        const earlier = compare && comparedRange(spec.window!, compare, today);
+        let steps: ReturnType<typeof comparedSteps> | undefined;
+        try {
+            steps = compare && step && comparedSteps(spec.window!, compare, step, today);
+        } catch {
+            return { status: 'error', code: DASHBOARD_RUN_CODES.tooManyBuckets };
+        }
+        const specs = earlier
+            ? [spec, { ...spec, window: { between: [earlier.from, earlier.to] as [string, string] } }]
+            : runSpecs(spec);
+        for (const one of specs) {
             try {
                 const answer = await this.ports.specs.run(
                     who,
@@ -894,7 +906,16 @@ export class DashboardRuns {
             }
         }
         const [first, second] = results;
-        const result = second ? mergeResults(first!, second, step) : first!;
+        const result = compare
+            ? compareResults(
+                  first!,
+                  earlier && second ? { range: earlier, result: second } : null,
+                  compare,
+                  step && steps && { bucket: step, steps },
+              )
+            : second
+              ? mergeResults(first!, second, step)
+              : first!;
         return { status: 'ok', result: step && isAutoStep(query) ? { ...result, step } : result };
     }
 

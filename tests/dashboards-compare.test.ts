@@ -1,0 +1,216 @@
+/**
+ * `"compare"` in a query over a table: each figure beside that of the period
+ * before or a year earlier, by the rules a metric is compared by. It runs, and
+ * isn't saved yet.
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { checkDashboardDefinition } from '@socio/shared/dashboards/definition';
+import type { SpecResult } from '@socio/shared/dataset-query/result';
+
+import { flowMetric, published } from './helpers/metrics-world.js';
+import { between, payment, RANGE, rangeWorld, resultOf, type Json } from './helpers/range-world.js';
+
+const cleanup: Array<() => unknown> = [];
+afterEach(async () => {
+    for (const fn of cleanup.splice(0).reverse()) {
+        await fn();
+    }
+});
+
+const fixture = () =>
+    rangeWorld(cleanup, [
+        payment('a', '2025-01-10', 70, 'West'),
+        payment('b', '2025-12-30', 5, 'East'),
+        payment('c', '2026-01-05', 100, 'West'),
+        payment('d', '2026-01-31', 40, 'East'),
+        payment('e', '2026-02-05', 300, 'West'),
+        payment('f', '2026-02-07', 20, 'North'),
+    ]);
+const cells = ({ rows }: SpecResult, ...names: string[]) =>
+    rows.map(({ values }) => names.map((name) => values[name] ?? null));
+
+describe('a query over a table that compares', () => {
+    it('gives the figures, steps, words and dates a metric over the same rows gives', async () => {
+        const f = await fixture();
+        await published(f, flowMetric(f.sales, 'gross_sales', { dimensions: ['region'] }));
+        const pair = (more: { bucket?: string; compare: string; groupBy?: string[] }) => {
+            const { bucket, compare, groupBy } = more;
+            const { time, ...table } = f.plain(bucket ?? 'day');
+            return [
+                {
+                    ...table,
+                    compare,
+                    totals: true,
+                    time: { field: (time as { field: string }).field, ...(bucket ? { bucket } : {}) },
+                    ...(groupBy ? { groupBy: groupBy.map((field) => ({ field })) } : {}),
+                },
+                { metric: 'gross_sales', window: RANGE, ...more },
+            ] as const;
+        };
+        const total = (column: string) => ({ type: 'tiles', title: 'T', tiles: [{ measure: column, label: 'Sales' }] });
+        const region = (column: string) => ({
+            type: 'table',
+            title: 'T',
+            label: { column: 'region', label: 'Region' },
+            columns: [{ column, label: 'Sales', show: 'change', comparison: `${column}:previous` }],
+        });
+        const blocks: Json = {};
+        const cases: Array<[string, SpecPair]> = [
+            ['total', pair({ compare: 'previous' })],
+            ['total_year', pair({ compare: 'previous_year' })],
+            ['by_day', pair({ compare: 'previous', bucket: 'day' })],
+            ['by_week', pair({ compare: 'previous_year', bucket: 'week' })],
+            ['auto', pair({ compare: 'previous', bucket: 'auto' })],
+            ['by_region', pair({ compare: 'previous', groupBy: ['region'] })],
+        ];
+        for (const [name, [table, metric]] of cases) {
+            for (const [kind, query, column] of [
+                ['table', table, 'sum'],
+                ['metric', metric, 'gross_sales'],
+            ] as const) {
+                blocks[`${name}_${kind}`] = name.startsWith('total')
+                    ? { ...total(column), query }
+                    : name === 'by_region'
+                      ? { ...region(column), query }
+                      : f.chart(query, { series: [{ column, label: 'Sales' }] });
+            }
+        }
+        const definition = f.definition(blocks, { metrics: { gross_sales: { version: 1 } } });
+        // February so far, and a stretch of days.
+        for (const dates of [between('2026-02-01', '2026-02-28'), between('2026-01-20', '2026-02-10')]) {
+            const run = await f.dashboards.preview('alice', definition, dates);
+            for (const [name, [{ compare }]] of cases) {
+                const [table, metric] = [resultOf(run, `${name}_table`), resultOf(run, `${name}_metric`)];
+                /** What a client draws of it, whatever its figure and its date are called. */
+                const drawn = (result: SpecResult, column: string) => {
+                    const place = result.columns.filter(({ role }) => role !== 'measure').map((one) => one.name);
+                    const names = [...place, column, `${column}:${compare}`];
+                    return {
+                        rows: cells(result, ...names)
+                            // A metric counts 0 beside a figure where a table has no row.
+                            .map((row) => row.map((cell) => cell || null))
+                            .sort((a, b) => (String(a) < String(b) ? -1 : 1)),
+                        totals: names.slice(-2).map((one) => result.totals?.[one] || null),
+                        windows: result.windows,
+                        cuts: result.rows.filter((row) => row.cut).map((row) => row.cut),
+                        labels: result.columns.map((one) => [one.role, one.window]),
+                        step: result.step,
+                    };
+                };
+                expect(drawn(table, 'sum'), name).toEqual(drawn(metric, 'gross_sales'));
+            }
+        }
+    });
+
+    it('sets each day beside the same one of the period before, and says how much is cut', async () => {
+        const f = await fixture();
+        const query = { ...f.plain('month'), compare: 'previous_year', totals: true };
+        const run = await f.dashboards.preview(
+            'alice',
+            f.definition({
+                one: f.chart(query, { comparison: { column: 'sum:previous_year', label: 'Year before' } }),
+            }),
+            between('2026-01-05', '2026-02-28'),
+        );
+        const result = resultOf(run);
+        expect(cells(result, 'paid_on', 'sum', 'sum:previous_year')).toEqual([
+            ['2026-01-01', 140, 70],
+            ['2026-02-01', 320, null],
+        ]);
+        expect(result.totals).toEqual({ sum: 460, 'sum:previous_year': 70 });
+        expect(result.windows).toEqual([
+            { label: 'previous_year', from: '2025-01-05', to: '2025-02-28', partial: false },
+        ]);
+        expect(result.rows[0]!.cut).toEqual([
+            { days: 27, of: 31 },
+            { window: 'previous_year', days: 27, of: 31 },
+        ]);
+    });
+
+    it('keeps a group only the earlier dates have, and opens a row to its own dates', async () => {
+        const f = await fixture();
+        const table = {
+            type: 'table',
+            title: 'T',
+            query: {
+                ...f.plain('day'),
+                time: { field: 'paid_on' },
+                groupBy: [{ field: 'region' }],
+                compare: 'previous',
+            },
+            label: { column: 'region', label: 'Region' },
+            columns: [{ column: 'sum', label: 'Sum', show: 'change', comparison: 'sum:previous' }],
+            detail: {
+                query: {
+                    ...f.plain('day'),
+                    time: { field: 'paid_on' },
+                    groupBy: [{ field: 'id' }],
+                },
+            },
+        };
+        const definition = f.definition({ one: table });
+        const dates = between('2026-02-01', '2026-02-28');
+        const run = await f.dashboards.preview('alice', definition, dates);
+        expect(cells(resultOf(run), 'region', 'sum', 'sum:previous').sort()).toEqual([
+            ['East', null, 40],
+            ['North', 20, null],
+            ['West', 300, 100],
+        ]);
+        const opened = await f.dashboards.previewDetail('alice', definition, {
+            block: 'one',
+            row: JSON.stringify(['West']),
+            params: dates,
+        });
+        expect(opened.answer).toMatchObject({ status: 'ok', result: { rows: [{ values: { id: 'e', sum: 300 } }] } });
+    });
+
+    it('has nothing beside figures of dates that are still to come', async () => {
+        const f = await fixture();
+        const definition = f.definition({ one: f.chart({ ...f.plain('month'), compare: 'previous' }) });
+        const result = resultOf(await f.dashboards.preview('alice', definition, between('2999-01-01', '2999-02-28')));
+        expect(result.columns.map(({ name }) => name)).toEqual(['paid_on', 'sum', 'sum:previous']);
+        expect(cells(result, 'sum:previous')).toEqual([[null], [null]]);
+        expect(result).not.toHaveProperty('windows');
+    });
+});
+
+it('says what a comparison needs, and is refused by a save', async () => {
+    const f = await fixture();
+    const problems = (block: Json) =>
+        (checkDashboardDefinition(f.definition({ one: block })).problems as Array<{ path: string; code?: string }>).map(
+            ({ path, code }) => `${path.replace('$.blocks.one.', '')} ${code}`,
+        );
+    const codes = (query: Json) => problems(f.chart(query));
+    const plain = f.plain('month');
+    expect(codes({ ...plain, compare: 'previous' })).toEqual([]);
+    expect(codes({ ...plain, compare: 'last_week' })).toEqual(['query.compare compare_with']);
+    expect(codes({ ...plain, window: undefined, compare: 'previous' })).toEqual(['query.compare compare_window']);
+    expect(codes({ ...plain, compare: 'previous', windows: ['ytd'] })).toEqual(['query.compare compare_windows']);
+    expect(codes({ ...plain, compare: 'previous', measures: [] })).toEqual(['query.compare compare_measures']);
+    const rows = {
+        type: 'table',
+        title: 'T',
+        query: plain,
+        label: { column: 'paid_on', label: 'When' },
+        columns: [{ column: 'sum', label: 'Sum' }],
+        detail: { query: { ...plain, compare: 'previous' } },
+    };
+    expect(problems(rows)).toEqual(['detail.query.compare compare_detail']);
+
+    const definition = f.definition({ one: f.chart({ ...plain, compare: 'previous' }) });
+    const refused = (await f.dashboards.create('alice', { definition }).then(
+        () => ({}),
+        (error: unknown) => error,
+    )) as { extra?: { problems: Array<{ path: string; code: string }> } };
+    expect(refused.extra?.problems.map(({ path, code }) => [path, code])).toEqual([
+        ['$.blocks.one.query.compare', 'compare_not_saved'],
+    ]);
+    // A column that isn't one of its two is still a mistake.
+    const wrong = f.definition({
+        one: f.chart({ ...plain, compare: 'previous' }, { comparison: { column: 'sum:previous_year', label: 'B' } }),
+    });
+    await expect(f.dashboards.preview('alice', wrong)).rejects.toMatchObject({ code: 'dashboards.invalid' });
+});
+
+type SpecPair = readonly [Json & { compare: string }, Json];

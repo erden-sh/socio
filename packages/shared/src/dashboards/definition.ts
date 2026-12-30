@@ -731,7 +731,7 @@ const NOT_SAVED: readonly unknown[] = NAMED_WINDOWS.filter(
 );
 
 /**
- * The windows and steps of a valid definition that are run but not saved yet: the release before, which a
+ * The windows, steps and comparisons of a valid definition that are run but not saved yet: the release before, which a
  * rollback brings back, couldn't read the dashboard. They can be saved once every release we can
  * go back to reads them.
  */
@@ -759,6 +759,9 @@ export function notSavedYet({
             } else if (key === 'bucket' && value === AUTO_STEP) {
                 const message = 'A dashboard can\'t be saved with "auto" steps yet: name a step, such as "month".';
                 problems.push(coded(specPath(at), 'auto_step_not_saved', message));
+            } else if (key === 'compare' && typeof value === 'string' && Object.hasOwn(node, 'source')) {
+                const message = 'A dashboard can\'t be saved with "compare" over a table yet: use a comparison window.';
+                problems.push(coded(specPath(at), 'compare_not_saved', message));
             } else if (key === 'windows' && Array.isArray(value)) {
                 value.forEach((one, i) => check(one, [...at, i]));
             }
@@ -1050,6 +1053,10 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
         if (block.type === 'table' && block.detail && isAutoStep(block.detail.query)) {
             const message = 'Name a step here: "auto" is for the rows of the table itself.';
             problem([...at, 'detail', 'query', 'time', 'bucket'], 'auto_step_detail', message);
+        }
+        if (block.type === 'table' && block.detail && Object.hasOwn(block.detail.query, 'compare')) {
+            const message = 'A row opens to its own dates alone: compare in the table itself.';
+            problem([...at, 'detail', 'query', 'compare'], 'compare_detail', message);
         }
         switch (block.type) {
             case 'tiles':

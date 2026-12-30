@@ -34,6 +34,7 @@ import { noteOfBoth, type SampleNote } from '../metrics/samples.js';
 import type { MetricUnit } from '../metrics/units.js';
 
 import { terms } from './explain-lines.js';
+import { comparedLabel } from './metric-compare.js';
 import type { MetricFigure, MetricPlan, MetricRead } from './metric-expand.js';
 import { METRIC_TIME_COLUMN } from './metric-refs.js';
 
@@ -321,7 +322,7 @@ export function mergeMetricResults(
         });
     const { compare, bucket } = plan;
     // The words a client has for a query's own comparison of the same kind.
-    const label = compare === 'previous' ? 'previous_period' : compare;
+    const label = compare && comparedLabel(compare);
     const window = results.find((result) => result.window)?.window;
     /**
      * Whether any figure is of all the days of its step. A level is of one of them: it says

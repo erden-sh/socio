@@ -1021,6 +1021,10 @@ export class Dashboards {
                         checked.columns?.forEach((c) => columns.add(c));
                         time ??= checked.timeColumn !== undefined;
                     }
+                    const { compare } = resolved;
+                    if (compare) {
+                        resolved.spec.measures?.forEach(({ name }) => columns.add(`${name}:${compare}`));
+                    }
                     if (capped) {
                         break;
                     }

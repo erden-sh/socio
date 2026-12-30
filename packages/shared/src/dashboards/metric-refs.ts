@@ -56,6 +56,7 @@ import {
     tilesBlock,
     unreadableDefinition,
 } from './definition.js';
+import { METRIC_COMPARISONS, type MetricComparison } from './metric-compare.js';
 import { sharedBlock } from './resolve.js';
 import { AUTO_STEP } from './steps.js';
 
@@ -78,8 +79,7 @@ export const METRIC_TIME_COLUMN = 'time';
  * `<metric>:previous`: the same stretch of days just before the window, or
  * the same dates a year earlier.
  */
-export const METRIC_COMPARISONS = ['previous', 'previous_year'] as const;
-export type MetricComparison = (typeof METRIC_COMPARISONS)[number];
+export { METRIC_COMPARISONS, type MetricComparison };
 
 // The form --------------------------------------------------------------------
 
