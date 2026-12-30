@@ -1,8 +1,8 @@
 /**
  * The rule of a question about an answer that was drawn earlier (`at`): what was shown at a moment is
  * what is said of it later, or that nothing was recorded; never a third thing. Each kind of block is
- * drawn, that night is recorded with the same figures, today's table and the nights after change, and
- * then each part of it is asked about.
+ * drawn, with figures, a 0 or nothing; that night is recorded with the same figures, without a region
+ * or not at all; today's table and the nights after change; and then each part of it is asked about.
  *
  * Left out, since there is no such block: sales, or a ratio of them, without dates; bars without dates.
  * A bar of a balance opens to nothing without dates, the day it is drawn or later.
@@ -45,10 +45,19 @@ const PAYMENTS = [
     paid('e', '2026-11-30', 5, 's'),
     paid('f', '2026-11-30', 2, 'n'),
 ];
+/** What there is to show, and each region's balance with it. */
+const DATA: Record<string, { rows: typeof PAYMENTS; open: Record<string, number> }> = {
+    'a value': { rows: PAYMENTS, open: { n: 1342, s: 75 } },
+    // Sales long ago: none in the dates shown, beside a balance; and a balance of 0.
+    'a 0': { rows: [paid('a', '2026-10-05', 1000, 'n'), paid('b', '2026-10-05', 0, 's')], open: { n: 1000, s: 0 } },
+    nothing: { rows: [], open: {} },
+};
+/** That night's record: of what was shown, without the first region, or none. */
+const NIGHTS = ['the same', 'without a region', 'missing'] as const;
 const names = ['gross_sales', 'open_orders', 'sold_rate'];
 
-async function world(zone: string) {
-    const f = await metricsWorld(cleanup, PAYMENTS);
+async function world(zone: string, rows: typeof PAYMENTS) {
+    const f = await metricsWorld(cleanup, rows);
     const options = ['n', 's'].map((id) => ({ id, label: id, color: 'blue' }));
     await f.declare(f.sales, 'region', { kind: 'select', settings: { options } });
     const dimensions = ['region', 'paid_on'];
@@ -75,11 +84,12 @@ async function world(zone: string) {
         workspaceTimeZone: () => zone,
     });
     const versionId = await f.service.versionId('alice', { metric: 'open_orders', version: 1 });
-    /** What was open at the end of `day`, by region and in all. */
-    const keep = async (day: string, regions: Record<string, number>) => {
+    /** What was open at the end of `day`, by region and in all: read apart, so the one may lack what the other has. */
+    const keep = async (day: string, regions: Record<string, number>, without?: string) => {
         const night = { versionId, day, datasetId: f.sales, takenAt: 1, timeZone: zone, state: 'taken' as const };
-        const groups: SampleGroup[] = Object.entries(regions).map(([group, value]) => ({ group, value }));
-        const value = Object.values(regions).reduce((sum, one) => sum + one, 0);
+        const all = Object.entries(regions);
+        const groups: SampleGroup[] = all.flatMap(([group, value]) => (group === without ? [] : [{ group, value }]));
+        const value = all.length ? all.reduce((sum, [, one]) => sum + one, 0) : null;
         await f.samples.record({ ...night, split: '', figure: { value }, groups: null });
         await f.samples.record({ ...night, split: 'region', figure: null, groups });
     };
@@ -170,24 +180,57 @@ const SHOWN: Record<string, string[]> = {
 };
 
 /**
- * Every combination takes minutes (`DRAWN_MOMENT=all`). A usual run has each day change with each kind
- * of figure once, and with it, in turn, a filter or none and that night recorded or not.
+ * Every combination takes many minutes (`DRAWN_MOMENT=all`, or a part of them: `1/3`). A usual run has
+ * 16, in which every two of the five things vary together in each way (an orthogonal array over GF(4)).
  */
-const all = process.env.DRAWN_MOMENT === 'all';
+const [part, parts] = (/^\d+\/\d+$/.exec(process.env.DRAWN_MOMENT ?? '')?.[0] ?? '1/1').split('/').map(Number);
+const all = !!process.env.DRAWN_MOMENT;
+const ARRAY = [
+    [0, 1, 2, 3],
+    [0, 2, 3, 1],
+    [0, 3, 1, 2],
+];
+const pick = <T>(list: readonly T[], i: number, turn: number, column: number) =>
+    list[(i ^ ARRAY[column]![turn]!) % list.length]!;
+const CASES = DAYS.map((_, turn) =>
+    Object.keys(SHOWN).flatMap((shown, i) =>
+        all
+            ? Object.keys(FILTERS).flatMap((filter) =>
+                  Object.keys(DATA).flatMap((data) => NIGHTS.map((night) => ({ shown, filter, data, night }))),
+              )
+            : [
+                  {
+                      shown,
+                      filter: pick(Object.keys(FILTERS), i, turn, 0),
+                      data: pick(Object.keys(DATA), i, turn, 1),
+                      night: pick(NIGHTS, i, turn, 2),
+                  },
+              ],
+    ),
+);
+
+it('has every two things together in each way', () => {
+    const cases = CASES.flatMap((some, day) => some.map((one) => Object.values({ day, ...one })));
+    const kinds = [DAYS, Object.keys(SHOWN), Object.keys(FILTERS), Object.keys(DATA), NIGHTS].map(
+        ({ length }) => length,
+    );
+    for (const [a, some] of kinds.entries()) {
+        for (const [b, others] of kinds.entries()) {
+            if (a < b) {
+                expect(new Set(cases.map((one) => `${one[a]} ${one[b]}`)).size).toBe(some * others);
+            }
+        }
+    }
+});
 
 describe.each(DAYS.map((day, turn) => ({ ...day, turn })))('once $changed changed', (day) => {
     const { block: timeZone, recorded: zone, drawn, asked, turn } = day;
-    it.each(
-        Object.keys(SHOWN).flatMap((shown, i) =>
-            Object.keys(FILTERS)
-                .flatMap((filter) => [true, false].map((night) => ({ shown, filter, night })))
-                .filter((_, one) => all || one === (i + turn) % 4),
-        ),
-    )(
-        'says of $shown with $filter what was on the screen (that night recorded: $night)',
-        async ({ shown, filter, night }) => {
+    it.each(CASES[turn]!.filter((_, one) => one % parts! === part! - 1))(
+        'says of $shown with $filter what was on the screen: $data (that night’s record: $night)',
+        async ({ shown, filter, data, night }) => {
             vi.useFakeTimers({ toFake: ['Date'], now: Date.parse(drawn) });
-            const f = await world(zone);
+            const { rows, open: regions } = DATA[data]!;
+            const f = await world(zone, rows);
             await f.keep('2026-10-31', { n: 900, s: 33 });
             const metrics = SHOWN[shown]!;
             const when = FILTERS[filter];
@@ -266,8 +309,8 @@ describe.each(DAYS.map((day, turn) => ({ ...day, turn })))('once $changed change
             }
 
             // That night, the nights since, and today's table.
-            if (night) {
-                await f.keep(tonight, { n: 1342, s: 75 });
+            if (night !== 'missing') {
+                await f.keep(tonight, regions, night === 'the same' ? undefined : 'n');
             }
             vi.setSystemTime(Date.parse(asked));
             for (let day = addDays(tonight, 1); day <= '2026-12-12'; day = addDays(day, 1)) {
@@ -286,10 +329,12 @@ describe.each(DAYS.map((day, turn) => ({ ...day, turn })))('once $changed change
                 const { title } = blocks[name] as { title: string };
                 const result = resultOf(answers[name], name);
                 /** Whether that night's record is of the level as it was shown. */
-                const kept = night && !filtered && !!window && containsDay(windowRange(window, today), tonight);
+                const recorded =
+                    night !== 'missing' && !filtered && !!window && containsDay(windowRange(window, today), tonight);
                 minute();
                 for (const shownRow of detail ? some(result.rows) : [undefined]) {
                     const row = shownRow && tableRowKey(result, shownRow, label(name));
+                    const kept = recorded && !(night === 'without a region' && shownRow?.values.region === 'n');
                     if (row !== undefined && !window && !(await rowsNow(name)).includes(row)) {
                         // Read as of now, it is gone: a relative filter has none of it any more.
                         for (const answer of [
@@ -314,12 +359,16 @@ describe.each(DAYS.map((day, turn) => ({ ...day, turn })))('once $changed change
                             .then(({ answer }) => answer as unknown as Json)
                             .catch((error: Error) => ({ status: error.message }) as Json);
                         const reads = (said.reads ?? []) as Json[];
-                        const unrecorded = reads.some(({ recorded }) => !!(recorded as Json | undefined)?.notSampled);
+                        // Sales that weren't there were 0 beside a balance, and nothing beside none: which, no record says.
+                        const either = metric === 'gross_sales' && metrics.length > 1 && !was;
+                        const unrecorded =
+                            (either && said.empty === 'not_sampled') ||
+                            reads.some(({ recorded }) => !!(recorded as Json | undefined)?.notSampled);
                         const same = said.status === 'ok' && said.value === (was ?? null);
                         const none = said.status === 'ok' && said.value === null && unrecorded;
                         // A level without dates is what it is now, and says so.
                         const now = !window && said.status === 'ok' && said.asOf === todayIn(timeZone, Date.now());
-                        if (!(window ? same || (none && !kept) : now)) {
+                        if (!(window ? same || (none && (either || !kept)) : now)) {
                             wrong.push([title, row, metric, { was, kept }, said.status, said.value, said.empty]);
                         }
                     }
@@ -345,7 +394,7 @@ describe.each(DAYS.map((day, turn) => ({ ...day, turn })))('once $changed change
                         const undated = detail === 'no dates';
                         const right = undated
                             ? now?.today === todayIn(timeZone, Date.now())
-                            : (a === b || (metric !== 'gross_sales' && unsaid)) &&
+                            : (a === b || ((metric !== 'gross_sales' || (metrics.length > 1 && !a)) && unsaid)) &&
                               // Today's balance on its own names no dates.
                               (!then!.window ||
                                   (now?.window?.from === then!.window.from && now?.window?.to === then!.window.to));

@@ -104,11 +104,10 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         some ||= !!sample;
         return { sample, ...('sampledOn' in note && note.sampledOn === end ? {} : { note }) };
     };
-    /** Nothing recorded, of a period: for one that had its day in it when drawn, not that there was nothing. */
-    const unsaid = (note: SampleNote, period: Period): ReadRow => ({
-        ...missing(note),
-        ...(asked.drawn && containsDay(period, today) ? { drawn: true as const } : {}),
-    });
+    /** Of a period that had its day in it when drawn: what was shown was the level then, not a record. */
+    const wasLive = (period: Period) => !!asked.drawn && containsDay(period, today);
+    const drawnOf = (period: Period) => (wasLive(period) ? { drawn: true as const } : {});
+    const unsaid = (note: SampleNote, period: Period): ReadRow => ({ ...missing(note), ...drawnOf(period) });
     const wholeAt = (period: Period): ReadRow => {
         if (live && containsDay(period, today)) {
             return live.total ?? { values: live.totals ?? {} };
@@ -126,6 +125,7 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         return {
             values: {},
             figure: sample.figure!,
+            ...drawnOf(period),
             ...(note ? { note } : {}),
             ...sampleOf(sample),
         };
@@ -147,6 +147,7 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
                   rows: sample.groups!.map(({ group, other, ...figure }) => ({
                       values: { [names[0]!]: group },
                       figure,
+                      ...drawnOf(period),
                       ...(note ? { note } : {}),
                       ...(other ? { other } : {}),
                   })),
@@ -204,6 +205,10 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
             if ('rows' in groups) {
                 if (groups.sample) {
                     groupsOf.set(one.step, groups.sample);
+                }
+                if (wasLive(one.period)) {
+                    // One on the screen may be gone by night: of that nothing was recorded, not that there was none.
+                    absent.set(one.step, unsaid({ notSampled: {} }, one.period));
                 }
                 return groups.rows.map((row) => placed(row, one));
             }

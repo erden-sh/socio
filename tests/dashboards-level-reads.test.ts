@@ -551,14 +551,45 @@ it.each([
         expect(await explained()).toMatchObject({ value: 495, reads: [{ recorded: { day: '2026-12-10' } }] });
         expect((await f.dashboards.explainRows('alice', id, body)).answer).toEqual({ status: 'recorded' });
         expect(reads()).toBe(asked);
-        // What a record doesn't have, or no key says, isn't a row.
-        for (const row of ['["s"]', '["n","n"]', '[{"other":true}]', 'n']) {
+        // One the record doesn't have may have been on the screen that day: of it nothing was recorded.
+        const gone = { ...body, row: '["s"]' };
+        const said = await Promise.all([
+            f.dashboards.explain('alice', id, gone, undefined, true),
+            f.dashboards.explainRows('alice', id, gone),
+            f.dashboards.explainQuery('alice', id, gone),
+        ]);
+        expect(said.map(({ answer }) => answer)).toMatchObject([
+            { value: null, empty: 'not_sampled', reads: [{ recorded: { notSampled: {} } }] },
+            { status: 'recorded' },
+            { status: 'recorded' },
+        ]);
+        // What no key says isn't a row.
+        for (const row of ['["n","n"]', '[{"other":true}]', 'n']) {
             await expect(f.dashboards.explain('alice', id, { ...body, row }, undefined, true)).rejects.toMatchObject({
                 status: 404,
             });
         }
     },
 );
+
+it('says that a region on the screen wasn’t recorded, wherever it is asked about, once that night has none', async () => {
+    const f = await world();
+    const table = { metric: 'open_orders', window: 'this_month' };
+    const id = await f.make({ ...table, groupBy: ['region'] }, {}, table);
+    const { at } = await f.dashboards.run('alice', id, {}, undefined, true);
+    await f.keep('2026-12-10', []);
+    vi.setSystemTime(Date.parse('2026-12-11T12:00:00Z'));
+    const body = { block: 'b', metric: 'open_orders', row: '["n"]', at };
+    const { answer } = await f.dashboards.explain('alice', id, body, undefined, true);
+    expect(answer).toMatchObject({ value: null, empty: 'not_sampled' });
+    expect((await f.dashboards.explainRows('alice', id, body)).answer).toEqual({ status: 'recorded' });
+    expect((await f.dashboards.explainQuery('alice', id, body)).answer).toEqual({ status: 'recorded' });
+    const opened = (await f.dashboards.detail('alice', id, body, undefined, true)).answer;
+    expect(opened).toMatchObject({
+        status: 'ok',
+        result: { totals: { open_orders: null }, totalsEmpty: { open_orders: 'not_sampled' } },
+    });
+});
 
 it('explains a level without any dates as it is now, with today’s day, whenever it was drawn', async () => {
     const f = await world();
