@@ -62,14 +62,18 @@ function WordedMetricList({ range, timeZone, versionOn, live, onPick, onAsk }: M
     const { workspace } = useShell();
     const [typed, setTyped] = useState('');
     const words = typed.trim();
-    /** What was found, and for what: the words, and the dashboard's status, which orders them. */
-    const [found, setFound] = useState<{ words: string; live: boolean; metrics: MetricListItem[]; next?: string }>();
+    /** The list asked for, by its words and the dashboard's status, which orders it. Asked for again later, it is another. */
+    const [list, setList] = useState({ words, live });
+    if (list.words !== words || list.live !== live) {
+        setList({ words, live });
+    }
+    const [found, setFound] = useState<{ list: typeof list; metrics: MetricListItem[]; next?: string }>();
     const [failure, setFailure] = useState<unknown>();
     const [tries, setTries] = useState(0);
     /** Where the next page starts, in the list it is a place in. */
-    const [more, setMore] = useState<{ words: string; live: boolean; after: string }>();
-    const after = more?.words === words && more.live === live ? more.after : undefined;
-    const current = found?.words === words && found.live === live;
+    const [more, setMore] = useState<{ list: typeof list; after: string }>();
+    const after = more?.list === list ? more.after : undefined;
+    const current = found?.list === list;
     const reads = useRef<FigureReads>(undefined);
     reads.current ??= new FigureReads();
     /** Whether anything was found before: the first answer comes without a pause. */
@@ -79,9 +83,9 @@ function WordedMetricList({ range, timeZone, versionOn, live, onPick, onAsk }: M
         const ended = new AbortController();
         const query = new URLSearchParams({
             // By name, and last what this dashboard can't take: the server knows, so no row moves when its figure comes.
-            pick: live ? 'published' : 'draft',
+            pick: list.live ? 'published' : 'draft',
             limit: String(PAGE),
-            ...(words ? { q: words } : {}),
+            ...(list.words ? { q: list.words } : {}),
             ...(after ? { after } : {}),
         });
         const ask = () => {
@@ -93,12 +97,8 @@ function WordedMetricList({ range, timeZone, versionOn, live, onPick, onAsk }: M
                     }
                     setFailure(undefined);
                     setFound((before) => ({
-                        words,
-                        live,
-                        metrics:
-                            after && before?.words === words && before.live === live
-                                ? [...before.metrics, ...metrics]
-                                : metrics,
+                        list,
+                        metrics: after && before?.list === list ? [...before.metrics, ...metrics] : metrics,
                         ...(next ? { next } : {}),
                     }));
                 },
@@ -110,9 +110,9 @@ function WordedMetricList({ range, timeZone, versionOn, live, onPick, onAsk }: M
             clearTimeout(timer);
             ended.abort();
         };
-    }, [words, after, tries, live]);
+    }, [list, after, tries]);
 
-    const none = found && !found.words && !found.metrics.length;
+    const none = found && !found.list.words && !found.metrics.length;
     if (none && !failure && !words) {
         const socios = askableSocios(workspace.dots).length > 0;
         return (
@@ -156,7 +156,7 @@ function WordedMetricList({ range, timeZone, versionOn, live, onPick, onAsk }: M
                 </span>
             </label>
             <p role="status" className="sr-only">
-                {found?.words && current
+                {words && found && current
                     ? found.next
                         ? t('dashboards.add:found-more', { count: found.metrics.length })
                         : t('dashboards.add:found', { count: found.metrics.length })
@@ -204,7 +204,7 @@ function WordedMetricList({ range, timeZone, versionOn, live, onPick, onAsk }: M
                         <Button
                             variant="outline"
                             disabled={!current}
-                            onClick={() => setMore({ words, live, after: found.next! })}
+                            onClick={() => setMore({ list, after: found.next! })}
                         >
                             {t('dashboards.add:more')}
                         </Button>

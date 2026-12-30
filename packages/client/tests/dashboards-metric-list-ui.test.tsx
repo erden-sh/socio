@@ -254,6 +254,39 @@ it('goes on only in the list on the screen', async () => {
     ]);
 });
 
+it('starts a list again when it is asked for again', async () => {
+    const refunds = summary('refunds', 'Refunds');
+    listed = (query) =>
+        query.get('q') === 'open'
+            ? { schema: 1, metrics: [open] }
+            : query.get('after')
+              ? { schema: 1, metrics: [refunds] }
+              : { schema: 1, metrics: [net], next: 'a' };
+    const names = () => [...document.querySelectorAll('.add-block-name')].map((one) => one.firstChild!.textContent);
+    const settled = () => document.querySelector('ul')?.getAttribute('aria-busy') === 'false';
+    show();
+    await until(() => !!button('Show more'), 'the first page');
+    act(() => button('Show more').click());
+    await until(() => names().length === 2, 'both pages');
+    // Searched and cleared, and published and unpublished: each time from the first page, once.
+    type('open');
+    await until(() => names().join() === 'Open orders', 'the search');
+    type('');
+    await until(() => names().join() === 'Net sales', 'the first page again');
+    act(() => button('Show more').click());
+    await until(() => names().length === 2, 'both pages again');
+    show({ live: true });
+    show({ live: false });
+    await until(() => settled() && names().length === 1, 'the first page once more');
+    expect(names()).toEqual(['Net sales']);
+    expect(
+        asked
+            .filter(({ path }) => path === '/api/metrics')
+            .at(-1)!
+            .query.get('after'),
+    ).toBeNull();
+});
+
 it('says why there is no figure, and why a metric can’t be added', async () => {
     const gifts = summary('gifts', 'Gift cards');
     const draft = summary('fresh', 'New customers', { status: 'draft', ownerUserId: 'u-ada' });
