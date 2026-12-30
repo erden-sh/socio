@@ -25,18 +25,17 @@ export function useCheck(id: string) {
             return null;
         }
         running.current = true;
-        try {
-            if ((await online(reconnecting)) === false) {
-                return 'offline';
-            }
-            setAsked({ revision });
-            started();
-            const settled = await askErden(scope.fetch, id, revision);
-            setAsked(settled);
-            return settled;
-        } finally {
+        // Neither of the two waits throws: each says what went wrong.
+        if ((await online(reconnecting)) === false) {
             running.current = false;
+            return 'offline';
         }
+        setAsked({ revision });
+        started();
+        const settled = await askErden(scope.fetch, id, revision);
+        running.current = false;
+        setAsked(settled);
+        return settled;
     };
     return {
         run,
