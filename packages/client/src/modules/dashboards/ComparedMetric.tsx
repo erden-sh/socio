@@ -37,8 +37,8 @@ export function ComparedMetric({
     disabled: boolean;
     busy: boolean;
     onTick: (ticked: boolean) => void;
-    /** Whether they keep the version it has, or take that back. */
-    onKeep: (keep: boolean) => void;
+    /** Whether they keep the version it has over the `newer` one they see here, or take that back. */
+    onKeep: (keep: boolean, newer: number) => void;
     onRetry: () => void;
 }) {
     const { t } = useTranslation(['dashboards.newer', 'dashboards']);
@@ -106,7 +106,7 @@ export function ComparedMetric({
                                     : t('dashboards.newer:keep-of', { version, label })
                             }
                             disabled={busy}
-                            onClick={() => onKeep(!kept)}
+                            onClick={() => onKeep(!kept, newer)}
                         >
                             {kept ? t('dashboards.newer:undo') : t('dashboards.newer:keep', { version })}
                         </Button>
@@ -192,8 +192,11 @@ function FigureRow({
         return said ? [{ version: versions[i]!, note: note(said) }] : [];
     });
     const [unitOld, unit] = [columnOf(old), columnOf(next)];
-    // Dollars from euros, or a share from an amount, is no difference.
-    const alike = unitOld?.kind === unit?.kind && unitOld?.currency === unit?.currency;
+    // Dollars from euros, cents from dollars, or a share from an amount, is no difference.
+    const alike =
+        unitOld?.kind === unit?.kind &&
+        unitOld?.currency === unit?.currency &&
+        !!unitOld?.minorUnits === !!unit?.minorUnits;
     const moved = unsteady || !alike ? null : change(is, was);
     const amount = moved && Math.abs(moved.difference);
     const sign = !moved?.difference ? '' : moved.difference > 0 ? '+' : '−';
