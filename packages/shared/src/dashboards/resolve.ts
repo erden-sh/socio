@@ -289,15 +289,15 @@ export function resolveBlockQuery(
         }
     }
     if (compare !== undefined) {
-        const wrong = (code: string, message: string) => filler.problem([...path, 'compare'], code, message);
+        const at = [...path, 'compare'];
         if (!isComparison(compare)) {
-            wrong('compare_with', 'Compare with "previous" or "previous_year".');
+            filler.problem(at, 'compare_with', 'Compare with "previous" or "previous_year".');
         } else if (filled.window === undefined) {
-            wrong('compare_window', 'A comparison needs dates to compare: add "window".');
+            filler.problem(at, 'compare_window', 'A comparison needs dates to compare: add "window".');
         } else if (filled.windows !== undefined) {
-            wrong('compare_windows', 'Use "compare" or a list of "windows", not both.');
+            filler.problem(at, 'compare_windows', 'Use "compare" or a list of "windows", not both.');
         } else if (!Array.isArray(filled.measures) || !filled.measures.length) {
-            wrong('compare_measures', 'A comparison is of figures: add a measure.');
+            filler.problem(at, 'compare_measures', 'A comparison is of figures: add a measure.');
         }
     }
     const candidate = { ...filled, source: resolvedSource, ...(zone ? { timeZone: zone } : {}) };
