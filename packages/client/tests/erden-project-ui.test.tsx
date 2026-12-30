@@ -172,14 +172,18 @@ it('leads from a word to the others that are called the same, and back', async (
         [...host.querySelectorAll('[data-slot="erden-word"]')[i]!.querySelectorAll('[data-slot="erden-called"]')].map(
             (line) => line.textContent,
         );
-    expect(said(0)).toEqual(['Also called customer in this file: ShopCustomer', 'Also called customer in shops.ttl']);
-    expect(said(2)).toEqual(['Also called customer in sales.ttl: Customer, ShopCustomer']);
+    expect(said(0)).toEqual([
+        'Another “customer” is defined in this file: ShopCustomer',
+        'Another “customer” is defined in shops.ttl',
+    ]);
+    expect(said(2)).toEqual(['Others called “customer” in sales.ttl: Customer, ShopCustomer']);
     expect(said(3)).toEqual([]);
-    expect(said(4)).toEqual(['Also called order in orders.ttl: Order1, Order2, Order3, Order4, Order5 and 1 more']);
+    expect(said(5)[1]).toBe('Others called “order” in this file: Order2, Order3, Order4, Order5 and 1 more');
+    expect(said(4)).toEqual(['Others called “order” in orders.ttl: Order1, Order2, Order3, Order4, Order5 and 1 more']);
     const at = () => [...host.querySelectorAll('[data-slot="erden-word"]')].indexOf(document.activeElement!);
     await press('ShopCustomer');
     expect(at()).toBe(1);
-    await press('Also called customer in shops.ttl');
+    await press('Another “customer” is defined in shops.ttl');
     expect(at()).toBe(2);
 });
 

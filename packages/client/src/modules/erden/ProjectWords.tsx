@@ -145,20 +145,24 @@ function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFi
             return (
                 <p key={file} data-slot="erden-called" className="text-sm text-muted-foreground">
                     {file === word.file ? (
-                        <Trans t={t} i18nKey="erden:words.called-here" components={{ name, words: names }} />
+                        <Trans
+                            t={t}
+                            i18nKey={those.length > 1 ? 'erden:words.others-here' : 'erden:words.another-here'}
+                            components={{ name, words: names }}
+                        />
                     ) : those.length > 1 ? (
                         <Trans
                             t={t}
-                            i18nKey="erden:words.called-there"
+                            i18nKey="erden:words.others"
                             components={{ name, file: <>{file}</>, words: names }}
                         />
                     ) : (
                         leadTo(
                             those[0]!,
-                            <Trans t={t} i18nKey="erden:words.called" components={{ name, file: <>{file}</> }} />,
+                            <Trans t={t} i18nKey="erden:words.another" components={{ name, file: <>{file}</> }} />,
                         )
                     )}
-                    {more > 0 && n === files.length - 1 && ` ${t('erden:words.called-more', { count: more })}`}
+                    {more > 0 && n === files.length - 1 && ` ${t('erden:words.others-more', { count: more })}`}
                 </p>
             );
         });
