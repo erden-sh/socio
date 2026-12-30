@@ -91,6 +91,7 @@ import {
     readsOf,
     withoutEmptyMetrics,
 } from '@socio/shared/dashboards/metric-refs';
+import type { CompareVersionsBody, CompareVersionsResponse } from '@socio/shared/dashboards/newer-version';
 import { acceptParam, rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
 import {
     blockSource,
@@ -155,6 +156,7 @@ import {
     type SaveOver,
     type DashboardMetrics,
 } from './metric-saves.js';
+import { comparedVersions } from './newer.js';
 import { fingerprint, goingLive, onDashboard, reviewed } from './review.js';
 import {
     clockOf,
@@ -1799,6 +1801,49 @@ export class Dashboards {
             throw notFound();
         }
         return metrics;
+    }
+
+    /**
+     * `POST /dashboards/:id/newer/compare`: what a metric of the dashboard says by the version it uses and by the
+     * newest one, for who may move it. Both are read as of one moment and of the same data, or it says that they aren't.
+     */
+    async compareVersions(
+        userId: string,
+        id: string,
+        { metric, params }: CompareVersionsBody,
+        signal?: AbortSignal,
+    ): Promise<CompareVersionsResponse> {
+        const d = await this.editable(userId, id);
+        const used = await this.usedNow(userId, savedMetrics(d));
+        const from = used.find(({ standing }) => standing.metric === metric);
+        const [to] =
+            from?.reads && !from.archived && from.newer !== undefined
+                ? await this.ports.metrics!.used(userId, [{ metric, version: from.newer }], 'data')
+                : [];
+        if (!from || !to) {
+            return { schema: DASHBOARDS_SCHEMA, version: d.version, comparison: null };
+        }
+        const state = await this.ports.repo.state(id, userId);
+        const at = this.now();
+        const comparison = await comparedVersions(
+            { specs: this.ports.specs, metrics: this.ports.metrics! },
+            {
+                ...{ userId, stored: d.definition as MetricDashboard, from, to, all: used, at },
+                workspaceTimeZone: this.ports.workspaceTimeZone(),
+            },
+            async (side) => {
+                const { def, metrics } = await this.readable(userId, side);
+                const values = resolveParams(def!, state?.params, params);
+                const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone(), at };
+                const { blocks } = await this.runs.run(userId, def!, values, ctx, {
+                    ...{ fresh: false, at, signal },
+                    metrics: steppedPlans(def!, metrics, values, ctx),
+                });
+                return this.stillShown(def!, blocks, await this.afterReads(userId, side), true);
+            },
+        );
+        await this.editable(userId, id);
+        return { schema: DASHBOARDS_SCHEMA, version: d.version, comparison };
     }
 
     /** A run's answers, but for the blocks whose metrics `after` refuses; `dated` as `run`'s. */

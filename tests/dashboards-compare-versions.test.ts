@@ -1,0 +1,313 @@
+/**
+ * `POST /dashboards/:id/newer/compare`: a metric's figures on a dashboard by the
+ * version it uses and by the newest one, and what the two count differently.
+ */
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { sqliteData } from '@socio/data/open';
+import type { BlockAnswer } from '@socio/shared/dashboards/api';
+import { tileFigure } from '@socio/shared/dashboards/blocks';
+import { versionChanges, type VersionComparison } from '@socio/shared/dashboards/newer-version';
+import type { MetricDefinition } from '@socio/shared/metrics/definition';
+import type { MetricUnit } from '@socio/shared/metrics/units';
+
+import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboards.js';
+import { DashboardRuns } from '../src/server/dashboards/runs.js';
+import { Dashboards } from '../src/server/dashboards/service.js';
+
+import { flowMetric, make, metricsWorld, published, publishMetric, refundsMetric } from './helpers/metrics-world.js';
+
+const cleanup: Array<() => unknown> = [];
+afterEach(async () => {
+    vi.restoreAllMocks();
+    for (const fn of cleanup.splice(0).reverse()) {
+        await fn();
+    }
+});
+
+type Json = Record<string, unknown>;
+const row = (id: string, kind: string, amount_cents: number, day: string, region = 'north') => ({
+    ...{ id, kind, amount_cents, paid_on: `${day}T00:00:00Z`, region, is_test: false },
+});
+const ROWS = [
+    row('p1', 'charge', 1_000, '2025-11-01'),
+    row('p2', 'charge', 400, '2025-11-28', 'south'),
+    row('p3', 'refund', 250, '2025-11-29'),
+    row('p4', 'charge', 70, '2025-12-02', 'south'),
+];
+const NOVEMBER = { between: ['2025-11-01', '2025-11-30'] };
+const DECEMBER = { between: ['2025-12-01', '2025-12-31'] };
+const SOUTH = { label: 'The south', when: { field: 'region', op: 'is', value: 'south' } };
+const TESTS = flowMetric('any').exclude[0]!;
+
+const tiles = (query: Json, measure = 'gross_sales') => ({ type: 'tiles', title: 'T', query, tiles: [{ measure }] });
+
+async function world(rows: Json[] = ROWS) {
+    const f = await metricsWorld(cleanup, rows);
+    const editors = new Set(['alice', 'bob']);
+    const changes = { version: undefined as (() => string) | undefined };
+    const dashboards = new Dashboards({
+        repo: new SqliteDashboards(sqliteData(f.db)),
+        spaces: {
+            spaces: () => [{ id: 's1' }],
+            readsSpace: () => true,
+            editsSpace: (userId: string) => editors.has(userId),
+        } as never,
+        specs: { ...f.specs, dataVersion: (...asked) => changes.version?.() ?? f.specs.dataVersion(...asked) },
+        metrics: {
+            on: () => true,
+            used: (...asked) => f.service.used(...asked),
+            unrecorded: async () => [],
+            kept: (...asked) => f.service.kept(...asked),
+            publishWith: (...asked) => f.service.publishWith(...asked),
+            publishProblems: (...asked) => f.service.publishProblems(...asked),
+        },
+        workspaceTimeZone: () => 'UTC',
+    });
+    const save = async (blocks: Json, metrics: string[] = ['gross_sales']) => {
+        const definition = {
+            ...{ schema: 1, title: 'Acme', sources: {}, blocks },
+            metrics: Object.fromEntries(metrics.map((name) => [name, { version: 1 }])),
+            layout: { rows: Object.keys(blocks).map((name) => ({ blocks: [name] })) },
+        };
+        const { dashboard } = await dashboards.create('alice', { definition } as never);
+        f.db.prepare("UPDATE dashboards SET status = 'published', spaceId = 's1' WHERE id = ?").run(dashboard.id);
+        return { id: dashboard.id, version: dashboard.version, definition };
+    };
+    /** Version 2 of a metric, published. */
+    const next = async (definition: Json) => {
+        const name = String(definition.metric);
+        const { revision } = (await f.repo.get(name))!;
+        await f.service.save('alice', name, { version: 1, baseRevision: revision, definition });
+        await publishMetric(f, name, 2, (await f.repo.get(name))!.revision);
+    };
+    const compare = async (id: string, who = 'alice', metric = 'gross_sales') =>
+        (await dashboards.compareVersions(who, id, { metric })).comparison;
+    return { ...f, dashboards, editors, changes, save, next, compare };
+}
+const valueOf = (answer: BlockAnswer, measure = 'gross_sales') =>
+    answer.status === 'ok' ? tileFigure(answer.result, measure) : answer.status;
+const figures = (comparison: VersionComparison | null, measure?: string) =>
+    comparison!.figures.map(({ blocks, from, to }) => [
+        blocks.map(({ block, detail }) => (detail ? `${block}.detail` : block)),
+        valueOf(from, measure),
+        valueOf(to, measure),
+    ]);
+
+it('gives each figure once by both versions, over the dates and rows its blocks show', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    const month = { metric: 'gross_sales', window: NOVEMBER };
+    const blocks = {
+        total: tiles(month),
+        days: {
+            ...{ type: 'line', title: 'Days', xLabel: 'Day', series: [{ column: 'gross_sales' }] },
+            query: { ...month, bucket: 'day', compare: 'previous' },
+        },
+        regions: {
+            ...{ type: 'table', title: 'Regions', label: { column: 'region', label: 'Region' } },
+            columns: [{ column: 'gross_sales' }],
+            query: { ...month, groupBy: ['region'] },
+            detail: { query: { metric: 'gross_sales', window: DECEMBER, bucket: 'day' } },
+        },
+        south: tiles({ ...month, filter: { field: 'region', op: 'is', value: 'south' } }),
+    };
+    const saved = await f.save(blocks);
+    // Nothing newer yet.
+    expect(await f.compare(saved.id)).toBeNull();
+    await f.next(flowMetric(f.sales, 'gross_sales', { exclude: [TESTS, SOUTH] }));
+    const got = await f.compare(saved.id);
+    expect(figures(got)).toEqual([
+        [['total', 'days', 'regions'], 1_400, 1_000],
+        [['regions.detail'], 70, null],
+        [['south'], 400, null],
+    ]);
+    // Why there is none is said as on the dashboard.
+    expect(got!.figures[1]!.to).toMatchObject({ result: { totalsEmpty: { gross_sales: 'no_rows' } } });
+    expect(got).toMatchObject({
+        ...{ metric: 'gross_sales', more: 0, ratios: [] },
+        from: { version: 1, unit: { unit: 'money', currency: 'USD' } },
+        to: { version: 2, label: 'Gross sales' },
+        changes: [{ what: 'leaves_out', added: ['The south'], removed: [], changed: [] }],
+    });
+    expect(got).not.toHaveProperty('unsteady');
+    expect(got!.to).not.toHaveProperty('recordedFrom');
+    // What it says of the newer version is what the dashboard shows once it is moved.
+    const definition = { ...saved.definition, metrics: { gross_sales: { version: 2 } } };
+    await f.dashboards.update('alice', saved.id, { baseVersion: saved.version, definition } as never);
+    const run = await f.dashboards.run('alice', saved.id, {} as never);
+    expect(valueOf(run.blocks.total!)).toBe(1_000);
+    expect(await f.compare(saved.id)).toBeNull();
+});
+
+it('compares only over one state of the data, and says when it can’t', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    const { id } = await f.save({ total: tiles({ metric: 'gross_sales', window: NOVEMBER }) });
+    await f.next(flowMetric(f.sales, 'gross_sales', { exclude: [TESTS, SOUTH] }));
+    const runs = vi.spyOn(DashboardRuns.prototype, 'run');
+    let n = 0;
+    // A write while both were read the first time, and none the second.
+    f.changes.version = () => String(Math.min(++n, 2));
+    expect(await f.compare(id)).not.toHaveProperty('unsteady');
+    expect(runs).toHaveBeenCalledTimes(4);
+    // One each time.
+    f.changes.version = () => String(++n);
+    expect(await f.compare(id)).toMatchObject({ unsteady: true });
+    expect(runs).toHaveBeenCalledTimes(8);
+    // A real write is one.
+    f.changes.version = undefined;
+    // A socio's write to a shared dataset waits for a person.
+    await f.share(f.sales, false);
+    const before = f.specs.dataVersion('alice', f.sales);
+    expect(f.specs.dataVersion('alice', f.sales)).toBe(before);
+    const more = [row('p9', 'charge', 5, '2025-11-03')];
+    const wrote = await f.data.write(f.socio as never, f.sales, { op: 'insert', table: 'payments', rows: more });
+    expect(wrote).not.toHaveProperty('approval');
+    expect(f.specs.dataVersion('alice', f.sales)).not.toBe(before);
+    expect(figures(await f.compare(id))).toEqual([[['total'], 1_405, 1_005]]);
+});
+
+it('is for who may change the dashboard and reads the newer version’s data', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    const { id } = await f.save({ total: tiles({ metric: 'gross_sales', window: NOVEMBER }) });
+    // Over data that Bob doesn't read.
+    await f.next(flowMetric(f.ledger));
+    expect(await f.compare(id)).toMatchObject({
+        changes: [
+            { what: 'table', from: { dataset: 'Acme sales' }, to: { dataset: 'Acme ledger', table: 'payments' } },
+        ],
+    });
+    expect(await f.compare(id, 'bob')).toBeNull();
+    f.editors.delete('bob');
+    await expect(f.compare(id, 'bob')).rejects.toMatchObject({ status: 403 });
+    expect(await f.compare(id, 'alice', 'refunds')).toBeNull();
+    // Nothing may move to one that is archived.
+    await f.service.archive('alice', 'gross_sales', { baseRevision: (await f.repo.get('gross_sales'))!.revision });
+    expect(await f.compare(id)).toBeNull();
+});
+
+it('names the ratios that stay on another version of it, and compares a ratio by its own', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    await published(f, refundsMetric(f.sales));
+    const rate = (sales: number) => ({
+        ...{ schema: 1, metric: 'refund_rate', label: 'Refund rate', meaning: 'Refunds of sales.', kind: 'ratio' },
+        numerator: { metric: 'refunds', version: 1 },
+        denominator: { metric: 'gross_sales', version: sales },
+    });
+    await make(f, rate(1));
+    await publishMetric(f, 'refund_rate', 1, 1);
+    const month = (metric: string) => tiles({ metric, window: NOVEMBER }, metric);
+    const { id } = await f.save({ sales: month('gross_sales'), rate: month('refund_rate') }, [
+        'gross_sales',
+        'refund_rate',
+    ]);
+    await f.next(flowMetric(f.sales, 'gross_sales', { exclude: [TESTS, SOUTH] }));
+    expect(await f.compare(id)).toMatchObject({ ratios: [{ metric: 'refund_rate', label: 'Refund rate', uses: 1 }] });
+    // The ratio has no newer version until its owner publishes one.
+    expect(await f.compare(id, 'alice', 'refund_rate')).toBeNull();
+    await f.next(rate(2));
+    const got = await f.compare(id, 'alice', 'refund_rate');
+    expect(got!.changes).toEqual([
+        {
+            ...{ what: 'part', place: 1 },
+            from: { metric: 'gross_sales', label: 'Gross sales', version: 1 },
+            to: { metric: 'gross_sales', label: 'Gross sales', version: 2 },
+        },
+    ]);
+    expect(figures(got, 'refund_rate')).toEqual([[['rate'], expect.closeTo(250 / 1_400), 0.25]]);
+});
+
+it('reads so many figures and counts the others', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    const day = (n: number) => `2025-11-${String(n).padStart(2, '0')}`;
+    const windows = Array.from({ length: 10 }, (_, i) => ({ between: [day(1), day(i + 1)] }));
+    const { id } = await f.save(
+        Object.fromEntries(windows.map((window, i) => [`b${i}`, tiles({ metric: 'gross_sales', window })])),
+    );
+    await f.next(flowMetric(f.sales, 'gross_sales', { exclude: [TESTS, SOUTH] }));
+    const got = await f.compare(id);
+    expect([got!.figures.length, got!.more]).toEqual([8, 2]);
+});
+
+it('says from which day a level has figures by each version', async () => {
+    const f = await world();
+    const { time: _, exclude: _e, ...rest } = flowMetric(f.sales, 'open_orders', { kind: 'balance' });
+    const level = { ...rest, measures: [{ name: 'open', op: 'sum', field: 'amount_cents' }], value: 'open' };
+    await published(f, level);
+    const { id } = await f.save({ open: tiles({ metric: 'open_orders' }, 'open_orders') }, ['open_orders']);
+    await f.next({ ...level, exclude: [SOUTH] });
+    // Without dates it shows only what it is now, so no past is lost.
+    const now = await f.compare(id, 'alice', 'open_orders');
+    expect(figures(now, 'open_orders')).toEqual([[['open'], 1_720, 1_250]]);
+    expect([now!.from, now!.to].some((one) => 'recordedFrom' in one)).toBe(false);
+
+    const dated = { open: tiles({ metric: 'open_orders', window: NOVEMBER }, 'open_orders') };
+    f.db
+        .prepare("UPDATE dashboards SET definition = json_set(definition, '$.blocks', json(?)) WHERE id = ?")
+        .run(JSON.stringify(dated), id);
+    const keep = async (version: number, day: string, value: number) =>
+        f.samples.record({
+            versionId: await f.service.versionId('alice', { metric: 'open_orders', version }),
+            ...{ day, split: '', datasetId: f.sales, takenAt: 1, timeZone: 'UTC', state: 'taken' as const },
+            ...{ figure: { value }, groups: null },
+        });
+    await keep(1, '2025-10-01', 300);
+    await keep(1, '2025-11-30', 500);
+    const before = await f.compare(id, 'alice', 'open_orders');
+    expect([before!.from.recordedFrom, before!.to.recordedFrom]).toEqual(['2025-10-01', null]);
+    // The newer one has no past to show.
+    expect(figures(before, 'open_orders')).toEqual([[['open'], 500, null]]);
+    await keep(2, '2025-12-30', 480);
+    expect((await f.compare(id, 'alice', 'open_orders'))!.to.recordedFrom).toBe('2025-12-30');
+});
+
+it('lists what a definition counts differently, and nothing of what it only words otherwise', () => {
+    const usd: MetricUnit = { unit: 'money', basis: 'collected', currency: 'USD', minorUnits: true };
+    const of = (extra: Json = {}, unit: MetricUnit = usd) => ({
+        definition: flowMetric('ds_acme', 'gross_sales', extra) as unknown as MetricDefinition,
+        unit,
+        version: 1,
+    });
+    const changes = (extra: Json, unit?: MetricUnit) => versionChanges(of(), of(extra, unit), (id) => `the ${id}`);
+    const [charges] = flowMetric('any').measures;
+    expect(changes({})).toEqual([]);
+    // Another label for the same rows, and a measure nothing uses.
+    expect(changes({ exclude: [{ ...TESTS, label: 'Trials' }] })).toEqual([]);
+    expect(changes({ measures: [charges, { name: 'n', op: 'count' }] })).toEqual([]);
+    expect(changes({ label: 'Sales', meaning: 'Money in.' })).toEqual([
+        { what: 'label', from: 'Gross sales', to: 'Sales' },
+        { what: 'meaning', from: 'Payments received.', to: 'Money in.' },
+    ]);
+    expect(changes({ exclude: [{ ...TESTS, when: SOUTH.when }, SOUTH] })).toEqual([
+        { what: 'leaves_out', added: ['The south'], removed: [], changed: ['Test orders'] },
+    ]);
+    expect(changes({ exclude: undefined, dimensions: ['kind'] })).toEqual([
+        { what: 'leaves_out', added: [], removed: ['Test orders'], changed: [] },
+        { what: 'splits', added: ['kind'], removed: ['region'] },
+    ]);
+    expect(changes({ time: { field: { coalesce: ['paid_on', 'made_on'] } } })).toEqual([
+        { what: 'date', from: ['paid_on'], to: ['paid_on', 'made_on'] },
+    ]);
+    expect(changes({ source: { dataset: 'ds_acme', table: 'orders' } })).toEqual([
+        {
+            what: 'table',
+            from: { dataset: 'the ds_acme', table: 'payments' },
+            to: { dataset: 'the ds_acme', table: 'orders' },
+        },
+    ]);
+    const tax = { name: 'tax', op: 'sum', field: 'tax_cents' };
+    expect(
+        changes({ measures: [charges, tax], value: { sub: ['charges', 'tax'] } }, { ...usd, basis: 'booked' }),
+    ).toEqual([
+        { what: 'unit', from: usd, to: { ...usd, basis: 'booked' } },
+        {
+            what: 'figure',
+            from: { value: 'charges', measures: [charges] },
+            to: { value: { sub: ['charges', 'tax'] }, measures: [charges, tax] },
+        },
+    ]);
+});

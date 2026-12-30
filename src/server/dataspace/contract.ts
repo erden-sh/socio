@@ -1040,6 +1040,8 @@ export interface DataSpecsShape {
     listing(reader: DataReader): { sources: DataSourceSummary[]; ownScratchOnly: boolean };
     /** Whether a person may read a dataset now: the check a run makes, without running or auditing anything. */
     readsDataset(userId: string, datasetId: string): boolean;
+    /** What tells a dataset's data now from any other time: it changes with every write. The data space's 404 for who can't read it. */
+    dataVersion(userId: string, datasetId: string): string;
     /**
      * Whether a person may be told who else reads a dataset: only when they read it themselves, and never
      * of a socio's shared area, which is for admins and whoever used the socio, and nobody can look that up.
