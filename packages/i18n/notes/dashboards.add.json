@@ -53,5 +53,10 @@
     "block.by-month": "A new chart's title, saved with the dashboard, when it has a figure for each month. {{metric}} is the metric's name.",
     "block.by-quarter": "A new chart's title, saved with the dashboard, when it has a figure for each quarter. {{metric}} is the metric's name.",
     "block.by-year": "A new chart's title, saved with the dashboard, when it has a figure for each year. {{metric}} is the metric's name.",
-    "block.by-auto": "A new chart's title, saved with the dashboard, when its steps follow the dates chosen. {{metric}} is the metric's name."
+    "block.by-auto": "A new chart's title, saved with the dashboard, when its steps follow the dates chosen. {{metric}} is the metric's name.",
+    "start.title": "Title of the panel where someone starts a new dashboard by picking a metric.",
+    "start.about": "For screen readers: what the panel that starts a new dashboard is for.",
+    "start.name": "Label of the field with the new dashboard’s name. It starts as the name of the metric picked.",
+    "start.make": "Button: makes the new dashboard with the one block chosen, and opens it.",
+    "start.failed": "Over the button, when the new dashboard couldn’t be saved; sometimes the reasons follow as a list."
 }

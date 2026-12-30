@@ -45,7 +45,7 @@ type Preview = { run: UnsavedRunResponse; def: ReadDefinition } | { failure: unk
 
 export interface ShowMetricProps {
     /** The dashboard whole, as it is edited. */
-    dashboard: DashboardResponse['dashboard'];
+    dashboard: Pick<DashboardResponse['dashboard'], 'status' | 'definition'>;
     metric: MetricSummary;
     /** The version a block would use. */
     version: number;
@@ -54,6 +54,8 @@ export interface ShowMetricProps {
     timeZone: string;
     /** While it is being added. */
     busy: boolean;
+    /** For a dashboard this makes: what else to ask, over the button. */
+    making?: ReactNode;
     /** Why it wasn't added, over the button. */
     refused?: ReactNode;
     /** Another way to show it was chosen: what was refused was the one before. */
@@ -70,6 +72,7 @@ function WordedShowMetric({
     range,
     timeZone,
     busy,
+    making,
     refused,
     onChoose,
     onAdd,
@@ -214,8 +217,9 @@ function WordedShowMetric({
                     <Skeleton className="h-36" />
                 )}
             </section>
+            {making}
             {refused}
-            {(live || now.newRange) && (
+            {!making && (live || now.newRange) && (
                 <p className="add-block-notice">
                     {now.newRange && <>{t('dashboards.add:notice.range')} </>}
                     {live && t('dashboards.add:notice.live')}
@@ -228,7 +232,11 @@ function WordedShowMetric({
                 aria-describedby={tooMany ? why : undefined}
                 onClick={() => !tooMany && onAdd(add)}
             >
-                {live ? t('dashboards.add:add-live') : t('dashboards.add:add')}
+                {making
+                    ? t('dashboards.add:start.make')
+                    : live
+                      ? t('dashboards.add:add-live')
+                      : t('dashboards.add:add')}
             </Button>
         </>
     );

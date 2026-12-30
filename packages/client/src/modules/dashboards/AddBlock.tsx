@@ -1,4 +1,3 @@
-import { ChevronLeft } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
@@ -8,7 +7,6 @@ import {
     type DashboardResponse,
     type DashboardValidation,
 } from '@socio/shared/dashboards/api';
-import type { DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
 import { versionOn, type AddedBlock, type WrittenDashboard } from '@socio/shared/dashboards/metric-block';
 import type { QueryWindow, SpecProblem } from '@socio/shared/dataset-query/spec';
 import type { MetricSummary } from '@socio/shared/metrics/api';
@@ -18,18 +16,14 @@ import { onDemand } from '../../i18n/on-demand';
 import { api, ApiError } from '../../lib/api';
 import { postWrite } from '../../lib/change-channel';
 
-import { FailingChecks } from './FailingChecks';
 import { MetricList } from './MetricList';
-import { useProblemLine } from './problem-line';
+import { PickHeader, PickSheet, Problems, Refused, type Refusal } from './PickSheet';
 import { send } from './send';
 import { ShowMetric } from './ShowMetric';
 import './add-block.css';
 
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useIsMobile } from '@/hooks/use-mobile';
 
 type Dashboard = DashboardResponse['dashboard'];
 /** A metric picked from the list, at the version a block would use. */
@@ -56,34 +50,16 @@ export interface AddBlockProps {
  */
 function WordedAddBlock({ open, onClose, ...props }: AddBlockProps) {
     const { t } = useTranslation(['dashboards.add']);
-    const narrow = useIsMobile();
     return (
-        <Sheet open={open} onOpenChange={(is) => !is && onClose()}>
-            <SheetContent
-                side={narrow ? 'bottom' : 'right'}
-                data-slot="add-block"
-                className={
-                    narrow
-                        ? 'h-[94dvh] gap-0 overflow-y-auto rounded-t-2xl p-0 outline-none'
-                        : 'w-full gap-0 overflow-y-auto p-0 outline-none sm:max-w-md'
-                }
-                // The panel, not its close button: a screen reader starts at the title.
-                onOpenAutoFocus={(event) => {
-                    event.preventDefault();
-                    (event.currentTarget as HTMLElement).focus();
-                }}
-            >
-                <SheetDescription className="sr-only">{t('dashboards.add:about')}</SheetDescription>
-                <Steps {...props} onClose={onClose} />
-            </SheetContent>
-        </Sheet>
+        <PickSheet open={open} onClose={onClose} about={t('dashboards.add:about')}>
+            <Steps {...props} onClose={onClose} />
+        </PickSheet>
     );
 }
 
 function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlockProps, 'open'>) {
     const { t } = useTranslation(['dashboards.add', 'dashboards']);
     const errorText = useErrorText(['dashboards']);
-    const say = useProblemLine();
     const [dashboard, setDashboard] = useState<Dashboard>();
     const [failure, setFailure] = useState<unknown>();
     /** What keeps the dashboard from being saved as it is, so with anything added too. */
@@ -91,11 +67,7 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
     const [tries, setTries] = useState(0);
     const [picked, setPicked] = useState<Picked>();
     const [busy, setBusy] = useState(false);
-    const [refused, setRefused] = useState<{
-        checks?: DashboardCheckResult[];
-        problems?: SpecProblem[];
-        text?: string;
-    }>();
+    const [refused, setRefused] = useState<Refusal>();
     const title = useRef<HTMLHeadingElement>(null);
     const path = `/dashboards/${encodeURIComponent(dashboardId)}`;
 
@@ -186,30 +158,14 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
         // The step changed under the person: they go on from its title.
         requestAnimationFrame(() => title.current?.focus());
     };
-    const basis = picked?.metric.unit.unit === 'money' ? picked.metric.unit.basis : undefined;
     return (
         <div className="add-block">
-            <SheetHeader className="-mt-1 min-h-9 flex-row items-center gap-1 p-0 pr-10">
-                {picked && (
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        className="-my-1 -ml-2 shrink-0 max-[700px]:size-11"
-                        aria-label={t('dashboards.add:back')}
-                        onClick={() => go(undefined)}
-                    >
-                        <ChevronLeft />
-                    </Button>
-                )}
-                <SheetTitle
-                    ref={title}
-                    tabIndex={-1}
-                    className="flex min-w-0 flex-wrap items-center gap-2 text-lg outline-none"
-                >
-                    {picked ? picked.metric.label : t('dashboards.add:title')}
-                    {basis && <Badge variant="secondary">{t(`dashboards:explain.basis.${basis}`)}</Badge>}
-                </SheetTitle>
-            </SheetHeader>
+            <PickHeader
+                ref={title}
+                title={t('dashboards.add:title')}
+                picked={picked?.metric}
+                onBack={() => go(undefined)}
+            />
             {failure ? (
                 <div role="alert" className="grid justify-items-start gap-2 text-sm">
                     <p className="text-destructive">{errorText(failure, t('dashboards:page.error'))}</p>
@@ -224,7 +180,7 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
                     ) : (
                         <>
                             <p>{t('dashboards.add:stuck.problems')}</p>
-                            <Problems problems={stuck} say={say} />
+                            <Problems problems={stuck} />
                         </>
                     )}
                 </div>
@@ -252,22 +208,7 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
                             range={range}
                             timeZone={timeZone}
                             busy={busy}
-                            refused={
-                                refused && (
-                                    <div role="alert" className="text-sm">
-                                        {refused.checks ? (
-                                            <FailingChecks action="save" checks={refused.checks} />
-                                        ) : refused.problems ? (
-                                            <>
-                                                <p>{t('dashboards.add:not-added')}</p>
-                                                <Problems problems={refused.problems} say={say} />
-                                            </>
-                                        ) : (
-                                            <p>{refused.text}</p>
-                                        )}
-                                    </div>
-                                )
-                            }
+                            refused={refused && <Refused {...refused} fallback={t('dashboards.add:not-added')} />}
                             onChoose={() => setRefused(undefined)}
                             onAdd={(block) => void add(block)}
                         />
@@ -277,13 +218,5 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
         </div>
     );
 }
-
-const Problems = ({ problems, say }: { problems: readonly SpecProblem[]; say: (problem: SpecProblem) => string }) => (
-    <ul className="list-disc pl-5">
-        {[...new Set(problems.map(say))].map((line) => (
-            <li key={line}>{line}</li>
-        ))}
-    </ul>
-);
 
 export const AddBlock = onDemand(['dashboards.add'], WordedAddBlock);

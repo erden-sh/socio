@@ -32,9 +32,9 @@ const PAGE = 20;
 const SEARCH_WAIT_MS = 250;
 
 export interface MetricListProps {
-    /** The dates the page shows its figures for, and the zone its days are in. */
+    /** The dates the page shows its figures for, and the zone its days are in, where it is known. */
     range: QueryWindow;
-    timeZone: string;
+    timeZone?: string;
     /** The version of a metric the dashboard uses already. */
     versionOn: (metric: string) => number | undefined;
     /** Whether others see what is added at once: a draft can't go there. */
@@ -119,7 +119,7 @@ function WordedMetricList({ range, timeZone, versionOn, live, onPick, onAsk }: M
     }
     const dates = said(datesText(range));
     const own = typeof range === 'object' && 'between' in range;
-    const days = own ? undefined : rangeDays(range, timeZone);
+    const days = own || !timeZone ? undefined : rangeDays(range, timeZone);
     return (
         <div className="add-block-list">
             <label className="grid gap-1 text-xs text-muted-foreground">

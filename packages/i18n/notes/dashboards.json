@@ -30,6 +30,7 @@
     "list.by-agent": "Badge on a dashboard whose last save came from a connected AI agent (outside Socio) acting for the person.",
     "list.empty-title": "Heading shown when the person has no dashboards at all.",
     "list.empty-line": "One sentence under list.empty-title: what a dashboard is. A Space is a shared area of the workspace; a dataset is a table of workspace data.",
+    "list.from-metric": "In the New dashboard menu and on the page when there are no dashboards: starts one by picking a metric, a number the workspace defined once, such as net sales.",
     "list.empty-ask": "Main button when there are no dashboards: opens the screen to ask a socio (an AI teammate) to build one.",
     "list.empty-help": "Link to the help article about dashboards.",
     "list.no-match-title": "Heading when search or filters leave no dashboards.",
