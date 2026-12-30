@@ -1132,14 +1132,19 @@ describe('figures at the reader’s text size', () => {
             expect(hosts(renderer, 'dashboard-detail-t-Front-name')).toEqual([]);
         });
 
-        it('leaves the tap to how the figures are worked out, which names the row', () => {
-            const renderer = draw([row(EAST, { asks })], {}, ['net']);
+        it('leaves the tap to how the figures are worked out, asked with the whole name', () => {
+            const asked = vi.spyOn(actions, 'explain');
+            const about = { ...asks, title: EAST };
+            const renderer = draw([row(EAST, { asks: about })], {}, ['net']);
             const [button] = hosts(renderer, `dashboard-row-t-${EAST}`).filter(
                 ({ type }) => String(type) === 'Pressable',
             );
             expect(button!.props.accessibilityRole).toBe('button');
             tap(renderer, `dashboard-row-t-${EAST}`);
             expect(lines(renderer, `dashboard-row-t-${EAST}`)).toBe(2);
+            // The sheet it opens says that name whole (dashboard-explain-sheet.test.ts).
+            expect(asked.mock.calls).toEqual([['t', 'net', about]]);
+            asked.mockRestore();
         });
 
         it('has its figures beside its first line, and a short one stays as it was', () => {
