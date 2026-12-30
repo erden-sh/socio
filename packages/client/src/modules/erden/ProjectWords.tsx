@@ -17,9 +17,10 @@ const linkClass = 'underline underline-offset-4 hover:text-foreground';
 const Said = ({ of: { text, lang } }: { of: ErdenText }) => <span lang={lang}>{text}</span>;
 
 /**
- * What a project says in words: what each means, what it is a kind of and the
- * rules it has to keep. Nothing is folded, so the browser's own search finds
- * all of it. `otherwise` shows in its place when the words take too long to read.
+ * What a project says in words: what each means and the rules it has to keep, then
+ * what it has to do with other words, in the phone's order (`wordsRows`). Nothing is
+ * folded, so the browser's own search finds all of it. `otherwise` shows in its place
+ * when the words take too long to read.
  */
 export function ProjectWords({
     id,
@@ -158,17 +159,37 @@ function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFi
             <h3 className={word.label ? 'text-base font-medium' : 'text-base font-normal text-muted-foreground'}>
                 {word.label ? <Said of={word.label} /> : word.name}
             </h3>
-            {called(word, i)}
-            {word.kindOf.length > 0 && (
-                <p className="text-sm text-muted-foreground">
-                    <Trans t={t} i18nKey="erden:words.kind-of" components={{ words: refs(word.kindOf) }} />
-                </p>
-            )}
             {word.meaning && (
                 <p className="max-w-prose text-sm whitespace-pre-line">
                     <Said of={word.meaning} />
                 </p>
             )}
+            {word.rules.length > 0 && (
+                <ul aria-label={t('erden:words.rules')} className="mt-1 grid list-disc gap-1 pl-5 text-sm">
+                    {word.rules.map(({ rule, from }) => (
+                        <li key={rule}>
+                            <Said of={rules[rule]!} />
+                            {from && (
+                                <span className="text-muted-foreground">
+                                    {' '}
+                                    <Trans t={t} i18nKey="erden:words.from" components={{ word: ref(from) }} />
+                                </span>
+                            )}
+                        </li>
+                    ))}
+                </ul>
+            )}
+            {word.moreRules > 0 && (
+                <p className="text-sm text-muted-foreground">
+                    {t('erden:words.more-rules', { count: word.moreRules })}
+                </p>
+            )}
+            {word.kindOf.length > 0 && (
+                <p className="text-sm text-muted-foreground">
+                    <Trans t={t} i18nKey="erden:words.kind-of" components={{ words: refs(word.kindOf) }} />
+                </p>
+            )}
+            {called(word, i)}
             {word.also.map(({ file, labels, meanings }) => (
                 <div key={file} data-slot="erden-also" className="grid gap-1 border-l-2 pl-3 text-sm">
                     <p className="text-muted-foreground">
@@ -198,26 +219,6 @@ function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFi
                     ))}
                 </div>
             ))}
-            {word.rules.length > 0 && (
-                <ul aria-label={t('erden:words.rules')} className="mt-1 grid list-disc gap-1 pl-5 text-sm">
-                    {word.rules.map(({ rule, from }) => (
-                        <li key={rule}>
-                            <Said of={rules[rule]!} />
-                            {from && (
-                                <span className="text-muted-foreground">
-                                    {' '}
-                                    <Trans t={t} i18nKey="erden:words.from" components={{ word: ref(from) }} />
-                                </span>
-                            )}
-                        </li>
-                    ))}
-                </ul>
-            )}
-            {word.moreRules > 0 && (
-                <p className="text-sm text-muted-foreground">
-                    {t('erden:words.more-rules', { count: word.moreRules })}
-                </p>
-            )}
         </li>
     );
     const list = (kind: ErdenWord['kind']) => {
