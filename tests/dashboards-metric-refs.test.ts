@@ -151,7 +151,14 @@ describe('a dashboard that names metrics', () => {
     });
 
     it('leaves the source, the date and the formula to the metric', () => {
-        const query = { metric: 'net_sales', ...month, source: 'payments', measures: [], nonsense: 1, bucket: 'auto' };
+        const query = {
+            metric: 'net_sales',
+            ...month,
+            source: 'payments',
+            measures: [],
+            nonsense: 1,
+            bucket: 'fortnight',
+        };
         expect(formProblems(dashboard(query))).toEqual([
             [`${Q}.source`, 'metric_decides'],
             [`${Q}.measures`, 'metric_decides'],

@@ -51,10 +51,14 @@ export interface CodeTextProps<Problem> {
     uri: () => Uri;
     /** What the language needs of the open text, until the function it returns is called. */
     attach?: (model: editor.ITextModel) => () => void;
-    /** The server's problems with the text, where each is in it (offsets, `end` exclusive), and one in the reader's words. */
+    /** The server's problems with the text, where each is in it (offsets, `end` exclusive; none: not marked), and one in the reader's words. */
     problems: readonly Problem[] | undefined;
-    locate: (text: string, problems: readonly Problem[]) => { start: number; end: number }[];
+    locate: (text: string, problems: readonly Problem[]) => ({ start: number; end: number } | undefined)[];
     say: (problem: Problem) => string;
+    /** The line to go to; a new object goes there again. */
+    seek?: { line: number } | undefined;
+    /** Where that line is in the text as it is by then. */
+    lineNow?: (text: string, line: number) => number;
 }
 
 /**
@@ -62,7 +66,7 @@ export interface CodeTextProps<Problem> {
  * with, so an earlier render can never overwrite what was typed since.
  */
 export function CodeText<Problem>(props: CodeTextProps<Problem>) {
-    const { readOnly, label, slot, problems, say } = props;
+    const { readOnly, label, slot, problems, say, seek } = props;
     const host = useRef<HTMLDivElement>(null);
     const instance = useRef<editor.IStandaloneCodeEditor>(null);
     const { resolved, themeId } = useThemeChoice();
@@ -142,10 +146,12 @@ export function CodeText<Problem>(props: CodeTextProps<Problem>) {
             return;
         }
         const told = messages();
+        const marks = locate(model.getValue()).flatMap((at, index) => (at ? [{ ...at, message: told[index]! }] : []));
         const tracked = made.createDecorationsCollection(
-            locate(model.getValue()).map(({ start, end }) => ({
+            marks.map(({ start, end }) => ({
                 range: Range.fromPositions(model.getPositionAt(start), model.getPositionAt(end)),
-                options: {},
+                // What is typed right before or after it isn't part of the problem.
+                options: { stickiness: editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges },
             })),
         );
         const mark = () =>
@@ -155,7 +161,7 @@ export function CodeText<Problem>(props: CodeTextProps<Problem>) {
                 tracked.getRanges().map((range, index) => ({
                     ...range,
                     severity: MarkerSeverity.Error,
-                    message: told[index]!,
+                    message: marks[index]!.message,
                 })),
             );
         mark();
@@ -165,6 +171,17 @@ export function CodeText<Problem>(props: CodeTextProps<Problem>) {
             tracked.clear();
         };
     }, [problems, said]);
+
+    const sought = useEffectEvent((text: string, line: number) => props.lineNow?.(text, line) ?? line);
+    useEffect(() => {
+        const made = instance.current;
+        if (made && seek) {
+            const line = sought(made.getValue(), seek.line);
+            made.setPosition({ lineNumber: line, column: 1 });
+            made.revealLineInCenter(line);
+            made.focus();
+        }
+    }, [seek]);
 
     return (
         <div

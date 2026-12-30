@@ -953,6 +953,13 @@ fake server and a real `cache.db` (`node:sqlite`):
   available". A kind's `fresh` lets `use()` skip the
   read while the copy held is current, and `dropPrefix` drops every key with a prefix, gone in memory
   and off disk in one transaction the caller may share (pages, below).
+- **Erden projects** (`erden-projects.ts`, the scope's `erdenProjects`): the `erden-projects` bounded
+  kind, 200 copies on disk. A key each for the list, a project with its files, its saves, its files as
+  an earlier save left them (never read again: they can't change) and a save's words, by the language
+  the app asks for (`Accept-Language`, a bounded kind's `headers`). A 404 of any of them doesn't say
+  what is missing, so what is around it is asked too: a project that is gone takes its copies with it,
+  and the list's 404 (the `erden-projects` flag is off) takes them all. Read only. Which words are called the same is shared with the web
+  (`@socio/shared/erden/called`).
 - **Pages** (`pages.ts`, `page-store.ts`; the scope's `pages`). Each Space's summaries are a
   scoped snapshot kind (`PAGES_SNAPSHOT`'s `scopedPath`, `GET /api/spaces/:id/pages`, cache scope = the
   Space's id, versioned by `revision`): the cache reads a scope as it is first asked (`load(defs,

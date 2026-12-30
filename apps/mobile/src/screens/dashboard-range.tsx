@@ -2,14 +2,13 @@ import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 
 import type { QueryWindow } from '@socio/shared/dataset-query/spec';
-import { daysText } from '@socio/shared/locale';
 
 import { useSay } from '../i18n/use-t';
 import { webDashboards } from '../i18n/words';
 import type { RangeView } from '../shell/dashboards';
 import { AppSymbol, Button, Text } from '../ui';
 
-import { DateField } from './dataset-date-field';
+import { FromTo } from './dashboard-window';
 
 // A dashboard's date range, one for every block that follows it (the web's
 // DateRange): a button over the settings with the range and its days, and the
@@ -99,33 +98,7 @@ function OwnDates({
             <Text accessibilityRole="header" variant="footnote" weight="semibold" tone="muted">
                 {say(webDashboards('range.own'))}
             </Text>
-            {([0, 1] as const).map((i) => (
-                <DateField
-                    key={i}
-                    label={say(webDashboards(i === 0 ? 'window.from' : 'window.to'))}
-                    text={daysText(dates[i], dates[i])}
-                    value={dates[i]}
-                    required
-                    time={false}
-                    timeZone="UTC"
-                    testID={`dashboard-range-${i === 0 ? 'from' : 'to'}`}
-                    onChange={(day) => {
-                        if (typeof day === 'string') {
-                            setDates(i === 0 ? [day, to] : [from, day]);
-                        }
-                    }}
-                />
-            ))}
-            {backwards ? (
-                <Text
-                    variant="footnote"
-                    tone="destructive"
-                    accessibilityLiveRegion="polite"
-                    testID="dashboard-range-backwards"
-                >
-                    {say(webDashboards('range.backwards'))}
-                </Text>
-            ) : null}
+            <FromTo from={from} to={to} testID="dashboard-range" onChange={(start, end) => setDates([start, end])} />
             <Button
                 label={say(webDashboards('range.apply'))}
                 disabled={backwards}
