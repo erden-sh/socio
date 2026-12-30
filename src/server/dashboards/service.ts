@@ -130,7 +130,7 @@ import {
     type DataTableViewsShape,
     type DataWriter,
 } from '../dataspace/contract.js';
-import type { MetricStanding, UsedMetric } from '../metrics/contract.js';
+import type { UsedMetric } from '../metrics/contract.js';
 
 import { columnProblems, usesColumn, type QueryAnswer } from './columns.js';
 import {
@@ -2185,12 +2185,20 @@ export class Dashboards {
         );
     }
 
-    /** The day the dashboard moved to this version of a metric; undefined when it never used another. */
-    private async usedSince(id: string, { metric, version }: MetricStanding, timeZone: string) {
-        const saves = await this.ports.repo.metricVersions(id, metric);
+    /** The day the dashboard, as it was at `at`, moved to this version of a metric; undefined when it had never used another. */
+    private async usedSince(
+        id: string,
+        { version: at, metric: used, zone }: { version: number; metric: UsedMetric | undefined; zone: string },
+    ) {
+        if (!used) {
+            return undefined;
+        }
+        const { metric, version } = used.standing;
+        // Someone may have saved it since it was read.
+        const saves = await this.ports.repo.metricVersions(id, metric, at);
         const before = saves.findIndex(({ uses }) => uses !== version);
         const moved = before > 0 && saves.slice(before).some(({ uses }) => uses !== null && uses !== version);
-        return moved ? todayIn(timeZone, saves[before - 1]!.savedAt) : undefined;
+        return moved ? todayIn(zone, saves[before - 1]!.savedAt) : undefined;
     }
 
     private async explained(
@@ -2202,7 +2210,7 @@ export class Dashboards {
     ): Promise<DashboardExplainResponse> {
         const asked = await this.explaining(who, id, body, how, dated);
         const { version, metric } = asked;
-        const since = metric && (await this.usedSince(id, metric.standing, asked.zone));
+        const since = await this.usedSince(id, asked);
         const answered = (answer: DashboardExplainResponse['answer']): DashboardExplainResponse => ({
             schema: DASHBOARDS_SCHEMA,
             version,

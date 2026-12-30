@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 
 import type { SqliteData } from '@socio/data/open';
 import { DASHBOARD_EVENTS, type DashboardEvent, type DashboardState } from '@socio/shared/dashboards/api';
@@ -295,7 +295,7 @@ export class SqliteDashboards implements DashboardRepository {
         });
     }
 
-    async metricVersions(id: string, metric: string) {
+    async metricVersions(id: string, metric: string, until: number) {
         // A metric's name has no quotes (`metricName`).
         const path = `$.metrics."${metric}".version`;
         return this.db
@@ -304,7 +304,7 @@ export class SqliteDashboards implements DashboardRepository {
                 uses: sql<number | null>`json_extract(${dashboardVersions.definition}, ${path})`,
             })
             .from(dashboardVersions)
-            .where(eq(dashboardVersions.dashboardId, id))
+            .where(and(eq(dashboardVersions.dashboardId, id), lte(dashboardVersions.version, until)))
             .orderBy(desc(dashboardVersions.version))
             .all();
     }

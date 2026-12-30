@@ -114,8 +114,8 @@ export interface DashboardRepository {
     /** The live dashboards that were last saved over a metric's version, drafts too. */
     savedOver(versionId: string): Promise<StoredDashboardSummary[]>;
     versions(id: string): Promise<DashboardVersion[]>;
-    /** Each save's version of `metric`, newest first; null where the dashboard didn't name it. */
-    metricVersions(id: string, metric: string): Promise<Array<{ savedAt: number; uses: number | null }>>;
+    /** The version of `metric` in each save up to the dashboard's version `until`, newest first; null where it didn't name it. */
+    metricVersions(id: string, metric: string, until: number): Promise<Array<{ savedAt: number; uses: number | null }>>;
     state(id: string, userId: string): Promise<(DashboardState & { updatedAt: number }) | undefined>;
     /** The person's state as `merge` makes it from the one before, read and written as one unit. */
     updateState(

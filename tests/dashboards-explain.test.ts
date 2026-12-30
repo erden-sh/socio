@@ -857,6 +857,28 @@ it('says since which day the dashboard uses a version, once it has used another'
     );
     expect(await since()).toBe('2025-12-10');
     expect(await since('alice', 'all_sales')).toBeUndefined();
+    // Moved away while it is worked out: still of the version it was asked of.
+    const used = f.service.used.bind(f.service);
+    let saves = 0;
+    vi.spyOn(f.service, 'used').mockImplementation(async (...asked) => {
+        const found = await used(...asked);
+        if (!saves++) {
+            const { answer } = await f.dashboards.read('alice', id);
+            const { definition } = answer.dashboard as { definition: Json };
+            const metrics = { gross_sales: one, all_sales: one };
+            await f.dashboards.update('alice', id, { baseVersion: 3, definition: { ...definition, metrics } } as never);
+        }
+        return found;
+    });
+    const { version, metric } = await f.dashboards.explain('alice', id, { block: 'b', metric: 'gross_sales' });
+    expect([version, metric!.version, metric!.since, saves > 0]).toEqual([3, 2, '2025-12-10', true]);
+    vi.mocked(f.service.used).mockRestore();
+    f.db
+        .prepare(
+            'UPDATE dashboards SET version = 3, definition = (SELECT definition FROM dashboard_versions WHERE dashboardId = ?1 AND version = 3) WHERE id = ?1',
+        )
+        .run(id);
+    f.db.prepare('DELETE FROM dashboard_versions WHERE dashboardId = ? AND version = 4').run(id);
     // Back again, and by the days of the dashboard's own zone.
     await save(4, '2025-12-24', { gross_sales: one, all_sales: one });
     expect(await since()).toBe('2025-12-24');
