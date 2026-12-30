@@ -286,6 +286,12 @@ describe('the confirmation', () => {
             '3 other people in Everyday will see it. 1 of them can’t read all of its data.',
         );
         await screen(draft, {
+            ask: async () => ({ status: 'ready', dashboard: draft, others: 1, withoutData: 1 }),
+        }).publish();
+        expect(sheet().options.message).toBe(
+            '1 other person in Everyday will see it. They can’t read all of its data, so they see no figures in those parts.',
+        );
+        await screen(draft, {
             ask: async () => ({ status: 'ready', dashboard: draft, others: 3, withoutData: 'no_access' }),
         }).publish();
         expect(sheet().options.message).toBe(

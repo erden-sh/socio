@@ -1149,6 +1149,14 @@ describe('sharing to a Space', () => {
         expect(dialog()!.textContent).not.toContain('of them');
     });
 
+    it('speaks of one person as one', async () => {
+        server.audience = () => Response.json({ schema: 1, people: 2, withoutData: 1 });
+        show(inSpaces(sales));
+        await open();
+        await until(() => !share().disabled, 'the count');
+        expect(dialog()!.textContent).toContain('1 other person in Sales will see it.They can’t read all of its data');
+    });
+
     it('picks the only Space there is, and says nobody gains access to a draft yet', async () => {
         show(inSpaces(sales, reads), { status: 'draft' });
         await open();
