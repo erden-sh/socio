@@ -34,8 +34,9 @@ vi.mock('../../src/ui/app-symbol', () => ({ AppSymbol: 'AppSymbol' }));
 vi.mock('../../src/ui/text', () => ({ Text: 'Text' }));
 
 const { Button } = await import('../../src/ui/button');
+const { ChoicePill } = await import('../../src/ui/choice-pill');
 const { ButtonTextLimit } = await import('../../src/ui/in-sheet');
-const { pillRadius, pillWraps } = await import('../../src/ui/pill');
+const { pillRadius } = await import('../../src/ui/pill');
 const { SegmentedControl } = await import('../../src/ui/segmented-control');
 
 let tree: ReactTestRenderer | undefined;
@@ -149,20 +150,29 @@ it.each([
     }
 });
 
-it.each(['ios', 'android'])('a choice’s or a status’s pill changes only at the largest text sizes on %s', (os) => {
-    for (const [variant, padding] of [
-        ['subheadline', 7],
-        ['footnote', 4],
-    ] as const) {
-        for (const fontScale of [0.8, 1, 1.35]) {
-            const radius = pillRadius(variant, padding, fontScale, os);
-            expect([radius, pillWraps(radius)]).toEqual([null, {}]);
-        }
-        // Its words wrap inside it there, with space over and under them.
-        const radius = pillRadius(variant, padding, 3.1, os);
-        expect(radius).not.toBeNull();
-        expect(pillWraps(radius)).toEqual({ box: 'max-w-full py-1.5', words: 'shrink' });
+it.each(['ios', 'android'])('a choice’s pill changes only at the largest text sizes on %s', (os) => {
+    phone.os = os;
+    const shape = (props: object = {}) => {
+        const root = draw(
+            h(ChoicePill, { role: 'radio', label: 'Bug', on: false, onPress: () => {}, testID: 'x', ...props }),
+        );
+        const { className, style } = root.findByType('Pressable' as never).props as Record<string, unknown>;
+        return { className, style, words: root.findAllByType('Text' as never)[0]!.props.className as unknown };
+    };
+    const box = 'min-h-11 flex-row items-center gap-2 rounded-full border px-4';
+    const off = 'border-border active:bg-accent/50';
+    for (const fontScale of [0.8, 1, 1.35]) {
+        phone.fontScale = fontScale;
+        expect(shape()).toEqual({ className: `${box} ${off}`, style: null, words: undefined });
+        expect(shape({ on: true, disabled: true }).className).toBe(`${box} border-primary bg-primary/10 opacity-50`);
     }
+    // Its words wrap inside it there, and it inside its row.
+    phone.fontScale = 3.1;
+    expect(shape()).toEqual({
+        className: `${box} ${off} max-w-full py-1.5`,
+        style: pillRadius('subheadline', 7, 3.1, os),
+        words: 'shrink',
+    });
 });
 
 it('a button keeps the corners of one line at the largest text sizes, however many its words take', () => {

@@ -34,7 +34,7 @@ import { FIGURE_FITS, isFigure, textWidth, tileMinWidth, wordWidth } from '../sh
 import { useColors, useScheme } from '../theme/scheme';
 import { AppSymbol, Button, Text } from '../ui';
 import { cx } from '../ui/cx';
-import { pillWraps, usePillRadius } from '../ui/pill';
+import { usePillRadius } from '../ui/pill';
 import { textMetrics, type TextStyleName } from '../ui/type-scale';
 
 import { MarkdownBlock } from './chat-markdown';
@@ -968,7 +968,12 @@ function StatusPill({ status, label, name }: { status: CheckStatus | null; label
                 size={14}
                 color={{ value: look.ink }}
             />
-            <Text className={pillWraps(radius).words} variant="footnote" weight="medium" style={{ color: look.ink }}>
+            <Text
+                className={radius ? 'shrink' : undefined}
+                variant="footnote"
+                weight="medium"
+                style={{ color: look.ink }}
+            >
                 {label}
             </Text>
         </View>

@@ -30,10 +30,6 @@ export function pillRadius(
     return { borderRadius: Math.ceil(Math.max(MIN_HEIGHT, line + 2 * padding) / 2) };
 }
 
-/** What lets a pill's words wrap inside it: only where its corners are set, so nothing else moves below those sizes. */
-export const pillWraps = (radius: ReturnType<typeof pillRadius>) =>
-    radius === null ? {} : ({ box: 'max-w-full py-1.5', words: 'shrink' } as const);
-
 /** `pillRadius` at the reader's text size. */
 export function usePillRadius(variant: TextVariant, padding: number, limit?: number) {
     return pillRadius(variant, padding, useWindowDimensions().fontScale, Platform.OS, limit);
