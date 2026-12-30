@@ -228,6 +228,15 @@ it('says of a tapped point its day, one its figure uses, or why it has none', ()
         ['Oct 2026', 'Open 32', 'Sold 2', 'Total 34'],
         ['Nov 2026', 'Open 40 (Nov 28)', 'Sold 5 (uses Nov 27)', 'Total 45'],
     ]);
+    // Any metric's reason, of the month that was tapped.
+    const why = [
+        { ...month('2026-10-01', null, null), empty: { open: 'no_rows' as const, rate: 'no_rows' as const } },
+        { ...month('2026-11-01', null, 5), empty: { open: 'no_amounts' as const } },
+    ];
+    expect(tapped(answer([MONTH, OPEN, RATE], why, { window }))).toEqual([
+        ['Oct 2026', 'Open —', 'Sold —', 'No rows in these dates.'],
+        ['Nov 2026', 'Open —', 'Sold 5', 'Total 5', 'No figure for Open: the rows have no amounts.'],
+    ]);
     // By group, one without a figure is said to lack it, not the field.
     const byRegion = { ...BLOCKS.line, type: 'bar', x: 'region', xLabel: 'Region', bucket: undefined };
     const groups = [

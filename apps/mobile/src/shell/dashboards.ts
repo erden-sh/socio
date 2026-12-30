@@ -509,7 +509,7 @@ export interface ChartColumn {
         readonly value: string;
         readonly day?: Line;
     }[];
-    /** Why a balance's past figure is missing. */
+    /** Why a figure is missing. */
     readonly reasons: readonly Words[];
 }
 
