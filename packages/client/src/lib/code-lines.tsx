@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef } from 'react';
 
+import { codeLines } from '@socio/shared/text/code-lines';
 import type { JsonToken, JsonTokenKind } from '@socio/shared/text/json-tokens';
 
 /** The colors of code, the same in every language and as the code editor's (`code-editor/theme.ts`). */
@@ -12,28 +13,6 @@ const INK: Record<JsonTokenKind, string | undefined> = {
     space: undefined,
     plain: undefined,
 };
-/** The longest text colored, in characters. A longer one shows plain, to keep the page's pieces few. */
-const COLORED = 64 * 1024;
-
-/** Every way a line may end, as the server counts them. */
-const LINE_END = /\r\n?|\n/;
-
-/** Tokens a line at a time: one that spans lines, such as a long string, is on each of them. */
-export function tokenLines(tokens: readonly JsonToken[]): JsonToken[][] {
-    const lines: JsonToken[][] = [[]];
-    for (const { kind, text } of tokens) {
-        for (const [i, part] of text.split(LINE_END).entries()) {
-            if (i > 0) {
-                lines.push([]);
-            }
-            if (part) {
-                lines.at(-1)!.push({ kind, text: part });
-            }
-        }
-    }
-    return lines;
-}
-
 /** Code to read, its lines numbered unless there is little room. A long line wraps, so nothing scrolls sideways. */
 export const CodeLines = memo(function CodeLines({
     text,
@@ -51,10 +30,7 @@ export const CodeLines = memo(function CodeLines({
     numbered?: boolean;
 }) {
     const code = useRef<HTMLPreElement>(null);
-    const lines = useMemo(() => {
-        const whole = text.replace(/(?:\r\n?|\n)$/, '');
-        return tokenLines(whole.length > COLORED ? [{ kind: 'plain', text: whole }] : tokens(whole));
-    }, [text, tokens]);
+    const lines = useMemo(() => codeLines(text, tokens), [text, tokens]);
     useEffect(() => {
         if (seek) {
             code.current?.querySelectorAll('code')[seek.line - 1]?.scrollIntoView({ block: 'center' });
