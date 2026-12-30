@@ -7,8 +7,12 @@ import { daysBetween, notSampledText, recordedDay, type RecordedText } from '@so
 import { addDays, todayIn } from '@socio/shared/dataset-query/dates';
 import { dateTimeFormat } from '@socio/shared/locale';
 
-/** What the panel says of a recorded level: when it was, or why it wasn't. */
-function useRecordedWords({ range, at, timeZone, recordedZone = timeZone }: ExplainedFigure) {
+/** Whether a level's past has a figure. A row may have none on a day that was recorded: nothing was kept for it then. */
+export const hasRecorded = ({ recorded, value }: Pick<ExplainedRead, 'recorded' | 'value'>) =>
+    !!recorded && 'day' in recorded && value !== null;
+
+/** What the panel says of a recorded level: when it was, or why it wasn't. `split`: what its block's one split is called. */
+function useRecordedWords({ range, at, timeZone, recordedZone = timeZone }: ExplainedFigure, split?: string) {
     const { t } = useTranslation(['dashboards', 'blocks']);
     const said = useNoteWords('recorded');
     const today = todayIn(recordedZone, at);
@@ -34,6 +38,7 @@ function useRecordedWords({ range, at, timeZone, recordedZone = timeZone }: Expl
         why: ({ notSampled }: Extract<ExplainedRecorded, { notSampled: unknown }>, alone: boolean) => {
             const text = notSampledText(notSampled, {
                 today,
+                ...(split === undefined ? {} : { split }),
                 ...(range ? { range: { from: range.from.slice(0, 10), to: range.to.slice(0, 10) } } : {}),
             });
             return alone ? reason(text) : said(text);
@@ -42,8 +47,8 @@ function useRecordedWords({ range, at, timeZone, recordedZone = timeZone }: Expl
 }
 
 /** In place of an empty figure: why it wasn't recorded; undefined when that isn't the reason. */
-export function useNotRecorded(figure: ExplainedFigure): string | undefined {
-    const { why } = useRecordedWords(figure);
+export function useNotRecorded(figure: ExplainedFigure, split?: string): string | undefined {
+    const { why } = useRecordedWords(figure, split);
     const missing = figure.reads.find(({ recorded }) => recorded && 'notSampled' in recorded)?.recorded;
     return figure.empty === 'not_sampled' && missing && 'notSampled' in missing ? why(missing, true) : undefined;
 }
@@ -52,12 +57,12 @@ export function useNotRecorded(figure: ExplainedFigure): string | undefined {
 export function RecordedFigure({ figure }: { figure: ExplainedFigure }) {
     const { t } = useTranslation(['dashboards']);
     const { today, when } = useRecordedWords(figure);
-    const { reads, range, timeZone, recordedZone } = figure;
+    const { reads, range, timeZone, recordedZone, value } = figure;
     const [read] = reads;
     const recorded = reads.length === 1 ? read!.recorded : undefined;
     const end = range?.to.slice(0, 10);
     const gap =
-        recorded && 'day' in recorded && end !== undefined && recorded.day < end
+        recorded && 'day' in recorded && value !== null && end !== undefined && recorded.day < end
             ? daysBetween({ from: addDays(recorded.day, 1), to: end }, today)
             : undefined;
     return (
@@ -76,9 +81,17 @@ export function RecordedFigure({ figure }: { figure: ExplainedFigure }) {
 }
 
 /** A ratio's part that is a recorded level, in place of its arithmetic, under its name. */
-export function RecordedPart({ figure, read }: { figure: ExplainedFigure; read: ExplainedRead }) {
+export function RecordedPart({
+    figure,
+    read,
+    split,
+}: {
+    figure: ExplainedFigure;
+    read: ExplainedRead;
+    split?: string | undefined;
+}) {
     const { t } = useTranslation(['dashboards']);
-    const { when, why } = useRecordedWords(figure);
+    const { when, why } = useRecordedWords(figure, split);
     const { recorded, value, unit, empty } = read;
     return (
         recorded && (

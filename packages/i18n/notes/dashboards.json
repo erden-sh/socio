@@ -265,12 +265,14 @@
     "card.open": "Link on a dashboard's card in a chat: opens the dashboard.",
     "card.open-label": "Accessible name of the Open link; {{title}} is the dashboard's title.",
     "card.not-saved": "In a chat, when a socio's attempt to save a dashboard was refused (it may try again).",
-    "publish.title": "Title of the confirmation before a draft dashboard is published. Only the phone app asks, for now.",
+    "publish.title": "Title of the confirmation before a draft dashboard is published.",
     "publish.everyone": "In the confirmation to publish: who sees the dashboard afterward. {{space}} is the name of the Space (a shared area of the workspace) it is in.",
     "publish.alone": "In the confirmation to publish a dashboard that is in no Space: publishing it doesn't show it to anyone else.",
     "publish.count": "Like publish.everyone, when the people were counted. The count leaves out the person publishing.",
     "publish.without-data": "After publish.count: some of those people can't read a dataset the dashboard uses, so parts of it are empty for them. Keep it short: it is in the system's dialog.",
     "explain.how": "Screen readers' description of the panel that explains a dashboard figure.",
+    "explain.title-of": "The panel's title when it explains one column of a chart or one row of a table: the figure's name and the column or row as the card names it. \"Net sales, Nov 2026\", \"Net sales, Nov 2026, North\".",
+    "explain.row-gone": "Instead of a figure: the row or column someone asked about (\"Nov 2026\", \"North\") is no longer in the card, since its data has changed.",
     "explain.metric": "Accessible name of the buttons that choose which of a chart's figures the panel explains.",
     "explain.loading": "Shown where the figure goes while the panel waits for it.",
     "explain.error": "The explanation of a figure failed to load.",
@@ -338,5 +340,9 @@
     "explain.rows.more-without": "After \"The 138 rows with an amount add up to $214,311.50.\": the listed rows beside those.",
     "explain.rows.without": "After \"All 141 rows.\" or \"The first 500 of 1,240 rows.\": how many of all have no amount.",
     "explain.rows.first": "Over the rows when there are more than can be listed, and how many isn't known.",
-    "explain.rows.first-of": "Over the rows when there are more than can be listed: \"The first 500 of 12,400 rows.\""
+    "explain.rows.first-of": "Over the rows when there are more than can be listed: \"The first 500 of 12,400 rows.\"",
+    "publish.description": "In the confirmation to publish a dashboard, above who will see it. “Return to draft” is menu.draft.",
+    "publish.nobody": "In place of publish.count, when the person publishing is the only one in the Space.",
+    "publish.error": "In the confirmation to publish, in place of who will see the dashboard: that failed to load, so it can't be published from there.",
+    "publish.one-without-data": "After publish.count, in place of share.without-data, when exactly one other person will see the dashboard, and that person can't read some of its data. “They” is that one person."
 }
