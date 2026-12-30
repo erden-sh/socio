@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
     DASHBOARD_ROUTE_CODES,
     type DashboardListResponse,
+    type DashboardReachUnknown,
     type DashboardResponse,
     type DashboardSummary,
 } from '@socio/shared/dashboards/api';
@@ -62,7 +63,7 @@ function server(start: DashboardSummary = PUBLISHED) {
     let description = 'By month.';
     let people = 4;
     /** How many can't read the data, but the person asking: the server never counts them there. */
-    let lacking = 1;
+    let lacking: number | DashboardReachUnknown = 1;
     const response = (): DashboardResponse => ({
         schema: 1,
         dashboard: { ...now, definition: { ...salesDashboard, description } },
@@ -110,7 +111,9 @@ function server(start: DashboardSummary = PUBLISHED) {
             answer(as === undefined ? 'audience' : `audience ${as === 'published' ? as : as.space}`, () => ({
                 schema: 1 as const,
                 people,
-                withoutData: Math.min(lacking, people - 1),
+                ...(typeof lacking === 'number'
+                    ? { withoutData: Math.min(lacking, people - 1) }
+                    : { unknown: lacking }),
             })),
         async act(_id, action, baseVersion, to) {
             const name = `${action} ${baseVersion}`;
@@ -156,7 +159,7 @@ function server(start: DashboardSummary = PUBLISHED) {
             now = { ...now, ...next };
             description = described;
         },
-        lacks(next: number) {
+        lacks(next: number | DashboardReachUnknown) {
             lacking = next;
         },
         count: (next: number) => {
@@ -291,6 +294,15 @@ describe('asking', () => {
         live.lacks(0);
         live.count(2);
         expect(await (await live.reader()).gain('sales')).toEqual({ others: 1, withoutData: 0 });
+    });
+
+    it.each(['no_access', 'shared_area'] as const)('says why the others’ access isn’t known: %s', async (why) => {
+        const draft = await setup(DRAFT);
+        draft.lacks(why);
+        expect(await (await draft.reader()).ask('publish')).toMatchObject({ others: 3, withoutData: why });
+        const live = await setup({ ...PUBLISHED, spaceId: null, canUnshare: undefined, canShare: true });
+        live.lacks(why);
+        expect(await (await live.reader()).gain('sales')).toEqual({ others: 3, withoutData: why });
     });
 
     it('says it is offline, and sends nothing', async () => {
@@ -977,6 +989,8 @@ describe('the requests', () => {
 
     it('take a count only from an answer that has one', async () => {
         expect((await answering(200, { people: 4, withoutData: 1 }).source.audience('db1')).people).toBe(4);
+        const unknown = { people: 4, unknown: 'no_access' };
+        expect(await answering(200, unknown).source.audience('db1')).toEqual(unknown);
         const failed = await answering(200, {})
             .source.audience('db1')
             .catch((error: unknown) => error);

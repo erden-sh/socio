@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Fixed
+
+- **Sharing a dashboard:** the count of people who can't read all of its data covers only data you can read yourself. When it can't be given, Socio says so (analytics-23).
+
 ## v0.79.2 (2026-12-29)
 
 Large dashboards on analytical tables no longer lose blocks: their queries wait in a fair line, and a figure that can't be refreshed just now stays, with its time. Text conditions and one-month views on those tables are faster, and chat steps say when files are missing or a result isn't known.

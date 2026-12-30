@@ -137,7 +137,8 @@ beforeEach(() => {
     asked = [];
     server = { dashboard: dashboard(true), run: run(125_050), explain: () => explained(figure()) };
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        const [path = ''] = url.split('?');
         const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
         asked.push({ path, body, signal: init?.signal });
         const answer = path.endsWith('/explain')
@@ -145,7 +146,7 @@ beforeEach(() => {
             : path.endsWith('/run')
               ? body.blocks
                   ? ((await server.refresh?.()) ?? run(130_000, body.blocks))
-                  : server.run
+                  : await server.run
               : path.endsWith('/people/lookup')
                 ? {
                       schema: 1,
@@ -276,6 +277,110 @@ it('says what a figure is now when it changed, and refreshes only its block', as
     expect(host.querySelector('[data-block="regions"]')!.textContent).toContain('$1,251');
     expect(panel()!.textContent).toContain('This is now $1,300. The dashboard shows it too.');
     expect(explains()).toHaveLength(1);
+});
+
+it('never puts a block refreshed for one date range among another’s figures', async () => {
+    const LAST_30 = { last_n: { count: 30, unit: 'day' } };
+    const definition = server.dashboard.dashboard.definition as Record<string, unknown>;
+    definition.parameters = [{ name: 'range', label: 'Date range', kind: 'window', default: LAST_30, remember: 'url' }];
+    const over = (net: number, range: unknown, blocks?: string[]) => ({ ...run(net, blocks), params: { range } });
+    server.run = over(125_050, LAST_30) as unknown as DashboardRunResponse;
+    server.explain = () => explained(figure({ value: 130_000 }));
+    await page();
+    const later = <T,>() => {
+        let give!: (value: T) => void;
+        return { value: new Promise<T>((resolve) => (give = resolve)), give: (value: T) => give(value) };
+    };
+    const [whole, block] = [later<unknown>(), later<unknown>()];
+    server.run = whole.value as never;
+    server.refresh = () => block.value;
+    const runs = () => asked.filter(({ path }) => path.endsWith('/run'));
+    act(() => host.querySelector<HTMLButtonElement>('[data-slot="dashboard-range"] button')!.click());
+    const choice = () => [...document.querySelectorAll('button')].find((one) => one.textContent === 'Last 90 days');
+    await until(() => !!choice(), 'the menu');
+    act(() => choice()!.click());
+    await until(() => runs().length === 2, 'the run of the other range');
+    // The figures of the last 30 days still show: explaining one reads its block again, for those.
+    await open();
+    await until(() => runs().length === 3, 'the refresh');
+    expect(runs()[2]!.body).toMatchObject({ params: { range: LAST_30 }, blocks: ['total'] });
+    const LAST_90 = { last_n: { count: 90, unit: 'day' } };
+    // Explained again for the new range, the figure is the one shown: nothing newer is read for the block.
+    server.explain = () => explained(figure({ value: 900_000 }));
+    await act(async () => whole.give(over(900_000, LAST_90)));
+    await until(() => host.querySelector('.tile-value')!.textContent === '$9,000', 'the new figures');
+    await act(async () => block.give(over(130_000, LAST_30, ['total'])));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(runs()).toHaveLength(3);
+    expect(host.querySelector('.tile-value')!.textContent).toBe('$9,000');
+});
+
+const refusal = (status: number) => Response.json({ error: 'No.' }, { status });
+const cleared = () => !panel() && !document.querySelector('[data-block]');
+
+it.each([401, 403, 404])('clears the page and the panel when a block is refused (%i)', async (status) => {
+    server.explain = () => explained(figure({ value: 130_000 }));
+    server.refresh = () => refusal(status);
+    await page();
+    act(() => buttons()[0]!.click());
+    await until(cleared, 'the page cleared');
+    expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    expect(document.body.textContent).not.toMatch(/1,251|1,300/);
+});
+
+it('clears the page and the panel when a figure is refused with the dashboard, kept figures too', async () => {
+    await page();
+    // A refresh that found the data busy keeps the figures there were.
+    server.run = refusal(429) as never;
+    act(() => [...document.querySelectorAll('button')].find((one) => one.textContent!.includes('Refresh'))!.click());
+    await until(() => host.querySelector('[data-slot="dashboard-kept"]')!.textContent !== '', 'the kept figures');
+    server.explain = () => refusal(404);
+    server.dashboard = refusal(404) as never;
+    act(() => buttons()[0]!.click());
+    await until(cleared, 'the page cleared');
+    expect(document.body.textContent).not.toMatch(/1,251|Figures from/);
+});
+
+it('stays when a block asked for before access came back is refused', async () => {
+    let release!: (response: Response) => void;
+    const answer = new Promise<Response>((resolve) => (release = resolve));
+    server.explain = () => explained(figure({ value: 130_000 }));
+    server.refresh = () => answer;
+    await page();
+    act(() => buttons()[0]!.click());
+    const runs = () => asked.filter(({ path }) => path.endsWith('/run')).length;
+    await until(() => runs() === 2, 'the block’s run');
+    const whole = server.run;
+    server.run = refusal(403) as never;
+    const clickOn = (text: string) =>
+        act(() => [...document.querySelectorAll('button')].find((one) => one.textContent!.includes(text))!.click());
+    clickOn('Refresh');
+    await until(cleared, 'the page cleared');
+    server.run = whole;
+    clickOn('Try again');
+    await until(() => !!host.querySelector('.tile-value'), 'the page back');
+    const late = refusal(403);
+    const json = late.json.bind(late);
+    await act(async () => {
+        await new Promise<void>((read) => {
+            late.json = () => json().finally(read);
+            release(late);
+        });
+    });
+    expect(host.querySelector('.tile-value')!.textContent).toBe('$1,251');
+});
+
+it('keeps the page when only the figure is refused', async () => {
+    server.explain = () => refusal(404);
+    await page();
+    const loads = () => asked.filter(({ path }) => path === '/api/dashboards/db1').length;
+    const before = loads();
+    await open();
+    await until(() => loads() === before + 1, 'the question');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(host.querySelector('.tile-value')!.textContent).toBe('$1,251');
+    expect(panel()).not.toBeNull();
+    expect(asked.filter(({ path }) => path.endsWith('/run'))).toHaveLength(1);
 });
 
 it('doesn’t say the dashboard shows it when refreshing its block fails', async () => {

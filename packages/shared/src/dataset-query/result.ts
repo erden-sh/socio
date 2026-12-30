@@ -112,6 +112,8 @@ export interface SpecRow {
     unverified?: true;
     /** A metric query's: what is to be said of its levels' past figures. */
     recorded?: RecordedFigures;
+    /** With a level's past beside an earlier one: the first day of the step this one is compared with. */
+    earlierStep?: string;
     /**
      * All the values of its split that aren't among the field's choices,
      * together. The split's own cell is empty, as it is for the rows without

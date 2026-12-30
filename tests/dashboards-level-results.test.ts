@@ -193,6 +193,8 @@ it('compares with what was recorded at the end of the earlier dates, each side w
                 open: { sampledOn: '2026-11-28' },
                 'open:previous': { notSampled: { since: '2026-10-25' } },
             },
+            // Which month that is: a client can't tell, and one from before all this isn't told.
+            earlierStep: '2026-09-01',
         },
     ]);
 });

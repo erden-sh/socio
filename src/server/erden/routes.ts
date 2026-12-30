@@ -4,10 +4,12 @@
  */
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { getCookie } from 'hono/cookie';
 import type { z } from 'zod';
 
 import { requireFlag, type FlagGate } from '@socio/foundation/flags/guard';
 import type { AppEnv } from '@socio/foundation/http/app-env';
+import { LOCALE_COOKIE, normalizeTag, parseAcceptLanguage } from '@socio/i18n/negotiate';
 import {
     archiveErdenProjectBody,
     checkErdenProjectBody,
@@ -36,7 +38,37 @@ const parsed = <T>(schema: z.ZodType<T>, input: unknown): T => {
     return read.data;
 };
 
-export function erdenRoutes(service: ErdenProjects, flags: FlagGate) {
+/** The save asked for, or the newest. */
+const askedRevision = (c: Context) => {
+    const revision = c.req.query('revision');
+    if (revision !== undefined && !/^[1-9]\d{0,8}$/.test(revision)) {
+        throw badRequest();
+    }
+    return revision === undefined ? undefined : Number(revision);
+};
+
+/** Of each request: more would only read the same words again. */
+const MOST_LANGUAGES = 5;
+/**
+ * The languages someone reads, the one they want most first: the one they chose
+ * in Socio, then their browser's, as it asks for them. Socio needn't have them:
+ * the words are the project's own.
+ */
+const languagesOf = (c: Context, saved: string | null | undefined) => {
+    const wanted = [
+        saved ?? getCookie(c, LOCALE_COOKIE) ?? '',
+        ...parseAcceptLanguage(c.req.header('Accept-Language')),
+    ];
+    const tags = wanted.map((tag) => (tag.length > 35 ? null : normalizeTag(tag))).filter((tag) => tag !== null);
+    return [...new Set(tags)].slice(0, MOST_LANGUAGES);
+};
+
+/** `savedLocale`: the language someone chose in their settings, if they did. */
+export function erdenRoutes(
+    service: ErdenProjects,
+    flags: FlagGate,
+    savedLocale: (userId: string) => string | null | undefined,
+) {
     const app = new Hono<AppEnv>();
     app.use(AT, requireFlag(flags, 'erden-projects'));
     app.use(`${AT}/*`, requireFlag(flags, 'erden-projects'));
@@ -72,13 +104,13 @@ export function erdenRoutes(service: ErdenProjects, flags: FlagGate) {
     );
     app.get(
         `${AT}/:id`,
-        answer((c, userId) => {
-            const revision = c.req.query('revision');
-            if (revision !== undefined && !/^[1-9]\d{0,8}$/.test(revision)) {
-                throw badRequest();
-            }
-            return service.read(userId, c.req.param('id')!, revision === undefined ? undefined : Number(revision));
-        }),
+        answer((c, userId) => service.read(userId, c.req.param('id')!, askedRevision(c))),
+    );
+    app.get(
+        `${AT}/:id/words`,
+        answer((c, userId) =>
+            service.inWords(userId, c.req.param('id')!, languagesOf(c, savedLocale(userId)), askedRevision(c)),
+        ),
     );
     app.put(
         `${AT}/:id`,
