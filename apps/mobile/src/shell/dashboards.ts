@@ -57,7 +57,6 @@ import { checksOtherDates, RANGE_PARAM, rangeDays, rangeParam, sameDates } from 
 import {
     blockDatesLine,
     checkDatesLine,
-    daysText,
     rangeChoices,
     rangeFailedLine,
     rangeName,
@@ -66,7 +65,7 @@ import {
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { NAMED_WINDOWS, type QueryWindow, RELATIVE_UNITS, type RelativeUnit } from '@socio/shared/dataset-query/spec';
-import { dateTimeFormat, numberFormat } from '@socio/shared/locale';
+import { daysText, dateTimeFormat, numberFormat } from '@socio/shared/locale';
 
 import { dashboards, type Line, webDashboards, type Words, type WordValue } from '../i18n/words';
 import type { DashboardReadState, RangeFailed, RowDetail } from '../sync/dashboard-reader';

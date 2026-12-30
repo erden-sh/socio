@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 
-import { daysText } from '@socio/shared/dashboards/range-lines';
 import type { QueryWindow } from '@socio/shared/dataset-query/spec';
+import { daysText } from '@socio/shared/locale';
 
 import { useSay } from '../i18n/use-t';
 import { webDashboards } from '../i18n/words';

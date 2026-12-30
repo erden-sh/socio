@@ -10,7 +10,7 @@ import { salesDashboard, salesDetail, salesRun } from '@socio/shared/dashboards/
 import type { ParamValue } from '@socio/shared/dashboards/resolve';
 
 import { rangeFailedOf, rangeView } from '../../src/shell/dashboards';
-import { createDashboardReader } from '../../src/sync/dashboard-reader';
+import { createDashboardReader, RUN_REUSE_MS } from '../../src/sync/dashboard-reader';
 import { type DashboardSource, DashboardSourceError } from '../../src/sync/dashboard-source';
 
 // A dashboard's date range in the reader: the figures before it stay under
@@ -65,7 +65,19 @@ function setUp() {
         detail: async () => salesDetail,
         saveState: async (_id: string, body: unknown) => void saved.push(body),
     } as unknown as DashboardSource;
-    const reader = createDashboardReader({ source, copies: null, id: 'db1', setTimer: () => 0, clearTimer: () => {} });
+    let time = 1_000;
+    const reader = createDashboardReader({
+        source,
+        copies: null,
+        id: 'db1',
+        now: () => time,
+        setTimer: () => 0,
+        clearTimer: () => {},
+    });
+    /** Long enough for a catch-up to run again, not to reuse the last run. */
+    const later = () => {
+        time += RUN_REUSE_MS + 1;
+    };
     const view = () => rangeView(reader.state(), Date.UTC(2026, 11, 29, 17))!;
     const checked = () =>
         view()
@@ -77,7 +89,7 @@ function setUp() {
             await Promise.resolve();
         }
     };
-    return { reader, asked, saved, view, checked, flush };
+    return { reader, asked, saved, view, checked, flush, later };
 }
 async function opened() {
     const made = setUp();
@@ -161,6 +173,46 @@ describe('choosing a date range', () => {
         const { reader, asked } = await opened();
         reader.choose('basis', 'accrual');
         await asked[1]!.settle.fail(failure(500));
+        expect(reader.state()).toMatchObject({ rangeFailed: null, error: { status: 500 } });
+        reader.close();
+    });
+
+    it('says nothing failed once the range is there, though a catch-up is still out', async () => {
+        const { reader, asked, flush, later } = await opened();
+        reader.choose('range', days(90));
+        await asked[1]!.settle.fail(new DashboardSourceError('offline', 'No answer.'));
+        // The connection is back: what shows is read again, and the range stays to be tried.
+        later();
+        void reader.catchUp();
+        await flush();
+        expect(asked[2]!.params.range).toEqual(days(30));
+        reader.choose('range', days(90));
+        await asked[3]!.settle.answer();
+        expect(reader.state()).toMatchObject({ params: { range: days(90) }, rangeFailed: null });
+        await asked[2]!.settle.answer();
+        expect(reader.state()).toMatchObject({ params: { range: days(90) }, rangeFailed: null });
+        reader.close();
+    });
+
+    it('still offers the range after a catch-up read what shows', async () => {
+        const { reader, asked, flush, later } = await opened();
+        reader.choose('range', days(90));
+        await asked[1]!.settle.fail(new DashboardSourceError('offline', 'No answer.'));
+        later();
+        void reader.catchUp();
+        await flush();
+        await asked[2]!.settle.answer();
+        expect(reader.state()).toMatchObject({ params: { range: days(30) }, error: null });
+        expect(rangeFailedOf(reader.state())).toMatchObject({ wanted: days(90) });
+        reader.close();
+    });
+
+    it('speaks of the setting chosen last, not of a range that failed before it', async () => {
+        const { reader, asked } = await opened();
+        reader.choose('range', days(90));
+        await asked[1]!.settle.fail(failure(429));
+        reader.choose('basis', 'accrual');
+        await asked[2]!.settle.fail(failure(500));
         expect(reader.state()).toMatchObject({ rangeFailed: null, error: { status: 500 } });
         reader.close();
     });

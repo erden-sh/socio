@@ -14,7 +14,7 @@ import { tableRowKey } from '@socio/shared/dashboards/blocks';
 import { readDashboardDefinition, type DashboardParam, type ReadDefinition } from '@socio/shared/dashboards/definition';
 import { keepAll, keepFigures, keptFigures, type ShownRun } from '@socio/shared/dashboards/kept';
 import { acceptParam, rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
-import { onlyRangeDiffers, RANGE_PARAM, rangeParam } from '@socio/shared/dashboards/range';
+import { onlyRangeDiffers, RANGE_PARAM, rangeParam, sameDates } from '@socio/shared/dashboards/range';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 import type { QueryWindow } from '@socio/shared/dataset-query/spec';
 
@@ -692,6 +692,19 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 : fresh && state.run !== null
                   ? resolveParams(def, dashboard.state?.params, state.params, chosen)
                   : valuesFor(def, dashboard);
+        /**
+         * The range that couldn't be loaded, after this run: a run in the background (the shown settings
+         * again) leaves it to be tried again, unless it was for that range; one the person asked for ends it.
+         */
+        const still = (ran: ParamValues) => {
+            const before = state.rangeFailed;
+            return shown !== null &&
+                !fresh &&
+                before !== null &&
+                !sameDates(before.wanted, ran[RANGE_PARAM] as QueryWindow)
+                ? before
+                : null;
+        };
         const n = supersede();
         const { signal } = (running = new AbortController());
         const asked = copies.ask();
@@ -722,8 +735,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 asked: null,
                 running: false,
                 error: null,
-                // A catch-up reads what shows, not the range the person wanted: that one can still be tried again.
-                rangeFailed: catching !== null && !tookPull ? state.rangeFailed : null,
+                rangeFailed: still(params),
                 details: {},
             });
             detailReads.clear();
@@ -753,7 +765,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             const rangeFailed =
                 refusal === false && rangeParam(def) && state.run !== null && onlyRangeDiffers(state.params, params)
                     ? { wanted: params[RANGE_PARAM] as QueryWindow, busy: failed.status === 429, n }
-                    : state.rangeFailed;
+                    : still(params);
             putBack();
             // Asked too often, or too much at once, for the settings shown: what shows stays, and says since when.
             const shownRun = state.run;

@@ -136,3 +136,23 @@ export function languageName(tag: string, inLocale: string = activeLocale()): st
         return tag;
     }
 }
+
+const daysFormat = dateTimeFormat({ dateStyle: 'medium', timeZone: 'UTC' });
+const dayMonth = dateTimeFormat({ month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+/**
+ * Two calendar dates (`2026-11-30`) as one stretch: "Nov 30 – Dec 29, 2026". Hermes, which runs the
+ * phone app, has no `formatRange`: there the two dates stand side by side, the year once when they share it.
+ */
+export function daysText(from: string, to: string): string {
+    const [start, end] = [from, to].map((day) => Date.parse(`${day.slice(0, 10)}T00:00:00Z`)) as [number, number];
+    if (typeof daysFormat.formatRange === 'function') {
+        // oxlint-disable-next-line socio/hermes -- checked for above
+        return daysFormat.formatRange(start, end);
+    }
+    if (start === end) {
+        return daysFormat.format(end);
+    }
+    const first = from.slice(0, 4) === to.slice(0, 4) ? dayMonth : daysFormat;
+    return `${first.format(start)}\u2009–\u2009${daysFormat.format(end)}`;
+}

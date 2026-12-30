@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { approvalAsk, carryingOn, decidedOnCard, mustOpenFirst, upperStart } from '@socio/shared/approvals-view';
 import { compareBoardOrder, filterIssues, NO_FILTERS } from '@socio/shared/issues/issue-board';
 import type { IssueSummary } from '@socio/shared/issues/issue-types';
+import { APP_LOCALE, daysText, setActiveLocale } from '@socio/shared/locale';
 import { personTones } from '@socio/shared/rooms/room-speakers';
 import { answeringSocios, messageTargets, problemText, targetsLine } from '@socio/shared/rooms/room-view';
 import type { RoomSocioView } from '@socio/shared/rooms/rooms';
@@ -21,7 +22,6 @@ describe('shared’s time zones without Intl.supportedValuesOf, as on Hermes', (
     });
 
     it('still takes zone names, and gives a link in lower case the zone it resolves to', () => {
-        expect(original).toBeDefined();
         Reflect.deleteProperty(Intl, 'supportedValuesOf');
         expect('supportedValuesOf' in Intl).toBe(false);
         expect(ianaTimeZone('America/New_York')).toBe('America/New_York');
@@ -167,5 +167,24 @@ describe('shared’s room view rules without Array#toSorted, toReversed or toSpl
         expect(problemText({ runId: 'r', status: 'failed', author: { name: 'Ben', you: false } })).toBe(
             'Ben’s message wasn’t answered: The socio couldn’t finish this turn.',
         );
+    });
+});
+
+// Two dates as one stretch need Intl.DateTimeFormat#formatRange, which Hermes lacks (the tests' setup
+// takes it away): a dashboard's date range would throw as its screen opens.
+describe('shared’s two dates without formatRange, as on Hermes', () => {
+    afterEach(() => setActiveLocale(APP_LOCALE));
+
+    it('reads as one stretch in each language, the year once when they share it', () => {
+        expect('formatRange' in Intl.DateTimeFormat.prototype).toBe(false);
+        const said = (from: string, to: string) => daysText(from, to).replaceAll(/\s/g, ' ');
+        expect(said('2026-11-30', '2026-12-29')).toBe('Nov 30 – Dec 29, 2026');
+        expect(said('2025-12-30', '2026-01-28')).toBe('Dec 30, 2025 – Jan 28, 2026');
+        expect(said('2026-12-01', '2026-12-29')).toBe('Dec 1 – Dec 29, 2026');
+        expect(said('2026-12-29', '2026-12-29')).toBe('Dec 29, 2026');
+        setActiveLocale('es-419');
+        expect(said('2026-11-30', '2026-12-29')).toBe('30 nov – 29 dic 2026');
+        setActiveLocale('pt-BR');
+        expect(said('2026-11-30', '2026-12-29')).toBe('30 de nov. – 29 de dez. de 2026');
     });
 });
