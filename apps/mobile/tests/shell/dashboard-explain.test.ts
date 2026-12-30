@@ -210,6 +210,34 @@ it('shows what the phone has while it waits, and says why the rest isn’t there
     expect(failed(new DashboardSourceError('refused', 'x', 404, 'flags.unavailable'))).toBe('Couldn’t work this out.');
 });
 
+it('gives a whole figure too large for a number by its digits, before and after the server answers', () => {
+    const digits = '9007199254740993';
+    const said = '9,007,199,254,740,993';
+    const state = shows(open, { totals: { open: digits } });
+    expect(read(state, 'open', null, {})!.slice(0, 2)).toEqual(['Open orders', said]);
+    const count = readOf({
+        ...{ metric: 'open', label: 'Open orders', unit: COUNT, value: digits, arithmetic: 'open', leftOut: [] },
+        measures: [{ ...sum('open', 0, COUNT, 1), value: digits }],
+    });
+    const missing = [{ metric: 'open', measure: 'open', rows: 1 }];
+    const lines = read(state, 'open', ready(figure([count], { missing })), {})!;
+    expect(lines.slice(0, 2)).toEqual(['Open orders', said]);
+    expect(lines.join(' ')).not.toContain('No figure');
+    expect(lines.join(' ')).toContain('1 row has no amount');
+});
+
+it('offers no metric that only the rows a table opens show', () => {
+    const both = shows({ ...net, ...open }, { totals: { net: 1, open: 2 } });
+    const { metrics } = both.dashboard!.dashboard;
+    const state = {
+        ...both,
+        dashboard: { dashboard: { metrics: { ...metrics!, details: { kpis: ['open'] } } } },
+    } as unknown as DashboardReadState;
+    const asked = (metric: string) => explainView(state, { block: 'kpis', metric }, null, {}, (line) => say(t, line));
+    expect(asked('net')!.choices).toEqual([]);
+    expect(asked('open')).toBeNull();
+});
+
 it('says when the figure is another by now, and has nothing to say of one that is gone', () => {
     const answer = ready(figure([readOf()]), true);
     expect(read(shows(net, { totals: { net: 1 } }), 'net', answer)).toContain('This is now $1,251.');
