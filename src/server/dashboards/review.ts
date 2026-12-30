@@ -5,6 +5,8 @@
 import { createHash } from 'node:crypto';
 
 import type { ReviewedMetric, ReviewedPart } from '@socio/shared/dashboards/api';
+import { metricQueries, queryMetrics } from '@socio/shared/dashboards/metric-refs';
+import { uniqueProblems } from '@socio/shared/dashboards/resolve';
 import type { SpecProblem } from '@socio/shared/dataset-query/spec';
 import type { MetricProblem } from '@socio/shared/metrics/api';
 import { canonicalJson } from '@socio/shared/metrics/definition';
@@ -12,6 +14,7 @@ import { canonicalJson } from '@socio/shared/metrics/definition';
 import type { MetricStanding, UsedMetric } from '../metrics/contract.js';
 
 import type { StoredDashboard } from './domain/repositories.js';
+import { DRAFT_UNIT_CHANGED } from './metric-saves.js';
 
 const isDraft = ({ published }: MetricStanding) => !published;
 
@@ -76,9 +79,44 @@ export function fingerprint(
     return hashed({ id, version, spaceId, metrics });
 }
 
-/** What is wrong with a dashboard's metrics, where the dashboard names them. */
-export const onDashboard = (problems: readonly MetricProblem[]): SpecProblem[] =>
-    problems.map(({ metric, ...problem }) => ({
+/**
+ * `refused` with the `exact` problems of its metrics in place of what a save says for want of them: that a draft's
+ * unit changed, and what a block's query, worked out from the metric, has against the table. That one doesn't say
+ * which of its query's metrics it is about: it stays unless each of them has its own, said twice rather than not.
+ */
+export function withExact(
+    refused: readonly SpecProblem[],
+    exact: readonly SpecProblem[],
+    definition: unknown,
+): SpecProblem[] {
+    const known = new Set(exact.map(({ path }) => path));
+    const queries = metricQueries((definition as { blocks?: unknown } | null)?.blocks);
+    const isKnown = ({ code, path }: SpecProblem) => {
+        if (code === DRAFT_UNIT_CHANGED) {
+            return known.has(path);
+        }
+        const read = queries.find(({ path: at }) =>
+            ['metric', 'metrics'].some((field) => path === `$.${at.join('.')}.${field}`),
+        );
+        return code === undefined && !!read && queryMetrics(read.query).every((one) => known.has(`$.metrics.${one}`));
+    };
+    return uniqueProblems([...refused.filter((problem) => !isKnown(problem)), ...exact]);
+}
+
+/** What is wrong with a dashboard's metrics, where the dashboard names them, each with its metric's `label`. */
+export function onDashboard(problems: readonly MetricProblem[], used: readonly UsedMetric[]): SpecProblem[] {
+    // A part's whose data they can't read stays the name in code that they know it by.
+    const labels = new Map(
+        used.flatMap(({ metric: { definition, parts }, readsParts }) => [
+            ...(parts ? [parts.numerator, parts.denominator] : []).flatMap((part, i) =>
+                readsParts[i] ? [[part.definition.metric, part.definition.label] as const] : [],
+            ),
+            [definition.metric, definition.label] as const,
+        ]),
+    );
+    return problems.map(({ metric, ...problem }) => ({
         ...problem,
         path: metric === undefined ? '$.metrics' : `$.metrics.${metric}`,
+        ...(metric === undefined ? {} : { params: { ...problem.params, label: labels.get(metric) ?? metric } }),
     }));
+}

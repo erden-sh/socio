@@ -1,5 +1,4 @@
 /** What someone changed in a project's files and hasn't saved, and what somebody else saved meanwhile. */
-import { ERDEN_SHAPES_SUFFIX } from '@socio/shared/erden/api';
 
 export type Files = Readonly<Record<string, string>>;
 /** The files that differ from the save they started from: their text, or `null` for one taken out. */
@@ -67,15 +66,4 @@ export function meanwhile(before: Files, now: Files, drafts: Drafts) {
         both: theirs.filter((path) => Object.hasOwn(kept, path)).sort(),
         others: theirs.filter((path) => !Object.hasOwn(drafts, path)).sort(),
     };
-}
-
-/** What a new file starts with, so that the project's own words and the usual ones can be written short. */
-export function startOf(path: string, namespace: string) {
-    const usual = path.endsWith(ERDEN_SHAPES_SUFFIX)
-        ? [['sh', 'http://www.w3.org/ns/shacl#']]
-        : [
-              ['owl', 'http://www.w3.org/2002/07/owl#'],
-              ['rdfs', 'http://www.w3.org/2000/01/rdf-schema#'],
-          ];
-    return `${[['', namespace], ...usual].map(([prefix, iri]) => `@prefix ${prefix}: <${iri}> .\n`).join('')}\n`;
 }

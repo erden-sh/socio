@@ -9,8 +9,9 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { coded, specPath, type SpecProblem } from '@socio/shared/dataset-query/spec';
-import type { ErdenWords, WriteErdenWordBody } from '@socio/shared/erden/api';
+import type { AddErdenWordBody, ErdenWords, WriteErdenWordBody } from '@socio/shared/erden/api';
 
+import type { WordAdded } from './add-word.js';
 import type { Asked } from './files-main.js';
 import type { Place } from './places.js';
 import type { WordsWritten } from './write-words.js';
@@ -80,6 +81,18 @@ export async function filesWithWord(
     options: ReadOptions = {},
 ): Promise<WordsWritten> {
     const read = await saves(() => ask<WordsWritten>({ files, word, languages, seen }, options));
+    return 'answer' in read ? read.answer : { refused: 'unsure', file: read.at };
+}
+
+/** These files with a new word (`add-word.ts`), the same way. */
+export async function filesWithNew(
+    files: Record<string, string>,
+    added: { word: AddErdenWordBody; namespace: string },
+    languages: readonly string[],
+    options: ReadOptions = {},
+): Promise<WordAdded> {
+    // A project without a file is read too: its first one is written there.
+    const read = await saves(() => ask<WordAdded>({ files, added, languages }, options));
     return 'answer' in read ? read.answer : { refused: 'unsure', file: read.at };
 }
 
