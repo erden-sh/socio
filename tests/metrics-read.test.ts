@@ -101,10 +101,13 @@ it('answers only the versions a reader sees, and says nothing of the others', as
     }
     // A dashboard adds the version it uses, not the draft beside it.
     f.onBobsDashboard.push({ metric: 'gross_sales', version: 2 }, { metric: 'gross_sales', version: 3 });
-    expect(await seen('bob')).toMatchObject({ shown: 2, versions: ['2 published', '1 published'] });
-    await expect(seen('bob', 3)).rejects.toMatchObject(NOT_FOUND);
+    const opened = (version?: number) => f.service.open('bob', 'gross_sales', version);
+    expect(await opened()).toMatchObject({ metric: { version: 1 }, versions: [{ version: 1 }] });
+    expect(await opened(2)).toMatchObject({ outline: { version: 2 } });
+    await expect(opened(3)).rejects.toMatchObject(NOT_FOUND);
     await f.share(f.sales, false);
-    expect(await seen('bob')).toMatchObject({ shown: 2, versions: ['2 published'] });
+    expect(await opened()).toMatchObject({ outline: { version: 2 } });
+    await expect(opened(1)).rejects.toMatchObject(NOT_FOUND);
 });
 
 // That a socio reaches nothing its person can't read is `sources`' own, tested in dataset-query-socio-analytical.test.ts.
@@ -117,14 +120,35 @@ it('reads for a socio only what it reaches itself, not all its person does', asy
     expect((await f.service.read('alice', 'ledger_sales')).metric.version).toBe(1);
 });
 
-it('lets a dashboard’s reader read the metric it uses, and only while it does', async () => {
+it('tells a dashboard’s reader what its metric means and no more, and only while it uses it', async () => {
     const f = await fixture();
     await published(f, flow(f.ledger));
+    await published(f, refunds(f.sales));
+    await published(f, rate());
+    await f.service.archive('alice', 'gross_sales', { baseRevision: 2 });
+    const open = (name: string) => f.service.open('bob', name);
+    await expect(open('gross_sales')).rejects.toMatchObject(NOT_FOUND);
+    f.onBobsDashboard.push({ metric: 'gross_sales', version: 1 }, { metric: 'refund_rate', version: 1 });
+    const words = { metric: 'gross_sales', version: 1, label: 'Gross sales', meaning: 'Payments received.' };
+    // The whole answer: nothing else is said, not even that it is archived or what it counts in.
+    expect(await open('gross_sales')).toEqual({ schema: 1, outline: { ...words, ownerUserId: 'alice' } });
+    // A ratio over one table he reads and one he doesn't: the same words for both.
+    expect(await open('refund_rate')).toEqual({
+        schema: 1,
+        outline: {
+            ...{ metric: 'refund_rate', version: 1, label: 'Refund rate', ownerUserId: 'alice' },
+            meaning: 'Refunds as a share of gross sales.',
+            parts: [
+                { ...words, metric: 'refunds', label: 'Refunds', ownerUserId: 'alice' },
+                { ...words, ownerUserId: 'alice' },
+            ],
+        },
+    });
+    // Its definition stays with who reads its data.
     await expect(f.service.read('bob', 'gross_sales')).rejects.toMatchObject(NOT_FOUND);
-    f.onBobsDashboard.push({ metric: 'gross_sales', version: 1 });
-    expect((await f.service.read('bob', 'gross_sales')).metric.version).toBe(1);
+    expect(await f.service.open('alice', 'gross_sales')).toMatchObject({ metric: { definition: flow(f.ledger) } });
     f.onBobsDashboard.length = 0;
-    await expect(f.service.read('bob', 'gross_sales')).rejects.toMatchObject(NOT_FOUND);
+    await expect(open('gross_sales')).rejects.toMatchObject(NOT_FOUND);
 });
 
 it('says when the columns no longer mean what the metric was published in', async () => {
@@ -148,9 +172,4 @@ it('says when the columns no longer mean what the metric was published in', asyn
     // Not an amount any more: there is no unit to give.
     await f.declare(f.sales, 'amount_cents', { kind: 'number', settings: {} }, 2);
     expect((await read('gross_sales')).unitChanged).toEqual({ now: null });
-    // Someone who only sees it on a dashboard is told the unit, not what the columns say.
-    await f.share(f.sales, false);
-    f.onBobsDashboard.push({ metric: 'gross_sales', version: 1 });
-    expect(await read('gross_sales')).toMatchObject({ unit: USD });
-    expect(await read('gross_sales')).not.toHaveProperty('unitChanged');
 });

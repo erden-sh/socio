@@ -286,7 +286,7 @@ it('gives a ratio’s two lists, one at a time, and neither to who can’t read 
     // Bob reads the refunds, not the sales they are divided by.
     for (const read of [0, 1]) {
         const told = await f.rows(id, 'refund_rate', { read }, 'bob');
-        expect(told).toEqual({ status: 'no_access', source: expect.stringMatching(/^payments(_2)?$/) });
+        expect(told).toEqual({ status: 'no_access', source: 'Refund rate' });
     }
     const alone = await f.make(['refunds'], { metric: 'refunds', window: NOVEMBER });
     await expect(f.rows(alone, 'refunds', { read: 1 })).rejects.toMatchObject({ code: 'dashboards.no_metric' });
@@ -308,7 +308,7 @@ it('lists no rows when access ends, or the unit changes, while they are read', a
     meanwhile(async () => f.share(f.sales, false));
     expect(await f.rows(id, 'gross_sales', { fresh: true }, 'bob')).toEqual({
         status: 'no_access',
-        source: 'payments',
+        source: 'Gross sales',
     });
     meanwhile(() => f.declare(f.sales, 'amount_cents', { kind: 'currency', settings: { currency: 'EUR' } }, 1));
     expect(await f.rows(id, 'gross_sales', { fresh: true })).toMatchObject({ code: 'dashboards.figure_changed' });
@@ -403,17 +403,18 @@ it('tells who can’t read the data what it means and whom to ask, and nothing o
     await make(f, ratioMetric());
     await publishMetric(f, 'refund_rate', 1, 1);
     // One of its own, and a ratio of which Bob reads one part.
-    for (const metric of ['gross_sales', 'refund_rate']) {
+    for (const [metric, label] of [
+        ['gross_sales', 'Gross sales'],
+        ['refund_rate', 'Refund rate'],
+    ] as const) {
         const id = await f.make([metric], { metric, window: NOVEMBER });
         const told = await f.explain(id, metric, 'bob');
         const run = await f.dashboards.run('bob', id, {});
         expect(told.answer).toEqual(run.blocks.b);
-        expect(told.answer).toEqual({ status: 'no_access', source: expect.stringMatching(/^payments(_2)?$/) });
+        expect(told.answer).toEqual({ status: 'no_access', source: label });
         expect(told.metric).toMatchObject({ metric, ownerUserId: 'alice', meaning: expect.any(String) });
-        expect(Object.keys(told.metric!).sort()).toEqual(
-            ['label', 'meaning', 'metric', 'ownerUserId', 'unit', 'version'].sort(),
-        );
-        expect(JSON.stringify(told)).not.toMatch(/Acme ledger|Test orders|is_test|amount_cents/);
+        expect(Object.keys(told.metric!).sort()).toEqual(['label', 'meaning', 'metric', 'ownerUserId', 'version']);
+        expect(JSON.stringify(told)).not.toMatch(/Acme ledger|Test orders|is_test|amount_cents|payments/);
         expect(JSON.stringify(told)).not.toContain(f.ledger);
     }
 });

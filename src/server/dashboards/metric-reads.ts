@@ -11,6 +11,7 @@ import {
     type DashboardMetricsInfo,
     type DashboardRunCode,
 } from '@socio/shared/dashboards/api';
+import type { DashboardDefinition } from '@socio/shared/dashboards/definition';
 import {
     expandMetricDashboard,
     type ExpandedDashboard,
@@ -18,9 +19,16 @@ import {
     type MetricRead,
     type MetricsMissing,
 } from '@socio/shared/dashboards/metric-expand';
-import { metricDashboard, metricQueries, metricsOf, queryMetrics } from '@socio/shared/dashboards/metric-refs';
+import {
+    metricDashboard,
+    metricQueries,
+    metricsOf,
+    queryMetrics,
+    type DashboardMetric,
+} from '@socio/shared/dashboards/metric-refs';
+import type { ResolvedPart } from '@socio/shared/metrics/units';
 
-import type { DataReader, DataSpecsShape } from '../dataspace/contract.js';
+import type { DataReader } from '../dataspace/contract.js';
 import type { MetricUse, UsedMetric } from '../metrics/contract.js';
 
 import type { StoredDashboard } from './domain/repositories.js';
@@ -34,6 +42,8 @@ export type MetricRuns = ReadonlyMap<string, MetricRun | NotRun>;
 
 export interface MetricReading {
     expanded: ExpandedDashboard;
+    /** The same to draw, without the tables of the metrics whose data the reader can't read. */
+    drawn: DashboardDefinition;
     info: DashboardMetricsInfo;
     /** How each query over metrics runs, or why it doesn't: by its block, and `<block>.detail` for a table's detail. */
     runs: MetricRuns;
@@ -50,10 +60,10 @@ function infoOf({ standing, metric, parts, archived, reads, unitChanged }: UsedM
     return {
         version: standing.version,
         ...words(metric),
-        unit: metric.unit,
+        ...(reads ? { unit: metric.unit } : {}),
         ownerUserId: standing.ownerUserId,
         reads,
-        ...(archived ? { archived } : {}),
+        ...(reads && archived ? { archived } : {}),
         ...(unitChanged ? { unitChanged } : {}),
         ...(divided.length
             ? {
@@ -68,14 +78,20 @@ function infoOf({ standing, metric, parts, archived, reads, unitChanged }: UsedM
     };
 }
 
-/** Whether `reader` itself reads a dataset: a socio or a plugin may reach less than its person. */
-function datasetsOf(specs: Pick<DataSpecsShape, 'readsDataset' | 'sources'>, reader: DataReader) {
-    if (reader.kind === 'user' && reader.plugin === undefined) {
-        return (id: string) => specs.readsDataset(reader.userId, id);
-    }
-    let reached: Set<string> | undefined;
-    return (id: string) => (reached ??= new Set(specs.sources(reader).map((source) => source.id))).has(id);
+/** A metric without what its definition says of the data: which table it reads, and whether more of it is better. */
+function unnamed({ metric }: UsedMetric): DashboardMetric {
+    const hide = <T extends ResolvedPart>(part: T): T => {
+        const { better: _, ...definition } = part.definition;
+        return { ...part, definition: { ...definition, source: HIDDEN_TABLE } };
+    };
+    const { parts } = metric;
+    return {
+        ...hide(metric),
+        ...(parts ? { parts: { numerator: hide(parts.numerator), denominator: hide(parts.denominator) } } : {}),
+    };
 }
+/** One for all of them, so a dashboard never has more tables than it does. */
+const HIDDEN_TABLE = { dataset: 'hidden', table: 'hidden' };
 
 const failed = (code: DashboardRunCode, message?: string): NotRun => ({
     status: 'error',
@@ -92,7 +108,6 @@ const gone = () => failed(DASHBOARD_RUN_CODES.figureGone, 'What this block shows
  */
 export async function readMetrics(
     { used }: Pick<DashboardMetrics, 'used'>,
-    specs: Pick<DataSpecsShape, 'readsDataset' | 'sources'>,
     reader: DataReader,
     d: Pick<StoredDashboard, 'definition' | 'metrics'>,
     without: (missing: readonly string[]) => NotRun = gone,
@@ -116,7 +131,6 @@ export async function readMetrics(
         return only.length ? [[block, only] as const] : [];
     });
     const expanded = expandMetricDashboard(def, new Map(found.map(([name, { metric }]) => [name, metric])));
-    const reads = datasetsOf(specs, reader);
     /**
      * What answers a query is settled for all its metrics at once: half of
      * them beside an empty other half would read as none of it.
@@ -127,13 +141,11 @@ export async function readMetrics(
         }
         const uses = names.map((name) => metrics.get(name)!);
         if (!uses.every((use) => use.reads)) {
-            // As any block over a table they can't read, naming that table.
-            const sources = plan.reads.map(({ query }) => query.source);
-            const theirs = sources.find((name) => {
-                const source = expanded.definition.sources[name];
-                return !!source && 'dataset' in source && !reads(source.dataset);
-            });
-            return { status: 'no_access' as const, source: theirs ?? sources[0]! };
+            // As any block over a table they can't read, but by the metric's name: which table it is isn't said.
+            return {
+                status: 'no_access' as const,
+                source: uses.find((use) => !use.reads)!.metric.definition.label,
+            };
         }
         if (uses.some((use) => use.unitChanged)) {
             return failed(
@@ -151,8 +163,15 @@ export async function readMetrics(
         const plan = expanded.plans.get(block)![detail ? 'detail' : 'query']!;
         return [detail ? `${block}.detail` : block, runOf(queryMetrics(query), plan)] as const;
     });
+    const unread = found.some(([, use]) => !use.reads);
     return {
         expanded,
+        drawn: unread
+            ? expandMetricDashboard(
+                  def,
+                  new Map(found.map(([name, use]) => [name, use.reads ? use.metric : unnamed(use)])),
+              ).definition
+            : expanded.definition,
         runs: new Map(runs),
         used: metrics,
         info: {

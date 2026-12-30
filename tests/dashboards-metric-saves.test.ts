@@ -19,7 +19,7 @@ import type { SpecResult } from '@socio/shared/dataset-query/result';
 
 import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboards.js';
 import { Dashboards } from '../src/server/dashboards/service.js';
-import type { DataWriter } from '../src/server/dataspace/contract.js';
+import type { DataReader, DataWriter } from '../src/server/dataspace/contract.js';
 
 import { V0_78_0 } from './helpers/dashboard-releases.js';
 import {
@@ -41,13 +41,14 @@ afterEach(async () => {
 
 async function fixture(rows: Json[] = []) {
     const f = await metricsWorld(cleanup, rows);
-    const flag = { on: true };
+    /** Whether the server has metrics, and who doesn't. */
+    const flag = { on: true, without: [] as string[] };
     const service = new Dashboards({
         repo: new SqliteDashboards(sqliteData(f.db)),
         spaces: { spaces: () => [], readsSpace: () => true, editsSpace: () => true },
         specs: f.specs,
         metrics: {
-            on: () => flag.on,
+            on: (userId) => flag.on && !flag.without.includes(userId),
             used: (...asked) => f.service.used(...asked),
             unrecorded: (...asked) => f.service.unrecorded(...asked),
             kept: (...asked) => f.service.kept(...asked),
@@ -772,7 +773,7 @@ it('never lets the plain form of a level be saved as a count', async () => {
     expect((await refused(create(f, (await shown(f, saved)).definition))).length).toBeGreaterThan(0);
 });
 
-it('tells who can’t read a metric’s data which table that is, as for any block, and says what it means', async () => {
+it('draws the metrics whose data someone reads, and says what the others mean', async () => {
     const f = await fixture();
     await published(f, flow(f.ledger));
     await published(f, refunds(f.sales));
@@ -809,19 +810,19 @@ it('tells who can’t read a metric’s data which table that is, as for any blo
         refunds: { reads: true },
         refund_rate: { reads: false },
     });
-    // The ledger's own name among the sources, though both datasets have a table called that.
+    // The table he reads is named; the other isn't.
     const { sources } = read.definition as { sources: Record<string, { dataset: string }> };
-    const [ledger] = Object.entries(sources).find(([, { dataset }]) => dataset === f.ledger)!;
+    expect(Object.values(sources).map(({ dataset }) => dataset)).toEqual([f.sales, 'hidden']);
     const { blocks } = await f.dashboards.run('bob', id, {});
     expect(blocks).toMatchObject({
-        theirs: { status: 'no_access', source: ledger },
-        rate: { status: 'no_access', source: ledger },
+        theirs: { status: 'no_access', source: 'Gross sales' },
+        rate: { status: 'no_access', source: 'Refund rate' },
         ours: { status: 'ok' },
         count: { status: 'ok' },
     });
 });
 
-it('names to a socio the table it doesn’t reach, though its person does', async () => {
+it('gives a socio no figure over a table it doesn’t reach, though its person does', async () => {
     const f = await fixture();
     await published(f, flow(f.ledger));
     await published(f, refunds(f.sales));
@@ -831,10 +832,8 @@ it('names to a socio the table it doesn’t reach, though its person does', asyn
         { metrics: { refund_rate: { version: 1 } } },
     );
     const saved = await create(f, definition);
-    const { sources } = (await shown(f, saved)).definition as { sources: Record<string, { dataset: string }> };
-    const [ledger] = Object.entries(sources).find(([, { dataset }]) => dataset === f.ledger)!;
     const { blocks } = await f.dashboards.run(f.socio, saved.dashboard.id, {});
-    expect(blocks.rate).toEqual({ status: 'no_access', source: ledger });
+    expect(blocks.rate).toEqual({ status: 'no_access', source: 'Refund rate' });
 });
 
 it('still draws the rest when a metric is gone, and says which one', async () => {
@@ -1039,4 +1038,97 @@ it('keeps every period of what a row opens to when one of its metrics counts on 
             ]);
         }
     }
+});
+
+describe('someone who can open it but not read its metrics’ data', () => {
+    /** The words of the two metrics' definitions, and of the data under them. */
+    const secrets = (f: World) => [f.ledger, 'payments', 'amount_cents', 'is_test', 'paid_on', 'Test orders', 'USD'];
+    const both = dashboard(
+        {
+            refunds: tiles({ ...month, metric: 'refunds' }, 'refunds'),
+            rate: tiles({ ...month, metric: 'refund_rate' }, 'refund_rate'),
+        },
+        { metrics: { refunds: { version: 1 }, refund_rate: { version: 1 } } },
+    );
+    const world = async () => {
+        const f = await fixture();
+        await published(f, flow(f.sales));
+        await published(f, refunds(f.ledger));
+        await published(f, rate());
+        const saved = await create(f, both);
+        goLive(f, saved);
+        return { ...f, id: saved.dashboard.id };
+    };
+
+    it('gets what each means, whose it is and which version, and nothing of how or over what it is worked out', async () => {
+        const f = await world();
+        const { answer } = await f.dashboards.read('bob', f.id);
+        const seen = await f.dashboards.shown('bob', answer.dashboard, false);
+        const words = { version: 1, meaning: 'Payments received.', ownerUserId: 'alice' };
+        expect(seen.metrics!.names).toEqual({
+            refunds: { ...words, label: 'Refunds', reads: false },
+            refund_rate: {
+                ...{ ...words, label: 'Refund rate', meaning: 'Refunds as a share of gross sales.', reads: false },
+                parts: [
+                    { ...words, metric: 'refunds', label: 'Refunds' },
+                    { ...words, metric: 'gross_sales', label: 'Gross sales' },
+                ],
+            },
+        });
+        // Every client still draws it: one table that says nothing, for them all.
+        const { sources } = readDashboardDefinition(seen.definition)!;
+        expect(Object.values(sources)).toEqual([{ dataset: 'hidden', table: 'hidden' }]);
+        const run = await f.dashboards.run('bob', f.id, {});
+        expect(run.blocks).toEqual({
+            refunds: { status: 'no_access', source: 'Refunds' },
+            rate: { status: 'no_access', source: 'Refund rate' },
+        });
+        const explained = [];
+        for (const [block, metric] of [
+            ['refunds', 'refunds'],
+            ['rate', 'refund_rate'],
+        ] as const) {
+            explained.push(await f.dashboards.explain('bob', f.id, { block, metric }));
+            explained.push(await f.dashboards.explainRows('bob', f.id, { block, metric }));
+        }
+        expect(explained[0]).toEqual({
+            ...{ schema: 1, version: 1, answer: { status: 'no_access', source: 'Refunds' } },
+            metric: { ...words, metric: 'refunds', label: 'Refunds' },
+        });
+        const told = JSON.stringify([seen, run, explained, await f.dashboards.versions('bob', f.id)]);
+        for (const word of secrets(f)) {
+            expect(told, word).not.toContain(word);
+        }
+        // Whoever reads the data still gets it all.
+        const alices = await f.dashboards.shown(
+            'alice',
+            (await f.dashboards.read('alice', f.id)).answer.dashboard,
+            false,
+        );
+        expect(alices.metrics!.names.refunds).toMatchObject({ reads: true, unit: { currency: 'USD' } });
+        expect(JSON.stringify(alices.definition)).toContain(f.ledger);
+    });
+
+    it('sees a metric through a dashboard only while it is published, there, and theirs to open', async () => {
+        const f = await world();
+        const { versionId } = (f.ids() as Array<{ metric: string; versionId: string }>).find(
+            ({ metric }) => metric === 'refunds',
+        )!;
+        const shows = (who: string | DataReader = 'bob') => f.dashboards.shows(who, versionId);
+        expect([await shows(), await shows('alice')]).toEqual([true, true]);
+        expect(await f.dashboards.shows('bob', 'another')).toBe(false);
+        // Without metrics the dashboard isn't there.
+        f.flag.without = ['bob'];
+        expect([await shows(), await shows('alice')]).toEqual([false, true]);
+        f.flag.without = [];
+        // A socio outside a chat reaches no Space's dashboards.
+        expect(await shows(f.socio as DataReader)).toBe(false);
+        const set = (column: string, value: unknown) =>
+            f.db.prepare(`UPDATE dashboards SET ${column} = ? WHERE id = ?`).run(value as string, f.id);
+        set('status', 'draft');
+        expect([await shows(), await shows('alice')]).toEqual([false, false]);
+        set('status', 'published');
+        set('deletedAt', 5);
+        expect(await shows('alice')).toBe(false);
+    });
 });

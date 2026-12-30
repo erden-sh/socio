@@ -125,7 +125,7 @@ import {
     type StoredDashboardOutline,
     type StoredDashboardSummary,
 } from './domain/repositories.js';
-import { explainedMetric, explainedRows, explainFigure, readsBehind } from './explain.js';
+import { explainedWords, explainedRows, explainFigure, readsBehind } from './explain.js';
 import { readMetrics, type MetricRun, type MetricRuns, type NotRun } from './metric-reads.js';
 import {
     authored,
@@ -504,6 +504,15 @@ export class Dashboards {
         );
     }
 
+    /** Whether a reader can open a published dashboard that uses a metric's version (`MetricDashboardsShape`). */
+    async shows(who: string | DataReader, versionId: string) {
+        const reader = readerOf(who);
+        return (
+            this.hasMetrics(reader.userId) &&
+            (await this.ports.repo.savedOver(versionId)).some((d) => d.status === 'published' && this.sees(reader, d))
+        );
+    }
+
     /** The titles of the dashboards the person sees that read the column, themselves or through a metric, by title. */
     async using(userId: string, at: { dataset: string; table: string; column: string }) {
         const reader = readerOf(userId);
@@ -579,7 +588,7 @@ export class Dashboards {
                       [...reading.used.values()].flatMap(({ standing, parts }) => [standing, ...parts]),
                   )
                 : [];
-        const shown = whole ? definition : readerForm(reading?.expanded.definition ?? definition);
+        const shown = whole ? definition : readerForm(reading?.drawn ?? definition);
         return shown === definition && !reading
             ? dashboard
             : {
@@ -604,8 +613,8 @@ export class Dashboards {
         }
         const reader = readerOf(who);
         return onPage
-            ? readMetrics(metricsOnPage(metrics), this.ports.specs, reader, { definition, metrics: saved }, outOfReach)
-            : readMetrics(metrics, this.ports.specs, reader, { definition, metrics: saved });
+            ? readMetrics(metricsOnPage(metrics), reader, { definition, metrics: saved }, outOfReach)
+            : readMetrics(metrics, reader, { definition, metrics: saved });
     }
 
     /** A stored definition as this server draws it, its metrics filled in, and what those answer; without `def`, it can't be read. */
@@ -1629,7 +1638,9 @@ export class Dashboards {
         const answered = (answer: DashboardExplainResponse['answer']): DashboardExplainResponse => ({
             schema: DASHBOARDS_SCHEMA,
             version,
-            metric: metric ? explainedMetric(metric.standing, metric.metric) : null,
+            metric: metric
+                ? explainedWords(metric.standing, metric.metric, metric.reads && answer.status !== 'no_access')
+                : null,
             answer,
         });
         if ('notRun' in asked) {
