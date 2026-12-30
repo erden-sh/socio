@@ -129,10 +129,10 @@ describe('dashboards in another language', () => {
             say(en, dashboardQuestion('unshare', at, 'Everyday', { others, withoutData: 0 }).message[0]!),
         );
         expect(lines).toEqual([
-            '1 person loses access: everyone in Everyday except you.',
-            '3 people lose access: everyone in Everyday except you.',
+            '1 other person in Everyday will no longer see it.',
+            '3 other people in Everyday will no longer see it.',
             'Nobody loses access. Only you can see it now.',
-            'Everyone in Everyday except you loses access.',
+            'People in Everyday will no longer see it.',
         ]);
         expect(say(en, DASHBOARD_DONE.publish)).toBe('Published.');
     });

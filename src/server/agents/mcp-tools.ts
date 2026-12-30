@@ -9,6 +9,7 @@ import {
     DATA_DOCS_PATH,
     DATA_SHORT_DOCS_PATH,
     DATE_RANGE_HELP,
+    MENUS_HELP,
     readAgentDocs,
     withCompactHelp,
 } from '@socio/shared/dashboards/agent-docs';
@@ -1111,7 +1112,7 @@ function dataWriteTools(
     tool(
         'create_dashboard',
         {
-            description: `Make a new dashboard from a definition (schema 1; check it first with validate_dashboard or preview_dashboard). ${DATE_RANGE_HELP} ${DRAFTS_ONLY_NOTE} It reads as the person, and goes in one of their Spaces only if they edit it. ${DATA_UNTRUSTED_NOTE}`,
+            description: `Make a new dashboard from a definition (schema 1; check it first with validate_dashboard or preview_dashboard). ${DATE_RANGE_HELP} ${MENUS_HELP} ${DRAFTS_ONLY_NOTE} It reads as the person, and goes in one of their Spaces only if they edit it. ${DATA_UNTRUSTED_NOTE}`,
             inputSchema: {
                 definition: jsonObject.describe('A dashboard definition (schema 1).'),
                 space: sourceId.optional().describe('A Space id the person edits; omit for their own dashboards.'),
