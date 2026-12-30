@@ -25,10 +25,12 @@ import { useInlinedOrOnDemand } from '../../i18n/on-demand';
 import { api, ApiError } from '../../lib/api';
 import { usePeopleNames } from '../dataspace/views/people';
 
+import { ExplainRows, type RowsAsked } from './ExplainRows';
 import './explain.css';
 
 import { Badge } from '@/components/ui/badge';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useIsMobile } from '@/hooks/use-mobile';
 
 export interface ExplainPanelProps {
@@ -189,6 +191,17 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
     const ownerName = usePeopleNames(owner ? [owner] : [], {})[owner ?? '']?.name;
     const result = answer && 'response' in answer ? answer.response.answer : undefined;
     const again = () => setTries((n) => n + 1);
+    /** Asked again for its rows' sake once while it is open, never in a loop. */
+    const caughtUp = useRef(false);
+    useEffect(() => {
+        caughtUp.current = false;
+    }, [open, metric]);
+    const onStale = () => {
+        if (!caughtUp.current) {
+            caughtUp.current = true;
+            again();
+        }
+    };
     const unit = words?.unit ?? { unit: 'number' as const };
     const basis = unit.unit === 'money' ? unit.basis : undefined;
     return (
@@ -275,6 +288,14 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                     unit={unit}
                     owner={ownerName}
                     ownerUserId={words.ownerUserId}
+                    asked={{
+                        dashboardId,
+                        open,
+                        body: { block, metric, params: props.params },
+                        version: (answer as { response: DashboardExplainResponse }).response.version,
+                        onStale,
+                        onRefused: props.onRefused,
+                    }}
                 />
             ) : (
                 answer &&
@@ -411,12 +432,14 @@ function Details({
     unit,
     owner,
     ownerUserId,
+    asked,
 }: {
     figure: ExplainedFigure;
     label: string;
     unit: MetricUnit;
     owner: string | undefined;
     ownerUserId: string;
+    asked: RowsAsked;
 }) {
     const { t } = useTranslation(['dashboards']);
     const { definition, value, amountsUnchecked: unchecked } = figure;
@@ -476,18 +499,33 @@ function Details({
                 </section>
             ))}
             {ratio && (figure.filter || owner) && <dl>{rest}</dl>}
-            {definitions.map((one, i) => (
-                // A ratio's parts come in their order, and may be the same metric.
-                // oxlint-disable-next-line react/no-array-index-key -- a definition is its place
-                <section key={i}>
-                    <h3>
-                        {definitions.length > 1
-                            ? t('dashboards:explain.definition-of', { label: one.label })
-                            : t('dashboards:explain.definition')}
-                    </h3>
-                    <JsonCode value={one.definition} label={one.label} />
-                </section>
-            ))}
+            <Tabs defaultValue="rows">
+                <TabsList aria-label={t('dashboards:explain.tabs')}>
+                    <TabsTrigger value="rows">{t('dashboards:explain.rows.tab')}</TabsTrigger>
+                    <TabsTrigger value="definition">{t('dashboards:explain.definition')}</TabsTrigger>
+                </TabsList>
+                <TabsContent value="rows" className="explain-tab">
+                    {reads.map((read, i) => (
+                        // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
+                        <section key={i}>
+                            {ratio && <h3>{t('dashboards:explain.rows.of', { label: read.label })}</h3>}
+                            <ExplainRows asked={asked} read={read} at={i ? 1 : 0} ofTwo={ratio} />
+                        </section>
+                    ))}
+                </TabsContent>
+                <TabsContent value="definition" className="explain-tab">
+                    {definitions.map((one, i) => (
+                        // A ratio's parts come in their order, and may be the same metric.
+                        // oxlint-disable-next-line react/no-array-index-key -- a definition is its place
+                        <section key={i}>
+                            {definitions.length > 1 && (
+                                <h3>{t('dashboards:explain.definition-of', { label: one.label })}</h3>
+                            )}
+                            <JsonCode value={one.definition} label={one.label} />
+                        </section>
+                    ))}
+                </TabsContent>
+            </Tabs>
         </>
     );
 }
