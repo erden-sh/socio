@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import type { DashboardDetailResponse, UnsavedRunResponse } from '@socio/shared/dashboards/api';
+import {
+    DASHBOARD_ROUTE_CODES,
+    type DashboardDetailResponse,
+    type UnsavedRunResponse,
+} from '@socio/shared/dashboards/api';
 import { tableRowKey } from '@socio/shared/dashboards/blocks';
 import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
 import { usesMetrics, withoutEmptyMetrics } from '@socio/shared/dashboards/metric-refs';
@@ -20,6 +24,8 @@ export interface DashboardDetailRequest {
     block: string;
     row: string;
     params: ParamValues;
+    /** When its table was read, if the run said rows open as of then (`rowsAsRead`): the day may have changed since. */
+    at?: number;
 }
 
 /**
@@ -31,7 +37,7 @@ export interface DashboardRunner {
     run: (request: {
         params?: ParamValues;
         fresh?: boolean;
-    }) => Promise<DashboardAnswer & Pick<UnsavedRunResponse, 'definition'>>;
+    }) => Promise<DashboardAnswer & Pick<UnsavedRunResponse, 'definition' | 'rowsAsRead'>>;
     detail: (request: DashboardDetailRequest) => Promise<Omit<DashboardDetailResponse, 'version'>>;
 }
 
@@ -49,11 +55,8 @@ export function queryHostRunner(definition: unknown): DashboardRunner {
                 ...(params ? { params } : {}),
                 ...(fresh ? { fresh } : {}),
             })) as UnsavedRunResponse,
-        detail: async ({ block, row, params }) =>
-            (await queryHost({ kind: 'detail', definition, block, row, params })) as Omit<
-                DashboardDetailResponse,
-                'version'
-            >,
+        detail: async (request) =>
+            (await queryHost({ kind: 'detail', definition, ...request })) as Omit<DashboardDetailResponse, 'version'>,
     };
 }
 
@@ -97,7 +100,7 @@ export function Dashboard({ definition, params, run, blockErrorText }: Dashboard
     const def = useMemo(() => (drawn === undefined ? null : readDashboardDefinition(drawn)), [drawn]);
     const runs = byServer || !!def;
     const runner = useMemo(() => run ?? queryHostRunner(current.definition), [run, current.definition]);
-    const [answer, setAnswer] = useState<{ asked: string; run: DashboardAnswer }>();
+    const [answer, setAnswer] = useState<{ asked: string; run: Awaited<ReturnType<DashboardRunner['run']>> }>();
     const [failed, setFailed] = useState<{ asked: string; message: string }>();
     const [open, setOpen] = useState<Record<string, string[]>>({});
     const latest = useRef(0);
@@ -144,11 +147,22 @@ export function Dashboard({ definition, params, run, blockErrorText }: Dashboard
         if (!shown || parent?.status !== 'ok') {
             throw new Error(t('dashboards:page.run-error'));
         }
-        const detail = await runner.detail({
-            block,
-            row: tableRowKey(parent.result, row, label),
-            params: shown.params,
-        });
+        const n = latest.current;
+        const detail = await runner
+            .detail({
+                block,
+                row: tableRowKey(parent.result, row, label),
+                params: shown.params,
+                ...(shown.rowsAsRead ? { at: shown.at } : {}),
+            })
+            .catch((error: unknown) => {
+                const code = error instanceof Error && 'code' in error ? error.code : undefined;
+                if (code === DASHBOARD_ROUTE_CODES.drawnTooLongAgo && n === latest.current) {
+                    // The table is too old to open: it is read again, unless it is already, and then the row opens.
+                    runNow();
+                }
+                throw error;
+            });
         if (detail.answer.status !== 'ok') {
             const refusal =
                 detail.answer.status === 'error'
