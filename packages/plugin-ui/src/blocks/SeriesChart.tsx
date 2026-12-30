@@ -321,13 +321,13 @@ export function SeriesChart(props: PointsProps | ModelProps) {
         const ends = kind === 'line' && count > 1;
         const anchor = ends && i === 0 ? 'start' : ends && i === count - 1 ? 'end' : 'middle';
         // One that says its year is longer than its column: it stays inside the chart.
-        const x = anchor !== 'middle' || !dated ? cx(i) : Math.max(room / 2, Math.min(cx(i), width - room / 2));
+        const x = anchor !== 'middle' || !dated ? cx(i) : Math.max(room / 2, Math.min(cx(i), drawn - room / 2));
         const left = anchor === 'start' ? x : anchor === 'end' ? x - room : x - room / 2;
         return { x, anchor, left, right: left + room } as const;
     };
     const xLabels = block
-        ? axisLabels(props.model, every, (drawn) =>
-              drawn.every((label, n) => n === 0 || labelAt(drawn[n - 1]!).right <= labelAt(label).left),
+        ? axisLabels(props.model, every, (shown) =>
+              shown.every((label, n) => n === 0 || labelAt(shown[n - 1]!).right <= labelAt(label).left),
           )
         : labels.flatMap((text, i) => (i % every ? [] : [{ i, text }]));
     const zero = sy(0);

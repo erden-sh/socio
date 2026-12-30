@@ -561,6 +561,34 @@ describe('charts', () => {
         expect(view.querySelector('.tip-versus')!.textContent).toBe('+5 pts vs Last year');
     });
 
+    it('keeps each date under its column in a chart that scrolls, the year on the first of each', () => {
+        const days = Array.from({ length: 120 }, (_, i) =>
+            new Date(Date.UTC(2025, 10, 15 + i)).toISOString().slice(0, 10),
+        );
+        const view = render(
+            <LineChart
+                title="Net sales by day"
+                x="day"
+                xLabel="Day"
+                bucket="day"
+                series={[{ column: 'net', label: 'Net' }]}
+                result={result(
+                    [
+                        { name: 'day', kind: 'date', role: 'time' },
+                        { name: 'net', kind: 'number', role: 'measure' },
+                    ],
+                    days.map((day) => ({ values: { day, net: 5 } })),
+                )}
+            />,
+        );
+        const labels = [...view.querySelectorAll('.x-labels text')];
+        const at = labels.map((label) => Number(label.getAttribute('x')));
+        const gaps = at.slice(1).map((x, i) => x - at[i]!);
+        expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThan(0.01);
+        const dated = labels.map((label) => label.textContent!).filter((text) => /, \d{4}$/.test(text));
+        expect(dated).toEqual(['Nov 15, 2025', expect.stringMatching(/^Jan \d+, 2026$/)]);
+    });
+
     it('fits a year of months in a narrow card, and scrolls only when columns get too narrow', () => {
         // The box reports its width through ResizeObserver, as in a browser.
         let box = 244;
