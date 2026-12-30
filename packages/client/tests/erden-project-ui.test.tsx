@@ -58,6 +58,14 @@ let root: Root;
 let router: ReturnType<typeof createMemoryRouter>;
 
 beforeEach(() => {
+    // jsdom has none; a meaning is measured once as it shows.
+    vi.stubGlobal(
+        'ResizeObserver',
+        class {
+            observe() {}
+            disconnect() {}
+        },
+    );
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     refusal = undefined;
     words = () => Response.json({ revision: 3, words: WORDS });
@@ -107,6 +115,7 @@ afterEach(() => {
     host.remove();
     closeChangeChannel();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
 });
 
 const show = async (at = '/erden/p1?file=words.ttl') => {
@@ -148,6 +157,49 @@ it('says first what the words mean and their rules, then their relations, all of
     expect(text).toContain('1 more word is in the files.');
     expect(host.textContent).not.toContain('https://example.com/words#');
     expect(host.querySelector('[data-slot="erden-words"] details, [data-slot="erden-words"] [hidden]')).toBeNull();
+});
+
+it('folds a long meaning, and opens it for the button and for what the browser’s search finds', async () => {
+    // jsdom lays nothing out: a line is 20 px, and holds 50 characters.
+    vi.spyOn(window, 'getComputedStyle').mockReturnValue({ lineHeight: '20px' } as CSSStyleDeclaration);
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+        return Math.ceil(this.textContent.length / 50) * 20;
+    });
+    HTMLElement.prototype.scrollIntoView = () => {};
+    const [first, second, third] = WORDS!.words;
+    const long = 'x'.repeat(8 * 50);
+    const all = [
+        { ...first!, meaning: { text: long, lang: 'es' } },
+        { ...second!, meaning: { text: 'y'.repeat(7 * 50) } },
+        { ...third!, also: [{ file: 'shops.ttl', labels: [], meanings: [{ text: long }] }] },
+    ];
+    words = () => Response.json({ revision: 3, words: { ...WORDS, words: all } });
+    await show('/erden/p1');
+    const meanings = [...host.querySelectorAll<HTMLElement>('[data-slot="erden-meaning"]')].filter(
+        ({ textContent }) => textContent.length > 300,
+    );
+    const folded = () => meanings.map(({ className }) => className.includes('max-h-[6lh]'));
+    const buttons = () => [...host.querySelectorAll<HTMLElement>('button[aria-expanded]')];
+    // Seven lines stay as they are: folding would hide one.
+    expect(folded()).toEqual([true, false, true]);
+    expect(meanings[0]!.lang).toBe('es');
+    // All of the text is there, for the browser's search and for screen readers, and Tab passes it.
+    expect(meanings[0]!.textContent).toBe(long);
+    expect(meanings[0]!.tabIndex).toBe(-1);
+    expect(buttons().map((b) => [b.textContent, b.getAttribute('aria-expanded')])).toEqual([
+        ['Show all', 'false'],
+        ['Show all', 'false'],
+    ]);
+    expect(buttons()[0]!.getAttribute('aria-controls')).toBe(meanings[0]!.id);
+    await act(async () => buttons()[0]!.click());
+    expect(folded()).toEqual([false, false, true]);
+    expect(buttons()[0]!.textContent).toBe('Show less');
+    await act(async () => buttons()[0]!.click());
+    expect(folded()).toEqual([true, false, true]);
+    // The browser moves the text to what its search found.
+    meanings[2]!.scrollTop = 40;
+    await act(async () => meanings[2]!.dispatchEvent(new Event('scroll')));
+    expect(folded()).toEqual([true, false, false]);
 });
 
 it('leads from a word to the others that are called the same, and back', async () => {

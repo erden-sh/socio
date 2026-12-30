@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useId, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { Link, type To } from 'react-router';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
@@ -10,16 +11,80 @@ import { api } from '../../lib/api';
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { cn } from '@/lib/utils';
 
 const linkClass = 'underline underline-offset-4 hover:text-foreground';
 
 /** Text of a project, marked with the language it is in. */
 const Said = ({ of: { text, lang } }: { of: ErdenText }) => <span lang={lang}>{text}</span>;
 
+/** Lines a meaning may have before it is folded to six: folding away one or two would save nothing. */
+const LONG = 7.5;
+
+/**
+ * What a word means, its first six lines when it is long. The fold is a box that only the browser
+ * scrolls: its search looks through all of the text, phrases across the cut too, and moves the box to
+ * what it finds, which opens it. A wheel or a finger scrolls the page instead (no pointer events).
+ */
+function Meaning({ of }: { of: ErdenText }) {
+    const { t } = useTranslation(['erden']);
+    const id = useId();
+    const text = useRef<HTMLParagraphElement>(null);
+    const button = useRef<HTMLButtonElement>(null);
+    const [long, setLong] = useState(false);
+    const [all, setAll] = useState(false);
+    useLayoutEffect(() => {
+        const box = text.current!;
+        const measure = () => setLong(box.scrollHeight > LONG * parseFloat(getComputedStyle(box).lineHeight));
+        measure();
+        const resized = new ResizeObserver(measure);
+        resized.observe(box);
+        return () => resized.disconnect();
+    }, []);
+    const folded = long && !all;
+    return (
+        <>
+            <p
+                ref={text}
+                id={id}
+                data-slot="erden-meaning"
+                lang={of.lang}
+                // Out of the way of Tab, which stops at a box that scrolls.
+                tabIndex={folded ? -1 : undefined}
+                onScroll={({ currentTarget }) => folded && currentTarget.scrollTop > 0 && setAll(true)}
+                className={cn(
+                    'max-w-prose text-sm whitespace-pre-line',
+                    folded &&
+                        'pointer-events-none max-h-[6lh] overflow-y-auto [scrollbar-width:none] print:max-h-none [&::-webkit-scrollbar]:hidden',
+                )}
+            >
+                {of.text}
+            </p>
+            {long && (
+                <Button
+                    ref={button}
+                    variant="link"
+                    size="sm"
+                    className="justify-self-start px-0 text-foreground underline print:hidden"
+                    aria-expanded={all}
+                    aria-controls={id}
+                    onClick={() => {
+                        flushSync(() => setAll(!all));
+                        // Folding a very long one would leave the reader further down the page.
+                        button.current?.scrollIntoView({ block: 'nearest' });
+                    }}
+                >
+                    {t(all ? 'erden:words.show-less' : 'erden:words.show-all')}
+                </Button>
+            )}
+        </>
+    );
+}
+
 /**
  * What a project says in words: what each means and the rules it has to keep, then
- * what it has to do with other words, in the phone's order (`wordsRows`). Nothing is
- * folded, so the browser's own search finds all of it. `otherwise` shows in its place
+ * what it has to do with other words, in the phone's order (`wordsRows`). The
+ * browser's own search finds all of it, a folded meaning too. `otherwise` shows in its place
  * when the words take too long to read.
  */
 export function ProjectWords({
@@ -159,11 +224,7 @@ function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFi
             <h3 className={word.label ? 'text-base font-medium' : 'text-base font-normal text-muted-foreground'}>
                 {word.label ? <Said of={word.label} /> : word.name}
             </h3>
-            {word.meaning && (
-                <p className="max-w-prose text-sm whitespace-pre-line">
-                    <Said of={word.meaning} />
-                </p>
-            )}
+            {word.meaning && <Meaning key={word.meaning.text} of={word.meaning} />}
             {word.rules.length > 0 && (
                 <ul aria-label={t('erden:words.rules')} className="mt-1 grid list-disc gap-1 pl-5 text-sm">
                     {word.rules.map(({ rule, from }) => (
@@ -213,9 +274,7 @@ function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFi
                     ))}
                     {meanings.map((meaning, n) => (
                         // oxlint-disable-next-line react/no-array-index-key -- the words of a save never change
-                        <p key={n} className="max-w-prose whitespace-pre-line">
-                            <Said of={meaning} />
-                        </p>
+                        <Meaning key={`${n} ${meaning.text}`} of={meaning} />
                     ))}
                 </div>
             ))}

@@ -70,6 +70,8 @@
         "properties": "Details about them",
         "none": "The files of this project declare no words yet.",
         "rest": "There is more in <files>the files</files>.",
+        "show-all": "Show all",
+        "show-less": "Show less",
         "too-long": "Putting this project in words takes too long. Here are its files.",
         "failed": "The words couldn’t be read. Try again in a moment.",
         "more_one": "{{count, number}} more word is in the files.",
