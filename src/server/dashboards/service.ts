@@ -54,6 +54,7 @@ import {
 import {
     blockingChecks,
     checkDashboardDefinition,
+    unsavedWindows,
     DASHBOARD_BLOCK_TYPES,
     DASHBOARD_LIMITS,
     DASHBOARDS_SCHEMA,
@@ -103,7 +104,13 @@ import {
     type ResolveContext,
     type SourceQuery,
 } from '@socio/shared/dashboards/resolve';
-import { specPath, type QuerySpec, type SpecProblem, type SpecValidation } from '@socio/shared/dataset-query/spec';
+import {
+    NAMED_WINDOWS,
+    specPath,
+    type QuerySpec,
+    type SpecProblem,
+    type SpecValidation,
+} from '@socio/shared/dataset-query/spec';
 import { METRIC_ROUTE_CODES } from '@socio/shared/metrics/api';
 
 import {
@@ -796,8 +803,19 @@ export class Dashboards {
         return { ok: !problems.length, problems };
     }
 
-    /** What a save checks, `over` the metrics saved before: with the `metrics` flag a definition may name some. */
+    /** What a save checks, `over` the metrics saved before. */
     private async checked(
+        who: string | DataReader,
+        written: unknown,
+        over?: SaveOver,
+    ): Promise<(Savable & { ok: true }) | { ok: false; problems: SpecProblem[] }> {
+        const checked = await this.checkedParts(who, written, over);
+        const later = checked.ok ? unsavedWindows(checked.definition as DashboardDefinition) : [];
+        return later.length ? { ok: false, problems: later } : checked;
+    }
+
+    /** Its shape, its rules and its live fields: with the `metrics` flag a definition may name some. */
+    private async checkedParts(
         who: string | DataReader,
         written: unknown,
         over: SaveOver = {},
@@ -817,6 +835,15 @@ export class Dashboards {
         const checked = checkDashboardDefinition(input);
         const problems = checked.ok ? this.liveProblems(who, checked.definition) : checked.problems;
         return checked.ok && !problems.length ? checked : { ok: false, problems };
+    }
+
+    /** One that runs for this reader now, or `400 dashboards.invalid`: it may hold what isn't saved yet (`unsavedWindows`). */
+    private async runnableParts(who: string | DataReader, input: unknown): Promise<Savable> {
+        const checked = await this.checkedParts(who, input);
+        if (!checked.ok) {
+            throw invalid(checked.problems);
+        }
+        return checked;
     }
 
     /** A definition that saves for this reader now, or `400 dashboards.invalid`. */
@@ -1601,6 +1628,7 @@ export class Dashboards {
             version: d.version,
             params: withoutValues(values, await this.withheld(who, d)),
             timeZone: dashboardTimeZone(def, ctx),
+            windows: NAMED_WINDOWS,
             blocks: metrics ? this.stillShown(def, blocks, await this.afterReads(who, d), dated) : blocks,
             checks,
             ...this.draftsOf(who, used),
@@ -1721,7 +1749,7 @@ export class Dashboards {
         if (!has || !usesMetrics(written)) {
             return { def: this.inline(who, written, onPage), metrics: undefined, after: undefined };
         }
-        const saved = onPage ? await this.validPage(who, written) : await this.valid(who, written);
+        const saved = onPage ? await this.validPage(who, written) : await this.runnableParts(who, written);
         const read = async () => {
             const { def, metrics, used } = await this.readable(who, saved, onPage);
             if (!def) {

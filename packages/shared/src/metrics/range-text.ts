@@ -14,6 +14,7 @@ import {
 /** Other words for the named windows. */
 const ALSO: Readonly<Record<string, NamedWindow>> = {
     last_month: 'previous_month',
+    last_quarter: 'previous_quarter',
     last_year: 'previous_year',
     this_year: 'ytd',
 };
