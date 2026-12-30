@@ -3,8 +3,7 @@
     "subtitle": "What your workspace’s words mean.",
     "empty": {
         "title": "No projects yet",
-        "line": "A project writes down what your words mean, so that everyone means the same by them. For example, an “active customer”: someone who bought something in the last 90 days, or anyone with an account?",
-        "start": "Start with a small example"
+        "line": "A project writes down what your words mean, so that everyone means the same by them. For example, an “active customer”: someone who bought something in the last 90 days, or anyone with an account?"
     },
     "list": {
         "new": "New project",
@@ -22,6 +21,7 @@
         "description": "Everyone in the workspace can read it. Admins can change it.",
         "name": "Name",
         "example": "Start with a small example: what an “active customer” is",
+        "more": "More options",
         "address": "Address of its words",
         "address-help": "Each word of the project gets an address that starts with this. No page has to open there. It can’t be changed later.",
         "address-wrong": "The address has to start with https:// and end with # or /.",
@@ -63,7 +63,12 @@
     },
     "earlier": {
         "line": "You are reading an earlier save.",
-        "back": "Read the newest"
+        "back": "Read the newest",
+        "bring-back": "Bring this save back",
+        "is-back": "The save of <time/> is back, as a new save.",
+        "same": "The newest save has the same files.",
+        "changed": "Someone saved this project in the meantime. Read the newest first, or bring this save back all the same.",
+        "failed": "This save couldn’t be brought back. Try again in a moment."
     },
     "words": {
         "kind-of": "A kind of <words/>",
