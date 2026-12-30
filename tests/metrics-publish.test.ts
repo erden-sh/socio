@@ -247,6 +247,6 @@ it('names no metric the person can’t see when it refuses to restore theirs', a
     await f.share(f.sales, false);
     f.onBobsDashboard.push({ metric: 'gross_sales', version: 1 });
     const refused = (await restore().catch((e: unknown) => e)) as { extra: unknown };
-    expect(refused).toMatchObject({ extra: { problems: [{ code: 'same_formula' }] } });
+    expect(refused).toMatchObject({ extra: { problems: [{ code: 'same_formula_hidden' }] } });
     expect(JSON.stringify(refused.extra)).not.toContain('money_in');
 });
