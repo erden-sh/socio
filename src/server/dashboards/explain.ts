@@ -11,9 +11,9 @@ import {
     type ExplainedField,
     type ExplainedFigure,
     type ExplainedLeftOut,
-    type ExplainedMetric,
     type ExplainedRead,
     type ExplainedRows,
+    type ExplainedWords,
 } from '@socio/shared/dashboards/explain';
 import { datedBy } from '@socio/shared/dashboards/explain-rows';
 import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-expand';
@@ -52,7 +52,7 @@ interface Explaining {
     used: UsedMetric;
 }
 
-export const explainedMetric = (standing: MetricStanding, { definition, unit }: ResolvedPart): ExplainedMetric => ({
+export const explainedMetric = (standing: MetricStanding, { definition, unit }: ResolvedPart) => ({
     metric: definition.metric,
     version: standing.version,
     label: definition.label,
@@ -60,6 +60,12 @@ export const explainedMetric = (standing: MetricStanding, { definition, unit }: 
     unit,
     ownerUserId: standing.ownerUserId,
 });
+
+/** `explainedMetric`, with its unit only for who reads its data. */
+export function explainedWords(standing: MetricStanding, metric: ResolvedPart, reads: boolean): ExplainedWords {
+    const { unit, ...words } = explainedMetric(standing, metric);
+    return reads ? { ...words, unit } : words;
+}
 
 /** What a measure's column holds, by its field's settings. */
 const unitOf = (column: SpecColumn | undefined): AmountUnit =>

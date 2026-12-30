@@ -214,12 +214,12 @@ it('shares a published dashboard in a Space: readers run it as themselves, and n
 
     // Seeing the dashboard doesn't grant its data: Alice's scratch dataset isn't shared yet.
     const blind = await json<DashboardRunResponse>(w.bob(`/dashboards/${id}/run`, 'POST', {}));
-    expect(blind.blocks.kpis).toEqual({ status: 'no_access', source: 'payments' });
-    expect(blind.blocks.by_kind).toEqual({ status: 'no_access', source: 'payments' });
+    expect(blind.blocks.kpis).toEqual({ status: 'no_access', source: 'Totals' });
+    expect(blind.blocks.by_kind).toEqual({ status: 'no_access', source: 'By kind' });
     const blindDetail = await json<DashboardDetailResponse>(
         w.bob(`/dashboards/${id}/detail`, 'POST', { block: 'by_kind', row: '["card"]' }),
     );
-    expect(blindDetail.answer).toEqual({ status: 'no_access', source: 'payments' });
+    expect(blindDetail.answer).toEqual({ status: 'no_access', source: 'By kind' });
     // Once the dataset is shared with the Space, Bob's own run reads it.
     await w.share(dataset.id);
     const sighted = await json<DashboardRunResponse>(w.bob(`/dashboards/${id}/run`, 'POST', {}));
@@ -236,7 +236,7 @@ it('shares a published dashboard in a Space: readers run it as themselves, and n
     await w.share(dataset.id, null);
     expect((await json<DashboardRunResponse>(w.bob(`/dashboards/${id}/run`, 'POST', {}))).blocks.kpis).toEqual({
         status: 'no_access',
-        source: 'payments',
+        source: 'Totals',
     });
 });
 

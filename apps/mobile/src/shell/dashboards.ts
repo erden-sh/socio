@@ -299,6 +299,9 @@ export type BlockState =
 
 const LOADING: BlockState = { kind: 'loading' };
 
+/** A block over data the person can't read: its title, above, says which. */
+const NO_ACCESS = dashboards('block.no-access');
+
 /** A block's state from its answer: none when it has figures. */
 export function answerState(answer: BlockAnswer | undefined, ran: boolean): BlockState | null {
     if (answer === undefined) {
@@ -308,7 +311,7 @@ export function answerState(answer: BlockAnswer | undefined, ran: boolean): Bloc
         case 'ok':
             return null;
         case 'no_access':
-            return { kind: 'no-access', line: dashboards('block.no-access', { source: answer.source }) };
+            return { kind: 'no-access', line: NO_ACCESS };
         case 'error':
             return { kind: 'error', line: runCodeLine(answer.code) };
     }
@@ -852,10 +855,7 @@ function detailView(block: TableBlock, detail: RowDetail | undefined, timeZone: 
     if (answer.status !== 'ok') {
         return {
             kind: 'failed',
-            line:
-                answer.status === 'no_access'
-                    ? dashboards('block.no-access', { source: answer.source })
-                    : runCodeLine(answer.code),
+            line: answer.status === 'no_access' ? NO_ACCESS : runCodeLine(answer.code),
         };
     }
     const result = answer.result;
