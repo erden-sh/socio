@@ -271,6 +271,7 @@
     "problems.invalid_value": "Problem line: a value isn’t one of the allowed ones. {{values}} is a comma-separated list of allowed values, written in code; keep them as they are.",
     "problems.unrecognized_keys": "Problem line: a definition holds names it doesn’t use. {{keys}} is a comma-separated list of names written in code; keep them as they are.",
     "problems.level_now": "Problem line: a metric that is a level, such as open orders, is asked for over dates. {{label}} is the metric's name.",
+    "problems.level_steps": "Problem line about a ratio with a level in it, such as open orders per sale: it has one figure for dates that end today, and none for each month or for the dates before. {{label}} is the metric's name.",
     "problems.level_alone": "Problem line: a metric that is a level, such as open orders, stands in one block with others. {{label}} is the metric's name.",
     "problems.level_window": "Problem line: about a ratio with a level in it, such as open orders per sale. {{label}} is the metric's name.",
     "problems.window_needed": "Problem line. {{label}} is the metric's name.",

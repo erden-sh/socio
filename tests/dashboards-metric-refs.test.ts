@@ -106,9 +106,18 @@ const Q = '$.blocks.sales.query';
 const month = { window: 'this_month' };
 
 it('names a metric in a problem as people know it, not as it is written in code', () => {
-    const [now] = problemsOf(dashboard({ metric: 'open_orders', ...month }));
-    expect(now!.params).toEqual({ name: 'open_orders', label: open.definition.label, field: 'window' });
-    expect(WORDS.level_now).toContain('{{label}} can only be shown as it is now');
+    const said = (query: Json) => {
+        const [{ code, params } = {} as never] = problemsOf(dashboard(query));
+        return WORDS[code!]!.replace('{{label}}', String(params!.label));
+    };
+    const [orders, turnover] = ['open_orders', 'turnover'].map((name) => METRICS.get(name)!.definition.label);
+    expect(said({ metric: 'open_orders', ...month })).toBe(
+        `${orders} can only be shown as it is now, not over dates. Change its block first.`,
+    );
+    // A ratio over one keeps its dates: only the steps have to go.
+    expect(said({ metric: 'turnover', window: 'ytd', bucket: 'month' })).toBe(
+        `${turnover} uses how much there is now, so it can’t be shown day by day or month by month, or beside earlier dates. Show one figure instead.`,
+    );
 });
 
 describe('a dashboard that names metrics', () => {
@@ -282,8 +291,10 @@ describe('what the metrics allow', () => {
         expect(over({ between: ['2026-01-01', '2026-01-31'] })).toEqual(refused);
         expect(over({ $param: 'when' }, param())).toEqual(refused);
         expect(over({ $param: 'when' }, param(['ytd', 'previous_year']))).toEqual(refused);
-        expect(brief(problemsOf(dashboard({ metric: 'turnover', window: 'ytd', bucket: 'month' })))).toEqual([
-            [`${Q}.bucket`, 'level_now'],
+        const stepped = { metric: 'turnover', window: 'ytd', bucket: 'month', compare: 'previous' };
+        expect(brief(problemsOf(dashboard(stepped)))).toEqual([
+            [`${Q}.bucket`, 'level_steps'],
+            [`${Q}.compare`, 'level_steps'],
         ]);
     });
 

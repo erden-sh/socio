@@ -103,12 +103,12 @@ function callsOf(text: string, names: readonly string[]): string[] {
     return calls;
 }
 
-/** Every code a rule file can send: the snake_case name in each producer call (`problem`, `coded`, `why`, `twice`, `fits`), and the dynamic `cell_<what>_list`. */
+/** Every code a rule file can send: the snake_case name in each producer call (`problem`, `coded`, `why`, `twice`, `fits`, `noPast`), and the dynamic `cell_<what>_list`. */
 function codesIn(files: readonly string[]): Set<string> {
     const codes = new Set<string>();
     for (const file of files) {
         const text = read(file);
-        for (const call of callsOf(text, ['problem', 'coded', 'why', 'twice', 'fits'])) {
+        for (const call of callsOf(text, ['problem', 'coded', 'why', 'twice', 'fits', 'noPast'])) {
             for (const literal of call.matchAll(/'([a-z]+(?:_[a-z]+)+)'/g)) {
                 codes.add(literal[1]!);
             }

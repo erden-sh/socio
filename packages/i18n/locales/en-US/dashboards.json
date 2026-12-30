@@ -330,6 +330,7 @@
         "invalid_value": "Use one of: {{values}}.",
         "unrecognized_keys": "Not recognized here: {{keys}}.",
         "level_now": "{{label}} can only be shown as it is now, not over dates. Change its block first.",
+        "level_steps": "{{label}} uses how much there is now, so it can’t be shown day by day or month by month, or beside earlier dates. Show one figure instead.",
         "level_alone": "{{label}} is shown as it is now, and the metrics beside it over dates. Give it a block of its own.",
         "level_window": "{{label}} uses how much there is now, so its dates have to end today.",
         "window_needed": "Choose which dates {{label}} covers.",

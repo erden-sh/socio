@@ -498,14 +498,15 @@ function dateProblems(
     const isLevel = (read: MetricDefinition) => read.kind === 'balance';
     /** Its name for the message, and its label for a screen's own words. */
     const saidOf = (m: DashboardMetric | undefined) => m && { name: m.definition.metric, label: m.definition.label };
-    /** A level's history isn't kept: each of these would need it. */
+    /** A level's history isn't kept: each of these would need it. `code`: a ratio over one keeps its dates, and only these go. */
     const noPast = (
         { name, label }: { name: string; label: string },
         fields: ReadonlyArray<'window' | 'bucket' | 'compare'>,
+        code: 'level_now' | 'level_steps',
     ) => {
         for (const field of fields.filter((f) => query[f] !== undefined)) {
             const message = `"${name}" uses a level, known only as it is now: take "${field}" out.`;
-            problem([...path, field], 'level_now', message, { name, label, field });
+            problem([...path, field], code, message, { name, label, field });
         }
     };
     const levels = metrics.filter((m) => readsOf(m).every(isLevel));
@@ -515,13 +516,13 @@ function dateProblems(
         const message = `"${level.name}" is a level, known only as it is now, and the others are counted over dates: give it its own block.`;
         problem([...path, 'metrics'], 'level_alone', message, level);
     } else if (level !== undefined) {
-        noPast(level, ['window', 'bucket', 'compare']);
+        noPast(level, ['window', 'bucket', 'compare'], 'level_now');
     } else if (query.window === undefined) {
         const { name, label } = saidOf(metrics[0])!;
         const message = `Say which dates "${name}" covers: add "window", such as "this_month" or { "last_n": { "count": 90, "unit": "day" } }.`;
         problem([...path, 'window'], 'window_needed', message, { name, label });
     } else if (over !== undefined) {
-        noPast(over, ['bucket', 'compare']);
+        noPast(over, ['bucket', 'compare'], 'level_steps');
         if (!windowValues(def, query.window).every(endsToday)) {
             const message = `"${over.name}" uses a level, known only as it is now: use dates that end today, such as "ytd", or a parameter with only such choices.`;
             problem([...path, 'window'], 'level_window', message, over);
