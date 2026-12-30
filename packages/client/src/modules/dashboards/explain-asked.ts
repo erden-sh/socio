@@ -9,7 +9,7 @@ import { api, ApiError } from '../../lib/api';
 /** What to ask with for a figure's rows or its query: what the figure above them was asked with. */
 export interface FigureAsked {
     dashboardId: string;
-    body: Pick<DashboardExplainRowsBody, 'block' | 'metric' | 'row'> & { params: ParamValues };
+    body: Pick<DashboardExplainRowsBody, 'block' | 'metric' | 'detail' | 'row'> & { params: ParamValues };
     /** The panel is open; while it slides away what it shows stays, and nothing is asked for. */
     open: boolean;
     /** The dashboard's version the figure is of. */

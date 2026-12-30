@@ -84,6 +84,8 @@ export interface ChartGeometry {
     readonly bottom: number;
     readonly ticks: readonly { readonly y: number; readonly label: string }[];
     readonly zero: number;
+    /** How wide each column's part of the chart is, from `left` on. */
+    readonly band: number;
     readonly labels: readonly { readonly x: number; readonly text: string }[];
     readonly bars: readonly ChartBar[];
     /** The x of each column holding figures not checked yet (`model.unverified`), marked under the axis. */
@@ -121,6 +123,7 @@ const NON_FINITE = /NaN|Infinity/;
 function finiteGeometry(geometry: Omit<ChartGeometry, 'drawable'>) {
     const numbers = [
         geometry.zero,
+        geometry.band,
         ...geometry.ticks.map((tick) => tick.y),
         ...geometry.labels.map((label) => label.x),
         ...geometry.unverified,
@@ -386,6 +389,7 @@ export function chartGeometry(
         bottom,
         ticks: ticks.map((tick, i) => ({ y: y(tick), label: tickTexts[i]! })),
         zero,
+        band,
         labels,
         bars,
         lines,
@@ -400,12 +404,21 @@ export function chartGeometry(
         drawable: false,
         ticks: [],
         zero: bottom,
+        band: 0,
         labels: [],
         bars: [],
         lines: [],
         comparison: null,
         unverified: [],
     };
+}
+
+/** The column a tap at `x` is nearest to, one beside the plot included; null when nothing is drawn. */
+export function columnAt({ drawable, left, band }: ChartGeometry, count: number, x: number): number | null {
+    if (!drawable || count === 0 || !(band > 0) || !Number.isFinite(x)) {
+        return null;
+    }
+    return Math.max(0, Math.min(count - 1, Math.floor((x - left) / band)));
 }
 
 /** A tile's sparkline: one path per run of values, none across a missing bucket; its last point. */

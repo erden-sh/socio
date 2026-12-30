@@ -1,5 +1,5 @@
 import { type ReactNode, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 
 import type { CheckStatus } from '@socio/shared/dashboards/blocks';
 
@@ -17,9 +17,11 @@ import {
     type TableView,
     type TileView,
 } from '../shell/dashboards';
+import { FIGURE_FITS, tileMinWidth } from '../shell/figure-widths';
 import { useColors, useScheme } from '../theme/scheme';
 import { AppSymbol, Button, Text } from '../ui';
 import { cx } from '../ui/cx';
+import { textMetrics } from '../ui/type-scale';
 
 import { MarkdownBlock } from './chat-markdown';
 import { DashboardChart, Sparkline } from './dashboard-chart';
@@ -213,12 +215,40 @@ function tileSpoken(tile: TileView, say: (line: Line) => string): string {
         .join(', ');
 }
 
+/** Tiles side by side while each has its value on one line, else one below the other. */
+function Tiles(props: { tiles: readonly TileView[]; name: string; explain: (metric: string) => void }) {
+    const { tiles, name, explain } = props;
+    const { fontScale } = useWindowDimensions();
+    const [available, setAvailable] = useState(0);
+    const size = textMetrics('title2', fontScale, Platform.OS).fontSize * fontScale;
+    const values = tiles.map(({ value, empty }) => (empty ? '—' : value));
+    const minWidth = tileMinWidth(available, values, size, fontScale);
+    return (
+        <View
+            className="flex-row flex-wrap gap-2"
+            testID={`dashboard-tiles-${name}`}
+            onLayout={(event) => setAvailable(Math.floor(event.nativeEvent.layout.width))}
+        >
+            {tiles.map((tile, index) => (
+                <Tile key={index} tile={tile} name={name} index={index} minWidth={minWidth} explain={explain} />
+            ))}
+        </View>
+    );
+}
+
 /** One big number. A tap on one that comes from a metric, which its small mark says, opens how it is worked out. */
-function Tile(props: { tile: TileView; name: string; index: number; explain: (metric: string) => void }) {
+function Tile(props: {
+    tile: TileView;
+    name: string;
+    index: number;
+    minWidth: number | '100%' | undefined;
+    explain: (metric: string) => void;
+}) {
+    const { tile, name, index, minWidth, explain } = props;
     const say = useSay();
     const scheme = useScheme();
+    const { fontScale } = useWindowDimensions();
     const warn = useStatusColors('unknown');
-    const { tile, name, index } = props;
     const metric = tile.explain;
     const look = {
         testID: `dashboard-tile-${name}-${index}`,
@@ -227,7 +257,10 @@ function Tile(props: { tile: TileView; name: string; index: number; explain: (me
             tile.highlight ? 'border-primary' : 'border-border',
             metric === null ? undefined : 'active:opacity-70',
         ),
-        style: tile.warning ? { borderColor: warn.ink, backgroundColor: warn.tint } : undefined,
+        style: [
+            tile.warning ? { borderColor: warn.ink, backgroundColor: warn.tint } : null,
+            minWidth === undefined ? null : { minWidth },
+        ],
     };
     const inside = (
         <>
@@ -235,9 +268,16 @@ function Tile(props: { tile: TileView; name: string; index: number; explain: (me
                 <Text variant="footnote" tone="muted" numberOfLines={2} className="min-w-0 flex-1">
                     {tile.label}
                 </Text>
-                {metric === null ? null : <AppSymbol name="calculator" size={14} color="muted-foreground" />}
+                {metric === null ? null : (
+                    // As tall as the label's text beside it, at every text size.
+                    <AppSymbol
+                        name="calculator"
+                        size={Math.round(14 * Math.max(1, fontScale))}
+                        color="muted-foreground"
+                    />
+                )}
             </View>
-            <Text variant="title2" weight="bold" testID={`dashboard-tile-${name}-${index}-value`}>
+            <Text variant="title2" weight="bold" testID={`dashboard-tile-${name}-${index}-value`} {...FIGURE_FITS}>
                 {tile.empty ? '—' : tile.value}
             </Text>
             {tile.empty ? (
@@ -281,7 +321,7 @@ function Tile(props: { tile: TileView; name: string; index: number; explain: (me
             accessibilityRole="button"
             accessibilityLabel={tileSpoken(tile, say)}
             accessibilityHint={say(dashboards('tile.explains'))}
-            onPress={() => props.explain(metric)}
+            onPress={() => explain(metric)}
         >
             {inside}
         </Pressable>
@@ -642,17 +682,11 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                     {view.state !== null && view.state.kind !== 'empty' ? (
                         <StateLine state={view.state} view={view} actions={actions} />
                     ) : (
-                        <View className="flex-row flex-wrap gap-2">
-                            {view.tiles.map((tile, index) => (
-                                <Tile
-                                    key={index}
-                                    tile={tile}
-                                    name={view.name}
-                                    index={index}
-                                    explain={(metric) => actions.explain(view.name, metric)}
-                                />
-                            ))}
-                        </View>
+                        <Tiles
+                            tiles={view.tiles}
+                            name={view.name}
+                            explain={(metric) => actions.explain(view.name, metric)}
+                        />
                     )}
                 </Card>
             );
