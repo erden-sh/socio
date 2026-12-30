@@ -131,6 +131,8 @@ const markdown = z.string().max(DASHBOARD_LIMITS.markdown);
 /** A result column a block reads: a measure, a grouping, `<measure>:<window>`. */
 const column = z.string().min(1).max(128);
 const isoDate = z.string().regex(ISO_DATE).refine(isCalendarDate, 'Use a real date, YYYY-MM-DD.');
+/** The dates a block's answer covers, as a client that shows it says them back. */
+export const shownDates = z.object({ from: isoDate, to: isoDate }).strict();
 
 // Sources ---------------------------------------------------------------------
 

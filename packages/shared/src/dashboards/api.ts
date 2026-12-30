@@ -35,7 +35,7 @@ import type { WriteVia } from '../dataspace/write-via.js';
 import type { UnrecordedMetric } from '../metrics/api.js';
 import type { MetricUnit } from '../metrics/units.js';
 
-import { dashboardName, DASHBOARD_LIMITS, DASHBOARDS_SCHEMA } from './definition.js';
+import { dashboardName, DASHBOARD_LIMITS, DASHBOARDS_SCHEMA, shownDates } from './definition.js';
 import type { DashboardCheckResult } from './evaluate.js';
 import { paramValues } from './params.js';
 import type { ParamValues } from './resolve.js';
@@ -464,6 +464,8 @@ export const dashboardDetailBody = z
         block: dashboardName,
         /** The opened row's key (`tableRowKey`), which the server finds in the block's result. */
         row: z.string().min(1).max(4_096),
+        /** The dates of the block's answer (`SpecResult.window`), which by today may be others. */
+        range: shownDates.optional(),
         params: paramValues.optional(),
         fresh: z.boolean().optional(),
     })

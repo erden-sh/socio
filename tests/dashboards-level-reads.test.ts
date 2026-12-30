@@ -463,6 +463,46 @@ it('explains a past figure by its sample, to clients that say its day', async ()
     expect(now).not.toHaveProperty('recordedZone');
 });
 
+it('explains a level drawn yesterday by what was recorded then, with its day, never by today’s table', async () => {
+    const f = await world();
+    const window = { last_n: { count: 30, unit: 'day' } };
+    // Beside a figure with dates, the block's answer has them. Alone, today's level has none to say back.
+    const id = await f.make({ metrics: ['open_orders', 'gross_sales'], window });
+    const alone = await f.make({ ...open, window });
+    const drawn = await f.result(id);
+    expect(drawn).toMatchObject({ totals: { open_orders: 740 }, window: { from: '2026-11-11', to: '2026-12-10' } });
+    expect((await f.result(alone)).window).toBeUndefined();
+    const range = { from: '2026-11-11', to: '2026-12-10' };
+    vi.setSystemTime(Date.parse('2026-12-11T00:10:00Z'));
+    /** How often its table was asked for the level, not for the figure beside it. */
+    const reads = () => f.runs.mock.calls.filter((call) => JSON.stringify(call[1]).includes('"name":"open"')).length;
+    const asked = reads();
+    expect(asked).toBeGreaterThan(0);
+    const explained = async (dated = true) =>
+        (
+            await f.dashboards.explain(
+                'alice',
+                id,
+                { block: 'b', metric: 'open_orders', range } as never,
+                undefined,
+                dated,
+            )
+        ).answer;
+    expect(await explained()).toMatchObject({ value: null, empty: 'not_sampled', range });
+    await f.keep('2026-12-10', 735);
+    const recorded = await explained();
+    expect(recorded).toMatchObject({ value: 735, range, reads: [{ recorded: { day: '2026-12-10' } }] });
+    expect(recorded).not.toHaveProperty('asOf');
+    // A client that can't say the day gets no figure of it.
+    expect(await explained(false)).toMatchObject({ status: 'error' });
+    expect(reads()).toBe(asked);
+    // Loaded again, the block is today's.
+    expect((await f.result(id)).totals).toMatchObject({ open_orders: 740 });
+    // Asked about without dates it is today's, and says so.
+    const { answer } = await f.dashboards.explain('alice', alone, { block: 'b', metric: 'open_orders' } as never);
+    expect(answer).toMatchObject({ value: 740, asOf: '2026-12-11' });
+});
+
 it('explains a past figure by the version it was recorded with, whatever the metric has become', async () => {
     const f = await world();
     await f.keep('2026-11-30', 450);

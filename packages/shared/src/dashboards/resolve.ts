@@ -24,6 +24,7 @@ import {
     specPath,
     zodProblems,
     type QuerySpec,
+    type QueryWindow,
     type SpecProblem,
 } from '../dataset-query/spec.js';
 import { ianaTimeZone } from '../time-zone.js';
@@ -40,6 +41,11 @@ export interface ResolveContext {
     workspaceTimeZone: string;
     /** The time relative dates are read at, for a step chosen by their length (`autoStep`); now without one. */
     at?: number;
+    /**
+     * The day relative dates are read on, when it isn't today: the one the answer asked about was
+     * drawn on (`dayShown`). "Last 30 days" keeps the dates on the screen past midnight.
+     */
+    day?: string;
 }
 
 /** A block query that names a source (not another block). */
@@ -249,7 +255,10 @@ class Filler {
     }
 }
 
-export type ResolvedQuery = { ok: true; spec: QuerySpec } | { ok: false; problems: SpecProblem[] };
+/** `asOf`: the window as it is written, and the day (`ResolveContext.day`) its dates in `spec` are of. */
+export type ResolvedQuery =
+    | { ok: true; spec: QuerySpec; asOf?: { window: QueryWindow; today: string } }
+    | { ok: false; problems: SpecProblem[] };
 
 /**
  * A block query (`{ source }` form) as a query spec, for `values`.
@@ -273,6 +282,12 @@ export function resolveBlockQuery(
     const zone =
         filled.timeZone ??
         (ctx ? dashboardTimeZone(def, ctx) : def.timeZone === 'workspace' ? undefined : def.timeZone);
+    const relative = ctx?.day ? queryWindow.safeParse(filled.window) : undefined;
+    const asOf = relative?.success ? { window: relative.data, today: ctx!.day! } : undefined;
+    if (asOf) {
+        const { from, to } = windowRange(asOf.window, asOf.today);
+        filled.window = { between: [from, to] };
+    }
     if (isAutoStep(filled)) {
         const window = queryWindow.safeParse(filled.window);
         const today = todayIn((typeof zone === 'string' && ianaTimeZone(zone)) || 'UTC', ctx?.at ?? Date.now());
@@ -295,7 +310,7 @@ export function resolveBlockQuery(
         ),
     ];
     if (parsed.success && !problems.length && !filler.bad.length) {
-        return { ok: true, spec: parsed.data };
+        return { ok: true, spec: parsed.data, ...(asOf ? { asOf } : {}) };
     }
     // A switch on a value its parameter doesn't offer: the save reports the parameter itself.
     return {

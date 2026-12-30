@@ -24,6 +24,8 @@ export type LevelSource = Pick<MetricUsesShape, 'kept'>;
 export interface BlockDates {
     window: QueryWindow;
     timeZone: string;
+    /** As `ResolvedQuery`'s. */
+    asOf?: { window: QueryWindow; today: string };
 }
 type Answer = { status: 'ok'; result: ReadResult } | NotRun;
 

@@ -152,7 +152,16 @@ import {
     type SaveOver,
     type DashboardMetrics,
 } from './metric-saves.js';
-import { DashboardRuns, detailProbes, detailProblems, tableFor, untold, type RunHow, steppedPlans } from './runs.js';
+import {
+    DashboardRuns,
+    dayShown,
+    detailProbes,
+    detailProblems,
+    tableFor,
+    untold,
+    type RunHow,
+    steppedPlans,
+} from './runs.js';
 
 /** The other values' name for clients from before they had one of their own. */
 const OTHER_VALUES = 'Other values';
@@ -1577,16 +1586,40 @@ export class Dashboards {
 
     // Runs ---------------------------------------------------------------------
 
+    /** What dates and zones are read by: for a question about an answer on someone's screen, the day it was drawn on. */
+    private context(
+        def: ReadDefinition,
+        metrics: MetricRuns | undefined,
+        values: ParamValues,
+        asked: object | DashboardDetailBody | DashboardExplainBody,
+    ): ResolveContext {
+        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone(), at: this.now() };
+        if (!('block' in asked) || !asked.range) {
+            return ctx;
+        }
+        const { block, range, row } = asked;
+        const day = dayShown(def, metrics, { block, range }, values, ctx);
+        if (day === null && row !== undefined) {
+            // Other dates than the block ever had have no such row.
+            throw rowNotFound(block);
+        }
+        return day ? { ...ctx, day } : ctx;
+    }
+
     /** A dashboard the person sees, its definition as read, and the values it runs with. */
-    private async runnable(who: string | DataReader, id: string, params: Record<string, unknown> | undefined) {
+    private async runnable(
+        who: string | DataReader,
+        id: string,
+        body: { params?: Record<string, unknown> | undefined } | DashboardDetailBody | DashboardExplainBody,
+    ) {
         const d = await this.visible(who, id);
         const { def, metrics, used } = await this.readable(who, d);
         if (!def) {
             throw notFound();
         }
         const state = await this.ports.repo.state(id, readerOf(who).userId);
-        const values = resolveParams(def, state?.params, params);
-        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone(), at: this.now() };
+        const values = resolveParams(def, state?.params, body.params);
+        const ctx = this.context(def, metrics, values, body);
         return { d, def, metrics: steppedPlans(def, metrics, values, ctx), used, values, ctx };
     }
 
@@ -1605,7 +1638,7 @@ export class Dashboards {
         /** The client says that it shows which day a level's figure is from (`DASHBOARD_DATED_LEVELS`). */
         dated = false,
     ): Promise<DashboardRunResponse> {
-        const { d, def, metrics, used, values, ctx } = await this.runnable(who, id, body.params);
+        const { d, def, metrics, used, values, ctx } = await this.runnable(who, id, body);
         const unknown = (body.blocks ?? []).find((name) => !Object.hasOwn(def.blocks, name));
         if (unknown !== undefined) {
             throw new DashboardError(
@@ -1800,7 +1833,7 @@ export class Dashboards {
     ): Promise<Omit<DashboardDetailResponse, 'version'>> {
         const { def, metrics, after } = await this.unsaved(who, input, unreadable === 'blocks');
         const values = resolveParams(def, undefined, body.params);
-        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone(), at: this.now() };
+        const ctx = this.context(def, metrics, values, body);
         const answer = await this.rowDetail(
             who,
             def,
@@ -1847,7 +1880,7 @@ export class Dashboards {
         /** Whether a past level may be behind it: shown as what was recorded, with its day, never worked out. */
         recorded = false,
     ) {
-        const { d, def, metrics, used, values, ctx } = await this.runnable(who, id, body.params);
+        const { d, def, metrics, used, values, ctx } = await this.runnable(who, id, body);
         const source = blockSource(def as DashboardDefinition, body.block);
         const written = metricQueries((d.definition as DashboardDefinition).blocks).find(
             ({ block, path }) => block === source?.block && !path.includes('detail', 2),
@@ -2042,7 +2075,7 @@ export class Dashboards {
         /** As `run`'s. */
         dated = false,
     ): Promise<DashboardDetailResponse> {
-        const { d, def, metrics, values, ctx } = await this.runnable(who, id, body.params);
+        const { d, def, metrics, values, ctx } = await this.runnable(who, id, body);
         const answer = await this.rowDetail(who, def, values, ctx, body, metrics, signal);
         const found = metrics
             ? this.rowStillShown(def, body.block, answer, await this.afterReads(who, d), dated)

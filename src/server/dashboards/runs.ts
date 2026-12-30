@@ -44,6 +44,7 @@ import {
 } from '@socio/shared/dashboards/resolve';
 import { autoStep, isAutoStep, MAX_POINTS } from '@socio/shared/dashboards/steps';
 import {
+    addDays,
     bucketCuts,
     bucketEnd,
     bucketsOf,
@@ -294,7 +295,34 @@ function datesOf(
         return undefined;
     }
     const { window, timeZone } = resolved.spec;
-    return { window, timeZone: (timeZone && ianaTimeZone(timeZone)) || 'UTC' };
+    const { asOf } = resolved;
+    return { window, timeZone: (timeZone && ianaTimeZone(timeZone)) || 'UTC', ...(asOf ? { asOf } : {}) };
+}
+
+/**
+ * The day a block's answer over the dates `range` was drawn on: undefined for today, null when
+ * its window has those dates on no day it could have been drawn. A window ends on its day, or the day before.
+ */
+export function dayShown(
+    def: ReadDefinition,
+    plans: MetricRuns | undefined,
+    { block, range }: { block: string; range: ClosedRange },
+    values: ParamValues,
+    ctx: ResolveContext,
+): string | null | undefined {
+    const source = blockSource(def as DashboardDefinition, block);
+    const plan = source && plans?.get(source.block);
+    const { reads, dated } =
+        plan && 'reads' in plan ? plan : { reads: source ? [{ query: source.query }] : [], dated: undefined };
+    const dates = reads.length ? datesOf(def, { reads, dated } as MetricPlan, values, ctx) : undefined;
+    if (!dates) {
+        return null;
+    }
+    const today = todayIn(dates.timeZone, ctx.at ?? Date.now());
+    const day = [today, range.to, addDays(range.to, 1)].find(
+        (one) => one <= today && isDeepStrictEqual(windowRange(dates.window, one), { from: range.from, to: range.to }),
+    );
+    return day === today ? undefined : (day ?? null);
 }
 
 /** Why a block's named step has no answer over the range its reader chose: more points than it draws. */
@@ -364,8 +392,7 @@ function earlierOf({ compare, bucket }: MetricPlan, dates: BlockDates | undefine
     if (!compare || !dates) {
         return undefined;
     }
-    const { window, timeZone } = dates;
-    const today = todayIn(timeZone, at);
+    const { window, today } = dates.asOf ?? { window: dates.window, today: todayIn(dates.timeZone, at) };
     const range = comparedRange(window, compare, today);
     return range
         ? {
