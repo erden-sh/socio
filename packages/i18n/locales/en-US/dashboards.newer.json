@@ -1,0 +1,52 @@
+{
+    "kind": {
+        "flow": "an amount added up over time",
+        "balance": "how much there is at a time",
+        "ratio": "one number divided by another",
+        "distinct": "a count of different values"
+    },
+    "op": {
+        "rows": "number of rows",
+        "count": "rows with {{field}}",
+        "count_distinct": "different values of {{field}}",
+        "sum": "sum of {{field}}",
+        "avg": "average of {{field}}",
+        "min": "lowest {{field}}",
+        "max": "highest {{field}}"
+    },
+    "changed": {
+        "none": "Nothing that changes how it’s counted.",
+        "label": "It’s now called “{{to}}”. It was “{{from}}”.",
+        "meaning": "It’s now described as “{{to}}” It was “{{from}}”",
+        "kind": "It’s now {{to}}. It was {{from}}.",
+        "unit": "Its unit is now {{to}}. It was {{from}}.",
+        "table": "It now reads {{to}}. It read {{from}}.",
+        "date": "It’s now dated by {{to}}. It was dated by {{from}}.",
+        "fields": "{{names, list}}",
+        "no-date": "nothing",
+        "figure": "It’s now worked out as {{to}}. It was {{from}}.",
+        "formula": "{{formula}} ({{measures, list}})",
+        "measure": "{{label}}: {{what}}",
+        "measure-where": "{{label}}: {{what}}, only where {{where}}",
+        "how": "The way it’s worked out changed.",
+        "divided": "What it divides is now {{to}}. It was {{from}}.",
+        "divides-by": "What it divides by is now {{to}}. It was {{from}}.",
+        "part-of": "version {{version, number}} of {{label}}",
+        "same-name": "It now reads another dataset that is also called {{name}}."
+    },
+    "leaves-out": {
+        "added": "It now also leaves out {{names, list}}.",
+        "removed": "It no longer leaves out {{names, list}}.",
+        "changed": "It leaves out different rows as {{names, list}}."
+    },
+    "splits": {
+        "added": "It can now be split by {{names, list}}.",
+        "removed": "It can no longer be split by {{names, list}}."
+    },
+    "quoted": "“{{name}}”",
+    "verified": {
+        "only": "It now adds up only the verified rows: those where {{to}}.",
+        "other": "It now adds up only the rows where {{to}}. Before, it was those where {{from}}.",
+        "all": "It now adds up all rows, not only those where {{from}}."
+    }
+}

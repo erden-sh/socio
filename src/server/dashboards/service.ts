@@ -768,7 +768,9 @@ export class Dashboards {
         const used = await this.usedNow(userId, savedMetrics(d));
         const told = used.flatMap(({ standing: { metric }, newer }) => {
             const version = Object.hasOwn(keep, metric) ? keep[metric]! : undefined;
-            return version !== undefined && newer !== undefined && version <= newer ? [[metric, version] as const] : [];
+            return version === null || (version !== undefined && newer !== undefined && version <= newer)
+                ? [[metric, version] as const]
+                : [];
         });
         if (told.length) {
             await this.ports.repo.keepFrom(id, userId, Object.fromEntries(told), this.now());
