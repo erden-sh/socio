@@ -9,6 +9,7 @@ import { home } from './pages/home.ts';
 import { hosted } from './pages/hosted.ts';
 import { cookies, privacy, terms } from './pages/legal.ts';
 import { notFound } from './pages/not-found.ts';
+import { scenarioPage } from './pages/scenarios.ts';
 import { selfHost } from './pages/self-host.ts';
 import { support } from './pages/support.ts';
 
@@ -17,6 +18,9 @@ import { support } from './pages/support.ts';
 
 const RENDER: Record<PageKey, (assets: Assets) => string> = {
     home,
+    'sales-follow-ups': (assets) => scenarioPage('sales-follow-ups', assets),
+    'support-replies': (assets) => scenarioPage('support-replies', assets),
+    'catalog-updates': (assets) => scenarioPage('catalog-updates', assets),
     'self-host': selfHost,
     hosted,
     support,

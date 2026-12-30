@@ -214,7 +214,7 @@ describe('where data goes', () => {
 
     it('says where a self-hosted workspace keeps its data and sends AI requests', () => {
         expect(text(pageHtml('home'))).toContain(
-            'Workspace data stored on your own servers; AI requests go only to the model provider you choose',
+            'Self-hosted workspace data is stored on your own servers. AI requests go only to the model provider you choose',
         );
         expect(read('src/server/inference/openai-compatible.ts')).toMatch(/baseURL|base_url|fetch\(/);
     });

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
+    CASE_KEYS,
     ERASURE_DAYS,
     FORM_RETENTION_MONTHS,
     ORIGIN,
@@ -23,7 +24,7 @@ import { builtPages, dist, ids, pageHtml, readBuilt, resolvePath, text, walk } f
 // named, and the copy says what the owner confirmed on 2026-11-16.
 
 describe('the build', () => {
-    it('writes the 8 pages, the 404 page, and the site files', () => {
+    it('writes all public pages, the 404 page, and the site files', () => {
         const files = walk(dist());
         for (const key of PAGE_KEYS) {
             expect(files, key).toContain(PAGES[key].file);
@@ -54,7 +55,7 @@ describe('the build', () => {
             'tw\\:pt-0',
             'tw\\:mt-4',
             'tw\\:grid-cols-\\[minmax',
-            'tw\\:\\[--tone2\\:var\\(--amber-500\\)\\]',
+            'tw\\:\\[--tone2\\:var\\(--emerald-500\\)\\]',
         ]) {
             expect(css).toContain(`.${utility}`);
         }
@@ -97,14 +98,16 @@ describe('every page', () => {
             expect(meta('name', 'twitter:image'), key).toBe(image);
             expect(image.startsWith(`${ORIGIN}/og/`), key).toBe(true);
             expect(resolvePath(image.slice(ORIGIN.length)), `${key} ${image}`).toBe(`og/${key}.png`);
-            expect(html.match(/<meta name="theme-color"/g), key).toHaveLength(2);
+            const marketing = key === 'home' || CASE_KEYS.some((caseKey) => caseKey === key);
+            expect(html.match(/<meta name="theme-color"/g), key).toHaveLength(marketing ? 1 : 2);
+            expect(html.includes('<body class="marketing">'), key).toBe(marketing);
             expect(html, key).toContain(
                 '<link rel="alternate" type="text/plain" title="For AI agents" href="/llms.txt">',
             );
         }
     });
 
-    it('has the shell: Sebas as the logo, the four nav links, the footer and the cookie settings', () => {
+    it('has Sebas as the logo, product links, the footer and the cookie settings', () => {
         for (const [key, html] of builtPages()) {
             expect(html, key).toMatch(/<a class="logo" href="\/"><span class="mark"><img src="\/art\/sebas\.svg"/);
             for (const href of ['/#features', '/self-host', '/hosted', '/support']) {
@@ -271,7 +274,7 @@ describe('the forms', () => {
     it('post to the Worker without JavaScript, each with its kind and the honeypot', () => {
         const kinds: string[] = [];
         for (const [key, html] of builtPages()) {
-            for (const [form] of html.matchAll(/<form\b[\s\S]*?<\/form>/g)) {
+            for (const [form] of html.matchAll(/<form class="[^"]*"[\s\S]*?<\/form>/g)) {
                 expect(form, key).toMatch(new RegExp(`^<form class="[^"]*" method="post" action="${FORM_ACTION}">`));
                 const kind = /<input type="hidden" name="kind" value="([^"]+)">/.exec(form)?.[1] ?? '';
                 kinds.push(kind);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { CONTENT_SECURITY_POLICY, SECURITY_HEADERS } from '../src/worker/headers.ts';
-import { handle, type Env } from '../src/worker/index.ts';
+import worker, { type Env } from '../src/worker/index.ts';
 
 import { distStaging, readBuilt } from './helpers.ts';
 
@@ -88,7 +88,7 @@ describe('the Worker', () => {
     });
 
     it('answers a form post with 503 and the addresses to write to, with the strict headers, keeping nothing', async () => {
-        const response = await handle(
+        const response = await worker.fetch(
             new Request('https://socio.sh/forms', { method: 'POST', body: new URLSearchParams({ kind: 'support' }) }),
             env('production'),
         );
@@ -104,7 +104,7 @@ describe('the Worker', () => {
     });
 
     it('refuses anything but POST on /forms, and says noindex off production', async () => {
-        const response = await handle(new Request('https://site-staging.socio.sh/forms'), env('staging'));
+        const response = await worker.fetch(new Request('https://site-staging.socio.sh/forms'), env('staging'));
         expect(response.status).toBe(405);
         expect(response.headers.get('allow')).toBe('POST');
         expect(response.headers.get('x-robots-tag')).toBe('noindex');
@@ -112,7 +112,7 @@ describe('the Worker', () => {
 
     it('passes every other path to the static assets', async () => {
         assets.length = 0;
-        const response = await handle(new Request('https://socio.sh/privacy'), env('production'));
+        const response = await worker.fetch(new Request('https://socio.sh/privacy'), env('production'));
         expect(await response.text()).toBe('asset');
         expect(assets.map((request) => new URL(request.url).pathname)).toEqual(['/privacy']);
     });
