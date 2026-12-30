@@ -230,6 +230,32 @@ A parameter fills a **slot** in a block's query, and nothing else; it never beco
 - `{ "$param": "<name>" }` as `window`, or an item of `windows`: a window parameter's window, or a date range as `{ between: [from, to] }`. In a list of windows, a window parameter needs `choices`.
 - `{ "$switch": "<name>", "cases": { "<choice>": "<field or measure>" } }` as a `field`, `of` or `order`: the field or measure for the chosen choice. Every choice needs a case.
 
+### A date range
+
+One control over the whole dashboard, with the common ranges and the person's own dates. Start a new dashboard over dated data with it. It is a window parameter of exactly this shape:
+
+```json
+{ "name": "range", "label": "Date range", "kind": "window", "default": "trailing_12_months", "remember": "url" }
+```
+
+With another name, with `choices`, or without `"remember": "url"`, it is an ordinary setting. The `default` is what the dashboard opens with, and what its blocking checks run with: any window, such as `{ "last_n": { "count": 30, "unit": "day" } }`.
+
+A block follows it with `"window": { "$param": "range" }`, and its query needs `time`. A block without that keeps its own dates, and the page says so under it ("Its own dates: this month"). These keep theirs:
+
+- A comparison. `windows` can't follow, so in a tile with this month against last month, `window` stays fixed too.
+- A block about one fixed period, or about how things stand now, such as open orders.
+
+A chart's `bucket` doesn't change with the range, so pick one that fits the default: `day` for 30 days, `month` for 12 months.
+
+Checks:
+
+- A check over the rows of a block that follows can follow too: `time` and the same `window`, in a `compare` on both sides.
+- One without dates covers all of them. That is fine, and the page says "Checked for all dates".
+- Leave `fresh` as it is.
+- Leave a check with `"onFail": "block"` on its own dates: it runs with the default range only, so if it followed, it would say nothing of the others.
+
+To give an existing dashboard one, see [Give a dashboard a date range](#give-a-dashboard-a-date-range).
+
 ### Checks
 
 A check says whether the data can be trusted. It is one of:
@@ -344,11 +370,11 @@ The last answer has `columns` (`region`, `net`) and a row per region, so the fig
     "sources": { "orders": { "dataset": "ds_example", "table": "orders" } },
     "parameters": [
         {
-            "name": "period",
-            "label": "Period",
+            "name": "range",
+            "label": "Date range",
             "kind": "window",
-            "choices": ["ytd", "trailing_12_months"],
-            "default": "ytd"
+            "default": "trailing_12_months",
+            "remember": "url"
         }
     ],
     "layout": {
@@ -360,11 +386,11 @@ The last answer has `columns` (`region`, `net`) and a row per region, so the fig
     "blocks": {
         "totals": {
             "type": "tiles",
-            "title": "This period",
+            "title": "Totals",
             "query": {
                 "source": "orders",
                 "time": { "field": "paid_on" },
-                "window": { "$param": "period" },
+                "window": { "$param": "range" },
                 "measures": [
                     { "name": "net", "op": "sum", "field": "net" },
                     { "name": "orders", "op": "count" }
@@ -384,7 +410,7 @@ The last answer has `columns` (`region`, `net`) and a row per region, so the fig
             "query": {
                 "source": "orders",
                 "time": { "field": "paid_on", "bucket": "month" },
-                "window": { "$param": "period" },
+                "window": { "$param": "range" },
                 "measures": [{ "name": "net", "op": "sum", "field": "net" }]
             },
             "series": [{ "column": "net", "label": "Net sales" }]
@@ -395,7 +421,7 @@ The last answer has `columns` (`region`, `net`) and a row per region, so the fig
             "query": {
                 "source": "orders",
                 "time": { "field": "paid_on" },
-                "window": { "$param": "period" },
+                "window": { "$param": "range" },
                 "groupBy": [{ "field": "region" }],
                 "measures": [{ "name": "net", "op": "sum", "field": "net" }],
                 "totals": true
@@ -445,6 +471,15 @@ The person asks: "Make me a dashboard over the listing changes: changes per mont
     "schema": 1,
     "title": "Listing changes",
     "sources": { "changes": { "dataset": "ds_example", "table": "listing_changes" } },
+    "parameters": [
+        {
+            "name": "range",
+            "label": "Date range",
+            "kind": "window",
+            "default": "trailing_12_months",
+            "remember": "url"
+        }
+    ],
     "layout": {
         "rows": [{ "blocks": ["this_month"] }, { "blocks": ["per_month", "top_categories"], "widths": [2, 1] }]
     },
@@ -477,7 +512,7 @@ The person asks: "Make me a dashboard over the listing changes: changes per mont
             "query": {
                 "source": "changes",
                 "time": { "field": "changed_on", "bucket": "month" },
-                "window": "trailing_12_months",
+                "window": { "$param": "range" },
                 "measures": [{ "name": "changes", "op": "count" }]
             },
             "series": [{ "column": "changes", "label": "Changes" }]
@@ -488,7 +523,7 @@ The person asks: "Make me a dashboard over the listing changes: changes per mont
             "query": {
                 "source": "changes",
                 "time": { "field": "changed_on" },
-                "window": "trailing_12_months",
+                "window": { "$param": "range" },
                 "groupBy": [{ "field": "category" }],
                 "measures": [{ "name": "changes", "op": "count" }],
                 "sort": [{ "field": "changes", "dir": "desc" }]
@@ -502,6 +537,7 @@ The person asks: "Make me a dashboard over the listing changes: changes per mont
 
 What each part does:
 
+- The `range` parameter is the dashboard's date range. The chart and the table follow it with `{ "$param": "range" }`; the tile keeps its own dates, because its comparison with last month doesn't move with a range.
 - The tile's `window` is the month shown and `windows` adds the comparison column `changes:previous_month`, which the tile's `comparison` names. A tile's `measure` and a chart's `series[].column` are measure names of the block's query.
 - The bar chart reads its x axis from the query's time bucket, so it needs `time` with a `bucket` and no `x`.
 - A table groups by `groupBy`; its `label.column` is that grouping and each of its `columns[].column` is a measure. A spec has no `limit`: sort the measure `desc` and the biggest rows come first.
@@ -523,9 +559,50 @@ A `listings` table has a `categories` field of kind `json` holding arrays such a
 
 A listing in two categories counts in both. The listings with no category are one row with an empty `categories`. Put this spec in a table block for a dashboard. Don't copy the counts into another dataset: a copy goes stale.
 
+### Give a dashboard a date range
+
+The person says: "Give this dashboard a date range." Theirs has three blocks: `this_month`, a tile with this month against last month; `per_month` and `top_categories`, both over `trailing_12_months`; and one check on `top_categories` over the same dates. It has no parameters.
+
+1. **Look:** `read_dashboard`, then `preview_dashboard` with its `id`, and keep the figures.
+2. **Choose the default:** the dates most blocks show today, here `trailing_12_months`. Then their figures stay the same.
+3. **Sort the blocks and checks** by the rules in [A date range](#a-date-range): here the chart, the table and the check follow, and the tile stays.
+4. **Fix the words:** a title, label or text that names fixed dates ("Last 12 months") is wrong once its block follows. Rename it.
+5. **Try it:** `preview_dashboard` with the changed `definition`, once as it is and once with other dates, such as `"params": { "range": "previous_month" }`.
+6. **Tell the person before you save:** which blocks follow, which keep their own dates, and which figures change. With another default they do change: "It opens on the last 30 days instead of the last 12 months, so the totals will be lower." If any figure changes, wait for their yes.
+7. **Save.** A draft:
+
+```json
+{
+    "id": "db_1",
+    "baseVersion": 1,
+    "patch": [
+        {
+            "op": "add",
+            "path": "/parameters",
+            "value": [
+                {
+                    "name": "range",
+                    "label": "Date range",
+                    "kind": "window",
+                    "default": "trailing_12_months",
+                    "remember": "url"
+                }
+            ]
+        },
+        { "op": "replace", "path": "/blocks/per_month/query/window", "value": { "$param": "range" } },
+        { "op": "replace", "path": "/blocks/top_categories/query/window", "value": { "$param": "range" } },
+        { "op": "replace", "path": "/checks/0/count/window", "value": { "$param": "range" } }
+    ]
+}
+```
+
+If the dashboard already has parameters, add this one at `/parameters/-`: adding `/parameters` replaces them all. If one of them already chooses the period for these blocks, take it out and point its blocks at `range`, so there is one control and not two.
+
+You can't change a published dashboard. Make a draft copy of it with `create_dashboard` and the changed definition, and say that the published one stays as it is, without a date range.
+
 ### Change it with a patch
 
-The person asks for the tile to read "Net revenue" and a trailing-12-months default. You read it at version 1:
+The person asks for the tile to read "Net revenue" and the date range to open on the last 30 days. You read it at version 1:
 
 ```json
 {
@@ -534,7 +611,7 @@ The person asks for the tile to read "Net revenue" and a trailing-12-months defa
     "patch": [
         { "op": "test", "path": "/title", "value": "Net sales" },
         { "op": "replace", "path": "/blocks/totals/tiles/0/label", "value": "Net revenue" },
-        { "op": "replace", "path": "/parameters/0/default", "value": "trailing_12_months" }
+        { "op": "replace", "path": "/parameters/0/default", "value": { "last_n": { "count": 30, "unit": "day" } } }
     ]
 }
 ```

@@ -33,6 +33,13 @@ export const SMALL_CONTEXT_WINDOW = 65_536;
 export const compactAgentDocs = (flagOn: boolean, contextWindow?: number) =>
     flagOn || (contextWindow !== undefined && contextWindow <= SMALL_CONTEXT_WINDOW);
 
+/**
+ * Said by the tools that save a dashboard, to socios and connected agents
+ * alike: enough on its own for an agent that may not read the help.
+ */
+export const DATE_RANGE_HELP =
+    'Over dated data, start a new dashboard with a date range: a parameter { "name": "range", "label": "Date range", "kind": "window", "default": "trailing_12_months", "remember": "url" }, without choices, and "window": { "$param": "range" } on each block that follows it; a block with a comparison (windows) keeps its own dates. When you give an existing dashboard one, tell the person before you save which blocks follow, which keep their dates and which figures change.';
+
 /** Said once with any list of problems: where the format is written down. */
 export const FORMAT_HELP = `Read the format reference with read_docs ${DATA_DOCS_PATH} (the query spec, the dashboard definition and a worked example), then fix each problem at its path.`;
 
@@ -63,6 +70,7 @@ export const DATA_DOCS_SECTIONS = {
     definition: ['The dashboard definition, schema 1', 'Limits', 'Sources', 'Saving'],
     blocks: ['Blocks'],
     parameters: ['Parameters', 'Checks'],
+    'date-range': ['A date range'],
     patches: ['Patches'],
     versions: ['Versions and conflicts'],
     views: ['Views'],
@@ -71,6 +79,7 @@ export const DATA_DOCS_SECTIONS = {
     'examples/dashboard': [EXAMPLES, 'Make a dashboard'],
     'examples/monthly-chart': [EXAMPLES, 'Make a monthly chart, a month against last month and a top list'],
     'examples/array-count': [EXAMPLES, 'Count rows per element of an array'],
+    'examples/date-range': [EXAMPLES, 'Give a dashboard a date range'],
     'examples/patch': [EXAMPLES, 'Change it with a patch'],
     'examples/view': [EXAMPLES, 'Make a personal view'],
 } as const satisfies Record<string, readonly string[]>;

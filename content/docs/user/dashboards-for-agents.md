@@ -3,10 +3,10 @@ title: 'Dashboards for agents: the short reference'
 description: 'A complete dashboard example, then the definition, the block types, the query spec and the common errors, short enough for an agent to read in one go.'
 ---
 
-This is enough to make a dashboard for a person. Read [Data and dashboards for agents](/docs/data-for-agents) only for what it leaves out: views, parameters, checks, patches and error codes.
+This is enough to make a dashboard for a person. [Data and dashboards for agents](/docs/data-for-agents) has the rest: views, parameters, checks, patches, codes.
 
 1. `list_data_sources`, then `describe_source { "source": "<id>" }`: the dataset id, its tables, and each field's name and kind.
-2. Copy the example below and change the dataset id, table and field names.
+2. Copy the example and change the dataset id, table and field names.
 3. `validate_dashboard { "definition": … }`, and fix each problem at its path.
 4. `create_dashboard { "definition": … }`. It is a draft only the person sees: never publish it; tell them to open Dashboards.
 
@@ -19,6 +19,15 @@ A dataset `ds_example` has an `orders` table: `id`, `region` (text), `status` (t
     "schema": 1,
     "title": "Orders",
     "sources": { "orders": { "dataset": "ds_example", "table": "orders" } },
+    "parameters": [
+        {
+            "name": "range",
+            "label": "Date range",
+            "kind": "window",
+            "default": "trailing_12_months",
+            "remember": "url"
+        }
+    ],
     "layout": { "rows": [{ "blocks": ["this_month"] }, { "blocks": ["per_month", "top_regions"], "widths": [2, 1] }] },
     "blocks": {
         "this_month": {
@@ -49,7 +58,7 @@ A dataset `ds_example` has an `orders` table: `id`, `region` (text), `status` (t
             "query": {
                 "source": "orders",
                 "time": { "field": "paid_on", "bucket": "month" },
-                "window": "trailing_12_months",
+                "window": { "$param": "range" },
                 "measures": [{ "name": "net", "op": "sum", "field": "net" }]
             },
             "series": [{ "column": "net", "label": "Net sales" }]
@@ -60,7 +69,7 @@ A dataset `ds_example` has an `orders` table: `id`, `region` (text), `status` (t
             "query": {
                 "source": "orders",
                 "time": { "field": "paid_on" },
-                "window": "trailing_12_months",
+                "window": { "$param": "range" },
                 "groupBy": [{ "field": "region" }],
                 "measures": [{ "name": "orders", "op": "count" }],
                 "sort": [{ "field": "orders", "dir": "desc" }]
@@ -72,10 +81,10 @@ A dataset `ds_example` has an `orders` table: `id`, `region` (text), `status` (t
 }
 ```
 
-- `sources` names each table once; a block's `query.source` is that name, not the dataset id.
 - The tile's `window` is the period shown; `windows` adds the column `net:previous_month`, which `comparison` names.
+- `range` is the dashboard's date range: start with one over dated data, in exactly this shape. Blocks with `{ "$param": "range" }` follow it; one with a comparison keeps its own dates. Adding one later: `/docs/data-for-agents/examples/date-range`.
 - The bar chart's x axis is the query's time bucket: `time` has a `bucket`, and the block's `bucket` is the same.
-- The table's `label.column` is the `groupBy` field and each `columns[].column` a measure. There is no `limit`: sort the measure `desc` for a top list.
+- The table's `label.column` is the `groupBy` field and each `columns[].column` a measure, sorted `desc` for a top list.
 
 ## The definition
 
@@ -117,7 +126,7 @@ JSON, never SQL. In `preview_query`, `source` is `{ "dataset": "<id>", "table": 
 ## Common errors
 
 - `$.layout`, or a block not in the layout: place every block in `layout.rows` once.
-- `$.blocks.<name>.query.source`: use a name from `sources`.
+- `$.blocks.<name>.query.source`: use a name from `sources`, not the dataset id.
 - A `measures[0]` problem, "received string": a measure is an object, `{ "name": "n", "op": "count" }`.
 - `limit` not recognized: there is none; sort a measure `desc`.
 - A chart with no time column: give its query `time` with a `bucket`.
