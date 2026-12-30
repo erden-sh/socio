@@ -17,9 +17,9 @@ import { api, ApiError } from '../../lib/api';
 import { postWrite } from '../../lib/change-channel';
 
 import { MetricList } from './MetricList';
-import { PickHeader, PickSheet, Problems, Refused, type Refusal } from './PickSheet';
+import { PickHeader, PickSheet, Refused, type Refusal } from './PickSheet';
 import { send } from './send';
-import { ShowMetric } from './ShowMetric';
+import { Problems, ShowMetric } from './ShowMetric';
 import './add-block.css';
 
 import { Button } from '@/components/ui/button';

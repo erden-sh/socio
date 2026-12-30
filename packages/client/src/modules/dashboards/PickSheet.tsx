@@ -7,7 +7,7 @@ import type { SpecProblem } from '@socio/shared/dataset-query/spec';
 import type { MetricSummary } from '@socio/shared/metrics/api';
 
 import { FailingChecks } from './FailingChecks';
-import { useProblemLine } from './problem-line';
+import { Problems } from './ShowMetric';
 import './add-block.css';
 
 import { Badge } from '@/components/ui/badge';
@@ -113,14 +113,3 @@ export const Refused = ({ checks, problems, text, fallback }: Refusal & { fallba
         )}
     </div>
 );
-
-export function Problems({ problems }: { problems: readonly SpecProblem[] }) {
-    const say = useProblemLine();
-    return (
-        <ul className="list-disc pl-5">
-            {[...new Set(problems.map(say))].map((line) => (
-                <li key={line}>{line}</li>
-            ))}
-        </ul>
-    );
-}

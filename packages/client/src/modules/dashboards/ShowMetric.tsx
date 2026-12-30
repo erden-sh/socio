@@ -21,7 +21,7 @@ import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 
 import { DashboardBlocks } from './DashboardBlocks';
-import { Problems } from './PickSheet';
+import { useProblemLine } from './problem-line';
 import './add-block.css';
 
 import { Button } from '@/components/ui/button';
@@ -69,6 +69,18 @@ export interface ShowMetricProps {
     onChoose: () => void;
     /** `block`: writes what was chosen onto a dashboard. */
     onAdd: (block: (definition: WrittenDashboard) => AddedBlock) => void;
+}
+
+/** What is wrong with a definition, each once. */
+export function Problems({ problems }: { problems: readonly SpecProblem[] }) {
+    const lines = new Set(problems.map(useProblemLine()));
+    return (
+        <ul className="list-disc pl-5">
+            {[...lines].map((line) => (
+                <li key={line}>{line}</li>
+            ))}
+        </ul>
+    );
 }
 
 /** One metric: how to show it, how that looks, and the button that adds it. */

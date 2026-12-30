@@ -261,16 +261,6 @@ function OpenDashboard({ id }: { id: string }) {
     };
 
     const def = useMemo(() => (loaded ? readDashboardDefinition(loaded.dashboard.definition) : undefined), [loaded]);
-    // A block just added is at the end of the page: the person is taken to it.
-    useEffect(() => {
-        const block = addedBlock && def?.blocks[addedBlock] && document.getElementById(`block-${addedBlock}`);
-        if (block) {
-            setAddedBlock(undefined);
-            block.tabIndex = -1;
-            block.focus({ preventScroll: true });
-            block.scrollIntoView({ block: 'center' });
-        }
-    }, [addedBlock, def]);
     // The header's last crumb: the title on the page, nothing while it loads.
     useCrumbTitle(id, def?.title ?? loaded?.dashboard.title ?? '');
     // The link's values (in the shared link format), then this visit's choices;
@@ -313,6 +303,25 @@ function OpenDashboard({ id }: { id: string }) {
     const loadingRange =
         !!range && !!known && !runError && onlyRangeDiffers(JSON.parse(known.asked) as ParamValues, params);
     const run = known && (known.asked === paramsKey || loadingRange) ? known.answer : undefined;
+    // A block just added is at the end of the page: the person is taken to it, and again once
+    // its figures are there, since the charts above it get their height with theirs.
+    useEffect(() => {
+        const block = addedBlock && def?.blocks[addedBlock] && document.getElementById(`block-${addedBlock}`);
+        if (!block) {
+            return;
+        }
+        if (!block.hasAttribute('tabindex')) {
+            block.tabIndex = -1;
+            block.focus({ preventScroll: true });
+        }
+        // Not once they have gone somewhere else.
+        if (document.activeElement === block) {
+            block.scrollIntoView({ block: 'center' });
+        }
+        if (run?.blocks[addedBlock] || runError) {
+            setAddedBlock(undefined);
+        }
+    }, [addedBlock, def, run, runError]);
 
     const lastShown = useRef(lastRun);
     lastShown.current = lastRun;
