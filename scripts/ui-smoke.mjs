@@ -176,7 +176,7 @@
 // for Ns" (stored runs keep their events' times, CB-72).
 // data: needs the scripted fake model (tests/fixtures/serve-fake-model.ts;
 // the server started on a fresh database with OPENAI_BASE_URL pointing at
-// it), never a real one. As alice, asks a socio to keep "smoke data": the
+// it), never a real one. As alice, asks a socio of her own to keep "smoke data": the
 // fake has the socio create a table in its scratch dataset, upsert three
 // rows and ask to create a dataset, which shows as an approval card in the
 // chat; approves it there. Then opens Data, finds the scratch dataset,
@@ -561,6 +561,31 @@ try {
         }
         await page.locator('[data-slot="dot-new-chat"]').first().click();
         await page.getByLabel('Start a conversation').waitFor({ timeout: 15_000 });
+    };
+    // A socio of the admin's own, in a new chat. What it keeps is hers, so it is on her Data page (a socio of
+    // the workspace keeps its scratch dataset for everyone). Nothing deletes a socio, so it stays.
+    const openOwnSocio = async (api) => {
+        const { id } = await api('/dots', 'POST', {
+            spaceId: (await api('/workspace')).spaces[0].id,
+            name: 'Smoke helper',
+            instructions: 'Keep smoke data.',
+            researchAllowed: false,
+            memoryAllowed: false,
+        });
+        await goto(`${base}/dots/${id}/new`);
+        return id;
+    };
+    // The admin's datasets that this socio made: the only ones a scenario may use, and deletes at the end.
+    const datasetsMadeBy = async (api, dotId) => {
+        const made = (await api('/data')).datasets.filter(
+            (one) => one.access === 'owner' && [one.scratchForDotId, one.createdByDotId].includes(dotId),
+        );
+        createdDatasets.push(...made.map(({ id }) => [admin, id]));
+        const scratch = made.find((one) => one.scratchForDotId === dotId);
+        if (!scratch) {
+            throw new Error('No scratch dataset after the turn');
+        }
+        return { made, scratch };
     };
     // The ⌘K / Ctrl+K palette: type, wait for the entry, pick it.
     const palette = () => page.getByRole('dialog', { name: 'Search Socio' });
@@ -2737,7 +2762,8 @@ try {
             };
             await goto(base);
             await signIn(admin);
-            await openNewChat();
+            const api = await apiSignIn(base, admin);
+            const socio = await openOwnSocio(api);
             await page
                 .getByLabel('Start a conversation')
                 .fill('Please keep some smoke data for me: three fruit prices.');
@@ -2753,18 +2779,17 @@ try {
                 timeout: 15_000,
             });
             step('approved the new dataset in the chat card');
-            const api = await apiSignIn(base, admin);
-            const before = await api('/data');
-            for (const dataset of before.datasets) {
-                if (dataset.access === 'owner') {
-                    createdDatasets.push([admin, dataset.id]);
-                }
+            const { made, scratch } = await datasetsMadeBy(api, socio);
+            if (!made.some((one) => one.name === 'Smoke watchlist')) {
+                throw new Error('The approved dataset isn’t the socio’s');
             }
             await navItem('Data').click();
             await waitForPath('/data');
-            const row = page.locator('[data-dataset$=" scratch"]').first();
+            const row = page
+                .locator('[data-dataset]')
+                .filter({ has: page.locator(`a[href="/data/datasets/${scratch.id}"]`) });
             await row.waitFor({ timeout: 15_000 });
-            await page.locator('[data-dataset="Smoke watchlist"]').waitFor();
+            await page.locator('[data-dataset="Smoke watchlist"]').first().waitFor();
             await shot('data-list');
             if (shots) {
                 await page.getByRole('tab', { name: 'Socio access' }).click();
@@ -2822,14 +2847,14 @@ try {
             await shot('approvals-light');
             await page.goBack();
             await goto(`${base}/data`);
-            await page.locator('[data-dataset$=" scratch"]').first().getByRole('link').click();
+            await row.getByRole('link').click();
             await page.locator('[data-slot="dataset-page"]').waitFor();
             await page.getByRole('button', { name: 'Delete' }).click();
             await page.getByRole('alertdialog').waitFor();
             await page.getByRole('button', { name: 'Delete dataset' }).click();
             await waitForPath('/data');
-            await page.locator('[data-dataset="Smoke watchlist"]').waitFor();
-            if (await page.locator('[data-dataset$=" scratch"]').count()) {
+            await page.locator('[data-dataset="Smoke watchlist"]').first().waitFor();
+            if (await row.count()) {
                 throw new Error('The deleted dataset is still listed');
             }
             step('deleted the scratch dataset');
@@ -2853,9 +2878,13 @@ try {
             await signIn(admin);
             const api = await apiSignIn(base, admin);
             autoRestore = { api, dotId: undefined };
-            await goto(`${base}/approvals`);
+            const socio = await openOwnSocio(api);
+            await goto(`${base}/approvals?dot=${socio}`);
             await page.locator('[data-slot="approval-policies"]').waitFor();
             autoRestore.dotId = await page.locator('[data-slot="approval-dot"]').inputValue();
+            if (autoRestore.dotId !== socio) {
+                throw new Error('Approvals opened on another socio');
+            }
             await policy().selectOption('auto');
             await banner()
                 .getByText(/Auto approvals are on for/)
@@ -2868,8 +2897,7 @@ try {
             await page.getByText('Guidance saved.').waitFor();
             step('saved guidance for auto approvals');
             await shot('approvals-auto-policies');
-            await goto(base);
-            await openNewChat();
+            await goto(`${base}/dots/${socio}/new`);
             await page
                 .getByLabel('Start a conversation')
                 .fill('Please keep some smoke data for me: three fruit prices.');
@@ -2885,10 +2913,10 @@ try {
             await card.getByText(/Created dataset “Smoke watchlist”/).waitFor();
             step('the dataset request was approved by auto review, with its reason');
             await shot('chat-auto-card');
-            for (const dataset of (await api('/data')).datasets) {
-                if (dataset.access === 'owner') {
-                    createdDatasets.push([admin, dataset.id]);
-                }
+            const { made } = await datasetsMadeBy(api, socio);
+            const watchlist = made.find((one) => one.name === 'Smoke watchlist')?.id;
+            if (!watchlist) {
+                throw new Error('The approved dataset isn’t the socio’s');
             }
             await goto(`${base}/approvals`);
             await page.getByLabel('Show decisions').selectOption('auto');
@@ -2896,7 +2924,7 @@ try {
             await row.getByText('Approved (auto)').waitFor({ timeout: 15_000 });
             await row.getByRole('button', { name: 'Undo' }).click();
             await row.getByText(/Undone: Deleted dataset “Smoke watchlist”/).waitFor({ timeout: 15_000 });
-            if ((await api('/data')).datasets.some((d) => d.name === 'Smoke watchlist')) {
+            if ((await api('/data')).datasets.some((d) => d.id === watchlist)) {
                 throw new Error('Undo left the dataset in place');
             }
             step('found the auto decision under Auto reviews and undid it');
@@ -2940,21 +2968,14 @@ try {
             const reportPath = `/spaces/${space}/pages/${report.id}`;
             await goto(base);
             await signIn(admin);
-            await openNewChat();
+            const socio = await openOwnSocio(api);
             await page
                 .getByLabel('Start a conversation')
                 .fill(`Please add a smoke view to page ${space}/${report.id}.`);
             await page.getByLabel('Start conversation').click();
             await waitForText(/Added the Smoke sales view/);
             step('the socio embedded a view with insert_dataset_view');
-            const own = (await api('/data')).datasets.filter((dataset) => dataset.access === 'owner');
-            for (const dataset of own) {
-                createdDatasets.push([admin, dataset.id]);
-            }
-            const scratch = own.find((dataset) => dataset.kind === 'scratch');
-            if (!scratch) {
-                throw new Error('No scratch dataset after the view turn');
-            }
+            const { scratch } = await datasetsMadeBy(api, socio);
             await goto(`${base}${reportPath}`);
             const views = page.locator('[data-slot="dataset-view"]');
             const first = views.first();
