@@ -72,8 +72,10 @@ beforeEach(() => {
         const [, one] = /projects\/([^/?]+)$/.exec(url) ?? [];
         const its = projects.find(({ id }) => id === one);
         if (its && init?.method === 'PUT') {
-            const { baseRevision, name } = JSON.parse(String(init.body)) as { baseRevision: number; name: string };
-            sent.push({ path: url, body: { baseRevision, name } });
+            // All of it: files sent along would replace or remove someone's.
+            const body = JSON.parse(String(init.body)) as { baseRevision: number; name: string };
+            const { baseRevision, name } = body;
+            sent.push({ path: url, body });
             if (refusal) {
                 return Response.json(refusal.body, { status: refusal.status });
             }
