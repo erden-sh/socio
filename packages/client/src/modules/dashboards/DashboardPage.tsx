@@ -23,6 +23,7 @@ import {
     keepFigures,
     keepOthers,
     keptFigures,
+    readAt,
     type ShownRun,
 } from '@socio/shared/dashboards/kept';
 import { paramQueryKey, paramsFromQuery, paramsToQuery } from '@socio/shared/dashboards/params';
@@ -44,6 +45,7 @@ import { WorkspacePage } from '../../views/WorkspacePage';
 import { DashboardBlocks } from './DashboardBlocks';
 import { DashboardMenu } from './DashboardMenu';
 import { DateRange } from './DateRange';
+import { isTooLongAgo } from './explain-asked';
 import { ExplainPanel } from './ExplainPanel';
 import { FailingChecks } from './FailingChecks';
 import { ago } from './format';
@@ -506,17 +508,23 @@ function OpenDashboard({ id }: { id: string }) {
         if (!run || parent?.status !== 'ok') {
             throw new Error(t('dashboards:page.run-error'));
         }
+        const shownSince = latest.current;
         const answer = await api<DashboardDetailResponse>(
             `/dashboards/${encodeURIComponent(id)}/detail?${DASHBOARD_DATED_LEVELS}`,
             'POST',
             {
                 block,
                 row: tableRowKey(parent.result, row, label),
-                // The settings the shown totals were run with, remembered ones included.
+                // The settings the shown totals were run with, remembered ones included, and as of then.
                 params: run.params,
+                at: readAt(run, block),
             },
             here.current?.signal,
         ).catch((error: unknown) => {
+            if (isTooLongAgo(error) && shownSince === latest.current) {
+                // The totals are too old to open: they are read again, unless they are already, and then the row opens.
+                runNow(false);
+            }
             checkAccess(error);
             throw error;
         });
@@ -839,6 +847,7 @@ function OpenDashboard({ id }: { id: string }) {
                         const found = result.rows.find((one) => tableRowKey(result, one, label) === row);
                         return found && figure(found.values[metric]);
                     }}
+                    readAt={(block) => (run?.blocks[block]?.status === 'ok' ? readAt(run, block) : undefined)}
                     onChanged={rerunBlock}
                     onNewer={load}
                     onRefused={checkAccess}
