@@ -32,7 +32,7 @@ import {
     DASHBOARDS_SCHEMA,
     dashboardDefinitionJsonSchema,
 } from '@socio/shared/dashboards/definition';
-import { dashboardExplainBody } from '@socio/shared/dashboards/explain';
+import { dashboardExplainBody, dashboardExplainRowsBody } from '@socio/shared/dashboards/explain';
 import {
     metricDashboardJsonSchema,
     updateMetricDashboardBody,
@@ -47,6 +47,8 @@ const MAX_BODY = DASHBOARD_LIMITS.bytes + 16 * 1024;
 
 /** Whether the client asked for the definition whole, to edit it (`DASHBOARD_EDIT_FORM`). */
 const edits = (c: Context<AppEnv>) => c.req.query('form') === 'edit';
+/** Whether it says which day a level's figure is from (`DASHBOARD_DATED_LEVELS`). */
+const dated = (c: Context<AppEnv>) => c.req.query('levels') === 'dated';
 
 export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
     const app = new Hono<AppEnv>();
@@ -248,7 +250,7 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
         '/dashboards/:id/run',
         limit,
         answer(async (c, userId) =>
-            service.run(userId, c.req.param('id')!, await body(c, dashboardRunBody), c.req.raw.signal),
+            service.run(userId, c.req.param('id')!, await body(c, dashboardRunBody), c.req.raw.signal, dated(c)),
         ),
     );
     // Not there without metrics, as its icon isn't.
@@ -261,10 +263,18 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
         ),
     );
     app.post(
+        '/dashboards/:id/explain/rows',
+        requireFlag(flags, 'metrics'),
+        limit,
+        answer(async (c, userId) =>
+            service.explainRows(userId, c.req.param('id')!, await body(c, dashboardExplainRowsBody), c.req.raw.signal),
+        ),
+    );
+    app.post(
         '/dashboards/:id/detail',
         limit,
         answer(async (c, userId) =>
-            service.detail(userId, c.req.param('id')!, await body(c, dashboardDetailBody), c.req.raw.signal),
+            service.detail(userId, c.req.param('id')!, await body(c, dashboardDetailBody), c.req.raw.signal, dated(c)),
         ),
     );
     return app;

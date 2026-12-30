@@ -26,10 +26,19 @@ export async function expectMetricCaller(
     ...callers: object[]
 ) {
     const taking = ['list', 'read', 'query', 'try', 'create', 'save', 'validate', 'discard'] as const;
-    // `used` believes its caller that the reader may see a dashboard (`through: 'dashboard'`), and shows
-    // what it says of a metric without the data: only the dashboard's own code, which checked, may ask it.
+    // `used` and `kept` believe their caller that the reader may see a dashboard (`through: 'dashboard'`), and show
+    // what they say of a metric without the data: only the dashboard's own code, which checked, may ask them.
     // `unrecorded` tells a person of their own metrics, never someone who acts for them.
-    const personal = ['publish', 'publishWith', 'archive', 'takeOver', 'versionId', 'used', 'unrecorded'] as const;
+    const personal = [
+        'publish',
+        'publishWith',
+        'archive',
+        'takeOver',
+        'versionId',
+        'used',
+        'unrecorded',
+        'kept',
+    ] as const;
     // The type has them all, so a method added to the service is put on one side or the other.
     type Known = (typeof taking)[number] | (typeof personal)[number];
     const all: Record<Exclude<keyof Metrics, Known>, never> = {};

@@ -69,6 +69,8 @@ export interface MetricPlan {
     bucket?: DateBucket;
     sort: QuerySort[];
     compare?: MetricComparison;
+    /** With a level among its reads, whose query has no dates: the block's own, and whether it filters rows. */
+    dated?: { window: NonNullable<MetricQueryForm['window']>; filtered?: true };
 }
 
 /** The columns of a plan's answer, which a block's own columns must be among. */
@@ -171,8 +173,17 @@ function planOf(
             ? { metric, unit, numerator: place(parts.numerator), denominator: place(parts.denominator) }
             : { metric, unit, read: place(found) };
     });
-    const { groupBy: splits = [], bucket, sort = [], compare } = query;
-    return { reads, figures, splits, sort, ...(bucket ? { bucket } : {}), ...(compare ? { compare } : {}) };
+    const { groupBy: splits = [], bucket, sort = [], compare, window, filter } = query;
+    const dated = window !== undefined && reads.some(({ kind }) => kind === 'balance');
+    return {
+        reads,
+        figures,
+        splits,
+        sort,
+        ...(bucket ? { bucket } : {}),
+        ...(compare ? { compare } : {}),
+        ...(dated ? { dated: { window, ...(filter ? { filtered: true } : {}) } } : {}),
+    };
 }
 
 /**
