@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 
+import { readAt } from '@socio/shared/dashboards/kept';
+
 import { useSay } from '../i18n/use-t';
 import { dashboards, webBlocks, webDashboards } from '../i18n/words';
 import {
@@ -11,7 +13,13 @@ import {
     explainView,
     isDenied,
 } from '../shell/dashboard-explain';
-import type { DashboardExplained, DashboardReader, DashboardReadState } from '../sync/dashboard-reader';
+import type { ExplainRow } from '../shell/dashboards';
+import {
+    type DashboardExplained,
+    type DashboardReader,
+    type DashboardReadState,
+    isTooLongAgo,
+} from '../sync/dashboard-reader';
 import { AppSymbol, Button, Text } from '../ui';
 import { cx } from '../ui/cx';
 import { useAnnouncement } from '../ui/use-announcement';
@@ -58,16 +66,22 @@ export function useExplainSheet(reader: DashboardReader | null, state: Dashboard
             : null,
         close,
     );
-    return (block: string, metric: string) => setAsked({ block, metric });
+    return (block: string, metric: string, row?: ExplainRow) => setAsked({ block, metric, ...(row ? { row } : {}) });
 }
 
-function useExplained(reader: DashboardReader, state: DashboardReadState, { block, metric }: ExplainAsked) {
+function useExplained(reader: DashboardReader, state: DashboardReadState, { block, metric, row }: ExplainAsked) {
     const [tries, setTries] = useState(0);
     const [got, setGot] = useState<{ key: string; answer: DashboardExplained } | null>(null);
     const { run } = state;
+    const rowKey = row?.key;
+    const column = row?.column;
     const denied = isDenied(state, { block, metric });
-    /** What is asked; null while the dashboard has no figures to ask about. An answer from before access changed is no answer. */
-    const key = run === null ? null : JSON.stringify([block, metric, run.version, run.params, denied, tries]);
+    /**
+     * What is asked; null while the dashboard has no figures to ask about. An answer from before access
+     * changed is no answer. Not the moment the figures were read: once they are read again, what the sheet
+     * says of the change would be gone at once.
+     */
+    const key = run === null ? null : JSON.stringify([block, metric, rowKey, run.version, run.params, denied, tries]);
     const again = () => {
         setTries((n) => n + 1);
         if (run === null) {
@@ -80,14 +94,26 @@ function useExplained(reader: DashboardReader, state: DashboardReadState, { bloc
             return;
         }
         const ended = new AbortController();
-        void reader.explain(block, metric, ended.signal).then((answer) => {
+        const one = rowKey === undefined || column === undefined ? undefined : { key: rowKey, column };
+        void reader.explain(block, metric, ended.signal, one).then((answer) => {
             if (!ended.signal.aborted) {
                 setGot({ key, answer });
             }
         });
         return () => ended.abort();
-    }, [reader, block, metric, key]);
-    return { answer: got !== null && got.key === key ? got.answer : null, again, question: `${key} ${tries}` };
+    }, [reader, block, metric, rowKey, column, key]);
+    const answer = got !== null && got.key === key ? got.answer : null;
+    // Too old to say, until the dashboard has read it again: then it is asked again.
+    if (
+        run !== null &&
+        answer?.status === 'failed' &&
+        isTooLongAgo(answer.error) &&
+        answer.at !== undefined &&
+        answer.at !== readAt(run, block)
+    ) {
+        setTries((n) => n + 1);
+    }
+    return { answer, again, question: `${key} ${tries}` };
 }
 
 /** Names by id, asked for again with each `question`: the reader sends only for those it has no answer about. */
@@ -119,8 +145,8 @@ export function Explained(props: {
     const { answer, again, question } = useExplained(reader, state, asked);
     const names = useNames(reader, explainPeople(state.dashboard?.dashboard.metrics, asked.metric), question);
     const view = explainView(state, asked, answer, names, say);
-    const failed = view !== null && typeof view.state === 'object' ? view.state.failed : null;
-    useAnnouncement(failed === null ? undefined : say(failed), { onAppear: true });
+    const failed = view !== null && typeof view.state === 'object' ? view.state : null;
+    useAnnouncement(failed === null ? undefined : say(failed.failed), { onAppear: true });
     if (view === null) {
         return null;
     }
@@ -178,8 +204,10 @@ export function Explained(props: {
             ) : null}
             {failed === null ? null : (
                 <View className="items-start gap-2" testID="dashboard-explain-failed">
-                    <Text tone="muted">{say(failed)}</Text>
-                    <Button variant="secondary" label={say(webDashboards('page.retry'))} onPress={again} />
+                    <Text tone="muted">{say(failed.failed)}</Text>
+                    {failed.again ? (
+                        <Button variant="secondary" label={say(webDashboards('page.retry'))} onPress={again} />
+                    ) : null}
                 </View>
             )}
             {view.sections.map((section, i) => (

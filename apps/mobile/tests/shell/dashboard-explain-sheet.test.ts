@@ -2,7 +2,12 @@ import { createElement as h, type ReactNode } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import type { DashboardMetricInfo, DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
+import {
+    DASHBOARD_ROUTE_CODES,
+    type DashboardMetricInfo,
+    type DashboardResponse,
+    type DashboardRunResponse,
+} from '@socio/shared/dashboards/api';
 import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
 import type { DashboardExplainResponse, ExplainedFigure, ExplainedRead } from '@socio/shared/dashboards/explain';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
@@ -362,4 +367,20 @@ it('says so when the figure is another by now, and closes when the dashboard sho
     names.net = { version: 2, gone: true };
     await update();
     expect(sheet).toBeNull();
+});
+
+it('says that figures too old take a reload, without a button, and asks again once they are read again', async () => {
+    show(['net'], { totals: { net: 125_050 } });
+    await open();
+    await tap('dashboard-tile-kpis-0');
+    const error = new DashboardSourceError('refused', 'x', 409, DASHBOARD_ROUTE_CODES.drawnTooLongAgo);
+    await settle({ status: 'failed', error, at: 1 });
+    expect(read()).toContain('Reload the dashboard to see how it’s worked out.');
+    expect(read()).not.toContain('Try again');
+    expect(asked).toHaveLength(1);
+    state = { ...state, run: { ...state.run!, at: 2 } };
+    await update();
+    expect(asked).toHaveLength(2);
+    await settle(ready('net', figure([readOf()])));
+    expect(read()).toEqual(WORKED_OUT);
 });
