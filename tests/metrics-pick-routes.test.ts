@@ -5,7 +5,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 
 import type { DashboardResponse, DashboardRunResponse, UnsavedRunResponse } from '@socio/shared/dashboards/api';
-import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
+import { DASHBOARD_LIMITS, readDashboardDefinition } from '@socio/shared/dashboards/definition';
 import {
     addMetricBlock,
     onlyBlock,
@@ -294,4 +294,40 @@ it('previews one block, of what the person reads, only with metrics on', async (
     expect(await code(preview(w.bob, { definition }), 400)).toBe('dashboards.invalid');
     const off = await world({ metrics: false, dashboards: true });
     expect(await code(preview(off.alice, { definition }), 404)).toBe('flags.unavailable');
+});
+
+it('says of the finished dashboard, before it is saved, what only the server knows: its tables and its full size', async () => {
+    const w = await world();
+    await w.publish(flow(w.id));
+    await w.table('visits', [{ name: 'id', type: 'TEXT', primaryKey: true }]);
+    const metric = await choicesOf(w, 'gross_sales');
+    /** What the page is told of `def` with the block, and what a save of it then says. */
+    const told = async (def: WrittenDashboard) => {
+        const codes = async (path: string, status: number, body: object) =>
+            (await json<{ problems: Array<{ code: string }> }>(w.alice(path, 'POST', body), status)).problems.map(
+                (problem) => problem.code,
+            );
+        // As it is, it can be saved.
+        expect(await codes('/dashboards/validate', 200, { definition: def })).toEqual([]);
+        const added = addMetricBlock(def, metric, 'figure', words, { timeZone: 'UTC' });
+        if (!added.ok) {
+            throw new Error(added.full);
+        }
+        const before = await codes('/dashboards/validate', 200, { definition: added.definition });
+        expect(await codes('/dashboards', 400, { definition: added.definition })).toEqual(before);
+        return before;
+    };
+    const names = (n: number, of: string) => Array.from({ length: n }, (_, i) => `${of}${i}`);
+    const visits = { dataset: w.id, table: 'visits' };
+    const sources = Object.fromEntries(names(DASHBOARD_LIMITS.sources, 's').map((name) => [name, visits]));
+    expect(await told({ ...empty(), sources })).toEqual(['sources_max']);
+
+    const notes = names(30, 't');
+    const filled = (markdown: string): WrittenDashboard => ({
+        ...empty(),
+        layout: { rows: notes.map((name) => ({ blocks: [name] })) },
+        blocks: Object.fromEntries(notes.map((name) => [name, { type: 'text', title: 'Note', markdown }])),
+    });
+    const room = DASHBOARD_LIMITS.bytes - 400 - JSON.stringify(filled('')).length;
+    expect(await told(filled('x'.repeat(Math.floor(room / notes.length))))).toEqual(['dashboard_too_large']);
 });

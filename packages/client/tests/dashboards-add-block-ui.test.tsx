@@ -30,6 +30,9 @@ let host: HTMLDivElement;
 let root: Root;
 let stored: { definition: WrittenDashboard; version: number; status: 'draft' | 'published' };
 let problems: object[];
+/** What is wrong with a dashboard once it has the new block. */
+let problemsThen: object[];
+let checks: Array<{ definition: WrittenDashboard; dashboard: string }>;
 let puts: Array<{ baseVersion: number; definition: WrittenDashboard }>;
 let previews: Array<{ definition: WrittenDashboard; params: object }>;
 /** What answers the next saves, before one works. */
@@ -61,7 +64,7 @@ const conflict = () =>
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     stored = { definition: written(range), version: 1, status: 'draft' };
-    [problems, puts, previews, refusals] = [[], [], [], []];
+    [problems, problemsThen, checks, puts, previews, refusals] = [[], [], [], [], [], []];
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     Element.prototype.scrollIntoView = () => undefined;
     vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
@@ -80,10 +83,16 @@ beforeEach(() => {
             previews.push(body);
             return Response.json({ ...run(body.definition), definition: drawn(body.definition) });
         }
+        if (path === '/api/dashboards/validate') {
+            checks.push(body);
+            const found = 'net' in body.definition.blocks ? problemsThen : problems;
+            return found === undefined
+                ? new Response('', { status: 503 })
+                : Response.json({ ok: !found.length, problems: found });
+        }
         const answers: Record<string, () => object> = {
             '/api/dashboards/db1': () => answered(query.includes('form=edit')),
             '/api/dashboards/db1/run': () => run(stored.definition, 2, stored.version),
-            '/api/dashboards/validate': () => ({ ok: !problems.length, problems }),
             '/api/metrics': () => ({ schema: 1, metrics: [net] }),
             '/api/metrics/net/query': () => ({ metric: net, value: 12_300, range: null, timeZone: 'UTC', at: 1 }),
             '/api/metrics/net/choices': () => ({ schema: 1, choices }),
@@ -259,4 +268,38 @@ it('says first when nothing can be added, since the person can’t read it all',
     act(() => button('Add a block')!.click());
     await until(() => text().includes('You can’t read all the data on this dashboard'), 'the reason');
     expect(sheet()!.querySelector('li')).toBeNull();
+});
+
+it.each([
+    ['sources_max', 'This dashboard reads as many tables as it can. Take a block out before you add this one.'],
+    ['dashboard_too_large', 'This dashboard’s definition is as long as it can be.'],
+    ['metric_draft', 'This block can’t be added until this is fixed:'],
+])('says under the preview, before the button, what a save would refuse: %s', async (code, said) => {
+    problemsThen = [{ path: '$', code, message: 'No.', params: { max: 10, kb: 256, name: 'net' } }];
+    page();
+    await pick();
+    await until(() => text().includes(said), 'the reason');
+    const blocked = button('Add to dashboard', sheet()!)!;
+    expect(blocked.getAttribute('aria-disabled')).toBe('true');
+    expect(document.getElementById(blocked.getAttribute('aria-describedby')!)!.textContent).toContain(said);
+    const { violations } = await axe.run(sheet()!, { rules: { region: { enabled: false } } });
+    expect(violations.map(({ id }) => id)).toEqual([]);
+    act(() => blocked.click());
+    expect(puts).toEqual([]);
+    // Asked of the whole dashboard with the block, as this dashboard; another choice is asked of too.
+    expect(checks.at(-1)).toMatchObject({ dashboard: 'db1', definition: { blocks: { intro: {}, net: {} } } });
+    problemsThen = [];
+    choose('Over time');
+    await until(() => !blocked.hasAttribute('aria-disabled') && !(blocked as HTMLButtonElement).disabled, 'the button');
+    expect(text()).not.toContain(said);
+});
+
+it('leaves it to the save when the check can’t be made', async () => {
+    problemsThen = undefined as never;
+    page();
+    await pick();
+    await until(() => !(button('Add to dashboard', sheet()!) as HTMLButtonElement).disabled, 'the button');
+    add('Add to dashboard');
+    await until(() => !sheet(), 'the save');
+    expect(puts).toHaveLength(1);
 });
