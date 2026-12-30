@@ -11,5 +11,6 @@
     "not_found": "Erden projects: a person asked for a project, or an earlier save of one, that doesn’t exist.",
     "project_limit": "Erden projects: an admin tried to make another project when the workspace has the most allowed, archived ones included. {{max}}: that number.",
     "save_limit": "Erden projects: an admin, or a script of theirs, saved projects too often. Nothing was saved. {{max}}: the most saves one person makes a minute.",
-    "too_large": "Erden projects: a save would make a project too big. {{files}}: the most files. {{fileKb}}: the most kilobytes in one file. {{kb}}: the most in all its files together."
+    "too_large": "Erden projects: a save would make a project too big. {{files}}: the most files. {{fileKb}}: the most kilobytes in one file. {{kb}}: the most in all its files together.",
+    "words_busy": "Erden projects: too many people opened projects at once, so this one's words couldn't be read just now."
 }
