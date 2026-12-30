@@ -24,8 +24,13 @@
         "ask": "Ask a socio",
         "prompt": "Help me define a metric: "
     },
+    "title": "Add a block",
+    "about": "Pick a metric, then choose how to show it.",
+    "back": "Back to the list",
     "add": "Add to dashboard",
     "add-live": "Add and publish",
+    "not-added": "The block wasn’t added.",
+    "changed": "Someone changed this dashboard since you opened it. Look at this again, then add it.",
     "show": {
         "label": "Show it as",
         "figure": "One figure",
@@ -50,7 +55,12 @@
     "full": {
         "blocks": "This dashboard is full. Take a block out before you add another.",
         "metrics": "This dashboard has as many metrics as it can hold. Take one out before you add another.",
-        "size": "This dashboard’s definition is as long as it can be. Take a block out before you add another."
+        "size": "This dashboard’s definition is as long as it can be. Take a block out before you add another.",
+        "tables": "This dashboard reads as many tables as it can. Take a block out before you add this one."
+    },
+    "stuck": {
+        "unread": "You can’t read all the data on this dashboard, so you can’t change it. Someone who can read it has to add the block.",
+        "problems": "This dashboard can’t be saved until this is fixed, so nothing can be added:"
     },
     "block": {
         "range": "Date range",
@@ -63,5 +73,6 @@
         "by-quarter": "{{metric}} by quarter",
         "by-year": "{{metric}} by year",
         "by-auto": "{{metric}} over time"
-    }
+    },
+    "blocked": "This block can’t be added until this is fixed:"
 }

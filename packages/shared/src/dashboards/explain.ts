@@ -49,7 +49,11 @@ export interface ExplainedMetric {
 }
 
 /** What a figure is called and means: its unit only for who reads its data. */
-export type ExplainedWords = Omit<ExplainedMetric, 'unit'> & Partial<Pick<ExplainedMetric, 'unit'>>;
+export type ExplainedWords = Omit<ExplainedMetric, 'unit'> &
+    Partial<Pick<ExplainedMetric, 'unit'>> & {
+        /** The day since which the dashboard uses this version, when it used another one before. */
+        since?: string;
+    };
 
 /** One of the sums or counts a figure is made of. */
 export interface ExplainedMeasure {
