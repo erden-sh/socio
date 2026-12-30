@@ -92,7 +92,7 @@ vi.mock('@react-navigation/native', () => {
 
 const { RouteSheetScreen, useRouteSheet } = await import('../../src/screens/route-sheet');
 const { Field } = await import('../../src/ui/field');
-const { revealOffset, SheetReveal } = await import('../../src/ui/in-sheet');
+const { ButtonTextLimit, revealOffset, SheetReveal } = await import('../../src/ui/in-sheet');
 
 /** The title row's height. */
 const TITLE = 60;
@@ -112,10 +112,10 @@ afterEach(() => {
 });
 
 /** Opens a sheet whose content ends at `end`. */
-function open(end: number, tall = true, body: ReactNode = null) {
+function open(end: number, tall = true, body: ReactNode = null, actions: ReactNode = null) {
     native.height = end + 16 + WINDOW.bottom;
     const Opener = () => {
-        useRouteSheet({ testID: 'sheet', title: 'Share', tall, body }, () => {});
+        useRouteSheet({ testID: 'sheet', title: 'Share', tall, body, actions }, () => {});
         return null;
     };
     // Of the views, only the title row and what a test puts in the body are measured.
@@ -253,6 +253,16 @@ it('keeps its title to the size a bar’s stops at, and leaves what it holds alo
         ['Share', 1.35],
         ['A row', undefined],
     ]);
+});
+
+it('holds the buttons beside its title to the same size, and no others', () => {
+    const limits: Array<[string, number | undefined]> = [];
+    const Reads = ({ place }: { place: string }) => {
+        limits.push([place, useContext(ButtonTextLimit)]);
+        return null;
+    };
+    open(share(NORMAL, 2), true, h(Reads, { place: 'body' }), h(Reads, { place: 'title' }));
+    expect(Object.fromEntries(limits)).toEqual({ body: undefined, title: 1.35 });
 });
 
 describe('a part that opens in a sheet', () => {
