@@ -338,3 +338,21 @@ it('keeps a dashboard’s metric versions for who may change it, only with metri
     const off = await world({ metrics: false, dashboards: true });
     expect(await code(off.alice(at, 'PUT', { keep: {} }), 404)).toBe('flags.unavailable');
 });
+
+it('compares a dashboard’s metric with its newer version, only with metrics on', async () => {
+    const w = await world();
+    await w.publish(flow(w.id));
+    const added = addMetricBlock(empty(), await choicesOf(w, 'gross_sales'), 'figure', words, { timeZone: 'UTC' });
+    const definition = added.ok && added.definition;
+    const { dashboard } = await json<DashboardResponse>(w.alice('/dashboards', 'POST', { definition }), 201);
+    const at = `/dashboards/${dashboard.id}/newer/compare`;
+    expect(await json(w.alice(at, 'POST', { metric: 'gross_sales' }))).toEqual({
+        ...{ schema: 1, version: dashboard.version, comparison: null },
+    });
+    for (const body of [{}, { metric: 'gross sales' }, { metric: 'gross_sales', version: 2 }]) {
+        expect(await code(w.alice(at, 'POST', body), 400)).toBe('dashboards.bad_request');
+    }
+    await json(w.bob(at, 'POST', { metric: 'gross_sales' }), 404);
+    const off = await world({ metrics: false, dashboards: true });
+    expect(await code(off.alice(at, 'POST', { metric: 'gross_sales' }), 404)).toBe('flags.unavailable');
+});
