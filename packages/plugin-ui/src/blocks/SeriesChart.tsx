@@ -401,6 +401,7 @@ export function SeriesChart(props: PointsProps | ModelProps) {
             height={height}
             viewBox={`0 0 ${drawn} ${height}`}
             data-chart={kind}
+            data-tapped={(explain && tapped) || undefined}
             ref={drawing}
             {...(explain
                 ? {

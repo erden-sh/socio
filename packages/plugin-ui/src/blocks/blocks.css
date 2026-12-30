@@ -401,15 +401,17 @@
 }
 /* Each row's own, not all of them while the pointer is on the card. */
 @media (hover: hover) {
-    .data-block:hover .row-explain .block-explain:not(:focus-visible) {
+    .data-block:hover tr:not(:hover) .row-explain .block-explain:not(:focus-visible) {
         opacity: 0;
     }
-    .data-block tr:hover .row-explain .block-explain {
-        opacity: 1;
-    }
 }
-/* Rows as high as a finger needs, so that no target covers the next row's. */
+/* Rows as high as a finger needs, so that no target covers the next row's, and in sight when the table is wider. */
 @media (hover: none), (pointer: coarse) {
+    .block-table .row-explain {
+        position: sticky;
+        right: 0;
+        background: var(--card);
+    }
     .block-table td.row-explain {
         width: 44px;
         height: 44px;

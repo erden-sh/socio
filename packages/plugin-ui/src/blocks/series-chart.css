@@ -111,6 +111,10 @@
     outline: 2px solid var(--ring);
     outline-offset: -2px;
 }
+/* A finger sees what it tapped by the box. */
+.series-chart[data-variant='block'] svg[data-tapped] {
+    outline: none;
+}
 .series-chart-tip {
     position: absolute;
     z-index: 3;
@@ -143,6 +147,7 @@
     padding: 0;
     border: 0;
     border-top: 1px solid var(--border);
+    border-radius: 0;
     background: none;
     color: var(--foreground);
     font-size: 13px;
