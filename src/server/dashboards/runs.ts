@@ -1149,10 +1149,13 @@ export class DashboardRuns {
                 const names = places.map(({ name, role }) =>
                     role === 'time' ? columns.find((column) => column.role === 'time')?.name : name,
                 );
-                const has = rows.some((one) =>
-                    places.every(
-                        ({ name }, at) => (one.values[names[at] ?? ''] ?? null) === (found.values[name] ?? null),
-                    ),
+                // The values that aren't choices, together, are as empty as the rows without one.
+                const has = rows.some(
+                    (one) =>
+                        !one.other &&
+                        places.every(
+                            ({ name }, at) => (one.values[names[at] ?? ''] ?? null) === (found.values[name] ?? null),
+                        ),
                 );
                 return has ? [] : [[i, { truncated }] as const];
             }),
