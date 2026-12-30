@@ -37,6 +37,7 @@
     "notice.live": "Over the button that adds a block to a published dashboard, alone or after notice.range.",
     "full.blocks": "In place of the choices, when the dashboard has 40 blocks.",
     "full.metrics": "In place of the choices, when the dashboard uses 20 metrics.",
+    "full.size": "In place of the choices, when what is written on the dashboard is over 256 KB with the new block.",
     "block.range": "Name of the date range a dashboard gets, saved with it: people see it as the control's name.",
     "block.time": "Name of a chart's time axis, saved with the dashboard.",
     "block.share": "Column heading, saved with the dashboard: how much of the total each row is.",
