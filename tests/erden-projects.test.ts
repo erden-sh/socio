@@ -556,3 +556,25 @@ it('changes a word for admins, in a project in use, a few times a minute, and sa
     clock.now += 39_500;
     expect(await refusal(change())).toBe('409 erden.word_changed');
 });
+
+it('adds words that two people write at once, each once', async () => {
+    const { service, create } = world();
+    const { id } = await create('alice', { files: {} });
+    const add = (who: string, label: string) => service.addWord(who, id, { label, meaning: 'Means this.' }, ['en']);
+    const answers = await Promise.all([
+        refusal(add('alice', 'pen')),
+        refusal(add('ada', 'ink')),
+        refusal(add('ada', 'Pen')),
+    ]);
+    expect(answers.sort()).toEqual(['409 erden.word_taken', 'done', 'done']);
+    const { files, revision } = await service.read('alice', id);
+    expect(revision).toBe(3);
+    expect(Object.keys(files)).toEqual(['words.ttl']);
+    expect(files['words.ttl']!.match(/ a owl:Class/g)).toHaveLength(2);
+    const { iri, project } = await add('alice', 'nib');
+    expect([iri, project.revision]).toEqual(['https://example.com/words#Nib', 4]);
+    await expect(add('alice', 'NIB')).rejects.toMatchObject({ extra: { params: { iri } } });
+    expect(await refusal(add('bob', 'cap'))).toBe('403 erden.forbidden');
+    await service.archive('alice', id, 4);
+    expect(await refusal(add('alice', 'cap'))).toBe('409 erden.archived');
+});

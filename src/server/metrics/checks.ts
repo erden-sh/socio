@@ -23,11 +23,27 @@ const CODES: Record<string, string> = {
     dimensions: 'dimension_unfit',
 };
 const fieldOf = (path: string) => /^\$\.([a-z]+)/.exec(path)?.[1] ?? '';
-const placed = (problem: SpecProblem, path: string): SpecProblem => ({
-    ...problem,
-    path,
-    code: problem.code ?? CODES[fieldOf(path)] ?? 'query_unfit',
-});
+/** The measure, exclusion or column at `path`, by the name its author gave it. */
+function namedAt({ measures, exclude, dimensions }: MetricDefinition, path: string): string | undefined {
+    const [, field, i] = /^\$\.(\w+)\[(\d+)\]/.exec(path) ?? [];
+    return field === 'measures'
+        ? measures?.[Number(i)]?.name
+        : field === 'exclude'
+          ? exclude?.[Number(i)]?.label
+          : field === 'dimensions'
+            ? dimensions?.[Number(i)]
+            : undefined;
+}
+const placed = (def: MetricDefinition, problem: SpecProblem, path: string): SpecProblem => {
+    const name = namedAt(def, path);
+    return {
+        ...problem,
+        path,
+        ...(problem.code
+            ? {}
+            : { code: CODES[fieldOf(path)] ?? 'query_unfit', ...(name === undefined ? {} : { params: { name } }) }),
+    };
+};
 
 /** A flow's, balance's or distinct count's problems, and its unit when it has none. `def` passed `checkMetricDefinition`. */
 export function liveProblems(
@@ -46,22 +62,22 @@ export function liveProblems(
             // The figure is the measure `metricQuery` adds after the metric's own; its filter is what `exclude` leaves.
             const measure = Number(/^\$\.measures\[(\d+)\]/.exec(at)?.[1] ?? -1);
             if (measure >= (def.measures?.length ?? 0)) {
-                problems.push(placed(problem, '$.value'));
+                problems.push(placed(def, problem, '$.value'));
             } else if (at.startsWith('$.filter')) {
                 filter = true;
             } else {
-                problems.push(placed(problem, at));
+                problems.push(placed(def, problem, at));
             }
         }
         // Each exclusion as it was written: turned around, a mistake moves, reads as another, or is gone.
         const excluded = (def.exclude ?? []).flatMap(({ when }, i) =>
             found({ source, filter: when })
                 .filter((p) => p.path.startsWith('$.filter'))
-                .map((p) => placed(p, specPath(['exclude', i, 'when']) + p.path.slice('$.filter'.length))),
+                .map((p) => placed(def, p, specPath(['exclude', i, 'when']) + p.path.slice('$.filter'.length))),
         );
         problems.push(...excluded);
         if (filter && !excluded.length) {
-            problems.push(coded('$.exclude', 'exclude_unfit', 'These exclusions don’t fit the table together.'));
+            problems.push(coded('$.exclude', 'exclusions_unfit', 'These exclusions don’t fit the table together.'));
         }
         const dimensions = def.dimensions ?? [];
         let rows = 'metric_rows';
@@ -75,7 +91,7 @@ export function liveProblems(
                 const group = /^\$\.groupBy\[(\d+)\]/.exec(p.path)?.[1];
                 // Anything else is the source's, reported with the query.
                 if (group !== undefined) {
-                    problems.push(placed(p, specPath(['dimensions', from + Number(group)])));
+                    problems.push(placed(def, p, specPath(['dimensions', from + Number(group)])));
                 }
             }
         }
