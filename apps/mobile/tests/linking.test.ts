@@ -63,6 +63,7 @@ const TAB_PATHS = {
                 Dashboards: { path: 'dashboards' },
                 Dashboard: { path: 'dashboards/:id' },
                 Erden: { path: 'erden' },
+                ErdenProject: { path: 'erden/:id' },
                 Approval: { path: 'approvals/:id' },
                 Settings: { path: 'settings' },
                 Notifications: { path: 'settings/notifications' },
@@ -262,6 +263,10 @@ describe('the route table as React Navigation reads it', () => {
         for (const path of ['/inbox', '/Inbox', '/more', '/More', '/chats', '/search', '/Search']) {
             expect(getStateFromPath(path, pathConfig), path).toBeUndefined();
         }
+    });
+
+    it("opens an Erden project at the web's path, /erden/:id, in More", () => {
+        expect(chain(getStateFromPath('/erden/p_1', pathConfig))).toEqual(['Tabs', 'More', 'MoreRoot+ErdenProject']);
     });
 
     it("opens a dashboard at the web's path, /dashboards/:id, in More (CB-452)", () => {

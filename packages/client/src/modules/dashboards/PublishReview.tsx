@@ -390,7 +390,7 @@ function Changed() {
     return <Badge variant="secondary">{t('dashboards:review.changed')}</Badge>;
 }
 
-/** What it says, its unit and whose it is; a ratio with both its parts. `how` opens how its figure is worked out. */
+/** What it says, its unit and whose it is; a ratio with those of its parts the person may read. `how` opens how its figure is worked out. */
 function Metric({
     metric,
     was,
@@ -427,14 +427,20 @@ function Metric({
             )}
             {metric.parts && (
                 <ul className="grid gap-3 border-l-2 pl-3">
-                    {metric.parts.map((part, i) => (
-                        // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
-                        <li key={i}>
+                    {metric.parts.map((part) => (
+                        // A part is its place: both may be one metric.
+                        <li key={part.divides ? 'by' : 'of'}>
                             <Words
                                 of={part}
-                                dividedBy={i > 0}
+                                dividedBy={!!part.divides}
                                 isNew={!!part.draft}
-                                changed={was && changeOf(was.metric?.parts?.[i], part)}
+                                changed={
+                                    was &&
+                                    changeOf(
+                                        was.metric?.parts?.find((one) => one.divides === part.divides),
+                                        part,
+                                    )
+                                }
                             />
                         </li>
                     ))}

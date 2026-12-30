@@ -94,6 +94,8 @@ type Answer = Answered | NotRun;
 export interface RunHow {
     fresh: boolean;
     at: number;
+    /** What time it is, when `at` is an earlier one: the answer asked about was drawn then. */
+    now?: number;
     /** The request: when it is abandoned, its queries stop. */
     signal?: AbortSignal | undefined;
 }
@@ -364,6 +366,21 @@ export function steppedPlans(
         )
     );
 }
+
+/**
+ * Whether the day has changed since the answer asked about was drawn, in the block's zone or in the
+ * one levels are recorded in: a level that was today's is then what was recorded, never its table's.
+ */
+const dayOver = ({ at, now }: Pick<RunHow, 'at' | 'now'>, ...zones: string[]) =>
+    now !== undefined && zones.some((zone) => todayIn(zone, at) !== todayIn(zone, now));
+
+/** `how` for one plan: a level in a query without dates is only ever what it is now, whenever its answer was drawn. */
+export const clockOf = ({ reads, dated }: MetricPlan, { now, ...how }: RunHow): RunHow =>
+    now === undefined
+        ? how
+        : !dated && reads.some(({ kind }) => kind === 'balance')
+          ? { ...how, at: now }
+          : { ...how, now };
 
 /** What `plan` is compared with; undefined for nothing, or for dates that haven't started. */
 function earlierOf({ compare, bucket }: MetricPlan, dates: BlockDates | undefined, at: number): Earlier | undefined {
@@ -946,7 +963,7 @@ export class DashboardRuns {
         plan: MetricRun,
         values: ParamValues,
         ctx: ResolveContext,
-        how: RunHow,
+        run: RunHow,
         opened?: {
             earlier: Earlier | undefined;
             ranges: readonly ClosedRange[];
@@ -954,11 +971,15 @@ export class DashboardRuns {
             onDates: boolean;
         },
     ): { reads: Read[]; earlier: Earlier | undefined; choices: () => LevelBlock['choices'] } {
+        const how = clockOf(plan, run);
         const dates = datesOf(def, plan, values, ctx);
         const earlier = opened ? opened.earlier : earlierOf(plan, dates, how.at);
         const { levels } = this.ports;
-        const block =
-            dates && levels ? levelBlock(plan, dates, ctx.workspaceTimeZone, how.at, opened?.onDates) : undefined;
+        const drawn = !!dates && dayOver(how, dates.timeZone, ctx.workspaceTimeZone);
+        const onlyPast = opened?.onDates || drawn;
+        const past = dates && levels ? levelBlock(plan, dates, ctx.workspaceTimeZone, how.at, onlyPast) : undefined;
+        // For a row of certain dates its level wasn't shown then either.
+        const block = past && { ...past, drawn: drawn && !opened?.onDates };
         const asked = opened && plan.dated ? { ...plan, dated: { ...plan.dated, filtered: true as const } } : plan;
         const own = plan.reads.length;
         const reads = readsOf(plan, earlier, opened?.ranges).map(({ query, scope }, i): Read => {
@@ -977,8 +998,7 @@ export class DashboardRuns {
                 return now;
             }
             const one = { read, use: plan.uses[i % own]! };
-            return (free) =>
-                readLevel(levels!, who, asked, one, block, range, opened?.onDates ? undefined : () => now(free));
+            return (free) => readLevel(levels!, who, asked, one, block, range, onlyPast ? undefined : () => now(free));
         });
         return { reads, earlier, choices: () => block?.choices };
     }
@@ -994,7 +1014,7 @@ export class DashboardRuns {
         plan: MetricRun,
         values: ParamValues,
         ctx: ResolveContext,
-        at: number,
+        how: Pick<RunHow, 'at' | 'now'>,
         days?: ClosedRange,
     ): ReadonlyMap<number, Read> {
         const { bucket: _, compare: _c, ...rest } = plan;
@@ -1002,7 +1022,9 @@ export class DashboardRuns {
         const { levels } = this.ports;
         const all = plan.dated && datesOf(def, plan, values, ctx);
         const dates = all && days ? { ...all, window: { between: [days.from, days.to] as [string, string] } } : all;
-        const block = dates && levels ? levelBlock(whole, dates, ctx.workspaceTimeZone, at) : undefined;
+        const over = !!dates && dayOver(how, dates.timeZone, ctx.workspaceTimeZone);
+        const past = dates && levels ? levelBlock(whole, dates, ctx.workspaceTimeZone, how.at, over) : undefined;
+        const block = past && { ...past, drawn: over };
         return new Map(
             plan.reads.flatMap((read, i): Array<[number, Read]> => {
                 const of = { read, use: plan.uses[i]! };
@@ -1223,7 +1245,9 @@ export class DashboardRuns {
             return answer;
         }
         const parent = answer.result;
-        const found = parent.rows.find((one) => tableRowKey(parent, one, label) === row);
+        const found =
+            parent.rows.find((one) => tableRowKey(parent, one, label) === row) ??
+            this.unrecordedRow(def, plan, { row, label }, parent, answers, values, ctx, how);
         if (!found) {
             return 'row_not_found';
         }
@@ -1282,6 +1306,49 @@ export class DashboardRuns {
     }
 
     /**
+     * The row with the key `row` that was on the screen when its levels were today's, and that nothing
+     * names now that the day is over: no record has its groups, which is what is said of it.
+     */
+    private unrecordedRow(
+        def: ReadDefinition,
+        plan: MetricRun,
+        { row, label }: { row: string; label: string },
+        parent: SpecResult,
+        answers: readonly Answer[],
+        values: ParamValues,
+        ctx: ResolveContext,
+        how: RunHow,
+    ): SpecRow | undefined {
+        const dates = datesOf(def, plan, values, ctx);
+        if (!dates || !dayOver(how, dates.timeZone, ctx.workspaceTimeZone)) {
+            return undefined;
+        }
+        let cells: unknown;
+        try {
+            cells = JSON.parse(row);
+        } catch {
+            return undefined;
+        }
+        const places = parent.columns.filter(({ role }) => role !== 'measure');
+        if (
+            !Array.isArray(cells) ||
+            cells.length !== places.length ||
+            cells.some((cell) => cell && typeof cell === 'object')
+        ) {
+            return undefined;
+        }
+        const found: SpecRow = {
+            values: Object.fromEntries(places.map(({ name }, i) => [name, cells[i] as SpecCell])),
+        };
+        const step = places.findIndex(({ role }) => role === 'time');
+        const at = step < 0 ? '' : String(cells[step]);
+        const unrecorded = answers.some(
+            (answer) => answer.status === 'ok' && !!(answer.result as ReadResult).absent?.has(at),
+        );
+        return unrecorded && tableRowKey(parent, found, label) === row ? found : undefined;
+    }
+
+    /**
      * A table row's detail: the block's own query (to find the row by its
      * key, `tableRowKey`), then its detail query narrowed to the row's
      * groups. `row_not_found` when no row of the block has that key,
@@ -1311,13 +1378,17 @@ export class DashboardRuns {
         const { plan } = block.table;
         const table = plan && this.reading(who, def, plan, values, ctx, how);
         const before = table?.earlier;
+        const answers = plan ? await Promise.all(table!.reads.map((read) => read())) : [];
         const parent = plan
-            ? mergedAnswer(plan, await Promise.all(table!.reads.map((read) => read())), before, table!.choices())
+            ? mergedAnswer(plan, answers, before, table!.choices())
             : await this.query(who, def, block.table.query, values, ctx, how);
         if (parent.status !== 'ok') {
             return parent;
         }
-        const found = parent.result.rows.find((r) => tableRowKey(parent.result, r, block.label) === row);
+        const asked = { row, label: block.label };
+        const found =
+            parent.result.rows.find((r) => tableRowKey(parent.result, r, block.label) === row) ??
+            (plan && this.unrecordedRow(def, plan, asked, parent.result, answers, values, ctx, how));
         if (!found) {
             return 'row_not_found';
         }
@@ -1366,8 +1437,8 @@ export class DashboardRuns {
         const earlier = compared && ranges.length ? { ...compared, ...(same ? { range: ranges[0]! } : {}) } : undefined;
         const exact = [...places, ...beside.map((place) => place.exact)];
         const detail = this.reading(who, def, opened, values, ctx, how, { earlier, ranges, exact, onDates });
-        const answers = await Promise.all(detail.reads.map((read) => read()));
-        const answer = mergedAnswer(opened, answers, earlier, detail.choices());
+        const own = await Promise.all(detail.reads.map((read) => read()));
+        const answer = mergedAnswer(opened, own, earlier, detail.choices());
         const step = parent.result.columns.find(({ role }) => role === 'time');
         const start = step && found.values[step.name];
         const grouped = resolveBlockQuery(def as DashboardDefinition, shown, values, ctx);

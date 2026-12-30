@@ -9,6 +9,7 @@ import { salesByMonth } from '@socio/shared/dashboards/fixtures';
 import {
     CHART_COLORS,
     chartGeometry,
+    columnAt,
     COMPARISON_DASH,
     DASHBOARD_CHART_HEIGHT,
     scaleFraction,
@@ -176,6 +177,28 @@ describe('the chart’s geometry', () => {
         expect(geometry.unverified).toHaveLength(2);
         expect(geometry.unverified[0]).toBeLessThan(geometry.unverified[1]!);
         expect(chartGeometry({ ...model, unverified: [] }, 'bar', true, 360).unverified).toEqual([]);
+    });
+});
+
+describe('the column under a tap', () => {
+    it('is the nearest one, at the edges and beside the plot too', () => {
+        const geometry = chartGeometry(model, 'bar', true, 360);
+        const count = model.labels.length;
+        const { left, right, band } = geometry;
+        expect(band * count).toBeCloseTo(right - left);
+        for (let i = 0; i < count; i++) {
+            expect(columnAt(geometry, count, left + band * i + 0.01)).toBe(i);
+            expect(columnAt(geometry, count, left + band * (i + 1) - 0.01)).toBe(i);
+        }
+        expect(columnAt(geometry, count, 0)).toBe(0);
+        expect(columnAt(geometry, count, 360)).toBe(count - 1);
+    });
+
+    it('is none without a place, a column or a chart', () => {
+        const geometry = chartGeometry(model, 'line', false, 360);
+        expect(columnAt(geometry, model.labels.length, undefined as never)).toBeNull();
+        expect(columnAt(geometry, 0, 100)).toBeNull();
+        expect(columnAt({ ...geometry, drawable: false }, model.labels.length, 100)).toBeNull();
     });
 });
 

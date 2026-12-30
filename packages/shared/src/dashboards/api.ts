@@ -102,6 +102,8 @@ export const DASHBOARD_ROUTE_CODES = {
     noMetric: 'dashboards.no_metric',
     /** 404: a detail for a row the block's result doesn't have (any more). */
     rowNotFound: 'dashboards.row_not_found',
+    /** 409: a question about an answer of a moment this server doesn't go back to (`drawnAt`); the person reloads. */
+    drawnTooLongAgo: 'dashboards.drawn_too_long_ago',
 } as const;
 /** The `code` of a problem in a definition's check that has words of its own (`SpecProblem.code`). */
 export const DASHBOARD_PROBLEM_CODES = {
@@ -279,7 +281,7 @@ export interface DashboardMetricInfo {
     archived?: true;
     /** Its columns no longer say `unit`: no figures until its owner confirms a new version. */
     unitChanged?: true;
-    /** What a ratio divides, and by what. */
+    /** What a ratio divides, and by what. Told only to who reads its data. */
     parts?: Array<Pick<DashboardMetricInfo, 'version' | 'label' | 'meaning' | 'ownerUserId'> & { metric: string }>;
 }
 
@@ -386,8 +388,8 @@ export interface ReviewedPart {
 }
 
 export interface ReviewedMetric extends ReviewedPart {
-    /** What a ratio divides, and by what. */
-    parts?: ReviewedPart[];
+    /** What a ratio divides, and by what (`divides`): those of the two whose data the person reads. */
+    parts?: Array<ReviewedPart & { divides?: true }>;
     /** The newest version published since: the dashboard stays on its own. */
     newer?: number;
 }
@@ -516,11 +518,20 @@ export interface UnsavedRunResponse extends Omit<DashboardRunResponse, 'version'
     definition?: unknown;
 }
 
+/**
+ * When the answer someone asks about was worked out, as its run said (`DashboardRunResponse.at`):
+ * what is relative to today in the dashboard is read as of then, while who may read what is always
+ * checked now. The server refuses one from longer ago than `DRAWN_MS`, or that is still to come.
+ */
+export const drawnAt = z.number().int().positive();
+export const DRAWN_MS = 7 * 86_400_000;
+
 export const dashboardDetailBody = z
     .object({
         block: dashboardName,
         /** The opened row's key (`tableRowKey`), which the server finds in the block's result. */
         row: z.string().min(1).max(4_096),
+        at: drawnAt.optional(),
         params: paramValues.optional(),
         fresh: z.boolean().optional(),
     })

@@ -6,6 +6,7 @@ import {
     dropKeptErden,
     preloadKeptChat,
     preloadKeptDashboard,
+    preloadKeptErdenProject,
     preloadKeptIssue,
     preloadKeptPage,
     preloadKeptSpace,
@@ -215,6 +216,7 @@ export const activeScope = createActiveScope({
         await preloadKeptSpace(scope, (error) => console.warn('[pages] the kept Space did not load', error));
         await preloadKeptDashboard(scope, (error) => console.warn('[dashboards] the kept one did not load', error));
         dropKeptErden(scope.viewState, erdenOn(shellRows(scope.collections.shell.toArray).workspace));
+        await preloadKeptErdenProject(scope, (error) => console.warn('[erden] the kept project did not load', error));
         await preloadKeptIssue(scope, (error) => console.warn('[issues] the kept issue did not load', error));
         return scope;
     },
