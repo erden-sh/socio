@@ -463,6 +463,7 @@ it('takes ordinary words and rules, and the name of an import in a sentence', ()
     expect(fileProblem('a.ttl', `# owl:imports\n${word('a')}:a :says "${OWL}imports" .`)).toBeUndefined();
 });
 
+const PEN = '@prefix : <https://example.com/words#> .\n:Pen a <http://www.w3.org/2002/07/owl#Class> .\n';
 const PENS = `@prefix : <https://example.com/words#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 :Pen rdfs:label "pen" ; rdfs:comment "Writes." . # Ada
@@ -516,6 +517,20 @@ it('changes a text only in the file it was in at the revision that was read', as
     expect((await service.read('alice', id)).files).toEqual({ 'b.ttl': PENS });
     // Read again, it is the other file's that shows.
     expect((await change(2)).files).toEqual({ 'b.ttl': PENS.replace('Writes.', 'Draws.') });
+});
+
+it('adds a text only in the file the word was in at the revision that was read', async () => {
+    const { service, create, save } = world();
+    const { id } = await create('alice', { files: { 'a.ttl': PEN, 'b.ttl': PEN } });
+    await save(id, { baseRevision: 1, files: { 'a.ttl': null } });
+    const add = (part: 'label' | 'meaning', revision: number) => {
+        const iri = 'https://example.com/words#Pen';
+        return service.writeWord('alice', id, { revision, iri, [part]: { was: null, now: 'New.' } }, ['en']);
+    };
+    expect(await refusal(add('label', 1))).toBe('409 erden.word_changed');
+    expect(await refusal(add('meaning', 1))).toBe('409 erden.word_changed');
+    expect((await service.read('alice', id)).files).toEqual({ 'b.ttl': PEN });
+    expect((await add('label', 2)).files['b.ttl']).toContain('"New."@en');
 });
 
 it('changes a word for admins, in a project in use, a few times a minute, and says when it goes on', async () => {
