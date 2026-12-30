@@ -869,6 +869,18 @@ describe('sharing to a Space', () => {
         ]);
     });
 
+    it.each([
+        ['no_access', 'You can’t see all its data yourself, so we can’t say who else can.'],
+        ['shared_area', 'Some of its data is in a socio’s shared area, so we can’t say who else can read it.'],
+    ])('says why it can’t tell who reads the data (%s)', async (unknown, line) => {
+        server.audience = () => Response.json({ schema: 1, people: 12, unknown });
+        show(inSpaces(sales, reads));
+        await open();
+        await until(() => dialog()!.textContent.includes('11 people gain access'), 'the count');
+        expect(dialog()!.textContent).toContain(line);
+        expect(dialog()!.textContent).not.toContain('of them');
+    });
+
     it('picks the only Space there is, and says nobody gains access to a draft yet', async () => {
         show(inSpaces(sales, reads), { status: 'draft' });
         await open();

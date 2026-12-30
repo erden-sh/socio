@@ -4867,6 +4867,13 @@ export class DataSpace implements DataSpaceShape {
             return false;
         }
     }
+    /** Whether a person may be told who else reads a dataset (`DataSpecsShape.readersKnown`). */
+    readersKnown(userId: string, datasetId: string) {
+        if (!this.readsDataset(userId, datasetId)) {
+            return 'no_access' as const;
+        }
+        return reservedUserId(this.row(datasetId)!.ownerUserId) ? ('shared_area' as const) : ('known' as const);
+    }
     /** Stops sharing a dataset with a plugin's pages (step 15b), whether or not it is installed now. */
     async unsharePluginPage(userId: string, datasetId: string, pluginId: string) {
         const row = this.readable(userId, datasetId);
