@@ -57,6 +57,7 @@ import {
     unreadableDefinition,
 } from './definition.js';
 import { sharedBlock } from './resolve.js';
+import { AUTO_STEP } from './steps.js';
 
 type Path = Array<string | number>;
 
@@ -85,6 +86,9 @@ export type MetricComparison = (typeof METRIC_COMPARISONS)[number];
 /** A window, or the parameter that holds one. */
 const windowSlot = z.union([queryWindow, z.object({ $param: dashboardName }).strict()]);
 
+/** A step, or `auto` for one the server chooses by the window's length (`./steps.ts`). */
+const QUERY_STEPS = [...DATE_BUCKETS, AUTO_STEP] as const;
+
 /** A block's query over one metric, or over several side by side. */
 export const metricQueryForm = z
     .object({
@@ -92,7 +96,7 @@ export const metricQueryForm = z
         metrics: z.array(metricName).min(1).max(METRIC_REF_LIMITS.perQuery).optional(),
         window: windowSlot.optional(),
         compare: z.enum(METRIC_COMPARISONS).optional(),
-        bucket: z.enum(DATE_BUCKETS).optional(),
+        bucket: z.enum(QUERY_STEPS).optional(),
         /** Some of the metrics' own dimensions. */
         groupBy: z.array(z.string().min(1).max(128)).min(1).max(QUERY_SPEC_LIMITS.aggregateGroups).optional(),
         /** On the metrics' own dimensions only; a value may be a parameter. */

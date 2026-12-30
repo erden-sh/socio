@@ -221,6 +221,17 @@ export const ERDEN_PHONE = 'app.erden';
 export const erdenPhone = (key: string): Words => ({ key: `${ERDEN_PHONE}:${key}` });
 
 /**
+ * The web's dashboard blocks' namespace (`blocks`): which day a balance's past figure was recorded on, or
+ * why none was, and what the values that aren't among a field's choices are called.
+ */
+export const WEB_BLOCKS = 'blocks';
+
+/** A web dashboard block's line: `key` in WEB_BLOCKS (`recorded.on`). */
+export function webBlocks(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${WEB_BLOCKS}:${key}` } : { key: `${WEB_BLOCKS}:${key}`, values };
+}
+
+/**
  * The web's approval card's namespace (`approvals.card`): "Ada asks to create datasets" (the web's
  * `asksTo`), the decided lines, the auto review's lead-ins and the bar's words a phone's card says too.
  */

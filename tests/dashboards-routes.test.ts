@@ -18,6 +18,7 @@ import { schemaDrift } from '@socio/data/drift';
 import type {
     DashboardListResponse,
     DashboardResponse,
+    DashboardReview,
     DashboardState,
     DashboardValidation,
     DashboardVersionsResponse,
@@ -1489,6 +1490,33 @@ it('keeps the rows someone had open in a table they can’t read now, and doesn�
     }
     store(whole);
     expect((await read())!.open).toEqual({ by_kind: ['["card"]'] });
+});
+
+it('shows who may publish a dashboard what it checks and who will see it, and publishes only that', async () => {
+    const f = await fixture();
+    await f.seed(PAYMENTS);
+    const id = await makeDraft(f, gated(f.dataset.id, 'block'), f.spaceId);
+    const review = () => json<DashboardReview>(f.alice(`/dashboards/${id}/review`));
+    const seen = await review();
+    expect(seen).toEqual({
+        ...{ schema: 1, version: 1, spaceId: f.spaceId, review: expect.stringMatching(/^[\w-]{43}$/) },
+        checks: expect.arrayContaining([expect.objectContaining({ label: expect.any(String), status: 'fail' })]),
+        mustPass: expect.any(Array),
+        audience: await json(f.alice(`/dashboards/${id}/audience?as=published`)),
+    });
+    const failing = seen.checks.filter(({ status }) => status !== 'pass').map(({ name }) => name);
+    expect(seen.mustPass.some((name) => failing.includes(name))).toBe(true);
+    const publish = (body: object) => f.alice(`/dashboards/${id}/publish`, 'POST', body);
+    expect(await codeOf(publish({ baseVersion: 1, review: seen.review }), 409)).toBe('dashboards.checks_failing');
+    expect(await codeOf(publish({ review: 'something else' }), 409)).toBe('dashboards.review_changed');
+    // Only for who may change it: others don't know of a draft.
+    expect(await codeOf(f.bob(`/dashboards/${id}/review`), 404)).toBe('dashboards.not_found');
+    // Without metrics it goes live without a review too, as older clients publish it.
+    const plain = await makeDraft(f, definitionOf(f.dataset.id));
+    expect(await json(f.alice(`/dashboards/${plain}/publish`, 'POST', { baseVersion: 1 }))).toMatchObject({
+        dashboard: { status: 'published' },
+    });
+    expect(await codeOf(f.bob(`/dashboards/${plain}/review`), 404)).toBe('dashboards.not_found');
 });
 
 it('sends a check’s own form again once someone may read its data, whatever copy they kept', async () => {

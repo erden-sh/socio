@@ -50,12 +50,14 @@ import { ago } from './format';
 import { KeptLine } from './KeptLine';
 import { listPrefsSession, noteOpened } from './list-prefs';
 import { ParamBar } from './ParamBar';
+import { PublishDialog } from './PublishDialog';
 import { RangeFailedLine, type RangeFailed } from './RangeFailedLine';
 import { send } from './send';
 import { UnrecordedMetrics } from './UnrecordedMetrics';
 import './dashboards.css';
 
 import { Button } from '@/components/ui/button';
+import { DialogReturnFocus } from '@/components/ui/return-focus';
 import { Skeleton } from '@/components/ui/skeleton';
 
 /**
@@ -598,19 +600,25 @@ function OpenDashboard({ id }: { id: string }) {
             },
         );
     };
-    const publish = async () => {
-        setPublishing(true);
+    const publish = async (review?: string) => {
         setFailing(undefined);
         const path = `/dashboards/${encodeURIComponent(id)}/publish`;
-        const answer = await send<DashboardResponse>(path, 'POST', { baseVersion: loaded?.dashboard.version });
-        setPublishing(false);
+        const answer = await send<DashboardResponse>(path, 'POST', {
+            // The one on screen: when it was saved since, `review` is of another, and nothing goes live.
+            baseVersion: loaded?.dashboard.version,
+            ...(review === undefined ? {} : { review }),
+        });
         if (answer.ok) {
             postWrite(path);
             toast.success(t('dashboards:page.published'));
             load();
         } else if (answer.checks) {
             setFailing({ action: 'publish', checks: answer.checks });
-        } else if ('code' in answer.error && answer.error.code === DASHBOARD_ROUTE_CODES.conflict) {
+        } else if (
+            'code' in answer.error &&
+            (answer.error.code === DASHBOARD_ROUTE_CODES.conflict ||
+                answer.error.code === DASHBOARD_ROUTE_CODES.reviewChanged)
+        ) {
             // What they looked at isn't what is saved: the newest version, to look at before publishing it.
             toast.error(t('dashboards:move.conflict'));
             load();
@@ -741,9 +749,14 @@ function OpenDashboard({ id }: { id: string }) {
                         </Button>
                     )}
                     {dashboard.canPublish && (
-                        <Button onClick={() => void publish()} disabled={publishing}>
-                            {t('dashboards:page.publish')}
-                        </Button>
+                        <PublishButton
+                            // With checks or metrics the server answers what stops it; without, they are asked, and told who will see it.
+                            review={!!def.checks?.length || !!dashboard.metrics}
+                            id={id}
+                            asking={publishing}
+                            onAsk={setPublishing}
+                            onPublish={publish}
+                        />
                     )}
                     <DashboardMenu
                         dashboard={dashboard}
@@ -823,5 +836,47 @@ function OpenDashboard({ id }: { id: string }) {
                 />
             )}
         </WorkspacePage>
+    );
+}
+
+function PublishButton({
+    review,
+    id,
+    asking,
+    onAsk,
+    onPublish,
+}: {
+    review: boolean;
+    id: string;
+    asking: boolean;
+    onAsk: (asking: boolean) => void;
+    onPublish: (review?: string) => Promise<void>;
+}) {
+    const { t } = useTranslation(['dashboards']);
+    const button = useRef<HTMLButtonElement>(null);
+    const [busy, setBusy] = useState(false);
+    if (review) {
+        const publish = async () => {
+            setBusy(true);
+            await onPublish();
+            setBusy(false);
+        };
+        return (
+            <Button onClick={() => void publish()} disabled={busy}>
+                {t('dashboards:page.publish')}
+            </Button>
+        );
+    }
+    return (
+        <>
+            <Button ref={button} onClick={() => onAsk(true)}>
+                {t('dashboards:page.publish')}
+            </Button>
+            {asking && (
+                <DialogReturnFocus value={button.current}>
+                    <PublishDialog id={id} onClose={() => onAsk(false)} onPublish={onPublish} />
+                </DialogReturnFocus>
+            )}
+        </>
     );
 }

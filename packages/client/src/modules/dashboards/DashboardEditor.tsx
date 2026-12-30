@@ -14,7 +14,6 @@ import type { SpecProblem } from '@socio/shared/dataset-query/spec';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useErrorText } from '../../i18n/error-text';
-import { useProblemText } from '../../i18n/problem-text';
 import { api, ApiError } from '../../lib/api';
 import { useCodeEditor } from '../../lib/code-editor/use-code-editor';
 import { useCrumbTitle } from '../../shell/crumb-title';
@@ -23,6 +22,7 @@ import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { CodeEditor } from './code-editor';
 import { FailingChecks } from './FailingChecks';
+import { useProblemLine } from './problem-line';
 import { send } from './send';
 
 import { Button } from '@/components/ui/button';
@@ -55,7 +55,6 @@ const pretty = (definition: unknown) => `${JSON.stringify(definition, null, 2)}\
 export function DashboardEditor({ id }: { id?: string }) {
     const { t } = useTranslation(['dashboards']);
     const errorText = useErrorText(['dashboards']);
-    const problemWords = useProblemText('dashboards');
     const navigate = useNavigate();
     const { workspace } = useShell();
     const spaces = workspace.spaces.filter((space) => space.access === 'editor');
@@ -72,11 +71,8 @@ export function DashboardEditor({ id }: { id?: string }) {
     // Counts the texts put in from outside: each opens the code editor anew.
     const [opened, setOpened] = useState(0);
     const hint = useId();
-    /** A problem in the reader's words, for the list and for its place in the text. */
-    const say = (problem: SpecProblem) =>
-        problem.code?.includes('.')
-            ? errorText(new ApiError(problem.message, 400, problem.code, problem.params), problem.message)
-            : problemWords(problem);
+    /** For the list and for its place in the text. */
+    const say = useProblemLine();
 
     useEffect(() => {
         if (!id) {

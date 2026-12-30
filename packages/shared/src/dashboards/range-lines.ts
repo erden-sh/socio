@@ -5,7 +5,7 @@
  * a key of the web's `dashboards` namespace and its values; each app puts it
  * into words with its own `t`.
  */
-import { NAMED_WINDOWS, type QueryWindow } from '../dataset-query/spec.js';
+import { type DateBucket, NAMED_WINDOWS, type QueryWindow } from '../dataset-query/spec.js';
 import { daysText } from '../locale.js';
 
 import type { ReadDefinition } from './definition.js';
@@ -85,6 +85,10 @@ export const rangeFailedLine = (
     since: string,
 ): RangeLine =>
     line(busy ? 'range.failed-busy' : 'range.failed', { wanted: datesText(wanted), shown: datesText(shown), since });
+
+/** On a block whose step gives more points over the range chosen than it draws: what to do about it. */
+export const tooManyLine = (step: DateBucket, type: string): RangeLine =>
+    line(type === 'table' ? 'range.too-many-rows' : `range.too-many-${step}`);
 
 const ownLine = (dates: Exclude<Dates, 'range'>): RangeLine =>
     dates === 'all' || dates === 'own'

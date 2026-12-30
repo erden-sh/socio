@@ -9,7 +9,7 @@ import {
 import { salesDashboard, salesDetail, salesRun } from '@socio/shared/dashboards/definition-fixtures';
 import type { ParamValue } from '@socio/shared/dashboards/resolve';
 
-import { rangeFailedOf, rangeView } from '../../src/shell/dashboards';
+import { answerState, rangeFailedOf, rangeView } from '../../src/shell/dashboards';
 import { createDashboardReader, RUN_REUSE_MS } from '../../src/sync/dashboard-reader';
 import { type DashboardSource, DashboardSourceError } from '../../src/sync/dashboard-source';
 
@@ -35,7 +35,7 @@ const dashboard = {
 function setUp() {
     const asked: { params: Record<string, unknown>; signal: AbortSignal | undefined; settle: Settle }[] = [];
     interface Settle {
-        answer: () => Promise<void>;
+        answer: (more?: object) => Promise<void>;
         fail: (error: DashboardSourceError) => Promise<void>;
     }
     const saved: unknown[] = [];
@@ -70,13 +70,14 @@ function setUp() {
                     params,
                     signal,
                     settle: {
-                        answer: () =>
+                        answer: (more: object = {}) =>
                             settled(() =>
                                 resolve({
                                     ...salesRun,
                                     version: current.dashboard.version,
                                     params,
                                     at,
+                                    ...more,
                                 } as DashboardRunResponse),
                             ),
                         fail: (error) => settled(() => reject(error)),
@@ -138,6 +139,24 @@ describe('choosing a date range', () => {
         await asked[1]!.settle.answer();
         expect(reader.state()).toMatchObject({ params: { range: days(90) }, rangeFailed: null });
         expect(view().still).toBeNull();
+        reader.close();
+    });
+
+    it('stays where a chart alone has too many days for it, and says so on that chart', async () => {
+        const { reader, asked, checked } = await opened();
+        reader.choose('range', days(900));
+        const by_month = { status: 'error', code: 'dataspace.spec_too_many_buckets', step: 'day' };
+        await asked[1]!.settle.answer({ blocks: { ...salesRun.blocks, by_month } });
+        const { run, rangeFailed, params } = reader.state();
+        expect([checked(), params.range, rangeFailed]).toEqual([['last_900_day'], days(900), null]);
+        expect(answerState(run!.blocks.by_month, true, 'bar')).toEqual({
+            kind: 'error',
+            line: { key: 'dashboards:range.too-many-day' },
+        });
+        expect(answerState(run!.blocks.by_region, true, 'table')).toBeNull();
+        // One from an older server keeps the words it had.
+        const older = answerState({ ...by_month, step: undefined } as never, true, 'bar');
+        expect(older).toEqual({ kind: 'error', line: { key: 'app.dashboards:run.too-many-buckets' } });
         reader.close();
     });
 
