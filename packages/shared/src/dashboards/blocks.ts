@@ -10,9 +10,17 @@ import { dateTimeFormat, numberFormat, daysText } from '../locale.js';
 
 import { recordedDay, sampledOn, usesDay } from './recorded-notes.js';
 
-/** A figure as a number: numbers only; anything else is no figure. */
-export const figure = (value: SpecCell | undefined): number | null =>
-    typeof value === 'number' && Number.isFinite(value) ? value : null;
+/** A whole number past 2^53, which a result gives as its digits: a number in JSON would lose the last ones. */
+const isPastSafe = (value: string) => /^-?[1-9]\d{15,}$/.test(value) && !Number.isSafeInteger(Number(value));
+
+/**
+ * A figure as a number, the nearest one for a whole number past 2^53, which is closer than `formatFigure`
+ * shows. Anything else is no figure.
+ */
+export const figure = (value: SpecCell | undefined): number | null => {
+    const number = typeof value === 'string' && isPastSafe(value) ? Number(value) : value;
+    return typeof number === 'number' && Number.isFinite(number) ? number : null;
+};
 
 /** The column a result names `name`, if it has one. */
 export const columnOf = (result: Pick<SpecResult, 'columns'>, name: string) =>
@@ -298,7 +306,8 @@ export function cellText(
     if (column?.kind === 'checkbox' && value !== undefined && (value !== null || column.role === 'field')) {
         return isChecked(value) ? yes : no;
     }
-    const amount = figure(value);
+    // A field's own long number, such as an order's, is no amount: it stays its digits.
+    const amount = typeof value === 'string' && column?.role !== 'measure' ? null : figure(value);
     return amount !== null
         ? formatFigure(amount, column)
         : value === null || value === undefined

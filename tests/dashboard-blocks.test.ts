@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest';
 import {
     chartX,
     bucketLabel,
+    cellText,
     change,
     chartModel,
     chartNote,
+    figure,
     formatFigure,
     type FigureColumn,
     rowPartial,
@@ -15,7 +17,7 @@ import {
 import { revenueByWeek, salesByMonth, salesTiles } from '@socio/shared/dashboards/fixtures';
 import { BLOCK_STEPS, PAGE_STEPS, niceTicks } from '@socio/shared/dashboards/scale';
 import { bucketCuts, bucketsOf } from '@socio/shared/dataset-query/dates';
-import type { BucketCut } from '@socio/shared/dataset-query/result';
+import type { BucketCut, SpecColumn } from '@socio/shared/dataset-query/result';
 import type { DateBucket } from '@socio/shared/dataset-query/spec';
 
 // The headless half of dashboard blocks (CB-452): figures, changes, chart
@@ -81,6 +83,30 @@ describe('figures', () => {
         expect(tileFigure(salesTiles, 'net')).toBe(1_418_240);
         expect(tileFigure({ totals: null, rows: [{ values: { n: 3 } }] }, 'n')).toBe(3);
         expect(tileFigure({ totals: null, rows: [] }, 'n')).toBeNull();
+    });
+
+    it('reads a whole number past 2^53, which comes as its digits, as the nearest number', () => {
+        expect(figure('9007199254740993')).toBe(9_007_199_254_740_992);
+        expect(figure('-9007199254740993')).toBe(-9_007_199_254_740_992);
+        expect(tileFigure({ totals: { n: '9007199254740993' }, rows: [] }, 'n')).toBe(9_007_199_254_740_992);
+        // Any other text is no figure: a day, a code, a number a cell holds as text.
+        for (const text of ['', '12', '2026-11-01', '09007199254740993', '1e20', '9007199254740993.5', 'West']) {
+            expect(figure(text), text).toBeNull();
+        }
+        const columns = [
+            { name: 'net', role: 'measure', kind: 'currency', currency: 'USD', minorUnits: true },
+            { name: 'order', role: 'field', kind: 'number' },
+        ] as SpecColumn[];
+        const text = (name: string) => cellText({ columns }, '9007199254740993', name, { yes: 'yes', no: 'no' });
+        expect(text('net')).toBe('$90,071,992,547,410');
+        // An order's number isn't an amount: it stays its digits.
+        expect(text('order')).toBe('9007199254740993');
+        const rows = [{ values: { order: 'a', net: '9007199254740993' } }];
+        const { series } = chartModel({ columns, rows } as never, {
+            x: 'order',
+            series: [{ column: 'net', label: 'Net' }],
+        });
+        expect(series[0]!.values).toEqual([9_007_199_254_740_992]);
     });
 
     it('reads a change against which way is good', () => {

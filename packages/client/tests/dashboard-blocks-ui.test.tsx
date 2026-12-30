@@ -940,6 +940,16 @@ describe('tiles', () => {
         expect(host.querySelector('.tile-delta')!.getAttribute('data-tone')).toBe('bad');
     });
 
+    it('shows a whole number past 2^53, which comes as its digits, and how it changed', () => {
+        const columns = [{ name: 'net', role: 'measure' as const, kind: 'number' as const }];
+        const totals = { net: '9907199254740993', before: 9_007_199_254_740_991 };
+        const view = render(
+            <StatTile label="Rows" result={result(columns, [], { totals })} measure="net" comparison="before" />,
+        );
+        expect(view.querySelector('.tile-value')!.textContent).toBe('9910T');
+        expect(view.querySelector('.tile-line')!.textContent).toBe('Up10.0%');
+    });
+
     it('reads a percent’s change in points, and marks partial, unverified and checked figures with words', () => {
         const view = render(
             <StatTile
