@@ -1025,6 +1025,108 @@ describe('where others see it', () => {
     });
 });
 
+it('tells who may change a dashboard of a newer version, until they keep theirs', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    const saved = await create(f, sales());
+    goLive(f, saved);
+    const { id } = saved.dashboard;
+    const told = async (who: string) => {
+        const { answer } = await f.dashboards.read(who, id);
+        const { names } = (await shown(f, answer, who)).metrics!;
+        const { newer } = await f.dashboards.written(who, answer.dashboard);
+        return [(names.gross_sales as { newer?: unknown }).newer, newer];
+    };
+    const keep = (who: string, versions: Record<string, number>) =>
+        f.dashboards.keepVersions(who, id, { keep: versions });
+    /** Version `version`, over the one before; each save and each publish is a revision. */
+    const publish = async (version: number, exclude: Json[]) => {
+        const revision = 2 * version - 1;
+        await f.service.save('alice', 'gross_sales', {
+            ...{ version: version - 1, baseRevision: revision - 1 },
+            definition: flow(f.sales, 'gross_sales', { exclude }),
+        });
+        await f.service.publish('alice', 'gross_sales', { version, baseRevision: revision });
+    };
+    const leave = (label: string, value: string) => ({ label, when: { field: 'region', op: 'is', value } });
+    expect(await told('alice')).toEqual([undefined, {}]);
+    await publish(2, [leave('North', 'north')]);
+    // Anyone who may change it, and nobody who only opens it.
+    expect(await told('alice')).toEqual([{ version: 2 }, { gross_sales: 2 }]);
+    expect(await told('bob')).toEqual(await told('alice'));
+    f.editors.delete('bob');
+    expect(await told('bob')).toEqual([undefined, {}]);
+    await expect(keep('bob', { gross_sales: 2 })).rejects.toMatchObject({ status: 403 });
+    f.editors.add('bob');
+
+    // One not published yet can't be kept away, nor one of a metric it doesn't use.
+    await keep('alice', { gross_sales: 3 });
+    await keep('alice', { refunds: 1 });
+    expect(await told('alice')).toEqual([{ version: 2 }, { gross_sales: 2 }]);
+    // For the person alone, beside what they last chose; a socio still says it when asked.
+    await f.dashboards.saveState('alice', id, { open: {} });
+    const answered = await keep('alice', { gross_sales: 2 });
+    expect(JSON.stringify(answered.state)).not.toContain('2');
+    expect(await told('alice')).toEqual([{ version: 2, kept: true }, { gross_sales: 2 }]);
+    expect(await told('bob')).toEqual([{ version: 2 }, { gross_sales: 2 }]);
+
+    // A release before this one saves the state without knowing the column, and it stays.
+    f.db
+        .prepare(
+            `INSERT INTO dashboard_state(dashboardId, userId, parameters, open, updatedAt) VALUES (?, 'alice', '{}', '{"t":["1"]}', 5)
+         ON CONFLICT(dashboardId, userId) DO UPDATE SET open=excluded.open, updatedAt=excluded.updatedAt`,
+        )
+        .run(id);
+    expect((await told('alice'))[0]).toEqual({ version: 2, kept: true });
+
+    await publish(3, [leave('South', 'south')]);
+    expect(await told('alice')).toEqual([{ version: 3 }, { gross_sales: 3 }]);
+    // One tab's late answer to version 2 doesn't undo another's to version 3.
+    await keep('alice', { gross_sales: 3 });
+    await keep('alice', { gross_sales: 2 });
+    expect((await told('alice'))[0]).toEqual({ version: 3, kept: true });
+    // Who can't read its data isn't told, though they may change the dashboard.
+    await f.share(f.sales, false);
+    expect((await told('bob'))[0]).toBeUndefined();
+    // Nothing may move to one that is archived.
+    await f.service.archive('alice', 'gross_sales', { baseRevision: 6 });
+    expect(await told('alice')).toEqual([undefined, {}]);
+});
+
+it('tells of a newer version by who reads that one’s data, whichever the dashboard’s own is over', async () => {
+    const f = await fixture();
+    // Bob reads the sales and not the ledger.
+    const all = (dataset: string) => flow(dataset, 'net_sales', { exclude: undefined });
+    await published(f, flow(f.ledger));
+    await published(f, all(f.sales));
+    const names = { gross_sales: { version: 1 }, net_sales: { version: 1 } };
+    const blocks = { a: tiles(month, 'gross_sales'), b: tiles({ ...month, metric: 'net_sales' }, 'net_sales') };
+    const saved = await create(f, dashboard(blocks, { metrics: names }));
+    goLive(f, saved);
+    const move = async (metric: string, definition: Json) => {
+        await f.service.save('alice', metric, { version: 1, baseRevision: 2, definition });
+        await f.service.publish('alice', metric, { version: 2, baseRevision: 3 });
+    };
+    await move('gross_sales', flow(f.sales));
+    await move('net_sales', all(f.ledger));
+    const { id } = saved.dashboard;
+    const newerTo = async (who: string) => {
+        const { answer } = await f.dashboards.read(who, id);
+        const told = (await shown(f, answer, who)).metrics!.names as Record<string, { newer?: unknown }>;
+        return Object.entries(told).map(([name, { newer }]) => [name, newer]);
+    };
+    expect(await newerTo('alice')).toEqual([
+        ['gross_sales', { version: 2 }],
+        ['net_sales', { version: 2 }],
+    ]);
+    expect(await newerTo('bob')).toEqual([
+        ['gross_sales', { version: 2 }],
+        ['net_sales', undefined],
+    ]);
+    await f.dashboards.keepVersions('bob', id, { keep: { gross_sales: 2, net_sales: 2 } });
+    expect((await newerTo('bob'))[0]).toEqual(['gross_sales', { version: 2, kept: true }]);
+});
+
 it('stores what was sent, and nothing more for a dashboard without metrics than the release before takes', async () => {
     const f = await fixture();
     await published(f, flow(f.sales));
@@ -1551,7 +1653,7 @@ describe('someone who can open it but not read its metrics’ data', () => {
         const { answer } = await f.dashboards.read('bob', f.id);
         const seen = await f.dashboards.shown('bob', answer.dashboard, false);
         const whole = await f.dashboards.shown('bob', answer.dashboard, true);
-        const written = await f.dashboards.written('bob', answer.dashboard);
+        const { definition: written } = await f.dashboards.written('bob', answer.dashboard);
         for (const form of [seen.definition, whole.definition, written]) {
             expect(names(form)).toEqual(['dates', 'between']);
         }
@@ -1588,7 +1690,7 @@ describe('someone who can open it but not read its metrics’ data', () => {
         const told = [
             await f.dashboards.shown('bob', it, false),
             await f.dashboards.shown('bob', it, true),
-            await f.dashboards.written('bob', it),
+            (await f.dashboards.written('bob', it)).definition,
             await f.dashboards.run('bob', f.id, {}).catch((error: unknown) => String(error)),
         ];
         expect(JSON.stringify(told)).not.toMatch(/internal_west_code|region/);

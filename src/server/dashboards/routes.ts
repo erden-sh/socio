@@ -20,6 +20,7 @@ import {
     dashboardDetailBody,
     dashboardRunBody,
     dashboardStateBody,
+    keepVersionsBody,
     moveDashboardBody,
     publishDashboardBody,
     shareDashboardBody,
@@ -267,6 +268,15 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
         limit,
         answer(async (c, userId) =>
             service.run(userId, c.req.param('id')!, await body(c, dashboardRunBody), c.req.raw.signal, dated(c)),
+        ),
+    );
+    // Not there without metrics.
+    app.put(
+        '/dashboards/:id/newer',
+        requireFlag(flags, 'metrics'),
+        limit,
+        answer(async (c, userId) =>
+            sentIn(c, await service.keepVersions(userId, c.req.param('id')!, await body(c, keepVersionsBody))),
         ),
     );
     // Not there without metrics, as its icon isn't.
