@@ -241,7 +241,7 @@ function sectionsOf(
     return [...(value === null ? [] : [own]), ...parts, ...(rest.length ? [shared] : [])];
 }
 
-/** What someone who can't read the data sees of its definition: the version, and of a ratio what it divides. */
+/** What someone who can't read the data sees of its definition: the version, and a ratio's parts where the server names them. */
 function outline(
     { version, parts = [] }: Pick<DashboardMetricInfo, 'version' | 'parts'>,
     names: Readonly<Record<string, string>>,
@@ -306,11 +306,13 @@ export function explainView(
     const result = response?.answer;
     if (result?.status === 'no_access' || (response === undefined && !known.reads)) {
         const name = names[ownerUserId];
+        // Parts only as the server gives them to someone without access, never those from before it was lost.
+        const parts = known.reads ? [] : known.parts;
         return {
             ...base,
             ...{ value: null, none: null, under: [], state: 'done' },
             noAccess: name ? explain('no-data-owner', { name }) : explain('no-data'),
-            sections: outline({ ...known, version: words.version }, names, ownerUserId),
+            sections: outline({ version: words.version, ...(parts ? { parts } : {}) }, names, ownerUserId),
         };
     }
     const shown = shownFigure(state, asked);
