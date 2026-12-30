@@ -218,11 +218,14 @@ it('an icon alone stays round beside words of any height, and as it was below th
     expect(className).toContain('rounded-full');
 });
 
-it('a busy button’s spinner takes about the room of its icon', () => {
-    const size = () =>
-        draw(h(Button, { label: 'Add', busy: true, onPress: () => {} })).findByType('ActivityIndicator' as never).props
-            .size as string;
-    expect(size()).toBe('small');
-    phone.fontScale = 3.1;
-    expect(size()).toBe('large');
+it('a busy button’s spinner grows with its icon, beside words and alone', () => {
+    const sizes = (props: object = {}) =>
+        [1, 1.35, 1.5, 2, 3.1].map((fontScale) => {
+            phone.fontScale = fontScale;
+            return draw(h(Button, { label: 'Add', busy: true, onPress: () => {}, ...props })).findByType(
+                'ActivityIndicator' as never,
+            ).props.size as string;
+        });
+    expect(sizes()).toEqual(['small', 'small', 'small', 'large', 'large']);
+    expect(sizes({ icon: 'x', iconOnly: true })).toEqual(['small', 'small', 'large', 'large', 'large']);
 });

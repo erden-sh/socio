@@ -88,6 +88,8 @@ export function Button({
     const limit = use(ButtonTextLimit);
     const radius = usePillRadius('button', 9, limit);
     const iconSize = usePillIcon(16, { limit, alone: iconOnly === true });
+    // The system's spinner has two sizes, about 20 and 36 points: the large one fits the circle too.
+    const spinner = iconSize > (iconOnly ? 16 : 24) ? 'large' : 'small';
     // Round beside words of any height, which would stretch it: from the accessibility text sizes on.
     const circle = radius && { width: MIN_HEIGHT, height: MIN_HEIGHT };
     // The fill and the words: iOS's gray fill and Increase Contrast's accents (native-colors.ts).
@@ -124,7 +126,7 @@ export function Button({
             ]}
         >
             {busy ? (
-                <ActivityIndicator size={iconSize > 24 ? 'large' : 'small'} color={words} />
+                <ActivityIndicator size={spinner} color={words} />
             ) : icon === undefined ? null : (
                 <AppSymbol name={icon} size={iconSize} weight="semibold" color={{ value: words }} />
             )}
