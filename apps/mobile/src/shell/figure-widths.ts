@@ -1,6 +1,6 @@
 /**
  * How much room a dashboard's figures need at the reader's text size, so that none is ever broken over
- * two lines ("$29 / 3,2 / 65" reads as other numbers): tiles go one below the other until they fit.
+ * two lines ("$29 / 3,2 / 65" reads as other numbers): tiles go one below the other and a table's columns widen until they fit.
  * An estimate, a little generous; what is still too long shrinks (`FIGURE_FITS`).
  */
 import { stacksAccessory } from '../ui/type-scale';
@@ -24,6 +24,12 @@ function share(character: string): number {
 /** How wide `text` is on one line at `size` points. */
 export const textWidth = (text: string, size: number): number =>
     Math.ceil([...text].reduce((sum, character) => sum + share(character), 0) * size);
+/** The width under which one of its words would break. */
+export const wordWidth = (text: string, size: number): number =>
+    Math.max(0, ...text.split(/\s+/).map((word) => textWidth(word, size)));
+
+/** Whether a value is a figure, which stays on one line; words may take more. */
+export const isFigure = (text: string): boolean => /\d/.test(text);
 /** A figure's text: one line, smaller where the whole width isn't enough, never cut. */
 export const FIGURE_FITS = { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.25 } as const;
 

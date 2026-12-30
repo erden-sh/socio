@@ -49,6 +49,7 @@ import {
     TABLE_FIGURE_MIN,
     TABLE_GAP,
     TABLE_LABEL_MIN,
+    TABLE_SHADE,
     tableLayout,
     tileChange,
     type BlockView,
@@ -852,8 +853,10 @@ describe('a window setting with no choices', () => {
 });
 
 describe('a table’s columns on a phone (CB-452)', () => {
+    const short = { label: 80, figure: 60, fontScale: 1 };
+
     it('shares out the space when every column fits, with no scroll', () => {
-        const layout = tableLayout(400, 2);
+        const layout = tableLayout(400, 2, short);
         expect(layout.scrolls).toBe(false);
         expect(layout.width).toBe(400);
         expect(layout.label).toBeGreaterThanOrEqual(TABLE_LABEL_MIN);
@@ -863,15 +866,41 @@ describe('a table’s columns on a phone (CB-452)', () => {
 
     it('fits two figure columns in a 390-point phone’s card, with no scroll (#349)', () => {
         // 390 points less the screen's and the card's padding.
-        expect(tableLayout(323, 2).scrolls).toBe(false);
+        expect(tableLayout(323, 2, short).scrolls).toBe(false);
     });
 
-    it('keeps every column usable past the screen, and scrolls sideways', () => {
-        for (const columns of [6, 20]) {
-            const layout = tableLayout(360, columns);
-            expect(layout).toMatchObject({ label: TABLE_LABEL_MIN, figure: TABLE_FIGURE_MIN, scrolls: true });
-            expect(layout.width).toBe(TABLE_LABEL_MIN + columns * (TABLE_FIGURE_MIN + TABLE_GAP));
+    it.each([
+        ['at the default size', 309, 1, short, false],
+        ['with a longer figure', 309, 1, { ...short, figure: 130 }, false],
+        ['at larger text', 324, 1.3, { label: 140, figure: 110 }, false],
+        ['with a figure too long to stand beside a name', 309, 1.3, { label: 140, figure: 190 }, true],
+        ['at the largest text', 309, 3.1, { label: 230, figure: 280 }, true],
+        ['with a figure wider than the card', 309, 3.1, { label: 230, figure: 700 }, true],
+    ])('cuts no figure wherever a scroll comes to rest, %s', (_, available, fontScale, need, stacked) => {
+        for (const columns of [4, 6, 20]) {
+            const layout = tableLayout(available, columns, { ...need, fontScale });
+            expect(layout).toMatchObject({ scrolls: true, stacked });
+            const { figure, stops, width } = layout;
+            const start = stacked ? 0 : layout.label + TABLE_GAP;
+            expect(figure).toBeGreaterThanOrEqual(Math.min(need.figure, available - TABLE_SHADE));
+            // The last stop is the end, and each has whole columns between the names and the shade.
+            expect(stops.at(-1)! + available).toBeCloseTo(width);
+            for (const stop of stops) {
+                const edges = Array.from({ length: columns }, (__, i) => start + i * (figure + TABLE_GAP) - stop);
+                const seen = edges.filter((left) => left + figure > start + 0.01 && left < available - TABLE_SHADE);
+                expect(seen.length).toBeGreaterThan(0);
+                for (const left of seen) {
+                    expect(left).toBeGreaterThan(start - 0.01);
+                    expect(left + figure).toBeLessThan(available - TABLE_SHADE + 0.01);
+                }
+            }
         }
+    });
+
+    it('puts the names over the figures at large text, without a scroll when those fit', () => {
+        const layout = tableLayout(326, 2, { label: 200, figure: 150, fontScale: 2 });
+        expect(layout).toMatchObject({ stacked: true, label: 326, width: 326, scrolls: false });
+        expect(2 * layout.figure + TABLE_GAP).toBeCloseTo(326);
     });
 });
 
