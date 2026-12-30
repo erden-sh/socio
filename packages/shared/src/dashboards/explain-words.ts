@@ -1,0 +1,189 @@
+/**
+ * What "How it's worked out" says beside its arithmetic (`explain-lines.ts`): when a
+ * balance's past figure was recorded, which rows lack an amount, and what the block narrows
+ * it to. As keys of the web's words with their namespace and what fills them, so web and
+ * phone say the same.
+ */
+import { addDays, todayIn } from '../dataset-query/dates.js';
+import type { FilterNode } from '../dataset-query/spec.js';
+import { dateTimeFormat, listFormat } from '../locale.js';
+import type { MetricUnit } from '../metrics/units.js';
+
+import { formatFigure } from './blocks.js';
+import { figureLines, measureLabel, unitColumn } from './explain-lines.js';
+import type { ExplainedFigure, ExplainedRead, ExplainedRecorded } from './explain.js';
+import { daysBetween, notSampledText, recordedDay, zoneName, type RecordedText } from './recorded-notes.js';
+
+export interface ExplainText {
+    /** `namespace:key`. */
+    key: string;
+    values?: Record<string, string | number | ExplainText | (string | ExplainText)[]>;
+}
+const say = (key: string, values?: ExplainText['values']): ExplainText => ({
+    key: `dashboards:explain.${key}`,
+    ...(values ? { values } : {}),
+});
+
+/** A block's note on its recorded figures, in the blocks' words. */
+function blockText({ key, values }: RecordedText): ExplainText {
+    const part = (value: string | RecordedText) => (typeof value === 'object' ? blockText(value) : value);
+    return {
+        key: `blocks:recorded.${key}`,
+        values: Object.fromEntries(
+            Object.entries(values).map(([name, value]) => [
+                name,
+                Array.isArray(value) ? value.map(part) : typeof value === 'object' ? blockText(value) : value,
+            ]),
+        ),
+    };
+}
+
+/** The same where there is no figure at all: its reason starts with that. */
+function aloneText(text: RecordedText): ExplainText {
+    const { key, values } = text;
+    switch (key) {
+        case 'with-last':
+            return {
+                key: 'blocks:recorded.with-last',
+                values: { day: values.day as string, reason: aloneText(values.reason as RecordedText) },
+            };
+        case 'end':
+            return say('recorded.none-end', { period: values.period as string });
+        case 'end-period':
+            return say('recorded.none-end-period');
+        default:
+            return blockText(text);
+    }
+}
+
+/**
+ * Whether two figures are the same: they read the same, and whole amounts are equal. Sums of
+ * fractions may differ in their last digits by the order they were added in, never in what is shown.
+ */
+export const sameFigure = (a: number | null | undefined, b: number | null, unit: MetricUnit): boolean =>
+    a === b ||
+    (typeof a === 'number' &&
+        b !== null &&
+        !(Number.isInteger(a) && Number.isInteger(b)) &&
+        Math.abs(a - b) <= 1e-12 * Math.max(Math.abs(a), Math.abs(b)) &&
+        formatFigure(a, unitColumn(unit)) === formatFigure(b, unitColumn(unit)));
+
+/** Whether a part is one sum or count, which a ratio's own arithmetic says all of. */
+export function isPlainRead(read: ExplainedRead): boolean {
+    const { lines, adds, formula } = figureLines(read);
+    return lines.length === 1 && !adds && !formula;
+}
+
+type Taken = Extract<ExplainedRecorded, { day: string }>;
+/** Today where a figure's levels are recorded. */
+const todayOf = ({ at, timeZone, recordedZone = timeZone }: ExplainedFigure) => todayIn(recordedZone, at);
+const whenOf = ({ day, takenAt, timeZone }: Taken, today: string) => ({
+    day: recordedDay(day, today),
+    // Its day is one of that zone, whatever the workspace's is by now.
+    time: dateTimeFormat({ timeStyle: 'short', timeZone }).format(takenAt),
+});
+/** `split`: what its block's one split is called. */
+const whyOf = (
+    { notSampled }: Extract<ExplainedRecorded, { notSampled: unknown }>,
+    figure: ExplainedFigure,
+    split: string | undefined,
+) => {
+    const { range } = figure;
+    return notSampledText(notSampled, {
+        today: todayOf(figure),
+        ...(split === undefined ? {} : { split }),
+        ...(range ? { range: { from: range.from.slice(0, 10), to: range.to.slice(0, 10) } } : {}),
+    });
+};
+
+/** Why there is no figure. */
+export function noFigureText(figure: ExplainedFigure, split?: string): ExplainText {
+    const missing = figure.reads.find(({ recorded }) => recorded && 'notSampled' in recorded)?.recorded;
+    return figure.empty === 'not_sampled' && missing && 'notSampled' in missing
+        ? aloneText(whyOf(missing, figure, split))
+        : say(`empty.${figure.empty ?? 'unknown'}`);
+}
+
+/** Under a level's past figure: when it was recorded, the days since that weren't, and whose days they are. */
+export function recordedTexts(figure: ExplainedFigure): ExplainText[] {
+    const { reads, range, timeZone, recordedZone, value } = figure;
+    const today = todayOf(figure);
+    const [read] = reads;
+    const recorded = reads.length === 1 ? read!.recorded : undefined;
+    const taken = recorded && 'day' in recorded ? recorded : undefined;
+    const end = range?.to.slice(0, 10);
+    return [
+        ...(taken ? [say('recorded.on', { ...whenOf(taken, today), version: read!.version })] : []),
+        ...(taken && value !== null && end !== undefined && taken.day < end
+            ? [say('recorded.gap', { ...daysBetween({ from: addDays(taken.day, 1), to: end }, today) })]
+            : []),
+        ...(recordedZone !== undefined && recordedZone !== timeZone
+            ? [blockText({ key: 'zone', values: { zone: zoneName(recordedZone, today) } })]
+            : []),
+    ];
+}
+
+/** A ratio's part that is a recorded level, in place of its arithmetic; undefined for any other part. */
+export function recordedPartText(
+    figure: ExplainedFigure,
+    { recorded, value, unit, empty }: ExplainedRead,
+    split?: string,
+): ExplainText | undefined {
+    if (!recorded) {
+        return undefined;
+    }
+    if ('notSampled' in recorded) {
+        return blockText(whyOf(recorded, figure, split));
+    }
+    return value === null
+        ? say(`empty.${empty ?? 'unknown'}`)
+        : say('recorded.part', {
+              ...whenOf(recorded, todayOf(figure)),
+              value: formatFigure(Number(value), unitColumn(unit)),
+          });
+}
+
+/**
+ * The rows whose amounts are empty: under the arithmetic whose counts leave them out, or under the
+ * reason there is no figure. `of`: those of these parts alone. `inside`: under the part's own heading.
+ */
+export function lackingTexts(
+    { missing, reads, amountsUnchecked }: ExplainedFigure,
+    of: readonly ExplainedRead[] = reads,
+    inside = false,
+): ExplainText[] {
+    // By measure, since one row may lack the amounts of several.
+    const lacks = new Map(
+        (missing ?? []).flatMap(({ metric, measure, rows }) => {
+            const read = of.find((one) => one.metric === metric);
+            if (!read) {
+                return [];
+            }
+            const own = measureLabel(measure);
+            // As the ratio's arithmetic names it: a part of one line by the part's own name.
+            const label = reads.length < 2 || inside ? own : isPlainRead(read) ? read.label : `${read.label}, ${own}`;
+            return [[`${metric} ${measure}`, say('missing', { label, count: rows })] as const];
+        }),
+    );
+    return [...lacks.values(), ...(amountsUnchecked && !inside ? [say('unchecked')] : [])];
+}
+
+/** The conditions a block adds, in the words the dataset views use for theirs. `opText`: an operator's. */
+export function filterText(filter: FilterNode, opText: (op: string) => string): string {
+    const valueText = (value: unknown): string =>
+        Array.isArray(value)
+            ? listFormat({ type: 'unit' }).format(value.map(valueText))
+            : typeof value === 'object' && value !== null
+              ? JSON.stringify(value)
+              : String(value);
+    const text = (node: FilterNode, inside = false): string => {
+        if ('field' in node) {
+            const op = opText(node.op);
+            return node.value === undefined ? `${node.field} ${op}` : `${node.field} ${op} ${valueText(node.value)}`;
+        }
+        const members = ('all' in node ? node.all : node.any).map((member) => text(member, true));
+        const joined = listFormat({ type: 'all' in node ? 'conjunction' : 'disjunction' }).format(members);
+        return inside && members.length > 1 ? `(${joined})` : joined;
+    };
+    return text(filter);
+}

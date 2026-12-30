@@ -1,0 +1,190 @@
+import { expect, it } from 'vitest';
+
+import {
+    DASHBOARD_ROUTE_CODES,
+    type BlockAnswer,
+    type DashboardResponse,
+    type DashboardRunResponse,
+} from '@socio/shared/dashboards/api';
+import type { DashboardExplainBody, DashboardExplainResponse } from '@socio/shared/dashboards/explain';
+
+import { createDashboardReader } from '../../src/sync/dashboard-reader';
+import { createLiveDashboardSource, type DashboardSource, DashboardSourceError } from '../../src/sync/dashboard-source';
+
+// What the phone asks to say how a figure is worked out, and what the answer does to the dashboard behind it.
+
+const definition = {
+    ...{ schema: 1, title: 'Acme', sources: { s: { dataset: 'd1', table: 'orders' } } },
+    parameters: [
+        {
+            kind: 'choice',
+            name: 'basis',
+            label: 'Basis',
+            choices: [
+                { value: 'due', label: 'Due' },
+                { value: 'paid', label: 'Paid' },
+            ],
+            default: 'due',
+        },
+    ],
+    layout: { rows: [{ blocks: ['kpis'] }] },
+    blocks: {
+        kpis: {
+            ...{ type: 'tiles', title: 'Figures', tiles: [{ measure: 'open', label: 'Open' }] },
+            query: { source: 's', measures: [{ name: 'open', op: 'count' }] },
+        },
+    },
+};
+const unit = { unit: 'number' as const };
+const signal = () => new AbortController().signal;
+
+async function world(shown: number | null = 412) {
+    /** What the server has now. */
+    const now = {
+        version: 1,
+        value: shown,
+        access: true,
+        refuse: null as DashboardSourceError | null,
+        gone: null as DashboardSourceError | null,
+    };
+    const calls = {
+        read: 0,
+        run: [] as { fresh?: boolean }[],
+        explain: [] as DashboardExplainBody[],
+        names: [] as string[][],
+    };
+    const source = {
+        read: async () => {
+            calls.read += 1;
+            if (now.gone) {
+                throw now.gone;
+            }
+            const dashboard = { id: 'db1', title: 'Acme', spaceId: null, version: now.version, definition };
+            return {
+                status: 'fresh',
+                tag: null,
+                response: { schema: 1, dashboard, state: null } as unknown as DashboardResponse,
+            };
+        },
+        run: async (_id: string, body: { fresh?: boolean; params: object }) => {
+            calls.run.push(body);
+            const result = {
+                columns: [{ name: 'open', kind: 'number', role: 'measure' }],
+                rows: [],
+                totals: { open: now.value },
+            };
+            const kpis = now.access ? { status: 'ok', result } : { status: 'no_access', source: 's' };
+            return {
+                ...{ schema: 1, version: now.version, params: body.params, timeZone: 'UTC', checks: [], at: 1 },
+                blocks: { kpis: kpis as unknown as BlockAnswer },
+            } as unknown as DashboardRunResponse;
+        },
+        explain: async (_id: string, body: DashboardExplainBody) => {
+            calls.explain.push(body);
+            if (now.refuse) {
+                throw now.refuse;
+            }
+            const answer = now.access ? { status: 'ok', value: now.value } : { status: 'no_access', source: 's' };
+            return { schema: 1, version: now.version, metric: { unit }, answer } as unknown as DashboardExplainResponse;
+        },
+        names: async (ids: string[]) => {
+            calls.names.push(ids);
+            return { ada: 'Ada' };
+        },
+        saveState: async () => {},
+    } as unknown as DashboardSource;
+    const reader = createDashboardReader({ source, copies: null, id: 'db1' });
+    await reader.open();
+    /** Once what an answer set off is done. */
+    const settled = async () => {
+        do {
+            await new Promise((done) => setTimeout(done, 0));
+        } while (reader.state().reading);
+    };
+    return { now, calls, reader, settled };
+}
+
+it('asks with the settings that show, and leaves the dashboard alone while the figure is the same', async () => {
+    const { calls, reader, settled } = await world();
+    const answer = await reader.explain('kpis', 'open', signal());
+    await settled();
+    expect(answer).toMatchObject({ status: 'ready', changed: false });
+    expect(calls.explain).toEqual([{ block: 'kpis', metric: 'open', params: { basis: 'due' } }]);
+    expect([calls.read, calls.run.length]).toEqual([1, 1]);
+});
+
+it('reads the figures again, past the server’s cache, when that figure is another by now', async () => {
+    const { now, calls, reader, settled } = await world();
+    now.value = 415;
+    expect(await reader.explain('kpis', 'open', signal())).toMatchObject({ status: 'ready', changed: true });
+    await settled();
+    expect(calls.run).toMatchObject([{}, { fresh: true, params: { basis: 'due' } }]);
+    expect(reader.state().run!.blocks.kpis).toMatchObject({ result: { totals: { open: 415 } } });
+});
+
+it('takes a figure off the screen once its data isn’t the person’s any more', async () => {
+    const { now, reader, settled } = await world();
+    now.access = false;
+    await reader.explain('kpis', 'open', signal());
+    await settled();
+    expect(reader.state().run!.blocks.kpis).toMatchObject({ status: 'no_access' });
+});
+
+it('loads a version saved since, once', async () => {
+    const { now, calls, reader, settled } = await world();
+    now.version = 2;
+    now.value = 9;
+    expect(await reader.explain('kpis', 'open', signal())).toMatchObject({ status: 'ready', changed: false });
+    await settled();
+    expect(reader.state().run!.version).toBe(2);
+    expect([calls.read, calls.run.length]).toEqual([2, 2]);
+});
+
+it('loses the dashboard only when reading it says so, not with a figure that is refused', async () => {
+    const { now, reader, settled } = await world();
+    // A server without metrics, or from before it could say, answers as if nothing were there.
+    now.refuse = new DashboardSourceError('refused', 'gone', 404, DASHBOARD_ROUTE_CODES.flagsUnavailable);
+    expect(await reader.explain('kpis', 'open', signal())).toMatchObject({ status: 'failed' });
+    await settled();
+    expect(reader.state()).toMatchObject({ refused: null, run: { version: 1 } });
+    now.gone = new DashboardSourceError('refused', 'gone', 404, DASHBOARD_ROUTE_CODES.notFound);
+    await reader.explain('kpis', 'open', signal());
+    await settled();
+    expect(reader.state()).toMatchObject({ refused: { code: DASHBOARD_ROUTE_CODES.notFound }, run: null });
+});
+
+it('drops an answer to a sheet that closed', async () => {
+    const { now, calls, reader, settled } = await world();
+    const closed = new AbortController();
+    now.value = 1;
+    const answer = reader.explain('kpis', 'open', closed.signal);
+    closed.abort();
+    expect(await answer).toEqual({ status: 'dropped' });
+    await settled();
+    expect(calls.run).toHaveLength(1);
+});
+
+it('asks for each name once', async () => {
+    const { calls, reader } = await world();
+    expect(await reader.names(['ada', 'ada', 'gone'])).toEqual({ ada: 'Ada' });
+    await reader.names(['ada']);
+    expect(calls.names).toEqual([['ada', 'gone']]);
+});
+
+it('asks the server for a balance’s past figures with their days, and for people by id', async () => {
+    const asked: [string, unknown][] = [];
+    const fetch = async (path: string, init: { json: unknown }) => {
+        asked.push([path, init.json]);
+        const body = path.endsWith('lookup')
+            ? { schema: 1, users: { ada: { id: 'ada', name: 'Ada', avatar: '', kind: 'person', active: true } } }
+            : { schema: 1, version: 1, metric: null, answer: { status: 'no_access', source: 's' } };
+        return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+    };
+    const source = createLiveDashboardSource({ fetch: fetch as never });
+    await source.explain('db 1', { block: 'b', metric: 'open' });
+    expect(await source.names(['ada'])).toEqual({ ada: 'Ada' });
+    expect(asked).toEqual([
+        ['/api/dashboards/db%201/explain?levels=dated', { block: 'b', metric: 'open' }],
+        ['/api/people/lookup', { schema: expect.any(Number), ids: ['ada'] }],
+    ]);
+});

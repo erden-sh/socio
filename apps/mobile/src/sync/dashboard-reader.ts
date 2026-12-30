@@ -11,8 +11,10 @@ import {
     reachOf,
     unlockedSince,
 } from '@socio/shared/dashboards/api';
-import { tableRowKey } from '@socio/shared/dashboards/blocks';
+import { figure, tableRowKey, tileFigure } from '@socio/shared/dashboards/blocks';
 import { readDashboardDefinition, type DashboardParam, type ReadDefinition } from '@socio/shared/dashboards/definition';
+import type { DashboardExplainResponse } from '@socio/shared/dashboards/explain';
+import { sameFigure } from '@socio/shared/dashboards/explain-words';
 import { keepAll, keepFigures, keptFigures, type ShownRun } from '@socio/shared/dashboards/kept';
 import { acceptParam, rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
 import { onlyRangeDiffers, RANGE_PARAM, rangeParam, sameDates } from '@socio/shared/dashboards/range';
@@ -37,6 +39,8 @@ import { type DashboardAction, type DashboardSource, DashboardSourceError, unans
 // - `choose()` changes a parameter and runs again; the parameters kept for
 //   the person (`remember: "person"`, the default) and each table's open rows
 //   are saved with `PUT /state`, `STATE_DEBOUNCE_MS` after the last change.
+// - `explain()` asks how a figure is worked out (`POST /explain`), only when
+//   the person asks, and keeps nothing of the answer.
 // - `toggleRow()` opens a table row and reads its detail (`POST /detail`,
 //   keyed by `tableRowKey`), in memory only; rows the person's state keeps
 //   open read theirs after each run.
@@ -76,6 +80,14 @@ export type RowDetail =
     | { readonly status: 'loading' }
     | { readonly status: 'ready'; readonly answer: BlockAnswer }
     | { readonly status: 'failed'; readonly error: DashboardSourceError };
+
+/** How a figure is worked out, as far as the server said. */
+export type DashboardExplained =
+    /** `changed`: the figure isn't the one that showed when it was asked about. */
+    | { readonly status: 'ready'; readonly response: DashboardExplainResponse; readonly changed: boolean }
+    | { readonly status: 'failed'; readonly error: DashboardSourceError }
+    /** Nothing to show: the question was taken back, or the dashboard was lost. */
+    | { readonly status: 'dropped' };
 
 /** The key of a row's detail: its block and row key. */
 export const detailKey = (block: string, row: string) => `${block}\u0000${row}`;
@@ -200,6 +212,13 @@ export interface DashboardReader {
     toggleRow(block: string, row: string): void;
     /** Reads an open row's detail again (after a failure). */
     retryRow(block: string, row: string): void;
+    /**
+     * Asks how the figure `metric` of a block is worked out, with the settings that show. Where the answer
+     * is of a newer version, or another figure than the one that shows, the dashboard is read again too.
+     */
+    explain(block: string, metric: string, signal: AbortSignal): Promise<DashboardExplained>;
+    /** People's names by id, as far as they are known or can be read; each is asked for once. */
+    names(ids: readonly string[]): Promise<Readonly<Record<string, string>>>;
     /** Reads the dashboard again, and who sees it, before asking the person to confirm an action. */
     ask(action: DashboardAction): Promise<DashboardAsk>;
     /** How many others would see it in a Space, and how many of those can't read all its data; null when not counted. */
@@ -919,6 +938,64 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }
     }
 
+    /** The newer version an explanation had the dashboard read again for: once, never in a loop. */
+    let explainedFor: number | null = null;
+
+    async function explain(block: string, metric: string, signal: AbortSignal): Promise<DashboardExplained> {
+        const from = state.run;
+        if (from === null) {
+            return { status: 'dropped' };
+        }
+        const asked = copies.ask();
+        try {
+            const body = { block, metric, params: sentParams(from.params) };
+            const response = await source.explain(id, body, signal);
+            if (!answered(asked) || closed || signal.aborted) {
+                return { status: 'dropped' };
+            }
+            const { version, answer, metric: words } = response;
+            const shown = state.run;
+            if (shown === null || version !== shown.version) {
+                if (explainedFor !== version) {
+                    explainedFor = version;
+                    void readWhole(false);
+                }
+                return { status: 'ready', response, changed: false };
+            }
+            const shows = Object.hasOwn(shown.blocks, block) ? shown.blocks[block] : undefined;
+            const before = shows?.status === 'ok' ? tileFigure(shows.result, metric) : undefined;
+            const changed =
+                before !== undefined &&
+                answer.status === 'ok' &&
+                !sameFigure(before, figure(answer.value), words?.unit ?? { unit: 'number' });
+            // Figures never outlive the person's access either.
+            if ((changed || (before !== undefined && answer.status === 'no_access')) && !state.running) {
+                void run(true, false, state.params);
+            }
+            return { status: 'ready', response, changed };
+        } catch (error) {
+            const failed = asError(error);
+            if (closed || signal.aborted) {
+                return { status: 'dropped' };
+            }
+            if (failed.kind === 'refused') {
+                // That figure may be gone, or metrics off, or the whole dashboard lost, which only reading it tells.
+                void readWhole(false);
+            }
+            return { status: 'failed', error: failed };
+        }
+    }
+
+    const known: Record<string, string> = {};
+    async function names(ids: readonly string[]) {
+        const missing = [...new Set(ids)].filter((one) => !Object.hasOwn(known, one));
+        if (missing.length > 0) {
+            // A name is a help: without an answer the sheet goes without it, and asks again next time.
+            Object.assign(known, await source.names(missing).catch(() => ({})));
+        }
+        return known;
+    }
+
     function saveSoon() {
         if (saveTimer !== null) {
             clearTimer(saveTimer);
@@ -1151,6 +1228,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         retryRow(block, row) {
             loadDetail(block, row);
         },
+        explain,
+        names,
         ask,
         gain,
         act,
