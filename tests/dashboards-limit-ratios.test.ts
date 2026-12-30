@@ -55,7 +55,7 @@ async function world(rows: Row[] = ROWS, maxRows?: number) {
     // The refunds are of another dataset, which has the same rows.
     await published(f, refundsMetric(f.ledger));
     await published(f, ratioMetric());
-    const names = { gross_sales: { version: 1 }, refunds: { version: 1 }, refund_rate: { version: 1 } };
+    const named = ['gross_sales', 'refunds', 'refund_rate'];
     const run = async (query: Json, more: Json = {}) => {
         const metrics = (query.metrics as string[] | undefined) ?? [String(query.metric)];
         const block = {
@@ -63,7 +63,9 @@ async function world(rows: Row[] = ROWS, maxRows?: number) {
             ...{ label: { column: 'region', label: 'Region' }, columns: metrics.map((column) => ({ column })) },
             ...more,
         };
-        const used = Object.fromEntries(Object.entries(names).filter(([name]) => metrics.includes(name)));
+        const used = Object.fromEntries(
+            named.flatMap((name) => (metrics.includes(name) ? [[name, { version: 1 }]] : [])),
+        );
         return f.dashboards.preview('alice', f.definition({ one: block }, { metrics: used }));
     };
     return { ...f, run };
@@ -126,6 +128,18 @@ describe('the first groups by a ratio', () => {
         const whole = resultOf(await f.run({ ...query, bucket: undefined, limit: { rows: 2 } }));
         const groups = new Set(rows.map(({ values }) => values.region));
         expect(groups).toEqual(new Set([...whole.rows.map(({ values }) => values.region), OTHERS]));
+        // Beside the dates before, by the figures of those: the first groups of the table by them.
+        const before = [{ field: 'refund_rate:previous', dir: 'desc' }];
+        const compared = { ...limited, compare: 'previous', sort: before };
+        const steps = await f.dashboards.preview(
+            'alice',
+            f.definition({ one: { ...chart, query: compared } }, metrics),
+        );
+        const table = resultOf(await f.run({ ...compared, bucket: undefined }));
+        expect(new Set(resultOf(steps).rows.map(({ values }) => values.region))).toEqual(
+            new Set(table.rows.map(({ values }) => values.region)),
+        );
+        expect(resultOf(steps).totals).toEqual(table.totals);
     });
 
     it('are the answer itself when there are no more of them, which another read of them doesn’t take for its own', async () => {
@@ -166,9 +180,10 @@ it('ranks several metrics by the one the order names', async () => {
     ]);
 });
 
-it('reads again when either table changes between choosing and reading', async () => {
+it.each(['sales', 'ledger'] as const)('reads again when the %s change between choosing and reading', async (of) => {
     const f = await world();
-    await f.share(f.sales, false);
+    await f.share(f[of], false);
+    f.data.setGrant('alice', { dotId: f.socio.dotId, datasetId: f[of], access: 'write' });
     const { specs } = f;
     const real = specs.run.bind(specs);
     let reads = 0;
@@ -176,13 +191,18 @@ it('reads again when either table changes between choosing and reading', async (
         const answer = await real(...asked);
         // Once both parts have been read to choose from.
         if (++reads === 2) {
-            const rows = [refund('late', '2026-02-20', 90_000, 'Elm')];
-            const wrote = await f.data.write(f.socio, f.sales, { op: 'insert', table: 'payments', rows });
+            const late =
+                of === 'sales' ? payment('late', '2026-02-20', 1, 'New') : refund('late', '2026-02-20', 9e6, 'Fir');
+            const rows = [late];
+            const wrote = await f.data.write(f.socio, f[of], { op: 'insert', table: 'payments', rows });
             expect(wrote).not.toHaveProperty('status', 'pending_approval');
         }
         return answer;
     });
-    await f.run({ metric: 'refund_rate', sort: [{ field: 'refund_rate', dir: 'desc' }], limit: { rows: 1 } });
+    const sort = [{ field: of === 'sales' ? 'gross_sales' : 'refunds', dir: of === 'sales' ? 'asc' : 'desc' }];
+    const query = { metrics: ['gross_sales', 'refunds'], filter: { field: 'region', op: 'is_not', value: 'Nothing' } };
+    const { rows } = resultOf(await f.run({ ...query, sort, limit: { rows: 1 } }));
+    expect(rows.map(({ values }) => values.region)).toEqual([of === 'sales' ? 'New' : 'Fir']);
     // Two to choose and two to read, both times.
     expect(reads).toBe(8);
 });

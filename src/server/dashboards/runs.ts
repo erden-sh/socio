@@ -540,9 +540,12 @@ function chooseGroups(
         return answers;
     }
     const merged = mergedAnswer(every, answers, earlier && { ...earlier, steps: () => new Map() }, undefined);
-    const rows = merged.status === 'ok' ? merged.result.rows : [];
+    if (merged.status !== 'ok') {
+        return [merged];
+    }
+    const { rows } = merged.result;
     const cut = answers.some((answer) => answer.status === 'ok' && answer.result.truncated);
-    if (merged.status !== 'ok' || cut || rows.length > RANKED_GROUPS_MAX) {
+    if (cut || rows.length > RANKED_GROUPS_MAX) {
         return [{ status: 'error', code: DASHBOARD_RUN_CODES.tooManyToSort }];
     }
     const groups = rows.slice(0, limit.rows).map(({ values }) => every.splits.map((name) => values[name] ?? null));
@@ -1204,7 +1207,9 @@ export class DashboardRuns {
             return { reads: readsWith(plan), earlier, choices };
         }
         // The database ranks by a figure of one read; by one made of several, or beside others, that is done here.
-        const first = own === 1 ? firstOf(limit, range ?? undefined, earlier?.range) : undefined;
+        // A balance as it is now is read without dates, whatever its block's are.
+        const over = plan.dated ? undefined : (range ?? undefined);
+        const first = own === 1 ? firstOf(limit, over, earlier?.range) : undefined;
         const reads = readsWith(plan, first);
         if (first && reads.length < 2) {
             return { reads, earlier, choices };
@@ -1213,8 +1218,14 @@ export class DashboardRuns {
             if (first) {
                 return inTurn(reads, free);
             }
+            // One that waits lets the next of these start, and the next block.
+            const both = (one: Read, next: () => void) =>
+                one(() => {
+                    next();
+                    free?.();
+                });
             const every = everyGroup(plan);
-            const all = await pooled(readsWith(every, { most: RANKED_GROUPS_MAX }), (one) => one(free));
+            const all = await pooled(readsWith(every, { most: RANKED_GROUPS_MAX }), both);
             const chosen = chooseGroups(every, all, earlier, limit);
             // With no more groups than it shows, and no steps, what was read to choose from is the answer.
             if (Array.isArray(chosen)) {
@@ -1223,7 +1234,7 @@ export class DashboardRuns {
             const { groups, of } = chosen.chosen!;
             return !plan.bucket && of <= limit.rows
                 ? all
-                : pooled(readsWith(plan, groups.length ? chosen : undefined), (one) => one(free));
+                : pooled(readsWith(plan, groups.length ? chosen : undefined), both);
         };
         const sources = plan.reads.map(({ query }) => query.source);
         let together: Promise<Answer[]> | undefined;

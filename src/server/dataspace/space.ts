@@ -4920,7 +4920,7 @@ export class DataSpace implements DataSpaceShape {
         maxRows?: number,
         /** Stops the query (and its wait for a runner) when the request is abandoned. */
         signal?: AbortSignal,
-        /** A read the server makes for itself, whose rows nobody gets: its caps instead of an answer's. */
+        /** The caps of a read the server chooses from, instead of an answer's: of its rows, at most a block's few groups are shown. */
         own?: ReadCaps,
     ): Promise<QueryResult & { dataset: string; datasetId: string }> {
         let row: DatasetRow;
