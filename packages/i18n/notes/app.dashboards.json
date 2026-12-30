@@ -83,6 +83,7 @@
     "chart.note-both": "Joins the two sentences of a chart's note: {{partial}} (such as chart.partial-days) and {{earlier}} (such as chart.earlier-whole).",
     "chart.unverified": "Note under a chart on the phone app's dashboard, next to a small warning dot, when some of its buckets (months, weeks, and so on) include figures that haven't passed the dashboard's checks yet. {{labels}} is the list of those buckets, such as \"March and April\"; the same dot marks each one under the chart.",
     "chart.undrawable": "Shown in place of a chart on the phone app's dashboard when its values are so large (near the largest number a computer stores) that the chart can't be drawn.",
+    "chart.tap": "Hint over a chart's legend on the phone app's dashboard. A tap on a bar or a point shows that month's (or week's, region's) figures in this place, so the hint shows only until then. Keep it short: it is one line of small text.",
     "chart.summary": "What a screen reader says for a chart on a dashboard: its title, the series it draws (a list), what the horizontal axis is, and how many points.",
     "value.none": "Label of the row in a dashboard's table, or the column in its chart, for the records that have no value in the field it is grouped by (orders without a region). The same words as the group without a value in a dataset's views.",
     "value.checked": "Label of the row in a dashboard's table, or the column in its chart, for the records whose checkbox field is checked. The same word as a checkbox board's column in a dataset's views.",

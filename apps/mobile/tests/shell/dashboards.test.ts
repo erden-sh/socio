@@ -6,6 +6,7 @@ import {
     type DashboardRunResponse,
     type DashboardSummary,
 } from '@socio/shared/dashboards/api';
+import { formatFigure } from '@socio/shared/dashboards/blocks';
 import {
     checkDashboardDefinition,
     readDashboardDefinition,
@@ -36,6 +37,7 @@ import {
     dashboardBlocks,
     dashboardGroups,
     dashboardsOn,
+    legendRoom,
     paramRows,
     pillLine,
     ROUTE_COPY,
@@ -198,9 +200,41 @@ describe('the blocks', () => {
         // No bucket holds unverified figures here.
         expect(bar.chart.unverifiedNote).toBeNull();
         expect(en(bar.chart.summary)).toBe('Net sales by month: Online and In store by Month, 12 points');
+        // Each month's figures, and what they add up to, as the web's tooltip has them.
+        const [online, inStore] = bar.chart.model.series.map(({ values }) => values);
+        const { columns } = bar.chart;
+        expect(columns).toHaveLength(12);
+        expect(columns.at(-1)).toMatchObject({ title: 'Dec 2026', partial: true, unverified: false });
+        for (const [i, { figures }] of columns.entries()) {
+            const said = figures.map(({ slot, label, value }) => [slot, en(label), value]);
+            const text = (value: number) => formatFigure(value, bar.chart!.model.column);
+            expect(said).toEqual([
+                [0, 'Online', text(online![i]!)],
+                [1, 'In store', text(inStore![i]!)],
+                ['total', 'Total', text(online![i]! + inStore![i]!)],
+            ]);
+        }
         const line = byName(blocks(salesRun), 'trend');
         expect(line.kind === 'chart' && line.type).toBe('line');
         expect(line.kind === 'chart' && line.chart?.stacked).toBe(false);
+    });
+
+    it('keeps room for every column’s name and figures but those only their digits tell apart', () => {
+        const figures = (...values: string[]) => values.map((value, slot) => ({ slot, label: `s${slot}`, value }));
+        const column = { partial: false, unverified: false, reasons: [] };
+        const jan = { ...column, title: 'Jan 2026', figures: figures('$1', '$2,222') };
+        // As many letters as January's, but wider: only the phone can tell.
+        const may = { ...column, title: 'May 2026', figures: figures('$1.10', '—') };
+        const nextJan = { ...jan, title: 'Jan 2027', figures: figures('$3', '$4,444') };
+        const partial = { ...jan, partial: true };
+        const unverified = { ...jan, unverified: true };
+        const { titles, figures: said } = legendRoom([jan, may, partial, unverified, nextJan]);
+        expect(titles).toEqual([nextJan, may, partial, unverified]);
+        expect(said).toEqual([nextJan, may]);
+        const dated = { ...jan, figures: jan.figures.map((entry) => ({ ...entry, day: 'Nov 3' })) };
+        const missing = { ...jan, reasons: [dashboards('block.empty')] };
+        expect(legendRoom([jan, dated, missing]).figures).toEqual([jan, dated, missing]);
+        expect(legendRoom([])).toEqual({ titles: [], figures: [] });
     });
 
     it('draws a chart that names no x on the result’s time column, as designed (#200)', () => {
@@ -532,6 +566,7 @@ describe('the blocks', () => {
             title: 'Orders on a map',
             kept: null,
             dates: null,
+            zone: null,
             description: null,
             kind: 'unsupported',
         });

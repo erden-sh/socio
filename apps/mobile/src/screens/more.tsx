@@ -8,6 +8,7 @@ import { useCollections, useHasWorkspaceScope, useLiveQuery, useUnsent } from '.
 import { useNativeBar } from '../navigation/native-bar';
 import { moreItemAction, moreRows } from '../navigation/tabs';
 import { dashboardsOn } from '../shell/dashboards';
+import { erdenOn } from '../shell/erden';
 import { ACCOUNT_LINE, accountLabel, WORKSPACE_LINE } from '../shell/more';
 import { shellQuery, shellRows } from '../shell/queries';
 import { unsentBadge } from '../shell/unsent';
@@ -23,7 +24,7 @@ import { useTabWorkspaceBar } from './tab-workspace-bar';
 // The More tab: the account sheet, and the modules with no tab of
 // their own (tabs.ts, MORE_ITEMS), each pushed as a page that shows where it
 // lives until its screens come. Learning reads Skills for members; Dashboards
-// shows only with the workspace's `dashboards` flag (CB-452).
+// shows only with the workspace's `dashboards` flag (CB-452), Erden only with `erden-projects`.
 
 export function MoreScreen() {
     return useHasWorkspaceScope() ? <More /> : <MorePage role={null} account={false} />;
@@ -42,6 +43,7 @@ function More() {
         <MorePage
             role={workspace?.user.role ?? null}
             dashboards={dashboardsOn(workspace)}
+            erden={erdenOn(workspace)}
             account
             unsent={unsentBadge(count)}
             unsentCount={count}
@@ -55,12 +57,14 @@ function MorePage(props: {
     account: boolean;
     /** The workspace has dashboards (its `dashboards` flag): their row shows. */
     dashboards?: boolean;
+    /** The workspace has Erden projects (its `erden-projects` flag): their row shows. */
+    erden?: boolean;
     unsent?: string | null;
     unsentCount?: number;
 }) {
     const navigation = useNavigation();
     const say = useSay();
-    const rows = moreRows(props.role, { dashboards: props.dashboards === true });
+    const rows = moreRows(props.role, { dashboards: props.dashboards === true, erden: props.erden === true });
     const colors = colorsOf(useScheme());
     return (
         <Screen testID="more-screen" edges={TAB_STACK_EDGES} keyboardAware={TAB_ROOT_KEYBOARD}>

@@ -23,6 +23,10 @@
         "label": "Mobile app · Datasets",
         "where": "The phone app's datasets: a dataset's screen (its tables and views), a view's screen (its layouts, Filter, Sort, Group and Fields, a row's sheet, saving and conflicts, Export, why it didn't open), Field settings, New row, why a Move was refused, a row's pickers."
     },
+    "app.erden": {
+        "label": "Mobile app · Erden",
+        "where": "The phone app's Erden page, from the More tab: the list of projects that write down what the workspace's words mean, and one project's words. Only what the website doesn't say; the rest is in erden."
+    },
     "app.getting-in": {
         "label": "Mobile app · Getting in",
         "where": "The phone app's screens before a workspace opens: adding a workspace (invite, QR code, web address), signing in with a password, a code, Google or Apple, signing in by a computer's QR code (Add a device), and joining from an invite."
