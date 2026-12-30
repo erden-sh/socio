@@ -66,7 +66,10 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
     const { result, onExplainRow } = props;
     const said = useNoteWords('chart');
     const saidRecorded = useNoteWords('recorded');
-    const rowsNote = useRowsNote(ready, result);
+    /** Its table has a row of totals, and the days beside its figures; a chart has neither. */
+    const asTable = view === 'table';
+    const hasTotal = asTable && props.series.some(({ column }) => figure(result?.totals?.[column]) !== null);
+    const rowsNote = useRowsNote(ready, result, hasTotal);
     // The model's bucket labels are in the reader's locale, so it's rebuilt when that changes.
     const model = useMemo(
         () =>
@@ -85,11 +88,7 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
     if (!ready) {
         return null;
     }
-    /** Its table has a row of totals, and the days beside its figures; a chart has neither. */
-    const asTable = view === 'table';
-    const totalled =
-        !result?.rows.length ||
-        (asTable && props.series.some(({ column }) => figure(result.totals?.[column]) !== null));
+    const totalled = !result?.rows.length || hasTotal;
     const {
         notes: recorded,
         reasons,

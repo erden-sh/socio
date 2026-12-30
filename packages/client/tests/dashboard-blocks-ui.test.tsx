@@ -726,9 +726,15 @@ describe('charts', () => {
                 loadDetail={async () => firstTwo(false)}
             />
         );
+        const withTotal = '2 of 4 shown. The total counts all 4.';
         const view = render(table(false));
-        expect(limitedNote(view)).toBe('2 of 4 shown');
+        expect(limitedNote(view)).toBe(withTotal);
+        // A chart has no total; its table does.
         render(<BarChart {...chart} result={firstTwo(false)} />);
+        expect(limitedNote(view)).toBe('2 of 4 shown');
+        act(() => view.querySelectorAll<HTMLButtonElement>('.block-switch button')[1]!.click());
+        expect(limitedNote(view)).toBe(withTotal);
+        render(<BarChart key="none" {...chart} view="table" result={{ ...firstTwo(false), totals: null }} />);
         expect(limitedNote(view)).toBe('2 of 4 shown');
         render(<BarChart {...chart} result={firstTwo(true)} />);
         expect(limitedNote(view)).toBeUndefined();

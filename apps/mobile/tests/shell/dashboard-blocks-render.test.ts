@@ -948,7 +948,11 @@ describe('figures at the reader’s text size', () => {
             const kind = name === 'by_region' ? 'table' : 'chart';
             return hosts(renderer, `dashboard-${kind}-${name}-limited`).map((node) => node.props.children);
         };
-        expect(line(block.rows)).toEqual([JSON.stringify(webBlocks('state.limited', { shown: 20, of: 137 }))]);
+        expect(line(block.rows)).toEqual([
+            JSON.stringify(
+                webBlocks(name === 'by_region' ? 'state.limited-total' : 'state.limited', { shown: 20, of: 137 }),
+            ),
+        ]);
         expect(line(block.rows.map((row, i) => (i ? row : { ...row, other: true as const })))).toEqual([]);
     });
 

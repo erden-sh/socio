@@ -1079,7 +1079,7 @@ function chartView(block: ChartBlock, result: SpecResult, words: ValueWords): Ch
             ...(block.comparison ? [{ label: block.comparison.label, slot: 'comparison' as const }] : []),
             ...(model.others ? [{ label: words.other ?? '—', slot: 'rest' as const }] : []),
         ],
-        limited: limitedLine(result),
+        limited: limitedLine(result, false),
         partialNote: note && noteWords(note, (key, values) => dashboards(`chart.${key}`, values)),
         unverifiedNote: unverified.length === 0 ? null : dashboards('chart.unverified', { labels: unverified }),
         recorded: chartNotes(block, result, model.titles, words).notes.map(recordedWords),
@@ -1163,10 +1163,10 @@ function cellsOf(
     });
 }
 
-/** How many of its groups a block shows, in the web's words. */
-function limitedLine(result: Pick<SpecResult, 'limited' | 'rows'>) {
+/** How many of its groups a block shows, in the web's words; `total`: with one in sight, which is of them all. */
+function limitedLine(result: Pick<SpecResult, 'limited' | 'rows'>, total: boolean) {
     const shown = shownOf(result);
-    return shown && webBlocks('state.limited', shown);
+    return shown && webBlocks(total ? 'state.limited-total' : 'state.limited', shown);
 }
 const truncatedLine = (result: Pick<SpecResult, 'truncated' | 'rows'>) =>
     result.truncated ? dashboards('table.truncated', { count: result.rows.length }) : null;
@@ -1287,7 +1287,7 @@ function tableView(
               )
             : null,
         excluded,
-        limited: limitedLine(result),
+        limited: limitedLine(result, !!result.totals),
         truncated: truncatedLine(result),
         recorded: notes.map(recordedWords),
         opens,

@@ -13,6 +13,7 @@
     "state.no-access-data": "On a dashboard's card, under its title, in place of its figures: the viewer can't read the data they come from.",
     "state.empty": "Shown in place of a block's chart or table when its query returned nothing for the chosen period.",
     "state.limited": "Note under a chart or table that shows only its first groups, such as the 20 largest customers: {{shown}} is how many are shown, {{of}} how many there are.",
+    "state.limited-total": "As state.limited, where the table also has a total: it is of all the groups ({{of}}), not only of those shown ({{shown}}), so the rows above it don't add up to it.",
     "state.truncated": "Note under a chart or table whose answer was cut short. {{count}} is how many rows are shown; the totals still include every row.",
     "explain.title": "Tooltip of the small button in a dashboard card's corner; it opens a panel that says how the card's figure is worked out.",
     "explain.click": "Last line of the box that shows a chart column's figures under the mouse: a click opens a panel that says how they are worked out.",

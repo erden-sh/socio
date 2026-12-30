@@ -159,7 +159,7 @@ export function DataTable(props: DataTableProps) {
         // oxlint-disable-next-line react/exhaustive-deps -- load is this render's; what to load follows the rows and keys.
     }, [result, expanded, label.column]);
     const said = useNoteWords('recorded');
-    const rowsNote = useRowsNote(words, result);
+    const rowsNote = useRowsNote(words, result, !!result?.totals);
     if (!words) {
         return null;
     }

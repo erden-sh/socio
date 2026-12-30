@@ -179,8 +179,15 @@ export function BlockState({ state, compact = false }: { state: BlockStatus; com
     }
 }
 
-/** What a block's footer says of the rows it doesn't show; undefined when it shows all of them. */
-export function useRowsNote(ready: boolean, result: Pick<SpecResult, 'limited' | 'rows' | 'truncated'> | undefined) {
+/**
+ * What a block's footer says of the rows it doesn't show; undefined when it shows all of them. `total`: with a
+ * total in sight, which is of all the groups.
+ */
+export function useRowsNote(
+    ready: boolean,
+    result: Pick<SpecResult, 'limited' | 'rows' | 'truncated'> | undefined,
+    total: boolean,
+) {
     const { t } = useTranslation(['blocks']);
     const shown = result && shownOf(result);
     if (!ready || (!shown && !result?.truncated)) {
@@ -190,7 +197,7 @@ export function useRowsNote(ready: boolean, result: Pick<SpecResult, 'limited' |
         <>
             {shown && (
                 <p className="block-note" data-slot="block-limited">
-                    {t('blocks:state.limited', shown)}
+                    {total ? t('blocks:state.limited-total', shown) : t('blocks:state.limited', shown)}
                 </p>
             )}
             {result!.truncated && <TruncatedNote shown={result!.rows.length} />}
