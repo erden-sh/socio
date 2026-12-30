@@ -198,7 +198,7 @@ export const TAB_LUCIDE_ICONS = TAB_NAMES.map((name) => TABS[name].lucide);
 /**
  * What More holds, in order: Approvals, Scheduled & activity and
  * Schedules (both, as the web shows them), Memories, Media (CB-558), Dashboards (CB-452, only
- * with the workspace's `dashboards` flag: `moreRows`), Learning (Skills for members), Runs and
+ * with the workspace's `dashboards` flag: `moreRows`), Erden (with `erden-projects`), Learning (Skills for members), Runs and
  * Settings.
  */
 export const MORE_ITEMS = [
@@ -208,6 +208,7 @@ export const MORE_ITEMS = [
     MODULE_IDS.memories,
     MODULE_IDS.media,
     MODULE_IDS.dashboards,
+    MODULE_IDS.erden,
     MODULE_IDS.learning,
     MODULE_IDS.runs,
     MODULE_IDS.settings,
@@ -221,12 +222,19 @@ export const isMoreItem = (value: unknown): value is MoreItem =>
 /**
  * A More row: its module's navigation label for the person's role (`line`, a key of the web's
  * `modules` namespace, which More says), icon and tone. Dashboards shows only with `dashboards`
- * (the workspace's flag, `dashboardsOn`).
+ * (the workspace's flag, `dashboardsOn`), Erden only with `erden` (`erdenOn`).
  */
-export function moreRows(role: Role | null | undefined, options: { readonly dashboards?: boolean } = {}) {
+export function moreRows(
+    role: Role | null | undefined,
+    options: { readonly dashboards?: boolean; readonly erden?: boolean } = {},
+) {
     // An older server may still send the retired `operator` role (CB-390).
     const admin = normalizeRole(role) === 'admin';
-    const items = MORE_ITEMS.filter((id) => id !== MODULE_IDS.dashboards || options.dashboards === true);
+    const items = MORE_ITEMS.filter(
+        (id) =>
+            (id !== MODULE_IDS.dashboards || options.dashboards === true) &&
+            (id !== MODULE_IDS.erden || options.erden === true),
+    );
     return items.map((id) => {
         const entry = moduleEntry(id);
         return {
@@ -321,7 +329,8 @@ export type ShellPage =
     | 'Learning'
     | 'Runs'
     | 'Media'
-    | 'Dashboards';
+    | 'Dashboards'
+    | 'Erden';
 
 /**
  * The action that goes to a tab or a shell page from inside the tabs. The
@@ -355,11 +364,16 @@ const MORE_PAGES: Partial<Record<MoreItem, 'Settings' | 'Approvals' | ShellPage>
     [MODULE_IDS.runs]: 'Runs',
     [MODULE_IDS.media]: 'Media',
     [MODULE_IDS.dashboards]: 'Dashboards',
+    [MODULE_IDS.erden]: 'Erden',
 };
 
 /** A dashboard (CB-452), pushed from the Dashboards list. */
 export const dashboardAction = (id: string) =>
     ({ type: 'PUSH', payload: { name: 'Dashboard', params: { id } } }) as const;
+
+/** An Erden project, pushed from their list. */
+export const erdenProjectAction = (id: string) =>
+    ({ type: 'PUSH', payload: { name: 'ErdenProject', params: { id } } }) as const;
 
 /**
  * Home opening a kept dashboard (`keptDashboard`), by restoreAction's rule: only while Home is

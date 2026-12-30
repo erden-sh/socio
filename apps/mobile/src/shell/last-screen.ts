@@ -33,6 +33,7 @@ export const SHELL_SCREENS = [
     'Runs',
     'Media',
     'Dashboards',
+    'Erden',
     'More',
 ] as const;
 export type ShellScreen = (typeof SHELL_SCREENS)[number];

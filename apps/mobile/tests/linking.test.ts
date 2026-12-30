@@ -62,6 +62,8 @@ const TAB_PATHS = {
                 // CB-452: the Dashboards list and one dashboard, at the web's paths.
                 Dashboards: { path: 'dashboards' },
                 Dashboard: { path: 'dashboards/:id' },
+                Erden: { path: 'erden' },
+                ErdenProject: { path: 'erden/:id' },
                 Approval: { path: 'approvals/:id' },
                 Settings: { path: 'settings' },
                 Notifications: { path: 'settings/notifications' },
@@ -241,12 +243,13 @@ describe('the route table as React Navigation reads it', () => {
             ['/runs', 'Runs'],
             ['/media', 'Media'],
             ['/dashboards', 'Dashboards'],
+            ['/erden', 'Erden'],
             ['/settings', 'Settings'],
         ] as const) {
             const state = getStateFromPath(path, pathConfig);
             // In its own tab's stack, over the tab's root.
             const tab =
-                page === 'Settings' || page === 'Media' || page === 'Dashboards'
+                page === 'Settings' || page === 'Media' || page === 'Dashboards' || page === 'Erden'
                     ? 'More'
                     : page === 'Spaces'
                       ? 'Spaces'
@@ -260,6 +263,10 @@ describe('the route table as React Navigation reads it', () => {
         for (const path of ['/inbox', '/Inbox', '/more', '/More', '/chats', '/search', '/Search']) {
             expect(getStateFromPath(path, pathConfig), path).toBeUndefined();
         }
+    });
+
+    it("opens an Erden project at the web's path, /erden/:id, in More", () => {
+        expect(chain(getStateFromPath('/erden/p_1', pathConfig))).toEqual(['Tabs', 'More', 'MoreRoot+ErdenProject']);
     });
 
     it("opens a dashboard at the web's path, /dashboards/:id, in More (CB-452)", () => {

@@ -1,0 +1,8 @@
+{
+    "list.loading": "Shown on the phone app's list of Erden projects while it is first being read. A project writes down what a workspace's words mean.",
+    "project.loading": "Shown on the phone app while a project is first being read.",
+    "project.gone": "Heading on the phone app in place of a project that isn't there anymore.",
+    "project.edit": "Row for admins on a project's page in the phone app, where projects can only be read. It opens the project's editor on the website.",
+    "project.too-long": "Shown in the phone app in place of a project's words when the project is too complicated to show as words.",
+    "project.go-to": "Read aloud after a link in a project's words, such as “A kind of customer”: a tap scrolls the page to that word."
+}
