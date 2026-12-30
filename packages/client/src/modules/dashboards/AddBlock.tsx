@@ -142,12 +142,12 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
     const basis = picked?.metric.unit.unit === 'money' ? picked.metric.unit.basis : undefined;
     return (
         <div className="add-block">
-            <SheetHeader className="flex-row items-center gap-1 p-0 pr-10">
+            <SheetHeader className="-mt-1 min-h-9 flex-row items-center gap-1 p-0 pr-10">
                 {picked && (
                     <Button
                         variant="ghost"
                         size="icon"
-                        className="-ml-2 shrink-0 max-[700px]:size-11"
+                        className="-my-1 -ml-2 shrink-0 max-[700px]:size-11"
                         aria-label={t('dashboards.add:back')}
                         onClick={() => go(undefined)}
                     >
@@ -467,7 +467,7 @@ function ShowMetric({
                 </p>
             )}
             <Button
-                className="w-full max-[700px]:h-11"
+                className="w-full aria-disabled:opacity-50 max-[700px]:h-11"
                 disabled={busy || wait}
                 aria-disabled={tooMany || undefined}
                 aria-describedby={tooMany ? why : undefined}
