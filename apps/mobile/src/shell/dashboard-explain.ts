@@ -1,5 +1,5 @@
 import type { DashboardMetricInfo, DashboardMetricsInfo } from '@socio/shared/dashboards/api';
-import { DASHBOARD_RUN_CODES } from '@socio/shared/dashboards/api';
+import { DASHBOARD_ROUTE_CODES, DASHBOARD_RUN_CODES } from '@socio/shared/dashboards/api';
 import { columnOf, formatDays, formatExact, formatFigure, formatMoment } from '@socio/shared/dashboards/blocks';
 import type { ExplainedFigure, ExplainedRead, ExplainedWords } from '@socio/shared/dashboards/explain';
 import { figureLines, type FigureLine, unitColumn } from '@socio/shared/dashboards/explain-lines';
@@ -18,10 +18,10 @@ import type { SpecCell } from '@socio/shared/dataset-query/result';
 import type { MetricUnit } from '@socio/shared/metrics/units';
 
 import { dashboards, dataspaceViews, type Line, webDashboards, type Words } from '../i18n/words';
-import type { DashboardExplained, DashboardReadState } from '../sync/dashboard-reader';
+import { type DashboardExplained, type DashboardReadState, shownOf } from '../sync/dashboard-reader';
 import type { DashboardSourceError } from '../sync/dashboard-source';
 
-import { explainable, recordedWords, RUN_COPY, runCodeLine } from './dashboards';
+import { explainable, type ExplainRow, recordedWords, RUN_COPY, runCodeLine } from './dashboards';
 
 // "How it's worked out" (the web's ExplainPanel) as the phone's sheet draws it, under Node: the
 // figure, its dates, its meaning, its arithmetic, what it leaves out and who defined it. No rows,
@@ -33,6 +33,7 @@ import { explainable, recordedWords, RUN_COPY, runCodeLine } from './dashboards'
 export interface ExplainAsked {
     readonly block: string;
     readonly metric: string;
+    readonly row?: ExplainRow;
 }
 
 export interface ExplainLine {
@@ -82,7 +83,10 @@ const lineOf = ({ label, value, unit, rows }: FigureLine): ExplainLine => ({
 const fact = (key: string, ...lines: Line[]): ExplainFact => ({ label: explain(key), lines });
 
 /** Why it couldn't be asked: never the server's words, and offline that it takes a connection. */
-function failedLine(error: DashboardSourceError): Words {
+function failedLine(error: DashboardSourceError, row?: ExplainRow): Words {
+    if (row && error.code === DASHBOARD_ROUTE_CODES.rowNotFound) {
+        return explain('row-gone', { row: row.title });
+    }
     return error.kind === 'offline'
         ? dashboards('explain.offline')
         : error.status === 429
@@ -108,12 +112,15 @@ const sameCell = (a: SpecCell | undefined, b: SpecCell, unit: MetricUnit): boole
         : sameFigure(figureOf(a), figureOf(b), unit);
 
 /** The figure the dashboard shows, before the server says more. */
-function shownFigure(state: DashboardReadState, { block, metric }: ExplainAsked) {
+function shownFigure(state: DashboardReadState, { block, metric, row }: ExplainAsked) {
     const answer = state.run && Object.hasOwn(state.run.blocks, block) ? state.run.blocks[block] : undefined;
     if (answer?.status !== 'ok') {
         return undefined;
     }
-    const { result } = answer;
+    const result = shownOf(answer.result, row);
+    if (result === undefined) {
+        return undefined;
+    }
     const cell = result.totals && metric in result.totals ? result.totals[metric] : result.rows[0]?.values[metric];
     const value = figureOf(cell);
     const { on, none } = tileRecorded(result, metric, undefined);
@@ -136,11 +143,12 @@ function readSection(
     names: Readonly<Record<string, string>>,
     owner: string,
     rest: readonly ExplainFact[],
+    split: string | undefined,
 ): ExplainSection {
     const { lines, adds, formula } = figureLines(read, figure.amountsUnchecked);
     const whole = adds || formula !== undefined;
     const drawn = read.value !== null && !read.recorded && (part === null || whole);
-    const recorded = part === null ? undefined : recordedPartText(figure, read);
+    const recorded = part === null ? undefined : recordedPartText(figure, read, split);
     const lacks =
         figureOf(figure.value) !== null && (part === null || !isPlainRead(read))
             ? lackingTexts(figure, [read], part !== null)
@@ -204,6 +212,7 @@ function sectionsOf(
     words: ExplainedWords,
     names: Readonly<Record<string, string>>,
     say: (line: Words) => string,
+    split: string | undefined,
 ): ExplainSection[] {
     const { value, filter } = figure;
     const owner = names[words.ownerUserId];
@@ -221,7 +230,9 @@ function sectionsOf(
     const ratio = figure.reads.length > 1;
     // Beside another metric that has rows, one without any is 0: the figure's own value says so.
     const reads = ratio ? figure.reads : figure.reads.map((read) => ({ ...read, value }));
-    const parts = reads.map((read, i) => readSection(figure, read, ratio ? i : null, names, words.ownerUserId, rest));
+    const parts = reads.map((read, i) =>
+        readSection(figure, read, ratio ? i : null, names, words.ownerUserId, rest, split),
+    );
     if (!ratio) {
         return parts;
     }
@@ -306,7 +317,7 @@ export function explainView(
         return is && !('gone' in is) ? is.label : metric;
     };
     const base = {
-        name: words.label,
+        name: asked.row ? say(explain('title-of', { label: words.label, row: asked.row.title })) : words.label,
         basis: unit.unit === 'money' && unit.basis ? explain(`basis.${unit.basis}`) : null,
         choices:
             metrics.length < 2
@@ -331,7 +342,7 @@ export function explainView(
     if (result?.status !== 'ok') {
         const failed =
             answer?.status === 'failed'
-                ? failedLine(answer.error)
+                ? failedLine(answer.error, asked.row)
                 : result?.status === 'error'
                   ? runCodeLine(result.code)
                   : state.run === null && !state.running && state.error !== null
@@ -354,7 +365,7 @@ export function explainView(
     return {
         ...base,
         value: text,
-        none: value === null ? noFigureText(result) : null,
+        none: value === null ? noFigureText(result, asked.row?.split) : null,
         under: [
             ...(range ? [daysLine(range)] : []),
             // Beside a period too: a ratio may divide what a period had by what there is on a day.
@@ -371,6 +382,6 @@ export function explainView(
             ...(value === null ? lackingTexts(result) : []),
         ],
         state: 'done',
-        sections: sectionsOf(result, words, names, say),
+        sections: sectionsOf(result, words, names, say, asked.row?.split),
     };
 }

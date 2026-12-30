@@ -12,6 +12,7 @@ import {
     type CellView,
     type ChangeView,
     type DetailView,
+    type ExplainRow,
     type TableLayout,
     tableLayout,
     type TableView,
@@ -36,8 +37,8 @@ export interface BlockActions {
     readonly toggleRow: (block: string, row: string) => void;
     readonly retryRow: (block: string, row: string) => void;
     readonly openWeb: () => void;
-    /** Opens how the figure `metric` of a block is worked out. */
-    readonly explain: (block: string, metric: string) => void;
+    /** Opens how the figure `metric` of a block, or of one of its rows, is worked out. */
+    readonly explain: (block: string, metric: string, row?: ExplainRow) => void;
 }
 
 /** A status's ink and tint, the web's `--status-*`. */
@@ -704,7 +705,16 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                     {view.state !== null ? <StateLine state={view.state} view={view} actions={actions} /> : null}
                     {view.chart === null ? null : (
                         <>
-                            <DashboardChart name={view.name} type={view.type} chart={view.chart} />
+                            <DashboardChart
+                                name={view.name}
+                                type={view.type}
+                                chart={view.chart}
+                                explain={
+                                    view.explains.length === 0
+                                        ? null
+                                        : (row) => actions.explain(view.name, view.explains[0]!, row)
+                                }
+                            />
                             <RecordedLines
                                 lines={view.chart.recorded}
                                 testID={`dashboard-chart-${view.name}-recorded`}

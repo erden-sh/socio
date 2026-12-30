@@ -10,6 +10,7 @@ import {
     type ExplainSection,
     explainView,
 } from '../shell/dashboard-explain';
+import type { ExplainRow } from '../shell/dashboards';
 import type { DashboardExplained, DashboardReader, DashboardReadState } from '../sync/dashboard-reader';
 import { AppSymbol, Button, Text } from '../ui';
 import { cx } from '../ui/cx';
@@ -57,27 +58,33 @@ export function useExplainSheet(reader: DashboardReader | null, state: Dashboard
             : null,
         close,
     );
-    return (block: string, metric: string) => setAsked({ block, metric });
+    return (block: string, metric: string, row?: ExplainRow) => setAsked({ block, metric, ...(row ? { row } : {}) });
 }
 
-function useExplained(reader: DashboardReader, state: DashboardReadState, { block, metric }: ExplainAsked) {
+function useExplained(reader: DashboardReader, state: DashboardReadState, { block, metric, row }: ExplainAsked) {
     const [tries, setTries] = useState(0);
     const [got, setGot] = useState<{ key: string; answer: DashboardExplained } | null>(null);
     const { run } = state;
-    /** What is asked; null while the dashboard has no figures to ask about. */
-    const key = run === null ? null : JSON.stringify([block, metric, run.version, run.params, tries]);
+    const rowKey = row?.key;
+    const column = row?.column;
+    /**
+     * What is asked; null while the dashboard has no figures to ask about. Not the moment they were read:
+     * once they are read again, what the sheet says of the change would be gone at once.
+     */
+    const key = run === null ? null : JSON.stringify([block, metric, rowKey, run.version, run.params, tries]);
     useEffect(() => {
         if (key === null) {
             return;
         }
         const ended = new AbortController();
-        void reader.explain(block, metric, ended.signal).then((answer) => {
+        const one = rowKey === undefined || column === undefined ? undefined : { key: rowKey, column };
+        void reader.explain(block, metric, ended.signal, one).then((answer) => {
             if (!ended.signal.aborted) {
                 setGot({ key, answer });
             }
         });
         return () => ended.abort();
-    }, [reader, block, metric, key]);
+    }, [reader, block, metric, rowKey, column, key]);
     return { answer: got !== null && got.key === key ? got.answer : null, again: () => setTries((n) => n + 1) };
 }
 

@@ -19,6 +19,7 @@ import { keepAll, keepFigures, keptFigures, readAt, type ShownRun } from '@socio
 import { acceptParam, rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
 import { onlyRangeDiffers, RANGE_PARAM, rangeParam, sameDates } from '@socio/shared/dashboards/range';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
+import type { SpecResult } from '@socio/shared/dataset-query/result';
 import type { QueryWindow } from '@socio/shared/dataset-query/spec';
 
 import { createDashboardCopies, type DashboardCopies, pairedRun, type StoredDashboard } from './dashboard-copies';
@@ -80,6 +81,23 @@ export type RowDetail =
     | { readonly status: 'loading' }
     | { readonly status: 'ready'; readonly answer: BlockAnswer }
     | { readonly status: 'failed'; readonly error: DashboardSourceError };
+
+/** One of a block's rows: its key (`tableRowKey`), and the column that names the block's rows. */
+export interface ShownRow {
+    readonly key: string;
+    readonly column: string;
+}
+
+/** What a figure is read from: the block's answer, or one of its rows alone; undefined once that row isn't in it. */
+export function shownOf(result: SpecResult, row: ShownRow | undefined): SpecResult | undefined {
+    if (row === undefined) {
+        return result;
+    }
+    const one = result.rows.find((each) => tableRowKey(result, each, row.column) === row.key);
+    // The block's totals and dates aren't the row's.
+    const { totals: _totals, totalsRecorded: _recorded, window: _window, ...rest } = result;
+    return one && { ...rest, totals: null, rows: [one] };
+}
 
 /** How a figure is worked out, as far as the server said. */
 export type DashboardExplained =
@@ -215,8 +233,9 @@ export interface DashboardReader {
     /**
      * Asks how the figure `metric` of a block is worked out, with the settings that show. Where the answer
      * is of a newer version, or another figure than the one that shows, the dashboard is read again too.
+     * `row`: of one of its rows alone, a table's or a chart's column.
      */
-    explain(block: string, metric: string, signal: AbortSignal): Promise<DashboardExplained>;
+    explain(block: string, metric: string, signal: AbortSignal, row?: ShownRow): Promise<DashboardExplained>;
     /** People's names by id, as far as they are known or can be read; each is asked for once. */
     names(ids: readonly string[]): Promise<Readonly<Record<string, string>>>;
     /** Reads the dashboard again, and who sees it, before asking the person to confirm an action. */
@@ -942,14 +961,22 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     /** The newer version an explanation had the dashboard read again for: once, never in a loop. */
     let explainedFor: number | null = null;
 
-    async function explain(block: string, metric: string, signal: AbortSignal): Promise<DashboardExplained> {
+    async function explain(
+        block: string,
+        metric: string,
+        signal: AbortSignal,
+        row?: ShownRow,
+    ): Promise<DashboardExplained> {
         const from = state.run;
         if (from === null) {
             return { status: 'dropped' };
         }
         const asked = copies.ask();
         try {
-            const body = { block, metric, params: sentParams(from.params), at: readAt(from, block) };
+            const body = {
+                ...{ block, metric, ...(row ? { row: row.key } : {}) },
+                ...{ params: sentParams(from.params), at: readAt(from, block) },
+            };
             const response = await source.explain(id, body, signal);
             if (!answered(asked) || closed || signal.aborted) {
                 return { status: 'dropped' };
@@ -964,7 +991,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 return { status: 'ready', response, changed: false };
             }
             const shows = Object.hasOwn(shown.blocks, block) ? shown.blocks[block] : undefined;
-            const before = shows?.status === 'ok' ? tileFigure(shows.result, metric) : undefined;
+            const figures = shows?.status === 'ok' ? shownOf(shows.result, row) : undefined;
+            const before = figures && tileFigure(figures, metric);
             const changed =
                 before !== undefined &&
                 answer.status === 'ok' &&
@@ -980,7 +1008,10 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             if (closed || signal.aborted) {
                 return { status: 'dropped' };
             }
-            if (failed.kind === 'refused') {
+            if (failed.code === DASHBOARD_ROUTE_CODES.rowNotFound) {
+                // The dashboard still shows it. Nothing else is gone.
+                void run(true, false, state.asked ?? state.params);
+            } else if (failed.kind === 'refused') {
                 // That figure may be gone, or metrics off, or the whole dashboard lost, which only reading it tells.
                 void readWhole(false);
             }

@@ -470,6 +470,33 @@ describe('unverified figures, rendered', () => {
             );
         });
 
+        it('opens how the tapped column is worked out, never several values together, nor without metrics', () => {
+            const plain = chartOf('by_month');
+            const { chart } = plain;
+            const [first, ...rest] = chart!.columns;
+            const columns = [{ ...first!, asks: null }, ...rest];
+            const view = { ...plain, explains: ['net'], chart: { ...chart!, columns } };
+            const asked = vi.spyOn(actions, 'explain');
+            const renderer = render(view);
+            layOut(renderer);
+            const button = () =>
+                renderer.root.find((node) => node.props.testID === 'dashboard-chart-by_month-explain').props;
+            expect(button().disabled).toBe(true);
+            tap(renderer, view, 0);
+            expect(button().disabled).toBe(true);
+            tap(renderer, view, 2);
+            expect(button().disabled).toBe(false);
+            act(() => button().onPress());
+            expect(asked.mock.calls).toEqual([
+                ['by_month', 'net', { ...columns[2]!.asks, title: 'Mar 2026', key: '["2026-03-01"]' }],
+            ]);
+            asked.mockRestore();
+            const without = render(plain);
+            layOut(without);
+            tap(without, plain, 2);
+            expect(ids(without)).not.toContain('dashboard-chart-by_month-explain');
+        });
+
         it('moves along the columns by a screen reader’s swipes, each said with its figures', () => {
             const view = chartOf('by_month');
             const renderer = render(view);

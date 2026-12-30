@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 
-import type { DashboardMetricInfo } from '@socio/shared/dashboards/api';
+import { DASHBOARD_ROUTE_CODES, type DashboardMetricInfo } from '@socio/shared/dashboards/api';
 import type { DashboardExplainResponse, ExplainedFigure, ExplainedRead } from '@socio/shared/dashboards/explain';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 import type { AmountUnit, MetricUnit } from '@socio/shared/metrics/units';
@@ -251,4 +251,25 @@ it('says when the figure is another by now, and has nothing to say of one that i
     );
     expect(read(shows({ net: { version: 2, gone: true } as never }, {}), 'net', answer)).toBeNull();
     expect(read(shows(net, {}), 'other', answer)).toBeNull();
+});
+
+it('says one row’s figure under the row’s name, without the block’s dates or total, and that it is gone', () => {
+    const columns = [
+        { name: 'region', role: 'group', kind: 'text' },
+        { name: 'open', role: 'measure', kind: 'number' },
+    ];
+    const rows = [{ values: { region: 'East', open: 12 } }, { values: { region: 'West', open: 400 } }];
+    const state = shows(open, { columns, rows, totals: { open: 412 } } as never);
+    const said = (answer: DashboardExplained | null, key = '["West"]') => {
+        const row = { key, column: 'region', title: 'West', split: 'Region' };
+        const view = explainView(state, { block: 'kpis', metric: 'open', row }, answer, names, (line) => say(t, line))!;
+        const { state: at } = view;
+        return [view.name, view.value, view.under.length, typeof at === 'object' ? en(at.failed) : at];
+    };
+    expect(said(null)).toEqual(['Open orders, West', '400', 0, 'loading']);
+    const gone = new DashboardSourceError('refused', 'x', 404, DASHBOARD_ROUTE_CODES.rowNotFound);
+    expect(said({ status: 'failed', error: gone }, '["North"]')).toEqual([
+        ...['Open orders, West', null, 0],
+        'West isn’t shown here any more.',
+    ]);
 });

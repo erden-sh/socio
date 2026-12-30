@@ -73,8 +73,15 @@ async function world(shown: number | null = 412) {
         run: async (_id: string, body: { fresh?: boolean; params: object }) => {
             calls.run.push(body);
             const result = {
-                columns: [{ name: 'open', kind: 'number', role: 'measure' }],
-                rows: [],
+                columns: [
+                    { name: 'region', kind: 'text', role: 'group' },
+                    { name: 'open', kind: 'number', role: 'measure' },
+                ],
+                rows: [
+                    { values: { region: 'East', open: 12 } },
+                    { values: { region: 'West', open: 400 } },
+                    { values: { region: null, open: 0 }, other: true },
+                ],
                 totals: { open: now.value },
             };
             const kpis = now.access ? { status: 'ok', result } : { status: 'no_access', source: 's' };
@@ -131,6 +138,23 @@ it('reads the figures again, past the server’s cache, when that figure is anot
     await settled();
     expect(calls.run).toMatchObject([{}, { fresh: true, params: { basis: 'due' } }]);
     expect(reader.state().run!.blocks.kpis).toMatchObject({ result: { totals: { open: 415 } } });
+});
+
+it('asks about one row, compares it with that row’s own figure, and reads the figures again once it is gone', async () => {
+    const { now, calls, reader, settled } = await world();
+    const west = { key: '["West"]', column: 'region' };
+    now.value = 400;
+    expect(await reader.explain('kpis', 'open', signal(), west)).toMatchObject({ status: 'ready', changed: false });
+    expect(calls.explain).toMatchObject([{ block: 'kpis', metric: 'open', row: '["West"]' }]);
+    now.value = 401;
+    expect(await reader.explain('kpis', 'open', signal(), west)).toMatchObject({ status: 'ready', changed: true });
+    await settled();
+    expect([calls.read, calls.run.length]).toEqual([1, 2]);
+    now.refuse = new DashboardSourceError('refused', 'gone', 404, DASHBOARD_ROUTE_CODES.rowNotFound);
+    expect(await reader.explain('kpis', 'open', signal(), west)).toMatchObject({ status: 'failed' });
+    await settled();
+    expect([calls.read, calls.run.length]).toEqual([1, 3]);
+    expect(reader.state().refused).toBeNull();
 });
 
 it('takes a figure off the screen once its data isn’t the person’s any more', async () => {
