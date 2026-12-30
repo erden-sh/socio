@@ -1,9 +1,10 @@
 import { Check, Copy, Download, Pencil } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useLocation, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 
-import { useTranslation } from '@socio/i18n/react';
+import { Trans, useTranslation } from '@socio/i18n/react';
 import {
+    ERDEN_PROJECT_CODES,
     ERDEN_SHAPES_SUFFIX,
     erdenFilesInOrder,
     type ErdenProject,
@@ -14,7 +15,7 @@ import { MODULE_IDS } from '@socio/shared/modules';
 import { turtleTokens } from '@socio/shared/text/turtle-tokens';
 
 import { useErrorText } from '../../i18n/error-text';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
 import { CodeLines } from '../../lib/code-lines';
 import { saveFile } from '../../lib/files';
@@ -25,6 +26,7 @@ import { WorkspacePage } from '../../views/WorkspacePage';
 import { CheckResult, NoCheck, useCheck } from './CheckResult';
 import { ProjectEditor } from './ProjectEditor';
 import { ProjectWords } from './ProjectWords';
+import { bringBack } from './save-project';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -57,6 +59,9 @@ export function ProjectPage({ id }: { id: string }) {
     const again = () => setRound((before) => before + 1);
     /** The revision the editor knows of last. */
     const [savedAs, setSavedAs] = useState(0);
+    const navigate = useNavigate();
+    /** An earlier save's time, once it is back as this newest one. */
+    const [back, setBack] = useState<{ revision: number; savedAt: number | undefined }>();
     /** What someone who edits started from. */
     const [started, setStarted] = useState<ErdenProject>();
     const editing = !save && search.has('edit');
@@ -219,7 +224,31 @@ export function ProjectPage({ id }: { id: string }) {
                 <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
                     <div className="grid min-w-0 gap-3">
                         {save && project && project.revision < project.latestRevision && (
-                            <EarlierSave save={earlier} back={to({ save: '' })} />
+                            <EarlierSave
+                                key={`${project.id} ${save}`}
+                                project={project}
+                                save={earlier}
+                                toNewest={to({ save: '' })}
+                                onSaved={again}
+                                onBack={({ revision }) => {
+                                    setBack({ revision, savedAt: earlier?.savedAt });
+                                    setSavedAs(revision);
+                                    void navigate(to({ save: '' }), { preventScrollReset: true });
+                                }}
+                            />
+                        )}
+                        {back && !save && project?.revision === back.revision && (
+                            <p role="status" data-slot="erden-back" className="rounded-xl bg-muted px-4 py-3 text-sm">
+                                {back.savedAt ? (
+                                    <Trans
+                                        t={t}
+                                        i18nKey="erden:earlier.is-back"
+                                        components={{ time: <LocalTime value={back.savedAt} format={moment} /> }}
+                                    />
+                                ) : (
+                                    t('erden:edit.saved')
+                                )}
+                            </p>
                         )}
                         <NoCheck project={project} />
                         <CheckResult
@@ -314,9 +343,53 @@ export function ProjectPage({ id }: { id: string }) {
     );
 }
 
-/** Says that what follows isn't how the project is now, and leads back. */
-function EarlierSave({ save, back }: { save: ErdenProjectSave | undefined; back: { search: string } }) {
+/** Says that what follows isn't how the project is now, leads to that, and brings this save back for who may change it. */
+function EarlierSave({
+    project,
+    save,
+    toNewest,
+    onSaved,
+    onBack,
+}: {
+    project: ErdenProject;
+    save: ErdenProjectSave | undefined;
+    toNewest: { search: string };
+    /** There is a save that the page hasn't read. */
+    onSaved: () => void;
+    /** It is back, and they still look at it. */
+    onBack: (now: ErdenProject) => void;
+}) {
     const { t } = useTranslation(['erden']);
+    const errorText = useErrorText(['erden']);
+    const [busy, setBusy] = useState(false);
+    const [said, setSaid] = useState('');
+    /** Undefined once they went elsewhere: then nothing leads them away from there. */
+    const back = useRef<typeof onBack>(undefined);
+    useEffect(() => {
+        back.current = onBack;
+        return () => {
+            back.current = undefined;
+        };
+    }, [onBack]);
+    const bring = async () => {
+        setBusy(true);
+        setSaid('');
+        try {
+            const now = await bringBack(project);
+            if (now) {
+                (back.current ?? onSaved)(now);
+                return;
+            }
+            setSaid(t('erden:earlier.same'));
+        } catch (error) {
+            const changed = error instanceof ApiError && error.code === ERDEN_PROJECT_CODES.conflict;
+            setSaid(changed ? t('erden:earlier.changed') : errorText(error, t('erden:earlier.failed')));
+            if (changed) {
+                onSaved();
+            }
+        }
+        setBusy(false);
+    };
     return (
         <div
             role="status"
@@ -326,11 +399,25 @@ function EarlierSave({ save, back }: { save: ErdenProjectSave | undefined; back:
             <span>
                 {t('erden:earlier.line')} {save && <LocalTime value={save.savedAt} format={moment} />}
             </span>
-            <Button asChild variant="outline" size="sm">
-                <Link to={back} preventScrollReset>
-                    {t('erden:earlier.back')}
-                </Link>
-            </Button>
+            <span className="flex flex-wrap gap-2">
+                {project.canEdit && project.archivedAt === null && (
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        className="max-[700px]:h-11"
+                        disabled={busy}
+                        onClick={() => void bring()}
+                    >
+                        {t('erden:earlier.bring-back')}
+                    </Button>
+                )}
+                <Button asChild variant="outline" size="sm" className="max-[700px]:h-11">
+                    <Link to={toNewest} preventScrollReset>
+                        {t('erden:earlier.back')}
+                    </Link>
+                </Button>
+            </span>
+            {said && <span className="basis-full">{said}</span>}
         </div>
     );
 }
