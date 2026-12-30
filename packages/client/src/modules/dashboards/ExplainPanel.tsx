@@ -16,11 +16,18 @@ import {
     formatMoment,
 } from '@socio/shared/dashboards/blocks';
 import type { DashboardExplainResponse, ExplainedFigure, ExplainedRead } from '@socio/shared/dashboards/explain';
-import { figureLines, measureLabel, unitColumn, type FigureLine } from '@socio/shared/dashboards/explain-lines';
+import { figureLines, unitColumn, type FigureLine } from '@socio/shared/dashboards/explain-lines';
+import {
+    filterText,
+    hasRecorded,
+    isPlainRead,
+    lackingTexts,
+    noFigureText,
+    sameFigure,
+} from '@socio/shared/dashboards/explain-words';
 import type { ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecCell } from '@socio/shared/dataset-query/result';
 import type { FilterNode } from '@socio/shared/dataset-query/spec';
-import { listFormat } from '@socio/shared/locale';
 import type { MetricUnit } from '@socio/shared/metrics/units';
 import { jsonTokens } from '@socio/shared/text/json-tokens';
 
@@ -31,7 +38,7 @@ import { usePeopleNames } from '../dataspace/views/people';
 
 import { isRowGone, type FigureAsked } from './explain-asked';
 import { ExplainQuery } from './ExplainQuery';
-import { hasRecorded, RecordedFigure, RecordedPart, useNotRecorded } from './ExplainRecorded';
+import { RecordedFigure, RecordedPart, useExplainWords } from './ExplainRecorded';
 import { ExplainRows } from './ExplainRows';
 import './explain.css';
 
@@ -61,18 +68,6 @@ export interface ExplainPanelProps {
     onClose: () => void;
 }
 
-/**
- * Whether two figures are the same: they read the same, and whole amounts are
- * equal. Sums of fractions may differ in their last digits by the order they
- * were added in, never in what is shown.
- */
-const same = (a: number | null | undefined, b: number | null, unit: MetricUnit) =>
-    a === b ||
-    (typeof a === 'number' &&
-        b !== null &&
-        !(Number.isInteger(a) && Number.isInteger(b)) &&
-        Math.abs(a - b) <= 1e-12 * Math.max(Math.abs(a), Math.abs(b)) &&
-        formatFigure(a, unitColumn(unit)) === formatFigure(b, unitColumn(unit)));
 const numberOf = (value: SpecCell) => (value === null ? null : Number(value));
 
 /**
@@ -181,7 +176,8 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 const figure = response.answer.status === 'ok' ? figureOf(response.answer.value) : undefined;
                 const unit = response.metric?.unit ?? { unit: 'number' as const };
                 const newer = version !== undefined && response.version !== version;
-                const changed = !newer && before !== undefined && figure !== undefined && !same(before, figure, unit);
+                const changed =
+                    !newer && before !== undefined && figure !== undefined && !sameFigure(before, figure, unit);
                 setAnswer({ response, changed });
                 if (newer) {
                     // The page loads and runs it, and then this asks again with its settings.
@@ -304,7 +300,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                             unit={unit}
                             split={asked.row?.split}
                             changed={answer.changed}
-                            shownToo={same(props.shown(block, metric, row), figureOf(result.value), unit)}
+                            shownToo={sameFigure(props.shown(block, metric, row), figureOf(result.value), unit)}
                         />
                     )
                 )}
@@ -388,15 +384,15 @@ function Figure({
     shownToo: boolean;
 }) {
     const { t } = useTranslation(['dashboards']);
-    const { range, asOf, empty } = figure;
-    const notRecorded = useNotRecorded(figure, split);
+    const { range, asOf } = figure;
+    const said = useExplainWords();
     const value = numberOf(figure.value);
     const text = formatFigure(value, unitColumn(unit));
     const days = range && formatDays(range.from, range.to);
     return (
         <>
             {value === null ? (
-                <p className="explain-empty">{notRecorded ?? t(`dashboards:explain.empty.${empty ?? 'unknown'}`)}</p>
+                <p className="explain-empty">{said(noFigureText(figure, split))}</p>
             ) : (
                 <p className="explain-figure">{text}</p>
             )}
@@ -421,48 +417,26 @@ function Figure({
  * out, or under the reason there is no figure. `of`: those of these parts alone.
  */
 function Lacking({
-    figure: { missing, reads, amountsUnchecked },
-    of = reads,
-    inside = false,
+    figure,
+    of,
+    inside,
 }: {
     figure: ExplainedFigure;
     of?: ExplainedRead[];
     /** Under the part's own heading, which names it. */
     inside?: boolean;
 }) {
-    const { t } = useTranslation(['dashboards']);
-    // By measure, since one row may lack the amounts of several.
-    const lacks = new Map(
-        (missing ?? []).flatMap(({ metric, measure, rows }) => {
-            const read = of.find((one) => one.metric === metric);
-            if (!read) {
-                return [];
-            }
-            const own = measureLabel(measure);
-            // As the ratio's arithmetic names it: a part of one line by the part's own name.
-            const label = reads.length < 2 || inside ? own : isPlain(read) ? read.label : `${read.label}, ${own}`;
-            return [[`${metric} ${measure}`, { label, rows }] as const];
-        }),
-    );
-    const unchecked = amountsUnchecked && !inside;
-    if (!lacks.size && !unchecked) {
-        return null;
-    }
-    return (
+    const said = useExplainWords();
+    const texts = lackingTexts(figure, of, inside);
+    return texts.length === 0 ? null : (
         <div className="explain-lacking">
-            {[...lacks].map(([key, { label, rows }]) => (
-                <p key={key}>{t('dashboards:explain.missing', { label, count: rows })}</p>
+            {texts.map((text, i) => (
+                // Two metrics' lines may read the same.
+                <p key={i}>{said(text)}</p>
             ))}
-            {unchecked && <p>{t('dashboards:explain.unchecked')}</p>}
         </div>
     );
 }
-
-/** Whether a part is one sum or count, which a ratio's own arithmetic says all of. */
-const isPlain = (read: ExplainedRead) => {
-    const { lines, adds, formula } = figureLines(read);
-    return lines.length === 1 && !adds && !formula;
-};
 
 function Details({
     figure,
@@ -509,12 +483,12 @@ function Details({
                                 // Without rows a part counts as 0, as the figure counts it.
                                 value: read.value ?? (read.empty === 'no_rows' ? 0 : null),
                                 unit: read.unit,
-                                ...(isPlain(read) && lines[0]!.rows !== undefined ? { rows: lines[0]!.rows } : {}),
+                                ...(isPlainRead(read) && lines[0]!.rows !== undefined ? { rows: lines[0]!.rows } : {}),
                             };
                         })}
                         total={{ label, value, unit }}
                     />
-                    <Lacking figure={figure} of={reads.filter(isPlain)} />
+                    <Lacking figure={figure} of={reads.filter(isPlainRead)} />
                 </div>
             )}
             {reads.map((read, i) => (
@@ -528,7 +502,7 @@ function Details({
                         unchecked={unchecked}
                         notes={
                             value !== null &&
-                            (!ratio || !isPlain(read)) && <Lacking figure={figure} of={[read]} inside={ratio} />
+                            (!ratio || !isPlainRead(read)) && <Lacking figure={figure} of={[read]} inside={ratio} />
                         }
                     >
                         {!ratio && rest}
@@ -710,22 +684,11 @@ function Narrowed({ filter }: { filter: FilterNode }) {
     if (!useInlinedOrOnDemand(['dataspace.views'])) {
         return null;
     }
-    const valueText = (value: unknown): string =>
-        Array.isArray(value)
-            ? listFormat({ type: 'unit' }).format(value.map(valueText))
-            : typeof value === 'object' && value !== null
-              ? JSON.stringify(value)
-              : String(value);
-    const text = (node: FilterNode, inside = false): string => {
-        if ('field' in node) {
-            const op = t(`dataspace.views:ops.${node.op}`);
-            return node.value === undefined ? `${node.field} ${op}` : `${node.field} ${op} ${valueText(node.value)}`;
-        }
-        const members = ('all' in node ? node.all : node.any).map((member) => text(member, true));
-        const joined = listFormat({ type: 'all' in node ? 'conjunction' : 'disjunction' }).format(members);
-        return inside && members.length > 1 ? `(${joined})` : joined;
-    };
-    return <Row label={t('dashboards:explain.narrowed')}>{text(filter)}</Row>;
+    return (
+        <Row label={t('dashboards:explain.narrowed')}>
+            {filterText(filter, (op) => t(`dataspace.views:ops.${op}` as never))}
+        </Row>
+    );
 }
 
 /** The lines of a definition that show before someone asks for the rest: most come for the arithmetic. */

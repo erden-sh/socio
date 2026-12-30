@@ -4,6 +4,7 @@ import { useId, useState } from 'react';
 import { useTranslation } from '@socio/i18n/react';
 import { BlockState } from '@socio/plugin-ui/blocks';
 import type { DashboardExplainQueryResponse, ExplainedQuery, ExplainedRead } from '@socio/shared/dashboards/explain';
+import { hasRecorded } from '@socio/shared/dashboards/explain-words';
 import type { JsonToken } from '@socio/shared/text/json-tokens';
 import { sqlTokens } from '@socio/shared/text/sql';
 
@@ -13,7 +14,6 @@ import { CodeLines } from '../../lib/code-lines';
 import { CopyButton } from '../chat/MessageActions';
 
 import { useExplained, type FigureAsked } from './explain-asked';
-import { hasRecorded } from './ExplainRecorded';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 
