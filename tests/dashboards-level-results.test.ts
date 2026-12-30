@@ -366,3 +366,23 @@ it('gives a client from before no figure of another day, and a name for the othe
     expect(old.subtotals!.region![0]!.values.region).toBe('Other values');
     expect(JSON.stringify(old)).not.toMatch(/recorded|"sampled/i);
 });
+
+it('marks a balance whose groups add up to its total, and no average, ratio or flow', () => {
+    const base = plan();
+    const [open] = base.reads;
+    const marked = (measures: object[], value: unknown, kind = 'balance') => {
+        const read = { ...open!, kind, value, query: { ...open!.query, measures } } as MetricPlan['reads'][number];
+        const alone = { ...base, reads: [read], figures: [base.figures[0]!] };
+        const results = [levelResult(asked('2026-11-01', '2026-11-30'), { whole: NIGHTS })];
+        return mergeMetricResults(alone, results).columns.find(({ name }) => name === 'open')!.adds;
+    };
+    const total = { name: 'total', op: 'sum', field: 'amount' };
+    const n = { name: 'n', op: 'count' };
+    expect(marked([total], 'total')).toBe(true);
+    expect(marked([total, { ...total, name: 'paid' }], { sub: ['total', 'paid'] })).toBe(true);
+    expect(marked([n], 'n')).toBe(true);
+    expect(marked([{ ...total, op: 'avg' }], 'total')).toBeUndefined();
+    expect(marked([{ ...n, op: 'count_distinct', field: 'buyer' }], 'n')).toBeUndefined();
+    expect(marked([total, n], { div: ['total', 'n'] })).toBeUndefined();
+    expect(marked([total], 'total', 'flow')).toBeUndefined();
+});
