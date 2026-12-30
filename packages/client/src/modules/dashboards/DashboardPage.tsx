@@ -279,7 +279,9 @@ function OpenDashboard({ id }: { id: string }) {
     /** The dates in the link: none while the dashboard's own are shown. */
     const linkedRange = useMemo(
         () =>
-            def && (paramsFromQuery(def, Object.fromEntries(search.entries()))[RANGE_PARAM] as QueryWindow | undefined),
+            def
+                ? (paramsFromQuery(def, Object.fromEntries(search.entries()))[RANGE_PARAM] as QueryWindow | undefined)
+                : undefined,
         [def, search],
     );
     // A parameter the definition keeps in the link takes no local choice, even one made
