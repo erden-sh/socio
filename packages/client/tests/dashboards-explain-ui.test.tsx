@@ -608,12 +608,8 @@ it('tells who can’t read the data what it means and whom to ask', async () => 
     // Neither the tabs nor what is in them: no rows are asked for, and no definition is there.
     expect(panel()!.querySelectorAll('[role="tablist"], [role="tab"], table, pre')).toHaveLength(0);
     expect(asked.filter(({ path }) => path.endsWith('/explain/rows'))).toEqual([]);
-    // A ratio's two parts the same way, each with its own owner and version.
-    const parts = [...panel()!.querySelectorAll('section')].map((section) => section.textContent);
-    expect(parts).toEqual([
-        'RefundsWhat Refunds means.Defined byBobVersion4',
-        'Divided by SalesWhat Sales means.Defined byAdaVersion7',
-    ]);
+    // Nor what a ratio divides, though the page may know it from before the access went.
+    expect(text).not.toMatch(/Refunds|What Sales means/);
     expect(panel()!.querySelector('.explain-figure')).toBeNull();
     // Nor whether it was ever recorded, nor a tab that would say so.
     expect(panel()!.querySelector('.explain-recorded, [role="tab"]')).toBeNull();

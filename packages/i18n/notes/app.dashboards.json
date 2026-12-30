@@ -62,6 +62,7 @@
     "tile.points": "How much a percentage changed on a dashboard tile, in percentage points (pts). Use the usual abbreviation for percentage points.",
     "tile.previous": "The previous period's figure, in parentheses, shown after a change on a dashboard tile.",
     "tile.direction": "What a screen reader says for the arrow beside a change on a dashboard tile: the figure went up, down or stayed the same.",
+    "explain.offline": "In the sheet that says how a dashboard's figure is calculated, in the phone app, in place of the calculation when the server didn't answer. The figure itself still shows over it, and a Try again button follows.",
     "versus.previous_year": "Period named after \"vs\" under a change on a dashboard (\"vs previous year\"): the same period one year earlier.",
     "versus.previous_period": "Period named after \"vs\" under a change on a dashboard: the period of the same length just before.",
     "versus.previous_month": "Period named after \"vs\" under a change on a dashboard: the month before.",

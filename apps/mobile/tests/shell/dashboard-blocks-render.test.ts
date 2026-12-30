@@ -702,6 +702,7 @@ describe('figures at the reader’s text size', () => {
     const tile = (value: string): TileView => ({
         ...{ label: 'Net sales', value, empty: false, change: null, previous: null, versus: null },
         ...{
+            explain: null,
             none: null,
             recorded: [],
             spark: null,

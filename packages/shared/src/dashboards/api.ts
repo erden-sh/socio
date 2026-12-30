@@ -281,7 +281,7 @@ export interface DashboardMetricInfo {
     archived?: true;
     /** Its columns no longer say `unit`: no figures until its owner confirms a new version. */
     unitChanged?: true;
-    /** What a ratio divides, and by what. */
+    /** What a ratio divides, and by what. Told only to who reads its data. */
     parts?: Array<Pick<DashboardMetricInfo, 'version' | 'label' | 'meaning' | 'ownerUserId'> & { metric: string }>;
 }
 
@@ -388,8 +388,8 @@ export interface ReviewedPart {
 }
 
 export interface ReviewedMetric extends ReviewedPart {
-    /** What a ratio divides, and by what. */
-    parts?: ReviewedPart[];
+    /** What a ratio divides, and by what (`divides`): those of the two whose data the person reads. */
+    parts?: Array<ReviewedPart & { divides?: true }>;
     /** The newest version published since: the dashboard stays on its own. */
     newer?: number;
 }
