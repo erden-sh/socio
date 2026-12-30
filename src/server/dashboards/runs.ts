@@ -67,6 +67,7 @@ import {
     type FigureMeasures,
     type QueryMeasure,
 } from '@socio/shared/dataset-query/spec';
+import { canonicalJson } from '@socio/shared/metrics/definition';
 import { readFigure } from '@socio/shared/metrics/figure';
 import { behindFigure, ROWS_BEHIND_LIMIT, rowsBehind, type RowsBehind } from '@socio/shared/metrics/rows-behind';
 import { ianaTimeZone } from '@socio/shared/time-zone';
@@ -104,6 +105,9 @@ export interface RunPorts {
     /** Where levels' past is kept. */
     levels?: LevelSource | undefined;
 }
+
+/** How many questions for a newest row (`SpecResult.newest`) one run asks at most, beside its own queries. */
+const NEWEST_READS = 8;
 
 /**
  * Runs `work` over `items`, `PARALLEL` at a time, answers in order. One that
@@ -1108,6 +1112,7 @@ export class DashboardRuns {
     /**
      * The answers, and in those with figures that have no rows in their dates, the day of the newest
      * row before (`SpecResult.newest`). Read as the person asking; one that can't be read isn't told of.
+     * Each question is asked once, and at most `NEWEST_READS` of them, since they count toward the person's queries.
      */
     private async withNewest(
         asked: ReadonlyArray<{ answer: Answer; plan: MetricPlan | undefined }>,
@@ -1117,22 +1122,24 @@ export class DashboardRuns {
             answer.status === 'ok' && plan
                 ? readsWithout(plan, answer.result).flatMap((read) => {
                       const query = newestRowQuery(plan.reads[read]!, answer.result.window!.to);
-                      return query ? [{ i, read, query }] : [];
+                      return query ? [{ i, read, query, key: canonicalJson(query) }] : [];
                   })
                 : [],
         );
         if (!jobs.length) {
             return asked.map(({ answer }) => answer);
         }
-        const days = await pooled(jobs, (job, free) => ask(job.query, free));
+        const questions = [...new Map(jobs.map(({ key, query }) => [key, query])).entries()].slice(0, NEWEST_READS);
+        const answers = await pooled(questions, ([, query], free) => ask(query, free));
+        const days = new Map(questions.map(([key], n) => [key, answers[n]!]));
         return asked.map(({ answer, plan }, i) => {
             if (answer.status !== 'ok' || !plan) {
                 return answer;
             }
             const found = new Map(
-                jobs.flatMap((job, n) => {
-                    const day = days[n]!;
-                    return job.i === i && day.status === 'ok' && !day.result.truncated
+                jobs.flatMap((job) => {
+                    const day = days.get(job.key);
+                    return job.i === i && day?.status === 'ok' && !day.result.truncated
                         ? [[job.read, newestDay(day.result)] as const]
                         : [];
                 }),
