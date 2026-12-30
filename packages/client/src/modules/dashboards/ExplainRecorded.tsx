@@ -74,21 +74,20 @@ export function RecordedFigure({ figure }: { figure: ExplainedFigure }) {
     );
 }
 
-/** A ratio's part that is a recorded level, in place of its arithmetic. */
+/** A ratio's part that is a recorded level, in place of its arithmetic, under its name. */
 export function RecordedPart({ figure, read }: { figure: ExplainedFigure; read: ExplainedRead }) {
     const { t } = useTranslation(['dashboards']);
     const { when, why } = useRecordedWords(figure);
-    const { recorded, label, value, unit } = read;
+    const { recorded, value, unit } = read;
     return (
         recorded && (
             <p>
                 {'day' in recorded
                     ? t('dashboards:explain.recorded.part', {
                           ...when(recorded),
-                          label,
                           value: formatFigure(value === null ? null : Number(value), unitColumn(unit)),
                       })
-                    : t('dashboards:explain.recorded.part-none', { label, reason: why(recorded, false) })}
+                    : why(recorded, false)}
             </p>
         )
     );

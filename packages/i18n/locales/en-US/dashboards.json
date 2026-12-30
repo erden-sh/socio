@@ -353,11 +353,11 @@
             "on": "Recorded on {{day}} at {{time}}, with version {{version, number}} of this metric.",
             "gap_one": "{{days}} wasn’t recorded, so this is the last figure before it.",
             "gap_other": "{{days}} weren’t recorded, so this is the last figure before them.",
-            "no-rows": "The rows behind it weren’t kept, so it can’t be worked out again.",
+            "no-rows": "The rows behind this figure weren’t kept, so it can’t be worked out again.",
+            "no-figure": "There are no rows to show, since no figure was recorded.",
             "none-end": "No figure: not recorded at the end of {{period}}.",
             "none-end-period": "No figure: not recorded at the end of this period.",
-            "part": "{{label}}: {{value}}, recorded on {{day}} at {{time}}.",
-            "part-none": "{{label}}: {{reason}}"
+            "part": "{{value}}, recorded on {{day}} at {{time}}."
         },
         "missing_one": "{{label}}: {{count, number}} row has no amount, so it isn’t counted there.",
         "missing_other": "{{label}}: {{count, number}} rows have no amount, so they aren’t counted there.",

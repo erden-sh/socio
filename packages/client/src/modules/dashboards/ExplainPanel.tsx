@@ -486,7 +486,13 @@ function Details({
                         <section key={i}>
                             {ratio && <h3>{t('dashboards:explain.rows.of', { label: read.label })}</h3>}
                             {read.recorded ? (
-                                <p className="explain-quiet">{t('dashboards:explain.recorded.no-rows')}</p>
+                                <p className="explain-quiet">
+                                    {t(
+                                        'day' in read.recorded
+                                            ? 'dashboards:explain.recorded.no-rows'
+                                            : 'dashboards:explain.recorded.no-figure',
+                                    )}
+                                </p>
                             ) : (
                                 <ExplainRows asked={asked} read={read} at={i ? 1 : 0} ofTwo={ratio} />
                             )}

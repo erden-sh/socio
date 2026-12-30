@@ -673,15 +673,17 @@ it('says when a level’s past figure was recorded, and that it can’t be worke
         const said = [...panel()!.querySelectorAll('.explain [aria-live] p')].map((p) => p.textContent);
         const tables = panel()!.querySelectorAll('table').length;
         // Said once, where the rows would be, and they aren't asked for.
-        expect(panel()!.textContent!.split('weren’t kept')).toHaveLength(2);
-        expect(panel()!.querySelector('[role="tabpanel"]')!.textContent).toBe(NO_ROWS);
+        const why = panel()!.querySelector('.explain-empty') ? NO_FIGURE : NO_ROWS;
+        expect(panel()!.textContent!.split(why)).toHaveLength(2);
+        expect(panel()!.querySelector('[role="tabpanel"]')!.textContent).toBe(why);
         expect(lists()).toEqual([]);
         await escape();
         await until(() => !panel(), 'the panel closed');
         return [...said.filter((words) => !/^This (?:is now|has changed)/.test(words)), tables];
     };
     const evening = (day: string) => ({ day, takenAt: Date.parse(`${day}T23:12:00-05:00`) });
-    const NO_ROWS = 'The rows behind it weren’t kept, so it can’t be worked out again.';
+    const NO_ROWS = 'The rows behind this figure weren’t kept, so it can’t be worked out again.';
+    const NO_FIGURE = 'There are no rows to show, since no figure was recorded.';
     const DAYS = formatDays('2025-11-01', '2025-11-30');
     await page();
 
@@ -729,7 +731,7 @@ it('says when a level’s past figure was recorded, and that it can’t be worke
     await open();
     await until(() => panel()!.textContent!.includes('Divided by Open orders'), 'the ratio');
     const part = panel()!.querySelector('section[aria-label="Open orders"]')!;
-    expect(part.querySelector('p')!.textContent).toBe('Open orders: $81,200, recorded on November 28 at 11:12 PM.');
+    expect(part.querySelector('p')!.textContent).toBe('$81,200, recorded on November 28 at 11:12 PM.');
     expect(part.querySelector('table')).toBeNull();
     expect(panel()!.querySelector('section[aria-label="Net sales"] table')).not.toBeNull();
     // Of the two, only the rows of the one worked out are asked for.
@@ -739,6 +741,23 @@ it('says when a level’s past figure was recorded, and that it can’t be worke
         'Rows of Net salesNo rows.',
         `Rows of Open orders${NO_ROWS}`,
     ]);
+    await escape();
+    await until(() => !panel(), 'the panel closed');
+
+    // And when there is none of it that day.
+    const gone = { ...past({ notSampled: { why: 'timed_out' } }, null), label: 'Open orders' };
+    server.explain = () =>
+        explained(
+            figure({ value: null, empty: 'not_sampled', recordedZone: zone, timeZone: zone, reads: [base, gone] }),
+        );
+    await open();
+    await until(() => !!panel()?.querySelector('section[aria-label="Open orders"]'), 'its parts');
+    expect(panel()!.querySelector('section[aria-label="Open orders"] p')!.textContent).toBe(
+        'Not recorded: reading it took too long.',
+    );
+    expect([...panel()!.querySelectorAll('[role="tabpanel"] section')].at(-1)!.textContent).toBe(
+        `Rows of Open orders${NO_FIGURE}`,
+    );
 });
 
 it('takes "from before" off a block it refreshed, and leaves it on one that is still busy', async () => {
