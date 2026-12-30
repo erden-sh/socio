@@ -5,7 +5,12 @@ import { z } from 'zod';
 
 import { defineTool } from '@socio/foundation/turns/define-tool';
 import type { DotTurn } from '@socio/foundation/turns/turn';
-import { DATA_DOCS_PATH, DATA_SHORT_DOCS_PATH, withCompactHelp } from '@socio/shared/dashboards/agent-docs';
+import {
+    DATA_DOCS_PATH,
+    DATA_SHORT_DOCS_PATH,
+    DATE_RANGE_HELP,
+    withCompactHelp,
+} from '@socio/shared/dashboards/agent-docs';
 import { DASHBOARD_AGENT_CODES } from '@socio/shared/dashboards/api';
 import { paramValues } from '@socio/shared/dashboards/params';
 
@@ -195,7 +200,7 @@ export function dashboardTools(
         }),
         defineTool({
             name: 'create_dashboard',
-            description: `${format} Make a new dashboard for the user from a definition (schema 1; check it first with validate_dashboard or preview_dashboard). ${DRAFTS_ONLY} It goes in a Space only if they edit it and you may use it in this chat, and reads only what you can read. ${UNTRUSTED}`,
+            description: `${format} Make a new dashboard for the user from a definition (schema 1; check it first with validate_dashboard or preview_dashboard). ${DATE_RANGE_HELP} ${DRAFTS_ONLY} It goes in a Space only if they edit it and you may use it in this chat, and reads only what you can read. ${UNTRUSTED}`,
             parameters: z.object({
                 definition: jsonObject.describe('A dashboard definition (schema 1).'),
                 space: id.optional().describe('A Space id; omit for the user’s own dashboards.'),
@@ -205,7 +210,7 @@ export function dashboardTools(
         }),
         defineTool({
             name: 'update_dashboard',
-            description: `${format} Change a draft dashboard: send the whole new definition, or a JSON Patch (RFC 6902: add, remove, replace, move, copy, test) to the definition at baseVersion. Only drafts change: for a published dashboard, make a draft copy with create_dashboard. If someone saved since baseVersion, it answers a conflict with the version now: read it again. ${DRAFTS_ONLY} ${UNTRUSTED}`,
+            description: `${format} Change a draft dashboard: send the whole new definition, or a JSON Patch (RFC 6902: add, remove, replace, move, copy, test) to the definition at baseVersion. Only drafts change: for a published dashboard, make a draft copy with create_dashboard. If someone saved since baseVersion, it answers a conflict with the version now: read it again. To give one a date range, first read_docs ${DATA_DOCS_PATH}/examples/date-range. ${DRAFTS_ONLY} ${UNTRUSTED}`,
             parameters: z.object({
                 id: id.describe('The dashboard id.'),
                 baseVersion: z.number().int().min(1).describe('The version you read (read_dashboard).'),

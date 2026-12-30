@@ -22,6 +22,7 @@ import {
     usesDay,
     type RecordedNotes,
 } from '@socio/shared/dashboards/recorded-notes';
+import { NUMBER_KINDS } from '@socio/shared/dataset-query/kinds';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { numberFormat } from '@socio/shared/locale';
 
@@ -93,6 +94,12 @@ export function DataTable(props: DataTableProps) {
     const values = useValueWords(words);
     const { result, label, columns, loadDetail, onExplainRow } = props;
     const expanded = props.expanded ?? own;
+    const kept = ({ column }: TableColumn) => result && columnOf(result, column);
+    /** Whether a total can be of the column: not of a region, where a dash would say that it is missing. */
+    const adds = (column: TableColumn) => (kept(column)?.role ?? 'measure') === 'measure';
+    /** Figures end in line, so that they compare; text and dates start in line. */
+    const numeric = (column: TableColumn) =>
+        column.show !== 'share' && NUMBER_KINDS.includes(kept(column)?.kind ?? 'number');
     // The latest request for each open row; an answer to an older one is dropped.
     const requests = useRef(new Map<string, number>());
     const counter = useRef(0);
@@ -253,11 +260,7 @@ export function DataTable(props: DataTableProps) {
                             <tr>
                                 <th scope="col">{label.label}</th>
                                 {columns.map((column) => (
-                                    <th
-                                        key={column.label}
-                                        scope="col"
-                                        data-numeric={column.show !== 'share' || undefined}
-                                    >
+                                    <th key={column.label} scope="col" data-numeric={numeric(column) || undefined}>
                                         {column.label}
                                     </th>
                                 ))}
@@ -299,10 +302,7 @@ export function DataTable(props: DataTableProps) {
                                                 </span>
                                             </th>
                                             {columns.map((column) => (
-                                                <td
-                                                    key={column.label}
-                                                    data-numeric={column.show !== 'share' || undefined}
-                                                >
+                                                <td key={column.label} data-numeric={numeric(column) || undefined}>
                                                     {cell(result, row, column, !oneDay)}
                                                 </td>
                                             ))}
@@ -327,6 +327,7 @@ export function DataTable(props: DataTableProps) {
                                                 notesOf={notesOf}
                                                 cell={cell}
                                                 explained={!!onExplainRow}
+                                                numeric={numeric}
                                                 span={columns.length + (onExplainRow ? 2 : 1)}
                                                 onRetry={() => load(row, key)}
                                             />
@@ -338,8 +339,8 @@ export function DataTable(props: DataTableProps) {
                                 <tr data-total>
                                     <th scope="row">{t('blocks:table.total')}</th>
                                     {columns.map((column) => (
-                                        <td key={column.label} data-numeric={column.show !== 'share' || undefined}>
-                                            {column.show === 'share'
+                                        <td key={column.label} data-numeric={numeric(column) || undefined}>
+                                            {column.show === 'share' || !adds(column)
                                                 ? ''
                                                 : cell(
                                                       result,
@@ -368,9 +369,11 @@ export function DataTable(props: DataTableProps) {
                                                 : (result.excluded!.value[column.column] ?? null);
                                         return (
                                             <td key={column.label} data-numeric>
-                                                {value === null
-                                                    ? '—'
-                                                    : formatFigure(value, columnOf(result, column.column))}
+                                                {!adds(column)
+                                                    ? ''
+                                                    : value === null
+                                                      ? '—'
+                                                      : formatFigure(value, columnOf(result, column.column))}
                                             </td>
                                         );
                                     })}
@@ -395,6 +398,7 @@ function DetailRows({
     notesOf,
     cell,
     explained,
+    numeric,
     span,
     onRetry,
 }: {
@@ -407,6 +411,8 @@ function DetailRows({
     cell: CellOf;
     /** The table's rows have a button at their end; these have none. */
     explained: boolean;
+    /** As the table's own columns are aligned. */
+    numeric: (column: TableColumn) => boolean;
     span: number;
     onRetry: () => void;
 }) {
@@ -463,7 +469,7 @@ function DetailRows({
                         </span>
                     </th>
                     {columns.map((column) => (
-                        <td key={column.label} data-numeric={column.show !== 'share' || undefined}>
+                        <td key={column.label} data-numeric={numeric(column) || undefined}>
                             {column.show === 'share' ? '' : cell(detail.result, row, column, !oneDay)}
                         </td>
                     ))}
