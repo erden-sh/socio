@@ -79,7 +79,12 @@ let host: HTMLDivElement;
 let root: Root;
 let sent: unknown[];
 let explained: unknown[];
-let server: { review: () => unknown; dashboard: () => unknown; publish: () => Response };
+let server: {
+    review: () => unknown;
+    dashboard: () => unknown;
+    publish: () => Response | Promise<Response>;
+    explains?: number;
+};
 
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -99,10 +104,10 @@ beforeEach(() => {
         }
         if (pathname.endsWith('/explain')) {
             explained.push(JSON.parse(init!.body as string));
-            return Response.json({ schema: 1, version: 3, answer: { status: 'no_access' } });
+            return Response.json({ schema: 1, version: server.explains ?? 3, answer: { status: 'no_access' } });
         }
         const answer = pathname.endsWith('/review')
-            ? server.review()
+            ? await server.review()
             : pathname === '/api/dashboards/db1'
               ? server.dashboard()
               : {};
@@ -369,6 +374,38 @@ it('shows the review and the dashboard of one version, and marks what a later re
     await publish();
     await until(() => !!button('Try again'), 'the error');
     expect(part('review-audience')).toBeNull();
+});
+
+it.each([
+    ['checks_failing', { checks: [check('a', 'Totals match', 'fail')] }],
+    ['invalid', { problems: [{ path: '$', message: 'It counts a refund twice.' }] }],
+])('never puts a refusal (%s) of what was there on what came in while publishing', async (code, more) => {
+    const later = <T,>() => {
+        let done!: (value: T) => void;
+        const value = new Promise<T>((resolve) => (done = resolve));
+        return { value, done };
+    };
+    await open();
+    await until(() => button('Publish')?.disabled === false, 'Publish');
+    // The panel finds a newer version, and the page is still reading it when they press Publish.
+    const [read, refused] = [later<unknown>(), later<Response>()];
+    server.explains = 4;
+    server.dashboard = () => dashboard({ version: 4 });
+    server.review = () => read.value;
+    server.publish = () => refused.value;
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label^="How "]')!.click());
+    await until(() => explained.length > 0, 'the question');
+    await act(async () => button('Publish')!.click());
+    const newer = reviewed({ version: 4, review: 'newer', metrics: [rate, { ...net, meaning: 'Other.' }] });
+    await act(async () => read.done(newer));
+    await until(() => text('review-live').includes('Other.'), 'the newer one');
+    server.review = () => newer;
+    await act(async () => refused.done(refusal(`dashboards.${code}`, more)));
+    await until(() => document.body.textContent!.includes('Nothing was published. Something changed'), 'why');
+    expect(text('review-live')).toContain('Other.');
+    expect(text('review-live')).toContain('Changed');
+    expect(document.body.textContent).not.toContain('counts a refund twice');
+    await until(() => button('Publish')?.disabled === false, 'Publish');
 });
 
 it('opens how a metric is worked out at a block that has its figure, not one that has it in its rows only', async () => {
