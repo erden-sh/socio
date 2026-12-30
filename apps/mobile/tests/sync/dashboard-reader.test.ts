@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
     DASHBOARD_ROUTE_CODES,
+    DASHBOARD_RUN_CODES,
     type DashboardDetailBody,
     type DashboardListResponse,
     type DashboardResponse,
@@ -848,7 +849,7 @@ describe('catching up after no answer', () => {
         first.toggleRow('by_region', 'West');
         first.close();
         await vi.waitFor(() => expect(fake.calls.state).toHaveLength(1));
-        expect(copies.held('db1')?.unsaved).toEqual(['by_region']);
+        expect(copies.held('db1')?.unsaved).toEqual({ by_region: ['West'] });
         // The server is back, with no open row, and another version of the dashboard, so its answer is whole.
         fake.offline(false);
         down = false;
@@ -889,6 +890,135 @@ describe('catching up after no answer', () => {
         await reader.refresh();
         expect(timers.size()).toBe(0);
         expect(reader.state().open).toEqual({ by_region: ['West'] });
+        reader.close();
+    });
+
+    describe('open rows whose save got no answer', () => {
+        const refusal = () => new DashboardSourceError('failed', 'Bad request.', 400);
+        /** Two readers of one dashboard, as in two tabs; `saves` fails each save with what it gives. */
+        const twoReaders = async () => {
+            const fake = fakeSource();
+            const { copies } = memoryCopies();
+            const timers = manualTimers();
+            const { saveState } = fake.source;
+            let failure: DashboardSourceError | null = null;
+            fake.source.saveState = async (id, body) => {
+                await saveState(id, body);
+                if (failure !== null) {
+                    throw failure;
+                }
+            };
+            const { setTimer, clearTimer } = timers;
+            const options = { source: fake.source, copies, id: 'db1', setTimer, clearTimer, onError: () => {} };
+            const [one, two] = [createDashboardReader(options), createDashboardReader(options)];
+            await one.open();
+            await two.open();
+            const saves = (error: DashboardSourceError | null) => {
+                failure = error;
+            };
+            const lose = async () => {
+                saves(new DashboardSourceError('offline', 'no answer'));
+                one.toggleRow('by_region', 'West');
+                timers.fire();
+                await vi.waitFor(() => expect(one.behind()).toBe(true));
+                expect(fake.calls.state).toHaveLength(1);
+            };
+            const close = () => [one, two].forEach((reader) => reader.close());
+            return { fake, timers, one, two, saves, lose, close, unsaved: () => copies.held('db1')?.unsaved, copies };
+        };
+
+        it('are sent by another reader as they were left, and its runs keep them', async () => {
+            const { fake, timers, two, saves, lose, close, unsaved, copies } = await twoReaders();
+            await lose();
+            saves(null);
+            await two.refresh();
+            expect(unsaved()).toEqual({ by_region: ['West'] });
+            expect(copies.held('db1')?.dashboard.state?.open).toEqual({ by_region: ['West'] });
+            timers.fire();
+            await vi.waitFor(() => expect(unsaved()).toBeUndefined());
+            expect(fake.calls.state[1]).toEqual({ open: { by_region: ['West'] } });
+            close();
+        });
+
+        it('stay settled when another reader that saw them unsaved runs again', async () => {
+            const { fake, timers, one, two, saves, close, unsaved } = await twoReaders();
+            saves(refusal());
+            const release = fake.holdSaves();
+            one.toggleRow('by_region', 'West');
+            timers.fire();
+            await vi.waitFor(() => expect(fake.calls.state).toHaveLength(1));
+            const refreshed = two.refresh();
+            release();
+            await refreshed;
+            await two.refresh();
+            expect(unsaved()).toBeUndefined();
+            timers.fire();
+            await two.refresh();
+            expect(fake.calls.state).toHaveLength(1);
+            close();
+        });
+
+        it('are caught up on by themselves, until a save of them is answered', async () => {
+            const { fake, one, saves, lose, close, unsaved } = await twoReaders();
+            await vi.waitFor(() => expect(one.behind()).toBe(false));
+            await lose();
+            const reads = fake.calls.read.length;
+            const outages = one.outage();
+            expect(await one.catchUp()).toBe(true);
+            expect(one.outage()).toBe(outages);
+            saves(null);
+            expect(await one.catchUp()).toBe(false);
+            expect(one.behind()).toBe(false);
+            expect(one.outage()).toBe(outages + 1);
+            expect(unsaved()).toBeUndefined();
+            expect(fake.calls.state).toHaveLength(3);
+            expect(fake.calls.read).toHaveLength(reads);
+            close();
+        });
+
+        it('aren’t sent again by a retry that waited while they were refused', async () => {
+            const { fake, timers, one, two, saves, close, unsaved } = await twoReaders();
+            await vi.waitFor(() => expect(two.state().run).not.toBeNull());
+            saves(refusal());
+            const release = fake.holdSaves();
+            one.toggleRow('by_region', 'West');
+            timers.fire();
+            await vi.waitFor(() => expect(fake.calls.state).toHaveLength(1));
+            // Closed and opened again meanwhile: the same rows wait to be sent.
+            one.toggleRow('by_region', 'West');
+            one.toggleRow('by_region', 'West');
+            timers.fire();
+            release();
+            await vi.waitFor(() => expect(unsaved()).toBeUndefined());
+            await one.refresh();
+            expect(fake.calls.state).toHaveLength(1);
+            // One changed since is.
+            one.toggleRow('by_region', 'Northeast');
+            timers.fire();
+            await vi.waitFor(() => expect(fake.calls.state).toHaveLength(2));
+            expect(fake.calls.state[1]).toEqual({ open: { by_region: ['West', 'Northeast'] } });
+            close();
+        });
+    });
+
+    it('keeps what a row opened to while a refresh keeps its table’s figures', async () => {
+        const fake = fakeSource();
+        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1' });
+        await reader.open();
+        const west = () => reader.state().details[detailKey('by_region', 'West')]?.status;
+        reader.toggleRow('by_region', 'West');
+        await vi.waitFor(() => expect(west()).toBe('ready'));
+        const { run } = fake.source;
+        fake.source.run = async (...asked) => {
+            const answer = await run(...asked);
+            const busy = { status: 'error', code: DASHBOARD_RUN_CODES.rateLimited, message: 'Not now.' } as const;
+            return { ...answer, blocks: { ...answer.blocks, by_region: busy } };
+        };
+        fake.detailDown(true);
+        await reader.refresh();
+        expect(reader.state().run?.kept?.blocks).toHaveProperty('by_region');
+        expect(west()).toBe('ready');
+        expect(fake.calls.detail).toHaveLength(1);
         reader.close();
     });
 
