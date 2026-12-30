@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { sqliteData } from '@socio/data/open';
 import type { BlockAnswer } from '@socio/shared/dashboards/api';
+import { tableRowKey } from '@socio/shared/dashboards/blocks';
 import type { ExplainedFigure, ExplainedRows } from '@socio/shared/dashboards/explain';
 import { addsUp, rowAmounts } from '@socio/shared/dashboards/explain-rows';
 import type { MetricPlan } from '@socio/shared/dashboards/metric-expand';
@@ -521,4 +522,117 @@ it('reads within the time of one run, then says it is busy, and stops when nobod
     closed.abort();
     expect((await left).answer.status).toBe('error');
     expect(run).toHaveBeenCalledTimes(2);
+});
+
+/** What each row of a dashboard's block shows of a metric, and that metric explained for that row alone. */
+async function byRow(f: Awaited<ReturnType<typeof world>>, id: string, metric: string) {
+    const run = await f.dashboards.run('alice', id, {});
+    const { result } = run.blocks.b as Extract<BlockAnswer, { status: 'ok' }>;
+    return Promise.all(
+        result.rows.map(async (one) => {
+            const key = tableRowKey(result, one, '');
+            const asked = { block: 'b', metric, row: key };
+            const { answer } = await f.dashboards.explain('alice', id, asked);
+            expect(answer).toMatchObject({ status: 'ok', value: one.values[metric] });
+            const listed = await f.rows(id, metric, { row: key });
+            return { key, figure: answer as ExplainedFigure, listed: listed as ExplainedRows };
+        }),
+    );
+}
+const ids = ({ rows }: ExplainedRows) => rows.map(({ values }) => values.id);
+
+it('explains one step or one group of a block: the figure it shows there, over its days and rows alone', async () => {
+    const f = await world([
+        ...ROWS,
+        row('p6', 'refund', 100, '2025-12-02'),
+        row('p7', 'charge', 700, '2025-12-03', { region: null }),
+        row('p8', 'charge', 50, '2025-12-20'),
+        row('p9', 'charge', 40, '2025-12-04', { is_test: true }),
+    ]);
+    // Rows named by their key, to tell them apart.
+    vi.spyOn(f.data.tableViews, 'get').mockImplementation(
+        () =>
+            ({
+                view: { fields: [], options: {} },
+                fields: [{ field: 'id', label: 'id', kind: 'id', isKey: true }],
+            }) as never,
+    );
+    await published(f, f.net);
+    const window = { between: ['2025-11-02', '2025-12-15'] };
+    const months = await f.make(['net_sales'], { metric: 'net_sales', window, bucket: 'month' });
+    const [november, december] = await byRow(f, months, 'net_sales');
+    // The days that count of each month, not the block's.
+    expect(november!.figure).toMatchObject({ value: 25_050, range: { from: '2025-11-02', to: '2025-11-30' } });
+    expect(december!.figure).toMatchObject({
+        ...{ value: 1_500, range: { from: '2025-12-01', to: '2025-12-15' } },
+        reads: [
+            {
+                measures: [
+                    { value: 1_600, rows: 2 },
+                    { value: 100, rows: 1 },
+                ],
+                leftOut: [{ rows: 1, value: 40 }],
+            },
+        ],
+    });
+    expect([ids(november!.listed), ids(december!.listed)]).toEqual([
+        ['p3', 'p2'],
+        ['p7', 'p6', 'p5'],
+    ]);
+    expect(addsUp(december!.figure.reads[0]!, december!.listed)).toBe(true);
+
+    // Beside what it is compared with, a step is still its own.
+    const query = { metric: 'net_sales', window, bucket: 'month', compare: 'previous_year' };
+    const compared = await byRow(f, await f.make(['net_sales'], query), 'net_sales');
+    expect(compared.map(({ figure }) => figure.value)).toEqual([25_050, 1_500]);
+
+    const both = await f.make(['net_sales'], { metric: 'net_sales', window, bucket: 'month', groupBy: ['region'] });
+    const found = Object.fromEntries((await byRow(f, both, 'net_sales')).map(({ key, listed }) => [key, ids(listed)]));
+    expect(found).toEqual({
+        '["south","2025-12-01"]': [],
+        '[null,"2025-11-01"]': [],
+        '["south","2025-11-01"]': ['p2'],
+        '["north","2025-11-01"]': ['p3'],
+        '["north","2025-12-01"]': ['p6', 'p5'],
+        // Without a region, which isn't every region.
+        '[null,"2025-12-01"]': ['p7'],
+    });
+});
+
+it('explains a ratio in one step by both its parts, and 0 where only another metric has rows', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    await published(f, refundsMetric(f.sales));
+    await make(f, ratioMetric());
+    await publishMetric(f, 'refund_rate', 1, 1);
+    const query = { window: { between: ['2025-11-01', '2025-12-31'] }, bucket: 'month' };
+    const rate = await f.make(['refund_rate'], { metric: 'refund_rate', ...query });
+    const [november, december] = await byRow(f, rate, 'refund_rate');
+    expect(november!.figure.reads).toMatchObject([{ value: 25_000 }, { value: 150_050 }]);
+    expect(december!.figure).toMatchObject({ value: 0, reads: [{ value: null }, { value: 900 }] });
+    const sales = await f.rows(rate, 'refund_rate', { row: november!.key, read: 1 });
+    expect(sales).toMatchObject({ total: { rows: 2 } });
+    const two = await f.make(['gross_sales', 'refunds'], { metrics: ['gross_sales', 'refunds'], ...query });
+    const refunds = await byRow(f, two, 'refunds');
+    expect(refunds.map(({ figure }) => figure.value)).toEqual([25_000, 0]);
+    expect(refunds[1]!.listed.rows).toEqual([]);
+});
+
+it('says that a row is gone only to who may read the figure', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    const query = { metric: 'gross_sales', window: NOVEMBER, bucket: 'month' };
+    const id = await f.make(['gross_sales'], query);
+    const ask = (who: string, row: string) =>
+        Promise.allSettled([
+            f.dashboards.explain(who, id, { block: 'b', metric: 'gross_sales', row }),
+            f.rows(id, 'gross_sales', { row }, who),
+        ]);
+    const gone = { status: 'rejected', reason: { status: 404, code: 'dashboards.row_not_found' } };
+    expect(await ask('alice', '["2025-10-01"]')).toMatchObject([gone, gone]);
+    await f.share(f.sales, false);
+    const refused = { status: 'no_access', source: 'payments' };
+    for (const key of ['["2025-10-01"]', '["2025-11-01"]']) {
+        expect(await ask('bob', key)).toMatchObject([{ value: { answer: refused } }, { value: refused }]);
+    }
 });

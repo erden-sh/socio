@@ -467,6 +467,22 @@ function tableOf({ reads, bucket }: MetricPlan): SourceQuery {
 }
 const undatedTable = ({ time }: SourceQuery) => (time as { field?: unknown } | undefined)?.field === METRIC_TIME_COLUMN;
 
+/** A result without the steps that have no day in `dates`: a query fills all of its own dates, a row's are fewer. */
+function stepsWithin(result: SpecResult, bucket: DateBucket, dates: ClosedRange): SpecResult {
+    const inside = (rows: SpecRow[]) =>
+        rows.filter(({ values: { [METRIC_TIME_COLUMN]: start } }) => {
+            return typeof start !== 'string' || !!overlap({ from: start, to: bucketEnd(start, bucket) }, dates);
+        });
+    const { subtotals } = result;
+    return {
+        ...result,
+        rows: inside(result.rows),
+        ...(subtotals
+            ? { subtotals: Object.fromEntries(Object.entries(subtotals).map(([by, rows]) => [by, inside(rows)])) }
+            : {}),
+    };
+}
+
 /** What narrows a query to a row: a group's value, a time bucket, or a segment's rules (`ExactGroup`). */
 export type RowGroup = ExactGroup;
 
@@ -648,6 +664,47 @@ export function needed(def: ReadDefinition, names: readonly string[]): { blocks:
     return { blocks, checks };
 }
 
+/** A row `found` in `parent`, the answer of a block of `def`. */
+interface FoundRow {
+    def: ReadDefinition;
+    values: ParamValues;
+    ctx: ResolveContext;
+    parent: Pick<SpecResult, 'columns' | 'timeZone'>;
+    found: SpecRow;
+}
+
+/** What narrows `query` to a row that `table` groups; null when nothing can. */
+function placeOf(
+    { def, values, ctx, parent, found }: FoundRow,
+    query: SourceQuery,
+    table: SourceQuery,
+): RowGroup[] | null {
+    if (undatedTable(table)) {
+        return null;
+    }
+    const resolved = resolveBlockQuery(def as DashboardDefinition, table, values, ctx);
+    const groups = resolved.ok ? rowConditions(parent, found, resolved.spec) : null;
+    // A day group is a day in the table's zone: a detail reading days in another can't be narrowed to it.
+    const detail = resolveBlockQuery(def as DashboardDefinition, query, values, ctx);
+    const zone = detail.ok ? (detail.spec.timeZone && ianaTimeZone(detail.spec.timeZone)) || 'UTC' : undefined;
+    // A segment's rules may read dates as well.
+    const days = parent.columns.some(
+        (c) => c.role === 'segment' || ((c.role === 'group' || c.role === 'time') && c.kind === 'date'),
+    );
+    return days && zone !== undefined && zone !== parent.timeZone ? null : groups;
+}
+
+/** One row of a block over metrics, for what its figures are made of. */
+export interface RowPlace {
+    /** What narrows each of the plan's reads to it. */
+    exact: RowGroup[][];
+    /** The days its figures are of, where its block has steps. */
+    days?: ClosedRange;
+    /** The answer it is in, and itself. */
+    parent: SpecResult;
+    row: SpecRow;
+}
+
 export class DashboardRuns {
     constructor(private ports: RunPorts) {}
 
@@ -795,7 +852,8 @@ export class DashboardRuns {
 
     /**
      * Of a plan's reads, by their place, the levels whose figure over all their block
-     * shows is a past one: no query of their table can work that out again.
+     * shows is a past one: no query of their table can work that out again. `days`: over
+     * those alone, a step's.
      */
     pastLevels(
         who: string | DataReader,
@@ -804,11 +862,13 @@ export class DashboardRuns {
         values: ParamValues,
         ctx: ResolveContext,
         at: number,
+        days?: ClosedRange,
     ): ReadonlyMap<number, Read> {
         const { bucket: _, compare: _c, ...rest } = plan;
         const whole = { ...rest, splits: [] };
         const { levels } = this.ports;
-        const dates = plan.dated && datesOf(def, plan, values, ctx);
+        const all = plan.dated && datesOf(def, plan, values, ctx);
+        const dates = all && days ? { ...all, window: { between: [days.from, days.to] as [string, string] } } : all;
         const block = dates && levels ? levelBlock(whole, dates, ctx.workspaceTimeZone, at) : undefined;
         return new Map(
             plan.reads.flatMap((read, i): Array<[number, Read]> => {
@@ -1007,6 +1067,50 @@ export class DashboardRuns {
     }
 
     /**
+     * The row of a block over metrics with the key `row` (`tableRowKey`), found in
+     * the block's own answer. `no_place` when nothing narrows its reads to it, as for
+     * several values taken together.
+     */
+    async place(
+        who: string | DataReader,
+        def: ReadDefinition,
+        plan: MetricRun,
+        { row, label }: { row: string; label: string },
+        values: ParamValues,
+        ctx: ResolveContext,
+        how: RunHow,
+    ): Promise<{ status: 'ok'; place: RowPlace } | NotRun | 'row_not_found' | 'no_place'> {
+        const { reads, earlier, choices } = this.reading(who, def, plan, values, ctx, how);
+        const answer = mergedAnswer(plan, await Promise.all(reads.map((read) => read())), earlier, choices());
+        if (answer.status !== 'ok') {
+            return answer;
+        }
+        const parent = answer.result;
+        const found = parent.rows.find((one) => tableRowKey(parent, one, label) === row);
+        if (!found) {
+            return 'row_not_found';
+        }
+        const exact = plan.reads.map(({ query, kind }) => {
+            // A level has no date: what it is now is narrowed by the rest alone.
+            const columns = parent.columns.filter(({ role }) => kind !== 'balance' || role !== 'time');
+            return columns.some(({ role }) => role !== 'measure')
+                ? placeOf({ def, values, ctx, parent: { ...parent, columns }, found }, query, query)
+                : [];
+        });
+        if (found.other || !exact.every((place) => place !== null)) {
+            return 'no_place';
+        }
+        const step = parent.columns.find(({ role }) => role === 'time');
+        const start = step && found.values[step.name];
+        const { bucket } = plan;
+        const days =
+            typeof start === 'string' && bucket
+                ? overlap({ from: start, to: bucketEnd(start, bucket) }, parent.window ?? null)
+                : null;
+        return { status: 'ok', place: { exact, ...(days ? { days } : {}), parent, row: found } };
+    }
+
+    /**
      * A table row's detail: the block's own query (to find the row by its
      * key, `tableRowKey`), then its detail query narrowed to the row's
      * groups. `row_not_found` when no row of the block has that key,
@@ -1051,22 +1155,8 @@ export class DashboardRuns {
             return 'no_detail';
         }
         const shown = plan ? tableOf(plan) : block.table.query;
-        /** What narrows one of the detail's queries to the row; null when nothing can. */
-        const placeIn = (query: SourceQuery, table: SourceQuery): RowGroup[] | null => {
-            if (undatedTable(table)) {
-                return null;
-            }
-            const resolved = resolveBlockQuery(def as DashboardDefinition, table, values, ctx);
-            const groups = resolved.ok ? rowConditions(parent.result, found, resolved.spec) : null;
-            // A day group is a day in the table's zone: a detail reading days in another can't be narrowed to it.
-            const detail = resolveBlockQuery(def as DashboardDefinition, query, values, ctx);
-            const zone = detail.ok ? (detail.spec.timeZone && ianaTimeZone(detail.spec.timeZone)) || 'UTC' : undefined;
-            // A segment's rules may read dates as well.
-            const days = parent.result.columns.some(
-                (c) => c.role === 'segment' || ((c.role === 'group' || c.role === 'time') && c.kind === 'date'),
-            );
-            return days && zone !== undefined && zone !== parent.result.timeZone ? null : groups;
-        };
+        const placeIn = (query: SourceQuery, table: SourceQuery) =>
+            placeOf({ def, values, ctx, parent: parent.result, found }, query, table);
         const opened = block.detail.plan;
         if (!opened) {
             const { query } = block.detail;
@@ -1097,6 +1187,16 @@ export class DashboardRuns {
         const exact = [...places, ...beside.map((place) => place.exact)];
         const detail = this.reading(who, def, opened, values, ctx, how, { earlier, ranges, exact, onDates });
         const answers = await Promise.all(detail.reads.map((read) => read()));
-        return mergedAnswer(opened, answers, earlier, detail.choices());
+        const answer = mergedAnswer(opened, answers, earlier, detail.choices());
+        const step = parent.result.columns.find(({ role }) => role === 'time');
+        const start = step && found.values[step.name];
+        const grouped = resolveBlockQuery(def as DashboardDefinition, shown, values, ctx);
+        const bucket = grouped.ok ? grouped.spec.time?.bucket : undefined;
+        return answer.status === 'ok' && opened.bucket && typeof start === 'string' && bucket
+            ? {
+                  status: 'ok',
+                  result: stepsWithin(answer.result, opened.bucket, { from: start, to: bucketEnd(start, bucket) }),
+              }
+            : answer;
     }
 }
