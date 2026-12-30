@@ -112,6 +112,18 @@ beforeEach(() => {
             }
             case 'PUT /db1':
                 return server.save();
+            case 'PUT /db1/newer': {
+                for (const [metric, version] of Object.entries(body.keep as Record<string, number | null>)) {
+                    const { newer, ...rest } = server.names[metric] as { newer?: { version: number; kept?: true } };
+                    // As the server: a late one never undoes one for a newer version.
+                    const kept = newer && version !== null && (newer.kept || version >= newer.version);
+                    server.names[metric] = {
+                        ...rest,
+                        ...(newer ? { newer: { version: newer.version, ...(kept ? { kept } : {}) } } : {}),
+                    };
+                }
+                return Response.json(dashboard());
+            }
             default:
                 return Response.json(dashboard());
         }
@@ -327,6 +339,31 @@ it('compares again when the dashboard was saved, or another metric published, by
     server.names.orders = info('Orders', { version: 5 });
     await click('Tell me about Net sales again');
     await until(() => text().includes('What changed in version 5'), 'the newer orders');
+});
+
+it('shows the dashboard as it is when a metric that can’t be compared has left it', async () => {
+    server.names.orders = info('Orders');
+    server.compare = (metric) =>
+        metric === 'net' ? comparisonOf('net', 'Net sales') : Response.json({ error: 'No.' }, { status: 404 });
+    await open('Try again');
+    server.version = 8;
+    delete server.names.orders;
+    await click('Try again');
+    await until(() => !text().includes('Orders') && host.querySelectorAll('table').length === 1, 'without it');
+});
+
+it('asks for nothing more once the page is left', async () => {
+    await open();
+    const asked = () => posted('POST /db1/newer/compare').length;
+    expect(asked()).toBe(1);
+    server.names.net = info('Net sales', { version: 4 });
+    act(() => {
+        button('Keep version 2 of Net sales').click();
+        root.render(null);
+    });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(posted('PUT /db1/newer')).toHaveLength(1);
+    expect(asked()).toBe(1);
 });
 
 it('says no difference between cents and whole amounts, whichever comes first', async () => {
