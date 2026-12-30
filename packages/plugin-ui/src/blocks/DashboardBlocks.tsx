@@ -218,7 +218,7 @@ function OneBlock({
         : !props.run
           ? { status: 'loading' }
           : answer?.status === 'no_access'
-            ? { status: 'no-access', source: answer.source }
+            ? { status: 'no-access' }
             : answer?.status === 'error'
               ? {
                     status: 'error',

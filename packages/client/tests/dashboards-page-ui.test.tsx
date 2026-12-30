@@ -411,7 +411,9 @@ it('loads the dashboard again, once, when someone may read a block’s data by n
     render('/dashboards/db1');
     const block = () => document.querySelector('[data-block="by_region"]')!;
     await until(() => !!block()?.querySelector('[data-state="no-access"]'), 'the lock');
-    expect(block().textContent).toContain('You don’t have access to By region');
+    // Its title is right above.
+    expect(block().textContent).toContain('You don’t have access to this data');
+    expect(block().textContent).not.toContain('access to By region');
     expect(loads()).toHaveLength(1);
     // Shared since: the run has figures, and the page asks how to draw them.
     server.run = () => salesRun;

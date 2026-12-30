@@ -44,7 +44,8 @@ export function useValueWords(ready: boolean): ValueWords {
 export type BlockStatus =
     | { status: 'loading' }
     | { status: 'error'; message?: string; onRetry?: () => void }
-    | { status: 'no-access'; source: string; hint?: string }
+    /** `source`: what they can't read, where the title above doesn't say it. */
+    | { status: 'no-access'; source?: string; hint?: string }
     | { status: 'empty'; message?: string };
 
 /** A small pill with an icon and a word: a state is never color alone. */
@@ -158,7 +159,7 @@ export function BlockState({ state, compact = false }: { state: BlockStatus; com
                 <div className="block-state" data-state="no-access">
                     <p>
                         <LockKeyhole aria-hidden="true" />
-                        {state.source.trim()
+                        {state.source?.trim()
                             ? t('blocks:state.no-access', { source: state.source })
                             : t('blocks:state.no-access-data')}
                     </p>

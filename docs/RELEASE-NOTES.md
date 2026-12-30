@@ -31,7 +31,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### Fixed
 
-- **Dashboards over data you can't read:** a block you can't see figures in now names itself, not its data source, and the server sends nothing about how it is worked out. When you get access to the data, the page shows the figures at the next refresh (analytics-28).
+- **Dashboards over data you can't read:** a block you can't see figures in no longer names its data source, and the server sends nothing about how it is worked out. When you get access to the data, the page shows the figures at the next refresh (analytics-28).
 - **Sharing a dashboard:** the count of people who can't read all of its data covers only data you can read yourself. When it can't be given, Socio says so (analytics-23).
 
 ## v0.79.2 (2026-12-29)
