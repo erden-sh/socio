@@ -70,7 +70,7 @@ export interface ShowMetricProps {
 }
 
 /** One metric: how to show it, how that looks, and the button that adds it. */
-function WordedShowMetric({
+function ShowOne({
     dashboard,
     metric,
     version,
@@ -170,6 +170,8 @@ function WordedShowMetric({
     }
 
     const preview = previews[body!];
+    /** Asks for this preview anew, whether all of it failed or its block did. */
+    const again = () => setPreviews(({ [body!]: _, ...others }) => others);
     const ran = preview && 'run' in preview ? preview : undefined;
     const answer = ran?.run.blocks[now.block];
     const rows = answer?.status === 'ok' ? answer.result : undefined;
@@ -222,11 +224,7 @@ function WordedShowMetric({
                         <p className="text-destructive">
                             {errorText(preview.failure, t('dashboards.add:preview.error'))}
                         </p>
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setPreviews(({ [body!]: _, ...others }) => others)}
-                        >
+                        <Button variant="outline" size="sm" onClick={again}>
                             {t('dashboards:page.retry')}
                         </Button>
                     </div>
@@ -241,6 +239,7 @@ function WordedShowMetric({
                         // None of these blocks has rows that open.
                         open={{}}
                         onOpen={() => undefined}
+                        onRetry={again}
                         loadDetail={() => Promise.reject(new Error('Nothing opens in a preview.'))}
                     />
                 ) : (
@@ -282,5 +281,10 @@ function WordedShowMetric({
         </>
     );
 }
+
+/** Another metric, or another version of it, is asked about from the start: nothing chosen for one is added of another. */
+const WordedShowMetric = (props: ShowMetricProps) => (
+    <ShowOne key={`${props.metric.metric} ${props.version}`} {...props} />
+);
 
 export const ShowMetric = onDemand(['dashboards.add'], WordedShowMetric);
