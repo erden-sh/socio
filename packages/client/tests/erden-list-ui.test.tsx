@@ -150,8 +150,10 @@ it('starts a project with the example, under an address of its own', async () =>
     projects = [project('p-1', 'Café words', { namespace: `https://${window.location.host}/erden/cafe-words#` })];
     await show('admin');
     await click('New project');
-    const [name, address] = fields();
-    await type(name!, 'Café words');
+    expect(fields()).toHaveLength(1);
+    await type(fields()[0]!, 'Café words');
+    await click('More options');
+    const [, address] = fields();
     expect(address!.value).toBe(`https://${window.location.host}/erden/cafe-words-2#`);
     await type(address!, 'https://example.com/words#');
     await click('Create project');
@@ -167,9 +169,11 @@ it('starts a project with the example, under an address of its own', async () =>
 it('keeps what was written when an address can’t be used or the server refuses', async () => {
     projects = [];
     await show('admin');
-    await click('Start with a small example');
-    const [name, address] = fields();
-    await type(name!, 'Words');
+    await click('New project');
+    expect(document.querySelector('[role="checkbox"]')!.ariaChecked).toBe('true');
+    await type(fields()[0]!, 'Words');
+    await click('More options');
+    const address = fields()[1];
     await type(address!, 'http://example.com/words');
     await click('Create project');
     expect(sent).toHaveLength(0);
@@ -179,6 +183,16 @@ it('keeps what was written when an address can’t be used or the server refuses
     await click('Create project');
     expect(document.querySelector('[role="alert"]')!.textContent).toContain('100 projects');
     expect(fields()[0]!.value).toBe('Words');
+    // What is wrong with the address shows it again.
+    await click('More options');
+    expect(fields()).toHaveLength(1);
+    refusal = { status: 409, body: { error: 'Another project has this address.', code: 'erden.namespace_taken' } };
+    await click('Create project');
+    expect(fields()[1]!.value).toBe('https://example.com/words#');
+    await type(fields()[1]!, 'nowhere');
+    await click('More options');
+    await click('Create project');
+    expect(fields()[1]!.value).toBe('nowhere');
 });
 
 it('archives and restores a project, and says why it couldn’t', async () => {
