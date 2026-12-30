@@ -4,15 +4,25 @@
  * client's words (`recorded.<key>`) and what fills them, so web and phone say the same.
  */
 import { bucketEnd, bucketStart, type ClosedRange } from '../dataset-query/dates.js';
-import type { RecordedFigures, SpecResult } from '../dataset-query/result.js';
+import type { RecordedFigures, SpecResult, SpecRow } from '../dataset-query/result.js';
 import { dateTimeFormat } from '../locale.js';
 import { METRIC_SAMPLE_LIMITS, type NotSampled, type SampleNote } from '../metrics/samples.js';
+
+import type { Bucket } from './blocks.js';
 
 export interface RecordedText {
     key: string;
     values: Record<string, string | number | RecordedText | (string | RecordedText)[]>;
 }
 const text = (key: string, values: RecordedText['values'] = {}): RecordedText => ({ key, values });
+
+/** The most periods or groups one note names; the rest are counted. */
+const MOST_NAMED = 3;
+const atMost = (names: readonly (string | RecordedText)[]) =>
+    names.length > MOST_NAMED + 1
+        ? [...names.slice(0, MOST_NAMED), text('more', { count: names.length - MOST_NAMED })]
+        : [...names];
+const named = (names: readonly string[]) => atMost([...new Set(names)]);
 
 const utc = (day: string) => Date.parse(`${day.slice(0, 10)}T00:00:00Z`);
 /** A day as text, with its year when that isn't today's: "November 28". */
@@ -28,6 +38,12 @@ export const recordedDay = (day: string, today: string, month: 'long' | 'short' 
 export function sampledOn(recorded: RecordedFigures | undefined, column: string): string | undefined {
     const note = recorded?.[column];
     return note && 'sampledOn' in note ? note.sampledOn : undefined;
+}
+
+/** Whether a column's figure only uses one of `sampledOn`'s day: a ratio's. */
+export function usesDay(recorded: RecordedFigures | undefined, column: string): boolean {
+    const note = recorded?.[column];
+    return !!note && 'sampledOn' in note && !!note.ofPart;
 }
 
 type Sampled = Extract<SampleNote, { sampledOn: string }>;
@@ -54,12 +70,19 @@ function periodName({ from, to }: ClosedRange, today?: string): string | undefin
         : undefined;
 }
 
+const daysText = ({ from, to }: ClosedRange) =>
+    dateTimeFormat({ dateStyle: 'medium', timeZone: 'UTC' }).formatRange(utc(from), utc(to));
+
 /** What is known of the dates a figure is of, and what it is split by. */
 export interface RecordedOf {
     today: string;
     range?: ClosedRange;
+    /** The dates are those it is compared with, not the ones shown. */
+    earlier?: boolean;
     /** The label of the field it is split by. */
     split?: string;
+    /** Only its groups by `split` are missing: the whole is there. */
+    groupsOnly?: boolean;
     /** Named where the note isn't of all that is shown: months or years; and columns, groups or other dates. */
     periods?: (string | RecordedText)[];
     others?: (string | RecordedText)[];
@@ -67,18 +90,25 @@ export interface RecordedOf {
 
 /** Why there is no figure. */
 export function notSampledText({ never, why, since, last }: NotSampled, of: RecordedOf): RecordedText {
-    const { today, range, split = '', periods = [], others = [] } = of;
+    const { today, range, earlier, split, others = [] } = of;
+    const by = !!of.groupsOnly && split !== undefined;
+    const period = range && periodName(range, today);
+    const periods = of.periods?.length ? of.periods : by && period ? [period] : [];
     /** `key`, in its form that names what it is of. */
     const naming = (key: string) =>
-        text(`${key}${others.length ? '-for' : ''}${periods.length ? '-in' : ''}`, {
+        text(`${key}${by ? '-by' : ''}${others.length ? '-for' : ''}${periods.length ? '-in' : ''}`, {
+            ...(by ? { split, count: others.length } : {}),
             ...(periods.length ? { periods } : {}),
             ...(others.length ? { others } : {}),
         });
     const reason = (): RecordedText => {
         if (never) {
-            return text(`never-${never.replaceAll('_', '-')}`, { split, count: METRIC_SAMPLE_LIMITS.splits });
+            return text(`never-${never.replaceAll('_', '-')}`, {
+                split: split ?? text('this-field'),
+                count: METRIC_SAMPLE_LIMITS.splits,
+            });
         }
-        if (why === 'too_slow' && split) {
+        if (why === 'too_slow' && split !== undefined) {
             return text('too-slow-by', { split });
         }
         if (why && why !== 'failed') {
@@ -88,10 +118,12 @@ export function notSampledText({ never, why, since, last }: NotSampled, of: Reco
         if (since) {
             return text('since', { day: recordedDay(since, today) });
         }
-        if (periods.length || others.length) {
+        if (by || periods.length || others.length) {
             return naming('end');
         }
-        const period = range && periodName(range, today);
+        if (earlier && !range) {
+            return text('end-earlier');
+        }
         return range && range.from === range.to
             ? text('that-day')
             : period
@@ -129,5 +161,259 @@ export function tileRecorded(
                           : text('against-none', { reason: reason(before.notSampled, earlier) }),
               }
             : {}),
+    };
+}
+
+export interface RecordedColumn {
+    column: string;
+    label: string;
+    /**
+     * Its cells show the day beside the figure, where the days differ (true), or the
+     * figure itself isn't shown, only what comes of it (false); by default a note lists the days.
+     */
+    dated?: boolean;
+}
+export interface RecordedNotes {
+    notes: RecordedText[];
+    /** Those of them that say why figures are missing: all there is to say where there are no rows. */
+    reasons: RecordedText[];
+    /** Every figure is of one day, which a note says: its cells needn't. */
+    oneDay: boolean;
+}
+
+/** A place for a figure, with what is known of its dates. */
+interface RecordedCell {
+    column: string;
+    /** Its column's label, and its line's number: the rows', then the total's. */
+    label: string;
+    line: number;
+    /** The label of the earlier window it is of, in a column to compare with. */
+    before: string | undefined;
+    range?: ClosedRange | undefined;
+    /** Its dates by name: a month or year; an earlier one's always, since nothing else on the block says them. */
+    period?: string | undefined;
+}
+type Missing = RecordedCell & { note: NotSampled };
+
+/** Whether the figures add up to the whole: whole numbers exactly, others but for what adding them rounds. */
+function addUpTo(figures: readonly number[], whole: number): boolean {
+    const sum = figures.reduce((all, one) => all + one, 0);
+    if ([...figures, sum, whole].every(Number.isSafeInteger)) {
+        return sum === whole;
+    }
+    return Math.abs(sum - whole) <= 1e-12 * figures.reduce((all, one) => all + Math.abs(one), Math.abs(whole));
+}
+
+/** The notes under a chart or a table: each reason once, with the columns and rows it is of where it isn't all of them. */
+export function recordedNotes(
+    result: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'today'> &
+        Partial<Pick<SpecResult, 'totalsRecorded' | 'ungrouped' | 'window' | 'windows' | 'truncated'>>,
+    shown: {
+        columns: readonly RecordedColumn[];
+        rowName: (row: SpecRow, index: number) => string;
+        bucket?: Bucket;
+        split?: string;
+        /** What the total row is called, where there is one. */
+        total?: string;
+    },
+): RecordedNotes {
+    const { today, rows, totals } = result;
+    const { bucket, split, total } = shown;
+    const time = bucket && result.columns.find(({ role }) => role === 'time')?.name;
+    const columns = [...new Map(shown.columns.map((one) => [one.column, one])).values()];
+    const labels = new Set(columns.map(({ label }) => label));
+    const totalLine = rows.length;
+    const lineNames = [...rows.map((row, i) => shown.rowName(row, i)), total ?? ''];
+
+    const cellOf = ({ column, label }: RecordedColumn, line: number): RecordedCell => {
+        const before = result.columns.find(({ name }) => name === column)?.window;
+        const window = before === undefined ? result.window : result.windows?.find((one) => one.label === before);
+        const all = window && { from: window.from, to: window.to };
+        const named = (dates: ClosedRange) => periodName(dates) ?? (before === undefined ? undefined : daysText(dates));
+        const row = rows[line];
+        if (!row || !bucket || time === undefined) {
+            return {
+                column,
+                label,
+                line,
+                before,
+                range: all,
+                period: before !== undefined && all ? named(all) : undefined,
+            };
+        }
+        const start = before === undefined ? row.values[time] : row.earlierStep;
+        if (typeof start !== 'string') {
+            return { column, label, line, before };
+        }
+        const step = { from: start.slice(0, 10), to: bucketEnd(start.slice(0, 10), bucket) };
+        const range = {
+            from: all && step.from < all.from ? all.from : step.from,
+            to: all && step.to > all.to ? all.to : step.to,
+        };
+        return { column, label, line, before, range, period: named(step) };
+    };
+    /** The line's name, unless the cell's own dates say more: a step's earlier one isn't of the step. */
+    const lineOf = ({ line, before, period }: RecordedCell) =>
+        before !== undefined && period !== undefined && time !== undefined && line !== totalLine
+            ? []
+            : [lineNames[line]!];
+
+    const missing: Missing[] = [];
+    /** Columns whose groups, all of them, are missing for a cause. */
+    const whole = new Set<Missing>();
+    /** The figures of another day than their last that no cell says it of: recorded then, or using one that was. */
+    const early: { uses: boolean; part: RecordedText; shown: boolean }[] = [];
+    /** What is said of the day of each figure shown; nothing of one of its dates' last, or of no level. */
+    const days = new Map<string, RecordedText | undefined>();
+    /** What the small dates in the cells are. */
+    const small = new Set<'small-date' | 'small-date-uses'>();
+    const look = (line: number, values: SpecRow['values'], recorded: RecordedFigures = {}) => {
+        for (const one of columns) {
+            const note = recorded[one.column];
+            const cell = cellOf(one, line);
+            if (note && 'notSampled' in note) {
+                missing.push({ ...cell, note: note.notSampled });
+                continue;
+            }
+            if (note && !one.dated) {
+                const { before, period } = cell;
+                const names = [
+                    ...(labels.size > 1 ? [one.label] : []),
+                    ...lineOf(cell),
+                    ...(before !== undefined && period !== undefined ? [period] : []),
+                ];
+                const name = names.reduce<string | RecordedText>(
+                    (first, second) => (first ? text('named', { first, second }) : second),
+                    '',
+                );
+                const part = text('on-part', { name, day: recordedDay(note.sampledOn, today) });
+                early.push({ uses: !!note.ofPart, part, shown: one.dated === undefined });
+            }
+            if (one.dated !== false && typeof values[one.column] === 'number') {
+                const said = note && onText(note, today);
+                days.set(JSON.stringify(said ?? null), said);
+                if (note && one.dated) {
+                    small.add(note.ofPart ? 'small-date-uses' : 'small-date');
+                }
+            }
+        }
+    };
+    for (const one of columns) {
+        const note = result.ungrouped?.[one.column];
+        if (note && 'notSampled' in note) {
+            const cell = { ...cellOf(one, totalLine), note: note.notSampled };
+            missing.push(cell);
+            whole.add(cell);
+        }
+    }
+    rows.forEach(({ values, recorded }, line) => look(line, values, recorded));
+    // Without rows its row isn't there either: it is only looked at when nothing else says why.
+    if (total !== undefined && totals && (rows.length || !missing.length)) {
+        look(totalLine, totals, result.totalsRecorded);
+    }
+
+    /** A cause's cells, by the columns that lack the same lines: so it never names a cell it isn't of. */
+    const causes = new Map<string, { cells: Missing[]; lasts: Set<string | undefined>; groupsOnly: boolean }>();
+    for (const one of columns) {
+        const { before } = cellOf(one, totalLine);
+        const own = new Map<string, Missing[]>();
+        for (const cell of missing) {
+            if (cell.label === one.label && cell.before === before) {
+                const { last: _, ...cause } = cell.note;
+                const key = JSON.stringify(cause);
+                own.set(key, [...(own.get(key) ?? []), cell]);
+            }
+        }
+        for (const [cause, cells] of own) {
+            const all = cells.filter((cell) => whole.has(cell));
+            const inRows = cells.filter(({ line }) => line !== totalLine);
+            // The total is empty as the last of its rows is: named only when it is alone in that.
+            const some = all.length ? all : inRows.length ? inRows : cells;
+            const lines = all.length ? 'all' : some.map(({ line }) => line);
+            // Every group is missing and the whole is there: a column that lacks both says so apart.
+            const groupsOnly =
+                time === undefined &&
+                rows.length > 0 &&
+                (all.length > 0 || new Set(inRows.map(({ line }) => line)).size === rows.length) &&
+                some.every(({ column }) => typeof totals?.[column] === 'number');
+            const key = JSON.stringify([cause, some[0]!.before ?? null, lines, groupsOnly]);
+            const known = causes.get(key) ?? { cells: [], lasts: new Set() };
+            if (!known.cells.some(({ label }) => label === one.label)) {
+                // A total that isn't named is meant too: a last day has to be its own as well.
+                const lasts = new Set([...known.lasts, ...cells.map(({ note }) => note.last)]);
+                causes.set(key, { cells: [...known.cells, ...some], lasts, groupsOnly });
+            }
+        }
+    }
+    const reasons = [...causes.values()].map(({ cells, lasts, groupsOnly }) => {
+        const { before, range, note } = cells[0]!;
+        const lines = new Set(cells.map(({ line }) => line));
+        const all = whole.has(cells[0]!) || !rows.length || (lines.size === rows.length && !lines.has(totalLine));
+        const partly = all && (time === undefined || lines.size < 2) ? [] : cells;
+        const { last, ...cause } = note;
+        const of = new Set(cells.map(({ label }) => label));
+        return notSampledText(last && lasts.size === 1 ? { ...cause, last } : cause, {
+            today,
+            ...(lines.size === 1 && range ? { range } : {}),
+            ...(split === undefined ? {} : { split }),
+            ...(before === undefined ? {} : { earlier: true }),
+            ...(groupsOnly ? { groupsOnly } : {}),
+            periods: named((before === undefined ? partly : cells).flatMap(({ period }) => period ?? [])),
+            others: named([
+                ...(of.size < labels.size ? of : []),
+                ...partly.flatMap((cell) => (before === undefined && cell.period !== undefined ? [] : lineOf(cell))),
+            ]),
+        });
+    });
+    /** The columns whose rows, of another day than their total, don't add up to it, where they otherwise would. */
+    const apart = columns.filter(({ column, dated }) => {
+        const whole = totals?.[column];
+        const adds = result.columns.some((one) => one.name === column && one.adds);
+        if (
+            total === undefined ||
+            dated === false ||
+            time !== undefined ||
+            result.truncated ||
+            !adds ||
+            typeof whole !== 'number'
+        ) {
+            return false;
+        }
+        const own = rows.flatMap(({ values, recorded }) => {
+            const value = values[column];
+            return typeof value === 'number' ? [{ value, day: sampledOn(recorded, column) }] : [];
+        });
+        return (
+            // Of a row without a figure nobody knows what it would add.
+            own.length === rows.length &&
+            own.some(({ day }) => day !== sampledOn(result.totalsRecorded, column)) &&
+            !addUpTo(
+                own.map(({ value }) => value),
+                whole,
+            )
+        );
+    });
+    const apartFrom = new Set(apart.map(({ label }) => label));
+    const dated = [...days.values()].flatMap((said) => said ?? []);
+    const oneDay = days.size === 1 && dated.length === 1;
+    const listed = (key: 'on-list' | 'uses-list') => {
+        const some = early.filter((one) => one.uses === (key === 'uses-list') && !(oneDay && one.shown));
+        const parts = new Map(some.map(({ part }) => [JSON.stringify(part), part]));
+        return parts.size ? [text(key, { parts: atMost([...parts.values()]) })] : [];
+    };
+    return {
+        oneDay,
+        reasons,
+        notes: [
+            ...(oneDay ? dated : [...small].map((key) => text(key))),
+            ...listed('on-list'),
+            ...listed('uses-list'),
+            ...(!apartFrom.size
+                ? []
+                : apartFrom.size === labels.size
+                  ? [text('total-day')]
+                  : [text('total-day-for', { others: named([...apartFrom]) })]),
+            ...reasons,
+        ],
     };
 }

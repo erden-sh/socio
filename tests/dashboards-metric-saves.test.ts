@@ -1068,6 +1068,108 @@ describe('someone who can open it but not read its metrics’ data', () => {
         return { ...f, id: saved.dashboard.id };
     };
 
+    it('gets none of the controls that only such blocks use, nor their values, and neither does an agent', async () => {
+        const f = await world();
+        const choice = (name: string) => ({
+            ...{ name, label: `The ${name}`, kind: 'choice', default: `${name}_code` },
+            choices: [
+                { value: `${name}_code`, label: 'West' },
+                { value: `${name}_code_2`, label: 'East' },
+            ],
+        });
+        const filter = (name: string) => ({ field: 'region', op: 'is', value: { $param: name } });
+        const window = { $param: 'dates' };
+        const definition = {
+            ...both,
+            parameters: [
+                choice('area'),
+                choice('unit'),
+                { name: 'dates', label: 'Dates', kind: 'window', default: 'previous_month' },
+                { name: 'between', label: 'Paid', kind: 'date_range', default: ['2025-01-01', '2025-01-31'] },
+            ],
+            blocks: {
+                refunds: tiles({ window, metric: 'refunds', filter: filter('area') }, 'refunds'),
+                trend: {
+                    ...{
+                        type: 'bar',
+                        title: 'Trend',
+                        x: 'date',
+                        xLabel: 'Day',
+                        series: [{ column: 'refunds', label: 'Refunds' }],
+                    },
+                    query: { window, metric: 'refunds', bucket: 'day', filter: filter('unit') },
+                },
+                rate: tiles(
+                    {
+                        ...{ window, metric: 'refund_rate' },
+                        filter: { field: 'paid_on', op: 'between', value: { $param: 'between' } },
+                    },
+                    'refund_rate',
+                ),
+            },
+            layout: { rows: [{ blocks: ['refunds', 'trend', 'rate'] }] },
+        };
+        f.db.prepare('UPDATE dashboards SET definition=? WHERE id=?').run(JSON.stringify(definition), f.id);
+        f.editors.delete('bob');
+        const names = (one: unknown) => (one as typeof definition).parameters.map(({ name }) => name);
+        const { answer } = await f.dashboards.read('bob', f.id);
+        const seen = await f.dashboards.shown('bob', answer.dashboard, false);
+        const whole = await f.dashboards.shown('bob', answer.dashboard, true);
+        const written = await f.dashboards.written('bob', answer.dashboard);
+        for (const form of [seen.definition, whole.definition, written]) {
+            expect(names(form)).toEqual(['dates', 'between']);
+        }
+        const drawn = readDashboardDefinition(seen.definition)!;
+        expect(Object.values(drawn.blocks).map(({ type }) => type)).toEqual(['tiles', 'bar', 'tiles']);
+        const run = await f.dashboards.run('bob', f.id, { params: { area: 'area_code' } });
+        expect(run.params).toEqual({ dates: 'previous_month', between: ['2025-01-01', '2025-01-31'] });
+        const state = await f.dashboards.saveState('bob', f.id, { params: { area: 'area_code' } });
+        expect(JSON.stringify([seen, whole, written, run, state])).not.toMatch(/_code|The (area|unit)|West/);
+        // Its author has them all.
+        const own = (await f.dashboards.read('alice', f.id)).answer.dashboard;
+        expect(names((await f.dashboards.shown('alice', own, false)).definition)).toHaveLength(4);
+        expect(Object.keys((await f.dashboards.run('alice', f.id, {})).params)).toHaveLength(4);
+    });
+
+    it('gets no more of it when this server can’t read its form, as after going back to an older one', async () => {
+        const f = await world();
+        f.editors.delete('bob');
+        const filter = { field: 'region', op: 'is', value: 'internal_west_code' };
+        const query = { window: { $param: 'dates' }, metric: 'refunds', filter, groupBy: ['region'] };
+        const stored = {
+            ...both,
+            more: { about: query },
+            parameters: [{ name: 'dates', label: 'Dates', kind: 'window', default: 'previous_month' }],
+            blocks: {
+                ...both.blocks,
+                refunds: { ...tiles(query, 'refunds'), newer: { than: 'this' } },
+                later: { type: 'later', title: 'Later', query },
+                nested: { type: 'later', title: 'Nested', parts: [{ of: query }] },
+            },
+        };
+        f.db.prepare('UPDATE dashboards SET definition=? WHERE id=?').run(JSON.stringify(stored), f.id);
+        const { dashboard: it } = (await f.dashboards.read('bob', f.id)).answer;
+        const told = [
+            await f.dashboards.shown('bob', it, false),
+            await f.dashboards.shown('bob', it, true),
+            await f.dashboards.written('bob', it),
+            await f.dashboards.run('bob', f.id, {}).catch((error: unknown) => String(error)),
+        ];
+        expect(JSON.stringify(told)).not.toMatch(/internal_west_code|region/);
+        const seen = told[0] as DashboardResponse['dashboard'];
+        expect(seen.locked).toEqual(['refunds', 'rate', 'later', 'nested']);
+        expect(Object.values(readDashboardDefinition(seen.definition)!.blocks).map(({ title }) => title)).toEqual([
+            ...['Sales', 'Sales', 'Later', 'Nested'],
+        ]);
+        expect(seen.definition).not.toHaveProperty('metrics');
+        // Its dates are the page's.
+        expect(seen.definition).toMatchObject({ parameters: [{ name: 'dates' }] });
+        expect(seen.definition).not.toHaveProperty('more');
+        // Its author gets it as it was saved.
+        const own = (await f.dashboards.read('alice', f.id)).answer.dashboard;
+        expect((await f.dashboards.shown('alice', own, true)).definition).toEqual(stored);
+    });
+
     it('gets what each means, whose it is and which version, and nothing of how or over what it is worked out', async () => {
         const f = await world();
         const { answer } = await f.dashboards.read('bob', f.id);
@@ -1103,6 +1205,12 @@ describe('someone who can open it but not read its metrics’ data', () => {
             ...{ schema: 1, version: 1, answer: { status: 'no_access', source: 'Refunds' } },
             metric: { ...words, metric: 'refunds', label: 'Refunds' },
         });
+        // The rows, asked for by themselves, of either part: the refusal and nothing else.
+        for (const read of [0, 1] as const) {
+            expect(await f.dashboards.explainRows('bob', f.id, { block: 'rate', metric: 'refund_rate', read })).toEqual(
+                { schema: 1, version: 1, answer: { status: 'no_access', source: 'Refund rate' } },
+            );
+        }
         const told = JSON.stringify([seen, run, explained, await f.dashboards.versions('bob', f.id)]);
         for (const word of secrets(f)) {
             expect(told, word).not.toContain(word);
@@ -1137,10 +1245,22 @@ describe('someone who can open it but not read its metrics’ data', () => {
                 label: { column: 'region', label: 'Place' },
             },
         });
+        const chart = {
+            ...{ type: 'bar', title: 'In a chart', x: 'region', xLabel: 'Place' },
+            query: { metric: 'refunds', window: 'this_month', groupBy: ['region'], filter: west },
+            series: [{ column: 'refunds' }],
+        };
+        const { query: _, detail: _d, ...borrowed } = table('refunds');
         const saved = await create(
             f,
             dashboard(
-                { theirs: table('refunds'), ours: table('gross_sales') },
+                {
+                    theirs: table('refunds'),
+                    chart,
+                    // Another block's figures, whose columns it names itself.
+                    same: { ...borrowed, query: { block: 'theirs' } },
+                    ours: table('gross_sales'),
+                },
                 { metrics: { refunds: { version: 1 }, gross_sales: { version: 1 } } },
             ),
         );
@@ -1158,7 +1278,12 @@ describe('someone who can open it but not read its metrics’ data', () => {
         };
         f.editors.delete('bob');
         for (const blocks of [await seen('bob', false), await seen('bob', true), await agents('bob')]) {
-            expect(JSON.stringify(blocks.theirs)).not.toMatch(/region|West/);
+            const { ours, ...locked } = blocks;
+            expect(JSON.stringify(locked)).not.toMatch(/region|West/);
+            expect(locked).toMatchObject({
+                chart: { x: 'split_1', xLabel: 'Place' },
+                same: { label: { column: 'split_1', label: 'Place' } },
+            });
             // Still a block every client can draw, with its author's own words.
             expect(blocks.theirs).toMatchObject({
                 title: 'By place',
@@ -1166,7 +1291,7 @@ describe('someone who can open it but not read its metrics’ data', () => {
                 detail: { label: { column: 'split_1' } },
             });
             // What he reads the data of is as it was.
-            expect(blocks.ours).toMatchObject({ label: { column: 'region' }, query: { filter: west } });
+            expect(ours).toMatchObject({ label: { column: 'region' }, query: { filter: west } });
         }
         expect(
             readDashboardDefinition(
@@ -1242,4 +1367,49 @@ it('finds the person’s draft dashboards a discarded metric was in, through a r
     expect((await f.dashboards.draftsOver('alice', ids)).map(({ title }) => title)).toEqual(['Money back', 'Rates']);
     f.flag.without = ['alice'];
     expect(await f.dashboards.draftsOver('alice', ids)).toEqual([]);
+});
+
+describe('who sees one', () => {
+    const counted = (people: number, withoutData: number) => ({ schema: 1, people, withoutData });
+    const unknown = { schema: 1, people: 2, unknown: 'no_access' };
+
+    it('counts the data its metrics read, a ratio’s two tables too', async () => {
+        const f = await fixture();
+        await published(f, flow(f.sales));
+        await published(f, refunds(f.ledger));
+        await published(f, rate());
+        const named = (metric: string) =>
+            dashboard({ one: tiles({ ...month, metric }, metric) }, { metrics: { [metric]: { version: 1 } } });
+        const ask = async (definition: unknown, who = 'alice') => {
+            const saved = await create(f, definition);
+            goLive(f, saved);
+            return f.dashboards.audience(who, saved.dashboard.id);
+        };
+        // Bob reads the sales, and not the ledger the refunds are in.
+        expect(await ask(sales())).toEqual(counted(2, 0));
+        expect(await ask(named('refunds'))).toEqual(counted(2, 1));
+        expect(await ask(named('refund_rate'))).toEqual(counted(2, 1));
+        // He isn't told who reads what he can't.
+        expect(await ask(sales(), 'bob')).toEqual(counted(2, 0));
+        expect(await ask(named('refunds'), 'bob')).toEqual(unknown);
+        expect(await ask(named('refund_rate'), 'bob')).toEqual(unknown);
+        // Beside a plain table: either is enough.
+        const both = { ...sales(), sources: { pay: { dataset: f.ledger, table: 'payments' } } };
+        expect(await ask(both)).toEqual(counted(2, 1));
+        await f.share(f.sales, false);
+        expect(await ask(sales())).toEqual(counted(2, 1));
+    });
+
+    it('counts nobody who doesn’t have metrics, for whom it isn’t there', async () => {
+        const f = await fixture();
+        await published(f, flow(f.sales));
+        const [metrics, without] = [await create(f, sales()), await create(f, plain(f.sales))];
+        goLive(f, metrics);
+        goLive(f, without);
+        const ask = (saved: DashboardResponse) => f.dashboards.audience('alice', saved.dashboard.id);
+        expect([await ask(metrics), await ask(without)]).toEqual([counted(2, 0), counted(2, 0)]);
+        f.flag.without = ['bob'];
+        await expect(f.dashboards.read('bob', metrics.dashboard.id)).rejects.toMatchObject({ status: 404 });
+        expect([await ask(metrics), await ask(without)]).toEqual([counted(1, 0), counted(2, 0)]);
+    });
 });

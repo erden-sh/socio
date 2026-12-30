@@ -28,11 +28,13 @@
 import { bucketCuts, bucketStart, type ClosedRange } from '../dataset-query/dates.js';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
 import type { MeasureExpr, QuerySort } from '../dataset-query/spec.js';
+import type { BaseMeasure } from '../dataset-query/spec.js';
 import { amountsUnchecked, dividedFigure, readFigure, type Figure } from '../metrics/figure.js';
 import { noteOfBoth, type SampleNote } from '../metrics/samples.js';
 import type { MetricUnit } from '../metrics/units.js';
 
-import type { MetricFigure, MetricPlan } from './metric-expand.js';
+import { terms } from './explain-lines.js';
+import type { MetricFigure, MetricPlan, MetricRead } from './metric-expand.js';
 import { METRIC_TIME_COLUMN } from './metric-refs.js';
 
 /** The same reads over the dates `plan.compare` names. */
@@ -73,6 +75,15 @@ function figureColumn(metric: string, unit: MetricUnit): SpecColumn {
         ? { ...column, kind: 'currency', currency: unit.currency, ...(unit.minorUnits ? { minorUnits: true } : {}) }
         : { ...column, kind: unit.unit === 'percent' ? 'percent' : 'number' };
 }
+
+/** Whether a balance's groups add up to its total: it only adds and takes away sums and counts. */
+const addsUp = ({ kind, value, query }: MetricRead) =>
+    kind === 'balance' &&
+    !!terms(value)?.every(({ name }) =>
+        (query.measures as readonly BaseMeasure[]).some(
+            (one) => one.name === name && (one.op === 'sum' || one.op === 'count'),
+        ),
+    );
 
 /** The figures of one row from each read's values there (`undefined` where a read has no row), and why the empty ones are. */
 function figuresOf(
@@ -328,6 +339,12 @@ export function mergeMetricResults(
         const cut = bucket && bucketCuts(buckets, bucket, first.today);
         return cut ? { ...row, cut } : row;
     };
+    /** A step's row that says something of the earlier level beside it, with which step that is. */
+    const withEarlier = (row: SpecRow): SpecRow => {
+        const then = earlier?.steps.get(String(row.values[METRIC_TIME_COLUMN]));
+        const says = then && Object.keys(row.recorded ?? {}).some((name) => name.endsWith(`:${compare}`));
+        return says ? { ...row, earlierStep: then } : row;
+    };
     const merged = (
         rowsOf: (result: ReadResult, names: readonly string[]) => readonly ReadRow[],
         by: readonly string[],
@@ -358,8 +375,10 @@ export function mergeMetricResults(
             by,
             sort,
         );
-        return stepped && ofDays
-            ? rows.map((row) => (row.values[METRIC_TIME_COLUMN] === null ? row : withCuts(row)))
+        return stepped
+            ? rows.map((row) =>
+                  row.values[METRIC_TIME_COLUMN] === null ? row : withEarlier(ofDays ? withCuts(row) : row),
+              )
             : rows;
     };
 
@@ -399,8 +418,10 @@ export function mergeMetricResults(
         engine: first.engine,
         columns: [
             ...splits.map((column) => ({ ...column, name: nameOf(column) })),
-            ...plan.figures.flatMap(({ metric, unit }) => {
-                const own = figureColumn(metric, unit);
+            ...plan.figures.flatMap((of) => {
+                const { metric, unit } = of;
+                const adds = 'read' in of && addsUp(plan.reads[of.read]!);
+                const own = { ...figureColumn(metric, unit), ...(adds ? { adds: true as const } : {}) };
                 return compare ? [own, { ...own, name: `${metric}:${compare}`, window: label! }] : [own];
             }),
         ],

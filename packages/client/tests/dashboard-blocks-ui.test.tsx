@@ -390,6 +390,38 @@ describe('charts', () => {
         expect(rows).toEqual([true, false]);
     });
 
+    it('starts text columns in line and ends figures in line, their headings and totals too', () => {
+        const mixed = result(
+            [
+                { name: 'week', kind: 'date', role: 'time' },
+                { name: 'region', kind: 'text', role: 'group' },
+                { name: 'size', kind: 'number', role: 'group' },
+                { name: 'last', kind: 'date', role: 'measure' },
+                { name: 'net', kind: 'currency', role: 'measure' },
+            ],
+            [{ values: { week: '2025-11-03', region: 'North', size: 2, last: '2025-11-05', net: 5 } }],
+        );
+        const columns = ['region', 'size', 'last', 'net'].map((column) => ({ column, label: column }));
+        const label = { column: 'week', label: 'Week' };
+        const view = render(
+            <DataTable
+                title="Net"
+                result={{ ...mixed, totals: { last: '2025-11-05', net: 5 } }}
+                label={label}
+                columns={columns}
+            />,
+        );
+        const rows = [...view.querySelectorAll('tr')].map((row) =>
+            [...row.children].map((cell) => cell.hasAttribute('data-numeric')),
+        );
+        expect(rows).toEqual([1, 2, 3].map(() => [false, false, true, false, true]));
+        // A total is of no region: nothing there, not a dash.
+        const total = [...view.querySelector('tr[data-total]')!.children].map((cell) => cell.textContent);
+        expect(total.slice(1, 3)).toEqual(['', '']);
+        expect(total[3]).not.toBe('');
+        expect(total[4]).toMatch(/5/);
+    });
+
     it('names both ends of a range that cuts its weeks, and hatches each', () => {
         const cut = result(
             [
@@ -691,7 +723,7 @@ describe('charts', () => {
             ['North', 'North', '3'],
             ['gone', 'gone', '2'],
             ['No value', '—', '1'],
-            ['', '—', '4'],
+            ['Other values', '—', '4'],
         ]);
         await act(async () => view.querySelector<HTMLButtonElement>('.block-fold')!.click());
         // Opened by what the row holds, not by what it says.
@@ -714,7 +746,7 @@ describe('charts', () => {
             'North',
             'gone',
             'No value',
-            '',
+            'Other values',
         ]);
     });
 
@@ -746,12 +778,12 @@ describe('charts', () => {
             ['Checked', 'Yes'],
             ['Not checked', 'No'],
             ['No value', '—'],
-            ['Total', '—'],
+            ['Total', ''],
         ]);
         // Listed as rows, the table's own 1 and 0, and an empty one is a no.
         const stored = [1, '1', 'true', 0, '0', 'false', null];
         const listed = says(answer('field', stored));
-        expect(listed.map(([, cell]) => cell)).toEqual(['Yes', 'Yes', 'Yes', 'No', 'No', 'No', 'No', '—']);
+        expect(listed.map(([, cell]) => cell)).toEqual(['Yes', 'Yes', 'Yes', 'No', 'No', 'No', 'No', '']);
         expect(listed.slice(0, 6).map(([row]) => row)).toEqual([
             ...['Checked', 'Checked', 'Checked'],
             ...['Not checked', 'Not checked', 'Not checked'],

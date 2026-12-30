@@ -31,7 +31,10 @@ const OCTOBER_ON = { between: ['2026-10-01', '2026-12-31'] };
 const NOVEMBER = { between: ['2026-11-01', '2026-11-30'] };
 const open = { metric: 'open_orders' };
 
-async function world(workspaceTimeZone = 'UTC') {
+async function world(
+    workspaceTimeZone = 'UTC',
+    { counted = false, regions = ['n', null, 'elsewhere'] }: { counted?: boolean; regions?: Array<string | null> } = {},
+) {
     const paid = (id: string, amount_cents: number, region: string | null) => ({
         id,
         amount_cents,
@@ -39,7 +42,9 @@ async function world(workspaceTimeZone = 'UTC') {
         kind: 'charge',
         paid_on: '2026-11-20T10:00:00Z',
     });
-    const f = await metricsWorld(cleanup, [paid('a', 500, 'n'), paid('b', 200, null), paid('c', 40, 'elsewhere')]);
+    const amounts = [500, 200, 40];
+    const rows = amounts.flatMap((amount, i) => (i < regions.length ? [paid('abc'[i]!, amount, regions[i]!)] : []));
+    const f = await metricsWorld(cleanup, rows);
     await f.declare(f.sales, 'region', {
         kind: 'select',
         settings: {
@@ -51,7 +56,10 @@ async function world(workspaceTimeZone = 'UTC') {
     });
     const dimensions = ['region', 'kind'];
     const { time: _, exclude: _e, ...rest } = flowMetric(f.sales, 'open_orders', { kind: 'balance', dimensions });
-    await published(f, { ...rest, measures: [{ name: 'open', op: 'sum', field: 'amount_cents' }], value: 'open' });
+    const measure = counted
+        ? { name: 'open', op: 'count' as const }
+        : { name: 'open', op: 'sum' as const, field: 'amount_cents' };
+    await published(f, { ...rest, ...(counted ? { basis: undefined } : {}), measures: [measure], value: 'open' });
     await published(f, flowMetric(f.sales, 'gross_sales', { dimensions }));
     const versionId = await f.service.versionId('alice', { metric: 'open_orders', version: 1 });
     const runs = vi.spyOn(f.specs, 'run');
@@ -362,8 +370,8 @@ it('never lists today’s rows behind a past figure, nor those of a ratio over o
     };
     await published(f, ratioMetric(1, { metric: 'sold_rate', ...rate }));
     const versionId = await f.service.versionId('alice', { metric: 'sold_rate', version: 1 });
-    const ratio = async (window: Json) => {
-        const id = await f.make({ metric: 'sold_rate', window });
+    const ratio = async (window: Json, more: Json = { metric: 'sold_rate' }) => {
+        const id = await f.make({ window, ...more });
         f.db
             .prepare(
                 `INSERT INTO dashboard_metrics (dashboardId, metric, version, versionId) VALUES (?, 'sold_rate', 1, ?)`,
@@ -380,6 +388,63 @@ it('never lists today’s rows behind a past figure, nor those of a ratio over o
     expect(await listed(now, 'open_orders')).toMatchObject(rows);
     expect(await listed(await f.make(open), 'open_orders')).toMatchObject(rows);
     expect(await listed(await ratio(OCTOBER_ON), 'sold_rate', 1)).toMatchObject(rows);
+    // A month without sales beside a level its block only divides by: 0 there, and explained as 0.
+    await f.keep('2026-10-31', 300);
+    const beside = await ratio(OCTOBER_ON, { metrics: ['gross_sales', 'sold_rate'], bucket: 'month' });
+    expect((await f.result(beside)).rows[0]!.values).toMatchObject({ gross_sales: 0, sold_rate: 0 });
+    const october = { block: 'b', metric: 'gross_sales', row: '["2026-10-01"]' };
+    expect((await f.dashboards.explain('alice', beside, october)).answer).toMatchObject({ status: 'ok', value: 0 });
+});
+
+it('explains a level in the step with today in it, never in one that is over, and what stands beside either', async () => {
+    const f = await world();
+    await f.keep('2026-10-31', 300);
+    await f.keep('2026-11-30', 450);
+    const metrics = ['open_orders', 'gross_sales'];
+    const id = await f.make({ metrics, window: OCTOBER_ON, bucket: 'month' });
+    const rows = (await f.result(id)).rows.map(({ values }) => [values.open_orders, values.gross_sales]);
+    expect(rows).toEqual([
+        [300, 0],
+        [450, 740],
+        [740, 0],
+    ]);
+    const asked = async (metric: string, month: string) => {
+        const body = { block: 'b', metric, row: JSON.stringify([month]) };
+        const { answer } = await f.dashboards.explain('alice', id, body);
+        const listed = (await f.dashboards.explainRows('alice', id, body)).answer;
+        return [answer, listed].map((one) =>
+            one.status !== 'ok' ? one.status : 'value' in one ? one.value : one.rows.length,
+        );
+    };
+    expect(await asked('open_orders', '2026-11-01')).toEqual(['error', 'error']);
+    expect(await asked('open_orders', '2026-12-01')).toEqual([740, 3]);
+    expect(await asked('gross_sales', '2026-11-01')).toEqual([740, 3]);
+    // No sales beside what the level was is 0, as the block shows it.
+    expect(await asked('gross_sales', '2026-10-01')).toEqual([0, 0]);
+    expect(await asked('gross_sales', '2026-12-01')).toEqual([0, 0]);
+    // A block of the level alone has steps too, though it has no date of its own.
+    const alone = await f.make({ ...open, window: OCTOBER_ON, bucket: 'month' });
+    const now = { block: 'b', metric: 'open_orders', row: '["2026-12-01"]' };
+    expect((await f.dashboards.explain('alice', alone, now)).answer).toMatchObject({ status: 'ok', value: 740 });
+});
+
+it('says nothing of the empty group there is only in what it is compared with, beside values that aren’t choices', async () => {
+    const f = await world('UTC', { counted: true, regions: ['n', 'elsewhere'] });
+    for (const day of ['2025-12-10', '2025-12-31']) {
+        await f.keep(day, 3);
+        await f.keep(day, [{ group: null, value: 3 }]);
+    }
+    const window = { between: ['2026-12-01', '2026-12-31'] };
+    const id = await f.make({ ...open, window, groupBy: ['region'], compare: 'previous_year' });
+    const { rows } = await f.result(id);
+    expect(rows.map(({ values, other }) => [values.region, values.open_orders, !!other])).toEqual(
+        expect.arrayContaining([
+            [null, 1, true],
+            [null, null, false],
+        ]),
+    );
+    const { answer } = await f.dashboards.explain('alice', id, { block: 'b', metric: 'open_orders', row: '[null]' });
+    expect(answer).toMatchObject({ status: 'ok', value: null, empty: 'no_level', reads: [{ value: null }] });
 });
 
 it('has nothing by two splits or a filter, and says which', async () => {

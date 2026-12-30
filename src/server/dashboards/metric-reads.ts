@@ -35,6 +35,7 @@ import type { DataReader } from '../dataspace/contract.js';
 import type { MetricUse, UsedMetric } from '../metrics/contract.js';
 
 import type { StoredDashboard } from './domain/repositories.js';
+import { quiet } from './locked.js';
 import { savedMetrics, type DashboardMetrics } from './metric-saves.js';
 
 /** Why a query over metrics doesn't run. */
@@ -47,6 +48,8 @@ export interface MetricReading {
     expanded: ExpandedDashboard;
     /** What its author wrote, without how the blocks over data the reader can't read narrow and split it. */
     told: MetricDashboard;
+    /** Those blocks, as `LockedForm.locked` names them. */
+    locked: string[];
     /** `told` to draw, without the tables of those metrics. */
     drawn: DashboardDefinition;
     info: DashboardMetricsInfo;
@@ -98,6 +101,9 @@ function unnamed({ metric }: UsedMetric): DashboardMetric {
 /** One for all of them, so a dashboard never has more tables than it does. */
 const HIDDEN_TABLE = { dataset: 'hidden', table: 'hidden' };
 
+/** Where a block says a column by its name: of its table, its chart's axis, its query's order. */
+const COLUMN_KEYS = new Set(['column', 'field', 'x']);
+
 /** `value` with the columns in `names` called something else, wherever it says a column. */
 function renamed(value: unknown, names: ReadonlyMap<string, string>): unknown {
     if (Array.isArray(value)) {
@@ -109,19 +115,23 @@ function renamed(value: unknown, names: ReadonlyMap<string, string>): unknown {
     return Object.fromEntries(
         Object.entries(value).map(([key, inner]) => [
             key,
-            (key === 'column' || key === 'field') && typeof inner === 'string'
-                ? (names.get(inner) ?? inner)
-                : renamed(inner, names),
+            COLUMN_KEYS.has(key) && typeof inner === 'string' ? (names.get(inner) ?? inner) : renamed(inner, names),
         ]),
     );
 }
 
-/** A block, or a row's detail, over metrics without its filter, and with the columns it is split by unnamed. */
-function unsplit<T extends { query: MetricQueryForm }>(shown: T): T {
+/** What the columns a query is split by are called for who can't read its data. */
+const splitNames = ({ groupBy = [] }: MetricQueryForm) => new Map(groupBy.map((field, i) => [field, `split_${i + 1}`]));
+
+/** A block, or a row's detail, without its own query's filter, and with the columns `of` is split by unnamed. */
+function unsplit<T extends { query: unknown }>(shown: T, of: MetricQueryForm): T {
+    const names = splitNames(of);
+    if (!isMetricQuery(shown.query)) {
+        return renamed(shown, names) as T;
+    }
     const { filter: _, groupBy, ...query } = shown.query;
-    const names = new Map((groupBy ?? []).map((field, i) => [field, `split_${i + 1}`]));
     const rest = renamed({ ...shown, query }, names) as T;
-    return { ...rest, query: { ...rest.query, ...(groupBy ? { groupBy: [...names.values()] } : {}) } };
+    return { ...rest, query: { ...(rest.query as object), ...(groupBy ? { groupBy: [...names.values()] } : {}) } };
 }
 
 /**
@@ -129,19 +139,38 @@ function unsplit<T extends { query: MetricQueryForm }>(shown: T): T {
  * the values their blocks narrow by say something of it. A block none of whose
  * figures they get needs neither to be drawn.
  */
-function veiled(def: MetricDashboard, unread: ReadonlySet<string>): MetricDashboard {
-    const hides = (query: unknown): query is MetricQueryForm =>
-        isMetricQuery(query) && queryMetrics(query).some((name) => unread.has(name));
+function veiled(def: MetricDashboard, unread: ReadonlySet<string>): { told: MetricDashboard; locked: string[] } {
+    const locked: string[] = [];
+    /** The query over such metrics that a block's figures are from, its own or another block's. */
+    const hidden = (query: unknown): MetricQueryForm | undefined => {
+        const other = (query as { block?: unknown } | null)?.block;
+        const from = typeof other === 'string' ? (def.blocks[other] as { query?: unknown } | undefined)?.query : query;
+        return isMetricQuery(from) && queryMetrics(from).some((name) => unread.has(name)) ? from : undefined;
+    };
     const blocks = Object.entries(def.blocks).map(([name, block]) => {
         if (!('query' in block)) {
             return [name, block];
         }
         const { detail, ...own } = block as typeof block & { detail?: { query: unknown } };
-        const inside = detail && hides(detail.query) ? unsplit(detail as { query: MetricQueryForm }) : detail;
-        const shown = hides(own.query) ? unsplit(own as { query: MetricQueryForm }) : own;
-        return [name, { ...shown, ...(inside ? { detail: inside } : {}) }];
+        const from = hidden(own.query);
+        const inside = detail && hidden(detail.query);
+        if (from || inside) {
+            locked.push(from ? name : `${name}.detail`);
+        }
+        return [
+            name,
+            {
+                ...(from ? unsplit(own, from) : own),
+                ...(detail ? { detail: inside ? unsplit(detail, inside) : detail } : {}),
+            },
+        ];
     });
-    return { ...def, blocks: Object.fromEntries(blocks) as MetricDashboard['blocks'] };
+    const told = quiet(
+        Object.fromEntries(blocks),
+        (name) => locked.includes(name),
+        (figure) => figure,
+    );
+    return { told: { ...def, blocks: told as MetricDashboard['blocks'] }, locked };
 }
 
 const failed = (code: DashboardRunCode, message?: string): NotRun => ({
@@ -215,11 +244,12 @@ export async function readMetrics(
         return [detail ? `${block}.detail` : block, runOf(queryMetrics(query), plan)] as const;
     });
     const unread = new Set(found.flatMap(([name, use]) => (use.reads ? [] : [name])));
-    const told = unread.size ? veiled(def, unread) : def;
+    const { told, locked } = unread.size ? veiled(def, unread) : { told: def, locked: [] };
     const unnamedOnes = () => new Map(found.map(([name, use]) => [name, use.reads ? use.metric : unnamed(use)]));
     return {
         expanded,
         told,
+        locked,
         drawn: unread.size ? expandMetricDashboard(told, unnamedOnes()).definition : expanded.definition,
         runs: new Map(runs),
         used: metrics,

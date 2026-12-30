@@ -28,12 +28,13 @@ export const useBlockWords = () => useInlinedOrOnDemand(BLOCK_NAMESPACES);
 export function useValueWords(ready: boolean): ValueWords {
     const { t } = useTranslation(['blocks']);
     const none = ready ? t('blocks:value.none') : '';
+    const other = ready ? t('blocks:recorded.other-values') : '';
     const checked = ready ? t('blocks:value.checked') : '';
     const unchecked = ready ? t('blocks:value.unchecked') : '';
     const yes = ready ? t('blocks:value.yes') : '';
     const no = ready ? t('blocks:value.no') : '';
     // The same object until a word changes: a chart's labels are kept until then.
-    return useMemo(() => ({ none, checked, unchecked, yes, no }), [none, checked, unchecked, yes, no]);
+    return useMemo(() => ({ none, other, checked, unchecked, yes, no }), [none, other, checked, unchecked, yes, no]);
 }
 
 /**
@@ -43,7 +44,8 @@ export function useValueWords(ready: boolean): ValueWords {
 export type BlockStatus =
     | { status: 'loading' }
     | { status: 'error'; message?: string; onRetry?: () => void }
-    | { status: 'no-access'; source: string; hint?: string }
+    /** `source`: what they can't read, where the title above doesn't say it. */
+    | { status: 'no-access'; source?: string; hint?: string }
     | { status: 'empty'; message?: string };
 
 /** A small pill with an icon and a word: a state is never color alone. */
@@ -157,7 +159,9 @@ export function BlockState({ state, compact = false }: { state: BlockStatus; com
                 <div className="block-state" data-state="no-access">
                     <p>
                         <LockKeyhole aria-hidden="true" />
-                        {t('blocks:state.no-access', { source: state.source })}
+                        {state.source?.trim()
+                            ? t('blocks:state.no-access', { source: state.source })
+                            : t('blocks:state.no-access-data')}
                     </p>
                     {state.hint && <p className="block-state-detail">{state.hint}</p>}
                 </div>
