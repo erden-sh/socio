@@ -7,7 +7,7 @@ words, grouped by screen.
 
 ## 0.2.24 (unreleased)
 
-One date range over a whole dashboard, for dashboards that have one, and a chart's figures when you tap it.
+One date range over a whole dashboard, for dashboards that have one, a chart's figures when you tap it, and tables that never cut a figure.
 
 **What to test**
 
@@ -28,6 +28,12 @@ A chart on any dashboard
 - Where a balance's past figure was recorded before its month's last day, a tap says which day: "412 (Nov 28)". Where it wasn't recorded, a tap says why. Under the chart, only the first few of those days are listed.
 - Try it at the largest text size and in dark mode.
 - With VoiceOver or TalkBack, select the chart and swipe up or down: it says each month with its figures.
+
+A table on any dashboard
+
+- Find a table with more columns than fit, and swipe it sideways: it comes to rest on whole columns, with no figure cut, and the names on the left stay in place. A shade at the edge shows that there is more.
+- Start a swipe up or down on the table: the page scrolls as usual.
+- At the largest text size, each name stands above its figures, and both can be read whole. Open a row, if the table has rows that open: it looks the same inside.
 
 Dashboard settings with two dates
 
