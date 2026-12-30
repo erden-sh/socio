@@ -78,7 +78,26 @@
         "more-rules_other": "{{count, number}} more rules are in the files."
     },
     "edit": {
-        "someone": "Someone"
+        "edit": "Edit",
+        "save": "Save",
+        "cancel": "Cancel",
+        "done": "Done",
+        "saved": "Saved.",
+        "saved-over": "<who/> had changed {{files}} in the meantime.",
+        "someone": "Someone",
+        "failed": "The project couldn’t be saved. Try again in a moment.",
+        "not-saved": "Nothing was saved. What you typed is still here.",
+        "keys": "F8 goes to the next problem, and Tab leaves the editor.",
+        "changes": "Your changes",
+        "none": "Nothing changed yet.",
+        "changed": "Changed",
+        "new": "New",
+        "removed": "Removed",
+        "undo": "Undo",
+        "undo-file": "Undo the change of {{file}}",
+        "aside": "Your text, set aside",
+        "back": "Put back",
+        "back-file": "Put your text of {{file}} back"
     },
     "both": {
         "title": "{{who}} saved this project while you were editing.",
@@ -93,6 +112,12 @@
         "see-theirs": "See theirs",
         "others_one": "The change to {{files}} is kept either way.",
         "others_other": "The changes to {{files}} are kept either way."
+    },
+    "leave": {
+        "title": "Leave without saving?",
+        "line": "Your changes to {{files}} will be lost.",
+        "leave": "Leave without saving",
+        "stay": "Keep editing"
     },
     "problems": {
         "check_failed": "Erden found a problem and didn’t say more.",
