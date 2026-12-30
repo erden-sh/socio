@@ -93,6 +93,8 @@ function fakeSource(options: { version?: number } = {}) {
     /** Holds state saves until let go. */
     let holdSave: Promise<void> | null = null;
     const source: DashboardSource = {
+        explain: () => Promise.reject(new Error('Not asked.')),
+        names: async () => ({}),
         async list() {
             calls.list += 1;
             if (offline) {

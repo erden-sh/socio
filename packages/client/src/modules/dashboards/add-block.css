@@ -17,6 +17,8 @@
 .add-block-metric {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
+    /* A figure of two lines goes on beside the meaning, which stays right under the name. */
+    grid-template-rows: auto 1fr;
     gap: 2px 14px;
     width: 100%;
     min-height: 44px;
@@ -53,6 +55,8 @@
     color: var(--muted-foreground);
 }
 .add-block-value {
+    grid-row: 1 / 3;
+    grid-column: 2;
     text-align: right;
     font-weight: 600;
     font-variant-numeric: tabular-nums;

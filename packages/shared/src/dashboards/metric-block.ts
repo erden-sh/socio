@@ -123,7 +123,7 @@ export type WrittenDashboard = Omit<DashboardDefinition, 'blocks'> & {
 };
 
 export type AddedBlock =
-    /** Written; a save still decides (`addMetricBlock`). */
+    /** Written, not checked: ask the server whether a save takes it (`addMetricBlock`). */
     | {
           ok: true;
           definition: WrittenDashboard & Pick<MetricDashboard, 'metrics'>;
@@ -170,12 +170,13 @@ const titled = (text: string) => [...text].slice(0, DASHBOARD_LIMITS.title).join
  * the dashboard uses already, when it does (`versionOn`). `at`: the zone its
  * days are in, and the time now.
  *
- * `ok` says the block is written, not that a save takes the dashboard. The
- * definition names its metrics without what they are made of, so two limits are
- * the server's to check, on the dashboard with its metrics written out: how
- * many tables it reads (`sources_max`), and its size then. A save checks both
- * before it stores anything and answers why, which the caller shows. `full` is
- * for what is certain already, so nobody chooses for a dashboard with no room.
+ * `ok` means written, never that a save will take it. A definition names its
+ * metrics, not what they are made of, so two limits can't be known here: how many
+ * tables the dashboard reads (`sources_max`) and its size with its metrics
+ * written out (`dashboard_too_large`). The server knows both: whoever offers to
+ * add the block asks `POST /dashboards/validate` about this definition first, and
+ * a save checks them again before it stores anything. `full` is only what is
+ * certain from the definition alone.
  */
 export function addMetricBlock(
     def: WrittenDashboard,

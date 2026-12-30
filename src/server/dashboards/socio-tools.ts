@@ -9,6 +9,7 @@ import {
     DATA_DOCS_PATH,
     DATA_SHORT_DOCS_PATH,
     DATE_RANGE_HELP,
+    MENUS_HELP,
     withCompactHelp,
 } from '@socio/shared/dashboards/agent-docs';
 import { DASHBOARD_AGENT_CODES } from '@socio/shared/dashboards/api';
@@ -200,7 +201,7 @@ export function dashboardTools(
         }),
         defineTool({
             name: 'create_dashboard',
-            description: `${format} Make a new dashboard for the user from a definition (schema 1; check it first with validate_dashboard or preview_dashboard). ${DATE_RANGE_HELP} ${DRAFTS_ONLY} It goes in a Space only if they edit it and you may use it in this chat, and reads only what you can read. ${UNTRUSTED}`,
+            description: `${format} Make a new dashboard for the user from a definition (schema 1; check it first with validate_dashboard or preview_dashboard). ${DATE_RANGE_HELP} ${MENUS_HELP} ${DRAFTS_ONLY} It goes in a Space only if they edit it and you may use it in this chat, and reads only what you can read. ${UNTRUSTED}`,
             parameters: z.object({
                 definition: jsonObject.describe('A dashboard definition (schema 1).'),
                 space: id.optional().describe('A Space id; omit for the user’s own dashboards.'),

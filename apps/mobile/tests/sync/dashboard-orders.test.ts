@@ -160,6 +160,8 @@ async function story(seed: number, last: 'action' | 'refresh') {
             });
         });
     const source: DashboardSource = {
+        explain: () => Promise.reject(new Error('Not asked.')),
+        names: async () => ({}),
         list: () => ask('list', real.list),
         read: (_id, tag) => ask('read', () => real.read(tag)),
         run: (_id, body) => ask('run', () => real.run(body.params ?? {})),

@@ -3,6 +3,7 @@ import {
     DASHBOARD_ROUTE_CODES,
     DASHBOARD_RUN_CODES,
     type BlockAnswer,
+    type DashboardMetricsInfo,
     type DashboardRouteCode,
     type DashboardRunCode,
     type DashboardRunResponse,
@@ -127,6 +128,7 @@ export const ROUTE_COPY: Readonly<Record<DashboardRouteCode, Words>> = {
     [DASHBOARD_ROUTE_CODES.noDetail]: dashboards('route.no-detail'),
     [DASHBOARD_ROUTE_CODES.noMetric]: dashboards('route.no-metric'),
     [DASHBOARD_ROUTE_CODES.rowNotFound]: dashboards('route.row-not-found'),
+    [DASHBOARD_ROUTE_CODES.drawnTooLongAgo]: dashboards('route.drawn-too-long-ago'),
 };
 
 /** Every block error in words. */
@@ -471,6 +473,8 @@ export function cellChange(
 }
 
 export interface TileView {
+    /** The metric it shows, when it can say how the figure is worked out. */
+    readonly explain: string | null;
     readonly label: string;
     readonly value: string;
     /** No figure in the period. */
@@ -491,8 +495,29 @@ export interface TileView {
     readonly spark: readonly (number | null)[] | null;
 }
 
+/** What a legend entry stands for: a series, the comparison, or the series added up. */
+export type ChartSlot = number | 'comparison' | 'total';
+
+/** One column's figures, which a tap on it shows. */
+export interface ChartColumn {
+    /** "Nov 2026". */
+    readonly title: string;
+    readonly partial: boolean;
+    readonly unverified: boolean;
+    /** Each slot's figure in full, "—" for none, in the order they are listed; with its day, as a cell's. */
+    readonly figures: readonly {
+        readonly slot: ChartSlot;
+        readonly label: Line;
+        readonly value: string;
+        readonly day?: Line;
+    }[];
+    /** Why a balance's past figure is missing. */
+    readonly reasons: readonly Words[];
+}
+
 export interface ChartView {
     readonly model: ChartModel;
+    readonly columns: readonly ChartColumn[];
     readonly stacked: boolean;
     /** The series' and comparison's legend, in order. */
     readonly legend: readonly { readonly label: string; readonly slot: number | 'comparison' }[];
@@ -513,6 +538,8 @@ export interface CellView {
     readonly share?: number;
     /** The day a balance's past figure was recorded, where that isn't its period's last. */
     readonly day?: Line;
+    /** The two as a screen reader says them: "168, recorded November 27". */
+    readonly spoken?: Words;
 }
 
 export interface TableRowView {
@@ -609,6 +636,8 @@ interface Base {
     readonly dates: Words | null;
     /** Whose days its balances are recorded by, where they aren't the dashboard's. */
     readonly zone: Words | null;
+    /** The metrics it shows that can say how they are worked out, to those who can't read their data too. */
+    readonly explains: readonly string[];
 }
 
 /** The words a block's figures need as text: those for values that have none of their own, and the total row's name. */
@@ -764,6 +793,7 @@ function tilesView(
     result: SpecResult | undefined,
     figures: DashboardFigures,
     ran: boolean,
+    explains: readonly string[],
 ): TileView[] {
     const unverified = blockUnverified(block, figures);
     return block.tiles.map((tile) => {
@@ -776,6 +806,7 @@ function tilesView(
                 ? figures.results[tile.spark.block]
                 : undefined;
         return {
+            explain: explains.includes(tile.measure) ? tile.measure : null,
             label: tile.label,
             value: figureText(value, column),
             empty: value === null,
@@ -799,6 +830,61 @@ function tilesView(
                     : null,
         };
     });
+}
+
+/** Each column's figures, as the web's tooltip has them: with several series, what they add up to as well. */
+function chartColumns(model: ChartModel, reasons: (i: number) => readonly Words[]): ChartColumn[] {
+    const text = (value: number) => formatFigure(value, model.column);
+    return model.titles.map((title, i) => {
+        const shown = ({ values, days, uses }: ChartModel['series'][number]) => {
+            const value = values[i] ?? null;
+            const day = value === null ? undefined : days?.[i];
+            return {
+                value: value === null ? '—' : text(value),
+                ...(day ? { day: uses?.[i] ? webBlocks('recorded.uses-day', { day }) : day } : {}),
+            };
+        };
+        const present = model.series.flatMap(({ values }) => values[i] ?? []);
+        return {
+            title,
+            partial: model.partial[i] === true,
+            unverified: model.unverified[i] === true,
+            reasons: reasons(i),
+            figures: [
+                ...model.series.map((series, slot) => ({ slot, label: series.label, ...shown(series) })),
+                ...(model.comparison
+                    ? [{ slot: 'comparison' as const, label: model.comparison.label, ...shown(model.comparison) }]
+                    : []),
+                ...(model.series.length > 1 && present.length > 0
+                    ? [
+                          {
+                              slot: 'total' as const,
+                              label: dashboards('table.total'),
+                              value: text(present.reduce((sum, value) => sum + value, 0)),
+                          },
+                      ]
+                    : []),
+            ],
+        };
+    });
+}
+
+/**
+ * The columns whose names, and whose figures, may take the most room under the chart: all of them but
+ * those that differ only in their digits, which are all as wide (`tabular-nums`). Which of the rest is
+ * the widest only the phone's own layout knows, so none is left out by its length.
+ */
+export function legendRoom(columns: readonly ChartColumn[]) {
+    const each = (said: (column: ChartColumn) => unknown) => [
+        ...new Map(columns.map((column) => [JSON.stringify(said(column)).replace(/\d/g, '0'), column])).values(),
+    ];
+    return {
+        titles: each(({ title, partial, unverified }) => [title, partial, unverified]),
+        figures: each(({ figures, reasons }) => [
+            figures.map(({ slot, value, day }) => [slot === 'total', value, day]),
+            reasons,
+        ]),
+    };
 }
 
 /** A shared note as a line of the app's, its parts too. */
@@ -827,17 +913,57 @@ function emptyState(reasons: readonly RecordedText[]): BlockState {
 
 type ChartBlock = Extract<DashboardBlock, { type: 'bar' | 'line' }>;
 
-/** A chart's notes on its balances' past figures: each other day, and a total's only where nothing else says why it is empty. */
+/** A chart's notes on its balances' past figures, a total's only where nothing else says why it is empty. */
 function chartNotes(block: ChartBlock, result: SpecResult, titles: readonly string[], words: BlockWords) {
     const x = columnOrTime(result, block.x).name;
     return recordedNotes(result, {
         columns: [...block.series, ...(block.comparison ? [block.comparison] : [])],
         rowName: (_, i) => titles[i] ?? '',
-        listAll: true,
         ...(result.rows.length ? {} : { total: words.total ?? '—' }),
         ...(block.bucket ? { bucket: block.bucket } : {}),
         ...(columnOf(result, x)?.role === 'group' ? { split: block.xLabel } : {}),
     });
+}
+
+/**
+ * What a screen reader says for a chart: its points, and which of its periods or groups have no figure.
+ * One with a reason isn't named: the line under the chart says it, with why.
+ */
+function chartSummary(block: ChartBlock, result: SpecResult, model: ChartModel): Words {
+    // A period with only the figure it is compared with has a point too.
+    const drawn = [...model.series, ...(model.comparison ? [model.comparison] : [])];
+    const missing = [...model.titles.keys()].filter((i) => drawn.every(({ values }) => values[i] == null));
+    // The reason of a figure it is compared with names the earlier period, not this one.
+    const reasoned = (i: number) =>
+        block.series.some(({ column }) => {
+            const recorded = result.rows[i]?.recorded?.[column];
+            return recorded !== undefined && 'notSampled' in recorded;
+        });
+    const unsaid = missing.filter((i) => !reasoned(i)).map((i) => model.titles[i]!);
+    const values = {
+        title: block.title,
+        series: block.series.map((series) => series.label),
+        x: block.xLabel,
+        count: model.titles.length - missing.length,
+    };
+    if (unsaid.length === 0) {
+        return dashboards('chart.summary', values);
+    }
+    const named = unsaid.length > MOST_MISSING ? unsaid.slice(0, MOST_MISSING - 1) : unsaid;
+    const more = unsaid.length - named.length;
+    return dashboards('chart.summary-missing', {
+        ...values,
+        missing: [...named, ...(more > 0 ? [webBlocks('recorded.more', { count: more })] : [])],
+    });
+}
+/** The most of a chart's missing periods a screen reader says by name. */
+const MOST_MISSING = 4;
+
+/** Why one of its columns lacks a figure: as of a chart of that column alone, whose name is said already. */
+function columnReasons(block: ChartBlock, result: SpecResult, title: string, i: number, words: BlockWords) {
+    // One group's own reason isn't of the whole, which only an answer without any group has beside it.
+    const alone = { ...result, rows: [result.rows[i]!], totals: result.ungrouped ? result.totals : null };
+    return chartNotes(block, alone, [title], words).reasons.map(recordedWords);
 }
 
 function chartView(block: ChartBlock, result: SpecResult, words: ValueWords): ChartView {
@@ -852,8 +978,10 @@ function chartView(block: ChartBlock, result: SpecResult, words: ValueWords): Ch
     const model = chartModel(result, input);
     const note = chartNote(result, input, model);
     const unverified = model.titles.filter((_, i) => model.unverified[i] === true);
+    const columns = chartColumns(model, (i) => columnReasons(block, result, model.titles[i]!, i, words));
     return {
         model,
+        columns,
         stacked: block.type === 'bar' && block.stacked === true,
         legend: [
             ...block.series.map((series, slot) => ({ label: series.label, slot })),
@@ -862,12 +990,7 @@ function chartView(block: ChartBlock, result: SpecResult, words: ValueWords): Ch
         partialNote: note && noteWords(note, (key, values) => dashboards(`chart.${key}`, values)),
         unverifiedNote: unverified.length === 0 ? null : dashboards('chart.unverified', { labels: unverified }),
         recorded: chartNotes(block, result, model.titles, words).notes.map(recordedWords),
-        summary: dashboards('chart.summary', {
-            title: block.title,
-            series: block.series.map((series) => series.label),
-            x: block.xLabel,
-            count: model.labels.length,
-        }),
+        summary: chartSummary(block, result, model),
     };
 }
 
@@ -930,10 +1053,19 @@ function cellsOf(
             };
         }
         const on = dated && value !== null ? sampledOn(recorded, column.column) : undefined;
-        const day = on && recordedDay(on, source.today, 'short');
+        const text = cellText(source, values[column.column], column.column, words);
+        if (!on) {
+            return { text };
+        }
+        const day = recordedDay(on, source.today, 'short');
+        const uses = usesDay(recorded, column.column);
         return {
-            text: cellText(source, values[column.column], column.column, words),
-            ...(day ? { day: usesDay(recorded, column.column) ? webBlocks('recorded.uses-day', { day }) : day } : {}),
+            text,
+            day: uses ? webBlocks('recorded.uses-day', { day }) : day,
+            spoken: dashboards(uses ? 'table.figure-uses' : 'table.figure-recorded', {
+                figure: text,
+                day: recordedDay(on, source.today),
+            }),
         };
     });
 }
@@ -1065,7 +1197,7 @@ export interface BlocksInput {
     readonly open: Readonly<Record<string, readonly string[]>>;
     readonly details: Readonly<Record<string, RowDetail>>;
     /** The metrics each block shows (`DashboardMetricsInfo.blocks`). */
-    readonly metrics?: Readonly<Record<string, readonly string[]>> | undefined;
+    readonly metrics?: DashboardMetricsInfo | undefined;
     /** The device's clock, for "Checked 3 minutes ago". */
     readonly now: number;
     /** The words for values that have none of their own, in the app's language ("No value", "Yes"). */
@@ -1099,6 +1231,18 @@ export function dashboardBlocks(input: BlocksInput): BlockView[] {
     return views;
 }
 
+/**
+ * A block's metrics that are still there: each can say how it is worked out, or who to ask for access.
+ * Not those only its opened rows show: the block's own figures say nothing of them.
+ */
+export const explainable = (metrics: DashboardMetricsInfo | undefined, block: string): string[] => {
+    const inRows = metrics?.details && Object.hasOwn(metrics.details, block) ? metrics.details[block]! : [];
+    return (metrics && Object.hasOwn(metrics.blocks, block) ? metrics.blocks[block]! : []).filter((name) => {
+        const is = metrics?.names[name];
+        return is !== undefined && !('gone' in is) && !inRows.includes(name);
+    });
+};
+
 function blockView(
     name: string,
     block: DashboardBlock | UnsupportedBlock,
@@ -1121,7 +1265,8 @@ function blockView(
         kept: note
             ? dashboards(note.of === 'line' ? 'block.line-from' : 'block.from', { time: keptTime(note.at, input.now) })
             : null,
-        dates: (ranged && blockDatesLine(def, name, run.params, figures, input.metrics)) || null,
+        dates: (ranged && blockDatesLine(def, name, run.params, figures, input.metrics?.blocks)) || null,
+        explains: explainable(input.metrics, name),
         zone: result?.recordedZone
             ? webBlocks('recorded.zone', { zone: zoneName(result.recordedZone, result.today) })
             : null,
@@ -1131,7 +1276,7 @@ function blockView(
     const timeZone = run?.timeZone ?? 'UTC';
     switch (block.type) {
         case 'tiles':
-            return { ...base, kind: 'tiles', state, tiles: tilesView(block, result, figures, ran) };
+            return { ...base, kind: 'tiles', state, tiles: tilesView(block, result, figures, ran, base.explains) };
         case 'bar':
         case 'line':
             return {
