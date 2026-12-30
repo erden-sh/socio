@@ -18,6 +18,7 @@ import {
     listMetricsQuery,
     METRIC_ROUTE_CODES,
     publishMetricBody,
+    queryMetricBody,
     saveMetricBody,
     tryMetricBody,
     validateMetricBody,
@@ -66,6 +67,14 @@ export function metricRoutes(service: Metrics, flags: FlagGate) {
             }
         };
 
+    const versionAsked = (c: Context<AppEnv>) => {
+        const version = c.req.query('version');
+        if (version !== undefined && !/^[1-9]\d{0,8}$/.test(version)) {
+            throw badRequest();
+        }
+        return version === undefined ? undefined : Number(version);
+    };
+
     app.get(
         '/metrics',
         answer((c, userId) => service.list(userId, parsed(listMetricsQuery, c.req.query()))),
@@ -90,13 +99,19 @@ export function metricRoutes(service: Metrics, flags: FlagGate) {
     );
     app.get(
         '/metrics/:name',
-        answer((c, userId) => {
-            const version = c.req.query('version');
-            if (version !== undefined && !/^[1-9]\d{0,8}$/.test(version)) {
-                throw badRequest();
-            }
-            return service.open(userId, c.req.param('name')!, version === undefined ? undefined : Number(version));
-        }),
+        answer((c, userId) => service.open(userId, c.req.param('name')!, versionAsked(c))),
+    );
+    app.get(
+        '/metrics/:name/choices',
+        answer((c, userId) => service.choices(userId, c.req.param('name')!, versionAsked(c))),
+    );
+    // Left by who asked, it stops reading: a list doesn't wait for a slow one.
+    app.post(
+        '/metrics/:name/query',
+        limit,
+        answer(async (c, userId) =>
+            service.query(userId, c.req.param('name')!, await body(c, queryMetricBody), c.req.raw.signal),
+        ),
     );
     app.put(
         '/metrics/:name',
