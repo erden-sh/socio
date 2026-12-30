@@ -90,7 +90,7 @@ function figureColumn(metric: string, unit: MetricUnit): SpecColumn {
 }
 
 /** Whether a balance's groups add up to its total: it only adds and takes away sums and counts. */
-const addsUp = ({ kind, value, query }: MetricRead) =>
+export const addsUp = ({ kind, value, query }: MetricRead) =>
     kind === 'balance' &&
     !!terms(value)?.every(({ name }) =>
         (query.measures as readonly BaseMeasure[]).some(

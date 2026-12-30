@@ -24,10 +24,11 @@ import {
 } from '@socio/shared/dashboards/definition';
 import { evaluateCheck, type CheckFigures, type DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
 import { isNotNow } from '@socio/shared/dashboards/kept';
-import { withOthersTogether } from '@socio/shared/dashboards/level-results';
+import { firstOfLevel, withOthersTogether } from '@socio/shared/dashboards/level-results';
 import { comparedDates, comparedRange, comparedSteps, overlap } from '@socio/shared/dashboards/metric-compare';
 import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-expand';
 import {
+    addsUp,
     cutBeforeSort,
     mergeMetricResults,
     type EarlierAnswers,
@@ -527,19 +528,21 @@ function everyGroup({ bucket: _, auto: _auto, limit, ...plan }: MetricPlan): Met
 }
 
 /**
- * The first groups of `every` by the figures its reads make together, as the block shows them; or the
- * refusal, when a read has none or there are too many to rank.
+ * The first groups of `every` by the figures its reads make together, as the block shows them; `all` when there
+ * are no more, or none; or the refusal, when a read has one or there are too many to rank. Values that aren't
+ * among a split's choices are one group together, which is never among the first: it belongs with the others.
  */
 function chooseGroups(
     every: MetricPlan,
     answers: Answer[],
     earlier: Earlier | undefined,
     limit: RowLimit,
-): Answer[] | FirstGroups {
+    choices: LevelBlock['choices'],
+): Answer[] | FirstGroups | 'all' {
     if (refusalOf(answers)) {
         return answers;
     }
-    const merged = mergedAnswer(every, answers, earlier && { ...earlier, steps: () => new Map() }, undefined);
+    const merged = mergedAnswer(every, answers, earlier && { ...earlier, steps: () => new Map() }, choices);
     if (merged.status !== 'ok') {
         return [merged];
     }
@@ -548,10 +551,32 @@ function chooseGroups(
     if (cut || rows.length > RANKED_GROUPS_MAX) {
         return [{ status: 'error', code: DASHBOARD_RUN_CODES.tooManyToSort }];
     }
-    const groups = rows.slice(0, limit.rows).map(({ values }) => every.splits.map((name) => values[name] ?? null));
+    const known = rows.filter((row) => !row.other);
+    if (rows.length <= limit.rows || (limit.others && known.length <= limit.rows)) {
+        return 'all';
+    }
+    const groups = known.slice(0, limit.rows).map(({ values }) => every.splits.map((name) => values[name] ?? null));
     return {
         ...{ rows: limit.rows, others: limit.others ?? false, sort: [] },
         chosen: { groups, of: rows.length },
+    };
+}
+
+/** What is asked of a block's levels, over all its dates together. */
+function withoutSteps<Asked extends { bucket?: unknown }>({ bucket: _, ...asked }: Asked) {
+    return asked;
+}
+
+/** `levels`, each of whose nights are read once. */
+function keptOnce(levels: LevelSource): LevelSource {
+    const read = new Map<string, ReturnType<LevelSource['kept']>>();
+    return {
+        kept: (who, asked) => {
+            const key = JSON.stringify([asked.use, asked.range, asked.splits]);
+            const kept = read.get(key) ?? levels.kept(who, asked);
+            read.set(key, kept);
+            return kept;
+        },
     };
 }
 
@@ -1162,7 +1187,9 @@ export class DashboardRuns {
         const how = clockOf(plan, run);
         const dates = datesOf(def, plan, values, ctx);
         const earlier = opened ? opened.earlier : earlierOf(plan, dates, how.at);
-        const { levels } = this.ports;
+        const limit = opened ? undefined : plan.limit;
+        // Chosen from the same nights as are shown.
+        const levels = this.ports.levels && (limit ? keptOnce(this.ports.levels) : this.ports.levels);
         const drawn = !!dates && dayOver(how, dates.timeZone, ctx.workspaceTimeZone);
         const onlyPast = opened?.onDates || drawn;
         const past = dates && levels ? levelBlock(plan, dates, ctx.workspaceTimeZone, how.at, onlyPast) : undefined;
@@ -1170,15 +1197,9 @@ export class DashboardRuns {
         const block = past && { ...past, drawn: drawn && !opened?.onDates };
         const asked = opened && plan.dated ? { ...plan, dated: { ...plan.dated, filtered: true as const } } : plan;
         const own = plan.reads.length;
-        const limit = opened ? undefined : plan.limit;
-        if (limit && block) {
-            const message = 'A limit over a balance’s past can’t be read yet.';
-            const refused: Read = async () => ({ status: 'error', code: DASHBOARD_RUN_CODES.specProblems, message });
-            return { reads: [refused], earlier, choices: () => undefined };
-        }
         const range = dates && windowRange(dates.window, todayIn(dates.timeZone, how.at));
-        /** Each read, of all its groups or of `first`. */
-        const readsWith = (of: MetricPlan, first?: FirstGroups | EveryGroup) =>
+        /** Each read, of all its groups or of `first`; `past`: what is asked of its levels' past. */
+        const readsWith = (of: MetricPlan, first?: FirstGroups | EveryGroup, past = block) =>
             readsOf(of, earlier, opened?.ranges).map(({ query, scope }, i): Read => {
                 const read = plan.reads[i % own]!;
                 const exact = opened?.exact[i];
@@ -1195,12 +1216,18 @@ export class DashboardRuns {
                     return async () => ({ status: 'error', code: DASHBOARD_RUN_CODES.specProblems });
                 }
                 const range = i < own ? undefined : (opened?.ranges[i - own] ?? earlier!.range);
-                if (!block) {
+                if (!past) {
                     return now;
                 }
                 const one = { read, use: plan.uses[i % own]! };
-                return (free) =>
-                    readLevel(levels!, who, asked, one, block, range, onlyPast ? undefined : () => now(free));
+                const few = first && 'rows' in first ? first : undefined;
+                return async (free) => {
+                    const live = onlyPast ? undefined : () => now(free);
+                    const answer = await readLevel(levels!, who, asked, one, past, range, live);
+                    return few && answer.status === 'ok' && plan.splits.length === 1
+                        ? { ...answer, result: firstOfLevel(answer.result, plan.splits[0]!, few, addsUp(read)) }
+                        : answer;
+                };
             });
         const choices = () => block?.choices;
         if (!limit) {
@@ -1209,7 +1236,7 @@ export class DashboardRuns {
         // The database ranks by a figure of one read; by one made of several, or beside others, that is done here.
         // A balance as it is now is read without dates, whatever its block's are.
         const over = plan.dated ? undefined : (range ?? undefined);
-        const first = own === 1 ? firstOf(limit, over, earlier?.range) : undefined;
+        const first = own === 1 && !block ? firstOf(limit, over, earlier?.range) : undefined;
         const reads = readsWith(plan, first);
         if (first && reads.length < 2) {
             return { reads, earlier, choices };
@@ -1225,16 +1252,17 @@ export class DashboardRuns {
                     free?.();
                 });
             const every = everyGroup(plan);
-            const all = await pooled(readsWith(every, { most: RANKED_GROUPS_MAX }), both);
-            const chosen = chooseGroups(every, all, earlier, limit);
-            // With no more groups than it shows, and no steps, what was read to choose from is the answer.
+            // Over all its dates together; without steps that is what the block asks already.
+            const whole = block && plan.bucket ? withoutSteps(block) : block;
+            const all = await pooled(readsWith(every, { most: RANKED_GROUPS_MAX }, whole), both);
+            const chosen = chooseGroups(every, all, earlier, limit, whole?.choices);
             if (Array.isArray(chosen)) {
                 return chosen;
             }
-            const { groups, of } = chosen.chosen!;
-            return !plan.bucket && of <= limit.rows
+            // With no more groups than it shows, and no steps, what was read to choose from is the answer.
+            return chosen === 'all' && !plan.bucket
                 ? all
-                : pooled(readsWith(plan, groups.length ? chosen : undefined), both);
+                : pooled(readsWith(plan, chosen === 'all' ? undefined : chosen), both);
         };
         const sources = plan.reads.map(({ query }) => query.source);
         let together: Promise<Answer[]> | undefined;

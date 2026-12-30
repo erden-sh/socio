@@ -7,6 +7,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { sqliteData } from '@socio/data/open';
 import { tableRowKey } from '@socio/shared/dashboards/blocks';
+import { firstOfLevel } from '@socio/shared/dashboards/level-results';
+import type { ReadResult } from '@socio/shared/dashboards/metric-merge';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 import type { SampleGroup } from '@socio/shared/metrics/samples';
 
@@ -630,6 +632,161 @@ it('shows only its first groups as they are now, alone or beside a figure over t
     ]);
 });
 
+/** Two nights by region: what isn't among its choices is one group of them already. */
+async function nights(f: Awaited<ReturnType<typeof world>>) {
+    const by = (n: number, s: number, none: number, others: number): SampleGroup[] => [
+        { group: 'n', value: n },
+        { group: 's', value: s },
+        { group: null, value: none },
+        { group: null, value: others, other: true },
+    ];
+    await f.keep('2026-10-31', by(300, 100, 50, 25));
+    await f.keep('2026-10-31', 475);
+    await f.keep('2026-11-30', by(200, 400, 60, 40));
+    await f.keep('2026-11-30', 700);
+}
+const regionOf = ({ values, other }: SpecResult['rows'][number]) => (other ? 'others' : values.region);
+const LARGEST = { groupBy: ['region'], sort: [{ field: 'open_orders', dir: 'desc' }] };
+const LARGEST_AND_REST = { ...LARGEST, limit: { rows: 1, others: true } };
+
+it('shows the first groups of a level’s past in each step, chosen at its end, and all the others as one', async () => {
+    const f = await world();
+    await nights(f);
+    const steps = async (query: Json) => {
+        const result = await f.result(await f.make({ ...open, bucket: 'month', ...LARGEST_AND_REST, ...query }));
+        const rows = result.rows.map((row) => [row.values.date, regionOf(row), row.values.open_orders]);
+        return { rows, totals: result.totals, limited: result.limited };
+    };
+    // At the end of November "s" is the largest, though it wasn't a month before.
+    expect(await steps({ window: { between: ['2026-10-01', '2026-11-30'] } })).toEqual({
+        rows: [
+            ['2026-10-01', 's', 100],
+            ['2026-11-01', 's', 400],
+            ['2026-10-01', 'others', 375],
+            ['2026-11-01', 'others', 300],
+        ],
+        totals: { open_orders: 700 },
+        limited: { groups: 1, of: 4 },
+    });
+    expect(f.runs).not.toHaveBeenCalled();
+    // With today among the dates it is the largest now: 500 of "n", 200 without a region, and 40 of no choice.
+    const now = [
+        ['2026-10-01', 'n', 300],
+        ['2026-11-01', 'n', 200],
+        ['2026-12-01', 'n', 500],
+    ];
+    expect(await steps({ window: OCTOBER_ON })).toEqual({
+        rows: [...now, ['2026-10-01', 'others', 175], ['2026-11-01', 'others', 500], ['2026-12-01', 'others', 240]],
+        totals: { open_orders: 740 },
+        limited: { groups: 1, of: 3 },
+    });
+    expect((await steps({ window: OCTOBER_ON, limit: { rows: 1 } })).rows).toEqual(now);
+});
+
+it('says why the others have no figure where a step wasn’t recorded, as of any group', async () => {
+    const f = await world();
+    await f.keep('2026-11-30', [
+        { group: 'n', value: 200 },
+        { group: 's', value: 400 },
+        { group: null, value: 60 },
+    ]);
+    const window = { between: ['2026-10-01', '2026-11-30'] };
+    const { rows } = await f.result(await f.make({ ...open, bucket: 'month', window, ...LARGEST_AND_REST }));
+    expect(rows.map((row) => [row.values.date, regionOf(row), row.values.open_orders, row.empty])).toEqual([
+        ['2026-10-01', 's', null, { open_orders: 'not_sampled' }],
+        ['2026-11-01', 's', 400, undefined],
+        ['2026-10-01', 'others', null, { open_orders: 'not_sampled' }],
+        ['2026-11-01', 'others', 260, undefined],
+    ]);
+});
+
+it('chooses a level’s first groups by either of two dates, and shows the same ones of both', async () => {
+    const f = await world();
+    await nights(f);
+    const both = async (field: string) => {
+        const query = { ...open, window: NOVEMBER, compare: 'previous', groupBy: ['region'] };
+        const sort = [{ field, dir: 'desc' }];
+        const result = await f.result(await f.make({ ...query, sort, limit: { rows: 1, others: true } }));
+        return result.rows.map((row) => [regionOf(row), row.values.open_orders, row.values['open_orders:previous']]);
+    };
+    expect(await both('open_orders')).toEqual([
+        ['s', 400, 100],
+        ['others', 300, 375],
+    ]);
+    expect(await both('open_orders:previous')).toEqual([
+        ['n', 200, 300],
+        ['others', 500, 175],
+    ]);
+});
+
+it('shows every group where no more than the limit are choices, and no second row for the others', async () => {
+    const f = await world();
+    await nights(f);
+    const query = { ...open, window: NOVEMBER, ...LARGEST, limit: { rows: 3, others: true } };
+    const all = await f.result(await f.make(query));
+    expect(all.rows.map((row) => [regionOf(row), row.values.open_orders])).toEqual([
+        ['s', 400],
+        ['n', 200],
+        [null, 60],
+        ['others', 40],
+    ]);
+    expect(all.limited).toBeUndefined();
+    // Without a row for them, they are what isn't shown.
+    const three = await f.result(await f.make({ ...query, limit: { rows: 3 } }));
+    expect([three.rows.map(regionOf), three.limited]).toEqual([['s', 'n', null], { groups: 3, of: 4 }]);
+});
+
+it('ranks a level’s past beside a metric counted over the same dates by whichever the order names', async () => {
+    const f = await world();
+    await nights(f);
+    const ranked = async (field: string) => {
+        const query = { metrics: ['open_orders', 'gross_sales'], window: NOVEMBER, groupBy: ['region'] };
+        const sort = [{ field, dir: 'desc' }];
+        const { rows } = await f.result(await f.make({ ...query, sort, limit: { rows: 1, others: true } }));
+        return rows.map((row) => [regionOf(row), row.values.open_orders, row.values.gross_sales]);
+    };
+    // Sales of November: 500 in "n", 200 without a region, and 40 in one that is no choice.
+    expect(await ranked('open_orders')).toEqual([
+        ['s', 400, 0],
+        ['others', 300, 740],
+    ]);
+    expect(await ranked('gross_sales')).toEqual([
+        ['n', 200, 500],
+        ['others', 500, 240],
+    ]);
+});
+
+it('adds up the others of a night only where that is what they come to together', () => {
+    const night = (groups: readonly SampleGroup[]) =>
+        ({
+            columns: [{ name: 'region', kind: 'select', role: 'group' }],
+            rows: groups.map(({ group, other, ...figure }) => ({
+                values: { region: group },
+                figure,
+                ...(other ? { other } : {}),
+            })),
+        }) as unknown as ReadResult;
+    const first = { rows: 1, others: true, chosen: { groups: [['n']], of: 3 } };
+    const others = (groups: readonly SampleGroup[], adds: boolean) =>
+        firstOfLevel(night(groups), 'region', first, adds)
+            .rows.filter(({ other }) => other)
+            .map(({ figure }) => figure);
+    const lacks = (rows: number) => [{ metric: 'open_orders', measure: 'open', rows }];
+    const groups: SampleGroup[] = [
+        { group: 'n', value: 5 },
+        { group: 's', value: 0.1, missing: lacks(2) },
+        { group: null, value: 0.2, missing: lacks(1) },
+    ];
+    expect(others(groups, true)).toEqual([{ value: 0.1 + 0.2, missing: lacks(3) }]);
+    // An average of two groups isn't known from theirs; of one, it is its own.
+    expect(others(groups, false)).toEqual([{ value: null }]);
+    expect(others(groups.slice(0, 2), false)).toEqual([{ value: 0.1, missing: lacks(2) }]);
+    // None of them has an amount: neither have they together.
+    const empty = groups.map((one) => (one.group === 'n' ? one : { ...one, value: null, why: 'no_amounts' as const }));
+    expect(others(empty, true)).toEqual([{ value: null, why: 'no_amounts', missing: lacks(3) }]);
+    expect(others(groups.slice(0, 1), true)).toEqual([]);
+});
+
 /** A ratio of sales by what was open, in a block; and every row's figures as the block shows them and as they are explained. */
 async function ratioWorld() {
     const f = await world();
@@ -680,6 +837,19 @@ it('shows only the first groups of a ratio over a level as it is now, and the re
         ['others', 1],
     ]);
     expect([limited, totals]).toEqual([{ groups: 1, of: 2 }, { sold_rate: 1 }]);
+});
+
+it('ranks a ratio over a level’s past, and divides the others’ own two parts', async () => {
+    const f = await ratioWorld();
+    await nights(f);
+    // Sales of November over what was open at its end: 500 / 200 in "n", 0 / 400 in "s", 200 / 60 without a region.
+    const query = { metric: 'sold_rate', window: NOVEMBER, groupBy: ['region'], limit: { rows: 1, others: true } };
+    const result = await f.result(await f.make({ ...query, sort: [{ field: 'sold_rate', dir: 'desc' }] }));
+    expect(result.rows.map((row) => [regionOf(row), row.values.sold_rate])).toEqual([
+        [null, 200 / 60],
+        ['others', 540 / 640],
+    ]);
+    expect(result.totals).toEqual({ sold_rate: 740 / 700 });
 });
 
 it('explains a ratio over a past level in each region by that region’s own record', async () => {
