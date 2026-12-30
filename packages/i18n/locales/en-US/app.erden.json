@@ -2,5 +2,13 @@
     "off": "This page isn’t available",
     "list": {
         "loading": "Loading projects…"
+    },
+    "project": {
+        "loading": "Opening the project…",
+        "gone": "Project not found",
+        "edit": "Edit on the web",
+        "too-long": "Putting this project in words takes too long. You can read its files on the web.",
+        "rest": "There is more in the files. You can read them on the web.",
+        "go-to": "Goes to that word on this page"
     }
 }

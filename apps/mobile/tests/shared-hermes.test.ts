@@ -262,6 +262,14 @@ describe('shared’s time zone name where the engine lacks a style', () => {
         };
         Object.defineProperty(Intl, 'DateTimeFormat', { ...original, value: Without });
     };
+    /** An engine whose names of New York's zone are these, by style. */
+    const names = (by: Partial<Record<NonNullable<Style>, string>>) => {
+        const Named = function (_: string, options: Intl.DateTimeFormatOptions = {}) {
+            const value = by[options.timeZoneName!];
+            return { formatToParts: () => (value ? [{ type: 'timeZoneName', value }] : []) };
+        };
+        Object.defineProperty(Intl, 'DateTimeFormat', { ...original, value: Named });
+    };
     const said = () => ['America/New_York', 'UTC', 'Etc/UTC'].map((zone) => zoneName(zone, '2026-12-29'));
 
     it('says the next name it has, the zone’s id at last, and never UTC for another zone', () => {
@@ -272,5 +280,19 @@ describe('shared’s time zone name where the engine lacks a style', () => {
             engine(['longGeneric', 'long'], how);
             expect(said()).toEqual(['America/New_York', 'UTC', 'UTC']);
         }
+    });
+
+    it('takes the whole name where the generic one is cut short, as an iPhone cuts it', () => {
+        const name = (by: Parameters<typeof names>[0]) => {
+            names(by);
+            return zoneName('America/New_York', '2026-12-29');
+        };
+        expect(name({ longGeneric: 'Eastern', long: 'Eastern Standard Time' })).toBe('Eastern Standard Time');
+        expect(name({ longGeneric: 'hora oriental', long: 'hora estándar oriental' })).toBe('hora oriental');
+        // Written without spaces, either is whole.
+        expect(name({ longGeneric: '北美东部时间', long: '北美东部标准时间' })).toBe('北美东部标准时间');
+        // An offset is no name: the short one still says more.
+        expect(name({ longGeneric: 'Eastern', long: 'GMT-05:00' })).toBe('Eastern');
+        expect(name({ long: 'GMT-05:00' })).toBe('America/New_York');
     });
 });

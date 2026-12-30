@@ -12,7 +12,6 @@ export function PublishAudience({ spaceId, audience }: { spaceId: string | null;
     }
     const space = workspace.spaces.find((s) => s.id === spaceId)?.name ?? spaceId;
     const others = Math.max(0, audience.people - 1);
-    const without = reachOf(audience);
     return (
         <>
             <p>
@@ -20,17 +19,28 @@ export function PublishAudience({ spaceId, audience }: { spaceId: string | null;
                     ? t('dashboards:publish.count', { count: others, space })
                     : t('dashboards:publish.nobody', { space })}
             </p>
-            {others > 0 && without !== 0 && (
-                <p>
-                    {without === 1 && others === 1
-                        ? t('dashboards:publish.one-without-data')
-                        : without === 'no_access'
-                          ? t('dashboards:reach.no-access')
-                          : without === 'shared_area'
-                            ? t('dashboards:reach.shared-area')
-                            : t('dashboards:share.without-data', { count: without })}
-                </p>
-            )}
+            <WithoutData audience={audience} />
         </>
+    );
+}
+
+/** How many of the others can't read all its data, or why that isn't said; nothing when they all can. */
+export function WithoutData({ audience, className }: { audience: DashboardAudience; className?: string }) {
+    const { t } = useTranslation(['dashboards']);
+    const others = Math.max(0, audience.people - 1);
+    const without = reachOf(audience);
+    if (!others || without === 0) {
+        return null;
+    }
+    return (
+        <p className={className}>
+            {without === 'no_access'
+                ? t('dashboards:reach.no-access')
+                : without === 'shared_area'
+                  ? t('dashboards:reach.shared-area')
+                  : others === 1
+                    ? t('dashboards:publish.one-without-data')
+                    : t('dashboards:share.without-data', { count: without })}
+        </p>
     );
 }

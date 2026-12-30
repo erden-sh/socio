@@ -650,17 +650,8 @@ export class Metrics implements MetricUsesShape {
         if (!shown) {
             throw notFound();
         }
-        const data = dataOf(shown);
-        const pins = data && 'parts' in data ? data.parts : [];
-        const found = await Promise.all(pins.map((pin) => this.pinned(access, pin, pin.id)));
-        const [numerator, denominator] = found.map((part) => part && wordsOf(part.metric, part.version));
-        return {
-            schema: METRICS_SCHEMA,
-            outline: {
-                ...wordsOf(metric, shown),
-                ...(numerator && denominator ? { parts: [numerator, denominator] as [MetricWords, MetricWords] } : {}),
-            },
-        };
+        // Not what a ratio divides: that is how it is worked out, and may be metrics the reader never sees.
+        return { schema: METRICS_SCHEMA, outline: wordsOf(metric, shown) };
     }
 
     /** A metric with the versions the reader reads, described by `version` or the newest published one, else the draft. */
@@ -1540,6 +1531,10 @@ export class Metrics implements MetricUsesShape {
                     parts.push(part);
                 }
                 const [numerator, denominator] = parts;
+                // Who reads a ratio reads both.
+                const readsParts = await Promise.all(
+                    parts.map((part) => reads || this.sees(access, part.metric, part.version)),
+                );
                 return {
                     standing,
                     metric: {
@@ -1551,6 +1546,7 @@ export class Metrics implements MetricUsesShape {
                             : {}),
                     },
                     parts: parts.map((part) => part.standing),
+                    readsParts,
                     archived: found.metric.archivedAt !== null,
                     reads,
                     ...(reads && (await this.unitChange(access, version)) ? { unitChanged: true as const } : {}),

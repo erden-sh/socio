@@ -2703,11 +2703,19 @@ Account sheet is a root stack route over them:
   `tests/sync/run-traces.test.ts` and `tests/sync/scope.test.ts` (no `/trace` while Runs shows; a tap
   keeps only the person's own).
 - **Erden** (behind the `erden-projects` flag, `erdenOn`: with it off, More and Search have no row, a link
-  says the page isn't available (`WithErden`) and a kept screen opens Home) is the
-  `Erden` route at `/erden` (`screens/erden.tsx`: the projects, then the archived ones), over the scope's
-  `erdenProjects` (Sync). To read only. `useErdenCopy` (`erden-parts.tsx`) holds a copy while a screen shows
-  it, and `CopyLine` says when it was read or that it wasn't. The words are the web's `erden`; `app.erden`
-  holds only what the phone alone says. `tests/shell/erden-render.test.ts`.
+  says the page isn't available (`WithErden`) and a kept screen opens Home) is the `Erden` route at `/erden` (`screens/erden.tsx`: the projects, then the archived ones) and `ErdenProject` at
+  `/erden/:id` (`screens/erden-project.tsx`), over the scope's `erdenProjects` (Sync). To read only: whoever may
+  change a project has "Edit on the web" in the bar's ⋯. `useErdenCopy` (`erden-parts.tsx`) holds a copy while a
+  screen shows it, and `CopyLine` says when it was read or that it wasn't. A project's words are rows of a
+  `JumpList` (`wordsRows`, `src/shell/erden.ts`, drawn by `erden-words.tsx`), nothing folded: the words are what
+  people wrote, so each text is an element of its own in its language, in the order the word, what it means, its
+  rules, then the other words. A link goes to its word below the bar and takes the screen reader along
+  (`jump-list.tsx`: UIKit's insets aren't React Native's, so a jump needs `scrollToOverflowEnabled`; it
+  looks again once the rows around a far one are measured;
+  `tests/shell/jump-list.test.ts` holds it to the ends the phone has). The
+  words are the web's `erden`; `app.erden` holds only what the phone alone says. A cold start
+  onto a kept project opens it from its copy, in More over the list.
+  `tests/shell/erden.test.ts`, `tests/shell/erden-render.test.ts`.
 - **Media** (CB-558; the web's modules/media) is the `Media` route at `/media` (`screens/media.tsx`,
   view model `src/shell/media.ts`), from More (`MORE_ITEMS`) and Search, shown to everyone as the web
   shows it (the module has no `access` rule), kept as the last screen: one folder of the person's own
