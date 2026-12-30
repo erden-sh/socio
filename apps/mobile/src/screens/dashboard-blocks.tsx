@@ -332,7 +332,12 @@ function Cell({ cell, width }: { cell: CellView; width: number }) {
     const scheme = useScheme();
     const text = say(cell.text);
     return (
-        <View className="items-end gap-0.5" style={{ width }}>
+        <View
+            className="items-end gap-0.5"
+            style={{ width }}
+            // The small day alone would say nothing of whose it is.
+            {...(cell.spoken === undefined ? {} : { accessible: true, accessibilityLabel: say(cell.spoken) })}
+        >
             <Text
                 variant="subheadline"
                 className="text-right"

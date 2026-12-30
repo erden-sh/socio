@@ -102,6 +102,8 @@ export const DASHBOARD_ROUTE_CODES = {
     noMetric: 'dashboards.no_metric',
     /** 404: a detail for a row the block's result doesn't have (any more). */
     rowNotFound: 'dashboards.row_not_found',
+    /** 409: a question about an answer of a moment this server doesn't go back to (`drawnAt`); the person reloads. */
+    drawnTooLongAgo: 'dashboards.drawn_too_long_ago',
 } as const;
 /** The `code` of a problem in a definition's check that has words of its own (`SpecProblem.code`). */
 export const DASHBOARD_PROBLEM_CODES = {
@@ -516,11 +518,20 @@ export interface UnsavedRunResponse extends Omit<DashboardRunResponse, 'version'
     definition?: unknown;
 }
 
+/**
+ * When the answer someone asks about was worked out, as its run said (`DashboardRunResponse.at`):
+ * what is relative to today in the dashboard is read as of then, while who may read what is always
+ * checked now. The server refuses one from longer ago than `DRAWN_MS`, or that is still to come.
+ */
+export const drawnAt = z.number().int().positive();
+export const DRAWN_MS = 7 * 86_400_000;
+
 export const dashboardDetailBody = z
     .object({
         block: dashboardName,
         /** The opened row's key (`tableRowKey`), which the server finds in the block's result. */
         row: z.string().min(1).max(4_096),
+        at: drawnAt.optional(),
         params: paramValues.optional(),
         fresh: z.boolean().optional(),
     })
