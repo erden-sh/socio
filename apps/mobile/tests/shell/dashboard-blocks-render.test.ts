@@ -15,6 +15,7 @@ import { DashboardBlock } from '../../src/screens/dashboard-blocks';
 import { chartGeometry } from '../../src/shell/dashboard-chart';
 import {
     type BlockView,
+    type TileView,
     dashboardBlocks,
     TABLE_FIGURE_MIN,
     TABLE_GAP,
@@ -28,6 +29,7 @@ import {
 // react-native-svg's shapes are stood in for by host elements of the same
 // names, with their props as given.
 
+const phone = vi.hoisted(() => ({ fontScale: 1 }));
 vi.mock('react-native', () => {
     const host =
         (name: string) =>
@@ -38,6 +40,8 @@ vi.mock('react-native', () => {
         Pressable: host('Pressable'),
         ActivityIndicator: host('ActivityIndicator'),
         ScrollView: host('ScrollView'),
+        Platform: { OS: 'ios' },
+        useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: phone.fontScale }),
     };
 });
 
@@ -111,6 +115,7 @@ const actions = { toggleRow: () => {}, retryRow: () => {}, openWeb: () => {} };
 
 const rendered: ReactTestRenderer[] = [];
 afterEach(() => {
+    phone.fontScale = 1;
     for (const renderer of rendered.splice(0)) {
         act(() => renderer.unmount());
     }
@@ -680,6 +685,56 @@ describe('a table at a phone’s width (#349)', () => {
             expect(label.props.numberOfLines).toBe(1);
             expect(label.props.ellipsizeMode).toBe('tail');
             expect(hostParent(label).props.className).not.toMatch(/flex-row/);
+        }
+    });
+});
+
+describe('figures at the reader’s text size', () => {
+    /** The points a phone 390 points wide leaves within a card. */
+    const ROOM = 326;
+    const layOut = (renderer: ReactTestRenderer, testID: string) =>
+        act(() => {
+            const box = renderer.root.find((node) => node.type === ('View' as never) && node.props.testID === testID);
+            (box.props.onLayout as (event: object) => void)({ nativeEvent: { layout: { width: ROOM } } });
+        });
+    const flat = (style: unknown): Record<string, unknown> =>
+        Object.assign({}, ...([style].flat(9).filter(Boolean) as object[])) as Record<string, unknown>;
+    const tile = (value: string): TileView => ({
+        ...{ label: 'Net sales', value, empty: false, change: null, previous: null, versus: null },
+        ...{
+            none: null,
+            recorded: [],
+            spark: null,
+            partial: false,
+            unverified: false,
+            warning: false,
+            highlight: false,
+        },
+    });
+    const tiles = (values: string[]) => {
+        const base = { name: 'kpis', title: 'T', description: null, kept: null, dates: null };
+        const renderer = render({ ...base, kind: 'tiles', state: null, tiles: values.map(tile) } as never);
+        layOut(renderer, 'dashboard-tiles-kpis');
+        const views = renderer.root.findAll(
+            (node) => node.type === ('View' as never) && /^dashboard-tile-kpis-\d+$/.test(String(node.props.testID)),
+        );
+        const texts = renderer.root.findAll(
+            (node) => node.type === ('Text' as never) && String(node.props.testID).endsWith('-value'),
+        );
+        return { widths: views.map(({ props }) => flat(props.style).minWidth), texts };
+    };
+
+    it('keeps tiles side by side while their figures fit, and one below the other once they don’t', () => {
+        expect(tiles(['$293,265', '412']).widths).toEqual([undefined, undefined]);
+        expect(tiles(['$1,234,567,890', '412']).widths).toEqual(['100%', '100%']);
+        phone.fontScale = 3.1;
+        expect(tiles(['9', '412']).widths).toEqual(['100%', '100%']);
+    });
+
+    it('never breaks or cuts a tile’s figure: one line, and smaller where that isn’t enough', () => {
+        phone.fontScale = 3.1;
+        for (const { props } of tiles(['$1,234,567,890']).texts) {
+            expect(props).toMatchObject({ numberOfLines: 1, adjustsFontSizeToFit: true });
         }
     });
 });

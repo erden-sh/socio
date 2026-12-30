@@ -22,7 +22,11 @@ vi.mock('react-native', () => {
         (name: string) =>
         (props: Record<string, unknown>): ReactNode =>
             h(name, props);
-    return Object.fromEntries(['View', 'Pressable', 'ActivityIndicator', 'ScrollView'].map((n) => [n, host(n)]));
+    return {
+        ...Object.fromEntries(['View', 'Pressable', 'ActivityIndicator', 'ScrollView'].map((n) => [n, host(n)])),
+        Platform: { OS: 'ios' },
+        useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
+    };
 });
 vi.mock('../../src/ui', () => {
     const host =
