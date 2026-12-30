@@ -1,0 +1,247 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import type { BlockAnswer } from '@socio/shared/dashboards/api';
+import { formatDays } from '@socio/shared/dashboards/blocks';
+import type { VersionComparison } from '@socio/shared/dashboards/newer-version';
+import type { WorkspaceState } from '@socio/shared/types';
+
+import { CompareVersions } from '../src/modules/dashboards/CompareVersions';
+import { ShellContext, type Shell } from '../src/shell/shell-context';
+
+// A dashboard's metrics beside their newer versions.
+
+declare global {
+    var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+
+const shell = {
+    workspace: {
+        user: { id: 'u-ada', name: 'Ada', role: 'admin' },
+        ...{ flags: { on: ['dashboards'] }, spaces: [], dots: [] },
+    } as unknown as WorkspaceState,
+} as unknown as Shell;
+
+const USD = { unit: 'money', basis: 'collected', currency: 'USD', minorUnits: true } as const;
+const NOVEMBER = { from: '2025-11-01', to: '2025-11-30' };
+const tile = (metric: string, value: number | null, more: object = {}, column: object = {}): BlockAnswer =>
+    ({
+        status: 'ok',
+        result: {
+            columns: [{ name: metric, kind: 'currency', currency: 'USD', minorUnits: true, ...column }],
+            ...{ rows: [], totals: { [metric]: value }, window: NOVEMBER, today: '2025-12-30', ...more },
+        },
+    }) as unknown as BlockAnswer;
+const comparisonOf = (metric: string, label: string, more: Partial<VersionComparison> = {}): VersionComparison => ({
+    metric,
+    from: { version: 2, label, meaning: 'Before.', unit: USD },
+    to: { version: 3, label, meaning: 'After.', unit: USD },
+    changes: [{ what: 'leaves_out', added: ['Test orders', 'Refunds'], removed: [], changed: [] }],
+    figures: [{ blocks: [{ block: 'total' }], from: tile(metric, 142_600_00), to: tile(metric, 140_100_00) }],
+    ...{ more: 0, ratios: [], at: 1, ...more },
+});
+const info = (label: string, newer: object | null = { version: 3 }) => ({
+    ...{ version: 2, label, meaning: 'M.', ownerUserId: 'u-bob', reads: true, unit: USD },
+    ...(newer ? { newer } : {}),
+});
+const NORTH = { field: 'region', op: 'is' as const, value: 'North' };
+const definition = {
+    ...{ schema: 1, title: 'Acme', sources: {}, layout: { rows: [{ blocks: ['total', 'regions'] }] } },
+    metrics: { net: { version: 2 }, orders: { version: 2 } },
+    blocks: { total: { type: 'tiles', title: 'Totals' }, regions: { type: 'table', title: 'By region' } },
+};
+
+let host: HTMLDivElement;
+let root: Root;
+let sent: Array<{ at: string; body: Record<string, unknown> }>;
+let server: {
+    version: number;
+    status: string;
+    names: Record<string, unknown>;
+    compare: (metric: string) => unknown;
+};
+const dashboard = () => ({
+    schema: 1,
+    dashboard: {
+        ...{ id: 'db1', title: 'Acme', spaceId: 's1', ownerUserId: 'u-ada', updatedAt: 1, canEdit: true },
+        ...{ status: server.status, version: server.version, definition, metrics: { names: server.names, blocks: {} } },
+    },
+    state: null,
+});
+
+beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    sent = [];
+    server = {
+        ...{ version: 7, status: 'published', names: { net: info('Net sales'), orders: info('Orders', null) } },
+        compare: (metric) => comparisonOf(metric, metric === 'net' ? 'Net sales' : 'Orders'),
+    };
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+        const { pathname } = new URL(input, 'http://app.test');
+        const body = init?.body ? (JSON.parse(init.body as string) as Record<string, never>) : {};
+        const at = `${init?.method ?? 'GET'} ${pathname.replace('/api/dashboards', '')}`;
+        if (init?.method && init.method !== 'GET') {
+            sent.push({ at, body });
+        }
+        switch (at) {
+            case 'GET /db1':
+                return Response.json(dashboard());
+            case 'POST /db1/newer/compare': {
+                const found = server.compare(body.metric!);
+                return found instanceof Response
+                    ? found
+                    : Response.json({ schema: 1, version: server.version, comparison: found });
+            }
+            default:
+                return Response.json(dashboard());
+        }
+    });
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+});
+afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+});
+
+const text = () => host.textContent;
+async function until(check: () => boolean, what: string) {
+    for (let i = 0; i < 300; i++) {
+        if (check()) {
+            return;
+        }
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+    }
+    throw new Error(`Never came: ${what}\n${text()}`);
+}
+const open = async (shows = 'What changed') => {
+    const router = createMemoryRouter(
+        [
+            { path: '/dashboards/:id/compare', element: <CompareVersions id="db1" /> },
+            { path: '/dashboards/:id', element: <p>The dashboard</p> },
+        ],
+        { initialEntries: ['/dashboards/db1/compare'] },
+    );
+    act(() =>
+        root.render(
+            <ShellContext.Provider value={shell}>
+                <RouterProvider router={router} />
+            </ShellContext.Provider>,
+        ),
+    );
+    await until(() => text().includes(shows), shows);
+};
+const button = (name: string) =>
+    [...host.querySelectorAll('button')].find((one) => one.textContent === name || one.ariaLabel === name)!;
+const click = async (name: string) => act(async () => button(name).click());
+const cells = () =>
+    [...host.querySelectorAll('tbody tr')].map((row) =>
+        [...row.querySelectorAll('td')].map((cell) => cell.textContent),
+    );
+const heads = () =>
+    [...host.querySelectorAll('tbody th')].map((head) => [...head.children].map((one) => one.textContent));
+const posted = (at: string) => sent.filter((one) => one.at === at).map(({ body }) => body);
+
+it('puts both figures and their difference side by side, with what changed', async () => {
+    const orders = [{ block: 'total' }, { block: 'regions', detail: true as const }];
+    server.compare = () =>
+        comparisonOf('net', 'Net sales', {
+            figures: [
+                { blocks: orders, from: tile('net', 142_600_00), to: tile('net', 140_100_00) },
+                {
+                    blocks: [{ block: 'regions' }],
+                    filter: NORTH,
+                    from: tile('net', 500),
+                    to: tile('net', 500, { window: undefined }),
+                },
+            ],
+            more: 2,
+            ratios: [{ metric: 'rate', label: 'Refund rate', uses: 2 }],
+        });
+    await open();
+    expect(cells()).toEqual([
+        ['$142,600', '$140,100', '−$2,500'],
+        ['$5', '$5', 'The same'],
+    ]);
+    await until(() => text().includes('Only where'), 'the condition');
+    expect(heads()).toEqual([
+        [formatDays(NOVEMBER.from, NOVEMBER.to), 'Shown in Totals and rows of By region'],
+        ['Now', 'Only where region is North', 'Shown in By region'],
+    ]);
+    expect(text()).toContain('It now also leaves out “Test orders” and “Refunds”.');
+    expect(text()).toContain('2 more figures on this dashboard aren’t compared here.');
+    expect(text()).toContain('Refund rate still uses version 2 of Net sales.');
+    // Only what has a newer version is worked out.
+    expect(posted('POST /db1/newer/compare')).toEqual([{ metric: 'net' }]);
+});
+
+it('shows no difference where there is none to tell', async () => {
+    const percent = { kind: 'percent', currency: undefined };
+    const pair = (from: BlockAnswer, to: BlockAnswer, block = 'total') => ({ blocks: [{ block }], from, to });
+    server.compare = () =>
+        comparisonOf('net', 'Net sales', {
+            figures: [
+                pair(tile('net', 0.171, {}, percent), tile('net', 0.18, {}, percent)),
+                // Euros now.
+                pair(tile('net', 500), tile('net', 400, {}, { currency: 'EUR' }), 'regions'),
+                pair(tile('net', 500), tile('net', null, { totalsEmpty: { net: 'no_rows' } }), 'a'),
+                pair({ status: 'no_access', source: 'net' }, tile('net', 500), 'b'),
+            ],
+        });
+    await open();
+    expect(cells()).toEqual([
+        ['17.1%', '18%', '+0.9 pts'],
+        ['$5', '€4', '–'],
+        ['$5', '–', '–'],
+        ['No access', '$5', '–'],
+    ]);
+    expect(heads()[2]!.at(-1)).toMatch(/^Version 3: .*no rows/i);
+
+    server.compare = () => comparisonOf('net', 'Net sales', { unsteady: true });
+    act(() => root.unmount());
+    root = createRoot(host);
+    await open('The data changed while');
+    expect(cells()).toEqual([['$142,600', '$140,100', '–']]);
+    server.compare = () => comparisonOf('net', 'Net sales');
+    await click('Compare again');
+    await until(() => text().includes('−$2,500'), 'the difference');
+});
+
+it('keeps a version for the person, and tries a failed comparison again', async () => {
+    server.names.orders = info('Orders');
+    server.compare = (metric) =>
+        metric === 'net' ? comparisonOf('net', 'Net sales') : Response.json({ error: 'No.' }, { status: 500 });
+    await open('Try again');
+    server.compare = (metric) => comparisonOf(metric, 'Orders');
+    await click('Try again');
+    await until(() => host.querySelectorAll('table').length === 2, 'both');
+    await click('Keep version 2 of Net sales');
+    const kept = 'You’re keeping version 2. You’ll hear again when there’s a version 4.';
+    await until(() => text().includes(kept), 'what that means');
+    expect(button('Keep version 2 of Net sales')).toBeUndefined();
+    await click('Tell me about Net sales again');
+    await until(() => !text().includes(kept), 'the way back');
+    expect(button('Keep version 2 of Net sales')).toBeDefined();
+    expect(posted('PUT /db1/newer')).toEqual([{ keep: { net: 3 } }, { keep: { net: null } }]);
+});
+
+it('shows the dashboard as it is when a second try finds another one, and gives up when it never holds still', async () => {
+    server.compare = () => comparisonOf('net', 'Net sales', { unsteady: true });
+    await open('The data changed while');
+    server.names.net = info('Net sales', null);
+    server.compare = () => null;
+    await click('Compare again');
+    await until(() => text().includes('Every metric on this dashboard uses the newest version'), 'nothing newer');
+
+    server.names.net = info('Net sales');
+    act(() => root.unmount());
+    root = createRoot(host);
+    await open('Try again');
+    expect(posted('POST /db1/newer/compare')).toHaveLength(5);
+});

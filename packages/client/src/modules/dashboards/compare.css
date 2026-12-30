@@ -1,0 +1,58 @@
+/* Both versions' figures: a table on a wide screen; on a narrow one, each date with its three figures below. */
+.compared {
+    width: 100%;
+    font-variant-numeric: tabular-nums;
+}
+.compared :is(th, td) {
+    padding: 8px 0;
+    text-align: end;
+    vertical-align: top;
+}
+.compared :is(th, td) + :is(th, td) {
+    padding-inline-start: 16px;
+}
+/* As wide in every metric's table, so that the figures of one stand under another's. */
+.compared thead th + th {
+    width: 128px;
+}
+.compared thead th {
+    color: var(--muted-foreground);
+    font-size: 13px;
+    font-weight: 400;
+}
+.compared tbody tr {
+    border-top: 1px solid var(--border);
+}
+.compared tbody th {
+    font-weight: 400;
+    text-align: start;
+}
+.compared-quiet {
+    display: block;
+    color: var(--muted-foreground);
+    font-size: 13px;
+}
+@media (max-width: 700px) {
+    .compared,
+    .compared :is(tbody, tr, th, td) {
+        display: block;
+    }
+    .compared thead {
+        display: none;
+    }
+    .compared tbody tr {
+        padding: 8px 0;
+    }
+    .compared tbody :is(th, td) {
+        padding: 2px 0;
+    }
+    .compared tbody td {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+    }
+    .compared tbody td::before {
+        color: var(--muted-foreground);
+        content: attr(data-label);
+    }
+}
