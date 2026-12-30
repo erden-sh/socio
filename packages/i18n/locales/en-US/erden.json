@@ -29,6 +29,15 @@
         "create": "Create project",
         "failed": "The project couldn’t be made. Try again in a moment."
     },
+    "rename": {
+        "title": "Rename project",
+        "description": "Links to it and the address of its words stay the same.",
+        "rename": "Rename",
+        "empty": "A project needs a name.",
+        "same": "Another project is called “{{name}}” too. You can still use the name.",
+        "changed": "Someone renamed this project to “{{name}}” in the meantime. Your change isn’t saved: rename it again, or cancel to keep that name.",
+        "failed": "The project couldn’t be renamed. Try again in a moment."
+    },
     "project": {
         "back": "All projects",
         "failed": "The project couldn’t be read. Try again in a moment.",
