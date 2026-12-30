@@ -185,7 +185,7 @@ export function WordForm({
     return (
         <form
             data-slot="erden-write"
-            className="grid gap-3"
+            className="mb-2 grid gap-3"
             onSubmit={(event) => {
                 event.preventDefault();
                 void save();
