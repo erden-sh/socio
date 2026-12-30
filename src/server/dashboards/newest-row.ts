@@ -8,7 +8,7 @@ import type { SourceQuery } from '@socio/shared/dashboards/resolve';
 import { todayIn } from '@socio/shared/dataset-query/dates';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 import type { BaseMeasure, FilterNode, QueryMeasure } from '@socio/shared/dataset-query/spec';
-import { canonicalJson } from '@socio/shared/metrics/definition';
+import { canonicalJson, exprMeasures } from '@socio/shared/metrics/definition';
 import { fitsQuery } from '@socio/shared/metrics/figure';
 
 /** The places in the plan's reads of what a figure is made of. */
@@ -21,48 +21,71 @@ export function readsWithout(plan: MetricPlan, { totalsEmpty, window }: SpecResu
 }
 
 /**
- * What finds that row for one read, up to the day `to`: the same rows as its figure counts,
- * by its filter and its measures' own, whatever day they are of before that. Undefined when
- * one query can't ask it.
+ * What finds that row for one read, up to the day `to`: the same rows as its figure counts, by its
+ * filter and those of the measures it is made of, whatever day they are of before that. Undefined
+ * when one query can't ask it. `newestDay` reads the answer.
  */
-export function newestRowQuery({ query, rows, amounts }: MetricRead, to: string): SourceQuery | undefined {
+export function newestRowQuery({ query, value }: MetricRead, to: string): SourceQuery | undefined {
     const time = query.time as { field: string | { coalesce: string[] } } | undefined;
     if (!time) {
         return undefined;
     }
-    const counts = new Set([...Object.values(rows), ...Object.values(amounts ?? {})]);
+    // A definition may keep measures its figure doesn't use.
+    const used = new Set(exprMeasures(value).map(({ name }) => name));
     const counted = (query.measures as QueryMeasure[]).flatMap((one) =>
-        'op' in one && !counts.has(one.name)
+        'op' in one && used.has(one.name)
             ? [{ ...(one.where ? { where: one.where } : {}), ...(one.verified ? { verified: one.verified } : {}) }]
             : [],
     );
-    const distinct = new Map(counted.map((of) => [canonicalJson(of), of] as const));
+    const distinct = [...new Map(counted.map((of) => [canonicalJson(of), of] as const)).values()];
     const fields = typeof time.field === 'string' ? [time.field] : time.field.coalesce;
-    const measures = [...distinct.values()].flatMap(({ where, ...of }) =>
+    const under = (where: FilterNode | undefined, ...more: FilterNode[]) => ({
+        where: { all: [...(where ? [where] : []), ...more] },
+    });
+    const newest = distinct.flatMap(({ where, ...of }) =>
         fields.map((field, i): Omit<BaseMeasure, 'name'> => {
             // A row counts on the first of its dates that it has.
-            const all: FilterNode[] = [
-                ...(where ? [where] : []),
-                ...fields.slice(0, i).map((before): FilterNode => ({ field: before, op: 'is_empty' })),
-                { field, op: 'on_or_before', value: to },
-            ];
-            return { ...of, op: 'max', field, where: { all } };
+            const before = fields.slice(0, i).map((one): FilterNode => ({ field: one, op: 'is_empty' }));
+            const until: FilterNode = { field, op: 'on_or_before', value: to };
+            return { ...of, op: 'max', field, ...under(where, ...before, until) };
         }),
     );
-    const named = measures.map((one, i): BaseMeasure => ({ ...one, name: `newest_${i + 1}` }));
-    return named.length && fitsQuery(named, query.filter)
+    // One that holds something that is no date counts on the next, which no filter can say: then the day isn't known.
+    const pairs = distinct.flatMap(({ where, ...of }) =>
+        fields.slice(0, -1).map((field) => ({
+            held: { ...of, op: 'count' as const, ...under(where, { field, op: 'is_not_empty' }) },
+            dated: { ...of, op: 'count' as const, ...under(where, { field, op: 'on_or_after', value: EARLIEST }) },
+        })),
+    );
+    const measures: BaseMeasure[] = [
+        ...newest.map((one, i) => ({ ...one, name: `newest_${i + 1}` })),
+        ...pairs.flatMap(({ held, dated }, i) => [
+            { ...held, name: `held_${i + 1}` },
+            { ...dated, name: `dated_${i + 1}` },
+        ]),
+    ];
+    return newest.length && fitsQuery(measures, query.filter)
         ? {
               source: query.source,
-              measures: named,
+              measures,
               time: { field: time.field },
               ...(query.filter ? { filter: query.filter } : {}),
           }
         : undefined;
 }
+/** Before any date a table is likely to hold: an older one only leaves the day unsaid. */
+const EARLIEST = '1000-01-01';
 
-/** The day that query found, in the answer's zone; null for no row at all. */
-export function newestDay({ rows, timeZone }: Pick<SpecResult, 'rows' | 'timeZone'>): string | null {
-    const days = Object.values(rows[0]?.values ?? {}).flatMap((value) =>
+/** The day that query found, in the answer's zone; null for no row at all, undefined when it can't be told. */
+export function newestDay({ rows, timeZone }: Pick<SpecResult, 'rows' | 'timeZone'>): string | null | undefined {
+    const values = rows[0]?.values ?? {};
+    const of = (kind: string) =>
+        Object.entries(values).flatMap(([name, value]) => (name.startsWith(`${kind}_`) ? [value] : []));
+    const dated = of('dated');
+    if (of('held').some((count, i) => count !== dated[i])) {
+        return undefined;
+    }
+    const days = of('newest').flatMap((value) =>
         typeof value === 'number' ? [todayIn(timeZone, value)] : typeof value === 'string' ? [value.slice(0, 10)] : [],
     );
     return days.sort().at(-1) ?? null;

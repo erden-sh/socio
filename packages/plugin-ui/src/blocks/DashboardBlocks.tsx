@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { BlockAnswer, DashboardMetricsInfo } from '@socio/shared/dashboards/api';
-import { chartX, formatMoment, formatShare, tableRowKey } from '@socio/shared/dashboards/blocks';
+import { chartX, formatMoment, formatShare, tableRowKey, tileFigure } from '@socio/shared/dashboards/blocks';
 import type { DashboardBlock, ReadDefinition, UnsupportedBlock } from '@socio/shared/dashboards/definition';
 import {
     bindingsFor,
@@ -345,6 +345,7 @@ function OneBlock({
                             notes={missingAmounts(
                                 result,
                                 new Map(block.tiles.map(({ measure, label }) => [measure, label])),
+                                (measure) => tileFigure(result, measure) !== null,
                             )}
                         />
                     )}

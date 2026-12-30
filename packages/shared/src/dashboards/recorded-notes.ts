@@ -209,15 +209,17 @@ function emptyText(
 
 /**
  * That rows without an amount aren't in the figures of these `columns`, each with its label. Beside other
- * metrics it says of which: a line each for two, one for them all from three on.
+ * metrics it says of which: a line each for two, one for them all from three on. Only of those that are
+ * `shown`: a figure that isn't there leaves nothing out.
  */
 export function missingAmounts(
-    { totals, totalsMissing }: Pick<SpecResult, 'totals' | 'totalsMissing'>,
+    { totalsMissing }: Pick<SpecResult, 'totalsMissing'>,
     columns: ReadonlyMap<string, string>,
+    isShown: (column: string) => boolean,
 ): RecordedText[] {
     /** What is lacking, by the figures it is said of: the metric's own, or where only a part of others, those. */
     const lacks = new Map<string, { others: Set<string>; rows: Map<string, number> }>();
-    const shown = [...columns].filter(([column]) => typeof totals?.[column] === 'number');
+    const shown = [...columns].filter(([column]) => isShown(column));
     for (const [column, label] of shown) {
         for (const { metric, measure, rows } of totalsMissing?.[column] ?? []) {
             const own = shown.find(([name]) => name === metric)?.[1];
@@ -253,10 +255,10 @@ function emptyReasons(
     const lines = rows.length ? rows.map(({ empty }) => empty) : [totalsEmpty];
     /** By reason: the lines each column is empty in. */
     const reasons = new Map<Reason, Map<string, number[]>>();
-    const look = (empty: SpecRow['empty'], line: number, only?: ReadonlySet<Reason>) => {
+    const look = (empty: SpecRow['empty'], line: number) => {
         for (const column of all) {
             const why = reasonOf(empty?.[column]);
-            if (why && !only?.has(why)) {
+            if (why) {
                 const own = reasons.get(why) ?? new Map<string, number[]>();
                 own.set(column, [...(own.get(column) ?? []), line]);
                 reasons.set(why, own);
@@ -264,13 +266,15 @@ function emptyReasons(
         }
     };
     lines.forEach((empty, line) => look(empty, line));
-    if (rows.length && totalled) {
-        // The total is empty as the last of its rows is: named only when it is alone in that.
-        look(totalsEmpty, rows.length, new Set(reasons.keys()));
+    // A column is all empty with its total, where that has a row.
+    const withTotal = rows.length > 0 && totalled;
+    if (withTotal) {
+        look(totalsEmpty, rows.length);
     }
     return [...reasons].map(([why, cells]) => {
         const has = (column: string, line: number) => !!cells.get(column)?.includes(line);
-        const everyLine = (column: string) => lines.every((_, line) => has(column, line));
+        const everyLine = (column: string) =>
+            lines.every((_, line) => has(column, line)) && (!withTotal || has(column, rows.length));
         if (all.every(everyLine)) {
             return emptyText(why, result, all);
         }
@@ -594,7 +598,13 @@ export function recordedNotes(
                   ? [text('total-day')]
                   : [text('total-day-for', { others: named([...apartFrom]) })]),
             ...reasons,
-            ...missingAmounts(result, own),
+            ...missingAmounts(
+                result,
+                own,
+                (column) =>
+                    rows.some(({ values }) => (values[column] ?? null) !== null) ||
+                    (total !== undefined && (totals?.[column] ?? null) !== null),
+            ),
         ],
     };
 }

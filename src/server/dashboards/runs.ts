@@ -1138,10 +1138,12 @@ export class DashboardRuns {
             }
             const found = new Map(
                 jobs.flatMap((job) => {
-                    const day = days.get(job.key);
-                    return job.i === i && day?.status === 'ok' && !day.result.truncated
-                        ? [[job.read, newestDay(day.result)] as const]
-                        : [];
+                    const answered = job.i === i ? days.get(job.key) : undefined;
+                    const day =
+                        answered?.status === 'ok' && !answered.result.truncated
+                            ? newestDay(answered.result)
+                            : undefined;
+                    return day === undefined ? [] : [[job.read, day] as const];
                 }),
             );
             const newest = newestOf(plan, answer.result, found);

@@ -45,8 +45,8 @@ const ROWS = [
 ];
 const DECEMBER = { between: ['2025-12-01', '2025-12-31'] };
 
-async function world() {
-    const f = await metricsWorld(cleanup, ROWS);
+async function world(rows: Json[] = ROWS, extra: Json = {}) {
+    const f = await metricsWorld(cleanup, rows);
     const dashboards = new Dashboards({
         repo: new SqliteDashboards(sqliteData(f.db)),
         spaces: { spaces: () => [{ id: 's1' }], readsSpace: () => true, editsSpace: () => true } as never,
@@ -61,7 +61,7 @@ async function world() {
         },
         workspaceTimeZone: () => 'UTC',
     });
-    await published(f, flowMetric(f.sales));
+    await published(f, flowMetric(f.sales, 'gross_sales', extra));
     await published(f, refundsMetric(f.ledger));
     await make(f, ratioMetric());
     await publishMetric(f, 'refund_rate', 1, 1);
@@ -129,30 +129,32 @@ it('keeps the block as it is when the newest row can’t be read', async () => {
     expect(newest(answer)).toBeUndefined();
 });
 
-it('counts a row on the first of its dates that it has, as the figure does', () => {
-    const where = { field: 'kind', op: 'is', value: 'charge' };
-    const read = {
-        query: {
-            source: 'sales',
-            measures: [
-                { name: 'charges', op: 'sum', field: 'amount', where },
-                { name: 'rows_1', op: 'count', where },
-            ],
-            time: { field: { coalesce: ['paid_on', 'made_on'] }, bucket: 'day' },
-        },
-        rows: { charges: 'rows_1' },
-    } as unknown as MetricRead;
-    const until = (field: string) => ({ field, op: 'on_or_before', value: '2025-12-31' });
-    expect(newestRowQuery(read, '2025-12-31')).toEqual({
-        source: 'sales',
-        measures: [
-            { name: 'newest_1', op: 'max', field: 'paid_on', where: { all: [where, until('paid_on')] } },
-            {
-                ...{ name: 'newest_2', op: 'max', field: 'made_on' },
-                where: { all: [where, { field: 'paid_on', op: 'is_empty' }, until('made_on')] },
-            },
-        ],
-        time: { field: { coalesce: ['paid_on', 'made_on'] } },
-    });
-    expect(newestRowQuery({ ...read, query: { ...read.query, time: undefined } }, '2025-12-31')).toBeUndefined();
+it('looks only at the rows of the measures the figure is made of', async () => {
+    const [charges] = flowMetric('any').measures;
+    const [refunded] = refundsMetric('any').measures;
+    const f = await world(ROWS, { measures: [charges, refunded] });
+    // The refund of December 3 is in no figure of this one's.
+    const january = { metric: 'gross_sales', window: { between: ['2026-01-01', '2026-01-31'] } };
+    expect(newest(await f.run(['gross_sales'], january))).toEqual({ gross_sales: '2025-11-28' });
+});
+
+it('counts a row on the first of its dates that it has, and says no day when one isn’t a date', async () => {
+    const time = { field: { coalesce: ['paid_on', 'made_on'] } };
+    const query = { metric: 'gross_sales', window: DECEMBER };
+    const paid = row('p1', 'charge', 1_000, '2025-11-01', { made_on: '2025-11-30T00:00:00Z' });
+    const made = { ...row('p2', 'charge', 1_000, '2025-11-28'), paid_on: null, made_on: '2025-11-28T00:00:00Z' };
+    const f = await world([paid, made], { time });
+    expect(newest(await f.run(['gross_sales'], query))).toEqual({ gross_sales: '2025-11-28' });
+    // The figure counts it on the day it was made: “no rows before” would be wrong.
+    const g = await world([{ ...made, paid_on: 'soon' }], { time });
+    const answer = await g.run(['gross_sales'], query);
+    expect(answer).toMatchObject({ status: 'ok', result: { totalsEmpty: { gross_sales: 'no_rows' } } });
+    expect(newest(answer)).toBeUndefined();
+    const november = { metric: 'gross_sales', window: { between: ['2025-11-28', '2025-11-28'] } };
+    expect(await g.run(['gross_sales'], november)).toMatchObject({ result: { totals: { gross_sales: 1_000 } } });
+});
+
+it('asks nothing of a level, which has no dates', () => {
+    const read = { query: { source: 'sales', measures: [] }, rows: {}, value: 'open' } as unknown as MetricRead;
+    expect(newestRowQuery(read, '2025-12-31')).toBeUndefined();
 });

@@ -162,6 +162,19 @@ it('says under a table which of its figures are missing, and why, each reason on
     expect(notes()).toEqual(['No rows in Nov 2026 and Dec 2026.']);
 });
 
+it('says why a total is missing beside other figures missing for the same reason', () => {
+    const rows = [month('10', 5, null, { rate: 'no_divisor' }), month('11', 5, 2)];
+    show(
+        'table',
+        answer(rows, { totals: { net: null, rate: null }, totalsEmpty: { net: 'no_divisor', rate: 'no_divisor' } }),
+    );
+    expect(notes()).toEqual(['No figure for Refund rate, Oct 2026 and Total: nothing to divide by.']);
+    // A column is all empty only with its total.
+    const none = [month('10', 5, null, { rate: 'cut_short' }), month('11', 5, null, { rate: 'cut_short' })];
+    show('table', answer(none, { totals: { net: 10, rate: 0.5 } }));
+    expect(notes()).toEqual(['No figure for Refund rate, Oct 2026 and Refund rate, Nov 2026: too much to read.']);
+});
+
 it('says once under a block that rows without an amount aren’t counted', () => {
     const lacks = (metric: string, rows: number, measure = 'charges') => [{ metric, measure, rows }];
     const totals = { net: 5, rate: 0.5 };
@@ -197,4 +210,11 @@ it('says once under a block that rows without an amount aren’t counted', () =>
     // Not of a figure that isn't there, nor of the dates it is compared with.
     expect(said('tiles', { net: lacks('net', 3) }, { totals: { net: null, rate: 1 } })).toEqual([]);
     expect(said('table', { 'net:previous': lacks('net', 3) })).toEqual([]);
+    // Of rows that are there though their total isn't, and of a figure too long for a number.
+    const alone = { totals: { net: null, rate: null } };
+    expect(said('line', { net: lacks('net', 3) }, alone)).toEqual(line('3 rows have no amount'));
+    const long = { values: { month: '2026-11-01', net: '9007199254740993', rate: null } };
+    expect(said('table', { net: lacks('net', 3) }, { ...alone, rows: [long] })).toEqual(
+        line('3 rows have no amount for Net sales'),
+    );
 });
