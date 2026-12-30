@@ -1050,11 +1050,11 @@ export class Metrics implements MetricUsesShape {
      * draft, when they name none. Only for who reads its data, as the fields it
      * is split by are the data's.
      */
-    async choices(who: string | DataReader, name: string, version?: number): Promise<MetricChoicesResponse> {
-        const access = this.access(who);
+    async choices(userId: string, name: string, version?: number): Promise<MetricChoicesResponse> {
+        const access = this.access(userId);
         const metric = await this.readable(access, name);
         const shown = version ?? (metric.versions.find(isPublished) ?? metric.versions[0]!).version;
-        const [found] = await this.used(who, [{ metric: name, version: shown }], 'data');
+        const [found] = await this.used(userId, [{ metric: name, version: shown }], 'data');
         if (!found) {
             throw notFound();
         }
