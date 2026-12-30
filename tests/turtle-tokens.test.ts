@@ -72,6 +72,8 @@ it('gives a line for each line, however it ends, with what spans several on each
         [],
         ['mark # end'],
     ]);
+    const ends = codeLines('a\r\nb\rc\nd', (text) => [{ kind: 'plain', text }]);
+    expect(ends.map((line) => line[0]!.text)).toEqual(['a', 'b', 'c', 'd']);
     // A long text shows plain.
     const long = `:a :b "${'x'.repeat(64 * 1024)}"\n.`;
     expect(codeLines(long, turtleTokens).map((line) => line.map(({ kind }) => kind))).toEqual([['plain'], ['plain']]);

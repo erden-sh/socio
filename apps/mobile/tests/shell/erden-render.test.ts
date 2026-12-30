@@ -19,8 +19,6 @@ const spies = vi.hoisted(() => ({
     opened: vi.fn(),
     dispatched: vi.fn(),
     bar: vi.fn(),
-    listed: vi.fn(),
-    inset: vi.fn(),
     copied: vi.fn(async (_: string) => true),
     announced: vi.fn(),
     kept: vi.fn(),
@@ -43,27 +41,16 @@ vi.mock('react-native', () => ({
     View: 'View',
     useWindowDimensions: () => ({ fontScale: 1 }),
     AccessibilityInfo: { sendAccessibilityEvent: spies.focused },
-    Platform: { OS: 'ios' },
 }));
-vi.mock('react-native-reanimated', () => ({ useReducedMotion: () => true }));
-vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 83 }) }));
-vi.mock('@legendapp/list/react-native', () => ({
-    LegendList: (props: {
+vi.mock('../../src/screens/jump-list', () => ({
+    JumpList: (props: {
         ref: never;
         data: readonly unknown[];
         ListHeaderComponent: ReactNode;
         ListFooterComponent: ReactNode;
         renderItem: (row: { item: unknown }) => ReactNode;
     }) => {
-        spies.listed(props);
-        useImperativeHandle(
-            props.ref,
-            () =>
-                ({
-                    scrollToIndex: async (to: unknown) => spies.scrolled(to),
-                    reportContentInset: spies.inset,
-                }) as never,
-        );
+        useImperativeHandle(props.ref, () => ({ jump: async (to: number) => spies.scrolled(to) ?? true }) as never);
         return h(
             Fragment,
             null,
@@ -275,10 +262,12 @@ describe('a project', () => {
             accessibilityHint: 'Goes to that word on this page',
         });
         await act(async () => link.props.onPress());
-        expect(spies.scrolled).toHaveBeenCalledWith({ index: 0, animated: false, viewOffset: 108, viewPosition: 0 });
-        // The list knows the space the bars take, so it doesn't stop short of a word near either end.
-        expect(spies.listed).toHaveBeenLastCalledWith(expect.objectContaining({ contentInsetStartAdjustment: 100 }));
-        expect(spies.inset).toHaveBeenLastCalledWith({ bottom: 83 });
+        expect(spies.scrolled).toHaveBeenCalledWith(0);
+        expect(spies.focused).toHaveBeenCalledTimes(1);
+        // Another tap or a finger took over: the screen reader stays where that leads.
+        spies.scrolled.mockReturnValueOnce(false);
+        await act(async () => link.props.onPress());
+        expect(spies.focused).toHaveBeenCalledTimes(1);
         expect(spies.focused).toHaveBeenCalledWith(
             expect.objectContaining({ accessibilityLabel: 'customer' }),
             'focus',
@@ -358,7 +347,7 @@ describe('a project', () => {
         const link = byId('erden-word-2')[0]!.find((node) => node.props.accessibilityLabel === 'cliente');
         expect(link.props).toMatchObject({ accessibilityRole: 'link', accessibilityLanguage: 'es' });
         await act(async () => link.props.onPress());
-        expect(spies.scrolled).toHaveBeenCalledWith(expect.objectContaining({ index: 0 }));
+        expect(spies.scrolled).toHaveBeenCalledWith(0);
         // Another word called the same: the name in its language, all of it the link.
         const another = byId('erden-word-0')[0]!.findAll((node) => String(node.type) === 'Pressable');
         expect(another.map((node) => [node.props.accessibilityLabel, node.props.accessibilityLanguage])).toEqual([
