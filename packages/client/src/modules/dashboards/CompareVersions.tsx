@@ -176,6 +176,8 @@ export function CompareVersions({ id }: { id: string }) {
     }
     const again = async (metric: string) => {
         const { signal } = reading.current!;
+        // They choose once they see it again.
+        move.tick(metric, false);
         const found = await compare(metric, signal);
         if (signal.aborted) {
             return;

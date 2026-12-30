@@ -153,6 +153,7 @@ const open = async (shows = 'What changed') => {
         [
             { path: '/dashboards/:id/compare', element: <CompareVersions id="db1" /> },
             { path: '/dashboards/:id', element: <p>The dashboard</p> },
+            { path: '/elsewhere', element: <p>Elsewhere</p> },
         ],
         { initialEntries: ['/dashboards/db1/compare'] },
     );
@@ -164,6 +165,7 @@ const open = async (shows = 'What changed') => {
         ),
     );
     await until(() => text().includes(shows), shows);
+    return router;
 };
 const button = (name: string) =>
     [...host.querySelectorAll('button')].find((one) => one.textContent === name || one.ariaLabel === name)!;
@@ -440,6 +442,30 @@ it('moves what is ticked in one save, for everyone where it is published', async
     expect(posted('PUT /db1')).toEqual([
         { baseVersion: 7, definition: { ...definition, metrics: { net: { version: 3 }, orders: { version: 3 } } } },
     ]);
+});
+
+it('unticks a metric that is compared again, so that no save leaves it out unsaid', async () => {
+    server.compare = () => comparisonOf('net', 'Net sales', { unsteady: true });
+    await open('The data changed while');
+    await click('Move Net sales to version 3');
+    expect(button('Update for everyone').disabled).toBe(false);
+    await click('Compare again');
+    await until(() => host.querySelectorAll('table').length === 1, 'the figures again');
+    expect(host.querySelectorAll('[aria-checked="true"]')).toHaveLength(0);
+    expect(button('Update for everyone').disabled).toBe(true);
+});
+
+it('takes nobody back to the dashboard who left while it was saved', async () => {
+    let answer = (_: Response) => {};
+    server.save = () => new Promise<Response>((resolve) => (answer = resolve)) as never;
+    const router = await open();
+    await click('Move Net sales to version 3');
+    await click('Update for everyone');
+    await act(() => router.navigate('/elsewhere'));
+    expect(text()).toBe('Elsewhere');
+    await act(async () => answer(Response.json(dashboard())));
+    expect(posted('PUT /db1')).toHaveLength(1);
+    expect(text()).toBe('Elsewhere');
 });
 
 it('says before anything is ticked that the dashboard can’t be saved, unless moving mends it', async () => {
