@@ -75,6 +75,8 @@ export function PublishReview({ id }: { id: string }) {
             }
         } catch (failure) {
             if (n === latest.current) {
+                // What was there may not be how it is any more: only the error, until it loads.
+                setLoaded(undefined);
                 setError(failure);
             }
         }
@@ -150,6 +152,13 @@ export function PublishReview({ id }: { id: string }) {
         } else {
             toast.error(errorText(answer.error, t('dashboards:move.error')));
         }
+        setBusy(false);
+    };
+
+    const again = async () => {
+        setBusy(true);
+        setRefused(undefined);
+        await load();
         setBusy(false);
     };
 
@@ -272,7 +281,12 @@ export function PublishReview({ id }: { id: string }) {
                               : t('dashboards:page.publish')}
                     </Button>
                     {(stopping.length > 0 || problems.length > 0) && (
-                        <Button variant="outline" className="max-[700px]:min-h-11" onClick={() => void load()}>
+                        <Button
+                            variant="outline"
+                            className="max-[700px]:min-h-11"
+                            disabled={busy}
+                            onClick={() => void again()}
+                        >
                             {t('dashboards:review.again')}
                         </Button>
                     )}

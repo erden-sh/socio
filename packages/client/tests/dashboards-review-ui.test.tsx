@@ -220,6 +220,25 @@ it('shows a check that failed only when it was published', async () => {
     await until(() => !!document.querySelector('[role="alert"]'), 'why');
     expect(document.querySelector('[role="alert"]')!.textContent).toContain('Nothing was published.');
     expect(button('Can’t publish: 1 check is failing')?.disabled).toBe(true);
+    // It passes by now: nothing says otherwise any more.
+    await act(async () => button('Check again')!.click());
+    await until(() => button('Publish')?.disabled === false, 'Publish');
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+});
+
+it('never shows what was there as how it is now, when that can’t be read', async () => {
+    await open();
+    server.publish = () => refusal('dashboards.review_changed');
+    await until(() => button('Publish')?.disabled === false, 'Publish');
+    server.review = () => Response.json({ error: 'Down for now.' }, { status: 500 });
+    await act(async () => button('Publish')!.click());
+    await until(() => !!button('Try again'), 'the error');
+    expect(part('review-new')).toBeNull();
+    server.review = () => reviewed({ review: 'seen again', metrics: [rate, { ...net, meaning: 'Something else.' }] });
+    await act(async () => button('Try again')!.click());
+    await until(() => !!part('review-live'), 'the page');
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain('Something changed');
+    expect(text('review-live')).toContain('Changed');
 });
 
 it.each(['dashboards.review_changed', 'dashboards.conflict'])('marks what changed since (%s)', async (code) => {
