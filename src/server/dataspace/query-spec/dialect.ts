@@ -93,6 +93,11 @@ export interface Dialect {
     wholeNumbers?(declared: string): string | undefined;
     /** Equal, nulls included. */
     same(a: string, b: string): string;
+    /**
+     * A step of a statement (`name AS (select)`) whose columns are worked out once for each of its rows, as they
+     * are read and without keeping any. Left out by an engine that does so by itself.
+     */
+    once?(name: string, select: string): string;
     /** A number as a floating-point one, for division. */
     real(x: string): string;
     /**

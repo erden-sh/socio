@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, BookA, MoreHorizontal, Plus } from 'lucide-react';
+import { Archive, ArchiveRestore, BookA, MoreHorizontal, Pencil, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
@@ -17,6 +17,7 @@ import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { CheckLine } from './CheckResult';
 import { NewProjectDialog } from './NewProjectDialog';
+import { RenameDialog } from './RenameDialog';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -35,7 +36,7 @@ const read = (archived: boolean) =>
 
 /**
  * `/erden`: the workspace's projects by name, the archived ones after them.
- * Everyone sees them all; admins also start, archive and restore one.
+ * Everyone sees them all; admins also start, rename, archive and restore one.
  */
 export function ProjectList() {
     const { t } = useTranslation(['erden']);
@@ -46,6 +47,7 @@ export function ProjectList() {
     const [lists, setLists] = useState<{ current: ErdenProjectSummary[]; archived: ErdenProjectSummary[] }>();
     const [error, setError] = useState<unknown>();
     const [starting, setStarting] = useState(false);
+    const [renaming, setRenaming] = useState<ErdenProjectSummary>();
     const [changing, setChanging] = useState('');
     // Only the newest read's answer shows; none does once the page is gone.
     const newest = useRef(0);
@@ -125,6 +127,7 @@ export function ProjectList() {
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                             <Button
+                                id={`erden-more-${project.id}`}
                                 variant="ghost"
                                 size="icon"
                                 className="relative z-1 shrink-0 text-muted-foreground max-[700px]:size-11"
@@ -135,6 +138,15 @@ export function ProjectList() {
                             </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
+                            {kept && (
+                                <DropdownMenuItem
+                                    className="max-[700px]:min-h-11"
+                                    onSelect={() => setRenaming(project)}
+                                >
+                                    <Pencil />
+                                    {t('erden:rename.rename')}
+                                </DropdownMenuItem>
+                            )}
                             <DropdownMenuItem className="max-[700px]:min-h-11" onSelect={() => void move(project)}>
                                 {kept ? <Archive /> : <ArchiveRestore />}
                                 {kept ? t('erden:list.archive') : t('erden:list.restore')}
@@ -194,6 +206,18 @@ export function ProjectList() {
                     </section>
                 )}
             </div>
+            {renaming && (
+                <RenameDialog
+                    project={renaming}
+                    others={[...(lists?.current ?? []), ...(lists?.archived ?? [])]
+                        .filter(({ id }) => id !== renaming.id)
+                        .map(({ name }) => name)}
+                    onClose={() => setRenaming(undefined)}
+                    // The menu it was opened from is gone; its button isn't.
+                    onClosed={() => document.getElementById(`erden-more-${renaming.id}`)?.focus()}
+                    onRenamed={() => load()}
+                />
+            )}
             {starting && (
                 <NewProjectDialog
                     taken={[...(lists?.current ?? []), ...(lists?.archived ?? [])].map((project) => project.namespace)}
