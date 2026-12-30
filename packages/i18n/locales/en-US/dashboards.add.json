@@ -54,7 +54,8 @@
     },
     "full": {
         "blocks": "This dashboard is full. Take a block out before you add another.",
-        "metrics": "This dashboard has as many metrics as it can hold. Take one out before you add another."
+        "metrics": "This dashboard has as many metrics as it can hold. Take one out before you add another.",
+        "size": "This dashboard’s definition is as long as it can be. Take a block out before you add another."
     },
     "stuck": {
         "unread": "You can’t read all the data on this dashboard, so you can’t change it. Someone who can read it has to add the block.",
