@@ -244,3 +244,23 @@ it('asks for past figures with their days, for the blocks and for an opened row'
     await source.detail('db 1', { block: 'b', row: '["North"]' }).catch(() => {});
     expect(asked).toEqual(['/api/dashboards/db%201/run?levels=dated', '/api/dashboards/db%201/detail?levels=dated']);
 });
+
+it('says why any metric has no figure, and once per block that rows without an amount aren’t counted', () => {
+    const newest = 'No rows in these dates. The newest row is from Oct 28.';
+    const none = { totals: { open: null }, totalsEmpty: { open: 'no_rows' as const }, newest: { open: '2026-10-28' } };
+    expect(read('tile', answer([OPEN], [], none))).toEqual(['Open', '—', newest]);
+    expect(read('line', answer([MONTH, OPEN], [], none))).toEqual([newest]);
+    expect(read('months', answer([MONTH, OPEN], [], none))).toEqual([newest]);
+    const lacks = { totalsMissing: { open: [{ metric: 'open', measure: 'all', rows: 3 }] } };
+    const three = '3 rows have no amount, so they aren’t counted.';
+    const totals = { open: 0 };
+    // A zero is a figure.
+    expect(read('tile', answer([OPEN], [], { totals, ...lacks }))).toEqual(['Open', '0', three]);
+    const rows: SpecRow[] = [
+        { values: { month: '2026-10-01', open: null }, empty: { open: 'no_amounts' } },
+        { values: { month: '2026-11-01', open: 0 } },
+    ];
+    const why = 'No figure for Oct 2026: the rows have no amounts.';
+    expect(read('line', answer([MONTH, OPEN], rows, { totals, ...lacks }))).toEqual([why, three]);
+    expect(read('months', answer([MONTH, OPEN], rows, { totals, ...lacks })).slice(-2)).toEqual([why, three]);
+});
