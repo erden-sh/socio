@@ -379,6 +379,8 @@
             "gap_other": "{{days}} weren’t recorded, so this is the last figure before them.",
             "no-rows": "The rows behind this figure weren’t kept, so it can’t be worked out again.",
             "no-figure": "There are no rows to show, since no figure was recorded.",
+            "no-query": "This figure was recorded, so there’s no query to show.",
+            "no-query-figure": "There’s no query to show, since no figure was recorded.",
             "none-end": "No figure: not recorded at the end of {{period}}.",
             "none-end-period": "No figure: not recorded at the end of this period.",
             "part": "{{value}}, recorded on {{day}} at {{time}}."
@@ -409,6 +411,26 @@
         "show-all": "Show all",
         "show-less": "Show less",
         "tabs": "What it is made of",
+        "query": {
+            "tab": "Query",
+            "by-socio": "Socio wrote this query from the definition.",
+            "copy-includes": "The copy includes the filter values.",
+            "of": "Query of {{label}}",
+            "loading": "Getting the query…",
+            "error": "Couldn’t get the query.",
+            "step": {
+                "read": "Read the columns",
+                "convert": "Read them as numbers and days",
+                "keep": "Keep only the rows this figure counts",
+                "group": "Mark what each row adds to",
+                "split": "Take lists apart",
+                "add_up": "Add up the rows in these dates",
+                "calendar": "List the periods",
+                "fill": "Fill in periods without rows",
+                "measure": "Work out the figures",
+                "result": "Give the result"
+            }
+        },
         "rows": {
             "tab": "Rows",
             "of": "Rows of {{label}}",
@@ -487,7 +509,6 @@
             "collected": "{{currency}}, collected"
         },
         "changed-how": "How it’s worked out changed.",
-        "only-in-rows": "It shows only in the rows of a table that opens, so how it’s worked out can’t be shown here.",
         "ready": "Nothing stops it any more. You can publish."
     }
 }
