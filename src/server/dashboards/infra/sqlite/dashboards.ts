@@ -295,6 +295,20 @@ export class SqliteDashboards implements DashboardRepository {
         });
     }
 
+    async metricVersions(id: string, metric: string) {
+        // A metric's name has no quotes (`metricName`).
+        const path = `$.metrics."${metric}".version`;
+        return this.db
+            .select({
+                savedAt: dashboardVersions.savedAt,
+                uses: sql<number | null>`json_extract(${dashboardVersions.definition}, ${path})`,
+            })
+            .from(dashboardVersions)
+            .where(eq(dashboardVersions.dashboardId, id))
+            .orderBy(desc(dashboardVersions.version))
+            .all();
+    }
+
     async state(id: string, userId: string) {
         const row = await this.db
             .select()

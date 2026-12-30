@@ -408,6 +408,7 @@
         "owner": "Defined by",
         "no-data": "You don’t have access to the data behind this figure, so the figure and its formula aren’t shown.",
         "no-data-owner": "You don’t have access to the data behind this figure, so the figure and its formula aren’t shown. {{name}} defined it; ask them about access.",
+        "since": "This dashboard has used version {{version, number}} since {{day}}.",
         "version": "Version",
         "line_one": "{{label}} ({{count, number}} row)",
         "line_other": "{{label}} ({{count, number}} rows)",
