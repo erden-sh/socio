@@ -1638,8 +1638,7 @@ export class Dashboards {
         }
         const place = found?.place;
         const past = this.runs.pastLevels(who, def, run, values, ctx, how.at, place?.days);
-        // Of one row of the block, what was recorded isn't looked up yet.
-        if ((!recorded || place) && readsBehind(run, body.metric).some((read) => past.has(run.reads.indexOf(read)))) {
+        if (!recorded && readsBehind(run, body.metric).some((read) => past.has(run.reads.indexOf(read)))) {
             // Worked out from the table it would be today's figure, over today's rows, not the one shown.
             return refused({ status: 'error', code: DASHBOARD_RUN_CODES.queryFailed });
         }

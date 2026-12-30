@@ -79,15 +79,17 @@ export function RecordedFigure({ figure }: { figure: ExplainedFigure }) {
 export function RecordedPart({ figure, read }: { figure: ExplainedFigure; read: ExplainedRead }) {
     const { t } = useTranslation(['dashboards']);
     const { when, why } = useRecordedWords(figure);
-    const { recorded, value, unit } = read;
+    const { recorded, value, unit, empty } = read;
     return (
         recorded && (
             <p>
                 {'day' in recorded
-                    ? t('dashboards:explain.recorded.part', {
-                          ...when(recorded),
-                          value: formatFigure(value === null ? null : Number(value), unitColumn(unit)),
-                      })
+                    ? value === null
+                        ? t(`dashboards:explain.empty.${empty ?? 'unknown'}`)
+                        : t('dashboards:explain.recorded.part', {
+                              ...when(recorded),
+                              value: formatFigure(Number(value), unitColumn(unit)),
+                          })
                     : why(recorded, false)}
             </p>
         )

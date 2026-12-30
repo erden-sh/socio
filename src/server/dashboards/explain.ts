@@ -165,15 +165,11 @@ export function explainedRows(
     };
 }
 
-/**
- * What a row shows of a level's past, which nothing can read again: whether it has a
- * figure decides if one beside it is 0. A level its block only divides by isn't shown;
- * then the `asked` figure says it, which is only there if one of them has rows.
- */
-const shownIn = ({ parent, row }: RowPlace, { metric }: MetricRead, asked: string) => {
-    const total = { values: {}, figure: { value: row.values[metric] ?? row.values[asked] ?? null } };
-    return { status: 'ok' as const, result: { ...parent, columns: [], rows: [], totals: null, total } };
-};
+/** A row's own figure of a level's past, as its block read it: nothing can work it out again. */
+const levelIn = ({ parent, levels }: RowPlace, i: number) => ({
+    status: 'ok' as const,
+    result: { ...parent, columns: [], rows: [], totals: null, total: levels.get(i)! },
+});
 const daysIn = ({ from, to }: ClosedRange, today: string) => ({ from, to, partial: from <= today && today <= to });
 
 export async function explainFigure(
@@ -205,7 +201,7 @@ export async function explainFigure(
             ...(row ? { exact: row.exact[i]! } : {}),
         });
     const answers = await Promise.all(
-        wholes.map(({ read }, i) => (!past.has(i) ? ask(read, i) : row ? shownIn(row, read, metric) : past.get(i)!())),
+        wholes.map(({ read }, i) => (!past.has(i) ? ask(read, i) : row ? levelIn(row, i) : past.get(i)!())),
     );
     const refused = answers.filter((answer) => answer.status !== 'ok');
     if (refused.length) {
