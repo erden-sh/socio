@@ -132,16 +132,12 @@ it('tells a dashboard’s reader what its metric means and no more, and only whi
     const words = { metric: 'gross_sales', version: 1, label: 'Gross sales', meaning: 'Payments received.' };
     // The whole answer: nothing else is said, not even that it is archived or what it counts in.
     expect(await open('gross_sales')).toEqual({ schema: 1, outline: { ...words, ownerUserId: 'alice' } });
-    // A ratio over one table he reads and one he doesn't: the same words for both.
+    // A ratio over one table he reads and one he doesn't: nothing of what it divides.
     expect(await open('refund_rate')).toEqual({
         schema: 1,
         outline: {
             ...{ metric: 'refund_rate', version: 1, label: 'Refund rate', ownerUserId: 'alice' },
             meaning: 'Refunds as a share of gross sales.',
-            parts: [
-                { ...words, metric: 'refunds', label: 'Refunds', ownerUserId: 'alice' },
-                { ...words, ownerUserId: 'alice' },
-            ],
         },
     });
     // Its definition stays with who reads its data.
