@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { Trans, useTranslation } from '@socio/i18n/react';
 import { StatusPill, tableRowKey, type ExplainAsked } from '@socio/plugin-ui/blocks';
 import {
+    DASHBOARD_DATED_LEVELS,
     DASHBOARD_ROUTE_CODES,
     type DashboardDetailResponse,
     type DashboardResponse,
@@ -339,7 +340,7 @@ function OpenDashboard({ id }: { id: string }) {
             const { signal } = (asking.current = new AbortController());
             setRunning(true);
             api<DashboardRunResponse>(
-                `/dashboards/${encodeURIComponent(id)}/run`,
+                `/dashboards/${encodeURIComponent(id)}/run?${DASHBOARD_DATED_LEVELS}`,
                 'POST',
                 { params: JSON.parse(paramsKey) as ParamValues, ...(fresh ? { fresh: true } : {}) },
                 signal,
@@ -489,7 +490,7 @@ function OpenDashboard({ id }: { id: string }) {
             throw new Error(t('dashboards:page.run-error'));
         }
         const answer = await api<DashboardDetailResponse>(
-            `/dashboards/${encodeURIComponent(id)}/detail`,
+            `/dashboards/${encodeURIComponent(id)}/detail?${DASHBOARD_DATED_LEVELS}`,
             'POST',
             {
                 block,
@@ -536,7 +537,7 @@ function OpenDashboard({ id }: { id: string }) {
             (name) => name === block || (source && sourceOf(name) === source),
         );
         api<DashboardRunResponse>(
-            `/dashboards/${encodeURIComponent(id)}/run`,
+            `/dashboards/${encodeURIComponent(id)}/run?${DASHBOARD_DATED_LEVELS}`,
             'POST',
             { params: run.params, blocks, fresh: true },
             here.current?.signal,
