@@ -1488,6 +1488,7 @@ export class Metrics implements MetricUsesShape {
                     parts.push(part);
                 }
                 const [numerator, denominator] = parts;
+                const newest = Math.max(0, ...found.metric.versions.filter(isPublished).map((one) => one.version));
                 return {
                     standing,
                     metric: {
@@ -1502,6 +1503,7 @@ export class Metrics implements MetricUsesShape {
                     archived: found.metric.archivedAt !== null,
                     reads,
                     ...(reads && (await this.unitChange(access, version)) ? { unitChanged: true as const } : {}),
+                    ...(reads && newest > version.version ? { newer: newest } : {}),
                 };
             }),
         );
@@ -1629,6 +1631,19 @@ export class Metrics implements MetricUsesShape {
             if (again) {
                 throw this.tryAgain();
             }
+        }
+    }
+
+    /** `MetricUsesShape.publishProblems`. */
+    async publishProblems(userId: string, pins: readonly PublishPin[]): Promise<MetricProblem[]> {
+        try {
+            await this.toPublish(userId, pins);
+            return [];
+        } catch (error) {
+            if (error instanceof MetricError && error.code === METRIC_ROUTE_CODES.invalid) {
+                return error.extra.problems as MetricProblem[];
+            }
+            throw error;
         }
     }
 

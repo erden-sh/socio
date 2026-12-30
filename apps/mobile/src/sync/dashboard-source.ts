@@ -70,6 +70,8 @@ export class DashboardSourceError extends Error {
         readonly code: DashboardRouteCode | null = null,
         /** With `dashboards.checks_failing`: the checks that must pass first. */
         readonly checks: readonly DashboardCheckResult[] = [],
+        /** A publish refused until the person looked at what goes live with it, which only the web shows. */
+        readonly reviewFirst: boolean = false,
     ) {
         super(message);
     }
@@ -91,7 +93,14 @@ function failingChecks(payload: unknown): DashboardCheckResult[] {
 export function sourceErrorOf(error: HttpError): DashboardSourceError {
     const { status } = error;
     if (isRouteCode(error.code)) {
-        return new DashboardSourceError('refused', error.message, status, error.code, failingChecks(error.payload));
+        return new DashboardSourceError(
+            'refused',
+            error.message,
+            status,
+            error.code,
+            failingChecks(error.payload),
+            isObject(error.payload) && error.payload.reviewFirst === true,
+        );
     }
     if (status === 404) {
         return new DashboardSourceError('refused', error.message, status, DASHBOARD_ROUTE_CODES.flagsUnavailable);

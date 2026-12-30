@@ -6,7 +6,7 @@ import type { LevelSamples } from '@socio/shared/dashboards/level-results';
 import type { DashboardMetric } from '@socio/shared/dashboards/metric-refs';
 import type { ClosedRange } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecColumn } from '@socio/shared/dataset-query/result';
-import type { MetricDashboard, MetricPin, UnrecordedMetric } from '@socio/shared/metrics/api';
+import type { MetricDashboard, MetricPin, MetricProblem, UnrecordedMetric } from '@socio/shared/metrics/api';
 import type { UnsampledSplit } from '@socio/shared/metrics/samples';
 
 import type { DataReader } from '../dataspace/contract.js';
@@ -48,6 +48,8 @@ export interface UsedMetric {
     reads: boolean;
     /** Its columns no longer say the unit it was saved with, so its figures aren't to be shown. Told only to who reads its data. */
     unitChanged?: true;
+    /** The newest version published since this one. Told only to who reads its data. */
+    newer?: number;
 }
 
 /** A level's samples over some dates, whole and by a split. */
@@ -100,6 +102,8 @@ export interface MetricUsesShape {
      * vouches as for `used` through a dashboard.
      */
     kept(who: string | DataReader, asked: LevelAsk): Promise<LevelKept | undefined>;
+    /** What `publishWith` would refuse of these now, but for what Erden's check finds. */
+    publishProblems(userId: string, pins: readonly PublishPin[]): Promise<MetricProblem[]>;
     /**
      * The one way metrics go live: the drafts among `pins`, checked, then
      * published in one unit of work with whatever `write` does in it. Everything
