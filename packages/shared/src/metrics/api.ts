@@ -261,6 +261,12 @@ export type PublishMetricBody = z.infer<typeof publishMetricBody>;
 export const discardMetricBody = publishMetricBody;
 export type DiscardMetricBody = z.infer<typeof discardMetricBody>;
 
+/** A dashboard that uses a metric. */
+export interface MetricDashboard {
+    id: string;
+    title: string;
+}
+
 export interface MetricDiscarded {
     schema: typeof METRICS_SCHEMA;
     discarded: MetricPin;
@@ -270,6 +276,11 @@ export interface MetricDiscarded {
     metric: MetricResponse['metric'] | null;
     /** The person's other draft metrics that use the version discarded, by name: it is gone from them until they are saved again. */
     usedBy: string[];
+    /**
+     * The person's draft dashboards that use it, themselves or through one of those, by title: what
+     * shows it there says it is gone, until the person chooses another and saves.
+     */
+    dashboards: MetricDashboard[];
 }
 
 export const archiveMetricBody = z.object({ baseRevision }).strict();

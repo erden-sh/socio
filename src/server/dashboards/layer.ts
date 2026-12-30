@@ -22,4 +22,5 @@ export const ColumnUsesLive = (db: DatabaseSync, services: ModuleServicesAccess)
 export const MetricDashboardsLive = (db: DatabaseSync, services: ModuleServicesAccess) =>
     Layer.sync(MetricDashboards, () => ({
         shows: (reader, versionId) => dashboardsService({ db, services }).shows(reader, versionId),
+        drafts: (reader, versionIds) => dashboardsService({ db, services }).draftsOver(reader, versionIds),
     }));

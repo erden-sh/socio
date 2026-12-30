@@ -43,7 +43,7 @@ async function fixture(rows: Json[] = []) {
     const f = await metricsWorld(cleanup, rows);
     /** Whether the server has metrics, and who doesn't. */
     const flag = { on: true, without: [] as string[] };
-    const service = new Dashboards({
+    const service: Dashboards = new Dashboards({
         repo: new SqliteDashboards(sqliteData(f.db)),
         spaces: { spaces: () => [], readsSpace: () => true, editsSpace: () => true },
         specs: f.specs,
@@ -55,6 +55,7 @@ async function fixture(rows: Json[] = []) {
         },
         workspaceTimeZone: () => 'UTC',
     });
+    f.draftDashboards.of = (...asked) => service.draftsOver(...asked);
     /** What the server keeps beside a dashboard. */
     const ids = () => f.db.prepare('SELECT metric, version, versionId FROM dashboard_metrics ORDER BY metric').all();
     return { ...f, dashboards: service, flag, ids };
@@ -121,7 +122,7 @@ it('saves a reference as it is written, and which version it means beside it', a
     });
     const versionId = await f.service.versionId('alice', { metric: 'gross_sales', version: 1 });
     expect(f.ids()).toEqual([{ metric: 'gross_sales', version: 1, versionId }]);
-    // Nobody is told the id, not even by the conflict a stale save answers.
+    // Nobody is told the id, not even by the conflict a stale save f.dashboards.
     const again = await update(f, saved, { ...sales(), title: 'Acme, again' });
     const conflict = await update(f, saved, sales()).catch((e: unknown) => e);
     for (const answer of [saved, again, conflict]) {
@@ -1131,4 +1132,43 @@ describe('someone who can open it but not read its metrics’ data', () => {
         set('deletedAt', 5);
         expect(await shows('alice')).toBe(false);
     });
+});
+
+it('finds the person’s draft dashboards a discarded metric was in, through a ratio too', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    await make(f, refunds(f.sales));
+    await make(f, rate());
+    const named = (title: string, metric: string) => ({
+        ...dashboard({ one: tiles({ ...month, metric }, metric) }, { metrics: { [metric]: { version: 1 } } }),
+        title,
+    });
+    const [ratio, direct, other] = [
+        await create(f, named('Rates', 'refund_rate')),
+        await create(f, named('Money back', 'refunds')),
+        await create(f, named('Sales', 'gross_sales')),
+    ].map(({ dashboard: d }) => d);
+    const gone = await f.service.discard('alice', 'refunds', { version: 1, baseRevision: 1 });
+    expect(gone).toMatchObject({
+        usedBy: ['refund_rate'],
+        dashboards: [
+            { id: direct!.id, title: 'Money back' },
+            { id: ratio!.id, title: 'Rates' },
+        ],
+    });
+    // They still open, and say it is gone; the other one is as it was.
+    const names = async (id: string) =>
+        (await f.dashboards.shown('alice', (await f.dashboards.read('alice', id)).answer.dashboard, false)).metrics!
+            .names;
+    expect(await names(direct!.id)).toEqual({ refunds: { version: 1, gone: true } });
+    expect(await names(ratio!.id)).toEqual({ refund_rate: { version: 1, gone: true } });
+    expect(await names(other!.id)).toMatchObject({ gross_sales: { reads: true } });
+    // Told only to who sees them, of drafts, and with metrics.
+    const ids = (f.ids() as Array<{ versionId: string }>).map(({ versionId }) => versionId);
+    expect(await f.dashboards.draftsOver('alice', ids)).toHaveLength(3);
+    expect(await f.dashboards.draftsOver('bob', ids)).toEqual([]);
+    goLive(f, { dashboard: other } as DashboardResponse);
+    expect((await f.dashboards.draftsOver('alice', ids)).map(({ title }) => title)).toEqual(['Money back', 'Rates']);
+    f.flag.without = ['alice'];
+    expect(await f.dashboards.draftsOver('alice', ids)).toEqual([]);
 });

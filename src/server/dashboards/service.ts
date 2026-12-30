@@ -513,6 +513,19 @@ export class Dashboards {
         );
     }
 
+    /** The draft dashboards a reader sees that use one of these versions of metrics (`MetricDashboardsShape`). */
+    async draftsOver(who: string | DataReader, versionIds: readonly string[]) {
+        const reader = readerOf(who);
+        if (!this.hasMetrics(reader.userId)) {
+            return [];
+        }
+        const using = (await Promise.all(versionIds.map((id) => this.ports.repo.savedOver(id)))).flat();
+        const drafts = using.filter((d) => d.status === 'draft' && this.sees(reader, d));
+        return [...new Map(drafts.map(({ id, title }) => [id, { id, title }])).values()].sort(
+            (a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id),
+        );
+    }
+
     /** The titles of the dashboards the person sees that read the column, themselves or through a metric, by title. */
     async using(userId: string, at: { dataset: string; table: string; column: string }) {
         const reader = readerOf(userId);

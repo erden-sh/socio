@@ -64,6 +64,7 @@ export function metricsService({
             specs: services.get(DataSpecs),
             pinnedVersions: () => services.get(MetricPins).pinnedVersions(),
             onDashboard: (reader, { versionId }) => services.get(MetricDashboards).shows(reader, versionId),
+            draftDashboards: (...asked) => services.get(MetricDashboards).drafts(...asked),
             isAdmin: (userId) =>
                 !people.isDeactivated(userId) &&
                 people.users().some((user) => user.id === userId && user.role === 'admin'),
