@@ -24,6 +24,6 @@ export const erdenModule: ServerModule = {
             canCheck: () => services.get(ErdenChecks).installed(),
             names: () => new Map(people.users().map((user) => [user.id, user.name])),
         });
-        return erdenRoutes(service, services.get(Flags));
+        return erdenRoutes(service, services.get(Flags), (userId) => people.preferences(userId).locale);
     },
 };

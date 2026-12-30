@@ -134,6 +134,8 @@ const NEW = ['$777,770', '20,001', true];
 const control = () => document.querySelector<HTMLButtonElement>('[data-slot="dashboard-range"] button')!;
 const still = () => document.querySelector('[data-slot="dashboard-range-shown"]')?.textContent;
 const line = () => document.querySelector('[data-slot="dashboard-kept"]')!.textContent!;
+const note = (name: string) =>
+    document.querySelector(`[data-block="${name}"] [data-slot="block-dates"]`)?.textContent ?? null;
 const button = (text: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === text)!;
 const choose = async (text: string) => {
     act(() => control().click());
@@ -279,4 +281,26 @@ it('takes two dates only once applied, and never backwards', async () => {
     expect(runs[1]!.range).toEqual({ between: ['2026-03-10', '2026-03-31'] });
     expect(router.state.location.search).toContain('param.range=2026-03-10..2026-03-31');
     expect(control().textContent).toMatch(/Mar 10\s–\s31, 2026/);
+});
+
+it('says which blocks and checks have dates of their own', () => {
+    expect(note('kpis')).toBe('Its own dates: this month');
+    // It follows the range; its check covers every date.
+    expect(note('by_month')).toBe('Checked for all dates');
+    expect(note('by_region')).toBeNull();
+    // It quotes this month's sales; the payouts' difference has no figure in this run.
+    expect(note('summary')).toBe('Its own dates: this month');
+    expect(note('notes')).toBeNull();
+    expect(document.querySelector('[data-block="checks"]')!.textContent).toContain('Covers all dates');
+});
+
+it('doesn’t let the pill say more than its checks cover', async () => {
+    const pill = () => document.querySelector('[data-slot="page-header"] .status-pill, .status-pill')!.textContent;
+    const passing = (params: Record<string, unknown>) => ({
+        ...ran(params),
+        checks: salesRun.checks.map((check) => ({ ...check, status: 'pass' as const })),
+    });
+    answer = (params) => Response.json(passing(params));
+    await choose('This month');
+    await until(() => pill() === 'All checks pass for their own dates', 'the pill');
 });
