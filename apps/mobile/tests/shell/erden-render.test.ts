@@ -50,7 +50,7 @@ vi.mock('@legendapp/list/react-native', () => ({
 }));
 vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ dispatch: spies.dispatched }) }));
 vi.mock('../../src/ui', () => ({
-    ...hosts('AppSymbol', 'Banner', 'Screen', 'Text'),
+    ...hosts('AppSymbol', 'Banner', 'GroupedCard', 'Screen', 'Text'),
     usePullToRefresh: () => null,
 }));
 vi.mock('../../src/ui/empty-state', () => ({ ...hosts('EmptyState'), useWayBack: () => null }));
@@ -224,7 +224,8 @@ describe('a project', () => {
         copies = { project: () => read(project()), words: () => read(said(WORDS)) };
         openProject();
         const link = tree().find(
-            (node) => String(node.type) === 'Pressable' && node.props.accessibilityLabel === 'A kind of customer, person',
+            (node) =>
+                String(node.type) === 'Pressable' && node.props.accessibilityLabel === 'A kind of customer, person',
         );
         expect(link.props).toMatchObject({
             accessibilityRole: 'link',

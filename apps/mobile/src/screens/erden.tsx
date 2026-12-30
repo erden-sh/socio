@@ -1,6 +1,7 @@
 import { useNavigation } from '@react-navigation/native';
 import { View } from 'react-native';
 
+import type { ErdenProjectSummary } from '@socio/shared/erden/api';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useSay } from '../i18n/use-t';
@@ -10,7 +11,7 @@ import { useNativeBar } from '../navigation/native-bar';
 import { erdenProjectAction } from '../navigation/tabs';
 import { projectRow } from '../shell/erden';
 import { moduleEntry, moduleTitleLine } from '../shell/modules';
-import { AppSymbol, Screen, Text, usePullToRefresh } from '../ui';
+import { AppSymbol, GroupedCard, Screen, Text, usePullToRefresh } from '../ui';
 import { EmptyState } from '../ui/empty-state';
 
 import { CopyLine, useErdenCopy } from './erden-parts';
@@ -39,10 +40,22 @@ function Projects() {
         await Promise.all([current.again(), archived.again()]);
     });
     const tile = { tone: MODULE.tone, icon: MODULE_ICONS[MODULE.icon] };
-    const groups = [
-        { key: 'current', title: say(moduleTitleLine(MODULE)), projects: current.value ?? [] },
-        { key: 'archived', title: say(erden('list.archived')), projects: archived.value ?? [] },
-    ].filter((group) => group.projects.length > 0);
+    const rows = (projects: readonly ErdenProjectSummary[]) =>
+        projects.map((project, index) => {
+            const row = projectRow(say, project);
+            return (
+                <ListRow
+                    key={row.id}
+                    first={index === 0}
+                    testID={`erden-project-${row.id}`}
+                    title={row.name}
+                    subtitle={row.line}
+                    trailing={<AppSymbol name="chevron-right" color="muted-foreground" />}
+                    accessibilityLabel={`${row.name}, ${row.line}`}
+                    onPress={() => navigation.dispatch(erdenProjectAction(row.id))}
+                />
+            );
+        });
     return (
         <View testID="erden-screen" className="flex-1 bg-screen" collapsable={false}>
             <Screen edges={['right', 'bottom', 'left']} grouped refreshControl={refreshControl}>
@@ -62,25 +75,14 @@ function Projects() {
                         testID="erden-empty"
                     />
                 ) : null}
-                {groups.map((group) => (
-                    <Section key={group.key} title={group.title} testID={`erden-${group.key}`}>
-                        {group.projects.map((project, index) => {
-                            const row = projectRow(say, project);
-                            return (
-                                <ListRow
-                                    key={row.id}
-                                    first={index === 0}
-                                    testID={`erden-project-${row.id}`}
-                                    title={row.name}
-                                    subtitle={row.line}
-                                    trailing={<AppSymbol name="chevron-right" color="muted-foreground" />}
-                                    accessibilityLabel={`${row.name}, ${row.line}`}
-                                    onPress={() => navigation.dispatch(erdenProjectAction(row.id))}
-                                />
-                            );
-                        })}
+                {current.value !== null && current.value.length > 0 ? (
+                    <GroupedCard testID="erden-current">{rows(current.value)}</GroupedCard>
+                ) : null}
+                {archived.value !== null && archived.value.length > 0 ? (
+                    <Section title={say(erden('list.archived'))} testID="erden-archived">
+                        {rows(archived.value)}
                     </Section>
-                ))}
+                ) : null}
             </Screen>
         </View>
     );

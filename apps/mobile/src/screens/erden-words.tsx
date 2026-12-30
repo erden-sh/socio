@@ -51,7 +51,9 @@ function Linked({ pieces, goTo }: { pieces: readonly Piece[]; goTo: (word: numbe
             accessibilityLabel={plain(pieces)}
             accessibilityHint={say(erdenPhone('project.go-to'))}
             onPress={() => goTo(first)}
-            className="min-h-11 justify-center active:bg-accent"
+            // The line is one of a paragraph: 44 pt to tap without the space around it.
+            hitSlop={{ top: 13, bottom: 13 }}
+            className="active:bg-accent"
         >
             {text}
         </Pressable>
@@ -102,7 +104,7 @@ function Word({ row, reached, goTo, nameRef }: WordsRowProps<WordRow>) {
                     accessibilityLabel={row.name.text}
                     accessibilityLanguage={row.name.lang}
                 >
-                    <Text variant="headline" tone={row.labeled ? 'default' : 'muted'}>
+                    <Text variant="headline" weight="semibold" tone={row.labeled ? 'default' : 'muted'}>
                         {row.name.text}
                     </Text>
                 </View>
