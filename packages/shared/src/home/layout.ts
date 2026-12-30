@@ -69,6 +69,11 @@ export const HOME_WIDGET_CONFIGS = {
     space: z.strictObject({ spaceId: ref }),
     link: z.strictObject({ url: linkUrlSchema, title: z.string().max(120) }),
     'issue-chart': none,
+    // What the Home before this one showed.
+    socios: none,
+    apps: none,
+    glance: none,
+    'recent-chats': none,
 } as const;
 export type HomeWidgetType = keyof typeof HOME_WIDGET_CONFIGS;
 

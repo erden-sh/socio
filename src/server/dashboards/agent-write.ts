@@ -12,12 +12,12 @@
  * answers `{ outcome, code, message }`, with what it needs to try again.
  */
 import { DataError } from '@socio/foundation/dataspace/data-error';
-import { DASHBOARD_AGENT_CODES } from '@socio/shared/dashboards/api';
+import { DASHBOARD_AGENT_CODES, type DashboardResponse } from '@socio/shared/dashboards/api';
 import { SENT_DEFINITION_BYTES } from '@socio/shared/dashboards/definition';
 
 import { writerReader, type DataReader, type DataTableViewsShape, type DataWriter } from '../dataspace/contract.js';
 
-import { DATA_UNTRUSTED, dashboardOf, guarded, refusal } from './agent-read.js';
+import { DATA_UNTRUSTED, dashboardOf, draftMetricsNote, guarded, refusal } from './agent-read.js';
 import { applyJsonPatch, jsonPatch, JsonPatchError } from './json-patch.js';
 import type { Dashboards } from './service.js';
 
@@ -55,6 +55,15 @@ export function dataWrites({ dashboards, views }: { dashboards: Dashboards; view
         }
         return views;
     };
+    /** A dashboard as it was just saved, and which of its metrics are drafts too. */
+    const saved = async (writer: DataWriter, dashboard: DashboardResponse['dashboard']) => {
+        const drafts = await dashboards.draftMetrics(writerReader(writer), dashboard);
+        return {
+            dashboard: dashboardOf(dashboard),
+            ...(drafts.length ? { draftMetrics: drafts } : {}),
+            note: drafts.length ? `${DRAFT_NOTE} ${draftMetricsNote(drafts)}` : DRAFT_NOTE,
+        };
+    };
     return {
         createDashboard: (writer: DataWriter, input: { definition: unknown; space?: string }) =>
             written(async () => {
@@ -62,7 +71,7 @@ export function dataWrites({ dashboards, views }: { dashboards: Dashboards; view
                     definition: input.definition,
                     ...(input.space ? { spaceId: input.space } : {}),
                 });
-                return { dashboard: dashboardOf(dashboard), note: DRAFT_NOTE };
+                return saved(writer, dashboard);
             }),
         updateDashboard: (writer: DataWriter, id: string, input: UpdateDashboardInput) =>
             written(async () => {
@@ -113,7 +122,7 @@ export function dataWrites({ dashboards, views }: { dashboards: Dashboards; view
                     baseVersion: input.baseVersion,
                     definition,
                 });
-                return { dashboard: dashboardOf(dashboard), note: DRAFT_NOTE };
+                return saved(writer, dashboard);
             }),
         listViews: (reader: DataReader, source: string, table: string) =>
             guarded(() => {

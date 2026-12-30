@@ -882,7 +882,7 @@ export function shapeResult(
     const columns = planColumns(plan);
     if (plan.behind) {
         const { behind, keys } = plan;
-        const rows = raw.rows.map((row): SpecRow => {
+        const rows = raw.rows.slice(0, behind.limit).map((row): SpecRow => {
             const cell = (name: string) => scalar(row[index.get(name)!]);
             const own = (keys.length ? keys.map((_, i) => `k${i}`) : ['k0']).filter((name) => index.has(name));
             const values = Object.fromEntries(
@@ -892,7 +892,7 @@ export function shapeResult(
                     return [f.name, value];
                 }),
             );
-            const brings = behind.flatMap((name, i) =>
+            const brings = behind.measures.flatMap((name, i) =>
                 Number(cell(`c_y${i}`)) ? [[name, exactAmount(cell(`c_a${i}`))] as const] : [],
             );
             const [first] = own.map((name) => cell(name) as KeyValue);
@@ -907,9 +907,16 @@ export function shapeResult(
             // The first row alone is past the size cap: how many there are isn't known, and they aren't none.
             throw new DataError('These rows are too large to show.', 413);
         }
-        const counted = (name: string) => (raw.rows.length ? Number(raw.rows[0]![index.get(name)!]) : 0);
-        const totals = { rows: counted('c_n'), counted: counted('c_c') };
-        return { ...base, truncated: raw.truncated || totals.rows > rows.length, columns, rows, totals, ...users() };
+        const brought = rows.filter(({ brings }) => Object.values(brings!).some((amount) => amount !== null)).length;
+        const [first] = raw.rows;
+        const all =
+            first && index.has('c_n')
+                ? { rows: Number(first[index.get('c_n')!]), counted: Number(first[index.get('c_c')!]) }
+                : undefined;
+        const truncated = raw.truncated || (all?.rows ?? raw.rows.length) > rows.length;
+        // Without a count of their own, all there are is known only when these are.
+        const totals = all ?? (truncated ? null : { rows: rows.length, counted: brought });
+        return { ...base, truncated, columns, rows, totals, ...users() };
     }
     if (plan.mode === 'rows') {
         const keyCount = Math.max(plan.keys.length, 1);
