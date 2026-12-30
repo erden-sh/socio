@@ -11,7 +11,13 @@ import type { BoundedItem, BoundedItemState } from '../../src/sync/bounded-kind'
 // reader along, and offline, unread and gone copies each say so. React Native's views and the
 // primitives are host elements with their props as given.
 
-const spies = vi.hoisted(() => ({ scrolled: vi.fn(), focused: vi.fn(), opened: vi.fn(), dispatched: vi.fn() }));
+const spies = vi.hoisted(() => ({
+    scrolled: vi.fn(),
+    focused: vi.fn(),
+    opened: vi.fn(),
+    dispatched: vi.fn(),
+    bar: vi.fn(),
+}));
 let language = 'en-US';
 let copies: Record<string, unknown> = {};
 
@@ -60,10 +66,10 @@ vi.mock('../../src/screens/shell-parts', () => ({
     useRememberScreen: () => {},
 }));
 vi.mock('../../src/screens/module-icons', () => ({ MODULE_ICONS: {} }));
-vi.mock('../../src/screens/schedule-parts', () => hosts('WebRow'));
+vi.mock('../../src/screens/open-link', () => ({ useOpenLink: () => spies.opened }));
 vi.mock('../../src/screens/use-catch-up', () => ({ useCatchUp: () => {} }));
 vi.mock('../../src/navigation/bar-inset', () => ({ useBarInset: () => 100 }));
-vi.mock('../../src/navigation/native-bar', () => ({ useNativeBar: () => {} }));
+vi.mock('../../src/navigation/native-bar', () => ({ useNativeBar: spies.bar }));
 vi.mock('../../src/navigation/tabs', () => ({ erdenProjectAction: (id: string) => id }));
 vi.mock('../../src/live', async () => {
     const { useSyncExternalStore } = await import('react');
@@ -247,10 +253,13 @@ describe('a project', () => {
         ] as const) {
             copies = { project: () => read(project(over)), words: () => read(said(WORDS)) };
             openProject();
-            const found = byId('erden-project-edit-web');
-            expect(found).toHaveLength(rows);
+            const { right } = spies.bar.mock.lastCall![0];
+            expect(right).toHaveLength(rows);
             if (rows > 0) {
-                expect(found[0]!.props).toMatchObject({ label: 'Edit on the web', href: '/erden/p1?edit=1' });
+                expect(right[0].label).toBe('Actions for Shop words');
+                expect(right[0].menu.actions).toMatchObject([{ label: 'Edit on the web' }]);
+                right[0].menu.onAction('edit');
+                expect(spies.opened).toHaveBeenCalledWith('/erden/p1?edit=1', { web: true });
             }
             expect(byId('erden-project-archived')).toHaveLength('archivedAt' in over ? 1 : 0);
             act(() => renderer!.unmount());

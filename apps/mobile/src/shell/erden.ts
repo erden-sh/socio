@@ -152,7 +152,7 @@ export function wordsRows(say: Say, { words, rules, moreWords, rest }: ErdenWord
             ? [{ kind: 'heading' as const, key: 'properties', text: say(erden('words.properties')) }, ...properties]
             : []),
         ...(moreWords > 0 ? [note('more', say(erden('words.more', { count: moreWords })))] : []),
-        ...(rest ? [note('rest', say(erden('words.rest')).replaceAll(/<\/?files>/g, ''))] : []),
+        ...(rest ? [note('rest', say(erdenPhone('project.rest')))] : []),
     ];
 }
 

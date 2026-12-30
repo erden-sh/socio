@@ -29,7 +29,7 @@ describe('a project’s words as rows', () => {
             'Details about them',
             ['price', 0],
             '2 more words are in the files.',
-            'There is more in the files.',
+            'There is more in the files. You can read them on the web.',
         ]);
         expect(rowsOf([])).toEqual([
             { kind: 'note', key: 'none', text: 'The files of this project declare no words yet.' },

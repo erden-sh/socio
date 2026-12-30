@@ -9,24 +9,25 @@ import type { ErdenProject } from '@socio/shared/erden/api';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useLanguage, useSay } from '../i18n/use-t';
-import { erdenPhone } from '../i18n/words';
+import { erden, erdenPhone } from '../i18n/words';
 import { useHasWorkspaceScope } from '../live';
 import { useBarInset } from '../navigation/bar-inset';
 import { useNativeBar } from '../navigation/native-bar';
 import { editHref, editsOnWeb, projectRow, TOO_LONG, wordsRows } from '../shell/erden';
 import { moduleEntry, moduleTitleLine } from '../shell/modules';
+import { MENU_TAKES_TAP } from '../shell/native-menu';
 import { Text, usePullToRefresh } from '../ui';
 import { EmptyState, useWayBack } from '../ui/empty-state';
 
 import { type Copy, CopyLine, useErdenCopy } from './erden-parts';
 import { WordsRowView } from './erden-words';
-import { WebRow } from './schedule-parts';
+import { useOpenLink } from './open-link';
 import { StatusBanners, useRememberScreen } from './shell-parts';
 
 // One Erden project, the `ErdenProject` route at the web's `/erden/:id`: what its files say in words,
 // all of it, nothing folded. A tap on another word scrolls to it, and a screen reader goes with it.
-// What the phone holds shows at once and offline. To read only: whoever may change it gets a row
-// that opens it on the web.
+// What the phone holds shows at once and offline. To read only: whoever may change it has
+// Edit on the web in the bar's menu.
 
 const MODULE = moduleEntry(MODULE_IDS.erden);
 
@@ -41,7 +42,29 @@ function Project({ id }: { id: string }) {
     // A start opens the list: a project may be gone by then.
     useRememberScreen('Erden');
     const project = useErdenCopy('project', (copies) => copies.project(id));
-    useNativeBar({ title: project.value?.name ?? say(moduleTitleLine(MODULE)), tone: MODULE.tone });
+    const openLink = useOpenLink();
+    const title = project.value?.name ?? say(moduleTitleLine(MODULE));
+    const edits = project.value !== null && !project.gone && editsOnWeb(project.value);
+    useNativeBar({
+        title,
+        tone: MODULE.tone,
+        right: edits
+            ? [
+                  {
+                      id: 'erden-project-menu',
+                      label: say(erden('list.more', { name: title })),
+                      symbol: 'ellipsis',
+                      icon: 'ellipsis',
+                      iconOnly: true,
+                      onPress: MENU_TAKES_TAP,
+                      menu: {
+                          actions: [{ name: 'edit', label: say(erdenPhone('project.edit')), icon: 'safari' }],
+                          onAction: () => openLink(editHref(id), { web: true }),
+                      },
+                  },
+              ]
+            : [],
+    });
     const back = useWayBack('ErdenProject');
     if (project.value !== null) {
         return <Words project={project.value} copy={project} />;
@@ -127,13 +150,6 @@ function Words({ project, copy }: { project: ErdenProject; copy: Copy<ErdenProje
                                 {projectRow(say, project).line}
                             </Text>
                         )}
-                        {editsOnWeb(project) ? (
-                            <WebRow
-                                label={say(erdenPhone('project.edit'))}
-                                href={editHref(id)}
-                                testID="erden-project-edit-web"
-                            />
-                        ) : null}
                         {read.fetchedAt === null ? (
                             <CopyLine copy={read} failed="words.failed" testID="erden-words" />
                         ) : null}
