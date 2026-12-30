@@ -414,7 +414,7 @@ function OneBlock({
         }
         case 'checks': {
             const checks = checksOf(block.checks, figures.checks).map((check) => {
-                const covers = props.dates && checkDatesLine(props.def, check.name, params);
+                const covers = props.dates && checkDatesLine(props.def, check, params);
                 return covers ? { ...check, dates: saidRange(covers) } : check;
             });
             const gaps = checksOf(block.gaps ?? [], figures.checks).flatMap((check) =>
