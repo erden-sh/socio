@@ -352,7 +352,7 @@
     "review.changed": "Badge on what isn't as the person had looked at it. See review.refused.changed.",
     "review.problems": "Heading of the list of what stops this dashboard from being published.",
     "review.checks": "Heading of the dashboard's checks (tests of its data) on the review page.",
-    "review.only-mark": "Under the checks on the review page: some fail, but their author set them only to warn.",
+    "review.only-mark": "Under the checks on the review page: some fail, but their author set them only to warn. On the dashboard they run again for each person, so they may pass for some.",
     "review.new": "Heading on the review page: metrics (figures with a name and a definition, such as net sales) that are drafts now and are published together with the dashboard.",
     "review.stays": "Under the metrics that go live with a dashboard: publishing them reaches further than the dashboard, and isn't undone with it.",
     "review.live": "Heading on the review page: metrics the dashboard uses that others can use already.",

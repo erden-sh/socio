@@ -90,6 +90,7 @@ export function PublishReview({ id }: { id: string }) {
             // Whatever made it load again: what isn't as they saw it is marked.
             if (shown.current && shown.current.review !== review.review) {
                 setBefore(shown.current);
+                setFound([]);
                 setRefused((why) => why ?? 'newer');
             }
             shown.current = review;
@@ -152,7 +153,6 @@ export function PublishReview({ id }: { id: string }) {
     }
     const { review, dashboard } = loaded;
     const publish = async () => {
-        const at = latest.current;
         setBusy(true);
         setRefused(undefined);
         const answer = await send<DashboardResponse>(`${path}/publish`, 'POST', {
@@ -169,8 +169,8 @@ export function PublishReview({ id }: { id: string }) {
         if (
             code === DASHBOARD_ROUTE_CODES.reviewChanged ||
             code === DASHBOARD_ROUTE_CODES.conflict ||
-            // The page has a newer one by now: what was refused isn't what it shows.
-            ((answer.checks || answer.problems) && at !== latest.current)
+            // The page shows a newer one by now: this says nothing of that.
+            ((answer.checks || answer.problems) && shown.current?.review !== review.review)
         ) {
             setRefused('changed');
             await load();

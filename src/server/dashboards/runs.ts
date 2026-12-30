@@ -27,7 +27,12 @@ import { isNotNow } from '@socio/shared/dashboards/kept';
 import { withOthersTogether } from '@socio/shared/dashboards/level-results';
 import { comparedDates, comparedRange, comparedSteps, overlap } from '@socio/shared/dashboards/metric-compare';
 import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-expand';
-import { mergeMetricResults, type EarlierAnswers } from '@socio/shared/dashboards/metric-merge';
+import {
+    mergeMetricResults,
+    type EarlierAnswers,
+    type ReadResult,
+    type ReadRow,
+} from '@socio/shared/dashboards/metric-merge';
 import { METRIC_TIME_COLUMN, type MetricComparison } from '@socio/shared/dashboards/metric-refs';
 import { RANGE_PARAM, rangeParam } from '@socio/shared/dashboards/range';
 import {
@@ -62,6 +67,7 @@ import {
     type FigureMeasures,
     type QueryMeasure,
 } from '@socio/shared/dataset-query/spec';
+import { readFigure } from '@socio/shared/metrics/figure';
 import { behindFigure, ROWS_BEHIND_LIMIT, rowsBehind, type RowsBehind } from '@socio/shared/metrics/rows-behind';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
@@ -812,11 +818,12 @@ export interface RowPlace {
      * asked for it alone, a count would say 0 where the block says nothing.
      */
     absent: ReadonlyMap<number, { truncated: boolean }>;
+    /** Of the reads that are levels, by their place: the figure it is made of, with the sample that is of, if it is one's. */
+    levels: ReadonlyMap<number, ReadRow>;
     /** The days its figures are of, where its block has steps. */
     days?: ClosedRange;
-    /** The answer it is in, and itself. */
+    /** The answer it is in. */
     parent: SpecResult;
-    row: SpecRow;
 }
 
 export class DashboardRuns {
@@ -1238,29 +1245,40 @@ export class DashboardRuns {
                 ? overlap({ from: start, to: bucketEnd(start, bucket) }, parent.window ?? null)
                 : null;
         const places = parent.columns.filter(({ role }) => role !== 'measure');
-        const absent = new Map(
-            plan.reads.flatMap((_, i) => {
-                const own = answers[i]!;
-                if (own.status !== 'ok') {
-                    return [];
-                }
-                const { columns, rows, truncated } = own.result;
+        const absent = new Map<number, { truncated: boolean }>();
+        const levels = new Map<number, ReadRow>();
+        plan.reads.forEach((read, i) => {
+            const own = answers[i]!;
+            if (own.status === 'ok') {
+                const result: ReadResult = own.result;
+                const { columns, rows, truncated } = result;
                 // Each read names its step after its own date.
                 const names = places.map(({ name, role }) =>
                     role === 'time' ? columns.find((column) => column.role === 'time')?.name : name,
                 );
                 // The values that aren't choices, together, are as empty as the rows without one.
-                const has = rows.some(
+                const same = rows.find(
                     (one) =>
                         !one.other &&
                         places.every(
                             ({ name }, at) => (one.values[names[at] ?? ''] ?? null) === (found.values[name] ?? null),
                         ),
                 );
-                return has ? [] : [[i, { truncated }] as const];
-            }),
-        );
-        return { status: 'ok', place: { exact, absent, ...(days ? { days } : {}), parent, row: found } };
+                if (!same) {
+                    absent.set(i, { truncated });
+                }
+                if (read.kind === 'balance') {
+                    const at = typeof start === 'string' ? start : '';
+                    const shown = same ?? result.absent?.get(at);
+                    const sample =
+                        shown?.sample ??
+                        (shown?.note && 'notSampled' in shown.note ? undefined : result.groupsOf?.get(at));
+                    const figure = shown?.figure ?? readFigure(read.metric, read.kind, read, shown?.values, truncated);
+                    levels.set(i, { values: {}, ...shown, figure, ...(sample ? { sample } : {}) });
+                }
+            }
+        });
+        return { status: 'ok', place: { exact, absent, levels, ...(days ? { days } : {}), parent } };
     }
 
     /**
