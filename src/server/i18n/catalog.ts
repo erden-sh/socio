@@ -19,6 +19,30 @@ import type { I18nCatalogShape, I18nFile } from './contract.js';
 /** A namespace file's name: `<ns>.<sha256-12>.json`. */
 export const FILE_NAME = /^([a-z][a-z0-9.-]*)\.([0-9a-f]{12})\.json$/;
 
+/**
+ * The name a namespace had, by the one it has now. A tab still open from
+ * v0.81.0 or before asks for the old one until it loads its page again, so
+ * the server lists, serves and inlines that too, as the same file. To be
+ * removed in the release after the one that renamed them (v0.83.0).
+ */
+const OLD_NAMES: ReadonlyMap<string, string> = new Map([
+    ['settings.vault', 'settings.secrets'],
+    ['errors.workspace-vault', 'errors.workspace-secrets'],
+]);
+const NEW_NAMES: ReadonlyMap<string, string> = new Map([...OLD_NAMES].map(([name, old]) => [old, name]));
+
+/** The manifest with each renamed namespace under its old name too. */
+function withOldNames(manifest: I18nManifest): I18nManifest {
+    const locales = Object.entries(manifest.locales).map(([locale, entry]) => {
+        const old = [...OLD_NAMES].flatMap(([name, before]) => {
+            const renamed = entry.ns[name];
+            return renamed ? [[before, renamed] as const] : [];
+        });
+        return [locale, { ...entry, ns: { ...entry.ns, ...Object.fromEntries(old) } }] as const;
+    });
+    return { ...manifest, locales: Object.fromEntries(locales) };
+}
+
 /** Under 1 kB a file is sent as it is, as scripts/precompress.mjs does. */
 const MIN_COMPRESSED = 1024;
 
@@ -126,7 +150,8 @@ export function loadI18nCatalog(location: CatalogLocation): I18nCatalogShape {
             : hasBuild
               ? fromBuild(buildDir)
               : { manifest: { release, locales: {} } as I18nManifest, read: () => undefined };
-    const { manifest, read } = loaded;
+    const manifest = withOldNames(loaded.manifest);
+    const read = (locale: string, ns: string, hash: string) => loaded.read(locale, NEW_NAMES.get(ns) ?? ns, hash);
     const bodies = new Map<string, { body: string; etag: string }>();
     const eligible = eligibleLocales(manifest);
     const explicit = explicitLocales(manifest);
@@ -164,8 +189,9 @@ export function loadI18nCatalog(location: CatalogLocation): I18nCatalogShape {
             const locale = resolveRequestLocale(sources, eligible, explicit);
             const chain = resolutionChain(locale);
             const resources: Record<string, Record<string, unknown>> = {};
+            const wanted = [...namespaces, ...namespaces.flatMap((ns) => OLD_NAMES.get(ns) ?? [])];
             for (const tag of chain) {
-                for (const ns of namespaces) {
+                for (const ns of wanted) {
                     const found = dictionary(tag, ns);
                     if (found !== undefined) {
                         (resources[tag] ??= {})[ns] = found;

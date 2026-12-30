@@ -25,11 +25,21 @@ export async function expectMetricCaller(
     call: (tool: string, input: object) => Promise<unknown>,
     ...callers: object[]
 ) {
-    const taking = ['list', 'read', 'open', 'query', 'try', 'create', 'save', 'validate', 'discard'] as const;
+    const taking = [
+        'list',
+        'read',
+        'open',
+        'choices',
+        'query',
+        'try',
+        'create',
+        'save',
+        'validate',
+        'discard',
+    ] as const;
     // `used` and `kept` believe their caller that the reader may see a dashboard (`through: 'dashboard'`), and show
     // what they say of a metric without the data: only the dashboard's own code, which checked, may ask them.
     // `unrecorded` tells a person of their own metrics, never someone who acts for them.
-    // `choices` is asked by a person who picks a metric on a page.
     const personal = [
         'publish',
         'publishWith',
@@ -40,10 +50,10 @@ export async function expectMetricCaller(
         'used',
         'unrecorded',
         'kept',
-        'choices',
     ] as const;
-    // The type has them all, so a method added to the service is put on one side or the other.
-    type Known = (typeof taking)[number] | (typeof personal)[number];
+    // The type has them all, so a method added to the service is put on one side or the other;
+    // `timeZone` is the workspace's, the same for everyone.
+    type Known = (typeof taking)[number] | (typeof personal)[number] | 'timeZone';
     const all: Record<Exclude<keyof Metrics, Known>, never> = {};
     expect(all).toEqual({});
     const watched = taking.map((method) => vi.spyOn(Metrics.prototype, method));

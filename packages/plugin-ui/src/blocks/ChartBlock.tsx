@@ -23,7 +23,7 @@ import {
 import type { RecordedFigures, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { listFormat } from '@socio/shared/locale';
 
-import { BlockCard, Mark, TruncatedNote, useBlockWords, useValueWords, type BlockStatus } from './Block';
+import { BlockCard, Mark, useBlockWords, useRowsNote, useValueWords, type BlockStatus } from './Block';
 import { explainable, ExplainCell, ExplainHead, type ExplainRow } from './ExplainButton';
 import { SeriesSwatch } from './patterns';
 import { DatedFigure, RecordedLines, useNoteWords } from './Recorded';
@@ -35,7 +35,7 @@ export interface ChartBlockProps extends ChartInput {
     /** What the x axis is, for the table's first column and the summary ("Month"). */
     xLabel: string;
     result?: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'truncated' | 'today'> &
-        Partial<Pick<SpecResult, 'totalsRecorded' | 'users' | 'ungrouped' | 'window' | 'windows'>> &
+        Partial<Pick<SpecResult, 'limited' | 'totalsRecorded' | 'users' | 'ungrouped' | 'window' | 'windows'>> &
         FigureReasons;
     /** Bars: stacked (the default) or side by side. */
     stacked?: boolean;
@@ -66,6 +66,10 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
     const { result, onExplainRow } = props;
     const said = useNoteWords('chart');
     const saidRecorded = useNoteWords('recorded');
+    /** Its table has a row of totals, and the days beside its figures; a chart has neither. */
+    const asTable = view === 'table';
+    const hasTotal = asTable && props.series.some(({ column }) => figure(result?.totals?.[column]) !== null);
+    const rowsNote = useRowsNote(ready, result, hasTotal);
     // The model's bucket labels are in the reader's locale, so it's rebuilt when that changes.
     const model = useMemo(
         () =>
@@ -84,11 +88,7 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
     if (!ready) {
         return null;
     }
-    /** Its table has a row of totals, and the days beside its figures; a chart has neither. */
-    const asTable = view === 'table';
-    const totalled =
-        !result?.rows.length ||
-        (asTable && props.series.some(({ column }) => figure(result.totals?.[column]) !== null));
+    const totalled = !result?.rows.length || hasTotal;
     const {
         notes: recorded,
         reasons,
@@ -185,7 +185,7 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
             actions={switcher}
             corner={props.corner}
             state={state}
-            footer={result?.truncated ? <TruncatedNote shown={result.rows.length} /> : undefined}
+            footer={rowsNote}
         >
             {model && (
                 <>
@@ -202,6 +202,12 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
                                     <li>
                                         <SeriesSwatch slot="comparison" kind={kind} />
                                         {model.comparison.label}
+                                    </li>
+                                )}
+                                {model.others && (
+                                    <li>
+                                        <SeriesSwatch slot="rest" kind={kind} />
+                                        {valueWords.other}
                                     </li>
                                 )}
                             </ul>
@@ -344,7 +350,7 @@ function ChartTable({
                 </thead>
                 <tbody>
                     {model.titles.map((label, i) => (
-                        <tr key={i}>
+                        <tr key={i} data-rest={model.others?.[i] || undefined}>
                             <th scope="row">
                                 <span className="row-label">
                                     {label}

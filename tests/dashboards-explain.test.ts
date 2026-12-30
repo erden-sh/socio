@@ -388,6 +388,61 @@ it('counts the rows of different customers, and gives a level its day', async ()
     });
 });
 
+it('counts each row under the first exclusion that leaves it out, so that they add up to what is missing', async () => {
+    const f = await world([
+        ...ROWS,
+        // Both a test and from the south, and one whose region nobody wrote down.
+        row('p6', 'charge', 7, '2025-11-04', { is_test: true, region: 'south' }),
+        row('p7', 'charge', 11, '2025-11-05', { region: null }),
+        row('p8', 'charge', 13, '2025-11-06', { is_test: null, region: 'south' }),
+    ]);
+    const is = (label: string, field: string, value: unknown) => ({ label, when: { field, op: 'is', value } });
+    const [tests, south, north] = [
+        is('Tests', 'is_test', true),
+        is('South', 'region', 'south'),
+        is('North', 'region', 'north'),
+    ];
+    const leftOutOf = async (metric: string, exclude: Json[], more: Json = {}) => {
+        await published(f, flowMetric(f.sales, metric, { exclude, meaning: metric }));
+        const id = await f.make([metric], { metric, window: NOVEMBER, ...more });
+        const { value, reads } = await f.figure(id, metric);
+        return { value, leftOut: reads[0]!.leftOut.map(({ label, rows, value: of }) => [label, rows, of]) };
+    };
+    // November's charges are 150,381, and a refund is a row that brings nothing to them.
+    expect(await leftOutOf('no_tests_first', [tests, south])).toEqual({
+        value: 100_011,
+        leftOut: [
+            ['Tests', 2, 307],
+            ['South', 2, 50_063],
+        ],
+    });
+    // By the definition's order, whatever that is.
+    expect(await leftOutOf('no_south_first', [south, tests, is('Nothing', 'id', 'none')])).toEqual({
+        value: 100_011,
+        leftOut: [
+            ['South', 3, 50_070],
+            ['Tests', 1, 300],
+            ['Nothing', 0, null],
+        ],
+    });
+    // Three of them, and one that nothing is left for.
+    expect(await leftOutOf('no_named', [tests, south, north, { ...tests, label: 'Tests again' }])).toEqual({
+        value: 11,
+        leftOut: [
+            ['Tests', 2, 307],
+            ['South', 2, 50_063],
+            ['North', 2, 100_000],
+            ['Tests again', 0, null],
+        ],
+    });
+    // Of what the block shows alone.
+    const filter = { field: 'region', op: 'is', value: 'south' };
+    expect((await leftOutOf('tests_in_south', [tests, north], { filter })).leftOut).toEqual([
+        ['Tests', 1, 7],
+        ['North', 0, null],
+    ]);
+});
+
 it('counts the first few exclusions, and says of the others that they weren’t counted', async () => {
     const f = await world();
     const exclude = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({
@@ -807,4 +862,86 @@ it('says the same of any row to who can’t read the figure’s data, there or n
         }
         expect(JSON.stringify(told)).not.toMatch(/payments|region|West|Nowhere|USD|amount/);
     }
+});
+
+it('says since which day the dashboard uses a version, once it has used another', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales, 'gross_sales'));
+    await published(f, flowMetric(f.sales, 'all_sales', { exclude: undefined }));
+    const { revision } = (await f.repo.get('gross_sales'))!;
+    const south = { label: 'The south', when: { field: 'region', op: 'is', value: 'south' } };
+    const next = flowMetric(f.sales, 'gross_sales', { exclude: [south] });
+    await f.service.save('alice', 'gross_sales', { version: 1, baseRevision: revision, definition: next });
+    await publishMetric(f, 'gross_sales', 2, (await f.repo.get('gross_sales'))!.revision);
+    const id = await f.make(['gross_sales', 'all_sales'], { metrics: ['gross_sales', 'all_sales'], window: NOVEMBER });
+    const since = async (who = 'alice', metric = 'gross_sales') =>
+        (await f.dashboards.explain(who, id, { block: 'b', metric })).metric!.since;
+    const savedOn = (version: number, day: string) =>
+        f.db
+            .prepare('UPDATE dashboard_versions SET savedAt = ? WHERE dashboardId = ? AND version = ?')
+            .run(Date.parse(`${day}T23:30:00Z`), id, version);
+    const save = async (version: number, day: string, metrics: Json, blocks?: Json) => {
+        const { answer } = await f.dashboards.read('alice', id);
+        const { definition } = answer.dashboard as { definition: Json };
+        await f.dashboards.update('alice', id, {
+            baseVersion: version - 1,
+            definition: { ...definition, metrics, ...(blocks ? { blocks } : {}) },
+        } as never);
+        savedOn(version, day);
+    };
+    savedOn(1, '2025-12-01');
+    // It never used another.
+    expect(await since()).toBeUndefined();
+    const [one, two] = [{ version: 1 }, { version: 2 }];
+    await save(2, '2025-12-10', { gross_sales: two, all_sales: one });
+    // A save that leaves the version as it is changes no day.
+    await save(
+        3,
+        '2025-12-20',
+        { gross_sales: two, all_sales: one },
+        {
+            b: {
+                ...{
+                    type: 'tiles',
+                    title: 'Other',
+                    query: { metrics: ['gross_sales', 'all_sales'], window: NOVEMBER },
+                },
+                tiles: [{ measure: 'gross_sales' }],
+            },
+        },
+    );
+    expect(await since()).toBe('2025-12-10');
+    expect(await since('alice', 'all_sales')).toBeUndefined();
+    // Moved away while it is worked out: still of the version it was asked of.
+    const used = f.service.used.bind(f.service);
+    let saves = 0;
+    vi.spyOn(f.service, 'used').mockImplementation(async (...asked) => {
+        const found = await used(...asked);
+        if (!saves++) {
+            const { answer } = await f.dashboards.read('alice', id);
+            const { definition } = answer.dashboard as { definition: Json };
+            const metrics = { gross_sales: one, all_sales: one };
+            await f.dashboards.update('alice', id, { baseVersion: 3, definition: { ...definition, metrics } } as never);
+        }
+        return found;
+    });
+    const { version, metric } = await f.dashboards.explain('alice', id, { block: 'b', metric: 'gross_sales' });
+    expect([version, metric!.version, metric!.since, saves > 0]).toEqual([3, 2, '2025-12-10', true]);
+    vi.mocked(f.service.used).mockRestore();
+    f.db
+        .prepare(
+            'UPDATE dashboards SET version = 3, definition = (SELECT definition FROM dashboard_versions WHERE dashboardId = ?1 AND version = 3) WHERE id = ?1',
+        )
+        .run(id);
+    f.db.prepare('DELETE FROM dashboard_versions WHERE dashboardId = ? AND version = 4').run(id);
+    // Back again, and by the days of the dashboard's own zone.
+    await save(4, '2025-12-24', { gross_sales: one, all_sales: one });
+    expect(await since()).toBe('2025-12-24');
+    f.db
+        .prepare("UPDATE dashboards SET definition = json_set(definition, '$.timeZone', 'Asia/Tokyo') WHERE id = ?")
+        .run(id);
+    expect(await since()).toBe('2025-12-25');
+    // The version is no secret, so to who can't read the data either.
+    await f.share(f.sales, false);
+    expect(await since('bob')).toBe('2025-12-25');
 });

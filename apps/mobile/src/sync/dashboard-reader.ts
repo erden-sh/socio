@@ -22,7 +22,13 @@ import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 import type { QueryWindow } from '@socio/shared/dataset-query/spec';
 
-import { createDashboardCopies, type DashboardCopies, pairedRun, type StoredDashboard } from './dashboard-copies';
+import {
+    createDashboardCopies,
+    type DashboardCopies,
+    type OpenRows,
+    pairedRun,
+    type StoredDashboard,
+} from './dashboard-copies';
 import { type DashboardAction, type DashboardSource, DashboardSourceError, unanswered } from './dashboard-source';
 
 // One dashboard while a screen shows it (CB-452), under Node:
@@ -44,7 +50,11 @@ import { type DashboardAction, type DashboardSource, DashboardSourceError, unans
 //   the person asks, and keeps nothing of the answer.
 // - `toggleRow()` opens a table row and reads its detail (`POST /detail`,
 //   keyed by `tableRowKey`), in memory only; rows the person's state keeps
-//   open read theirs after each run.
+//   open read theirs after each run. What a row opened to stays while its run
+//   shows, so closed and opened again it is there at once, offline too. Open
+//   rows whose save got no answer are kept as `unsaved` in the copy, for every
+//   reader: the server's older ones don't replace them, and they are sent again
+//   once it answers (`behind` until then).
 // - A run that answers another definition version than the one shown reads
 //   the definition again once; until they agree no run shows. A row's detail
 //   of another version than the shown run's is dropped, and the definition is
@@ -219,7 +229,7 @@ export interface DashboardReader {
     open(): Promise<void>;
     /** Reads the definition again and runs with `fresh: true`. */
     refresh(): Promise<void>;
-    /** Whether the last read or run, or an open row's detail, got no answer, with none out now. */
+    /** Whether the last read or run, an open row's detail or a save of open rows got no answer, with none out now. */
     behind(): boolean;
     /** How many outages are over: counts up once all of it is answered, by any read. */
     outage(): number;
@@ -367,6 +377,17 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     };
     /** Each detail's latest read, by `detailKey`. */
     const detailReads = new Map<string, number>();
+    /** What the shown run's rows opened to, by `detailKey`, closed ones too. */
+    const opensTo = new Map<string, BlockAnswer>();
+    /** Another run shows, or none: what rows opened to was the last one's, but for tables it `kept` the figures of. */
+    const forgetDetails = (kept: Readonly<Record<string, unknown>> = {}) => {
+        detailReads.clear();
+        for (const key of [...opensTo.keys()]) {
+            if (!Object.hasOwn(kept, key.slice(0, key.indexOf('\u0000')))) {
+                opensTo.delete(key);
+            }
+        }
+    };
     /** The details being read, each until it settles. */
     const detailsOut = new Set<Promise<void>>();
     /** What is out: reads, runs and details, each counted until all it started in turn has begun or ended. */
@@ -381,7 +402,9 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     let reads = 0;
     /** The state save waiting: parameters, and the tables whose open rows changed. */
     let pendingParams = false;
-    const pendingOpen = new Set<string>();
+    const pendingOpen = new Map<string, readonly string[]>();
+    /** A save of open rows got no answer: an outage until they are saved. */
+    let saveLost = false;
     let saveTimer: unknown = null;
     /** Saves queue per workspace (its copies, else the source) and dashboard, across readers. */
     const saveOwner: object = options.copies ?? source;
@@ -462,7 +485,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         if (change.lost.includes(id)) {
             stored = null;
             supersede();
-            detailReads.clear();
+            forgetDetails();
             set({ ...EMPTY, opening: false, refused: change.refused });
         } else if (change.by !== api && change.copy?.dashboard.dashboard.id === id) {
             follow(change.copy);
@@ -511,7 +534,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         const shown = state.run === null ? null : (state.asked ?? state.params);
         const again = state.running;
         supersede();
-        detailReads.clear();
+        forgetDetails();
         stored = {
             ...next,
             dashboard: withToggled(next.dashboard),
@@ -585,6 +608,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                     }
                     continue;
                 }
+                sendUnsaved();
                 if (read.status === 'unchanged' && state.dashboard !== null) {
                     set({ from: 'server', error: null, refused: null });
                     return 'unchanged';
@@ -787,7 +811,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 rangeFailed: still(params),
                 details: {},
             });
-            detailReads.clear();
+            forgetDetails(answer.kept?.blocks);
             if (stored !== null) {
                 // The run's choices go into the copy's remembered state too (the save sends them),
                 // so a reopen offline shows these figures with these settings.
@@ -874,6 +898,13 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     }
 
     function loadDetail(block: string, row: string) {
+        const key = detailKey(block, row);
+        const answer = opensTo.get(key);
+        if (answer !== undefined) {
+            detailReads.set(key, ++reads);
+            set({ details: { ...state.details, [key]: { status: 'ready', answer } } });
+            return;
+        }
         const read = whileOut(() => readDetail(block, row)).finally(() => detailsOut.delete(read));
         detailsOut.add(read);
     }
@@ -951,6 +982,9 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             }
             if (answer.answer.status === 'ok') {
                 refreshedFor.delete(block);
+                if (detailReads.get(key) === n) {
+                    opensTo.set(key, answer.answer);
+                }
             }
             settle({ status: 'ready', answer: answer.answer });
         } catch (error) {
@@ -1054,14 +1088,50 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         return known;
     }
 
-    function saveSoon() {
-        if (saveTimer !== null) {
+    /** Drops the save waiting; whether there was one. */
+    function clearSave() {
+        const waited = saveTimer !== null;
+        if (waited) {
             clearTimer(saveTimer);
+            saveTimer = null;
         }
+        return waited;
+    }
+
+    function saveSoon() {
+        clearSave();
         saveTimer = setTimer(() => {
             saveTimer = null;
             void save();
         }, STATE_DEBOUNCE_MS);
+    }
+
+    /** Sends the open rows an earlier save got no answer for, now that the server answers. */
+    function sendUnsaved() {
+        if (takeUnsaved()) {
+            saveSoon();
+        }
+    }
+
+    /** Has the next save send every open row the server hasn't taken, any reader's; whether there are some. */
+    function takeUnsaved() {
+        const unsaved = Object.entries(closed ? {} : (copies.held(id)?.unsaved ?? {}));
+        unsaved.forEach(([block, rows]) => pendingOpen.set(block, rows));
+        return unsaved.length > 0;
+    }
+
+    /** Whether open rows wait for the server with no save of them out or about to go. */
+    const unsent = () =>
+        saveQueues.get(saveOwner)?.has(id) !== true &&
+        Object.keys(copies.held(id)?.unsaved ?? {}).some((block) => !pendingOpen.has(block));
+
+    /** The server took these open rows, or refused them for good. */
+    function settleOpen(sent: OpenRows) {
+        copies.saved(id, sent);
+        if (saveLost && copies.held(id)?.unsaved === undefined) {
+            saveLost = false;
+            outages += 1;
+        }
     }
 
     async function save() {
@@ -1069,29 +1139,40 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         if (def === null || (!pendingParams && pendingOpen.size === 0)) {
             return;
         }
-        const body: { params?: NonNullable<DashboardRunBody['params']>; open?: Record<string, string[]> } = {};
-        if (pendingParams) {
-            // The person's choices as they stand: one whose run failed was put back (`putBack`).
-            body.params = sentParams(rememberedParams(def, valuesFor(def, state.dashboard)));
-        }
-        if (pendingOpen.size > 0) {
-            body.open = Object.fromEntries([...pendingOpen].map((block) => [block, [...(state.open[block] ?? [])]]));
-        }
+        // The person's choices as they stand: one whose run failed was put back (`putBack`).
+        const params = pendingParams ? sentParams(rememberedParams(def, valuesFor(def, state.dashboard))) : undefined;
+        const rows = [...pendingOpen];
         pendingParams = false;
         pendingOpen.clear();
-        if (body.params !== undefined && Object.keys(body.params).length === 0 && body.open === undefined) {
-            return;
-        }
         // One save at a time per dashboard, this reader's and any other's (a reopen while one is out),
         // in the order they were made: an older save never lands last.
         await queueSave(saveOwner, id, async () => {
+            // The rows as the person last left them, in whichever reader: none of a table saved meanwhile.
+            const held = copies.held(id);
+            const open = Object.fromEntries(
+                rows.flatMap(([block, own]) => {
+                    const last = held === null ? own : held.unsaved?.[block];
+                    return last === undefined ? [] : [[block, [...last]]];
+                }),
+            );
+            const some = Object.keys(open).length > 0;
+            if (!some && Object.keys(params ?? {}).length === 0) {
+                return;
+            }
             const asked = copies.ask();
             try {
                 // Remembering is a convenience: a failed save leaves the screen as it is,
-                await source.saveState(id, body);
+                await source.saveState(id, { ...(params ? { params } : {}), ...(some ? { open } : {}) });
+                settleOpen(open);
                 answered(asked);
             } catch (error) {
                 const failed = asError(error);
+                // (its open rows wait in the copy when no answer came)
+                if (!unanswered(failed)) {
+                    settleOpen(open);
+                } else if (some) {
+                    saveLost = true;
+                }
                 // unless it says the dashboard isn't the person's now: then it goes, as on any refusal,
                 // even once the screen closed (a save flushed on leaving).
                 if (refused(failed, asked)) {
@@ -1103,7 +1184,10 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     }
 
     /** Keeps the open rows in the copy too, so a reopen offline shows them as the person left them. */
-    function keepOpen() {
+    function keepOpen(block: string) {
+        const rows = state.open[block] ?? [];
+        pendingOpen.set(block, rows);
+        copies.toggled(id, block, rows);
         if (stored === null) {
             return;
         }
@@ -1111,7 +1195,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             ...stored.dashboard,
             state: {
                 params: stored.dashboard.state?.params ?? {},
-                open: Object.fromEntries(Object.entries(state.open).map(([block, rows]) => [block, [...rows]])),
+                open: Object.fromEntries(Object.entries(state.open).map(([name, keys]) => [name, [...keys]])),
             },
         };
         stored = { ...stored, dashboard, storedAt: now() };
@@ -1125,6 +1209,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }
         if (copy !== null && state.dashboard === null) {
             stored = copy;
+            // As if toggled this visit: the server's answer has older ones.
+            Object.keys(copy.unsaved ?? {}).forEach((block) => toggled.add(block));
             show(copy.dashboard, copy.run, 'stored');
         }
         await readAndRun(null);
@@ -1193,8 +1279,13 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         while (detailsOut.size > 0) {
             await Promise.all(detailsOut);
         }
+        if (!lacking() && takeUnsaved()) {
+            // Now, so its outcome is this recovery's.
+            clearSave();
+            await save();
+        }
     }
-    const behind = () => out === 0 && !closed && lacking();
+    const behind = () => out === 0 && !closed && (lacking() || unsent());
     // The settings shown, taken before the read: a newer definition drops the run they label,
     // and they still hold where the new definition takes them (`resolveParams` checks each).
     const settingsShown = () => (state.run !== null ? state.params : null);
@@ -1248,7 +1339,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                     tookPull = false;
                 }
             }
-            return !closed && lacking();
+            return !closed && (lacking() || unsent());
         },
         choose(name, value) {
             const def = state.definition;
@@ -1279,8 +1370,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 const { [key]: _closed, ...details } = state.details;
                 set({ open, details });
             }
-            pendingOpen.add(block);
-            keepOpen();
+            keepOpen(block);
             saveSoon();
         },
         retryRow(block, row) {
@@ -1292,9 +1382,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         gain,
         act,
         close() {
-            if (saveTimer !== null) {
-                clearTimer(saveTimer);
-                saveTimer = null;
+            if (clearSave()) {
                 void save();
             }
             closed = true;

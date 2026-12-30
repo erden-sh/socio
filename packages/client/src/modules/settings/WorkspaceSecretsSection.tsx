@@ -35,23 +35,23 @@ import { Input } from '@/components/ui/input';
 
 /** `toast.error` of a failed request, in the reader's language (`useErrorText`). */
 function useFailed() {
-    const errorText = useErrorText(['workspace-secrets']);
+    const errorText = useErrorText(['workspace-vault']);
     return useCallback((error: unknown, fallback: string) => toast.error(errorText(error, fallback)), [errorText]);
 }
 // 16 px below md, so iOS doesn't zoom in on focus (CB-96).
 const field = 'h-9 rounded-md border border-input bg-transparent px-2 text-base shadow-xs md:text-sm dark:bg-input/30';
 /** How long the old value stays readable after a replace: its key and count. */
 const OVERLAPS = [
-    { minutes: 0, label: 'settings.secrets:overlap.now', count: 0 },
-    { minutes: 15, label: 'settings.secrets:overlap.minutes', count: 15 },
-    { minutes: 60, label: 'settings.secrets:overlap.hours', count: 1 },
-    { minutes: 24 * 60, label: 'settings.secrets:overlap.days', count: 1 },
+    { minutes: 0, label: 'settings.vault:overlap.now', count: 0 },
+    { minutes: 15, label: 'settings.vault:overlap.minutes', count: 15 },
+    { minutes: 60, label: 'settings.vault:overlap.hours', count: 1 },
+    { minutes: 24 * 60, label: 'settings.vault:overlap.days', count: 1 },
 ] as const;
 
 /** "Oct 12, 2026, 3:04 PM": the page's times, in the reader's words once hydrated. */
 function useWhen() {
-    const { t } = useTranslation(['settings.secrets']);
-    return (at: number) => t('settings.secrets:when', { at: new Date(at) });
+    const { t } = useTranslation(['settings.vault']);
+    return (at: number) => t('settings.vault:when', { at: new Date(at) });
 }
 
 /**
@@ -59,14 +59,14 @@ function useWhen() {
  * cleared by its form after each save. Nothing ever shows a value again.
  */
 function ValueInput({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
-    const { t } = useTranslation(['settings.secrets']);
+    const { t } = useTranslation(['settings.vault']);
     return (
         <Input
             type="password"
             autoComplete="new-password"
             spellCheck={false}
             aria-label={label}
-            placeholder={t('settings.secrets:value.placeholder')}
+            placeholder={t('settings.vault:value.placeholder')}
             required
             className="min-w-48 flex-1"
             value={value}
@@ -87,7 +87,7 @@ function NewSecret({
     onSaved: () => void;
     onCancel?: () => void;
 }) {
-    const { t } = useTranslation(['settings', 'settings.secrets']);
+    const { t } = useTranslation(['settings', 'settings.vault']);
     const failed = useFailed();
     const [name, setName] = useState(preset?.name ?? '');
     const [owner, setOwner] = useState(preset?.appId ?? '');
@@ -106,13 +106,13 @@ function NewSecret({
             ...(owner ? { scope: 'workload', appId: owner } : { scope: 'workspace' }),
         })
             .then(() => {
-                toast.success(t('settings.secrets:new.saved', { name }));
+                toast.success(t('settings.vault:new.saved', { name }));
                 setName(preset?.name ?? '');
                 setDescription('');
                 setValue('');
                 onSaved();
             })
-            .catch((error) => failed(error, t('settings.secrets:errors.save')))
+            .catch((error) => failed(error, t('settings.vault:errors.save')))
             .finally(() => {
                 setValue('');
                 setSaving(false);
@@ -121,14 +121,14 @@ function NewSecret({
     return (
         <form
             className="grid gap-2 rounded-md border border-dashed p-3"
-            aria-label={preset ? t('settings.secrets:new.set', { name: preset.name }) : t('settings.secrets:new.title')}
+            aria-label={preset ? t('settings.vault:new.set', { name: preset.name }) : t('settings.vault:new.title')}
             onSubmit={submit}
             autoComplete="off"
         >
             <span className="flex flex-wrap items-center gap-2">
                 <Input
-                    aria-label={t('settings.secrets:new.name')}
-                    placeholder={t('settings.secrets:new.namePlaceholder')}
+                    aria-label={t('settings.vault:new.name')}
+                    placeholder={t('settings.vault:new.namePlaceholder')}
                     required
                     maxLength={64}
                     className="max-w-64 font-mono"
@@ -139,24 +139,24 @@ function NewSecret({
                 />
                 <select
                     data-slot="native-select"
-                    aria-label={t('settings.secrets:new.owner')}
+                    aria-label={t('settings.vault:new.owner')}
                     className={`${field} max-w-64`}
                     value={owner}
                     disabled={!!preset}
                     onChange={(event) => setOwner(event.target.value)}
                 >
-                    <option value="">{t('settings.secrets:new.ownerWorkspace')}</option>
+                    <option value="">{t('settings.vault:new.ownerWorkspace')}</option>
                     {(preset ? apps : appsDeclaring).map((app) => (
                         <option key={app.appId} value={app.appId}>
-                            {t('settings.secrets:new.only', { name: app.name })}
+                            {t('settings.vault:new.only', { name: app.name })}
                         </option>
                     ))}
                 </select>
             </span>
-            {name && !validName && <small className="text-destructive">{t('settings.secrets:new.nameHint')}</small>}
+            {name && !validName && <small className="text-destructive">{t('settings.vault:new.nameHint')}</small>}
             <Input
-                aria-label={t('settings.secrets:new.description')}
-                placeholder={t('settings.secrets:new.descriptionPlaceholder')}
+                aria-label={t('settings.vault:new.description')}
+                placeholder={t('settings.vault:new.descriptionPlaceholder')}
                 maxLength={300}
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
@@ -165,14 +165,14 @@ function NewSecret({
                 <ValueInput
                     value={value}
                     onChange={setValue}
-                    label={t('settings.secrets:value.label', { name, context: name ? undefined : 'unnamed' })}
+                    label={t('settings.vault:value.label', { name, context: name ? undefined : 'unnamed' })}
                 />
                 <Button size="sm" disabled={saving || !validName || !value}>
-                    {saving ? t('settings:save.saving') : t('settings.secrets:new.save')}
+                    {saving ? t('settings:save.saving') : t('settings.vault:new.save')}
                 </Button>
                 {onCancel && (
                     <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
-                        {t('settings.secrets:cancel')}
+                        {t('settings.vault:cancel')}
                     </Button>
                 )}
             </span>
@@ -192,7 +192,7 @@ function ReplaceValue({
     onSaved: () => void;
     onCancel: () => void;
 }) {
-    const { t } = useTranslation(['settings', 'settings.secrets']);
+    const { t } = useTranslation(['settings', 'settings.vault']);
     const failed = useFailed();
     const [value, setValue] = useState('');
     const [overlap, setOverlap] = useState(overlapDefault);
@@ -205,10 +205,10 @@ function ReplaceValue({
             overlapMinutes: overlap,
         })
             .then(() => {
-                toast.success(t('settings.secrets:replace.done', { name: secret.name }));
+                toast.success(t('settings.vault:replace.done', { name: secret.name }));
                 onSaved();
             })
-            .catch((error) => failed(error, t('settings.secrets:errors.replace')))
+            .catch((error) => failed(error, t('settings.vault:errors.replace')))
             .finally(() => {
                 setValue('');
                 setSaving(false);
@@ -217,18 +217,18 @@ function ReplaceValue({
     return (
         <form
             className="flex flex-wrap items-center gap-2"
-            aria-label={t('settings.secrets:replace.label', { name: secret.name })}
+            aria-label={t('settings.vault:replace.label', { name: secret.name })}
             onSubmit={submit}
             autoComplete="off"
         >
             <ValueInput
                 value={value}
                 onChange={setValue}
-                label={t('settings.secrets:replace.value', { name: secret.name })}
+                label={t('settings.vault:replace.value', { name: secret.name })}
             />
             <select
                 data-slot="native-select"
-                aria-label={t('settings.secrets:replace.old')}
+                aria-label={t('settings.vault:replace.old')}
                 className={`${field} w-56`}
                 value={overlap}
                 onChange={(event) => setOverlap(Number(event.target.value))}
@@ -240,28 +240,28 @@ function ReplaceValue({
                 ))}
             </select>
             <Button size="sm" disabled={saving || !value}>
-                {saving ? t('settings:save.saving') : t('settings.secrets:replace.action')}
+                {saving ? t('settings:save.saving') : t('settings.vault:replace.action')}
             </Button>
             <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
-                {t('settings.secrets:cancel')}
+                {t('settings.vault:cancel')}
             </Button>
         </form>
     );
 }
 
 const RULES = {
-    'read-spike': 'settings.secrets:flags.rule.read-spike',
-    'read-after-revoke': 'settings.secrets:flags.rule.read-after-revoke',
-    'stale-identity': 'settings.secrets:flags.rule.stale-identity',
+    'read-spike': 'settings.vault:flags.rule.read-spike',
+    'read-after-revoke': 'settings.vault:flags.rule.read-after-revoke',
+    'stale-identity': 'settings.vault:flags.rule.stale-identity',
 } as const satisfies Record<SecretFlagRule, string>;
 const EVENTS = {
-    created: 'settings.secrets:events.created',
-    replaced: 'settings.secrets:events.replaced',
-    described: 'settings.secrets:events.described',
-    deleted: 'settings.secrets:events.deleted',
-    granted: 'settings.secrets:events.granted',
-    revoked: 'settings.secrets:events.revoked',
-    'first-read': 'settings.secrets:events.first-read',
+    created: 'settings.vault:events.created',
+    replaced: 'settings.vault:events.replaced',
+    described: 'settings.vault:events.described',
+    deleted: 'settings.vault:events.deleted',
+    granted: 'settings.vault:events.granted',
+    revoked: 'settings.vault:events.revoked',
+    'first-read': 'settings.vault:events.first-read',
 } as const satisfies Record<SecretHistoryEvent['kind'], string>;
 
 /** Read flags: why each fired, with its numbers; never a value. Dismissing keeps the record. */
@@ -274,7 +274,7 @@ function ReadFlags({
     onDismissed: () => void;
     label?: string;
 }) {
-    const { t } = useTranslation(['settings.secrets']);
+    const { t } = useTranslation(['settings.vault']);
     const failed = useFailed();
     const when = useWhen();
     const [busy, setBusy] = useState(false);
@@ -282,7 +282,7 @@ function ReadFlags({
         return null;
     }
     return (
-        <ul className="grid gap-2" aria-label={label ?? t('settings.secrets:flags.label')}>
+        <ul className="grid gap-2" aria-label={label ?? t('settings.vault:flags.label')}>
             {flags.map((flag) => (
                 <li
                     key={flag.id}
@@ -293,15 +293,15 @@ function ReadFlags({
                         <ShieldAlert className="size-4 text-amber-600 dark:text-amber-400" aria-hidden />
                         <span className="font-medium">{t(RULES[flag.rule])}</span>
                         <Badge variant="outline">
-                            {t('settings.secrets:workload', { name: flag.workloadName, context: flag.kind })}
+                            {t('settings.vault:workload', { name: flag.workloadName, context: flag.kind })}
                         </Badge>
                         {flag.secretName && <code>{flag.secretName}</code>}
                         {flag.dismissedAt ? (
                             <span className="ml-auto text-xs text-muted-foreground">
                                 <Trans
                                     t={t}
-                                    i18nKey="settings.secrets:flags.dismissed"
-                                    values={{ name: flag.dismissedByName ?? t('settings.secrets:flags.anAdmin') }}
+                                    i18nKey="settings.vault:flags.dismissed"
+                                    values={{ name: flag.dismissedByName ?? t('settings.vault:flags.anAdmin') }}
                                     components={{ when: <LocalTime value={flag.dismissedAt} format={when} /> }}
                                 />
                             </span>
@@ -311,16 +311,16 @@ function ReadFlags({
                                 variant="ghost"
                                 className="ml-auto"
                                 disabled={busy}
-                                aria-label={t('settings.secrets:flags.dismissLabel', { name: flag.workloadName })}
+                                aria-label={t('settings.vault:flags.dismissLabel', { name: flag.workloadName })}
                                 onClick={() => {
                                     setBusy(true);
                                     void api(`/workspace-secrets/flags/${encodeURIComponent(flag.id)}/dismiss`, 'POST')
                                         .then(onDismissed)
-                                        .catch((error) => failed(error, t('settings.secrets:errors.dismiss')))
+                                        .catch((error) => failed(error, t('settings.vault:errors.dismiss')))
                                         .finally(() => setBusy(false));
                                 }}
                             >
-                                {t('settings.secrets:flags.dismiss')}
+                                {t('settings.vault:flags.dismiss')}
                             </Button>
                         )}
                     </div>
@@ -328,7 +328,7 @@ function ReadFlags({
                     <small className="text-xs text-muted-foreground">
                         <Trans
                             t={t}
-                            i18nKey="settings.secrets:flags.seen"
+                            i18nKey="settings.vault:flags.seen"
                             components={{
                                 first: <LocalTime value={flag.firstSeenAt} format={when} />,
                                 last: <LocalTime value={flag.lastSeenAt} format={when} />,
@@ -346,7 +346,7 @@ function ReadFlags({
  * of events, newest first, from the audit lines; names only, never a value.
  */
 function SecretHistoryPanel({ secret }: { secret: WorkspaceSecretView }) {
-    const { t } = useTranslation(['settings.secrets']);
+    const { t } = useTranslation(['settings.vault']);
     const failed = useFailed();
     const when = useWhen();
     const [history, setHistory] = useState<SecretHistory>();
@@ -361,34 +361,34 @@ function SecretHistoryPanel({ secret }: { secret: WorkspaceSecretView }) {
             setOlder([]);
             setNext(found.nextBefore);
         } catch (error) {
-            failed(error, t('settings.secrets:errors.history'));
+            failed(error, t('settings.vault:errors.history'));
         }
     }, [path, t, failed]);
     useEffect(() => {
         void load();
     }, [load]);
     if (!history) {
-        return <p className="text-xs text-muted-foreground">{t('settings.secrets:history.loading')}</p>;
+        return <p className="text-xs text-muted-foreground">{t('settings.vault:history.loading')}</p>;
     }
     const events = [...history.events, ...older];
     return (
         <div
             className="grid gap-3 rounded-md border bg-muted/30 p-3"
-            aria-label={t('settings.secrets:history.label', { name: secret.name })}
+            aria-label={t('settings.vault:history.label', { name: secret.name })}
         >
             <ReadFlags
                 flags={history.flags}
                 onDismissed={() => void load()}
-                label={t('settings.secrets:flags.labelOn', { name: secret.name })}
+                label={t('settings.vault:flags.labelOn', { name: secret.name })}
             />
             <div className="grid gap-1">
-                <h5 className="text-sm font-medium">{t('settings.secrets:history.versions')}</h5>
+                <h5 className="text-sm font-medium">{t('settings.vault:history.versions')}</h5>
                 <ul className="grid gap-0.5 text-xs text-muted-foreground">
                     {history.versions.map((version) => (
                         <li key={version.version}>
                             <Trans
                                 t={t}
-                                i18nKey="settings.secrets:history.version"
+                                i18nKey="settings.vault:history.version"
                                 values={{ version: version.version, state: version.state, name: version.setByName }}
                                 context={
                                     version.state === 'previous' && version.retireAt ? 'previousUntil' : version.state
@@ -407,28 +407,28 @@ function SecretHistoryPanel({ secret }: { secret: WorkspaceSecretView }) {
                 </ul>
             </div>
             <div className="grid gap-1">
-                <h5 className="text-sm font-medium">{t('settings.secrets:history.reads')}</h5>
+                <h5 className="text-sm font-medium">{t('settings.vault:history.reads')}</h5>
                 {history.reads.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">{t('settings.secrets:history.noReads')}</p>
+                    <p className="text-xs text-muted-foreground">{t('settings.vault:history.noReads')}</p>
                 ) : (
                     <table
                         className="w-full text-left text-xs"
-                        aria-label={t('settings.secrets:history.readsLabel', { name: secret.name })}
+                        aria-label={t('settings.vault:history.readsLabel', { name: secret.name })}
                     >
                         <thead className="text-muted-foreground">
                             <tr>
-                                <th className="font-normal">{t('settings.secrets:history.workload')}</th>
-                                <th className="font-normal">{t('settings.secrets:history.reads')}</th>
-                                <th className="font-normal">{t('settings.secrets:history.firstRead')}</th>
-                                <th className="font-normal">{t('settings.secrets:history.lastRead')}</th>
-                                <th className="font-normal">{t('settings.secrets:history.refused')}</th>
+                                <th className="font-normal">{t('settings.vault:history.workload')}</th>
+                                <th className="font-normal">{t('settings.vault:history.reads')}</th>
+                                <th className="font-normal">{t('settings.vault:history.firstRead')}</th>
+                                <th className="font-normal">{t('settings.vault:history.lastRead')}</th>
+                                <th className="font-normal">{t('settings.vault:history.refused')}</th>
                             </tr>
                         </thead>
                         <tbody>
                             {history.reads.map((read) => (
                                 <tr key={read.workload}>
                                     <td>
-                                        {t('settings.secrets:workload', {
+                                        {t('settings.vault:workload', {
                                             name: read.workloadName,
                                             context: read.kind,
                                         })}
@@ -444,7 +444,7 @@ function SecretHistoryPanel({ secret }: { secret: WorkspaceSecretView }) {
                                         {read.lastRefusedAt ? (
                                             <Trans
                                                 t={t}
-                                                i18nKey="settings.secrets:history.refusedLast"
+                                                i18nKey="settings.vault:history.refusedLast"
                                                 values={{ count: read.refused }}
                                                 components={{
                                                     when: <LocalTime value={read.lastRefusedAt} format={when} />,
@@ -461,10 +461,10 @@ function SecretHistoryPanel({ secret }: { secret: WorkspaceSecretView }) {
                 )}
             </div>
             <div className="grid gap-1">
-                <h5 className="text-sm font-medium">{t('settings.secrets:history.events')}</h5>
+                <h5 className="text-sm font-medium">{t('settings.vault:history.events')}</h5>
                 <ul
                     className="grid gap-1 text-xs"
-                    aria-label={t('settings.secrets:history.eventsLabel', { name: secret.name })}
+                    aria-label={t('settings.vault:history.eventsLabel', { name: secret.name })}
                 >
                     {events.map((event) => (
                         <li key={event.id} className="flex flex-wrap gap-x-2" data-slot="workspace-secret-event">
@@ -473,7 +473,7 @@ function SecretHistoryPanel({ secret }: { secret: WorkspaceSecretView }) {
                                 {t(EVENTS[event.kind])}
                             </Badge>
                             <span className="text-muted-foreground">
-                                {t('settings.secrets:history.event', { actor: event.actorName, detail: event.detail })}
+                                {t('settings.vault:history.event', { actor: event.actorName, detail: event.detail })}
                             </span>
                         </li>
                     ))}
@@ -491,11 +491,11 @@ function SecretHistoryPanel({ secret }: { secret: WorkspaceSecretView }) {
                                     setOlder((list) => [...list, ...page.events]);
                                     setNext(page.nextBefore);
                                 })
-                                .catch((error) => failed(error, t('settings.secrets:errors.older')))
+                                .catch((error) => failed(error, t('settings.vault:errors.older')))
                                 .finally(() => setLoading(false));
                         }}
                     >
-                        {t('settings.secrets:history.older')}
+                        {t('settings.vault:history.older')}
                     </Button>
                 )}
             </div>
@@ -514,7 +514,7 @@ function SecretRow({
     overlapDefault: number;
     reload: () => Promise<void>;
 }) {
-    const { t } = useTranslation(['settings.secrets']);
+    const { t } = useTranslation(['settings.vault']);
     const failed = useFailed();
     const when = useWhen();
     const [replacing, setReplacing] = useState(false);
@@ -543,8 +543,8 @@ function SecretRow({
                         <code className="min-w-0 font-mono text-sm font-medium break-all">{secret.name}</code>
                         <Badge variant={secret.scope === 'workspace' ? 'secondary' : 'outline'}>
                             {secret.scope === 'workspace'
-                                ? t('settings.secrets:row.workspace')
-                                : t('settings.secrets:new.only', { name: secret.appName ?? '' })}
+                                ? t('settings.vault:row.workspace')
+                                : t('settings.vault:new.only', { name: secret.appName ?? '' })}
                         </Badge>
                     </div>
                     {secret.description && (
@@ -556,19 +556,19 @@ function SecretRow({
                         {current ? (
                             <Trans
                                 t={t}
-                                i18nKey="settings.secrets:row.current"
+                                i18nKey="settings.vault:row.current"
                                 values={{ version: current.version, name: current.setByName }}
                                 components={{ when: <LocalTime value={current.setAt} format={when} /> }}
                             />
                         ) : (
-                            t('settings.secrets:row.noCurrent')
+                            t('settings.vault:row.noCurrent')
                         )}
                         {previous?.retireAt && (
                             <>
                                 {' · '}
                                 <Trans
                                     t={t}
-                                    i18nKey="settings.secrets:row.previous"
+                                    i18nKey="settings.vault:row.previous"
                                     values={{ version: previous.version }}
                                     components={{ when: <LocalTime value={previous.retireAt} format={when} /> }}
                                 />
@@ -578,12 +578,12 @@ function SecretRow({
                         {secret.lastReadAt ? (
                             <Trans
                                 t={t}
-                                i18nKey="settings.secrets:row.lastRead"
-                                values={{ name: secret.lastReadByName ?? t('settings.secrets:row.anApp') }}
+                                i18nKey="settings.vault:row.lastRead"
+                                values={{ name: secret.lastReadByName ?? t('settings.vault:row.anApp') }}
                                 components={{ when: <LocalTime value={secret.lastReadAt} format={when} /> }}
                             />
                         ) : (
-                            t('settings.secrets:row.neverRead')
+                            t('settings.vault:row.neverRead')
                         )}
                     </small>
                 </div>
@@ -592,26 +592,26 @@ function SecretRow({
                         size="sm"
                         variant="ghost"
                         aria-expanded={showHistory}
-                        aria-label={t('settings.secrets:history.label', { name: secret.name })}
+                        aria-label={t('settings.vault:history.label', { name: secret.name })}
                         onClick={() => setShowHistory((open) => !open)}
                     >
-                        <History className="size-4" aria-hidden /> {t('settings.secrets:history.open')}
+                        <History className="size-4" aria-hidden /> {t('settings.vault:history.open')}
                     </Button>
                     <Button size="sm" variant="ghost" disabled={busy} onClick={() => setReplacing(true)}>
-                        <RefreshCw className="size-4" aria-hidden /> {t('settings.secrets:replace.open')}
+                        <RefreshCw className="size-4" aria-hidden /> {t('settings.vault:replace.open')}
                     </Button>
                     <Button
                         size="sm"
                         variant="ghost"
                         disabled={busy}
-                        aria-label={t('settings.secrets:row.deleteLabel', { name: secret.name })}
+                        aria-label={t('settings.vault:row.deleteLabel', { name: secret.name })}
                         onClick={() => {
-                            if (globalThis.confirm(t('settings.secrets:row.deleteConfirm', { name: secret.name }))) {
-                                run(() => api(path, 'DELETE'), t('settings.secrets:errors.delete'));
+                            if (globalThis.confirm(t('settings.vault:row.deleteConfirm', { name: secret.name }))) {
+                                run(() => api(path, 'DELETE'), t('settings.vault:errors.delete'));
                             }
                         }}
                     >
-                        <Trash2 className="size-4" aria-hidden /> {t('settings.secrets:row.delete')}
+                        <Trash2 className="size-4" aria-hidden /> {t('settings.vault:row.delete')}
                     </Button>
                 </span>
             </div>
@@ -630,22 +630,22 @@ function SecretRow({
             {secret.scope === 'workspace' && (
                 <div
                     className="flex flex-wrap items-center gap-2"
-                    aria-label={t('settings.secrets:row.readersLabel', { name: secret.name })}
+                    aria-label={t('settings.vault:row.readersLabel', { name: secret.name })}
                 >
-                    <span className="text-muted-foreground">{t('settings.secrets:row.readBy')}</span>
+                    <span className="text-muted-foreground">{t('settings.vault:row.readBy')}</span>
                     {secret.grants.length === 0 && (
-                        <span className="text-muted-foreground">{t('settings.secrets:row.noReaders')}</span>
+                        <span className="text-muted-foreground">{t('settings.vault:row.noReaders')}</span>
                     )}
                     {secret.grants.map((grant) => (
                         <Badge key={grant.appId} variant="outline" className="gap-1">
                             {grant.appName}
                             {grant.kind === 'plugin' && (
-                                <span className="text-muted-foreground">{t('settings.secrets:plugin')}</span>
+                                <span className="text-muted-foreground">{t('settings.vault:plugin')}</span>
                             )}
                             <button
                                 type="button"
                                 className="rounded-full hover:text-destructive"
-                                aria-label={t('settings.secrets:row.revokeLabel', {
+                                aria-label={t('settings.vault:row.revokeLabel', {
                                     secret: secret.name,
                                     app: grant.appName,
                                 })}
@@ -653,7 +653,7 @@ function SecretRow({
                                 onClick={() =>
                                     run(
                                         () => api(`${path}/grants/${encodeURIComponent(grant.appId)}`, 'DELETE'),
-                                        t('settings.secrets:errors.revoke'),
+                                        t('settings.vault:errors.revoke'),
                                     )
                                 }
                             >
@@ -664,7 +664,7 @@ function SecretRow({
                     {grantable.length > 0 && (
                         <select
                             data-slot="native-select"
-                            aria-label={t('settings.secrets:row.grantLabel', { name: secret.name })}
+                            aria-label={t('settings.vault:row.grantLabel', { name: secret.name })}
                             className={`${field} w-48`}
                             value=""
                             disabled={busy}
@@ -673,15 +673,15 @@ function SecretRow({
                                 if (appId) {
                                     run(
                                         () => api(`${path}/grants/${encodeURIComponent(appId)}`, 'PUT'),
-                                        t('settings.secrets:errors.grant'),
+                                        t('settings.vault:errors.grant'),
                                     );
                                 }
                             }}
                         >
-                            <option value="">{t('settings.secrets:row.grantTo')}</option>
+                            <option value="">{t('settings.vault:row.grantTo')}</option>
                             {grantable.map((app) => (
                                 <option key={app.appId} value={app.appId}>
-                                    {t('settings.secrets:workload', { name: app.name, context: app.kind })}
+                                    {t('settings.vault:workload', { name: app.name, context: app.kind })}
                                 </option>
                             ))}
                         </select>
@@ -699,7 +699,7 @@ function SecretRow({
  * It sits in the plugin's footer, apart from secret setup (CB-377).
  */
 function RotateIdentity({ plugin }: { plugin: AppSecretNeeds }) {
-    const { t } = useTranslation(['settings.secrets']);
+    const { t } = useTranslation(['settings.vault']);
     const failed = useFailed();
     const [busy, setBusy] = useState(false);
     const id = plugin.appId.replace(/^plugin:/, '');
@@ -709,16 +709,16 @@ function RotateIdentity({ plugin }: { plugin: AppSecretNeeds }) {
             data-slot="workspace-secret-identity"
         >
             <p className="min-w-0 flex-1 basis-56 text-xs text-muted-foreground">
-                {t('settings.secrets:identity.about', { name: plugin.name })}
+                {t('settings.vault:identity.about', { name: plugin.name })}
             </p>
             <Button
                 size="sm"
                 variant="ghost"
                 className="max-sm:w-full"
                 disabled={busy}
-                aria-label={t('settings.secrets:identity.rotateLabel', { name: plugin.name })}
+                aria-label={t('settings.vault:identity.rotateLabel', { name: plugin.name })}
                 onClick={() => {
-                    if (!globalThis.confirm(t('settings.secrets:identity.confirm', { name: plugin.name }))) {
+                    if (!globalThis.confirm(t('settings.vault:identity.confirm', { name: plugin.name }))) {
                         return;
                     }
                     setBusy(true);
@@ -726,19 +726,19 @@ function RotateIdentity({ plugin }: { plugin: AppSecretNeeds }) {
                         .then((result) =>
                             toast.success(
                                 result.version
-                                    ? t('settings.secrets:identity.rotated', {
+                                    ? t('settings.vault:identity.rotated', {
                                           name: plugin.name,
                                           version: result.version,
                                           context: 'version',
                                       })
-                                    : t('settings.secrets:identity.rotated', { name: plugin.name }),
+                                    : t('settings.vault:identity.rotated', { name: plugin.name }),
                             ),
                         )
-                        .catch((error) => failed(error, t('settings.secrets:errors.rotate')))
+                        .catch((error) => failed(error, t('settings.vault:errors.rotate')))
                         .finally(() => setBusy(false));
                 }}
             >
-                <RotateCw className="size-4" aria-hidden /> {t('settings.secrets:identity.rotate')}
+                <RotateCw className="size-4" aria-hidden /> {t('settings.vault:identity.rotate')}
             </Button>
         </div>
     );
@@ -746,24 +746,24 @@ function RotateIdentity({ plugin }: { plugin: AppSecretNeeds }) {
 
 /** "Just now", "25 min ago", "3 h ago", "yesterday", "3 days ago", "on Oct 2". */
 export function useSetAgo() {
-    const { t } = useTranslation(['settings.secrets']);
+    const { t } = useTranslation(['settings.vault']);
     return (at: number, now = Date.now()) => {
         const ms = Math.max(0, now - at);
         if (ms < 60_000) {
-            return t('settings.secrets:ago.justNow');
+            return t('settings.vault:ago.justNow');
         }
         if (ms < 3_600_000) {
-            return t('settings.secrets:ago.minutes', { count: Math.floor(ms / 60_000) });
+            return t('settings.vault:ago.minutes', { count: Math.floor(ms / 60_000) });
         }
         if (ms < 86_400_000) {
-            return t('settings.secrets:ago.hours', { count: Math.floor(ms / 3_600_000) });
+            return t('settings.vault:ago.hours', { count: Math.floor(ms / 3_600_000) });
         }
         const days = Math.floor(ms / 86_400_000);
         if (days < 30) {
-            return t('settings.secrets:ago.days', { days: -days });
+            return t('settings.vault:ago.days', { days: -days });
         }
         const sameYear = new Date(at).getFullYear() === new Date(now).getFullYear();
-        return t('settings.secrets:ago.on', { at: new Date(at), context: sameYear ? undefined : 'otherYear' });
+        return t('settings.vault:ago.on', { at: new Date(at), context: sameYear ? undefined : 'otherYear' });
     };
 }
 
@@ -793,7 +793,7 @@ function DeclaredRow({
     onGrant: (secret: WorkspaceSecretView) => void;
     children?: ReactNode;
 }) {
-    const { t } = useTranslation(['settings.secrets']);
+    const { t } = useTranslation(['settings.vault']);
     const when = useWhen();
     const setAgo = useSetAgo();
     const served = declared.servedBy && secrets.find((secret) => secret.id === declared.servedBy!.id);
@@ -813,8 +813,8 @@ function DeclaredRow({
                             className={declared.required ? undefined : 'text-muted-foreground'}
                         >
                             {declared.required
-                                ? t('settings.secrets:declared.required')
-                                : t('settings.secrets:declared.optional')}
+                                ? t('settings.vault:declared.required')
+                                : t('settings.vault:declared.optional')}
                         </Badge>
                     </div>
                     {declared.description && (
@@ -831,7 +831,7 @@ function DeclaredRow({
                                 aria-hidden
                             />
                             <span className="min-w-0">
-                                <span className="font-medium">{t('settings.secrets:declared.set')}</span>
+                                <span className="font-medium">{t('settings.vault:declared.set')}</span>
                                 {current && (
                                     <>
                                         {' '}
@@ -845,7 +845,7 @@ function DeclaredRow({
                                 )}
                                 {declared.servedBy.scope === 'workspace' && (
                                     <span className="block text-muted-foreground">
-                                        {t('settings.secrets:declared.workspaceSecret')}
+                                        {t('settings.vault:declared.workspaceSecret')}
                                     </span>
                                 )}
                             </span>
@@ -857,7 +857,7 @@ function DeclaredRow({
                                 aria-hidden
                             />
                             <span className={missing ? 'font-medium text-destructive' : 'text-muted-foreground'}>
-                                {t('settings.secrets:declared.notSet')}
+                                {t('settings.vault:declared.notSet')}
                             </span>
                         </>
                     )}
@@ -869,10 +869,10 @@ function DeclaredRow({
                             variant="outline"
                             className="w-full"
                             disabled={busy || open}
-                            aria-label={t('settings.secrets:replace.label', { name: declared.name })}
+                            aria-label={t('settings.vault:replace.label', { name: declared.name })}
                             onClick={onAction}
                         >
-                            {t('settings.secrets:replace.open')}
+                            {t('settings.vault:replace.open')}
                         </Button>
                     ) : shared ? (
                         <Button
@@ -882,7 +882,7 @@ function DeclaredRow({
                             disabled={busy}
                             onClick={() => onGrant(shared)}
                         >
-                            {t('settings.secrets:declared.grantShared')}
+                            {t('settings.vault:declared.grantShared')}
                         </Button>
                     ) : declared.servedBy ? null : (
                         <Button
@@ -890,10 +890,10 @@ function DeclaredRow({
                             variant="outline"
                             className="w-full"
                             disabled={busy || open}
-                            aria-label={t('settings.secrets:declared.setValueLabel', { name: declared.name })}
+                            aria-label={t('settings.vault:declared.setValueLabel', { name: declared.name })}
                             onClick={onAction}
                         >
-                            {t('settings.secrets:declared.setValue')}
+                            {t('settings.vault:declared.setValue')}
                         </Button>
                     )}
                 </div>
@@ -919,7 +919,7 @@ function AppNeeds({
     overlapDefault: number;
     reload: () => Promise<void>;
 }) {
-    const { t } = useTranslation(['settings.secrets']);
+    const { t } = useTranslation(['settings.vault']);
     const failed = useFailed();
     const [editing, setEditing] = useState<string>();
     const [busy, setBusy] = useState(false);
@@ -934,7 +934,7 @@ function AppNeeds({
         setBusy(true);
         void api(`/workspace-secrets/${encodeURIComponent(shared.id)}/grants/${encodeURIComponent(app.appId)}`, 'PUT')
             .then(reload)
-            .catch((error) => failed(error, t('settings.secrets:errors.grant')))
+            .catch((error) => failed(error, t('settings.vault:errors.grant')))
             .finally(() => setBusy(false));
     };
     const close = () => setEditing(undefined);
@@ -946,23 +946,23 @@ function AppNeeds({
         <li className="grid gap-1 rounded-lg border px-4 py-3" data-slot="workspace-secret-app">
             <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium">{app.name}</span>
-                {app.kind === 'plugin' && <Badge variant="outline">{t('settings.secrets:app.plugin')}</Badge>}
+                {app.kind === 'plugin' && <Badge variant="outline">{t('settings.vault:app.plugin')}</Badge>}
                 {app.declared.length > 0 &&
                     (app.needsSetup.length > 0 ? (
-                        <Badge variant="destructive">{t('settings.secrets:app.needsSetup')}</Badge>
+                        <Badge variant="destructive">{t('settings.vault:app.needsSetup')}</Badge>
                     ) : (
-                        <Badge variant="secondary">{t('settings.secrets:app.ready')}</Badge>
+                        <Badge variant="secondary">{t('settings.vault:app.ready')}</Badge>
                     ))}
                 {required.length > 0 && (
                     <span className="text-xs text-muted-foreground sm:ml-auto" data-slot="workspace-secret-progress">
-                        {t('settings.secrets:app.progress', { set: requiredSet, count: required.length })}
+                        {t('settings.vault:app.progress', { set: requiredSet, count: required.length })}
                     </span>
                 )}
             </div>
             {app.declared.length === 0 ? (
-                <p className="py-2 text-xs text-muted-foreground">{t('settings.secrets:app.none')}</p>
+                <p className="py-2 text-xs text-muted-foreground">{t('settings.vault:app.none')}</p>
             ) : (
-                <ul className="divide-y" aria-label={t('settings.secrets:app.declaresLabel', { name: app.name })}>
+                <ul className="divide-y" aria-label={t('settings.vault:app.declaresLabel', { name: app.name })}>
                     {declared.map((secret) => {
                         const served =
                             secret.servedBy && secrets.find((candidate) => candidate.id === secret.servedBy!.id);
@@ -1009,7 +1009,7 @@ function AppNeeds({
  * action, not autosave, and each one is audited.
  */
 export function WorkspaceSecretsSection() {
-    const { t } = useTranslation(['settings.secrets']);
+    const { t } = useTranslation(['settings.vault']);
     const failed = useFailed();
     const [state, setState] = useState<WorkspaceSecretsState>();
     const [adding, setAdding] = useState(false);
@@ -1017,7 +1017,7 @@ export function WorkspaceSecretsSection() {
         try {
             setState(await api<WorkspaceSecretsState>('/workspace-secrets'));
         } catch (error) {
-            failed(error, t('settings.secrets:errors.load'));
+            failed(error, t('settings.vault:errors.load'));
         }
     }, [t, failed]);
     useEffect(() => {
@@ -1029,24 +1029,24 @@ export function WorkspaceSecretsSection() {
     return (
         <section className="grid gap-4" data-slot="workspace-secrets">
             <div className="grid gap-1">
-                <h3 className="font-medium">{t('settings.secrets:title')}</h3>
-                <p className="text-muted-foreground">{t('settings.secrets:intro')}</p>
+                <h3 className="font-medium">{t('settings.vault:title')}</h3>
+                <p className="text-muted-foreground">{t('settings.vault:intro')}</p>
             </div>
             {!state ? (
-                <p className="text-xs text-muted-foreground">{t('settings.secrets:loading')}</p>
+                <p className="text-xs text-muted-foreground">{t('settings.vault:loading')}</p>
             ) : (
                 <>
                     {state.flags.length > 0 && (
                         <div className="grid gap-2">
-                            <h4 className="font-medium">{t('settings.secrets:flags.title')}</h4>
-                            <p className="text-xs text-muted-foreground">{t('settings.secrets:flags.explanation')}</p>
+                            <h4 className="font-medium">{t('settings.vault:flags.title')}</h4>
+                            <p className="text-xs text-muted-foreground">{t('settings.vault:flags.explanation')}</p>
                             <ReadFlags flags={state.flags} onDismissed={() => void load()} />
                         </div>
                     )}
                     {apps.length > 0 && (
                         <div className="grid gap-2">
-                            <h4 className="font-medium">{t('settings.secrets:apps.title')}</h4>
-                            <ul className="grid gap-2" aria-label={t('settings.secrets:apps.label')}>
+                            <h4 className="font-medium">{t('settings.vault:apps.title')}</h4>
+                            <ul className="grid gap-2" aria-label={t('settings.vault:apps.label')}>
                                 {apps.map((app) => (
                                     <AppNeeds
                                         key={app.appId}
@@ -1061,8 +1061,8 @@ export function WorkspaceSecretsSection() {
                     )}
                     {plugins.length > 0 && (
                         <div className="grid gap-2">
-                            <h4 className="font-medium">{t('settings.secrets:plugins.title')}</h4>
-                            <ul className="grid gap-2" aria-label={t('settings.secrets:plugins.label')}>
+                            <h4 className="font-medium">{t('settings.vault:plugins.title')}</h4>
+                            <ul className="grid gap-2" aria-label={t('settings.vault:plugins.label')}>
                                 {plugins.map((plugin) => (
                                     <AppNeeds
                                         key={plugin.appId}
@@ -1077,10 +1077,10 @@ export function WorkspaceSecretsSection() {
                     )}
                     <div className="grid gap-2">
                         <div className="flex items-center gap-2">
-                            <h4 className="font-medium">{t('settings.secrets:all.title')}</h4>
+                            <h4 className="font-medium">{t('settings.vault:all.title')}</h4>
                             {!adding && (
                                 <Button size="sm" variant="outline" className="ml-auto" onClick={() => setAdding(true)}>
-                                    <Plus className="size-4" aria-hidden /> {t('settings.secrets:new.title')}
+                                    <Plus className="size-4" aria-hidden /> {t('settings.vault:new.title')}
                                 </Button>
                             )}
                         </div>
@@ -1096,10 +1096,10 @@ export function WorkspaceSecretsSection() {
                         )}
                         {state.secrets.length === 0 ? (
                             <p className="text-muted-foreground" data-slot="workspace-secrets-empty">
-                                {t('settings.secrets:all.empty')}
+                                {t('settings.vault:all.empty')}
                             </p>
                         ) : (
-                            <ul className="grid gap-2" aria-label={t('settings.secrets:title')}>
+                            <ul className="grid gap-2" aria-label={t('settings.vault:title')}>
                                 {state.secrets.map((secret) => (
                                     <SecretRow
                                         key={secret.id}
