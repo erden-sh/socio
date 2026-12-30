@@ -135,6 +135,7 @@ let server: {
     refresh?: () => unknown;
     /** Its rows; none by default. */
     rows?: () => unknown;
+    query?: (read: number) => unknown;
 };
 const noRows = { status: 'ok', key: [], dates: [], rows: [], total: { rows: 0, counted: 0 }, truncated: false };
 const rowsOf = (answer: unknown, version = 3) => ({ schema: 1, version, answer });
@@ -161,23 +162,25 @@ beforeEach(() => {
               })
             : path.endsWith('/explain/rows')
               ? (server.rows?.() ?? rowsOf(noRows, explainedAt))
-              : path.endsWith('/run')
-                ? body.blocks
-                    ? ((await server.refresh?.()) ?? run(130_000, body.blocks))
-                    : await server.run
-                : path.endsWith('/people/lookup')
-                  ? {
-                        schema: 1,
-                        users: Object.fromEntries(
-                            Object.entries({ 'u-bob': 'Bob', 'u-ada': 'Ada' }).map(([id, name]) => [
-                                id,
-                                { name, avatar: null, active: true },
-                            ]),
-                        ),
-                    }
-                  : path === '/api/dashboards/db1'
-                    ? server.dashboard
-                    : {};
+              : path.endsWith('/explain/query') && server.query
+                ? rowsOf(server.query(body.read), explainedAt)
+                : path.endsWith('/run')
+                  ? body.blocks
+                      ? ((await server.refresh?.()) ?? run(130_000, body.blocks))
+                      : await server.run
+                  : path.endsWith('/people/lookup')
+                    ? {
+                          schema: 1,
+                          users: Object.fromEntries(
+                              Object.entries({ 'u-bob': 'Bob', 'u-ada': 'Ada' }).map(([id, name]) => [
+                                  id,
+                                  { name, avatar: null, active: true },
+                              ]),
+                          ),
+                      }
+                    : path === '/api/dashboards/db1'
+                      ? server.dashboard
+                      : {};
         return answer instanceof Response ? answer : Response.json(answer);
     });
     host = document.createElement('div');
@@ -974,6 +977,34 @@ it('shows a ratio as what it divides, each part once, and an empty figure withou
     await open();
     await until(() => panel()!.textContent!.includes('Acme sales, table payments'), 'the data');
     expect(lines()).toEqual([]);
+});
+
+it('gets a ratio’s two queries once their tab opens, and takes them away with the access to its data', async () => {
+    const [read] = figure().reads;
+    const reads = ['Refunds', 'Sales'].map((label) => ({ ...read!, metric: label, label }));
+    server.explain = () => explained(figure({ reads, definition: read!.definition }));
+    const sql = (at: number) => `SELECT total FROM ${at ? 'sales' : 'refunds'}`;
+    server.query = (at) => ({ status: 'ok', engine: 'sqlite', steps: [{ step: 'add_up', sql: sql(at) }] });
+    const queries = () => asked.filter(({ path }) => path.endsWith('/explain/query')).map(({ body }) => body.read);
+    await page();
+    await open();
+    await until(() => lists().length === 2, 'the rows');
+    expect(queries()).toEqual([]);
+    await tab('Query');
+    await until(() => panel()!.querySelectorAll('pre').length === 2, 'both queries');
+    expect(queries()).toEqual([0, 1]);
+    const sections = [...panel()!.querySelectorAll('[role="tabpanel"] section')];
+    expect(sections.map((one) => one.querySelector('h3')!.textContent)).toEqual(['Query of Refunds', 'Query of Sales']);
+    expect(sections.map((one) => one.querySelector('pre')!.textContent)).toEqual([`${sql(0)}\n`, `${sql(1)}\n`]);
+    await tab('Rows');
+
+    const refused = { status: 'no_access' as const, source: 'payments' };
+    server.query = () => refused;
+    server.explain = () => explained(refused);
+    await tab('Query');
+    await until(() => !!panel()!.querySelector('.explain-no-access'), 'that it can’t be read');
+    expect(panel()!.querySelector('[role="tab"], pre')).toBeNull();
+    expect(panel()!.textContent).not.toMatch(/payments|SELECT/);
 });
 
 it('puts what a ratio’s part lacks under that part’s own arithmetic, with who defined it when that is someone else', async () => {

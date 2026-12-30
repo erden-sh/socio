@@ -53,6 +53,8 @@ export function Card(props: {
     kept?: Words | null;
     /** Which dates it covers, or is checked for, on a dashboard with a date range. */
     dates?: Words | null;
+    /** Whose days its balances are recorded by, where they aren't the dashboard's. */
+    zone?: Words | null;
     children: ReactNode;
 }) {
     const say = useSay();
@@ -81,6 +83,11 @@ export function Card(props: {
                 )}
             </View>
             {props.children}
+            {props.zone ? (
+                <Text variant="footnote" tone="muted" testID={`dashboard-block-${props.name}-zone`}>
+                    {say(props.zone)}
+                </Text>
+            ) : null}
             {props.dates ? (
                 <Text variant="footnote" tone="muted" testID={`dashboard-block-${props.name}-dates`}>
                     {say(props.dates)}
@@ -91,6 +98,20 @@ export function Card(props: {
                     {say(props.kept)}
                 </Text>
             ) : null}
+        </View>
+    );
+}
+
+/** From which days a balance's past figures are, and why some are missing: a line each. */
+function RecordedLines({ lines, testID }: { lines: readonly Words[]; testID: string }) {
+    const say = useSay();
+    return lines.length === 0 ? null : (
+        <View className="gap-1" testID={testID}>
+            {lines.map((line, i) => (
+                <Text key={i} variant="footnote" tone="muted">
+                    {say(line)}
+                </Text>
+            ))}
         </View>
     );
 }
@@ -113,7 +134,7 @@ function StateLine({ state, name }: { state: BlockState; name: string }) {
                 color="muted-foreground"
             />
             <Text tone="muted" className="min-w-0 flex-1">
-                {say(state.line)}
+                {[state.line, ...((state.kind === 'empty' && state.more) || [])].map((line) => say(line)).join(' ')}
             </Text>
         </View>
     );
@@ -174,7 +195,7 @@ function Tile({ tile, name, index }: { tile: TileView; name: string; index: numb
             </Text>
             {tile.empty ? (
                 <Text variant="caption1" tone="muted">
-                    {say(dashboards('tile.empty'))}
+                    {say(tile.none ?? dashboards('tile.empty'))}
                 </Text>
             ) : null}
             {tile.change === null ? null : (
@@ -192,6 +213,11 @@ function Tile({ tile, name, index }: { tile: TileView; name: string; index: numb
                     {say(tile.versus)}
                 </Text>
             )}
+            {tile.recorded.map((line, i) => (
+                <Text key={i} variant="caption1" tone="muted" testID={`dashboard-tile-${name}-${index}-recorded-${i}`}>
+                    {say(line)}
+                </Text>
+            ))}
             {tile.spark === null ? null : <Sparkline values={tile.spark} color={CHART_COLORS[scheme][0]} />}
             <View className="flex-row flex-wrap gap-1.5">
                 {tile.partial ? <Tag label={say(dashboards('block.partial'))} /> : null}
@@ -267,6 +293,11 @@ function Cell({ cell, width }: { cell: CellView; width: number }) {
             <Text variant="subheadline" className="text-right" style={cell.tone === undefined ? undefined : { color }}>
                 {say(cell.text)}
             </Text>
+            {cell.day === undefined ? null : (
+                <Text variant="caption1" tone="muted" className="text-right">
+                    {say(cell.day)}
+                </Text>
+            )}
             {cell.share === undefined ? null : (
                 <View className="h-1 w-full overflow-hidden rounded-full bg-muted">
                     <View
@@ -291,7 +322,9 @@ function Detail(props: { detail: DetailView; name: string; row: string; actions:
     if (detail.kind === 'empty') {
         return (
             <Text variant="footnote" tone="muted">
-                {say(dashboards('table.detail-empty'))}
+                {detail.lines.length === 0
+                    ? say(dashboards('table.detail-empty'))
+                    : detail.lines.map((line) => say(line)).join(' ')}
             </Text>
         );
     }
@@ -332,6 +365,7 @@ function Detail(props: { detail: DetailView; name: string; row: string; actions:
                     {say(detail.truncated)}
                 </Text>
             )}
+            <RecordedLines lines={detail.recorded} testID={`dashboard-detail-${props.name}-recorded`} />
         </View>
     );
 }
@@ -469,6 +503,7 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
                     {say(table.truncated)}
                 </Text>
             )}
+            <RecordedLines lines={table.recorded} testID={`dashboard-table-${name}-recorded`} />
         </View>
     );
 }
@@ -541,6 +576,7 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                     title={view.title}
                     description={view.description}
                     kept={view.kept}
+                    zone={view.zone}
                     dates={view.dates}
                 >
                     {view.state !== null && view.state.kind !== 'empty' ? (
@@ -562,11 +598,18 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                     description={view.description}
                     badge={view.unverified ? say(dashboards('block.unverified')) : null}
                     kept={view.kept}
+                    zone={view.zone}
                     dates={view.dates}
                 >
                     {view.state !== null ? <StateLine state={view.state} name={view.name} /> : null}
                     {view.chart === null ? null : (
-                        <DashboardChart name={view.name} type={view.type} chart={view.chart} />
+                        <>
+                            <DashboardChart name={view.name} type={view.type} chart={view.chart} />
+                            <RecordedLines
+                                lines={view.chart.recorded}
+                                testID={`dashboard-chart-${view.name}-recorded`}
+                            />
+                        </>
                     )}
                     {view.unverified && view.chart !== null ? (
                         <Text variant="footnote" tone="muted">
@@ -583,6 +626,7 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                     description={view.description}
                     badge={view.unverified ? say(dashboards('block.unverified')) : null}
                     kept={view.kept}
+                    zone={view.zone}
                     dates={view.dates}
                 >
                     {view.state !== null ? <StateLine state={view.state} name={view.name} /> : null}

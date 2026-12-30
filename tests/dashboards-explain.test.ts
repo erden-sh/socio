@@ -3,6 +3,8 @@
  * that add up to it, with what is left out; and to someone who can't read its
  * data, its words and nothing that says something of that data.
  */
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { sqliteData } from '@socio/data/open';
@@ -422,6 +424,50 @@ it('tells who can’t read the data what it means and whom to ask, and nothing o
     }
 });
 
+it('explains a metric that only a table’s rows open to, over all of them', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    await published(f, refundsMetric(f.ledger));
+    await make(f, ratioMetric());
+    await publishMetric(f, 'refund_rate', 1, 1);
+    const window = NOVEMBER;
+    for (const metric of ['refunds', 'refund_rate']) {
+        const table = {
+            ...{ type: 'table', title: 'B', label: { column: 'region', label: 'Region' } },
+            query: { metric: 'gross_sales', window, groupBy: ['region'] },
+            columns: [{ column: 'gross_sales' }],
+            detail: { query: { metric, window, bucket: 'day' } },
+        };
+        const id = await f.make(['gross_sales', metric], {}, { blocks: { b: table } });
+        const asked = { block: 'b', metric, detail: true as const };
+        // The same as of a block that shows it by itself: the figure, its rows and its statement.
+        const alone = await f.make([metric], { metric, window });
+        const own = { block: 'b', metric };
+        const told = await f.dashboards.explain('alice', id, asked);
+        expect(told.answer).toMatchObject({ status: 'ok', value: expect.any(Number) });
+        expect(told.metric).toMatchObject({ metric, meaning: expect.any(String) });
+        const timeless = (answer: unknown) => JSON.parse(JSON.stringify(answer, (key, v) => (key === 'at' ? 0 : v)));
+        for (const [one, other] of [
+            [told, await f.dashboards.explain('alice', alone, own)],
+            [await f.dashboards.explainRows('alice', id, asked), await f.dashboards.explainRows('alice', alone, own)],
+            [await f.dashboards.explainQuery('alice', id, asked), await f.dashboards.explainQuery('alice', alone, own)],
+        ]) {
+            expect(one!.answer.status).toBe('ok');
+            expect(timeless(one!.answer)).toEqual(timeless(other!.answer));
+        }
+        // Not as one of the table's own, nor the table's as one of these, nor of one row.
+        const refused = (body: object, code: string) =>
+            expect(f.dashboards.explain('alice', id, body as never)).rejects.toMatchObject({ code });
+        await refused(own, 'dashboards.no_metric');
+        await refused({ ...asked, metric: 'gross_sales' }, 'dashboards.no_metric');
+        await refused({ ...asked, row: '["North"]' }, 'dashboards.row_not_found');
+        // Someone who reads the table's data and not theirs is told what it means, and nothing of the data.
+        const others = await f.dashboards.explain('bob', id, asked);
+        expect(others.answer).toMatchObject({ status: 'no_access' });
+        expect(JSON.stringify(others)).not.toContain(f.ledger);
+    }
+});
+
 it('gives the block’s own words when there is no figure to explain', async () => {
     const f = await world();
     await published(f, flowMetric(f.sales));
@@ -680,7 +726,21 @@ async function copied(f: Awaited<ReturnType<typeof world>>, id: string, metric: 
     expect(answer).toMatchObject({ status: 'ok', engine: 'sqlite' });
     const { steps } = answer as ExplainedQuery;
     const sql = steps.map((step) => step.sql).join('\n');
-    const { rows: got } = await f.data.query({ kind: 'user', userId: 'alice' }, f.sales, sql, []);
+    const alice = { kind: 'user' as const, userId: 'alice' };
+    const { rows: got } = await f.data.query(alice, f.sales, sql, []);
+    // The same in a database of its own that holds the table and nothing of Socio's.
+    const { columns, rows } = await f.data.query(alice, f.sales, 'SELECT * FROM payments', []);
+    const plain = new DatabaseSync(':memory:');
+    plain.exec(`CREATE TABLE payments (${columns.map((name) => `"${name}"`).join(', ')})`);
+    const insert = plain.prepare(`INSERT INTO payments VALUES (${columns.map(() => '?').join(', ')})`);
+    rows.forEach((cells) => insert.run(...(cells as SQLInputValue[])));
+    expect(
+        plain
+            .prepare(sql)
+            .all()
+            .map((one) => Object.values(one)),
+    ).toEqual(got);
+    plain.close();
     return { steps, sql, values: got.flat() };
 }
 
