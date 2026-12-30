@@ -493,31 +493,35 @@ function dateProblems(
 ): SpecProblem[] {
     const { problems, problem } = collector();
     const isLevel = (read: MetricDefinition) => read.kind === 'balance';
-    const nameOf = (m: DashboardMetric | undefined) => m?.definition.metric;
+    /** Its name for the message, and its label for a screen's own words. */
+    const saidOf = (m: DashboardMetric | undefined) => m && { name: m.definition.metric, label: m.definition.label };
     /** A level's history isn't kept: each of these would need it. */
-    const noPast = (name: string, fields: ReadonlyArray<'window' | 'bucket' | 'compare'>) => {
+    const noPast = (
+        { name, label }: { name: string; label: string },
+        fields: ReadonlyArray<'window' | 'bucket' | 'compare'>,
+    ) => {
         for (const field of fields.filter((f) => query[f] !== undefined)) {
             const message = `"${name}" uses a level, known only as it is now: take "${field}" out.`;
-            problem([...path, field], 'level_now', message, { name, field });
+            problem([...path, field], 'level_now', message, { name, label, field });
         }
     };
     const levels = metrics.filter((m) => readsOf(m).every(isLevel));
-    const level = nameOf(levels[0]);
-    const over = nameOf(metrics.find((m) => readsOf(m).some(isLevel)));
+    const level = saidOf(levels[0]);
+    const over = saidOf(metrics.find((m) => readsOf(m).some(isLevel)));
     if (level !== undefined && levels.length < metrics.length) {
-        const message = `"${level}" is a level, known only as it is now, and the others are counted over dates: give it its own block.`;
-        problem([...path, 'metrics'], 'level_alone', message, { name: level });
+        const message = `"${level.name}" is a level, known only as it is now, and the others are counted over dates: give it its own block.`;
+        problem([...path, 'metrics'], 'level_alone', message, level);
     } else if (level !== undefined) {
         noPast(level, ['window', 'bucket', 'compare']);
     } else if (query.window === undefined) {
-        const name = nameOf(metrics[0])!;
+        const { name, label } = saidOf(metrics[0])!;
         const message = `Say which dates "${name}" covers: add "window", such as "this_month" or { "last_n": { "count": 90, "unit": "day" } }.`;
-        problem([...path, 'window'], 'window_needed', message, { name });
+        problem([...path, 'window'], 'window_needed', message, { name, label });
     } else if (over !== undefined) {
         noPast(over, ['bucket', 'compare']);
         if (!windowValues(def, query.window).every(endsToday)) {
-            const message = `"${over}" uses a level, known only as it is now: use dates that end today, such as "ytd", or a parameter with only such choices.`;
-            problem([...path, 'window'], 'level_window', message, { name: over });
+            const message = `"${over.name}" uses a level, known only as it is now: use dates that end today, such as "ytd", or a parameter with only such choices.`;
+            problem([...path, 'window'], 'level_window', message, over);
         }
     }
     return problems;
@@ -563,7 +567,10 @@ function fieldProblems(
         conditions(filter, [...path, 'filter']).forEach((c) => fits(c.field, c.path, 'filter_unknown', 'filtered'));
         const long = metrics?.find((m) => readsOf(m).some((def) => metricFilter(def, filter).tooLong));
         if (long) {
-            const params = { name: long.definition.metric, max: QUERY_SPEC_LIMITS.filterConditions };
+            const params = {
+                ...{ name: long.definition.metric, label: long.definition.label },
+                max: QUERY_SPEC_LIMITS.filterConditions,
+            };
             const message = `With what "${params.name}" leaves out, this filter takes more than ${params.max} conditions: use fewer.`;
             problem([...path, 'filter'], 'metric_filter_long', message, params);
         }
@@ -611,9 +618,9 @@ function figureProblems(
         block.columns.forEach(({ column, show }, i) => {
             const metric = show === 'share' ? metricOf(column) : undefined;
             if (metric && !addsUp(metric)) {
-                const { metric: of } = metric.definition;
+                const { metric: of, label } = metric.definition;
                 const message = `"${of}" doesn’t add up across rows, so a row has no share of it. Show its value instead.`;
-                problem(['blocks', name, 'columns', i, 'show'], 'share_not_additive', message, { name: of });
+                problem(['blocks', name, 'columns', i, 'show'], 'share_not_additive', message, { name: of, label });
             }
         });
     }
@@ -640,9 +647,9 @@ function figureProblems(
     const stacks = block.type === 'bar' && block.stacked !== false;
     const loose = stacks && series.length > 1 && series.find((m) => !addsUp(m));
     if (loose) {
-        const { metric: of } = loose.definition;
+        const { metric: of, label } = loose.definition;
         const message = `"${of}" doesn’t add up with others, so its bars can’t be stacked: set "stacked" to false.`;
-        problem(['blocks', name, 'stacked'], 'stack_not_additive', message, { name: of });
+        problem(['blocks', name, 'stacked'], 'stack_not_additive', message, { name: of, label });
     }
     return problems;
 }

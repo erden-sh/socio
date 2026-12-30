@@ -1,7 +1,10 @@
 // The form a dashboard is saved in when its blocks name metrics: its shape,
 // the versions it pins, and what each metric lets a block ask of it.
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
+import dashboardWords from '@socio/i18n/locales/en-US/dashboards.json' with { type: 'json' };
 import {
     checkDashboardDefinition,
     dashboardDefinitionJsonSchema,
@@ -83,7 +86,17 @@ const chart = (query: Json, type = 'line', more: Json = {}) => {
     def.blocks.sales = { type, title: 'Sales', xLabel: 'Day', query, series, ...more };
     return def;
 };
-const brief = (problems: ReadonlyArray<{ path: string; code?: string }>) => problems.map((p) => [p.path, p.code]);
+const WORDS: Record<string, string> = dashboardWords.problems;
+/** Each problem's place and code; every one of them has words in the app, with all they name. */
+const brief = (problems: ReadonlyArray<{ path: string; code?: string; params?: Record<string, unknown> }>) =>
+    problems.map(({ path, code, params }) => {
+        const words = WORDS[code!];
+        expect(words, code).toBeDefined();
+        for (const [, name] of words!.matchAll(/\{\{(\w+)/g)) {
+            expect(params, code).toHaveProperty(name!);
+        }
+        return [path, code];
+    });
 const formProblems = (def: Json) => brief(checkMetricDashboard(def).problems);
 function problemsOf(def: Json, metrics = METRICS) {
     const checked = checkMetricDashboard(def);
@@ -92,6 +105,18 @@ function problemsOf(def: Json, metrics = METRICS) {
 }
 const Q = '$.blocks.sales.query';
 const month = { window: 'this_month' };
+
+it('has words for every problem, so that nobody reads the server’s own', () => {
+    const source = readFileSync(new URL('../packages/shared/src/dashboards/metric-refs.ts', import.meta.url), 'utf8');
+    const codes = [...source.matchAll(/'([a-z]+(?:_[a-z]+)+)'/g)].map(([, code]) => code!);
+    const windows = ['this_month', 'this_quarter', 'previous_year', 'last_n'];
+    expect(codes).toContain('level_now');
+    expect([...new Set(codes)].filter((code) => !Object.hasOwn(WORDS, code) && !windows.includes(code))).toEqual([]);
+    // By its name, not as it is written in code.
+    const [now] = problemsOf(dashboard({ metric: 'open_orders', ...month }));
+    expect(now!.params).toMatchObject({ name: 'open_orders', label: open.definition.label });
+    expect(WORDS.level_now).toContain('{{label}} can only be shown as it is now');
+});
 
 describe('a dashboard that names metrics', () => {
     const full = () =>
