@@ -77,6 +77,8 @@ it('says on a tile which day its figure is from, or why there is none', () => {
     expect(why({}, { window: { ...NOVEMBER, from: '2025-01-01', to: '2025-12-31' } })).toBe(
         'Not recorded at the end of 2025.',
     );
+    const quarter = why({}, { window: { ...NOVEMBER, from: '2026-07-01', to: '2026-09-30' } });
+    expect(quarter!.replaceAll(/\s/g, ' ')).toBe('Not recorded at the end of Jul – Sep 2026.');
     expect(why({ why: 'timed_out' })).toBe('Not recorded: reading it took too long.');
     expect(why({ why: 'unit_changed' })).toBe('Not recorded: its unit changed and its owner hasn’t confirmed it.');
     expect(why({ why: 'owner_left' })).toBe('Not recorded: its owner had left.');
