@@ -8,6 +8,12 @@ import type { ViewInstance } from 'react-native';
 export const InSheet = createContext(false);
 
 /**
+ * How far a button's words grow, where it stands beside a title that stops growing (a sheet's title row,
+ * screens/route-sheet.tsx); undefined elsewhere. Its touch target stays 44 pt at least (button.tsx).
+ */
+export const ButtonTextLimit = createContext<number | undefined>(undefined);
+
+/**
  * Says which part of the sheet has just opened, so that it comes into view as the sheet's content grows;
  * the function it gives back lets go of it. Null outside a sheet.
  */
