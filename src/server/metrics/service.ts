@@ -1604,7 +1604,8 @@ export class Metrics implements MetricUsesShape {
                     archived: found.metric.archivedAt !== null,
                     reads,
                     ...(reads && (await this.unitChange(access, version)) ? { unitChanged: true as const } : {}),
-                    ...(reads ? await this.newerThan(access, found) : {}),
+                    // By its own data: the version meant may be over some they don't read.
+                    ...(await this.newerThan(access, found)),
                 };
             }),
         );

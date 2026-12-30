@@ -20,9 +20,14 @@
 # same no-network container; this wrapper only orchestrates processes.
 set -euo pipefail
 
-port=4398
+# Free loopback ports (smoke-ready.sh), so two smoke runs on one host never
+# share a server; readiness then checks that this run's processes hold them.
+# shellcheck source=.github/ci/smoke-ready.sh
+. "$(dirname "$0")/smoke-ready.sh"
+port="$(free_port)"
+model_port="$(free_port)"
+while [ "$model_port" = "$port" ]; do model_port="$(free_port)"; done
 base="http://127.0.0.1:${port}"
-model_port=4513
 model_base="http://127.0.0.1:${model_port}/v1"
 db="$(mktemp -d)/brain.sqlite"
 
@@ -57,15 +62,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Wait for the server to listen (the fake model starts at once).
-deadline=$((SECONDS + 30))
-until curl -sf "$base/api/auth/session" >/dev/null 2>&1; do
-    if [ $SECONDS -ge $deadline ]; then
-        echo 'The server did not start in time.' >&2
-        exit 1
-    fi
-    sleep 0.2
-done
+# Wait until this run's server and fake model hold their ports and the
+# server answers. Stops at once if either exits first.
+wait_ready 30 "$base/api/auth/session" "$server_pid:$port" "$model_pid:$model_port"
 
 # The model-free scenarios. Each is a separate invocation so a failure in
 # one is reported on its own and the rest still run; the loop fails at the
