@@ -224,7 +224,7 @@ export function useMoveVersions(
                         {refused.problems && (
                             <>
                                 <p className="font-medium">
-                                    {t(refused.ahead ? 'dashboards.newer:cant' : 'dashboards.newer:not-saved')}
+                                    {t(refused.ahead ? 'dashboards.newer:cant-save' : 'dashboards.newer:not-saved')}
                                 </p>
                                 {list(refused.problems)}
                             </>

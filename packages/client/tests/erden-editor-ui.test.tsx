@@ -426,6 +426,82 @@ it('checks the save that is shown, and says each outcome for what it is', async 
     expect(part('erden-check')).toBe('Couldn’t check this project: Erden doesn’t work on this server.');
 });
 
+it('brings an earlier save back as a new one, and says so', async () => {
+    store('Ada', { 'a.ttl': 'A', 'b.ttl': null, 'd.ttl': 'd' });
+    await show('/erden/p1?save=1');
+    await press('Bring this save back');
+    // Only what differs, on top of the newest: every save stays.
+    expect(sent).toEqual([{ baseRevision: 2, files: { 'a.ttl': 'a', 'b.ttl': 'b', 'd.ttl': null } }]);
+    expect(saves).toHaveLength(3);
+    expect(saves[2]!.files).toEqual(saves[0]!.files);
+    expect(router.state.location.search).toBe('');
+    expect(part('erden-back')).toMatch(/^The save of .+ is back, as a new save\.$/);
+    expect(button('Bring this save back')).toBeUndefined();
+    await act(() => router.navigate('/erden/p1?save=1'));
+    expect(part('erden-back')).toBeFalsy();
+    await press('Bring this save back');
+    expect(part('erden-earlier')).toContain('The newest save has the same files.');
+    expect(sent).toHaveLength(1);
+});
+
+it('writes over nobody’s save when it brings one back, and is for whoever may change the project', async () => {
+    store('Ada', { 'a.ttl': 'A' });
+    await show('/erden/p1?save=1');
+    arrives = () => {
+        arrives = () => {};
+        store('Alice', { 'c.ttl': 'theirs' });
+    };
+    await press('Bring this save back');
+    expect(part('erden-earlier')).toContain('Someone saved this project in the meantime.');
+    expect(saves).toHaveLength(3);
+    // They have been told: once more, it goes on top of that save too.
+    await press('Bring this save back');
+    expect(sent.at(-1)).toEqual({ baseRevision: 3, files: { 'a.ttl': 'a', 'c.ttl': 'c' } });
+    expect(saves[3]!.files).toEqual(saves[0]!.files);
+
+    for (const [may, archived] of [
+        [false, null],
+        [true, 5],
+    ] as const) {
+        [canEdit, archivedAt] = [may, archived];
+        act(() => root.render(null));
+        await show('/erden/p1?save=1');
+        expect(button('Read the newest')).toBeDefined();
+        expect(button('Bring this save back')).toBeUndefined();
+    }
+});
+
+it('says that someone saved, also when the newest save it knew has the files to bring back', async () => {
+    store('Ada', {});
+    await show('/erden/p1?save=1');
+    store('Bob', { 'a.ttl': 'theirs' });
+    await press('Bring this save back');
+    expect(part('erden-earlier')).toContain('Someone saved this project in the meantime.');
+    expect(sent).toEqual([]);
+    await press('Bring this save back');
+    expect(sent).toEqual([{ baseRevision: 3, files: { 'a.ttl': 'a' } }]);
+});
+
+it('leaves someone where they went while a save was brought back', async () => {
+    store('Ada', { 'a.ttl': 'A' });
+    await show('/erden/p1?save=1');
+    let release = hold();
+    await press('Bring this save back');
+    await act(() => router.navigate('/erden?save=1&file=b.ttl'));
+    await release();
+    expect(saves).toHaveLength(3);
+    expect(router.state.location).toMatchObject({ pathname: '/erden', search: '?save=1&file=b.ttl' });
+
+    // Another file of the same save is still that save: the newest opens at that file.
+    store('Ada', { 'a.ttl': 'A' });
+    await act(() => router.navigate('/erden/p1?save=1&file=a.ttl'));
+    release = hold();
+    await press('Bring this save back');
+    await press('b.ttl');
+    await release();
+    expect(router.state.location.search).toBe('?file=b.ttl');
+});
+
 it('offers no check of a project without a file', async () => {
     store('Ada', { 'a.ttl': null, 'b.ttl': null, 'c.ttl': null });
     await show('/erden/p1');
