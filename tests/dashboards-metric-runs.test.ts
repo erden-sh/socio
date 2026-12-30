@@ -508,6 +508,42 @@ describe('a row opened to its detail', () => {
         });
     });
 
+    it('lists only the periods with a day in the row, over a table of data too', async () => {
+        const paid = f.definitions.sales!.source as Json;
+        const count = { source: 'paid', measures: [{ name: 'total', op: 'count' }], window: NINETY };
+        const by = (bucket: string) => ({ ...count, time: { field: 'day', bucket } });
+        const byField = { ...count, time: { field: 'day' }, groupBy: [{ field: 'day', bucket: 'month' }] };
+        const sales = (bucket: string) => ({ metric: 'sales', window: NINETY, bucket });
+        const opened = async (query: Json, detail: Json) =>
+            rowsOf(await open(await f.make({ b: table(query, detail, 'day') }, { paid }), ['2025-11-01']));
+        const periods = async (query: Json, detail: Json) =>
+            (await opened(query, detail)).map(({ day, time }) => day ?? time);
+        // The week November starts in begins in October.
+        const weeks = ['2025-10-27', '2025-11-03', '2025-11-10', '2025-11-17', '2025-11-24'];
+        for (const query of [by('month'), byField]) {
+            for (const detail of [by, sales]) {
+                expect(await periods(query, detail('month'))).toEqual(['2025-11-01']);
+                expect(await periods(query, detail('week'))).toEqual(weeks);
+            }
+        }
+        // Days without a payment are in the month too, and stay.
+        const days = await opened(by('month'), by('day'));
+        expect([days.length, days[0]]).toEqual([30, { day: '2025-11-01', total: 0 }]);
+        // Beside other windows a row stands for a month of each: November stays, whichever of them has it.
+        const { window: _, ...whole } = by('month');
+        const [october, november] = [{ between: ['2025-10-01', '2025-10-31'] }, NOVEMBER];
+        for (const windows of [
+            { windows: [october, november] },
+            { windows: [november, october] },
+            { window: october, windows: [november] },
+            { window: november, windows: [october] },
+        ]) {
+            const [row, ...others] = await opened(by('month'), { ...whole, ...windows });
+            expect(others).toEqual([]);
+            expect(Object.values(row!)).toEqual(expect.arrayContaining(['2025-11-01', 5]));
+        }
+    });
+
     it('gives none of it to who can’t read one of them', async () => {
         const id = await f.make({
             b: table(

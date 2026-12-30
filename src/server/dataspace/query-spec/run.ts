@@ -746,6 +746,7 @@ export function planColumns(plan: Plan): SpecColumn[] {
                 field: f.name,
                 ...(f.currency ? { currency: f.currency } : {}),
                 ...(f.minorUnits ? { minorUnits: true } : {}),
+                ...(f.options ? { options: f.options } : {}),
             })),
             ...plan.groups
                 .filter((g) => g.name !== g.field)
@@ -756,6 +757,7 @@ export function planColumns(plan: Plan): SpecColumn[] {
                     ...(g.field ? { field: g.field } : {}),
                     ...(g.currency ? { currency: g.currency } : {}),
                     ...(g.minorUnits ? { minorUnits: true } : {}),
+                    ...(g.options ? { options: g.options } : {}),
                 })),
         ];
     }
@@ -774,6 +776,7 @@ export function planColumns(plan: Plan): SpecColumn[] {
             ...(g.field ? { field: g.field } : {}),
             ...(g.currency ? { currency: g.currency } : {}),
             ...(g.minorUnits ? { minorUnits: true } : {}),
+            ...(g.options ? { options: g.options } : {}),
         });
     }
     plan.windows.forEach((w, j) => {
