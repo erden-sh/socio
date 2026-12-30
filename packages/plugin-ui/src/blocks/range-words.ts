@@ -1,4 +1,5 @@
 import { useTranslation } from '@socio/i18n/react';
+import type { Dates } from '@socio/shared/dashboards/range';
 import type { QueryWindow } from '@socio/shared/dataset-query/spec';
 import { dateTimeFormat } from '@socio/shared/locale';
 
@@ -21,6 +22,7 @@ export function useRangeWords() {
     };
     return {
         name: (window: QueryWindow) => words('range', window),
-        within: (window: QueryWindow) => words('dates', window),
+        within: (dates: Exclude<Dates, 'range'>) =>
+            dates === 'all' || dates === 'own' ? t(`dashboards:dates.${dates}`) : words('dates', dates),
     };
 }
