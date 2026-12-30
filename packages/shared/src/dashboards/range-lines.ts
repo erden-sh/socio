@@ -1,0 +1,136 @@
+/**
+ * What a dashboard with a date range (`./range.ts`) offers and says, the
+ * same on the web and in the phone app: the ranges to choose from, a range's
+ * name, and the lines about which dates figures and checks cover. A line is
+ * a key of the web's `dashboards` namespace and its values; each app puts it
+ * into words with its own `t`.
+ */
+import type { QueryWindow } from '../dataset-query/spec.js';
+import { dateTimeFormat } from '../locale.js';
+
+import type { ReadDefinition } from './definition.js';
+import { bindingsFor, blockUnverified, type DashboardFigures } from './evaluate.js';
+import {
+    blockDates,
+    blockHasWindow,
+    checkDates,
+    guardDates,
+    quotedDates,
+    sameDates,
+    type Dates,
+    type RangeParam,
+} from './range.js';
+import type { ParamValues } from './resolve.js';
+
+export interface RangeLine {
+    /** `dashboards:<key>`. */
+    readonly key: string;
+    readonly values?: Readonly<Record<string, string | number | RangeLine | readonly (string | RangeLine)[]>>;
+}
+/** A line, or a text that needs no words, such as two dates. */
+export type RangeText = string | RangeLine;
+
+const line = (key: string, values?: RangeLine['values']): RangeLine =>
+    values ? { key: `dashboards:${key}`, values } : { key: `dashboards:${key}` };
+
+const last = (count: number): QueryWindow => ({ last_n: { count, unit: 'day' } });
+/** The ranges offered: up to today, then finished ones. */
+const RANGES: readonly (readonly QueryWindow[])[] = [
+    [last(7), last(30), last(90), 'this_month', 'ytd', 'trailing_12_months'],
+    ['previous_month', 'previous_year'],
+];
+
+/** The ranges to choose from, in groups: the usual ones, then the author's default and the one in use when they are neither. */
+export function rangeChoices(param: RangeParam, value: QueryWindow): readonly (readonly QueryWindow[])[] {
+    const usual = RANGES.flat();
+    const extra = [param.default, value].filter(
+        (window, i, all) =>
+            !(typeof window === 'object' && 'between' in window) &&
+            !usual.some((one) => sameDates(one, window)) &&
+            all.findIndex((one) => sameDates(one, window)) === i,
+    );
+    return extra.length ? [...RANGES, extra] : RANGES;
+}
+
+const days = dateTimeFormat({ dateStyle: 'medium', timeZone: 'UTC' });
+/** Two days as one stretch: "Nov 30 – Dec 29, 2026". */
+export const daysText = (from: string, to: string) =>
+    days.formatRange(Date.parse(`${from}T00:00:00Z`), Date.parse(`${to}T00:00:00Z`));
+
+function windowText(within: 'range' | 'dates', window: QueryWindow): RangeText {
+    if (typeof window === 'string') {
+        return line(`${within}.${window}`);
+    }
+    return 'between' in window
+        ? daysText(...window.between)
+        : line(`${within}.last-${window.last_n.unit}`, { count: window.last_n.count });
+}
+
+/** A range's name on its own: "Last 30 days". */
+export const rangeName = (window: QueryWindow): RangeText => windowText('range', window);
+/** Dates within a sentence: "the last 30 days", "all dates". */
+export const datesText = (dates: Exclude<Dates, 'range'>): RangeText =>
+    dates === 'all' || dates === 'own' ? line(`dates.${dates}`) : windowText('dates', dates);
+
+/** While another range loads: which one the figures are still for. */
+export const rangeStillLine = (shown: QueryWindow): RangeLine => line('range.still', { dates: datesText(shown) });
+
+/** After a range couldn't be loaded (`busy`: too much was asked for at once): which one the figures are for, and since when. */
+export const rangeFailedLine = (
+    { wanted, busy }: { readonly wanted: QueryWindow; readonly busy: boolean },
+    shown: QueryWindow,
+    since: string,
+): RangeLine =>
+    line(busy ? 'range.failed-busy' : 'range.failed', { wanted: datesText(wanted), shown: datesText(shown), since });
+
+const ownLine = (dates: Exclude<Dates, 'range'>): RangeLine =>
+    dates === 'all' || dates === 'own'
+        ? line(`dates.block-${dates}`)
+        : line('dates.block', { dates: datesText(dates) });
+
+/**
+ * The line under a block of a dashboard with a date range: the dates it
+ * covers, or the figures its text quotes, when they don't follow the range;
+ * else for which dates its figures are checked, so a check over other dates
+ * never reads as one of these. `metrics`: the metrics each block shows; one
+ * without a window is a level, which has no dates to say.
+ */
+export function blockDatesLine(
+    def: ReadDefinition,
+    name: string,
+    params: ParamValues,
+    figures: DashboardFigures,
+    metrics: Readonly<Record<string, readonly string[]>> = {},
+): RangeLine | undefined {
+    const block = Object.hasOwn(def.blocks, name) ? def.blocks[name] : undefined;
+    const dateless = (of: string) => Object.hasOwn(metrics, of) && !blockHasWindow(def, of);
+    if (!block || block.type === 'unsupported') {
+        return undefined;
+    }
+    if ('markdown' in block) {
+        const refs = Object.keys(bindingsFor(block.markdown ?? '', figures));
+        const dates = quotedDates(def, refs, params, dateless);
+        return dates === 'mixed' ? line('dates.block-mixed') : dates && ownLine(dates);
+    }
+    if (!figures.results[name] || dateless(name)) {
+        return undefined;
+    }
+    const dates = blockDates(def, name, params);
+    if (dates !== undefined && dates !== 'range') {
+        return ownLine(dates);
+    }
+    const guards = guardDates(def, name, params);
+    // A check that isn't passing already marks the block.
+    if (!guards || blockUnverified(block, figures)) {
+        return undefined;
+    }
+    const others = guards.flatMap((one) => (one === 'range' ? [] : [datesText(one)]));
+    return others.length ? line('dates.checked-for', { dates: others }) : line('dates.checked');
+}
+
+/** In a list of checks: the dates the one named covers, when they aren't the range's. */
+export function checkDatesLine(def: ReadDefinition, name: string, params: ParamValues): RangeLine | undefined {
+    const check = def.checks?.find((one) => one.name === name);
+    const dates = check && checkDates(def, check, params);
+    return dates === undefined || dates === 'range' ? undefined : line('dates.check', { dates: datesText(dates) });
+}

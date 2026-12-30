@@ -15,7 +15,8 @@ import { lastValueFrom, toArray } from 'rxjs';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import type { DotTurn } from '@socio/foundation/turns/turn';
-import { checkDashboardDefinition } from '@socio/shared/dashboards/definition';
+import { checkDashboardDefinition, readDashboardDefinition } from '@socio/shared/dashboards/definition';
+import { blockDates, checksOtherDates, rangeParam } from '@socio/shared/dashboards/range';
 
 import { DEFAULT_MOCK_USERS } from '../src/server/auth/config.js';
 import { LegacyModuleContext } from '../src/server/composition/base.js';
@@ -188,6 +189,8 @@ it('validates and runs every dashboard and query example of the reference', asyn
     const dashboards = dashboardExamples(f.dataset);
     expect(dashboards.map((d) => d.title)).toEqual(['Net sales', 'Listing changes']);
     for (const definition of dashboards) {
+        // Each starts with the dashboard's date range, in the shape the page takes as one.
+        expect(rangeParam(readDashboardDefinition(definition)!), String(definition.title)).toBeDefined();
         expect(checkDashboardDefinition(definition), String(definition.title)).toMatchObject({ ok: true });
         expect(await f.call('validate_dashboard', { definition }), String(definition.title)).toMatchObject({
             ok: true,
@@ -314,6 +317,99 @@ it('builds the dashboard of a request from the article’s example, and the pers
         [out.create.dashboard.id, 'Listing changes', 'draft'],
     ]);
     expect((await f.dashboards.list('bob')).dashboards).toEqual([]);
+});
+
+it('gives a dashboard a date range by the article’s recipe, and the person switches it', async () => {
+    const f = await fixture();
+    // The recipe's dashboard as it was: the same blocks over fixed dates, a check, no parameters.
+    const before = structuredClone(exampleTitled(f.dataset, 'Listing changes')) as Record<string, any>; // oxlint-disable-line typescript/no-explicit-any -- edited by path
+    delete before.parameters;
+    before.blocks.per_month.query.window = 'trailing_12_months';
+    before.blocks.top_categories.query.window = 'trailing_12_months';
+    before.blocks.top_categories.unverifiedWhen = ['has_category'];
+    before.checks = [
+        {
+            name: 'has_category',
+            label: 'Every change has a category',
+            count: {
+                source: 'changes',
+                where: { field: 'category', op: 'is_empty' },
+                time: { field: 'changed_on' },
+                window: 'trailing_12_months',
+                expect: 'zero',
+            },
+        },
+    ];
+    const { dashboard } = await f.call('create_dashboard', { definition: before });
+    // The patch as the article prints it, only the dashboard's id its own.
+    const recipe = jsonBlocks(f.dataset).find((block) => JSON.stringify(block.patch)?.includes('"/parameters"'))!;
+    const recipePath = `${PATH}/examples/date-range`;
+    vi.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(toolCall('read_docs', { path: recipePath }, 'docs'))
+        .mockResolvedValueOnce(toolCall('read_dashboard', { id: dashboard.id }, 'read'))
+        .mockResolvedValueOnce(toolCall('preview_dashboard', { id: dashboard.id }, 'preview'))
+        .mockResolvedValueOnce(toolCall('update_dashboard', { ...recipe, id: dashboard.id }, 'update'))
+        .mockResolvedValueOnce(completion({ role: 'assistant', content: 'Listing changes has a date range now.' }));
+    const agent = new DotAgent(f.store, f.workspace, f.config, f.dot.id, false, undefined, {
+        extensions: f.platform.dotExtensions,
+    });
+    const was = await f.dashboards.run('alice', dashboard.id, {});
+    const input: RunAgentInput = {
+        threadId: 'thread',
+        runId: 'run-range',
+        state: {},
+        context: [],
+        messages: [{ id: 'user', role: 'user', content: 'Give this dashboard a date range.' }],
+        tools: [],
+        forwardedProps: {},
+    };
+    const events = await lastValueFrom(agent.run(input).pipe(toArray()));
+    expect(events.map((e) => e.type)).not.toContain(EventType.RUN_ERROR);
+    const out = Object.fromEntries(
+        events
+            .filter((e) => e.type === EventType.TOOL_CALL_RESULT)
+            .map((e) => {
+                const r = e as unknown as { toolCallId: string; content: string };
+                return [r.toolCallId, JSON.parse(r.content)];
+            }),
+    );
+    expect(out.docs).toMatchObject({ outcome: 'found', section: 'examples/date-range' });
+    // One read has the rules the recipe sorts by, not only the steps.
+    for (const rule of [
+        "A comparison. `windows` can't follow",
+        'Leave a check with `"onFail": "block"` on its own dates',
+    ]) {
+        expect(out.docs.markdown).toContain(rule);
+    }
+    expect(out.update.dashboard).toMatchObject({ id: dashboard.id, status: 'draft', version: 2 });
+
+    // The person opens it: it has the control, and its default leaves every figure as it was.
+    const saved = readDashboardDefinition(
+        (await f.dashboards.read('alice', dashboard.id)).answer.dashboard.definition,
+    )!;
+    expect(rangeParam(saved)).toMatchObject({ default: 'trailing_12_months' });
+    const rows = (run: typeof was, name: string) => {
+        const answer = run.blocks[name]!;
+        return answer.status === 'ok' ? answer.result.rows : answer.status;
+    };
+    const check = (run: typeof was) => run.checks.find((one) => one.name === 'has_category')!;
+    const opened = await f.dashboards.run('alice', dashboard.id, {});
+    for (const name of Object.keys(saved.blocks)) {
+        expect(rows(opened, name), name).toEqual(rows(was, name));
+    }
+    expect(check(opened)).toMatchObject({ status: 'fail', unmatched: 1 });
+
+    // They switch to last month, whose one change is in Photos: what follows moves, the comparison doesn't.
+    const lastMonth = { between: [month(-1, 1), month(0, 0)] as [string, string] };
+    const switched = await f.dashboards.run('alice', dashboard.id, { params: { range: lastMonth } });
+    expect(rows(switched, 'top_categories')).toMatchObject([{ values: { category: 'Photos', changes: 1 } }]);
+    expect(rows(switched, 'per_month')).toMatchObject([{ values: { changes: 1 } }]);
+    expect(rows(switched, 'this_month')).toEqual(rows(was, 'this_month'));
+    expect(check(switched)).toMatchObject({ status: 'pass', unmatched: 0 });
+    // And the page says which one kept its dates.
+    expect(blockDates(saved, 'this_month', switched.params)).toBe('this_month');
+    expect(blockDates(saved, 'top_categories', switched.params)).toBe('range');
+    expect(checksOtherDates(saved, ['has_category'], switched.params)).toBe(false);
 });
 
 it('sends a socio on a small window to the short reference, then a section of the long one', async () => {

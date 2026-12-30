@@ -238,9 +238,8 @@ export interface DashboardListItem extends DashboardSummary {
     outline?: DashboardOutlineRow[];
     /**
      * The datasets its sources read, by id, each once, at most
-     * `DASHBOARD_LIMITS.sources`. Only ids: a client names the ones the
-     * person reads from its own list of datasets, so a list never names a
-     * dataset the person can't read.
+     * `DASHBOARD_LIMITS.sources`: only those the person reads. Only ids: a
+     * client names them from its own list of datasets.
      */
     datasets?: string[];
 }
@@ -288,9 +287,24 @@ export interface DashboardMetricsInfo {
 export interface DashboardResponse {
     schema: typeof DASHBOARDS_SCHEMA;
     /** The stored definition; read it with `readDashboardDefinition`. */
-    dashboard: DashboardSummary & { definition: unknown; metrics?: DashboardMetricsInfo };
+    dashboard: DashboardSummary & {
+        definition: unknown;
+        metrics?: DashboardMetricsInfo;
+        /**
+         * The blocks whose query stands in for one over data the person couldn't read
+         * when this was answered, and `<block>.detail` for a table whose rows alone open to
+         * some. A run that has figures for one (`unlockedSince`) means that has changed: read it again.
+         */
+        locked?: string[];
+    };
     state: DashboardState | null;
 }
+
+/** Whether a run has figures for a block the dashboard was answered without: its own query isn't here to draw them by. */
+export const unlockedSince = (
+    { locked = [] }: Pick<DashboardResponse['dashboard'], 'locked'>,
+    blocks: Readonly<Record<string, BlockAnswer>>,
+): boolean => locked.some((name) => Object.hasOwn(blocks, name) && blocks[name]!.status === 'ok');
 
 export const createDashboardBody = z
     .object({

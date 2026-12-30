@@ -104,6 +104,8 @@ export interface RecordedOf {
     earlier?: boolean;
     /** The label of the field it is split by. */
     split?: string;
+    /** Only its groups by `split` are missing: the whole is there. */
+    groupsOnly?: boolean;
     /** Named where the note isn't of all that is shown: months or years; and columns, groups or other dates. */
     periods?: (string | RecordedText)[];
     others?: (string | RecordedText)[];
@@ -111,10 +113,14 @@ export interface RecordedOf {
 
 /** Why there is no figure. */
 export function notSampledText({ never, why, since, last }: NotSampled, of: RecordedOf): RecordedText {
-    const { today, range, earlier, split, periods = [], others = [] } = of;
+    const { today, range, earlier, split, others = [] } = of;
+    const by = !!of.groupsOnly && split !== undefined;
+    const period = range && periodName(range, today);
+    const periods = of.periods?.length ? of.periods : by && period ? [period] : [];
     /** `key`, in its form that names what it is of. */
     const naming = (key: string) =>
-        text(`${key}${others.length ? '-for' : ''}${periods.length ? '-in' : ''}`, {
+        text(`${key}${by ? '-by' : ''}${others.length ? '-for' : ''}${periods.length ? '-in' : ''}`, {
+            ...(by ? { split, count: others.length } : {}),
             ...(periods.length ? { periods } : {}),
             ...(others.length ? { others } : {}),
         });
@@ -135,13 +141,12 @@ export function notSampledText({ never, why, since, last }: NotSampled, of: Reco
         if (since) {
             return text('since', { day: recordedDay(since, today) });
         }
-        if (periods.length || others.length) {
+        if (by || periods.length || others.length) {
             return naming('end');
         }
         if (earlier && !range) {
             return text('end-earlier');
         }
-        const period = range && periodName(range, today);
         return range && range.from === range.to
             ? text('that-day')
             : period
@@ -201,6 +206,7 @@ export interface RecordedNotes {
 
 /** A place for a figure, with what is known of its dates. */
 interface RecordedCell {
+    column: string;
     /** Its column's label, and its line's number: the rows', then the total's. */
     label: string;
     line: number;
@@ -212,10 +218,19 @@ interface RecordedCell {
 }
 type Missing = RecordedCell & { note: NotSampled };
 
+/** Whether the figures add up to the whole: whole numbers exactly, others but for what adding them rounds. */
+function addUpTo(figures: readonly number[], whole: number): boolean {
+    const sum = figures.reduce((all, one) => all + one, 0);
+    if ([...figures, sum, whole].every(Number.isSafeInteger)) {
+        return sum === whole;
+    }
+    return Math.abs(sum - whole) <= 1e-12 * figures.reduce((all, one) => all + Math.abs(one), Math.abs(whole));
+}
+
 /** The notes under a chart or a table: each reason once, with the columns and rows it is of where it isn't all of them. */
 export function recordedNotes(
     result: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'today'> &
-        Partial<Pick<SpecResult, 'totalsRecorded' | 'ungrouped' | 'window' | 'windows'>>,
+        Partial<Pick<SpecResult, 'totalsRecorded' | 'ungrouped' | 'window' | 'windows' | 'truncated'>>,
     shown: {
         columns: readonly RecordedColumn[];
         rowName: (row: SpecRow, index: number) => string;
@@ -240,18 +255,25 @@ export function recordedNotes(
         const named = (dates: ClosedRange) => periodName(dates) ?? (before === undefined ? undefined : daysText(dates));
         const row = rows[line];
         if (!row || !bucket || time === undefined) {
-            return { label, line, before, range: all, period: before !== undefined && all ? named(all) : undefined };
+            return {
+                column,
+                label,
+                line,
+                before,
+                range: all,
+                period: before !== undefined && all ? named(all) : undefined,
+            };
         }
         const start = before === undefined ? row.values[time] : row.earlierStep;
         if (typeof start !== 'string') {
-            return { label, line, before };
+            return { column, label, line, before };
         }
         const step = { from: start.slice(0, 10), to: bucketEnd(start.slice(0, 10), bucket) };
         const range = {
             from: all && step.from < all.from ? all.from : step.from,
             to: all && step.to > all.to ? all.to : step.to,
         };
-        return { label, line, before, range, period: named(step) };
+        return { column, label, line, before, range, period: named(step) };
     };
     /** The line's name, unless the cell's own dates say more: a step's earlier one isn't of the step. */
     const lineOf = ({ line, before, period }: RecordedCell) =>
@@ -314,7 +336,7 @@ export function recordedNotes(
     }
 
     /** A cause's cells, by the columns that lack the same lines: so it never names a cell it isn't of. */
-    const causes = new Map<string, { cells: Missing[]; lasts: Set<string | undefined> }>();
+    const causes = new Map<string, { cells: Missing[]; lasts: Set<string | undefined>; groupsOnly: boolean }>();
     for (const one of columns) {
         const { before } = cellOf(one, totalLine);
         const own = new Map<string, Missing[]>();
@@ -331,16 +353,22 @@ export function recordedNotes(
             // The total is empty as the last of its rows is: named only when it is alone in that.
             const some = all.length ? all : inRows.length ? inRows : cells;
             const lines = all.length ? 'all' : some.map(({ line }) => line);
-            const key = JSON.stringify([cause, some[0]!.before ?? null, lines]);
+            // Every group is missing and the whole is there: a column that lacks both says so apart.
+            const groupsOnly =
+                time === undefined &&
+                rows.length > 0 &&
+                (all.length > 0 || new Set(inRows.map(({ line }) => line)).size === rows.length) &&
+                some.every(({ column }) => typeof totals?.[column] === 'number');
+            const key = JSON.stringify([cause, some[0]!.before ?? null, lines, groupsOnly]);
             const known = causes.get(key) ?? { cells: [], lasts: new Set() };
             if (!known.cells.some(({ label }) => label === one.label)) {
                 // A total that isn't named is meant too: a last day has to be its own as well.
                 const lasts = new Set([...known.lasts, ...cells.map(({ note }) => note.last)]);
-                causes.set(key, { cells: [...known.cells, ...some], lasts });
+                causes.set(key, { cells: [...known.cells, ...some], lasts, groupsOnly });
             }
         }
     }
-    const reasons = [...causes.values()].map(({ cells, lasts }) => {
+    const reasons = [...causes.values()].map(({ cells, lasts, groupsOnly }) => {
         const { before, range, note } = cells[0]!;
         const lines = new Set(cells.map(({ line }) => line));
         const all = whole.has(cells[0]!) || !rows.length || (lines.size === rows.length && !lines.has(totalLine));
@@ -352,6 +380,7 @@ export function recordedNotes(
             ...(lines.size === 1 && range ? { range } : {}),
             ...(split === undefined ? {} : { split }),
             ...(before === undefined ? {} : { earlier: true }),
+            ...(groupsOnly ? { groupsOnly } : {}),
             periods: named((before === undefined ? partly : cells).flatMap(({ period }) => period ?? [])),
             others: named([
                 ...(of.size < labels.size ? of : []),
@@ -359,6 +388,35 @@ export function recordedNotes(
             ]),
         });
     });
+    /** The columns whose rows, of another day than their total, don't add up to it, where they otherwise would. */
+    const apart = columns.filter(({ column, dated }) => {
+        const whole = totals?.[column];
+        const adds = result.columns.some((one) => one.name === column && one.adds);
+        if (
+            total === undefined ||
+            dated === false ||
+            time !== undefined ||
+            result.truncated ||
+            !adds ||
+            typeof whole !== 'number'
+        ) {
+            return false;
+        }
+        const own = rows.flatMap(({ values, recorded }) => {
+            const value = values[column];
+            return typeof value === 'number' ? [{ value, day: sampledOn(recorded, column) }] : [];
+        });
+        return (
+            // Of a row without a figure nobody knows what it would add.
+            own.length === rows.length &&
+            own.some(({ day }) => day !== sampledOn(result.totalsRecorded, column)) &&
+            !addUpTo(
+                own.map(({ value }) => value),
+                whole,
+            )
+        );
+    });
+    const apartFrom = new Set(apart.map(({ label }) => label));
     const dated = [...days.values()].flatMap((said) => said ?? []);
     const oneDay = days.size === 1 && dated.length === 1;
     const listed = (key: 'on-list' | 'uses-list') => {
@@ -373,6 +431,11 @@ export function recordedNotes(
             ...(oneDay ? dated : [...small].map((key) => text(key))),
             ...listed('on-list'),
             ...listed('uses-list'),
+            ...(!apartFrom.size
+                ? []
+                : apartFrom.size === labels.size
+                  ? [text('total-day')]
+                  : [text('total-day-for', { others: named([...apartFrom]) })]),
             ...reasons,
         ],
     };

@@ -137,9 +137,9 @@ it('answers each failure with its code, and a source the viewer can’t read as 
     const failures: Array<[unknown, unknown]> = [
         [
             new DataError('No such dataset.', 404, 'dataspace.dataset_not_found'),
-            { status: 'no_access', source: 'orders' },
+            { status: 'no_access', source: 'Totals' },
         ],
-        [new DataError('Not yours.', 403, 'dataspace.forbidden'), { status: 'no_access', source: 'orders' }],
+        [new DataError('Not yours.', 403, 'dataspace.forbidden'), { status: 'no_access', source: 'Totals' }],
         [
             new DataError('Too many.', 429, 'dataspace.query_rate_limited'),
             { status: 'error', code: 'dataspace.query_rate_limited', message: 'Too many.' },

@@ -45,7 +45,7 @@ export const SWITCH_COMBINATIONS = 64;
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const isParam = (v: unknown): v is { $param: string } =>
     isObject(v) && Object.keys(v).length === 1 && typeof v.$param === 'string';
-const isSwitch = (v: unknown): v is { $switch: string; cases: Record<string, unknown> } =>
+export const isSwitch = (v: unknown): v is { $switch: string; cases: Record<string, unknown> } =>
     isObject(v) && '$switch' in v;
 
 /** Each parameter's default. */
@@ -302,7 +302,7 @@ export function blockSource(
 }
 
 /** The parameters a query reads, by its switches and its `$param` slots. */
-function usedParams(node: unknown, out = new Set<string>()): Set<string> {
+export function usedParams(node: unknown, out = new Set<string>()): Set<string> {
     if (Array.isArray(node)) {
         node.forEach((item) => usedParams(item, out));
     } else if (isObject(node)) {
