@@ -127,6 +127,7 @@ export const ROUTE_COPY: Readonly<Record<DashboardRouteCode, Words>> = {
     [DASHBOARD_ROUTE_CODES.noDetail]: dashboards('route.no-detail'),
     [DASHBOARD_ROUTE_CODES.noMetric]: dashboards('route.no-metric'),
     [DASHBOARD_ROUTE_CODES.rowNotFound]: dashboards('route.row-not-found'),
+    [DASHBOARD_ROUTE_CODES.drawnTooLongAgo]: dashboards('route.drawn-too-long-ago'),
 };
 
 /** Every block error in words. */

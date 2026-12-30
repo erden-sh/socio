@@ -16,7 +16,7 @@ import type { RowBehind, RowsBehind } from '../metrics/rows-behind.js';
 import type { NotSampled } from '../metrics/samples.js';
 import type { AmountUnit, MetricUnit } from '../metrics/units.js';
 
-import type { BlockAnswer } from './api.js';
+import { type BlockAnswer, drawnAt } from './api.js';
 import { dashboardName, type DASHBOARDS_SCHEMA } from './definition.js';
 import { paramValues } from './params.js';
 
@@ -27,6 +27,7 @@ export const dashboardExplainBody = z
         metric: dashboardName,
         /** One row of a table or column of a chart, by its key (`tableRowKey`); everything the block shows without it. */
         row: z.string().min(1).max(4_096).optional(),
+        at: drawnAt.optional(),
         /** What a table's rows open to instead, over all of them: for a metric only they show (`DashboardMetricsInfo.details`). */
         detail: z.literal(true).optional(),
         /** As the page runs with them. */
