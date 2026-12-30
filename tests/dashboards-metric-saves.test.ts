@@ -99,6 +99,12 @@ const plain = (dataset: string) =>
         { sources: { pay: { dataset, table: 'payments' } } },
     );
 
+/** A sentence without its name or number would show the placeholder. */
+function worded({ code, params = {} }: { code?: string; params?: Json }) {
+    for (const [, name] of (WORDS[code!] ?? '').matchAll(/\{\{(\w+)/g)) {
+        expect(params, code).toHaveProperty(name!);
+    }
+}
 /** What a refused save lists. */
 const refused = async (work: Promise<unknown>) => {
     const error = (await work.then(
@@ -106,12 +112,7 @@ const refused = async (work: Promise<unknown>) => {
         (e: unknown) => e,
     )) as { code?: string; extra?: { problems?: Array<{ path: string; code?: string; message: string }> } };
     expect(error.code).toBe('dashboards.invalid');
-    for (const { code, params = {} } of error.extra!.problems! as Array<{ code?: string; params?: Json }>) {
-        // A sentence without its name or number would show the placeholder.
-        for (const [, name] of (WORDS[code!] ?? '').matchAll(/\{\{(\w+)/g)) {
-            expect(params, code).toHaveProperty(name!);
-        }
-    }
+    error.extra!.problems!.forEach(worded);
     return error.extra!.problems!;
 };
 const codes = async (work: Promise<unknown>) => (await refused(work)).map((p) => `${p.path} ${p.code}`);
@@ -989,6 +990,139 @@ describe('where others see it', () => {
             expect(await statuses()).toEqual(all('draft'));
         });
 
+        it('says what is wrong with a draft whose table changed since, and to save it again where nothing is', async () => {
+            const { f, review } = await drafted();
+            const declare = (kind: string, revision: number, settings: Json = {}) =>
+                f.declare(f.ledger, 'amount_cents', { kind, settings }, revision);
+            const found = async () => {
+                const { problems = [] } = await review();
+                problems.forEach(worded);
+                return problems.map(({ path, code, params }) => ({ path, code, params }));
+            };
+            await declare('number', 1);
+            expect(await found()).toEqual([
+                {
+                    path: '$.metrics.refund_rate',
+                    code: 'part_unfit',
+                    params: { name: 'refunds', label: 'Refund rate' },
+                },
+                {
+                    path: '$.metrics.refunds',
+                    code: 'basis_not_money',
+                    params: { label: 'Refunds' },
+                },
+            ]);
+            // Euros now, beside the other part's dollars.
+            await declare('currency', 2, { currency: 'EUR', minorUnits: true });
+            expect(await found()).toMatchObject([{ path: '$.metrics.refund_rate', code: 'ratio_currencies' }]);
+            // Alone, euros are as good as dollars, but not what was saved.
+            const alone = await create(f, plain(f.sales));
+            await declare('currency', 3, { currency: 'USD', minorUnits: true });
+            const { dashboard: refundsOnly } = await update(f, alone, over('refunds'));
+            await declare('currency', 4, { currency: 'EUR', minorUnits: true });
+            expect((await f.dashboards.review('alice', refundsOnly.id)).problems).toMatchObject([
+                { path: '$.metrics.refunds', code: 'metric_draft_unit_changed', params: { label: 'Refunds' } },
+            ]);
+        });
+
+        it('still says what is wrong when one of its metrics can’t be asked about', async () => {
+            const euros = { kind: 'currency', settings: { currency: 'EUR', minorUnits: true } };
+            const both = dashboard(
+                {
+                    one: tiles({ ...month, metric: 'refunds' }, 'refunds'),
+                    two: tiles({ ...month, metric: 'gross_sales' }, 'gross_sales'),
+                },
+                { metrics: { refunds: { version: 1 }, gross_sales: { version: 1 } } },
+            );
+            const world = async (publishes: boolean, who = 'alice') => {
+                const f = await fixture();
+                await (publishes ? published : make)(f, flow(f.sales));
+                await f.share(f.ledger);
+                await make(f, refunds(f.ledger), who);
+                const { dashboard: made } = await create(f, both, who);
+                await f.declare(f.ledger, 'amount_cents', { kind: 'number', settings: {} }, 1);
+                const found = async () => {
+                    const { problems = [] } = await f.dashboards.review(who, made.id);
+                    problems.forEach(worded);
+                    return problems.map(({ path, code }) => `${path} ${code}`);
+                };
+                return { f, found };
+            };
+            // A draft that is archived, beside one whose table changed.
+            const archived = await world(false);
+            await archived.f.service.archive('alice', 'gross_sales', { baseRevision: 1 });
+            expect(await archived.found()).toEqual([
+                '$.metrics.gross_sales metric_archived',
+                '$.metrics.refunds basis_not_money',
+            ]);
+            // A published one whose data they can't read any more.
+            const unread = await world(true, 'bob');
+            await unread.f.share(unread.f.sales, false);
+            expect(await unread.found()).toEqual([
+                '$.metrics.gross_sales metric_unread',
+                '$.metrics.refunds basis_not_money',
+            ]);
+            // A ratio's part, archived, and its unit changed too.
+            const { f, id } = await drafted();
+            await f.service.archive('alice', 'refunds', { baseRevision: 1 });
+            await f.declare(f.ledger, 'amount_cents', euros, 1);
+            const { problems } = await f.dashboards.review('alice', id);
+            expect(problems).toMatchObject([{ path: '$.metrics.refund_rate' }]);
+        });
+
+        it('says which metric it is when its date isn’t one any more, though its unit is the same', async () => {
+            const f = await fixture();
+            // A text column that someone declared to hold dates, and later doesn't.
+            await f.declare(f.sales, 'id', { kind: 'date', settings: {} });
+            await make(f, flow(f.sales, 'gross_sales', { time: { field: 'id' } }));
+            const { dashboard: made } = await create(f, sales());
+            await f.declare(f.sales, 'id', { kind: 'text', settings: {} }, 1);
+            const { problems = [] } = await f.dashboards.review('alice', made.id);
+            problems.forEach(worded);
+            expect(problems).toMatchObject([
+                { path: '$.metrics.gross_sales', code: 'time_unfit', params: { label: 'Gross sales' } },
+            ]);
+        });
+
+        it('hides nothing of one metric behind what is said of another, in a table, its detail or one query', async () => {
+            /** Two metrics whose dates stop being dates: `gross_sales` published, `refunds` a draft. */
+            const found = async (blocks: Json, broken: { draft?: true; live?: true }) => {
+                const f = await fixture();
+                for (const id of [f.sales, f.ledger]) {
+                    await f.declare(id, 'id', { kind: 'date', settings: {} });
+                }
+                const time = { field: 'id' };
+                await published(f, flow(f.sales, 'gross_sales', { time }));
+                await make(f, { ...refunds(f.ledger), time });
+                const board = dashboard(blocks, { metrics: { gross_sales: { version: 1 }, refunds: { version: 1 } } });
+                const { dashboard: made } = await create(f, board);
+                for (const id of [...(broken.live ? [f.sales] : []), ...(broken.draft ? [f.ledger] : [])]) {
+                    await f.declare(id, 'id', { kind: 'text', settings: {} }, 1);
+                }
+                const { problems = [] } = await f.dashboards.review('alice', made.id);
+                problems.forEach(worded);
+                return problems.map(({ path, code }) => (code ? `${path} ${code}` : path));
+            };
+            const window = 'this_month';
+            const table = (metric: string, detail: string) => ({
+                ...{ type: 'table', title: 'By region' },
+                query: { metric, window, groupBy: ['region'] },
+                label: { column: 'region', label: 'Region' },
+                columns: [{ column: metric }],
+                detail: { query: { metric: detail, window, bucket: 'month' } },
+            });
+            const draft = '$.metrics.refunds time_unfit';
+            // A sound table, and a broken draft in its detail: once, by name.
+            expect(await found({ one: table('gross_sales', 'refunds') }, { draft: true })).toEqual([draft]);
+            // Both broken: the published one has only what its query says.
+            expect(await found({ one: table('refunds', 'gross_sales') }, { draft: true, live: true })).toEqual([
+                '$.blocks.one.detail.query.metric',
+                draft,
+            ]);
+            const together = { one: tiles({ metrics: ['gross_sales', 'refunds'], window }, 'gross_sales') };
+            expect(await found(together, { draft: true, live: true })).toEqual(['$.blocks.one.query.metrics', draft]);
+        });
+
         it('publishes nothing that Erden refuses or is too busy to check', async () => {
             const { f, review, publish, statuses } = await drafted();
             const seen = await review();
@@ -999,7 +1133,7 @@ describe('where others see it', () => {
                 problems: [{ metric: 'refunds', path: '$.value', code: 'erden_x', message: 'Not so.' }],
             });
             expect(await refused(publish(seen.review))).toMatchObject([
-                { path: '$.metrics.refunds', message: 'Not so.' },
+                { path: '$.metrics.refunds', message: 'Not so.', params: { label: 'Refunds' } },
             ]);
             expect(await statuses()).toEqual(all('draft'));
             // Without Erden, Socio's own checks stand.

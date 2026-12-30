@@ -62,6 +62,9 @@ export type MetricSave =
 export const sameMetrics = (a: readonly SavedMetric[] = [], b: readonly SavedMetric[] = []): boolean =>
     a.length === b.length && a.every((one) => isAmong(b, one));
 
+/** The code of a draft whose columns say another unit than when it was saved, or none. */
+export const DRAFT_UNIT_CHANGED = 'metric_draft_unit_changed';
+
 /** The problems of a `repick` of names that aren't of a lost metric. */
 export const notLost = (names: readonly string[] = []): SpecProblem[] =>
     [...new Set(names)].map((name) => {
@@ -121,7 +124,7 @@ export async function checkMetricSave(
             problems.push(coded(at, 'metric_unit_changed', message, named));
         } else if (fresh && is.unitChanged) {
             const message = `The unit of "${metric}" changed since it was saved: save the draft again.`;
-            problems.push(coded(at, 'metric_draft_unit_changed', message, named));
+            problems.push(coded(at, DRAFT_UNIT_CHANGED, message, named));
         } else if (live && !live.drafts && !is.standing.published) {
             const message = `"${metric}" is still a draft, and others see this dashboard. Publish the metric first, or return the dashboard to draft.`;
             problems.push(coded(at, 'metric_draft', message, named));
