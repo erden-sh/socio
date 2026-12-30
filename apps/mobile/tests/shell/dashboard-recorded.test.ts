@@ -107,7 +107,7 @@ function read(name: keyof typeof BLOCKS, result: SpecResult, detail?: { row: str
         words: { ...words, checked: 'Checked', unchecked: 'Not checked', yes: 'Yes', no: 'No' },
     }).find((one) => one.name === name) as BlockView;
     let renderer!: ReturnType<typeof create>;
-    const actions = { toggleRow: () => {}, retryRow: () => {}, openWeb: () => {} };
+    const actions = { toggleRow: () => {}, retryRow: () => {}, openWeb: () => {}, explain: () => {} };
     act(() => {
         renderer = create(h(DashboardBlock, { view, actions }));
     });

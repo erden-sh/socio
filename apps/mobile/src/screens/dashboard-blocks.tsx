@@ -4,7 +4,7 @@ import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 import type { CheckStatus } from '@socio/shared/dashboards/blocks';
 
 import { useSay } from '../i18n/use-t';
-import { dashboards, type Words } from '../i18n/words';
+import { dashboards, type Line, webBlocks, type Words } from '../i18n/words';
 import { CHART_COLORS, STATUS_COLORS } from '../shell/dashboard-chart';
 import {
     type BlockState,
@@ -34,6 +34,8 @@ export interface BlockActions {
     readonly toggleRow: (block: string, row: string) => void;
     readonly retryRow: (block: string, row: string) => void;
     readonly openWeb: () => void;
+    /** Opens how the figure `metric` of a block is worked out. */
+    readonly explain: (block: string, metric: string) => void;
 }
 
 /** A status's ink and tint, the web's `--status-*`. */
@@ -116,7 +118,9 @@ function RecordedLines({ lines, testID }: { lines: readonly Words[]; testID: str
     );
 }
 
-function StateLine({ state, name }: { state: BlockState; name: string }) {
+/** Why a block has no figures. Someone who can't read its data can still ask what it would show and who to ask. */
+function StateLine({ state, view, actions }: { state: BlockState; view: BlockView; actions: BlockActions }) {
+    const { name, explains } = view;
     const say = useSay();
     if (state.kind === 'loading') {
         return (
@@ -126,7 +130,7 @@ function StateLine({ state, name }: { state: BlockState; name: string }) {
             </View>
         );
     }
-    return (
+    const line = (
         <View className="flex-row items-start gap-2" testID={`dashboard-block-${name}-${state.kind}`}>
             <AppSymbol
                 name={state.kind === 'no-access' ? 'lock' : state.kind === 'error' ? 'circle-alert' : 'info'}
@@ -136,6 +140,20 @@ function StateLine({ state, name }: { state: BlockState; name: string }) {
             <Text tone="muted" className="min-w-0 flex-1">
                 {[state.line, ...((state.kind === 'empty' && state.more) || [])].map((line) => say(line)).join(' ')}
             </Text>
+        </View>
+    );
+    return state.kind !== 'no-access' || explains.length === 0 ? (
+        line
+    ) : (
+        <View className="items-start gap-2">
+            {line}
+            <Button
+                variant="secondary"
+                icon="calculator"
+                label={say(webBlocks('explain.title'))}
+                onPress={() => actions.explain(name, explains[0]!)}
+                testID={`dashboard-block-${name}-explain`}
+            />
         </View>
     );
 }
@@ -174,22 +192,51 @@ function Change({ change }: { change: ChangeView }) {
     );
 }
 
-function Tile({ tile, name, index }: { tile: TileView; name: string; index: number }) {
+/** All a tile says, as one line for a screen reader: a button takes the place of what is in it. */
+function tileSpoken(tile: TileView, say: (line: Line) => string): string {
+    return [
+        tile.label,
+        ...(tile.empty ? [tile.none ?? dashboards('tile.empty')] : [tile.value]),
+        ...(tile.change === null
+            ? []
+            : [
+                  `${say(dashboards('tile.direction', { context: tile.change.direction }))} ${say(tile.change.text)}`,
+                  ...(tile.previous === null ? [] : [tile.previous]),
+              ]),
+        ...(tile.versus === null ? [] : [tile.versus]),
+        ...tile.recorded,
+        ...(tile.partial ? [dashboards('block.partial')] : []),
+        ...(tile.unverified ? [dashboards('block.unverified')] : []),
+        ...(tile.warning ? [dashboards('block.warning')] : []),
+    ]
+        .map(say)
+        .join(', ');
+}
+
+/** One big number. A tap on one that comes from a metric, which its small mark says, opens how it is worked out. */
+function Tile(props: { tile: TileView; name: string; index: number; explain: (metric: string) => void }) {
     const say = useSay();
     const scheme = useScheme();
     const warn = useStatusColors('unknown');
-    return (
-        <View
-            testID={`dashboard-tile-${name}-${index}`}
-            className={cx(
-                'min-w-36 flex-1 gap-1 rounded-lg border p-3',
-                tile.highlight ? 'border-primary' : 'border-border',
-            )}
-            style={tile.warning ? { borderColor: warn.ink, backgroundColor: warn.tint } : undefined}
-        >
-            <Text variant="footnote" tone="muted" numberOfLines={2}>
-                {tile.label}
-            </Text>
+    const { tile, name, index } = props;
+    const metric = tile.explain;
+    const look = {
+        testID: `dashboard-tile-${name}-${index}`,
+        className: cx(
+            'min-w-36 flex-1 gap-1 rounded-lg border p-3',
+            tile.highlight ? 'border-primary' : 'border-border',
+            metric === null ? undefined : 'active:opacity-70',
+        ),
+        style: tile.warning ? { borderColor: warn.ink, backgroundColor: warn.tint } : undefined,
+    };
+    const inside = (
+        <>
+            <View className="flex-row items-start gap-2">
+                <Text variant="footnote" tone="muted" numberOfLines={2} className="min-w-0 flex-1">
+                    {tile.label}
+                </Text>
+                {metric === null ? null : <AppSymbol name="calculator" size={14} color="muted-foreground" />}
+            </View>
             <Text variant="title2" weight="bold" testID={`dashboard-tile-${name}-${index}-value`}>
                 {tile.empty ? '—' : tile.value}
             </Text>
@@ -224,7 +271,20 @@ function Tile({ tile, name, index }: { tile: TileView; name: string; index: numb
                 {tile.unverified ? <Tag label={say(dashboards('block.unverified'))} /> : null}
                 {tile.warning ? <Tag label={say(dashboards('block.warning'))} color={warn.ink} /> : null}
             </View>
-        </View>
+        </>
+    );
+    return metric === null ? (
+        <View {...look}>{inside}</View>
+    ) : (
+        <Pressable
+            {...look}
+            accessibilityRole="button"
+            accessibilityLabel={tileSpoken(tile, say)}
+            accessibilityHint={say(dashboards('tile.explains'))}
+            onPress={() => props.explain(metric)}
+        >
+            {inside}
+        </Pressable>
     );
 }
 
@@ -580,11 +640,17 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                     dates={view.dates}
                 >
                     {view.state !== null && view.state.kind !== 'empty' ? (
-                        <StateLine state={view.state} name={view.name} />
+                        <StateLine state={view.state} view={view} actions={actions} />
                     ) : (
                         <View className="flex-row flex-wrap gap-2">
                             {view.tiles.map((tile, index) => (
-                                <Tile key={index} tile={tile} name={view.name} index={index} />
+                                <Tile
+                                    key={index}
+                                    tile={tile}
+                                    name={view.name}
+                                    index={index}
+                                    explain={(metric) => actions.explain(view.name, metric)}
+                                />
                             ))}
                         </View>
                     )}
@@ -601,7 +667,7 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                     zone={view.zone}
                     dates={view.dates}
                 >
-                    {view.state !== null ? <StateLine state={view.state} name={view.name} /> : null}
+                    {view.state !== null ? <StateLine state={view.state} view={view} actions={actions} /> : null}
                     {view.chart === null ? null : (
                         <>
                             <DashboardChart name={view.name} type={view.type} chart={view.chart} />
@@ -629,7 +695,7 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                     zone={view.zone}
                     dates={view.dates}
                 >
-                    {view.state !== null ? <StateLine state={view.state} name={view.name} /> : null}
+                    {view.state !== null ? <StateLine state={view.state} view={view} actions={actions} /> : null}
                     {view.table === null ? null : <Table table={view.table} name={view.name} actions={actions} />}
                 </Card>
             );
@@ -642,7 +708,7 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                     kept={view.kept}
                     dates={view.dates}
                 >
-                    {view.state !== null ? <StateLine state={view.state} name={view.name} /> : null}
+                    {view.state !== null ? <StateLine state={view.state} view={view} actions={actions} /> : null}
                     {view.checked === null ? null : (
                         <Text variant="footnote" tone="muted">
                             {say(view.checked)}
@@ -681,7 +747,7 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                     dates={view.dates}
                 >
                     {view.state !== null ? (
-                        <StateLine state={view.state} name={view.name} />
+                        <StateLine state={view.state} view={view} actions={actions} />
                     ) : (
                         <StatusPill status={view.status} label={say(view.pill)} name={view.name} />
                     )}

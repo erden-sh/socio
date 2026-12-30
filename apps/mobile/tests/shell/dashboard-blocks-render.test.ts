@@ -104,7 +104,7 @@ const run: DashboardRunResponse = {
     },
 };
 
-const actions = { toggleRow: () => {}, retryRow: () => {}, openWeb: () => {} };
+const actions = { toggleRow: () => {}, retryRow: () => {}, openWeb: () => {}, explain: () => {} };
 
 const rendered: ReactTestRenderer[] = [];
 afterEach(() => {
