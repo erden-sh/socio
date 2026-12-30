@@ -75,6 +75,7 @@ import { engineBusy, type DataReader, type DataSpecsShape, type RanStatement } f
 
 import { levelBlock, readLevel, type BlockDates, type LevelBlock, type LevelSource } from './level-reads.js';
 import type { MetricRun, MetricRuns, NotRun } from './metric-reads.js';
+import { newestDay, newestOf, newestRowQuery, readsWithout } from './newest-row.js';
 
 /**
  * How long a run takes at most, all its queries together: what isn't read by
@@ -1080,9 +1081,16 @@ export class DashboardRuns {
 
         const blocks: Record<string, BlockAnswer> = {};
         let next = 0;
-        for (const { for: names, reads, plan, reading, notRun } of queries) {
+        const merged = queries.map(({ reads, plan, reading, notRun }) => {
             const mine = answers.slice(next, (next += reads.length));
-            const answer = notRun ?? (plan ? mergedAnswer(plan, mine, reading?.earlier, reading?.choices()) : mine[0]!);
+            return notRun ?? (plan ? mergedAnswer(plan, mine, reading?.earlier, reading?.choices()) : mine[0]!);
+        });
+        const told = await this.withNewest(
+            merged.map((answer, i) => ({ answer, plan: queries[i]!.plan })),
+            (query, free) => this.query(who, def, query, values, ctx, options, {}, free),
+        );
+        for (const [i, { for: names, notRun }] of queries.entries()) {
+            const answer = told[i]!;
             for (const name of names) {
                 blocks[name] = notRun ? answer : untold(answer, def.blocks[name]?.title);
             }
@@ -1095,6 +1103,43 @@ export class DashboardRuns {
             return this.checkResult(check, mine, options.at);
         });
         return { blocks, checks: results };
+    }
+
+    /**
+     * The answers, and in those with figures that have no rows in their dates, the day of the newest
+     * row before (`SpecResult.newest`). Read as the person asking; one that can't be read isn't told of.
+     */
+    private async withNewest(
+        asked: ReadonlyArray<{ answer: Answer; plan: MetricPlan | undefined }>,
+        ask: (query: SourceQuery, free: () => void) => Promise<Answer>,
+    ): Promise<Answer[]> {
+        const jobs = asked.flatMap(({ answer, plan }, i) =>
+            answer.status === 'ok' && plan
+                ? readsWithout(plan, answer.result).flatMap((read) => {
+                      const query = newestRowQuery(plan.reads[read]!, answer.result.window!.to);
+                      return query ? [{ i, read, query }] : [];
+                  })
+                : [],
+        );
+        if (!jobs.length) {
+            return asked.map(({ answer }) => answer);
+        }
+        const days = await pooled(jobs, (job, free) => ask(job.query, free));
+        return asked.map(({ answer, plan }, i) => {
+            if (answer.status !== 'ok' || !plan) {
+                return answer;
+            }
+            const found = new Map(
+                jobs.flatMap((job, n) => {
+                    const day = days[n]!;
+                    return job.i === i && day.status === 'ok' && !day.result.truncated
+                        ? [[job.read, newestDay(day.result)] as const]
+                        : [];
+                }),
+            );
+            const newest = newestOf(plan, answer.result, found);
+            return Object.keys(newest).length ? { ...answer, result: { ...answer.result, newest } } : answer;
+        });
     }
 
     private checkResult(
