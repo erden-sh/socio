@@ -97,7 +97,8 @@ function byName(words: readonly ErdenWord[]) {
     }
     return places;
 }
-const keyOf = (word: ErdenWord) => calledOf(word).text.trim().replace(/\s+/g, ' ').toLowerCase();
+/** An accent may be part of its letter or follow it, and reads the same. */
+const keyOf = (word: ErdenWord) => calledOf(word).text.trim().replace(/\s+/g, ' ').toLowerCase().normalize('NFC');
 
 function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFile: (file?: string) => To }) {
     const { t } = useTranslation(['erden']);

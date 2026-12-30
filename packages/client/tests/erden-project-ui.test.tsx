@@ -165,6 +165,8 @@ it('leads from a word to the others that are called the same, and back', async (
         word('customer', undefined, 'shops.ttl'),
         word('Pen', 'pen', 'shops.ttl'),
         ...Array.from({ length: 7 }, (_, i) => word(`Order${i}`, 'order', i ? 'orders.ttl' : 'shops.ttl')),
+        word('Cafe', 'CAFÉ', 'sales.ttl'),
+        word('cafe\u0301', undefined, 'shops.ttl'),
     ];
     words = () => Response.json({ revision: 3, words: { ...WORDS, words: all } });
     await show('/erden/p1');
@@ -180,11 +182,21 @@ it('leads from a word to the others that are called the same, and back', async (
     expect(said(3)).toEqual([]);
     expect(said(5)[1]).toBe('Others called “order” in this file: Order2, Order3, Order4, Order5 and 1 more');
     expect(said(4)).toEqual(['Others called “order” in orders.ttl: Order1, Order2, Order3, Order4, Order5 and 1 more']);
-    const at = () => [...host.querySelectorAll('[data-slot="erden-word"]')].indexOf(document.activeElement!);
-    await press('ShopCustomer');
-    expect(at()).toBe(1);
-    await press('Another “customer” is defined in shops.ttl');
-    expect(at()).toBe(2);
+    /** Follows a link of the word at `from`, and says which word that leads to. */
+    const follow = async (from: number, name: string) => {
+        const all = [...host.querySelectorAll('[data-slot="erden-word"]')];
+        const link = [...all[from]!.querySelectorAll('a')].find(({ textContent }) => textContent === name);
+        await act(async () => link!.click());
+        return all.indexOf(document.activeElement!);
+    };
+    expect(await follow(0, 'ShopCustomer')).toBe(1);
+    expect(await follow(1, 'Customer')).toBe(0);
+    expect(await follow(0, 'Another “customer” is defined in shops.ttl')).toBe(2);
+    expect(await follow(2, 'Customer')).toBe(0);
+    expect(await follow(2, 'ShopCustomer')).toBe(1);
+    // An accent of its own, and one that is part of its letter; by a short name too.
+    expect(await follow(11, 'Another “CAFÉ” is defined in shops.ttl')).toBe(12);
+    expect(await follow(12, 'Another “cafe\u0301” is defined in sales.ttl')).toBe(11);
 });
 
 it('leads from a word to the broader one, to where else it is defined and to the files', async () => {
