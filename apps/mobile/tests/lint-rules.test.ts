@@ -66,6 +66,11 @@ const HERMES: [string, RegExp | null][] = [
         /Hermes does not implement Intl\.supportedValuesOf\. .*typeof/,
     ],
     ['const has = typeof Intl.supportedValuesOf === "function";', null],
+    [
+        'const text = format.formatRange(from, to);',
+        /Hermes does not implement Intl\.DateTimeFormat#formatRange\. .*daysText/,
+    ],
+    ['const parts = format.formatRangeToParts(from, to);', /Hermes does not implement .*#formatRangeToParts/],
     ['const copy = structuredClone(value);', /Hermes does not implement structuredClone\. .*JSON/],
     ['const copy = globalThis.structuredClone(value);', /Hermes does not implement structuredClone/],
     [
