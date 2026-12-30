@@ -231,7 +231,12 @@ function HomeLists() {
         );
     });
     const opensPage =
-        spaceKept !== null || pageKept !== null || pageScreenKept || dashboardKept !== null || issueKept !== null;
+        spaceKept !== null ||
+        pageKept !== null ||
+        pageScreenKept ||
+        dashboardKept !== null ||
+        erdenKept !== null ||
+        issueKept !== null;
     useFirstFrameWithData('Home', chatKept === null && !opensPage && socios.length + chatRows.length > 0);
     const sections = homeSections({ socios, chats: chatRows, state, collapsed });
     const { data: invites } = useLiveQuery({ query: (q) => q.from({ invite: collections.roomInvites }) });

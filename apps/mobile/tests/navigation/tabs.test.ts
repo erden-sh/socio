@@ -424,6 +424,9 @@ describe("Home opening the kept last screen, on React Navigation's routers", () 
         expect(restoreErdenProjectAction(null, true)).toBeNull();
         expect(read('screens/home.tsx')).toContain('restoreErdenProjectAction(erdenKept, navigation.isFocused())');
         expect(read('platform/active-scope.ts')).toContain('await preloadKeptErdenProject(scope');
+        // The project's first frame is the one timed, not Home's.
+        expect(read('screens/home.tsx')).toMatch(/const opensPage =[^;]*erdenKept !== null/);
+        expect(read('screens/erden-project.tsx')).toContain("useFirstFrameWithData('ErdenProject', ");
     });
 
     it('opens a kept page in the Spaces tab, over its list, only while Home is focused (CB-459)', () => {

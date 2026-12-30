@@ -21,7 +21,7 @@ import { MENU_TAKES_TAP } from '../shell/native-menu';
 import { Text, usePullToRefresh } from '../ui';
 import { EmptyState, useWayBack } from '../ui/empty-state';
 
-import { type Copy, CopyLine, useErdenCopy, WithErden } from './erden-parts';
+import { type Copy, CopyLine, together, useErdenCopy, WithErden } from './erden-parts';
 import { WordsRowView } from './erden-words';
 import { useOpenLink } from './open-link';
 import { StatusBanners, useRememberScreen } from './shell-parts';
@@ -111,11 +111,17 @@ function Words({ project, copy }: { project: ErdenProject; copy: Copy<ErdenProje
     const reduceMotion = useReducedMotion();
     const { id, revision } = project;
     const read = useErdenCopy(`${revision}/${language}`, (copies) => copies.words(id, revision, language));
-    // The last words stay up while a newer save's are read, so the page keeps its place.
-    const [shown, setShown] = useState(read.value);
-    if (read.value !== null && read.value !== shown) {
-        setShown(read.value);
+    // The last words stay up while a newer save's are read, so the page keeps its place, with when they
+    // were read themselves.
+    const [last, setLast] = useState(read);
+    if (read.value !== null && (read.value !== last.value || read.fetchedAt !== last.fetchedAt)) {
+        setLast(read);
     }
+    const shown = read.value ?? last.value;
+    const status =
+        shown === null
+            ? copy
+            : together(copy, read.value === null ? { ...last, failed: read.failed || read.gone, gone: false } : read);
     const refreshControl = usePullToRefresh(async () => {
         await Promise.all([copy.again(), read.again()]);
     });
@@ -160,15 +166,13 @@ function Words({ project, copy }: { project: ErdenProject; copy: Copy<ErdenProje
                 ListHeaderComponent={
                     <View className="gap-4 pb-4">
                         <StatusBanners />
-                        <CopyLine copy={copy} failed="project.failed" testID="erden-project" />
+                        <CopyLine copy={status} failed="project.failed" testID="erden-project" />
                         {project.archivedAt === null ? null : (
                             <Text variant="footnote" tone="muted" testID="erden-project-archived">
                                 {projectRow(say, project).line}
                             </Text>
                         )}
-                        {read.fetchedAt === null ? (
-                            <CopyLine copy={read} failed="words.failed" testID="erden-words" />
-                        ) : null}
+                        {shown === null ? <CopyLine copy={read} failed="words.failed" testID="erden-words" /> : null}
                         {words === null ? <Text testID="erden-words-too-long">{say(TOO_LONG)}</Text> : null}
                         {words === undefined && !read.failed && !read.gone ? (
                             <Text tone="muted" testID="erden-words-loading">

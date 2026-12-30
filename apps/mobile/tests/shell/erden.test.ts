@@ -38,7 +38,8 @@ describe('a project’s words as rows', () => {
 
     it('leads to another word called the same with the whole line, and to several each by its short name', () => {
         const [one] = rowsOf([customer(), customer({ file: 'web.ttl', name: 'WebCustomer' })]);
-        expect(others(one!)).toEqual([[{ text: 'Another “customer” is defined in web.ttl', word: 1 }]]);
+        expect(plain(others(one!)[0]!)).toBe('Another “customer” is defined in web.ttl');
+        expect(others(one!)[0]!.every(({ word: to }) => to === 1)).toBe(true);
         const [first] = rowsOf([customer(), ...['A', 'B', 'C', 'D', 'E', 'F'].map((name) => customer({ name }))]);
         const [line] = others(first!);
         expect(plain(line!)).toBe('Others called “customer” in this file: A, B, C, D, E and 1 more');

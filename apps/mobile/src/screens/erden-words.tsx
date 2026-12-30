@@ -3,9 +3,9 @@ import { Pressable, View } from 'react-native';
 
 import type { ErdenText } from '@socio/shared/erden/api';
 
-import { useSay } from '../i18n/use-t';
+import { useLanguage, useSay } from '../i18n/use-t';
 import { erden, erdenPhone } from '../i18n/words';
-import { type Piece, plain, type WordRow, type WordsRow } from '../shell/erden';
+import { mixed, type Piece, plain, type WordRow, type WordsRow } from '../shell/erden';
 import { Text, type TextProps } from '../ui';
 import { cx } from '../ui/cx';
 
@@ -20,11 +20,45 @@ const Said = ({ of: { text, lang }, ...props }: { of: ErdenText } & TextProps) =
     </Text>
 );
 
-/** A line that may lead to other words: all of it when there is one, else each word in it. */
+/**
+ * A line that may lead to other words: all of it when there is one, else each word in it. With words in
+ * another language, each piece is an element of its own, so that a screen reader says it in its language.
+ */
 function Linked({ pieces, goTo }: { pieces: readonly Piece[]; goTo: (word: number) => void }) {
     const say = useSay();
-    const links = pieces.flatMap(({ word }) => (word === undefined ? [] : [word]));
+    const language = useLanguage();
+    const links = [...new Set(pieces.flatMap(({ word }) => (word === undefined ? [] : [word])))];
     const [first] = links;
+    if (mixed(pieces, language)) {
+        return (
+            <View className="flex-row flex-wrap">
+                {pieces.map(({ text: said, lang, word }, index) => {
+                    // The spaces at its ends, which a text of its own would lose.
+                    const shown = said.replaceAll(/^ | $/g, '\u00a0');
+                    return word === undefined ? (
+                        // oxlint-disable-next-line react/no-array-index-key -- the words of a save never change
+                        <Said key={index} of={{ text: shown, lang }} variant="footnote" tone="muted" />
+                    ) : (
+                        <Pressable
+                            // oxlint-disable-next-line react/no-array-index-key -- the words of a save never change
+                            key={index}
+                            accessibilityRole="link"
+                            accessibilityLabel={said}
+                            accessibilityLanguage={lang}
+                            accessibilityHint={say(erdenPhone('project.go-to'))}
+                            onPress={() => goTo(word)}
+                            hitSlop={{ top: 13, bottom: 13 }}
+                            className="active:bg-accent"
+                        >
+                            <Text variant="footnote" tone="primary" className="underline">
+                                {shown}
+                            </Text>
+                        </Pressable>
+                    );
+                })}
+            </View>
+        );
+    }
     const text = (
         <Text variant="footnote" tone="muted">
             {pieces.map(({ text: said, word }, index) =>

@@ -303,6 +303,53 @@ describe('a project', () => {
         expect(byId('erden-word-0')).toHaveLength(1);
     });
 
+    it('says when the words shown were read, not only the project', () => {
+        const words = read(said(WORDS));
+        copies = { project: () => held({ value: project(), fetchedAt: READ_AT + 864e5 }), words: () => words };
+        openProject();
+        expect(textOf(byId('erden-project-updated')[0]!)).toMatch(/^Updated Dec 30/);
+        act(() => words.becomes({ failed: true }));
+        expect(textOf(byId('erden-project-offline')[0]!)).toMatch(/^Offline\. Updated Dec 30/);
+        act(() => renderer!.unmount());
+
+        // A newer save whose words couldn't be read: the last ones stay, with their own time.
+        const now = read(project());
+        const newer = held<ErdenProjectWords>();
+        const last = read(said(WORDS));
+        copies = { project: () => now, words: (_: string, revision: number) => (revision === 3 ? last : newer) };
+        openProject();
+        act(() => now.becomes({ value: project({ revision: 4 }), fetchedAt: READ_AT + 864e5 }));
+        expect(textOf(byId('erden-project-updated')[0]!)).toMatch(/^Updated Dec 30/);
+        act(() => newer.becomes({ failed: true }));
+        expect(textOf(byId('erden-project-offline')[0]!)).toMatch(/^Offline\. Updated Dec 30/);
+        expect(byId('erden-word-1')).toHaveLength(1);
+    });
+
+    it('reads a line with words in another language a piece at a time, each in its own', async () => {
+        const [customer, active] = WORDS.words;
+        const spanish = { ...customer!, label: { text: 'cliente', lang: 'es' } };
+        const words = [
+            spanish,
+            { ...spanish, file: 'web.ttl' },
+            { ...active!, kindOf: [{ text: 'cliente', lang: 'es', word: 0 }] },
+        ];
+        copies = { project: () => read(project()), words: () => read(said({ ...WORDS, words })) };
+        openProject();
+        expect(heard(byId('erden-word-2')[0]!).slice(-2)).toEqual(['A kind of\u00a0', 'cliente']);
+        const link = byId('erden-word-2')[0]!.find((node) => node.props.accessibilityLabel === 'cliente');
+        expect(link.props).toMatchObject({ accessibilityRole: 'link', accessibilityLanguage: 'es' });
+        await act(async () => link.props.onPress());
+        expect(spies.scrolled).toHaveBeenCalledWith(expect.objectContaining({ index: 0 }));
+        // Another word called the same: the name in its language, all of it the link.
+        const another = byId('erden-word-0')[0]!.findAll((node) => String(node.type) === 'Pressable');
+        expect(another.map((node) => [node.props.accessibilityLabel, node.props.accessibilityLanguage])).toEqual([
+            ['Another “', undefined],
+            ['cliente', 'es'],
+            ['” is defined in ', undefined],
+            ['web.ttl', undefined],
+        ]);
+    });
+
     it('says when the words take too long, couldn’t be read, or the project is gone, and reads again', async () => {
         copies = { project: () => read(project()), words: () => read(said(null)) };
         openProject();

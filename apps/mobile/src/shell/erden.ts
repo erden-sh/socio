@@ -75,6 +75,12 @@ export function filled(line: string, places: Readonly<Record<string, readonly Pi
         .filter(({ text }) => text !== '');
 }
 
+/** Whether a piece is in another language than the app's: a screen reader takes one language an element. */
+export const mixed = (pieces: readonly Piece[], language: string) => {
+    const [own] = language.split('-');
+    return pieces.some(({ lang }) => lang !== undefined && lang.split('-')[0]!.toLowerCase() !== own);
+};
+
 export const plain = (pieces: readonly Piece[]) => pieces.map(({ text }) => text).join('');
 
 export interface WordRow {
@@ -115,7 +121,7 @@ export function wordsRows(say: Say, { words, rules, moreWords, rest }: ErdenWord
             });
             return [
                 // Another one in another file isn't named in the line: all of it is the link.
-                ...(key === 'another' ? [{ text: plain(pieces), word: those[0]! }] : pieces),
+                ...(key === 'another' ? pieces.map((piece) => ({ ...piece, word: those[0]! })) : pieces),
                 ...(more > 0 ? [{ text: ` ${say(erden('words.others-more', { count: more }))}` }] : []),
             ];
         });
