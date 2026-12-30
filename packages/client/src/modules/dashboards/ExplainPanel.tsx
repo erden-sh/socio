@@ -3,11 +3,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import { BlockState, type ExplainAsked } from '@socio/plugin-ui/blocks';
-import {
-    DASHBOARD_ROUTE_CODES,
-    type DashboardMetricInfo,
-    type DashboardMetricsInfo,
-} from '@socio/shared/dashboards/api';
+import type { DashboardMetricInfo, DashboardMetricsInfo } from '@socio/shared/dashboards/api';
 import {
     figure as figureOf,
     formatDays,
@@ -29,7 +25,7 @@ import { useInlinedOrOnDemand } from '../../i18n/on-demand';
 import { api, ApiError } from '../../lib/api';
 import { usePeopleNames } from '../dataspace/views/people';
 
-import { ExplainRows, type RowsAsked } from './ExplainRows';
+import { ExplainRows, isRowGone, type RowsAsked } from './ExplainRows';
 import './explain.css';
 
 import { Badge } from '@/components/ui/badge';
@@ -68,8 +64,6 @@ const same = (a: number | null | undefined, b: number | null, unit: MetricUnit) 
         !(Number.isInteger(a) && Number.isInteger(b)) &&
         Math.abs(a - b) <= 1e-12 * Math.max(Math.abs(a), Math.abs(b)) &&
         formatFigure(a, unitColumn(unit)) === formatFigure(b, unitColumn(unit)));
-const isRowGone = (failure: unknown) =>
-    failure instanceof ApiError && failure.code === DASHBOARD_ROUTE_CODES.rowNotFound;
 const numberOf = (value: SpecCell) => (value === null ? null : Number(value));
 
 /**

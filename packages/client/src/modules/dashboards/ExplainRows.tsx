@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import { BlockState } from '@socio/plugin-ui/blocks';
-import { DASHBOARD_RUN_CODES } from '@socio/shared/dashboards/api';
+import { DASHBOARD_ROUTE_CODES, DASHBOARD_RUN_CODES } from '@socio/shared/dashboards/api';
 import { formatExact } from '@socio/shared/dashboards/blocks';
 import type {
     DashboardExplainRowsBody,
@@ -21,6 +21,10 @@ import { useErrorText } from '../../i18n/error-text';
 import { useInlinedOrOnDemand } from '../../i18n/on-demand';
 import { api, ApiError } from '../../lib/api';
 import { useCellText } from '../dataspace/views/ViewTable';
+
+/** The one row of a block that was asked about isn't in it any more. */
+export const isRowGone = (failure: unknown) =>
+    failure instanceof ApiError && failure.code === DASHBOARD_ROUTE_CODES.rowNotFound;
 
 /** The rows shown at first, and with each "Show more": they are all read at once. */
 const STEP = 50;
@@ -83,7 +87,15 @@ export function ExplainRows({
                     stale.current();
                 }
             },
-            (failure: unknown) => !ended.signal.aborted && setAnswer({ failure }),
+            (failure: unknown) => {
+                if (ended.signal.aborted) {
+                    return;
+                }
+                setAnswer({ failure });
+                if (isRowGone(failure)) {
+                    stale.current();
+                }
+            },
         );
         return () => ended.abort();
     }, [open, dashboardId, body, version, tries]);

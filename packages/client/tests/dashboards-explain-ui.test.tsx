@@ -840,3 +840,15 @@ it('says when the row’s figure has changed, or the row is gone, and has the bl
     expect(refreshed()).toBe(2);
     expect(lists()).toHaveLength(1);
 });
+
+it('says that a row is gone when it goes between its figure and its rows', async () => {
+    server.run = byRegion(700);
+    const gone = () => Response.json({ error: 'Gone.', code: 'dashboards.row_not_found' }, { status: 404 });
+    server.explain = () => (explains().length > 1 ? gone() : explained(figure({ value: 700 })));
+    server.rows = gone;
+    await page();
+    await openRow(0);
+    await until(() => !!panel()!.textContent?.includes('North isn’t shown here any more.'), 'that it is gone');
+    expect(panel()!.querySelector('.explain-figure')).toBeNull();
+    expect([explains().length, lists().length]).toEqual([2, 1]);
+});
