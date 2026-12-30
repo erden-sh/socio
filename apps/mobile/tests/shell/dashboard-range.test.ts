@@ -5,7 +5,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { readDashboardDefinition, type ReadDefinition } from '@socio/shared/dashboards/definition';
 import { salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
 import type { ShownRun } from '@socio/shared/dashboards/kept';
-import type { QueryWindow } from '@socio/shared/dataset-query/spec';
+import { resolveParams } from '@socio/shared/dashboards/params';
+import { NAMED_WINDOWS, type QueryWindow } from '@socio/shared/dataset-query/spec';
 
 import { BUNDLED } from '../../src/i18n/bundled';
 import { createAppI18n } from '../../src/i18n/instance';
@@ -153,6 +154,26 @@ describe('its sheet', () => {
         act(() => (props('dashboard-range-apply').onPress as () => void)());
         expect(chosen[1]).toEqual({ between: ['2026-12-01', '2026-12-29'] });
         act(() => made.unmount());
+    });
+
+    it('offers only the ranges the server says it runs, and names the one its figures are for', () => {
+        const offered = (more: object) => range(more)!.groups.map((group) => group.map(({ key }) => key));
+        const before = [
+            ['last_7_day', 'last_30_day', 'last_90_day', 'this_month', 'ytd', 'trailing_12_months'],
+            ['previous_month', 'previous_year'],
+        ];
+        expect(offered({})).toEqual(before);
+        expect(offered({ run: null })).toEqual(before);
+        expect(offered({ run: { ...run, windows: NAMED_WINDOWS } })).toEqual([
+            ['last_7_day', 'last_30_day', 'last_90_day', 'this_month', 'this_quarter', 'ytd', 'trailing_12_months'],
+            ['previous_month', 'previous_quarter', 'previous_year'],
+        ]);
+        // Asked for a quarter it doesn't know, it answers for the default.
+        const view = range({ asked: { range: 'previous_quarter' } })!;
+        expect(en(view.value)).toBe('Last quarter');
+        expect(en(view.still!)).toBe('Loading. The figures are still for the last 30 days.');
+        const after = range({ params: resolveParams(definition, run.params), asked: null })!;
+        expect([en(after.value), after.still]).toEqual(['Last 30 days', null]);
     });
 
     it('tells a screen reader the range and its days on the button', () => {

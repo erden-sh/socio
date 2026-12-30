@@ -425,6 +425,7 @@ export function bothFilters(
 const endsToday = (window: unknown) =>
     window === 'ytd' ||
     window === 'this_month' ||
+    window === 'this_quarter' ||
     window === 'trailing_12_months' ||
     (isObject(window) && Object.hasOwn(window, 'last_n'));
 

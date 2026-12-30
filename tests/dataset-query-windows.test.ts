@@ -88,6 +88,19 @@ describe('windows', () => {
         });
     });
 
+    it('works out this quarter so far and the whole one before it, by the calendar', () => {
+        const days = (window: 'this_quarter' | 'previous_quarter', today: string) => {
+            const { from, to } = windowRange(window, today);
+            return `${from}..${to}`;
+        };
+        expect(days('this_quarter', '2026-12-29')).toBe('2026-10-01..2026-12-29');
+        expect(days('previous_quarter', '2026-12-29')).toBe('2026-07-01..2026-09-30');
+        expect(days('this_quarter', '2027-01-01')).toBe('2027-01-01..2027-01-01');
+        expect(days('previous_quarter', '2027-01-01')).toBe('2026-10-01..2026-12-31');
+        expect(days('this_quarter', '2026-06-30')).toBe('2026-04-01..2026-06-30');
+        expect(days('previous_quarter', '2026-06-30')).toBe('2026-01-01..2026-03-31');
+    });
+
     it('resolves relative dates and periods, today included', () => {
         expect(relativeRange('past', 7, 'day', '2026-11-20')).toEqual({ from: '2026-11-14', to: '2026-11-20' });
         expect(relativeRange('next', 30, 'day', '2026-11-20')).toEqual({ from: '2026-11-20', to: '2026-12-19' });
