@@ -335,6 +335,7 @@ export const queryMetricBody = tryMetricBody
             .string()
             .max(64)
             .refine((zone) => ianaTimeZone(zone) !== undefined)
+            .transform((zone) => ianaTimeZone(zone)!)
             .optional(),
     })
     .strict();
