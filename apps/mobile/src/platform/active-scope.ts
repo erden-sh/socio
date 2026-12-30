@@ -4,6 +4,7 @@ import { rootGate, rootState } from '../navigation/root-gate';
 import {
     preloadKeptChat,
     preloadKeptDashboard,
+    preloadKeptErdenProject,
     preloadKeptIssue,
     preloadKeptPage,
     preloadKeptSpace,
@@ -211,6 +212,7 @@ export const activeScope = createActiveScope({
         await preloadKeptPage(scope, (error) => console.warn('[pages] the kept page did not load', error));
         await preloadKeptSpace(scope, (error) => console.warn('[pages] the kept Space did not load', error));
         await preloadKeptDashboard(scope, (error) => console.warn('[dashboards] the kept one did not load', error));
+        await preloadKeptErdenProject(scope, (error) => console.warn('[erden] the kept project did not load', error));
         await preloadKeptIssue(scope, (error) => console.warn('[issues] the kept issue did not load', error));
         return scope;
     },

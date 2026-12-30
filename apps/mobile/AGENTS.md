@@ -2710,7 +2710,8 @@ Account sheet is a root stack route over them:
   LegendList (`wordsRows`, `src/shell/erden.ts`, drawn by `erden-words.tsx`), nothing folded: the words are what
   people wrote, so each text is an element of its own in its language, in the order the word, what it means, its
   rules, then the other words. A link goes to its word below the bar and takes the screen reader along. The
-  words are the web's `erden`; `app.erden` holds only what the phone alone says. A cold start opens the list.
+  words are the web's `erden`; `app.erden` holds only what the phone alone says. A cold start
+  onto a kept project opens it from its copy, in More over the list.
   `tests/shell/erden.test.ts`, `tests/shell/erden-render.test.ts`.
 - **Media** (CB-558; the web's modules/media) is the `Media` route at `/media` (`screens/media.tsx`,
   view model `src/shell/media.ts`), from More (`MORE_ITEMS`) and Search, shown to everyone as the web

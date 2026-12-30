@@ -13,7 +13,9 @@ import { erden, erdenPhone } from '../i18n/words';
 import { useHasWorkspaceScope } from '../live';
 import { useBarInset } from '../navigation/bar-inset';
 import { useNativeBar } from '../navigation/native-bar';
+import { useFirstFrameWithData } from '../platform/cold-start';
 import { editHref, editsOnWeb, projectRow, TOO_LONG, wordsRows } from '../shell/erden';
+import { erdenScreen } from '../shell/last-screen';
 import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import { MENU_TAKES_TAP } from '../shell/native-menu';
 import { Text, usePullToRefresh } from '../ui';
@@ -39,9 +41,11 @@ export function ErdenProjectScreen({ route }: StaticScreenProps<{ id: string }>)
 
 function Project({ id }: { id: string }) {
     const say = useSay();
-    // A start opens the list: a project may be gone by then.
-    useRememberScreen('Erden');
     const project = useErdenCopy('project', (copies) => copies.project(id));
+    // Gone, it isn't the last screen any more: the next start opens the list.
+    useRememberScreen(project.gone ? 'Erden' : erdenScreen(id));
+    // The app can start on it (`restoreErdenProjectAction`): then its first frame is the one timed, not Home's.
+    useFirstFrameWithData('ErdenProject', project.value !== null);
     const openLink = useOpenLink();
     const title = project.value?.name ?? say(moduleTitleLine(MODULE));
     const edits = project.value !== null && !project.gone && editsOnWeb(project.value);
@@ -119,7 +123,13 @@ function Words({ project, copy }: { project: ErdenProject; copy: Copy<ErdenProje
     const goTo = async (word: number) => {
         const index = rows.findIndex((row) => row.kind === 'word' && row.word === word);
         setReached(word);
-        await list.current?.scrollToIndex({ index, animated: !reduceMotion, viewOffset: barInset + 8 }).catch(() => {});
+        // UIKit's inset for the tab bar, which the list doesn't see: without it a jump to a word near the
+        // end stops short by as much.
+        list.current?.reportContentInset({ bottom: Platform.OS === 'ios' ? insets.bottom : 0 });
+        // To the top below the bar, the last one too, which the list would otherwise put at its end.
+        await list.current
+            ?.scrollToIndex({ index, animated: !reduceMotion, viewOffset: barInset + 8, viewPosition: 0 })
+            .catch(() => {});
         const name = names.current.get(word);
         if (name !== undefined) {
             AccessibilityInfo.sendAccessibilityEvent(name, 'focus');
@@ -135,6 +145,8 @@ function Words({ project, copy }: { project: ErdenProject; copy: Copy<ErdenProje
                 recycleItems={false}
                 estimatedItemSize={160}
                 contentInsetAdjustmentBehavior="automatic"
+                // UIKit's inset for the bar, which the list doesn't see: a jump may go above its content's start.
+                contentInsetStartAdjustment={barInset}
                 refreshControl={refreshControl}
                 contentContainerStyle={{
                     paddingHorizontal: 16,

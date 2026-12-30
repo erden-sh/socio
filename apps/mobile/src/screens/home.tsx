@@ -10,6 +10,7 @@ import {
     restoreAction,
     restoreChatAction,
     restoreDashboardAction,
+    restoreErdenProjectAction,
     restoreIssueAction,
     restorePageAction,
     newChatAction,
@@ -32,6 +33,7 @@ import {
 import {
     keptChat,
     keptDashboard,
+    keptErdenProject,
     keptIssue,
     keptPage,
     keptSpace,
@@ -190,6 +192,8 @@ function HomeLists() {
     const [pageKept] = useState(() => keptPage(viewState.get(LAST_SCREEN_KEY)));
     // A kept dashboard too, over its list; launch read its copy before the first frame.
     const [dashboardKept] = useState(() => keptDashboard(viewState.get(LAST_SCREEN_KEY)));
+    // A kept Erden project too, as a dashboard.
+    const [erdenKept] = useState(() => keptErdenProject(viewState.get(LAST_SCREEN_KEY)));
     // A kept issue too; launch read its detail before the first frame.
     const [issueKept] = useState(() => keptIssue(viewState.get(LAST_SCREEN_KEY)));
     useEffect(() => {
@@ -199,11 +203,12 @@ function HomeLists() {
             restoreSpaceAction(spaceKept, navigation.isFocused()) ??
             restorePageAction(pageKept, navigation.isFocused()) ??
             restoreDashboardAction(dashboardKept, navigation.isFocused()) ??
+            restoreErdenProjectAction(erdenKept, navigation.isFocused()) ??
             restoreIssueAction(issueKept, navigation.isFocused());
         if (action) {
             navigation.dispatch(action);
         }
-    }, [viewState, navigation, chatKept, spaceKept, pageKept, dashboardKept, issueKept]);
+    }, [viewState, navigation, chatKept, spaceKept, pageKept, dashboardKept, erdenKept, issueKept]);
     const [collapsed, setCollapsed] = useState<ReadonlySet<HomeSectionId>>(new Set());
     const { data: shell } = useLiveQuery({ query: shellQuery(collections) });
     const { data: dots } = useLiveQuery({ query: sociosQuery(collections) });

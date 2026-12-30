@@ -201,6 +201,40 @@ export async function preloadKeptDashboard(scope: KeptDashboardScope, onError: (
     }
 }
 
+const ERDEN_SCREEN = 'Erden/';
+
+/** What an Erden project keeps as the last screen: its id. */
+export const erdenScreen = (id: string): `Erden/${string}` => `${ERDEN_SCREEN}${id}`;
+
+/** The Erden project kept as the last screen, or null. */
+export const keptErdenProject = (value: string | null | undefined): string | null =>
+    typeof value === 'string' && value.startsWith(ERDEN_SCREEN) && value.length > ERDEN_SCREEN.length
+        ? value.slice(ERDEN_SCREEN.length)
+        : null;
+
+/** The slice of a workspace scope a cold start onto an Erden project reads. */
+export interface KeptErdenScope {
+    readonly viewState: { get(key: string): string | null | undefined; set(key: string, value: string): void };
+    readonly erdenProjects: { preload(id: string): Promise<unknown> };
+}
+
+/** A cold start onto an Erden project, as onto a dashboard: from its copy, or the list without one. */
+export async function preloadKeptErdenProject(scope: KeptErdenScope, onError: (error: unknown) => void = () => {}) {
+    const id = keptErdenProject(scope.viewState.get(LAST_SCREEN_KEY));
+    if (id === null) {
+        return;
+    }
+    let copy: unknown = null;
+    try {
+        copy = await scope.erdenProjects.preload(id);
+    } catch (error) {
+        onError(error);
+    }
+    if (copy === null) {
+        scope.viewState.set(LAST_SCREEN_KEY, 'Erden');
+    }
+}
+
 const ISSUE_SCREEN = 'Issue/';
 
 /** What an issue's screen keeps as the last screen: the issue as the store keys it. */

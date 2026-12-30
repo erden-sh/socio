@@ -21,6 +21,7 @@ import {
     pageAction,
     restorePageAction,
     restoreDashboardAction,
+    restoreErdenProjectAction,
     restoreIssueAction,
     issueAction,
     jobAction,
@@ -414,6 +415,15 @@ describe("Home opening the kept last screen, on React Navigation's routers", () 
         expect(restoreSpaceAction(null, true)).toBeNull();
         expect(read('screens/home.tsx')).toContain('restoreSpaceAction(spaceKept, navigation.isFocused())');
         expect(read('platform/active-scope.ts')).toContain('await preloadKeptSpace(scope');
+    });
+
+    it('opens a kept Erden project in the More tab, over its list, only while Home is focused', () => {
+        const after = dispatch(root('Home'), restoreErdenProjectAction('p1', true)!);
+        expect(tab(after)).toBe('More');
+        expect(restoreErdenProjectAction('p1', false)).toBeNull();
+        expect(restoreErdenProjectAction(null, true)).toBeNull();
+        expect(read('screens/home.tsx')).toContain('restoreErdenProjectAction(erdenKept, navigation.isFocused())');
+        expect(read('platform/active-scope.ts')).toContain('await preloadKeptErdenProject(scope');
     });
 
     it('opens a kept page in the Spaces tab, over its list, only while Home is focused (CB-459)', () => {

@@ -161,6 +161,8 @@ export interface ErdenProjectCopies {
     list(archived?: boolean): BoundedItem<ErdenProjectSummary[]>;
     /** A project as it is now. */
     project(id: string): BoundedItem<ErdenProject>;
+    /** A project's copy on disk, for a start that opens on it; null without one. */
+    preload(id: string): Promise<ErdenProject | null>;
     /** Its files as one save left them. */
     save(id: string, revision: number): BoundedItem<ErdenProject>;
     saves(id: string): BoundedItem<ErdenProjectSave[]>;
@@ -206,6 +208,7 @@ export function createErdenProjectCopies(options: ErdenProjectCopiesOptions): Er
     return {
         list: (archived = false) => item(archived ? `${LIST}/archived` : LIST),
         project: (id) => item(projectKey(id)),
+        preload: async (id) => (await store.preload(projectKey(id))).state.value as ErdenProject | null,
         save: (id, revision) => item(`${projectKey(id)}/save/${revision}`),
         saves: (id) => item(`${projectKey(id)}/saves`),
         words: (id, revision, language) => item(`${projectKey(id)}/words/${revision}/${encodeURIComponent(language)}`),

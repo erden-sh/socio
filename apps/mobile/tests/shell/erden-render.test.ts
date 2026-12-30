@@ -17,6 +17,9 @@ const spies = vi.hoisted(() => ({
     opened: vi.fn(),
     dispatched: vi.fn(),
     bar: vi.fn(),
+    listed: vi.fn(),
+    inset: vi.fn(),
+    kept: vi.fn(),
 }));
 let language = 'en-US';
 let copies: Record<string, unknown> = {};
@@ -37,7 +40,7 @@ vi.mock('react-native', () => ({
     Platform: { OS: 'ios' },
 }));
 vi.mock('react-native-reanimated', () => ({ useReducedMotion: () => true }));
-vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 83 }) }));
 vi.mock('@legendapp/list/react-native', () => ({
     LegendList: (props: {
         ref: never;
@@ -45,7 +48,15 @@ vi.mock('@legendapp/list/react-native', () => ({
         ListHeaderComponent: ReactNode;
         renderItem: (row: { item: unknown }) => ReactNode;
     }) => {
-        useImperativeHandle(props.ref, () => ({ scrollToIndex: async (to: unknown) => spies.scrolled(to) }) as never);
+        spies.listed(props);
+        useImperativeHandle(
+            props.ref,
+            () =>
+                ({
+                    scrollToIndex: async (to: unknown) => spies.scrolled(to),
+                    reportContentInset: spies.inset,
+                }) as never,
+        );
         return h(
             Fragment,
             null,
@@ -63,11 +74,12 @@ vi.mock('../../src/ui/empty-state', () => ({ ...hosts('EmptyState'), useWayBack:
 vi.mock('../../src/ui/use-announcement', () => ({ useAnnouncement: () => {} }));
 vi.mock('../../src/screens/shell-parts', () => ({
     ...hosts('ListRow', 'PageIntro', 'Section', 'StatusBanners'),
-    useRememberScreen: () => {},
+    useRememberScreen: spies.kept,
 }));
 vi.mock('../../src/screens/module-icons', () => ({ MODULE_ICONS: {} }));
 vi.mock('../../src/screens/open-link', () => ({ useOpenLink: () => spies.opened }));
 vi.mock('../../src/screens/use-catch-up', () => ({ useCatchUp: () => {} }));
+vi.mock('../../src/platform/cold-start', () => ({ useFirstFrameWithData: () => {} }));
 vi.mock('../../src/navigation/bar-inset', () => ({ useBarInset: () => 100 }));
 vi.mock('../../src/navigation/native-bar', () => ({ useNativeBar: spies.bar }));
 vi.mock('../../src/navigation/tabs', () => ({ erdenProjectAction: (id: string) => id }));
@@ -238,7 +250,10 @@ describe('a project', () => {
             accessibilityHint: 'Goes to that word on this page',
         });
         await act(async () => link.props.onPress());
-        expect(spies.scrolled).toHaveBeenCalledWith({ index: 0, animated: false, viewOffset: 108 });
+        expect(spies.scrolled).toHaveBeenCalledWith({ index: 0, animated: false, viewOffset: 108, viewPosition: 0 });
+        // The list knows the space the bars take, so it doesn't stop short of a word near either end.
+        expect(spies.listed).toHaveBeenLastCalledWith(expect.objectContaining({ contentInsetStartAdjustment: 100 }));
+        expect(spies.inset).toHaveBeenLastCalledWith({ bottom: 83 });
         expect(spies.focused).toHaveBeenCalledWith(
             expect.objectContaining({ accessibilityLabel: 'customer' }),
             'focus',
@@ -273,6 +288,7 @@ describe('a project', () => {
         copies = { project: () => now, words };
         openProject();
         expect(words).toHaveBeenLastCalledWith('p1', 3, 'en-US');
+        expect(spies.kept).toHaveBeenLastCalledWith('Erden/p1');
         act(() => now.becomes({ value: project({ revision: 4, latestRevision: 4 }) }));
         expect(words).toHaveBeenLastCalledWith('p1', 4, 'en-US');
         expect(byId('erden-word-1')).toHaveLength(1);
@@ -297,6 +313,7 @@ describe('a project', () => {
         copies = { project: () => held({ gone: true }) };
         openProject();
         expect(byId('erden-project-gone')).toHaveLength(1);
+        expect(spies.kept).toHaveBeenLastCalledWith('Erden');
     });
 });
 
