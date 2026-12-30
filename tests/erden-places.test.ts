@@ -155,7 +155,7 @@ it('gives no lines, and no refusal, to whoever finds too many waiting', async ()
 
 it('gives no words once the reader has had its time, and keeps nobody from saving meanwhile', async () => {
     vi.useFakeTimers();
-    const words = filesWords({ 'a.ttl': '' }, 'en-US', { readMs: 1_000 });
+    const words = filesWords({ 'a.ttl': '' }, ['en-US'], { readMs: 1_000 });
     const lines = filesPlaces({ 'a.ttl': '' }, ['a']);
     const saved = filesProblems({ 'a.ttl': '' });
     await vi.advanceTimersByTimeAsync(0);

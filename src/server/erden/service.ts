@@ -164,11 +164,16 @@ export class ErdenProjects {
         };
     }
 
-    /** What a save says in words, in the reader's language where it has it. */
-    async inWords(userId: string, id: string, locale: string, revision?: number): Promise<ErdenProjectWords> {
+    /** What a save says in words, in the first of the reader's `languages` that it has. */
+    async inWords(
+        userId: string,
+        id: string,
+        languages: readonly string[],
+        revision?: number,
+    ): Promise<ErdenProjectWords> {
         const { revision: shown, files } = await this.read(userId, id, revision);
-        const key = `${id} ${shown} ${locale}`;
-        const reading = this.words.get(key) ?? filesWords(files, locale);
+        const key = `${id} ${shown} ${languages.join()}`;
+        const reading = this.words.get(key) ?? filesWords(files, languages);
         // The one asked for last is the last to go.
         this.words.delete(key);
         this.words.set(key, reading);

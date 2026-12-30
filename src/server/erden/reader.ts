@@ -72,10 +72,10 @@ export async function filesProblems(files: Record<string, string>, options: Read
 /** What these files say in words, once it is their turn; nothing when that takes too long. */
 export async function filesWords(
     files: Record<string, string>,
-    locale: string,
+    languages: readonly string[],
     options: ReadOptions = {},
 ): Promise<ErdenWords | undefined> {
-    const read = await readings(() => ask<ErdenWords>({ files, locale }, options));
+    const read = await readings(() => ask<ErdenWords>({ files, languages }, options));
     return 'answer' in read ? read.answer : undefined;
 }
 
