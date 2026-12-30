@@ -133,6 +133,15 @@ it('says on a chart and a table without any row why there is nothing', () => {
     show('line', answer([before]), { ...BLOCKS, line: compared });
     expect(states()).toEqual([]);
     expect(notes()).toHaveLength(1);
+    // Nor does it go with a total that is known: its table has that.
+    const apart = { ...month('11', null, null), recorded: { net: { notSampled: { why: 'timed_out' as const } } } };
+    for (const type of ['line', 'bar']) {
+        show('line', answer([apart], { totals: { net: 100 } }), { ...BLOCKS, line: { ...BLOCKS.line, type } });
+        expect(states()).toEqual([]);
+        act(() => [...host.querySelectorAll('button')].find((one) => one.textContent === 'Table')!.click());
+        expect(host.querySelector('table')!.textContent).toContain('100');
+        act(() => [...host.querySelectorAll('button')].find((one) => one.textContent === 'Chart')!.click());
+    }
     // Of all it shows, the newest.
     show('table', answer([], { ...none, newest }));
     expect(states()).toEqual(['No rows in these dates. The newest row is from Nov 28.']);

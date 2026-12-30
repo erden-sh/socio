@@ -105,11 +105,15 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
               ...(columnOf(result, props.x)?.role === 'group' ? { split: props.xLabel } : {}),
           })
         : { notes: [], reasons: [], oneDay: false };
-    /** Without a single point it says why instead of drawing an empty chart, where that is known of its own figures. */
+    /**
+     * Without a single point it says why instead of drawing an empty chart, where that is known of its own
+     * figures. With a total it stays: its table shows that.
+     */
     const bare =
         !!result &&
         !!model &&
         !hasPoints(model) &&
+        props.series.every(({ column }) => (result.totals?.[column] ?? null) === null) &&
         saysWhy(
             result,
             props.series.map(({ column }) => column),
