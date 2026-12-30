@@ -64,10 +64,11 @@ function GoogleButton({ onPress, busy, disabled }: { onPress: () => void; busy: 
             onPress={onPress}
             android_ripple={Platform.OS === 'ios' ? undefined : { borderless: false, foreground: true }}
             className={cx(
-                'min-h-11 flex-row items-center justify-center gap-3 self-stretch overflow-hidden border px-5 py-2',
+                'min-h-11 flex-row items-center justify-center gap-3 self-stretch overflow-hidden rounded-full border px-5 py-2',
             )}
             style={({ pressed }) => [
-                { backgroundColor: look.background, borderColor: look.border, borderRadius: radius },
+                { backgroundColor: look.background, borderColor: look.border },
+                radius,
                 Platform.OS === 'ios' && pressed ? { opacity: 0.7 } : null,
                 inactive && !busy ? { opacity: 0.5 } : null,
             ]}

@@ -314,7 +314,7 @@ function Dashboard({ id }: { id: string }) {
                     >
                         <AppSymbol name="sliders-horizontal" size={14} color="muted-foreground" />
                         {rows.map((row) => (
-                            <View key={row.name} className="bg-muted px-2.5 py-1" style={{ borderRadius: chipRadius }}>
+                            <View key={row.name} className="rounded-full bg-muted px-2.5 py-1" style={chipRadius}>
                                 <Text variant="footnote">{`${row.label}: ${say(row.value)}`}</Text>
                             </View>
                         ))}

@@ -916,12 +916,12 @@ function Table(props: {
 
 function StatusPill({ status, label, name }: { status: CheckStatus | null; label: string; name: string }) {
     const look = useStatusColors(status ?? 'info');
-    const borderRadius = usePillRadius('footnote', 4);
+    const radius = usePillRadius('footnote', 4);
     return (
         <View
             testID={`dashboard-pill-${name}`}
-            className="flex-row items-center gap-1.5 self-start px-3 py-1"
-            style={{ backgroundColor: look.tint, borderRadius }}
+            className="flex-row items-center gap-1.5 self-start rounded-full px-3 py-1"
+            style={[{ backgroundColor: look.tint }, radius]}
         >
             <AppSymbol
                 name={status === 'pass' ? 'circle-check' : status === 'fail' ? 'circle-alert' : 'circle-help'}

@@ -104,28 +104,6 @@ it('stays the platform’s own control at the other text sizes, and where it isn
     expect(draw(choice(false)).findAllByType('NativeSegments' as never)).toHaveLength(1);
 });
 
-it('a button keeps the corners of one line, however many its words take', () => {
-    // One line of the words with the button's padding, at most: its ends are a capsule's.
-    expect(pillRadius('button', 9, 1, 'ios')).toBe(22);
-    expect(pillRadius('button', 9, 3.1, 'ios')).toBe(Math.ceil((20 * 3.1 + 18) / 2));
-    expect(pillRadius('button', 9, 2, 'android')).toBe(29);
-    // Words that stop growing keep it as it is there.
-    expect(pillRadius('button', 9, 3.1, 'ios', 1.35)).toBe(Math.ceil((20 * 1.35 + 18) / 2));
-
-    phone.fontScale = 3.1;
-    const look = (props: object) => {
-        const box = draw(h(Button, { label: 'Add', onPress: () => {}, ...props })).findByType('Pressable' as never);
-        const styles = (box.props.style as (state: object) => object[])({ pressed: false });
-        return { radius: Object.assign({}, ...styles).borderRadius as unknown, box: box.props.className as string };
-    };
-    expect(look({})).toMatchObject({ radius: 40, box: expect.not.stringContaining('rounded-full') });
-    // An icon alone stays in its circle.
-    expect(look({ icon: 'check', iconOnly: true })).toEqual({
-        radius: undefined,
-        box: expect.stringContaining('rounded-full'),
-    });
-});
-
 it('the check beside a stacked choice grows with its words', () => {
     const size = () => draw(choice(true)).findByType('AppSymbol' as never).props.size as number;
     phone.fontScale = 1.5;
@@ -133,4 +111,40 @@ it('the check beside a stacked choice grows with its words', () => {
     phone.fontScale = 3;
     expect(size()).toBeCloseTo(small * 2, -1);
     expect(size()).toBe(51);
+});
+
+const buttonShape = (props: object = {}) => {
+    const { style, className } = draw(h(Button, { label: 'Add', onPress: () => {}, ...props })).findByType(
+        'Pressable' as never,
+    ).props as { style: (state: object) => (object | null)[]; className: string };
+    return { radius: Object.assign({}, ...style({ pressed: false })).borderRadius as unknown, className };
+};
+
+it.each(['ios', 'android'])(
+    'a button’s shape is the capsule it always was below the largest text sizes on %s',
+    (os) => {
+        phone.os = os;
+        for (const variant of ['primary', 'tinted', 'secondary', 'ghost', 'destructive'] as const) {
+            for (const fontScale of [0.8, 1, 1.35]) {
+                phone.fontScale = fontScale;
+                const { radius, className } = buttonShape({ variant });
+                // No corners of its own: the class alone draws them.
+                expect(radius).toBeUndefined();
+                expect(className).toMatch(
+                    /^min-h-11 flex-row items-center justify-center gap-2 overflow-hidden rounded-full px-[356] py-2/,
+                );
+            }
+        }
+    },
+);
+
+it('a button keeps the corners of one line at the largest text sizes, however many its words take', () => {
+    expect(pillRadius('button', 9, 3.1, 'ios')).toEqual({ borderRadius: Math.ceil((20 * 3.1 + 18) / 2) });
+    expect(pillRadius('button', 9, 2, 'android')).toEqual({ borderRadius: 29 });
+    // Words that stop growing before are as at the other sizes.
+    expect(pillRadius('button', 9, 3.1, 'ios', 1.35)).toBeNull();
+    phone.fontScale = 3.1;
+    expect(buttonShape().radius).toBe(40);
+    // An icon alone has no words to cut.
+    expect(buttonShape({ icon: 'check', iconOnly: true }).radius).toBeUndefined();
 });

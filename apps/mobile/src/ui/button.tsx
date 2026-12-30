@@ -109,13 +109,12 @@ export function Button({
             hitSlop={hitSlop}
             android_ripple={ios ? undefined : { borderless: false, foreground: true }}
             className={cx(
-                'min-h-11 flex-row items-center justify-center gap-2 overflow-hidden',
+                'min-h-11 flex-row items-center justify-center gap-2 overflow-hidden rounded-full',
                 iconOnly ? 'min-w-11' : paint.padding,
-                iconOnly && 'rounded-full',
                 paint.box,
             )}
             style={({ pressed }) => [
-                iconOnly ? null : { borderRadius: radius },
+                iconOnly ? null : radius,
                 fill === null ? null : { backgroundColor: fill },
                 ios && pressed ? { opacity: look.pressedOpacity } : null,
                 inactive && !busy && !look.disabledShade ? { opacity: 0.5 } : null,
