@@ -704,7 +704,7 @@ describe('a project', () => {
             expect(toasts()).toHaveLength(0);
             expect(menu().actions[0]).toMatchObject({ disabled: false });
 
-            const link = () => tree().find((node) => node.props.accessibilityLabel === 'shop.ttl, line 4');
+            const link = () => tree().find((node) => node.props.accessibilityLabel === 'shop.ttl, line\u00A04');
             await act(async () => link().props.onPress());
             expect(byId('erden-file')[0]!.props.label).toBe('shop.ttl, What words mean');
             expect(spies.scrolled).toHaveBeenLastCalledWith(3);

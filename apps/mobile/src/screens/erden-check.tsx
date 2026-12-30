@@ -102,7 +102,11 @@ function Found({ row, toLine }: { row: FoundRow; toLine: (file: string, line: nu
         <View className="gap-1">
             <Text variant="subheadline">{say(row.words)}</Text>
             {place === null ? null : (
-                <FileLink text={say(erden('check.place', { ...place }))} open={() => toLine(place.file, place.line)} />
+                <FileLink
+                    // The web's words, with the number kept beside the word before it as a line breaks.
+                    text={say(erden('check.place', { ...place })).replace(/ (?=\p{N}+\P{N}*$)/u, '\u00A0')}
+                    open={() => toLine(place.file, place.line)}
+                />
             )}
         </View>
     );
