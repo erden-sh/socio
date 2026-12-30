@@ -779,3 +779,64 @@ it('works the figure out again, once, when its rows can’t be read any more', a
     expect(panel()!.textContent).toContain('Couldn’t read the rows.');
     expect([explains().length, lists().length]).toEqual([2, 2]);
 });
+
+/** The table with a region per row, the figures of which aren't the block's total. */
+const byRegion = (north: number, regions = ['North', 'South']) => {
+    const whole = run(125_050);
+    const { result: of } = whole.blocks.regions as unknown as { result: ReturnType<typeof result> };
+    const regionColumn = { name: 'region', role: 'group', kind: 'text', field: 'region' };
+    const rows = regions.map((region) => ({ values: { region, net: region === 'North' ? north : 5, fees: 5 } }));
+    const answer = { status: 'ok', result: { ...of, columns: [regionColumn, ...of.columns], rows } };
+    return { ...whole, blocks: { ...whole.blocks, regions: answer } } as unknown as DashboardRunResponse;
+};
+const openRow = async (at: number) => {
+    const button = host.querySelectorAll<HTMLButtonElement>('[data-block="regions"] tbody .row-explain button')[at]!;
+    await act(async () => button.click());
+    await until(() => !!panel(), 'the panel');
+    return button;
+};
+
+it('explains one row: named in the title, asked for by its key, and compared with that row’s own figure', async () => {
+    server.run = byRegion(700);
+    server.explain = (metric) => explained(figure({ value: metric === 'net' ? 700 : 5 }));
+    await page();
+    const button = await openRow(0);
+    await until(() => lists().length > 0, 'its rows');
+    expect(panel()!.querySelector('h2')!.textContent).toMatch(/^Net sales, North/);
+    const row = '["North"]';
+    expect(explains().map(({ body }) => body)).toEqual([
+        { block: 'regions', metric: 'net', row, params: { region: 'north' } },
+    ]);
+    expect(lists()[0]!.body).toMatchObject({ block: 'regions', metric: 'net', row, read: 0 });
+    // The row's figure is the one shown, though the block's total isn't.
+    expect(panel()!.textContent).not.toContain('This is now');
+    // Another of its figures is of the same row.
+    const fees = [...panel()!.querySelectorAll<HTMLButtonElement>('.explain-choice button')][1]!;
+    await act(async () => fees.click());
+    await until(() => explains().length === 2, 'the other figure');
+    expect(explains()[1]!.body).toMatchObject({ metric: 'fees', row });
+    await escape();
+    await until(() => !panel(), 'the panel to close');
+    await until(() => document.activeElement === button, 'the focus back on the row’s button');
+});
+
+it('says when the row’s figure has changed, or the row is gone, and has the block read again', async () => {
+    server.run = byRegion(600);
+    server.explain = () => explained(figure({ value: 700 }));
+    server.refresh = () => byRegion(700);
+    await page();
+    const refreshed = () => asked.filter(({ path, body }) => path.endsWith('/run') && body?.blocks).length;
+    await openRow(0);
+    await until(() => !!panel()!.textContent?.includes('The dashboard shows it too.'), 'the change');
+    expect(refreshed()).toBe(1);
+    await escape();
+    await until(() => !panel(), 'the panel to close');
+
+    server.explain = () => Response.json({ error: 'Gone.', code: 'dashboards.row_not_found' }, { status: 404 });
+    server.refresh = () => byRegion(700, ['North']);
+    await openRow(1);
+    await until(() => !!panel()!.textContent?.includes('South isn’t shown here any more.'), 'that it is gone');
+    expect(panel()!.textContent).not.toContain('Try again');
+    expect(refreshed()).toBe(2);
+    expect(lists()).toHaveLength(1);
+});

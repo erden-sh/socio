@@ -11,7 +11,7 @@ import {
     type DashboardResponse,
     type DashboardRunResponse,
 } from '@socio/shared/dashboards/api';
-import { tileFigure } from '@socio/shared/dashboards/blocks';
+import { figure, tileFigure } from '@socio/shared/dashboards/blocks';
 import { readDashboardDefinition, type DashboardDefinition } from '@socio/shared/dashboards/definition';
 import type { DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
 import {
@@ -623,9 +623,19 @@ function OpenDashboard({ id }: { id: string }) {
                     version={run?.version}
                     params={run?.params ?? params}
                     waiting={!run && !runError}
-                    shown={(block, metric) => {
+                    shown={(block, metric, row) => {
                         const answer = run?.blocks[block];
-                        return answer?.status === 'ok' ? tileFigure(answer.result, metric) : undefined;
+                        if (answer?.status !== 'ok') {
+                            return undefined;
+                        }
+                        const { result } = answer;
+                        if (row === undefined) {
+                            return tileFigure(result, metric);
+                        }
+                        const of = def.blocks[block];
+                        const label = of?.type === 'table' ? of.label.column : '';
+                        const found = result.rows.find((one) => tableRowKey(result, one, label) === row);
+                        return found && figure(found.values[metric]);
                     }}
                     onChanged={rerunBlock}
                     onNewer={load}
