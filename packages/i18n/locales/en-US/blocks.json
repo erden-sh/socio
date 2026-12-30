@@ -16,6 +16,7 @@
         "no-access": "You don’t have access to {{source}}",
         "no-access-data": "You don’t have access to this data",
         "empty": "Nothing to show for this period",
+        "limited": "{{shown, number}} of {{of, number}} shown",
         "truncated_one": "Showing the first {{count, number}} row. Totals count every row.",
         "truncated_other": "Showing the first {{count, number}} rows. Totals count every row."
     },

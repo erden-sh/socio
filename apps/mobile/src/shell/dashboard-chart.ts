@@ -13,6 +13,8 @@ export const DASHBOARD_CHART_HEIGHT = 200;
 const MARGIN = { top: 10, right: 8, bottom: 24, left: 48 };
 /** About how wide one character of a 10px tick label is, to give the labels the room they need. */
 const TICK_CHAR = 6;
+/** The same of an x label, of letters more than digits. */
+const LABEL_CHAR = 5.5;
 /** From 10^15, compact notation runs out of units ("-89,000,000,000T"): tick labels go scientific ("-8.9E22"). */
 const SCIENTIFIC_EXPONENT = 15;
 /** The longest a compact tick label may be; longer (tiny values written out in full) goes scientific. */
@@ -46,6 +48,9 @@ export const CHART_COLORS = {
     dark: ['#3fb39f', '#e57a4c', '#7d8fe8', '#fec4ff', '#707076'],
 } as const;
 
+/** The web's `--chart-rest`: several values together ("Other values"), a gray that is no series' color. */
+export const REST_COLORS = { light: '#8c8c8c', dark: '#8e8e95' } as const;
+
 /** The web's status colors for data blocks (`--status-*`), each ink with its tint. */
 export const STATUS_COLORS = {
     light: {
@@ -67,6 +72,8 @@ export interface ChartBar {
     readonly column: number;
     readonly path: string;
     readonly partial: boolean;
+    /** Of several values together. */
+    readonly other: boolean;
 }
 
 export interface ChartGeometry {
@@ -90,8 +97,16 @@ export interface ChartGeometry {
     readonly bars: readonly ChartBar[];
     /** The x of each column holding figures not checked yet (`model.unverified`), marked under the axis. */
     readonly unverified: readonly number[];
-    /** Each series' line, and a dot at each value with no neighbor to draw a line to (`dots`). */
-    readonly lines: readonly { readonly slot: number; readonly path: string; readonly dots: readonly ChartDot[] }[];
+    /**
+     * Each series' line, and a dot at each value with no neighbor to draw a line to (`dots`). Several values
+     * together are no next point of it, but dots of their own (`rest`).
+     */
+    readonly lines: readonly {
+        readonly slot: number;
+        readonly path: string;
+        readonly dots: readonly ChartDot[];
+        readonly rest: readonly ChartDot[];
+    }[];
     /** Each column's comparison: a gray dashed line (line charts) or a mark over the bars. */
     readonly comparison:
         | { readonly kind: 'line'; readonly path: string; readonly dots: readonly ChartDot[] }
@@ -127,7 +142,7 @@ function finiteGeometry(geometry: Omit<ChartGeometry, 'drawable'>) {
         ...geometry.ticks.map((tick) => tick.y),
         ...geometry.labels.map((label) => label.x),
         ...geometry.unverified,
-        ...geometry.lines.flatMap((line) => line.dots.flatMap((dot) => [dot.x, dot.y])),
+        ...geometry.lines.flatMap((line) => [...line.dots, ...line.rest].flatMap((dot) => [dot.x, dot.y])),
     ];
     const paths = [...geometry.bars.map((bar) => bar.path), ...geometry.lines.map((line) => line.path)];
     const comparison = geometry.comparison;
@@ -261,9 +276,32 @@ export function tickLabels(ticks: readonly number[], column: FigureColumn | unde
     return labels;
 }
 
+/**
+ * Each x label under its column, or as near as it stays whole at the chart's right edge ("Other values").
+ * One that would run into the next is left out; the last always stays.
+ */
+function placedLabels(
+    labels: readonly { i: number; text: string }[],
+    center: (i: number) => number,
+    left: number,
+    width: number,
+) {
+    const placed: { x: number; text: string }[] = [];
+    let next = Infinity;
+    for (const { i, text } of [...labels].reverse()) {
+        const half = (text.length * LABEL_CHAR) / 2;
+        const x = Math.max(left, Math.min(center(i), width - half));
+        if (x + half <= next) {
+            placed.unshift({ x, text });
+            next = x - half;
+        }
+    }
+    return placed;
+}
+
 export function chartGeometry(
     model: Pick<ChartModel, 'labels' | 'series' | 'comparison' | 'partial' | 'column'> &
-        Partial<Pick<ChartModel, 'unverified'>>,
+        Partial<Pick<ChartModel, 'unverified' | 'others'>>,
     kind: 'bar' | 'line',
     stacked: boolean,
     width: number,
@@ -321,11 +359,11 @@ export function chartGeometry(
     const center = (i: number) => left + band * (i + 0.5);
     const every = Math.max(1, Math.ceil(LABEL_WIDTH / band));
     const labels = model.labels.flatMap((text, i) =>
-        i % every === 0 ? [{ x: center(i), text: model.partial[i] ? `${text}*` : text }] : [],
+        i % every === 0 ? [{ i, text: model.partial[i] ? `${text}*` : text }] : [],
     );
     const zero = y(Math.max(min, Math.min(max, 0)));
     const bars: ChartBar[] = [];
-    const lines: { slot: number; path: string; dots: ChartDot[] }[] = [];
+    const lines: { slot: number; path: string; dots: ChartDot[]; rest: ChartDot[] }[] = [];
     let comparison: ChartGeometry['comparison'] = null;
     if (kind === 'bar') {
         const inner = band * 0.7;
@@ -360,6 +398,7 @@ export function chartGeometry(
                     column: i,
                     path: barPath(x0, y(base), y(end), w),
                     partial: model.partial[i] === true,
+                    other: model.others?.[i] === true,
                 });
             });
         }
@@ -372,12 +411,15 @@ export function chartGeometry(
             };
         }
     } else {
-        series.forEach((values, slot) =>
-            lines.push({ slot, path: linePath(values, center, y), dots: isolatedDots(values, center, y) }),
-        );
+        const lined = (values: readonly (number | null)[]) => {
+            const own = values.map((value, i) => (model.others?.[i] ? null : value));
+            const rest = values.flatMap((v, i) => (model.others?.[i] && v !== null ? [{ x: center(i), y: y(v) }] : []));
+            return { path: linePath(own, center, y), dots: isolatedDots(own, center, y), rest };
+        };
+        series.forEach((values, slot) => lines.push({ slot, ...lined(values) }));
         if (model.comparison) {
-            const values = model.comparison.values;
-            comparison = { kind: 'line', path: linePath(values, center, y), dots: isolatedDots(values, center, y) };
+            const { path, dots, rest } = lined(model.comparison.values);
+            comparison = { kind: 'line', path, dots: [...dots, ...rest] };
         }
     }
     const geometry = {
@@ -390,7 +432,7 @@ export function chartGeometry(
         ticks: ticks.map((tick, i) => ({ y: y(tick), label: tickTexts[i]! })),
         zero,
         band,
-        labels,
+        labels: placedLabels(labels, center, left, width),
         bars,
         lines,
         comparison,

@@ -27,7 +27,16 @@ import { NUMBER_KINDS } from '@socio/shared/dataset-query/kinds';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { numberFormat } from '@socio/shared/locale';
 
-import { BlockCard, BlockState, Mark, TruncatedNote, useBlockWords, useValueWords, type BlockStatus } from './Block';
+import {
+    BlockCard,
+    BlockState,
+    Mark,
+    TruncatedNote,
+    useBlockWords,
+    useRowsNote,
+    useValueWords,
+    type BlockStatus,
+} from './Block';
 import { explainable, ExplainCell, ExplainHead, type ExplainRow } from './ExplainButton';
 import { DatedFigure, RecordedLines, useNoteWords } from './Recorded';
 
@@ -46,7 +55,7 @@ export interface TableColumn {
 }
 
 type TableResult = Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'excluded' | 'truncated'> &
-    Partial<Pick<SpecResult, 'totalsRecorded' | 'users' | 'ungrouped' | 'window' | 'windows' | 'today'>> &
+    Partial<Pick<SpecResult, 'limited' | 'totalsRecorded' | 'users' | 'ungrouped' | 'window' | 'windows' | 'today'>> &
     FigureReasons;
 type LabelColumn = TableColumn & { bucket?: Bucket };
 type CellOf = (
@@ -150,6 +159,7 @@ export function DataTable(props: DataTableProps) {
         // oxlint-disable-next-line react/exhaustive-deps -- load is this render's; what to load follows the rows and keys.
     }, [result, expanded, label.column]);
     const said = useNoteWords('recorded');
+    const rowsNote = useRowsNote(words, result);
     if (!words) {
         return null;
     }
@@ -252,7 +262,7 @@ export function DataTable(props: DataTableProps) {
             description={props.description}
             corner={props.corner}
             state={state}
-            footer={result?.truncated ? <TruncatedNote shown={result.rows.length} /> : undefined}
+            footer={rowsNote}
         >
             {result && (
                 <div className="block-scroll" role="group" aria-label={props.title} tabIndex={0} id={regionId}>
@@ -278,10 +288,16 @@ export function DataTable(props: DataTableProps) {
                                 const name = rowLabel(result!, row, label, 'full', values);
                                 return (
                                     <Fragment key={key || index}>
-                                        <tr>
+                                        <tr data-rest={row.other}>
                                             <th scope="row">
                                                 <span className="row-label">
-                                                    {props.loadDetail ? (
+                                                    {props.loadDetail && row.other ? (
+                                                        // Several values together have no rows of one to open to.
+                                                        <span>
+                                                            <i className="block-fold-spacer" />
+                                                            {name}
+                                                        </span>
+                                                    ) : props.loadDetail ? (
                                                         <button
                                                             type="button"
                                                             className="block-fold"

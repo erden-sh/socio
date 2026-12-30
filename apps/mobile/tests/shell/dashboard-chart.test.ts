@@ -13,6 +13,7 @@ import {
     COMPARISON_DASH,
     DASHBOARD_CHART_HEIGHT,
     scaleFraction,
+    REST_COLORS,
     seriesLook,
     sparkGeometry,
     STATUS_COLORS,
@@ -54,6 +55,7 @@ describe('the chart’s colors', () => {
     it('are the web’s chart colors, light and dark', () => {
         for (const scheme of ['light', 'dark'] as const) {
             expect(CHART_COLORS[scheme]).toEqual([1, 2, 3, 4, 5].map((n) => cssVar(`chart-${n}`, scheme === 'dark')));
+            expect(REST_COLORS[scheme]).toBe(cssVar('chart-rest', scheme === 'dark'));
         }
     });
 
@@ -75,6 +77,29 @@ describe('the chart’s colors', () => {
         expect(looks.map((look) => look.dash)).toEqual([undefined, '6 3', '1.5 3', '8 3 2 3', '3 3', '10 4']);
         expect(COMPARISON_DASH).toBe('4 4');
     });
+});
+
+it('draws several values together apart: a bar that says so, and a dot that no line reaches', () => {
+    const values = [5, 3, 4];
+    const model = {
+        ...{ labels: ['North', 'South', 'Other values'], partial: [false, false, false], others: [false, false, true] },
+        ...{ series: [{ label: 'Net', values }], comparison: { label: 'Before', values }, column: undefined },
+    } as unknown as Parameters<typeof chartGeometry>[0];
+    expect(chartGeometry(model, 'bar', false, 360).bars.map(({ other }) => other)).toEqual([false, false, true]);
+    const named = (names: string[]) => chartGeometry({ ...model, labels: names }, 'bar', false, 200);
+    // Its name is whole at the edge, and one it would run into is left out; a short one stands under its column.
+    const { labels, right, band } = named(['N', 'S', 'Other values']);
+    expect(labels.map(({ text }) => text)).toEqual(['N', 'S', 'Other values']);
+    expect(labels[2]!.x + (12 * 5.5) / 2).toBeLessThanOrEqual(200);
+    expect(labels[1]!.x).toBeCloseTo(right - band * 1.5);
+    expect(named(['N', 'South', 'Many other values']).labels.map(({ text }) => text)).toEqual([
+        'N',
+        'Many other values',
+    ]);
+    const { lines, comparison } = chartGeometry(model, 'line', false, 360);
+    expect(lines[0]!.path.match(/[ML]/g)).toEqual(['M', 'L']);
+    expect([lines[0]!.dots.length, lines[0]!.rest.length]).toEqual([0, 1]);
+    expect(comparison).toMatchObject({ kind: 'line', dots: lines[0]!.rest });
 });
 
 describe('the chart’s geometry', () => {

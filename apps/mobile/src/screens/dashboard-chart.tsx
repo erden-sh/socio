@@ -8,6 +8,8 @@ import { useSay } from '../i18n/use-t';
 import { dashboards, type Line as Said, webBlocks } from '../i18n/words';
 import {
     CHART_COLORS,
+    REST_COLORS,
+    type ChartBar,
     chartGeometry,
     columnAt,
     STATUS_COLORS,
@@ -50,10 +52,24 @@ function MarkPattern(props: { id: string; mark: SeriesMark; color: string; ink: 
 const SWATCH = { width: 18, height: 10 } as const;
 
 /** A series' mark in the legend: its color and pattern, or its line. */
-function Swatch({ slot, name, type }: { slot: number | 'comparison'; name: string; type: 'bar' | 'line' }) {
-    const palette = CHART_COLORS[useScheme()];
+function Swatch(props: { slot: number | 'comparison' | 'rest'; name: string; type: 'bar' | 'line'; other: boolean }) {
+    const { slot, name, type, other } = props;
+    const scheme = useScheme();
+    const palette = CHART_COLORS[scheme];
     const gray = palette[4];
     const ink = useColors().card;
+    if (slot === 'rest' || (other && slot !== 'comparison')) {
+        const fill = REST_COLORS[scheme];
+        return (
+            <Svg {...SWATCH}>
+                {type === 'line' ? (
+                    <Circle cx={9} cy={5} r={3} fill={fill} />
+                ) : (
+                    <Rect width={18} height={10} rx={2} fill={fill} />
+                )}
+            </Svg>
+        );
+    }
     return (
         <Svg {...SWATCH}>
             <Defs>
@@ -146,7 +162,7 @@ function LegendEntries({
                         {entry.slot === 'total' ? null : room ? (
                             <View style={SWATCH} />
                         ) : (
-                            <Swatch slot={entry.slot} name={name} type={type} />
+                            <Swatch slot={entry.slot} name={name} type={type} other={column?.other === true} />
                         )}
                         <Text variant="footnote" tone="muted" className="shrink">
                             {say(entry.label)}
@@ -296,9 +312,14 @@ export function DashboardChart(props: {
             pick(next);
         }
     };
-    const fillOf = (slot: number) => {
+    const rest = REST_COLORS[scheme];
+    const fillOf = ({ slot, other }: ChartBar) => {
         const look = seriesLook(slot);
-        return look.mark === 'solid' ? palette[look.color - 1] : `url(#${props.name}-p${slot})`;
+        return look.mark === 'solid'
+            ? other
+                ? rest
+                : palette[look.color - 1]
+            : `url(#${props.name}-${other ? 'r' : 'p'}${slot})`;
     };
     return (
         <View className="gap-2">
@@ -355,17 +376,21 @@ export function DashboardChart(props: {
                                 />
                             )}
                             <Defs>
-                                {chart.model.series.map((_, slot) => {
+                                {chart.model.series.flatMap((_, slot) => {
                                     const look = seriesLook(slot);
-                                    return (
+                                    const colors = [
+                                        ['p', palette[look.color - 1]!],
+                                        ...(chart.model.others ? [['r', rest]] : []),
+                                    ];
+                                    return colors.map(([kind, color]) => (
                                         <MarkPattern
-                                            key={slot}
-                                            id={`${props.name}-p${slot}`}
+                                            key={`${kind}${slot}`}
+                                            id={`${props.name}-${kind}${slot}`}
                                             mark={look.mark}
-                                            color={palette[look.color - 1]!}
+                                            color={color!}
                                             ink={ink}
                                         />
-                                    );
+                                    ));
                                 })}
                             </Defs>
                             {geometry.ticks.map((tick) => (
@@ -401,7 +426,7 @@ export function DashboardChart(props: {
                                 <Path
                                     key={`${bar.slot}-${bar.column}`}
                                     d={bar.path}
-                                    fill={fillOf(bar.slot)}
+                                    fill={fillOf(bar)}
                                     opacity={bar.partial ? 0.55 : 1}
                                 />
                             ))}
@@ -426,6 +451,9 @@ export function DashboardChart(props: {
                                                 r={3}
                                                 fill={palette[look.color - 1]}
                                             />
+                                        ))}
+                                        {line.rest.map((dot) => (
+                                            <Circle key={dot.x} cx={dot.x} cy={dot.y} r={3.5} fill={rest} />
                                         ))}
                                     </G>
                                 );
@@ -510,6 +538,11 @@ export function DashboardChart(props: {
                     />
                 </View>
             ) : null}
+            {chart.limited === null ? null : (
+                <Text variant="footnote" tone="muted" testID={`dashboard-chart-${props.name}-limited`}>
+                    {say(chart.limited)}
+                </Text>
+            )}
             {chart.unverifiedNote === null ? null : (
                 <View className="flex-row items-center gap-1.5" testID={`dashboard-chart-${props.name}-unverified`}>
                     <Svg width={6} height={6} importantForAccessibility="no-hide-descendants">

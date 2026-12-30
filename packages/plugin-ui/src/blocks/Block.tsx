@@ -12,7 +12,8 @@ import {
 import { useId, useMemo, type ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import type { ValueWords } from '@socio/shared/dashboards/blocks';
+import { shownOf, type ValueWords } from '@socio/shared/dashboards/blocks';
+import type { SpecResult } from '@socio/shared/dataset-query/result';
 
 import { useInlinedOrOnDemand } from '@/i18n/on-demand';
 
@@ -176,6 +177,25 @@ export function BlockState({ state, compact = false }: { state: BlockStatus; com
                 </div>
             );
     }
+}
+
+/** What a block's footer says of the rows it doesn't show; undefined when it shows all of them. */
+export function useRowsNote(ready: boolean, result: Pick<SpecResult, 'limited' | 'rows' | 'truncated'> | undefined) {
+    const { t } = useTranslation(['blocks']);
+    const shown = result && shownOf(result);
+    if (!ready || (!shown && !result?.truncated)) {
+        return undefined;
+    }
+    return (
+        <>
+            {shown && (
+                <p className="block-note" data-slot="block-limited">
+                    {t('blocks:state.limited', shown)}
+                </p>
+            )}
+            {result!.truncated && <TruncatedNote shown={result!.rows.length} />}
+        </>
+    );
 }
 
 /** A cut-short answer's note: totals still count every row. */

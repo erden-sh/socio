@@ -28,6 +28,7 @@ import {
     NO_WORDS,
     rowLabel,
     rowPartial,
+    shownOf,
     tableRowKey,
     tileFigure,
     worstStatus,
@@ -516,6 +517,8 @@ export interface ChartColumn {
     readonly title: string;
     readonly partial: boolean;
     readonly unverified: boolean;
+    /** Several values together, drawn in their gray. */
+    readonly other?: true;
     /** Each slot's figure in full, "—" for none, in the order they are listed; with its day, as a cell's. */
     readonly figures: readonly {
         readonly slot: ChartSlot;
@@ -534,7 +537,9 @@ export interface ChartView {
     readonly columns: readonly ChartColumn[];
     readonly stacked: boolean;
     /** The series' and comparison's legend, in order. */
-    readonly legend: readonly { readonly label: string; readonly slot: number | 'comparison' }[];
+    readonly legend: readonly { readonly label: string; readonly slot: number | 'comparison' | 'rest' }[];
+    /** "20 of 137 shown"; null when it shows every group, or the others together. */
+    readonly limited: Words | null;
     /** "* Dec 2026 is partial (2 of 31 days)", and the earlier period's days where they differ (`chartNote`); null with nothing to say. */
     readonly partialNote: Words | null;
     /** The buckets holding figures not checked yet (`model.unverified`), each marked under the chart; null with none. */
@@ -561,6 +566,8 @@ export interface TableRowView {
     readonly label: string;
     readonly partial: boolean;
     readonly unverified: boolean;
+    /** Several values together: they open to nothing, and their name recedes. */
+    readonly other?: true;
     readonly cells: readonly CellView[];
     /** As a chart column's; null in a row's detail too, whose rows aren't the block's. */
     readonly asks: ExplainRow | null;
@@ -585,6 +592,8 @@ export interface TableView {
     readonly total: readonly CellView[] | null;
     /** Unverified figures left out of the total, as their own row (`showExcluded`). */
     readonly excluded: readonly CellView[] | null;
+    /** As a chart's. */
+    readonly limited: Words | null;
     readonly truncated: Words | null;
     /** As a chart's. */
     readonly recorded: readonly Words[];
@@ -923,6 +932,7 @@ function chartColumns(
             title,
             partial: model.partial[i] === true,
             unverified: model.unverified[i] === true,
+            ...(model.others?.[i] ? { other: true as const } : {}),
             reasons: reasons(i),
             asks: asks(i),
             figures: [
@@ -1067,7 +1077,9 @@ function chartView(block: ChartBlock, result: SpecResult, words: ValueWords): Ch
         legend: [
             ...block.series.map((series, slot) => ({ label: series.label, slot })),
             ...(block.comparison ? [{ label: block.comparison.label, slot: 'comparison' as const }] : []),
+            ...(model.others ? [{ label: words.other ?? '—', slot: 'rest' as const }] : []),
         ],
+        limited: limitedLine(result),
         partialNote: note && noteWords(note, (key, values) => dashboards(`chart.${key}`, values)),
         unverifiedNote: unverified.length === 0 ? null : dashboards('chart.unverified', { labels: unverified }),
         recorded: chartNotes(block, result, model.titles, words).notes.map(recordedWords),
@@ -1151,6 +1163,11 @@ function cellsOf(
     });
 }
 
+/** How many of its groups a block shows, in the web's words. */
+function limitedLine(result: Pick<SpecResult, 'limited' | 'rows'>) {
+    const shown = shownOf(result);
+    return shown && webBlocks('state.limited', shown);
+}
 const truncatedLine = (result: Pick<SpecResult, 'truncated' | 'rows'>) =>
     result.truncated ? dashboards('table.truncated', { count: result.rows.length }) : null;
 
@@ -1173,6 +1190,7 @@ function rowsOf(
             label: named,
             partial: rowPartial(row),
             unverified: row.unverified === true,
+            ...(row.other ? { other: true as const } : {}),
             cells: cellsOf(result, row, block.columns, false, words, dated),
             asks: detail
                 ? null
@@ -1251,7 +1269,7 @@ function tableView(
         label: block.label.label,
         columns: block.columns.map((column) => column.label),
         rows: rowsOf(result, block, label, timeZone, words, !oneDay).map((row) => {
-            const isOpen = opens && open.includes(row.key);
+            const isOpen = opens && !row.other && open.includes(row.key);
             return {
                 ...row,
                 open: isOpen,
@@ -1269,6 +1287,7 @@ function tableView(
               )
             : null,
         excluded,
+        limited: limitedLine(result),
         truncated: truncatedLine(result),
         recorded: notes.map(recordedWords),
         opens,
