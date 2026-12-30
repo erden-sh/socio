@@ -1,4 +1,5 @@
 import {
+    DASHBOARD_DATED_LEVELS,
     DASHBOARD_ROUTE_CODES,
     type DashboardAudience,
     type DashboardDetailBody,
@@ -39,8 +40,9 @@ export type DashboardAudienceAs = { readonly space: string } | 'published';
 export const DASHBOARD_PATHS = {
     list: '/api/dashboards',
     one: (id: string) => `/api/dashboards/${encodeURIComponent(id)}`,
-    run: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/run`,
-    detail: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/detail`,
+    /** This app says which day a balance's past figure is from, so it gets those of any day. */
+    run: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/run?${DASHBOARD_DATED_LEVELS}`,
+    detail: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/detail?${DASHBOARD_DATED_LEVELS}`,
     state: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/state`,
     audience: (id: string, as?: DashboardAudienceAs) =>
         `/api/dashboards/${encodeURIComponent(id)}/audience${

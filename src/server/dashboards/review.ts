@@ -25,17 +25,23 @@ export const goingLive = (used: readonly UsedMetric[]): MetricStanding[] => [
     ).values(),
 ];
 
+const hashed = (value: unknown) => createHash('sha256').update(canonicalJson(value)).digest('base64url');
+
 /** The metrics in the order the dashboard names them, for who may change it. */
 export function reviewed(used: readonly UsedMetric[]): ReviewedMetric[] {
     return used.map(({ standing, metric, parts, reads, newer }) => {
         const said = (
-            { definition: { label, meaning }, unit }: Pick<UsedMetric['metric'], 'definition' | 'unit'>,
+            { definition, unit }: Pick<UsedMetric['metric'], 'definition' | 'unit'>,
             of: MetricStanding,
-        ): ReviewedPart => ({
-            ...{ metric: of.metric, version: of.version, label, meaning, ownerUserId: of.ownerUserId },
-            ...(reads ? { unit } : {}),
-            ...(isDraft(of) ? { draft: true as const } : {}),
-        });
+        ): ReviewedPart => {
+            const { label, meaning } = definition;
+            return {
+                ...{ metric: of.metric, version: of.version, label, meaning, ownerUserId: of.ownerUserId },
+                revision: hashed([of.versionId, definition, unit]).slice(0, 16),
+                ...(reads ? { unit } : {}),
+                ...(isDraft(of) ? { draft: true as const } : {}),
+            };
+        };
         const divided = metric.parts ? [metric.parts.numerator, metric.parts.denominator] : [];
         return {
             ...said(metric, standing),
@@ -63,7 +69,7 @@ export function fingerprint(
             of: [standing, ...parts].map(({ versionId, ownerUserId }) => [versionId, ownerUserId]),
         }))
         .sort((a, b) => (a.of[0]![0]! < b.of[0]![0]! ? -1 : 1));
-    return createHash('sha256').update(canonicalJson({ id, version, spaceId, metrics })).digest('base64url');
+    return hashed({ id, version, spaceId, metrics });
 }
 
 /** What is wrong with a dashboard's metrics, where the dashboard names them. */

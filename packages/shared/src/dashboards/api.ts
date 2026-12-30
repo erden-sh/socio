@@ -379,6 +379,8 @@ export interface ReviewedPart {
     label: string;
     meaning: string;
     ownerUserId: string;
+    /** Another one whenever anything of it changes, how it is worked out too. It says nothing itself. */
+    revision: string;
     /** Told to who reads its data. */
     unit?: MetricUnit;
     /** It goes live with the dashboard; everyone who can read its data may use it from then on. */

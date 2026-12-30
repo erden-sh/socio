@@ -750,7 +750,7 @@ function OpenDashboard({ id }: { id: string }) {
                     )}
                     {dashboard.canPublish && (
                         <PublishButton
-                            // With checks or metrics the server answers what stops it; without, they are asked, and told who will see it.
+                            // With checks or metrics there is something to look over; without, only who will see it.
                             review={!!def.checks?.length || !!dashboard.metrics}
                             id={id}
                             asking={publishing}
@@ -860,20 +860,14 @@ function PublishButton({
     id: string;
     asking: boolean;
     onAsk: (asking: boolean) => void;
-    onPublish: (review?: string) => Promise<void>;
+    onPublish: (review: string) => Promise<void>;
 }) {
     const { t } = useTranslation(['dashboards']);
     const button = useRef<HTMLButtonElement>(null);
-    const [busy, setBusy] = useState(false);
     if (review) {
-        const publish = async () => {
-            setBusy(true);
-            await onPublish();
-            setBusy(false);
-        };
         return (
-            <Button onClick={() => void publish()} disabled={busy}>
-                {t('dashboards:page.publish')}
+            <Button asChild>
+                <Link to={`/dashboards/${encodeURIComponent(id)}/review`}>{t('dashboards:page.publish')}</Link>
             </Button>
         );
     }
