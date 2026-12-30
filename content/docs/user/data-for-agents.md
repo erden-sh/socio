@@ -568,7 +568,7 @@ The person says: "Give this dashboard a date range." Theirs has three blocks: `t
 3. **Sort the blocks and checks** by the rules in [A date range](#a-date-range) (above it, when you read only this section): here the chart, the table and the check follow, and the tile stays.
 4. **Fix the words:** a title, label or text that names fixed dates ("Last 12 months") is wrong once its block follows. Rename it.
 5. **Try it:** `preview_dashboard` with the changed `definition`, once as it is and once with other dates, such as `"params": { "range": "previous_month" }`.
-6. **Tell the person before you save:** which blocks follow, which keep their own dates, and which figures change. With another default they do change: "It opens on the last 30 days instead of the last 12 months, so the totals will be lower." If any figure changes, wait for their yes.
+6. **Tell the person before you save:** which blocks follow, which keep their own dates, and which figures change. Until it's saved, say what you would change ("I'd add…"), not that you did. With another default the figures do change: "It opens on the last 30 days instead of the last 12 months, so the totals will be lower." If any figure changes, wait for their yes.
 7. **Save.** A draft:
 
 ```json
