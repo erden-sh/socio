@@ -137,7 +137,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
     const settings = JSON.stringify(props.params);
     /** The newer version the page was asked to load: once, never in a loop. */
     const loadedFor = useRef<number>(undefined);
-    const { block } = asked;
+    const { block, detail } = asked;
     useEffect(() => {
         if (!open) {
             return;
@@ -149,7 +149,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
         // Closing the panel, leaving the page or choosing another figure ends the request.
         const ended = new AbortController();
         const { shown, onChanged, onNewer } = page.current;
-        const body = { block, metric, params: JSON.parse(settings) as ParamValues };
+        const body = { block, metric, ...(detail ? { detail } : {}), params: JSON.parse(settings) as ParamValues };
         api<DashboardExplainResponse>(
             `/dashboards/${encodeURIComponent(dashboardId)}/explain?${DASHBOARD_DATED_LEVELS}`,
             'POST',
@@ -185,7 +185,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
             },
         );
         return () => ended.abort();
-    }, [open, dashboardId, block, metric, tries, version, settings, waiting]);
+    }, [open, dashboardId, block, detail, metric, tries, version, settings, waiting]);
 
     // The page knows the words already: they are there while the figure is worked out.
     const known = props.info.names[metric];
@@ -296,7 +296,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                     asked={{
                         dashboardId,
                         open,
-                        body: { block, metric, params: props.params },
+                        body: { block, metric, ...(detail ? { detail } : {}), params: props.params },
                         version: (answer as { response: DashboardExplainResponse }).response.version,
                         onStale,
                         onRefused: props.onRefused,

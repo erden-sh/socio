@@ -64,6 +64,8 @@ export interface ExplainAsked {
     block: string;
     /** The metrics to choose from, the first one shown. */
     metrics: string[];
+    /** Of what the block's rows open to, rather than of the block itself. */
+    detail?: true;
     from: HTMLElement;
 }
 

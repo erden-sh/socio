@@ -170,9 +170,7 @@ it('shows the checks, what goes live and that it stays, what is live, and who wi
     expect(text('review-audience')).toContain('2 of them can’t read all of its data.');
     expect(text('review-audience')).toContain('can read what its metrics mean');
     expect(text('review-audience')).toContain('may also see the choices in its menus');
-    // Only a metric some block shows has a figure to explain; of the other it says why not.
-    expect(text('review-new')).toContain('so how it’s worked out can’t be shown here');
-    expect(text('review-live')).not.toContain('can’t be shown here');
+    // Only what some block shows has a figure to explain.
     expect(document.querySelectorAll('[aria-label^="How "]')).toHaveLength(1);
 });
 
@@ -384,5 +382,23 @@ it('opens how a metric is worked out at a block that has its figure, not one tha
         document.querySelector<HTMLButtonElement>('[aria-label="How Net sales is worked out"]')!.click(),
     );
     await until(() => explained.length > 0, 'the question');
-    expect(explained[0]).toMatchObject({ block: 'total', metric: 'net' });
+    expect(explained[0]).toEqual({ block: 'total', metric: 'net', params: { who: 'a' } });
+});
+
+it('opens how a metric is worked out that only a table’s rows open to', async () => {
+    server.dashboard = () =>
+        dashboard({
+            metrics: {
+                names: { net: { ...net, reads: true } },
+                blocks: { orders: ['net'] },
+                details: { orders: ['net'] },
+            },
+        });
+    await open();
+    await until(() => !!document.querySelector('[aria-label="How Net sales is worked out"]'), 'the button');
+    await act(async () =>
+        document.querySelector<HTMLButtonElement>('[aria-label="How Net sales is worked out"]')!.click(),
+    );
+    await until(() => explained.length > 0, 'the question');
+    expect(explained[0]).toEqual({ block: 'orders', metric: 'net', detail: true, params: { who: 'a' } });
 });

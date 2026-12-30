@@ -30,7 +30,7 @@ const FIRST_OF_TWO = 10;
 /** What to ask for rows with: what the figure above them was asked with. */
 export interface RowsAsked {
     dashboardId: string;
-    body: Pick<DashboardExplainRowsBody, 'block' | 'metric'> & { params: ParamValues };
+    body: Pick<DashboardExplainRowsBody, 'block' | 'metric' | 'detail'> & { params: ParamValues };
     /** The panel is open; while it slides away its rows stay, and nothing is asked for. */
     open: boolean;
     /** The dashboard's version the figure is of. */

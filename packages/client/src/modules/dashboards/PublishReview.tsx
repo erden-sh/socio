@@ -227,12 +227,15 @@ export function PublishReview({ id }: { id: string }) {
     const def = readDashboardDefinition(dashboard.definition);
     const menus = !!def?.parameters?.some(({ kind }) => kind === 'choice');
     const info = dashboard.metrics;
-    /** The block whose own answer has the metric's figure; not one that has it only in the rows it opens to. */
+    /** From the block whose own answer has the metric's figure, or else from one that has it in the rows it opens to. */
     const how = (metric: string) => {
-        const block = Object.keys(info?.blocks ?? {}).find(
-            (name) => info!.blocks[name]!.includes(metric) && !info!.details?.[name]?.includes(metric),
-        );
-        return block ? (from: HTMLElement) => setAsked({ block, metrics: [metric], from }) : undefined;
+        const shows = Object.keys(info?.blocks ?? {}).filter((name) => info!.blocks[name]!.includes(metric));
+        const own = shows.find((name) => !info!.details?.[name]?.includes(metric));
+        const block = own ?? shows[0];
+        return block
+            ? (from: HTMLElement) =>
+                  setAsked({ block, metrics: [metric], from, ...(own ? {} : { detail: true as const }) })
+            : undefined;
     };
     const list = (ones: readonly ReviewedMetric[]) => (
         <ul className="grid gap-4">
@@ -417,7 +420,6 @@ function Metric({
                     </Button>
                 )}
             </div>
-            {!how && <p className="text-muted-foreground">{t('dashboards:review.only-in-rows')}</p>}
             {metric.newer !== undefined && (
                 <p className="text-muted-foreground">
                     {t('dashboards:review.newer', { newer: metric.newer, version: metric.version })}

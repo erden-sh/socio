@@ -1955,18 +1955,29 @@ export class Dashboards {
     ) {
         const { d, def, metrics, used, values, ctx } = await this.runnable(who, id, body.params);
         const source = blockSource(def as DashboardDefinition, body.block);
-        const written = metricQueries((d.definition as DashboardDefinition).blocks).find(
-            ({ block, path }) => block === source?.block && !path.includes('detail', 2),
+        /** The plans behind it: its block's, or what the rows of that open to, which only shows with the block. */
+        const plans = source ? [source.block, ...(body.detail ? [`${body.block}.detail`] : [])] : [];
+        const written = metricQueries((d.definition as DashboardDefinition).blocks).find(({ block, path }) =>
+            body.detail
+                ? block === body.block && path.includes('detail', 2)
+                : block === source?.block && !path.includes('detail', 2),
         );
-        const run = source && metrics?.get(source.block);
+        const refusedIn = (runs: MetricRuns | undefined) =>
+            plans.flatMap((name) => {
+                const one = runs?.get(name);
+                return one && 'status' in one ? [one] : [];
+            })[0];
+        const run = refusedIn(metrics) ?? metrics?.get(plans.at(-1) ?? '');
         if (!run || !written || !queryMetrics(written.query).includes(body.metric)) {
             throw this.noMetric(body);
+        }
+        if (body.detail && body.row !== undefined) {
+            throw rowNotFound(body.block);
         }
         const metric = used?.get(body.metric);
         /** As `run` checks after its reads: a unit, or an access, that changed meanwhile gives no figure. */
         const settled = async <Read>(answer: Read): Promise<Read | NotRun> => {
-            const after = (await this.afterReads(who, d))?.get(source.block);
-            return after && 'status' in after ? after : answer;
+            return refusedIn(await this.afterReads(who, d)) ?? answer;
         };
         const asked = { version: d.version, metric };
         const refused = (notRun: NotRun) => ({ ...asked, notRun });

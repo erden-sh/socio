@@ -485,7 +485,6 @@
             "collected": "{{currency}}, collected"
         },
         "changed-how": "How it’s worked out changed.",
-        "only-in-rows": "It shows only in the rows of a table that opens, so how it’s worked out can’t be shown here.",
         "ready": "Nothing stops it any more. You can publish."
     }
 }
