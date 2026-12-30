@@ -34,6 +34,7 @@ import { noteOfBoth, type SampleNote } from '../metrics/samples.js';
 import type { MetricUnit } from '../metrics/units.js';
 
 import { terms } from './explain-lines.js';
+import { comparedLabel } from './metric-compare.js';
 import type { MetricFigure, MetricPlan, MetricRead } from './metric-expand.js';
 import { METRIC_TIME_COLUMN } from './metric-refs.js';
 
@@ -75,7 +76,7 @@ export interface ReadResult extends SpecResult {
 }
 
 /** One read's row: its steps and splits in the merged result's order, apart from its measures, whose names are the metric's own. */
-interface Part {
+export interface Part {
     at: SpecCell[];
     row: ReadRow;
 }
@@ -227,8 +228,25 @@ function weave(a: readonly SpecCell[], b: readonly SpecCell[]): SpecCell[] {
     return out;
 }
 
-/** Each value's place in the order of the split at `at`: read off the rows that share the splits before it. */
-function placesOf(lists: ReadonlyArray<readonly Part[]>, at: number): Map<SpecCell, number> {
+/** The orders that are known, by split: a field's choices, as its settings have them. */
+export const choiceOrders = (columns: readonly SpecColumn[]): Map<string, readonly SpecCell[]> =>
+    new Map(columns.flatMap(({ name, options }) => (options?.length ? [[name, options.map(({ id }) => id)]] : [])));
+
+/**
+ * Each value's place in the order of the split at `at`: its place in `known`, with values that
+ * aren't there after those, as a query orders them; else read off the rows that share the splits before it.
+ */
+function placesOf(
+    lists: ReadonlyArray<readonly Part[]>,
+    at: number,
+    known: readonly SpecCell[] | undefined,
+): Map<SpecCell, number> {
+    if (known) {
+        const listed = new Set(known);
+        const found = new Set(lists.flatMap((parts) => parts.map((part) => part.at[at]!)));
+        const rest = [...found].filter((value) => value !== null && !listed.has(value));
+        return new Map([...listed, ...rest.sort(compareCells)].map((value, i) => [value, i]));
+    }
     let order: SpecCell[] = [];
     for (const parts of lists) {
         const under = new Map<string, Set<SpecCell>>();
@@ -246,13 +264,25 @@ function placesOf(lists: ReadonlyArray<readonly Part[]>, at: number): Map<SpecCe
     return new Map(order.map((value, i) => [value, i]));
 }
 
+/**
+ * Whether rows cut short may lack some that belong first: each read has its rows in the order of `dims`, so
+ * only an order that begins the same way has its first ones among them. "The largest" need all rows.
+ */
+export const cutBeforeSort = (sort: readonly QuerySort[], dims: readonly string[]): boolean =>
+    // Past all of them no two rows are left to put in order.
+    sort
+        .slice(0, dims.length)
+        .some(({ field, dir, empty }, i) => field !== dims[i] || dir === 'desc' || empty === 'first');
+
 /** The reads' rows as one list, matched by `dims` and ordered by `sort`, then by those, as a query orders them. */
-function mergeRows(
+export function mergeRows(
     /** The cells of a row, from its place and each read's values there. */
     cells: (at: readonly SpecCell[], rows: ReadonlyArray<ReadRow | undefined>) => ReturnType<typeof cellsOf>,
     lists: ReadonlyArray<readonly Part[]>,
     dims: readonly string[],
     sort: readonly QuerySort[],
+    /** The order of a split's values, where it is known: rows alone don't show it for a value only one read has. */
+    orders: ReadonlyMap<string, readonly SpecCell[]>,
 ): SpecRow[] {
     const found = new Map<string, Array<Part | undefined>>();
     lists.forEach((parts, i) => {
@@ -279,7 +309,7 @@ function mergeRows(
             ...(present.some(({ row }) => row.unverified) ? { unverified: true as const } : {}),
         };
     });
-    const places = new Map(dims.map((dim, i) => [dim, placesOf(lists, i)]));
+    const places = new Map(dims.map((dim, i) => [dim, placesOf(lists, i, orders.get(dim))]));
     const terms: QuerySort[] = [...sort, ...dims.map((field) => ({ field, dir: 'asc' as const }))];
     return rows.sort((a, b) => {
         for (const { field, dir, empty } of terms) {
@@ -338,7 +368,7 @@ export function mergeMetricResults(
         });
     const { compare, bucket } = plan;
     // The words a client has for a query's own comparison of the same kind.
-    const label = compare === 'previous' ? 'previous_period' : compare;
+    const label = compare && comparedLabel(compare);
     const window = results.find((result) => result.window)?.window;
     /**
      * Whether any figure is of all the days of its step. A level is of one of them: it says
@@ -362,6 +392,7 @@ export function mergeMetricResults(
         const says = then && Object.keys(row.recorded ?? {}).some((name) => name.endsWith(`:${compare}`));
         return says ? { ...row, earlierStep: then } : row;
     };
+    const orders = choiceOrders(splits);
     const merged = (
         rowsOf: (result: ReadResult, names: readonly string[]) => readonly ReadRow[],
         by: readonly string[],
@@ -391,6 +422,7 @@ export function mergeMetricResults(
             lists,
             by,
             sort,
+            orders,
         );
         return stepped
             ? rows.map((row) =>

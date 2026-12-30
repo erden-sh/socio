@@ -41,13 +41,15 @@ export async function metricsWorld(
     cleanup: Array<() => unknown>,
     rows: Array<Record<string, unknown>> = [],
     featureFlags?: Record<string, boolean>,
+    /** Narrower limits of the data space, such as the rows read at once. */
+    limits: { queryMaxRows?: number } = {},
 ) {
     const dir = mkdtempSync(join(tmpdir(), 'metrics-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
     const { workspace, platform, edge, dispose } = await makeTestRuntime({
         config: {
             sessionSecret: 'secret-0123456789abcdef-metrics',
-            data: { userDataDir: dir },
+            data: { userDataDir: dir, limits },
             ...(featureFlags ? { deploymentKind: 'internal' as const, featureFlags } : {}),
         },
     });

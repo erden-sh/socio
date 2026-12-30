@@ -148,6 +148,11 @@ export interface SpecResult {
     totals: Record<string, SpecCell> | null;
     /** A metric query's: why its empty totals are. */
     totalsEmpty?: EmptyFigures;
+    /**
+     * A metric query's, of its totals that are empty as `no_rows` in a window: the day of the newest row
+     * it counts up to the window's end, or null when there is none. Without one, that isn't known.
+     */
+    newest?: Record<string, string | null>;
     /** A metric query's: the amounts its totals lack. */
     totalsMissing?: MissingFigures;
     /** A metric query's: the metrics whose missing amounts couldn't be counted, so that none are named says nothing. */

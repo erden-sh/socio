@@ -115,7 +115,7 @@ export function Card(props: {
     );
 }
 
-/** From which days a balance's past figures are, and why some are missing: a line each. */
+/** What is to be said of a block's figures: the days they are from, why some are missing, and what they leave out. A line each. */
 function RecordedLines({ lines, testID }: { lines: readonly Words[]; testID: string }) {
     const say = useSay();
     return lines.length === 0 ? null : (
@@ -853,6 +853,7 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                     ) : (
                         <Tiles tiles={view.tiles} name={view.name} />
                     )}
+                    <RecordedLines lines={view.recorded} testID={`dashboard-tiles-${view.name}-recorded`} />
                 </Card>
             );
         case 'chart':
