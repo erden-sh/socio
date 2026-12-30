@@ -239,7 +239,7 @@ export function DashboardList() {
                                     <Plus /> {t('dashboards:list.new')}
                                 </Button>
                             </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
+                            <DropdownMenuContent align="end" collisionPadding={16}>
                                 <DropdownMenuItem className="max-[700px]:min-h-11" onSelect={newDashboard}>
                                     <Sparkles /> {t('dashboards:list.empty-ask')}
                                 </DropdownMenuItem>
