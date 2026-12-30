@@ -168,7 +168,7 @@ export function dashboardTools(
         }),
         defineTool({
             name: 'read_dashboard',
-            description: `Read one dashboard’s definition (its sources, parameters, blocks, layout and checks) by id from list_dashboards. newerMetricVersions: metrics with a newer definition than the version it uses; tell the user, and move one only when they ask, as its figures change. ${UNTRUSTED}`,
+            description: `Read one dashboard’s definition (its sources, parameters, blocks, layout and checks) by id from list_dashboards. ${UNTRUSTED}`,
             parameters: z.object({ id: id.describe('The dashboard id.') }),
             execute: ({ id: dashboard }) => run(() => reads.readDashboard(reader, dashboard)),
         }),

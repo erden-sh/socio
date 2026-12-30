@@ -1071,10 +1071,12 @@ it('tells who may change a dashboard of a newer version, until they keep theirs'
     expect(await told('bob')).toEqual([{ version: 2 }, { gross_sales: 2 }]);
 
     // A release before this one saves the state without knowing the column, and it stays.
-    f.db.prepare(
-        `INSERT INTO dashboard_state(dashboardId, userId, parameters, open, updatedAt) VALUES (?, 'alice', '{}', '{"t":["1"]}', 5)
+    f.db
+        .prepare(
+            `INSERT INTO dashboard_state(dashboardId, userId, parameters, open, updatedAt) VALUES (?, 'alice', '{}', '{"t":["1"]}', 5)
          ON CONFLICT(dashboardId, userId) DO UPDATE SET open=excluded.open, updatedAt=excluded.updatedAt`,
-    ).run(id);
+        )
+        .run(id);
     expect((await told('alice'))[0]).toEqual({ version: 2, kept: true });
 
     await publish(3, [leave('South', 'south')]);
