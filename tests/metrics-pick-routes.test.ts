@@ -50,8 +50,10 @@ async function world(flags: Record<string, boolean> = { metrics: true, dashboard
     ]);
     const { id } = await w.dataset();
     await w.share(id);
-    const declare = (column: string, setting: object) =>
-        w.platform.data.saveFieldSetting('alice', id, 'payments', column, { schema: 1, ...setting, baseVersion: 0 });
+    const declare = async (column: string, setting: object) => {
+        const body = { schema: 1, settings: {}, ...setting, baseVersion: 0 };
+        expect((await w.platform.data.saveFieldSetting('alice', id, 'payments', column, body)).ok).toBe(true);
+    };
     await declare('amount_cents', { kind: 'currency', settings: { currency: 'USD', minorUnits: true } });
     await declare('region', { kind: 'text', label: 'Sales region' });
     const make = (definition: unknown) => json(w.alice('/metrics', 'POST', { definition }), 201);
