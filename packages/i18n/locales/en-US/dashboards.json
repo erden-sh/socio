@@ -42,6 +42,8 @@
     "page": {
         "refresh": "Refresh",
         "edit": "Edit",
+        "add": "Add a block",
+        "added": "Added to the dashboard.",
         "publish": "Publish",
         "published": "Published.",
         "draft": "Draft: only you can see it until you publish it.",

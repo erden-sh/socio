@@ -86,3 +86,63 @@ p.add-block-note {
     margin-bottom: 8px;
     color: var(--muted-foreground);
 }
+.add-block {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 16px;
+    padding: 20px 20px 28px;
+}
+.add-block-shows {
+    display: grid;
+    min-width: 0;
+}
+.add-block-shows legend {
+    margin-bottom: 4px;
+    color: var(--muted-foreground);
+    font-size: 13px;
+}
+.add-block-shows label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    margin-top: -1px;
+    padding: 6px 12px;
+    border: 1px solid var(--border);
+    font-size: 14px;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+.add-block-shows label:first-of-type {
+    border-radius: 8px 8px 0 0;
+}
+.add-block-shows label:last-of-type {
+    border-radius: 0 0 8px 8px;
+}
+.add-block-shows label:only-of-type {
+    border-radius: 8px;
+}
+.add-block-shows label:has(input:checked) {
+    background: var(--muted);
+    font-weight: 500;
+}
+.add-block-shows label:has(input:focus-visible) {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
+.add-block-shows input {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    outline: none;
+    accent-color: var(--primary);
+}
+.add-block-notice {
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--muted);
+    font-size: 14px;
+}

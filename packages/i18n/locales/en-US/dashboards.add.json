@@ -23,5 +23,53 @@
         "line-socio": "A metric is a number your team defined once, such as net sales. A socio can make one with you from your data.",
         "ask": "Ask a socio",
         "prompt": "Help me define a metric: "
+    },
+    "title": "Add a block",
+    "about": "Pick a metric, then choose how to show it.",
+    "back": "Back to the list",
+    "add": "Add to dashboard",
+    "add-live": "Add and publish",
+    "not-added": "The block wasn’t added.",
+    "changed": "Someone changed this dashboard since you opened it. Look at this again, then add it.",
+    "show": {
+        "label": "Show it as",
+        "figure": "One figure",
+        "time": "Over time",
+        "split": "Split by {{field}}"
+    },
+    "dates": {
+        "none": "Always shows how much there is now, whatever dates the dashboard is set to.",
+        "to-today": "Keeps its own dates, up to today, whatever dates the dashboard is set to."
+    },
+    "preview": {
+        "label": "Preview",
+        "loading": "Loading the preview…",
+        "ready": "Preview ready.",
+        "error": "Couldn’t load the preview.",
+        "too-many": "This has more than {{max, number}} rows, too many to read on a dashboard. Choose another way to show it."
+    },
+    "notice": {
+        "range": "This gives the dashboard a date range, the last 90 days. Blocks already on it keep their own dates.",
+        "live": "Everyone who can open it sees the new block right away."
+    },
+    "full": {
+        "blocks": "This dashboard is full. Take a block out before you add another.",
+        "metrics": "This dashboard has as many metrics as it can hold. Take one out before you add another."
+    },
+    "stuck": {
+        "unread": "You can’t read all the data on this dashboard, so you can’t change it. Someone who can read it has to add the block.",
+        "problems": "This dashboard can’t be saved until this is fixed, so nothing can be added:"
+    },
+    "block": {
+        "range": "Date range",
+        "time": "Date",
+        "share": "Share",
+        "split": "{{metric}} by {{field}}",
+        "by-day": "{{metric}} by day",
+        "by-week": "{{metric}} by week",
+        "by-month": "{{metric}} by month",
+        "by-quarter": "{{metric}} by quarter",
+        "by-year": "{{metric}} by year",
+        "by-auto": "{{metric}} over time"
     }
 }

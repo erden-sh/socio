@@ -1,4 +1,4 @@
-import { Pencil, RefreshCw } from 'lucide-react';
+import { Pencil, Plus, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
@@ -25,6 +25,7 @@ import {
     keptFigures,
     type ShownRun,
 } from '@socio/shared/dashboards/kept';
+import { FIRST_RANGE } from '@socio/shared/dashboards/metric-block';
 import { paramQueryKey, paramsFromQuery, paramsToQuery } from '@socio/shared/dashboards/params';
 import { checksOtherDates, onlyRangeDiffers, RANGE_PARAM, rangeParam } from '@socio/shared/dashboards/range';
 import { blockSource, type ParamValue, type ParamValues } from '@socio/shared/dashboards/resolve';
@@ -38,9 +39,11 @@ import { postWrite } from '../../lib/change-channel';
 import { LocalTime } from '../../lib/local-time';
 import { forgetOnSignOut } from '../../shell/auth-channel';
 import { useCrumbTitle } from '../../shell/crumb-title';
+import { useFlag } from '../../shell/flags';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
+import { AddBlock } from './AddBlock';
 import { DashboardBlocks } from './DashboardBlocks';
 import { DashboardMenu } from './DashboardMenu';
 import { DateRange } from './DateRange';
@@ -142,6 +145,11 @@ function OpenDashboard({ id }: { id: string }) {
     /** The figure whose working is open beside the page. */
     const [asked, setAsked] = useState<ExplainAsked>();
     const closeExplain = useCallback(() => setAsked(undefined), []);
+    const metrics = useFlag('metrics');
+    const [adding, setAdding] = useState(false);
+    const addButton = useRef<HTMLButtonElement>(null);
+    /** The block just added, until the page shows it. */
+    const [addedBlock, setAddedBlock] = useState<string>();
     /** The checks that stopped the last publish or share. */
     const [failing, setFailing] = useState<{ action: 'publish' | 'share'; checks: DashboardCheckResult[] }>();
     /**
@@ -251,6 +259,16 @@ function OpenDashboard({ id }: { id: string }) {
     };
 
     const def = useMemo(() => (loaded ? readDashboardDefinition(loaded.dashboard.definition) : undefined), [loaded]);
+    // A block just added is at the end of the page: the person is taken to it.
+    useEffect(() => {
+        const block = addedBlock && def?.blocks[addedBlock] && document.getElementById(`block-${addedBlock}`);
+        if (block) {
+            setAddedBlock(undefined);
+            block.tabIndex = -1;
+            block.focus({ preventScroll: true });
+            block.scrollIntoView({ block: 'center' });
+        }
+    }, [addedBlock, def]);
     // The header's last crumb: the title on the page, nothing while it loads.
     useCrumbTitle(id, def?.title ?? loaded?.dashboard.title ?? '');
     // The link's values (in the shared link format), then this visit's choices;
@@ -741,6 +759,11 @@ function OpenDashboard({ id }: { id: string }) {
                     >
                         <RefreshCw className={running ? 'animate-spin' : undefined} /> {t('dashboards:page.refresh')}
                     </Button>
+                    {dashboard.canEdit && metrics && (
+                        <Button ref={addButton} variant="outline" onClick={() => setAdding(true)}>
+                            <Plus /> {t('dashboards:page.add')}
+                        </Button>
+                    )}
                     {dashboard.canEdit && (
                         <Button variant="outline" asChild>
                             <Link to={`/dashboards/${encodeURIComponent(id)}/edit`}>
@@ -817,6 +840,23 @@ function OpenDashboard({ id }: { id: string }) {
                 dates={!!range}
                 {...(dashboard.metrics ? { explain: { metrics: dashboard.metrics, open: setAsked } } : {})}
             />
+            {dashboard.canEdit && metrics && (
+                <DialogReturnFocus value={addButton.current}>
+                    <AddBlock
+                        dashboardId={id}
+                        open={adding}
+                        range={(run?.params[RANGE_PARAM] ?? params[RANGE_PARAM] ?? FIRST_RANGE) as QueryWindow}
+                        timeZone={run?.timeZone ?? 'UTC'}
+                        onClose={() => setAdding(false)}
+                        onAdded={(block) => {
+                            setAdding(false);
+                            setAddedBlock(block);
+                            toast.success(t('dashboards:page.added'));
+                            load();
+                        }}
+                    />
+                </DialogReturnFocus>
+            )}
             {dashboard.metrics && (
                 <ExplainPanel
                     dashboardId={id}
