@@ -80,7 +80,8 @@
         "previous": "({{value}})",
         "direction_up": "Up",
         "direction_down": "Down",
-        "direction_flat": "No change"
+        "direction_flat": "No change",
+        "explains": "Shows how it’s worked out."
     },
     "explain": {
         "offline": "Couldn’t reach the server. Showing how this is worked out needs a connection."

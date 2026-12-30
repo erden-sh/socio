@@ -283,6 +283,8 @@ export function mergeRows(
     sort: readonly QuerySort[],
     /** The order of a split's values, where it is known: rows alone don't show it for a value only one read has. */
     orders: ReadonlyMap<string, readonly SpecCell[]>,
+    /** With a limit, all the others together come after every group, whatever the order. */
+    othersLast = false,
 ): SpecRow[] {
     const found = new Map<string, Array<Part | undefined>>();
     lists.forEach((parts, i) => {
@@ -312,6 +314,9 @@ export function mergeRows(
     const places = new Map(dims.map((dim, i) => [dim, placesOf(lists, i, orders.get(dim))]));
     const terms: QuerySort[] = [...sort, ...dims.map((field) => ({ field, dir: 'asc' as const }))];
     return rows.sort((a, b) => {
+        if (othersLast && a.other !== b.other) {
+            return a.other ? 1 : -1;
+        }
         for (const { field, dir, empty } of terms) {
             const [x, y] = [a.values[field] ?? null, b.values[field] ?? null];
             if (x === y) {
@@ -423,6 +428,7 @@ export function mergeMetricResults(
             by,
             sort,
             orders,
+            !!plan.limit,
         );
         return stepped
             ? rows.map((row) =>
@@ -483,6 +489,7 @@ export function mergeMetricResults(
         ...(zone ? { recordedZone: zone } : {}),
         ...(every.some(({ sampled }) => sampled) ? { sampled: true as const } : {}),
         ...(unchecked.length ? { amountsUnchecked: unchecked.map(({ metric }) => metric) } : {}),
+        ...(first.limited ? { limited: first.limited } : {}),
         ...(subtotals.length ? { subtotals: Object.fromEntries(subtotals) as SpecResult['subtotals'] } : {}),
         ...(excluded.length
             ? {
