@@ -229,9 +229,9 @@ it('says of a tapped point its day, one its figure uses, or why it has none', ()
         ['Nov 2026', 'Open 40 (Nov 28)', 'Sold 5 (uses Nov 27)', 'Total 45'],
     ]);
     // Any metric's reason, of the month that was tapped.
-    const why = [
-        { ...month('2026-10-01', null, null), empty: { open: 'no_rows' as const, rate: 'no_rows' as const } },
-        { ...month('2026-11-01', null, 5), empty: { open: 'no_amounts' as const } },
+    const why: SpecRow[] = [
+        { ...month('2026-10-01', null, null), empty: { open: 'no_rows', rate: 'no_rows' } },
+        { ...month('2026-11-01', null, 5), empty: { open: 'no_amounts' } },
     ];
     expect(tapped(answer([MONTH, OPEN, RATE], why, { window }))).toEqual([
         ['Oct 2026', 'Open —', 'Sold —', 'No rows in these dates.'],
