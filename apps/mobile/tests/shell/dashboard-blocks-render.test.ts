@@ -14,6 +14,7 @@ import { say, type Words } from '../../src/i18n/words';
 import { DashboardBlock } from '../../src/screens/dashboard-blocks';
 import {
     type BlockView,
+    type TileView,
     dashboardBlocks,
     TABLE_FIGURE_MIN,
     TABLE_GAP,
@@ -428,9 +429,17 @@ describe('figures at the reader’s text size', () => {
         });
     const flat = (style: unknown): Record<string, unknown> =>
         Object.assign({}, ...([style].flat(9).filter(Boolean) as object[])) as Record<string, unknown>;
-    const tile = (value: string) => ({
+    const tile = (value: string): TileView => ({
         ...{ label: 'Net sales', value, empty: false, change: null, previous: null, versus: null },
-        ...{ spark: null, partial: false, unverified: false, warning: false, highlight: false },
+        ...{
+            none: null,
+            recorded: [],
+            spark: null,
+            partial: false,
+            unverified: false,
+            warning: false,
+            highlight: false,
+        },
     });
     const tiles = (values: string[]) => {
         const base = { name: 'kpis', title: 'T', description: null, kept: null, dates: null };
