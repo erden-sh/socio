@@ -157,6 +157,16 @@ it('lists the days of a chart’s points and the months without one, and says wh
         'Not recorded in September 2026: reading it took too long.',
         'Days are in the workspace’s time zone, Eastern Time.',
     ]);
+    // Every day is listed: the phone has no table of the chart's figures to look one up in.
+    const year = Array.from({ length: 11 }, (_, i) => `2026-${String(i + 1).padStart(2, '0')}`);
+    const all = year.map((one) => month(`${one}-01`, 9, { open: on(`${one}-${10 + Number(one.slice(5))}`) }));
+    const [list] = read('line', answer([MONTH, OPEN], all, { window: { ...NOVEMBER, from: '2026-01-01' } }));
+    expect(list!.match(/2026 \(\w+ \d+\)/g)).toHaveLength(11);
+    // Without any point, its total says why.
+    const why = { totals: { open: null }, totalsRecorded: { open: { notSampled: { last: '2026-11-03' } } } };
+    expect(read('line', answer([MONTH, OPEN], [], why))).toEqual([
+        'Not recorded at the end of November. Last recorded November 3.',
+    ]);
     const ungrouped = { open: { notSampled: { never: 'not_a_choice' as const } } };
     expect(read('line', answer([MONTH, OPEN], [], { ungrouped }))).toEqual([
         'Not recorded by this field: only fields with a list of choices are.',

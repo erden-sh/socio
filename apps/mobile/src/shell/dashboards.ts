@@ -820,12 +820,14 @@ function emptyState(reasons: readonly RecordedText[]): BlockState {
 
 type ChartBlock = Extract<DashboardBlock, { type: 'bar' | 'line' }>;
 
-/** A chart's notes on its balances' past figures. It shows no total, and says each other day in a note. */
-function chartNotes(block: ChartBlock, result: SpecResult, titles: readonly string[]) {
+/** A chart's notes on its balances' past figures: each other day, and a total's only where nothing else says why it is empty. */
+function chartNotes(block: ChartBlock, result: SpecResult, titles: readonly string[], words: BlockWords) {
     const x = columnOrTime(result, block.x).name;
     return recordedNotes(result, {
         columns: [...block.series, ...(block.comparison ? [block.comparison] : [])],
         rowName: (_, i) => titles[i] ?? '',
+        listAll: true,
+        ...(result.rows.length ? {} : { total: words.total ?? '—' }),
         ...(block.bucket ? { bucket: block.bucket } : {}),
         ...(columnOf(result, x)?.role === 'group' ? { split: block.xLabel } : {}),
     });
@@ -852,7 +854,7 @@ function chartView(block: ChartBlock, result: SpecResult, words: ValueWords): Ch
         ],
         partialNote: note && noteWords(note, (key, values) => dashboards(`chart.${key}`, values)),
         unverifiedNote: unverified.length === 0 ? null : dashboards('chart.unverified', { labels: unverified }),
-        recorded: chartNotes(block, result, model.titles).notes.map(recordedWords),
+        recorded: chartNotes(block, result, model.titles, words).notes.map(recordedWords),
         summary: dashboards('chart.summary', {
             title: block.title,
             series: block.series.map((series) => series.label),
@@ -1131,7 +1133,9 @@ function blockView(
                 type: block.type,
                 state:
                     state ??
-                    (result && result.rows.length === 0 ? emptyState(chartNotes(block, result, []).reasons) : null),
+                    (result && result.rows.length === 0
+                        ? emptyState(chartNotes(block, result, [], words).reasons)
+                        : null),
                 chart: result && result.rows.length > 0 ? chartView(block, result, words) : null,
                 unverified: blockUnverified(block, figures),
             };
