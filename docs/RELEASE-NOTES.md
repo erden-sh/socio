@@ -77,7 +77,9 @@ A dashboard can have one date range that every block follows, and its tables and
 
 ### Upgrading
 
-- Metrics and Erden projects are still in development: leave `metrics` and `erden-projects` off. No migrations and no settings to add or change.
+- Pages 17 adds one empty table, `page_touches`, for the early-access Home's recent pages. It applies by itself at start, and v0.79.2 never reads it, so v0.79.2 can run alongside during the upgrade. No settings to add or change. (socio-196)
+
+- Metrics and Erden projects are still in development: leave `metrics` and `erden-projects` off.
 
 ## v0.79.2 (2026-12-29)
 
