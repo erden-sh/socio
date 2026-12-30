@@ -369,6 +369,10 @@ export interface ChartModel {
     column?: SpecColumn;
 }
 
+/** Whether there is anything to draw: a figure of any series, or of what they are compared with. */
+export const hasPoints = ({ series, comparison }: ChartModel) =>
+    [...series, ...(comparison ? [comparison] : [])].some(({ values }) => values.some((value) => value !== null));
+
 /** The days that count of a row's period: the display window's, or `window`'s. */
 const rowCut = (row: SpecRow, window: string | undefined) => row.cut?.find((cut) => cut.window === window);
 const isShort = (cut: BucketCut | undefined) => cut !== undefined && cut.days < cut.of;

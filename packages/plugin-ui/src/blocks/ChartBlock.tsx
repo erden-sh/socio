@@ -9,9 +9,17 @@ import {
     figure,
     formatFigure,
     formatRatio,
+    hasPoints,
     type ChartInput,
 } from '@socio/shared/dashboards/blocks';
-import { recordedDay, recordedNotes, sampledOn, usesDay } from '@socio/shared/dashboards/recorded-notes';
+import {
+    type FigureReasons,
+    recordedDay,
+    recordedNotes,
+    sampledOn,
+    saysWhy,
+    usesDay,
+} from '@socio/shared/dashboards/recorded-notes';
 import type { RecordedFigures, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { listFormat } from '@socio/shared/locale';
 
@@ -27,7 +35,8 @@ export interface ChartBlockProps extends ChartInput {
     /** What the x axis is, for the table's first column and the summary ("Month"). */
     xLabel: string;
     result?: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'truncated' | 'today'> &
-        Partial<Pick<SpecResult, 'totalsRecorded' | 'users' | 'ungrouped' | 'window' | 'windows'>>;
+        Partial<Pick<SpecResult, 'totalsRecorded' | 'users' | 'ungrouped' | 'window' | 'windows'>> &
+        FigureReasons;
     /** Bars: stacked (the default) or side by side. */
     stacked?: boolean;
     /** Instead of the chart: loading, an error, no access, or nothing to show. */
@@ -96,9 +105,22 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
               ...(columnOf(result, props.x)?.role === 'group' ? { split: props.xLabel } : {}),
           })
         : { notes: [], reasons: [], oneDay: false };
+    /**
+     * Without a single point it says why instead of drawing an empty chart, where that is known of its own
+     * figures. With a total it stays: its table shows that.
+     */
+    const bare =
+        !!result &&
+        !!model &&
+        !hasPoints(model) &&
+        props.series.every(({ column }) => (result.totals?.[column] ?? null) === null) &&
+        saysWhy(
+            result,
+            props.series.map(({ column }) => column),
+        );
     const state: BlockStatus | undefined =
         props.state ??
-        (model && !model.labels.length
+        (model && (!model.labels.length || bare)
             ? { status: 'empty', ...(reasons.length ? { message: reasons.map(saidRecorded).join(' ') } : {}) }
             : undefined);
     const format = (value: number) => formatFigure(value, model?.column);

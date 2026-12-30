@@ -367,12 +367,28 @@ export type ExactGroup =
  *   value, so a day of sales without refunds has net sales, and the days add up to the total.
  *   With no value at all the figure stays empty. Any other derived measure is empty when a part is.
  * - `amounts`: the counts of a field that count only what a sum of it would read, not text that is no number.
+ * - `rows`: for each measure that adds up amounts, the one that counts its rows. With rows and no amount the figure isn't known.
  * - `behind`: instead of the figure, the rows these base measures take, at most `limit` of them (`../metrics/rows-behind.ts`).
  */
 export interface FigureMeasures {
     zeroFilled?: readonly string[];
     amounts?: readonly string[];
+    rows?: Readonly<Record<string, string>>;
     behind?: { measures: readonly string[]; limit: number };
+}
+
+/**
+ * The first groups by `sort`, chosen over all the dates together, and the others as one group, or left out.
+ * The server asks for it beside a spec: no spec has it. A group without a figure comes after those that have one, in either direction.
+ */
+export interface FirstGroups {
+    rows: number;
+    others: boolean;
+    sort: readonly QuerySort[];
+    /** The dates they are chosen by, when those aren't the query's own window. */
+    over?: { from: string; to: string };
+    /** Dates whose groups count too: those the figures are shown beside. */
+    beside?: { from: string; to: string };
 }
 
 /** A spec's segments as a list, whichever form it used. */
