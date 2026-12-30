@@ -4,6 +4,7 @@ import type { SpecProblem } from '@socio/shared/dataset-query/spec';
 
 import { CodeText } from '../../lib/code-editor/CodeText.client';
 
+import { lineNow } from './edits';
 import type { TurtleEditorProps } from './turtle-editor';
 
 /*
@@ -58,17 +59,20 @@ languages.setMonarchTokensProvider('turtle', {
     },
 });
 
-/** The whole line a problem is on; the first when it doesn't say. */
-function lineRanges(text: string, problems: readonly SpecProblem[]) {
+/** The whole line a problem is on; the first when it doesn't say, and nothing when that line was changed since. */
+function lineRanges(origin: string, text: string, problems: readonly SpecProblem[]) {
     const lines = text.split('\n');
     return problems.map(({ params }) => {
-        const line = Math.min(Math.max(Number(params?.line) || 1, 1), lines.length);
+        const { line, same } = lineNow(origin, text, Number(params?.line) || 1);
+        if (!same) {
+            return undefined;
+        }
         const start = lines.slice(0, line - 1).reduce((sum, before) => sum + before.length + 1, 0);
         return { start, end: start + lines[line - 1]!.length };
     });
 }
 
-export default function TurtleEditorHere({ file, ...props }: TurtleEditorProps) {
+export default function TurtleEditorHere({ file, origin, ...props }: TurtleEditorProps) {
     return (
         <CodeText
             {...props}
@@ -76,7 +80,8 @@ export default function TurtleEditorHere({ file, ...props }: TurtleEditorProps) 
             language="turtle"
             links={false}
             uri={() => Uri.parse(`${location.origin}/erden/${file}`)}
-            locate={lineRanges}
+            locate={(text, problems) => lineRanges(origin, text, problems)}
+            lineNow={(text, line) => lineNow(origin, text, line).line}
         />
     );
 }

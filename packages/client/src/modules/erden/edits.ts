@@ -22,6 +22,37 @@ export function withDraft(files: Files, drafts: Drafts, path: string, text: stri
 export const draftKind = (files: Files, path: string, text: string | null) =>
     text === null ? 'removed' : at(files, path) === null ? 'new' : 'changed';
 
+const linesOf = (text: string) => text.split(/\r\n?|\n/);
+/**
+ * Where a line of a text is after changes to it, both counted from 1. `same`:
+ * the line itself is still there; otherwise the number is close to its place.
+ */
+export function lineNow(before: string, now: string, line: number): { line: number; same: boolean } {
+    const [old, current] = [linesOf(before), linesOf(now)];
+    const shorter = Math.min(old.length, current.length);
+    let start = 0;
+    while (start < shorter && old[start] === current[start]) {
+        start++;
+    }
+    let end = 0;
+    while (end < shorter - start && old.at(-1 - end) === current.at(-1 - end)) {
+        end++;
+    }
+    if (line <= start) {
+        return { line, same: true };
+    }
+    if (line > old.length - end) {
+        return { line: line + current.length - old.length, same: line <= old.length };
+    }
+    // Between two changes: a line there is only one of is still that line.
+    const text = old[line - 1]!;
+    const found = current.indexOf(text);
+    if (found >= 0 && found === current.lastIndexOf(text) && old.indexOf(text) === old.lastIndexOf(text)) {
+        return { line: found + 1, same: true };
+    }
+    return { line: Math.max(1, Math.min(line, current.length - end)), same: false };
+}
+
 /**
  * After somebody else saved: the drafts that still differ, the files they
  * changed that no draft is of, and those that both changed, each its own way.
