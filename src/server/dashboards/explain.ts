@@ -30,6 +30,7 @@ import { cellItems, formatCell } from '@socio/shared/dataset-views/format';
 import { resolveTitleField } from '@socio/shared/dataset-views/presentation';
 import { DATASET_VIEWS_SCHEMA } from '@socio/shared/dataset-views/schema';
 import { fitsQuery, readFigure } from '@socio/shared/metrics/figure';
+import { keptRows } from '@socio/shared/metrics/query';
 import type { RowsBehind } from '@socio/shared/metrics/rows-behind';
 import type { AmountUnit, ResolvedPart } from '@socio/shared/metrics/units';
 
@@ -261,15 +262,17 @@ export async function explainFigure(
         ];
     });
 
-    /** The rows each exclusion leaves out of what the block shows. */
+    /** The rows each exclusion leaves out of what the block shows, without those that one before it did. */
     const leftOutOf = async (
         read: MetricRead,
         part: ResolvedPart,
         place: number,
     ): Promise<ExplainedLeftOut[] | NotRun> => {
         const out: ExplainedLeftOut[] = [];
-        for (const [i, { label, when }] of (part.definition.exclude ?? []).entries()) {
-            const both = bothFilters(when, query.filter);
+        const exclude = part.definition.exclude ?? [];
+        for (const [i, { label, when }] of exclude.entries()) {
+            const first = bothFilters(when, keptRows(exclude.slice(0, i)).filter);
+            const both = first.tooLong ? first : bothFilters(first.filter, query.filter);
             const { measures } = read.query as unknown as { measures: BaseMeasure[] };
             let name = 'left_out';
             while (measures.some((one) => one.name === name)) {

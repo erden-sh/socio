@@ -65,6 +65,20 @@ class Thing {
         return this.kinds.has('class') ? 'class' : [...this.kinds][0];
     }
 }
+/** The file a word is shown to be in: its meaning's or, without one, its label's; else the first that says what it is. */
+const fileOf = ({ labels, meanings, files }: Thing, languages: readonly string[]) =>
+    (chosen(meanings, languages) ?? chosen(labels, languages))?.file ?? [...files][0];
+/** The same for one address, of all these files say, and whether it is a word there. */
+export function wordFile(
+    statements: Iterable<{ file: string; says: string; object: Term }>,
+    languages: readonly string[],
+) {
+    const thing = new Thing();
+    for (const { file, says, object } of statements) {
+        noteWord(thing, says, object, file);
+    }
+    return { home: fileOf(thing, languages), isWord: !!thing.kind };
+}
 /** What the rules files say of one thing. */
 class Rule {
     shape = false;
@@ -93,7 +107,7 @@ const cut = (text: string, most: number) =>
  * as it is spoken where they are or anywhere else. Then in English, in none,
  * and the first there is.
  */
-function chosen<T extends ErdenText>(texts: readonly T[], languages: readonly string[]): T | undefined {
+export function chosen<T extends ErdenText>(texts: readonly T[], languages: readonly string[]): T | undefined {
     for (const wanted of [...languages.map((tag) => tag.toLowerCase()), 'en']) {
         const language = wanted.split('-')[0]!;
         for (const fits of [
@@ -153,6 +167,7 @@ export function wordsOf(
     const shortName = (iri: string) => short(lastName(iri) || iri, ERDEN_WORD_LIMITS.name);
     const textOf = ({ text, lang }: ErdenText, most: number = ERDEN_WORD_LIMITS.text): ErdenText => ({
         text: short(text, most),
+        ...(text.length > most ? { cut: true } : {}),
         ...(lang ? { lang } : {}),
     });
 
@@ -227,7 +242,7 @@ export function wordsOf(
     const read = shown.map(({ iri, thing, kind }): ErdenWord => {
         const label = chosen(thing.labels, languages);
         const meaning = chosen(thing.meanings, languages);
-        const file = (meaning ?? label)?.file ?? [...thing.files][0]!;
+        const file = fileOf(thing, languages)!;
         const broader = [...thing.broader[kind]];
         rest ||= broader.length > most;
         const kept = new Map<number, string>();
@@ -244,6 +259,7 @@ export function wordsOf(
         }
         return {
             kind,
+            iri,
             name: shortName(iri),
             ...(label ? { label: textOf(label) } : {}),
             ...(meaning ? { meaning: textOf(meaning) } : {}),

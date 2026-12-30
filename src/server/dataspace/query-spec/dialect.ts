@@ -19,6 +19,11 @@ export interface Dialect {
     readonly engine: 'sqlite' | 'duckdb';
     /** The n-th bound value (from 1). */
     param(n: number): string;
+    /**
+     * The table a statement reads, its name quoted already, so that no step of the statement can be meant: a
+     * person may call a table `q3` too.
+     */
+    table(quoted: string): string;
     /** A row's key when its table has no primary key. */
     readonly rowKey: string;
     /** `q0`'s copy of a column an instant is read from, trimmed, when the engine reads instants from text. */

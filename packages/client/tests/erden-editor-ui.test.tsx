@@ -150,7 +150,7 @@ const changes = () => [...host.querySelectorAll('[data-slot="erden-changes"] li'
 
 it('saves changed, new and removed files together', async () => {
     await show('/erden/p1');
-    await press('Edit');
+    await press('Edit files');
     expect(text()).toBe('a');
     expect(button('Save')!.disabled).toBe(true);
     await write('textarea', 'A');
@@ -282,7 +282,7 @@ it('keeps the editor and its text when an earlier look at the page is answered l
     archivedAt = 5;
     const release = hold();
     await act(() => refreshShown());
-    await press('Edit');
+    await press('Edit files');
     await write('textarea', 'A');
     await release();
     expect(text()).toBe('A');
@@ -520,7 +520,7 @@ it('says once where nothing can be checked, and only to those who could', async 
     await show('/erden/p1');
     expect(button('Check')).toBeUndefined();
     expect(host.textContent).toContain('Erden isn’t installed on this server.');
-    await press('Edit');
+    await press('Edit files');
     expect(button('Check')).toBeUndefined();
     expect(host.textContent).toContain('Erden isn’t installed on this server.');
     canEdit = false;

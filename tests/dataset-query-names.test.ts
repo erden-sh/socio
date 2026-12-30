@@ -5,7 +5,7 @@
 import { DatabaseSync } from 'node:sqlite';
 
 import { DuckDBInstance } from '@duckdb/node-api';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 
@@ -152,6 +152,74 @@ it.each(['sqlite', 'duckdb'] as const)(
         expect(plain[0]).not.toEqual([[], null]);
         for (const names of AWKWARD) {
             expect(await answers(names), names.join(' ')).toEqual(plain);
+        }
+    },
+    120_000,
+);
+
+/** The steps a statement names: `q0 AS (`, `c0(c_b, c_i) AS (`, `ranked AS MATERIALIZED (`. */
+const stepsOf = (sql: string) =>
+    [...sql.matchAll(/(?:^WITH (?:RECURSIVE )?|,\n)(\w+)(?:\([^)]*\))? AS (?:NOT )?(?:MATERIALIZED )?\(/g)].map(
+        ([, name]) => name!,
+    );
+
+it.each(['sqlite', 'duckdb'] as const)(
+    'reads a table called what one of the statement’s own steps is, on %s',
+    async (engine) => {
+        const specs = [
+            ...specsOf(PLAIN).map((spec) => ({ spec, extra: {} })),
+            // Rows by element, days compared with the days before, and the first groups with the rest as one.
+            { spec: { measures: [{ name: 'n', op: 'count' }], groupBy: [{ field: 'tags', each: true }] }, extra: {} },
+            {
+                spec: {
+                    measures: [{ name: 'n', op: 'count' }],
+                    time: { field: 'paid' },
+                    windows: ['ytd', 'previous_year'],
+                },
+                extra: {},
+            },
+            {
+                spec: { measures: [{ name: 'n', op: 'count' }], groupBy: [{ field: 'place' }] },
+                extra: { first: { rows: 1, others: true, sort: [{ field: 'n', dir: 'desc' }] } },
+            },
+        ] as Array<{ spec: Record<string, unknown>; extra: object }>;
+        const options = { analyticalPerMinute: 100_000, now: () => Date.UTC(2026, 2, 20) };
+        const { columns, rows, settings } = tableOf(PLAIN);
+        const withTags = (name: string): SpecTable => ({
+            ...{ name, settings },
+            columns: [...columns, { name: 'tags', type: 'JSON' }],
+            rows: rows.map((row) => ({ ...row, tags: row.labels })),
+        });
+        const plain = await specFixture([withTags('payments')], options, {}, { engine });
+        const steps = new Set<string>();
+        const answers: unknown[] = [];
+        const drawn = ({ rows, totals }: SpecResult) => ({ rows, totals });
+        try {
+            const asked = vi.spyOn(plain.space, engine === 'sqlite' ? 'query' : 'specAnalyticsQuery');
+            for (const { spec, extra } of specs) {
+                answers.push(drawn(await plain.run(spec, extra)));
+            }
+            for (const [, , sql] of asked.mock.calls) {
+                stepsOf(sql).forEach((step) => steps.add(step));
+            }
+        } finally {
+            plain.close();
+        }
+        // Every kind there is, so that a new one is tried here too.
+        expect([...steps]).toEqual(
+            expect.arrayContaining(['q0', 'q1', 'q2', 'q3', 'qe', 'a0', 'm0', 'c0', 'f0', 'ranked', 'chosen', 'qo']),
+        );
+        const names = [...steps, 't', 'z', 'n', 'r'].map((name) => (name === 'q2' ? 'Q2' : name));
+        const named = await specFixture(names.map(withTags), options, {}, { engine });
+        try {
+            for (const table of names) {
+                const source = { dataset: named.dataset.id, table };
+                for (const [i, { spec, extra }] of specs.entries()) {
+                    expect(drawn(await named.run({ ...spec, source }, extra)), `${table}, ${i}`).toEqual(answers[i]);
+                }
+            }
+        } finally {
+            named.close();
         }
     },
     120_000,
