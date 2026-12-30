@@ -116,6 +116,7 @@
         "note-both": "{{partial}}. {{earlier}}.",
         "unverified": "{{labels, list}}: includes figures that aren’t checked yet",
         "undrawable": "These values are too large to draw as a chart.",
+        "tap": "Tap the chart to see its figures.",
         "summary_one": "{{title}}: {{series, list}} by {{x}}, {{count, number}} point",
         "summary_other": "{{title}}: {{series, list}} by {{x}}, {{count, number}} points"
     },
