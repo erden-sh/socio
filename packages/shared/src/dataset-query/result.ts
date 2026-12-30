@@ -34,6 +34,8 @@ export interface SpecColumn {
     /** A currency measure's ISO 4217 code, and whether it is in minor units (cents). */
     currency?: string;
     minorUnits?: boolean;
+    /** A balance whose groups add up to its total: a sum or a count, no average. */
+    adds?: true;
     /** The choices of a one-of-a-list field, as its settings name them now: the rows hold their ids. */
     options?: readonly { id: string; label: string }[];
 }

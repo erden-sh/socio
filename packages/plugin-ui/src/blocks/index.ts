@@ -30,4 +30,4 @@ export { SeriesSwatch } from './patterns';
 export { SeriesChart, type ChartPoint, type TooltipWords } from './SeriesChart';
 export { Callout, Notes, TextBlock, BlockMarkdown, type Bindings } from './Text';
 export { StatTile, Tiles, type TileProps } from './Tiles';
-export { daysText, useRangeWords } from './range-words';
+export { useRangeWords } from './range-words';
