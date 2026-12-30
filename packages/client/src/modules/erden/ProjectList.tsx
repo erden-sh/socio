@@ -15,6 +15,7 @@ import { LocalTime } from '../../lib/local-time';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
+import { CheckLine } from './CheckResult';
 import { NewProjectDialog } from './NewProjectDialog';
 
 import { Button } from '@/components/ui/button';
@@ -118,6 +119,7 @@ export function ProjectList() {
                             }}
                         />
                     </p>
+                    {kept && <CheckLine project={project} />}
                 </div>
                 {admin && (
                     <DropdownMenu>

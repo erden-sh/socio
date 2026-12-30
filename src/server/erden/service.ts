@@ -15,6 +15,7 @@ import { coded, specPath, type SpecProblem } from '@socio/shared/dataset-query/s
 import {
     ERDEN_PROJECT_CODES,
     ERDEN_PROJECT_LIMITS,
+    type ErdenLastCheck,
     type ErdenProject,
     type ErdenProjectCheck,
     type ErdenProjectCode,
@@ -59,9 +60,9 @@ const TAKEN = /^https:\/\/(?:(?:www\.)?socio\.sh|(?:[a-z0-9-]+\.)*erden\.sh)[:/]
 /** Saves whose words are kept in memory, once for each language. */
 const WORDS_KEPT = 20;
 
-const summary = (project: StoredErdenProject): ErdenProjectSummary => {
+const summary = (project: StoredErdenProject, lastCheck?: ErdenLastCheck): ErdenProjectSummary => {
     const { createdBy: _, archivedBy: __, ...shown } = project;
-    return shown;
+    return { ...shown, ...(lastCheck && { lastCheck }) };
 };
 
 /** Erden's problem in the shape every other one has: at its file, where Erden says which. */
@@ -141,7 +142,10 @@ export class ErdenProjects {
 
     async list(archived = false): Promise<ErdenProjectSummary[]> {
         const all = await this.ports.repo.all();
-        return all.filter((project) => (project.archivedAt !== null) === archived).map(summary);
+        const checks = await this.ports.repo.lastChecks();
+        return all
+            .filter((project) => (project.archivedAt !== null) === archived)
+            .map((project) => summary(project, checks.get(project.id)));
     }
 
     /** A project with its files, now or as an earlier save left them. */
@@ -154,13 +158,16 @@ export class ErdenProjects {
         const shown = revision ?? latestRevision;
         const files = await this.ports.repo.files(id, shown);
         const canEdit = this.mayEdit(userId);
+        const lastCheck = (await this.ports.repo.lastChecks(id)).get(id);
+        const check = lastCheck?.revision === shown ? await this.ports.repo.checkOf(id, shown) : undefined;
         return {
-            ...summary(project),
+            ...summary(project, lastCheck),
             revision: shown,
             latestRevision,
             files,
             canEdit,
             ...(canEdit ? { canCheck: this.ports.canCheck() } : {}),
+            ...(check && { check }),
         };
     }
 
@@ -302,13 +309,17 @@ export class ErdenProjects {
             if (answer.status === 'unavailable') {
                 return { ...nothing, status: 'not_checked' };
             }
-            const notes = await placed(answer.notes ?? [], files);
-            if (answer.status === 'passed') {
-                return { ...nothing, status: 'passed', notes };
-            }
-            return answer.unfinished
-                ? { ...nothing, status: 'unfinished' }
-                : { ...nothing, status: 'failed', problems: await placed(answer.problems, files), notes };
+            const unfinished = answer.status === 'failed' && answer.unfinished;
+            const found = {
+                ...nothing,
+                status: unfinished ? ('unfinished' as const) : answer.status,
+                ...(!unfinished && {
+                    problems: answer.status === 'failed' ? await placed(answer.problems, files) : [],
+                    notes: await placed(answer.notes ?? [], files),
+                }),
+            };
+            await this.ports.repo.keepCheck(id, { ...found, checkedAt: this.now() });
+            return found;
         } finally {
             this.checking.delete(userId);
         }

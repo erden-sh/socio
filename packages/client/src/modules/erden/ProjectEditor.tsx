@@ -172,7 +172,7 @@ export function ProjectEditor({
         }
     };
 
-    const ofBase = check.of(base.revision);
+    const ofBase = check.of(base);
     // Found in the save: while someone types, only what was wrong there still helps.
     const checked = refused || (dirty && ofBase?.answer?.status !== 'failed') ? undefined : ofBase;
     const problems = refused ? refused.problems : checked?.answer?.problems;
