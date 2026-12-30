@@ -263,6 +263,39 @@ it('shows the past only to who reads the data now, in the unit it was saved with
     expect(await f.run(id)).toMatchObject({ status: 'error', code: 'dashboards.figure_changed' });
 });
 
+it('explains to who can’t read the data neither a past figure, nor its day, nor why there is none', async () => {
+    const f = await world();
+    await f.keep('2026-11-30', 450);
+    const told = async (id: string) => {
+        const asked = { block: 'b', metric: 'open_orders' } as never;
+        const { metric, answer } = await f.dashboards.explain('bob', id, asked, undefined, true);
+        return { answer, words: Object.keys(metric!).sort(), rows: await f.dashboards.explainRows('bob', id, asked) };
+    };
+    const kept = await f.make({ ...open, window: NOVEMBER });
+    const never = await f.make({ ...open, window: { between: ['2026-10-01', '2026-10-31'] } });
+    // The same words whether there is a record or not: all of the answer, so nothing else is in it.
+    const refused = { status: 'no_access', source: expect.any(String) };
+    const nothing = {
+        answer: refused,
+        words: ['label', 'meaning', 'metric', 'ownerUserId', 'version'],
+        rows: { schema: 1, version: expect.any(Number), answer: refused },
+    };
+    await f.share(f.sales, false);
+    expect(await told(kept)).toEqual(nothing);
+    expect(await told(never)).toEqual(nothing);
+    // Lost while the samples were read.
+    const between = f.samples.between.bind(f.samples);
+    vi.spyOn(f.samples, 'between').mockImplementation(async (...asked) => {
+        const samples = await between(...asked);
+        await f.share(f.sales, false);
+        return samples;
+    });
+    for (const id of [kept, never]) {
+        await f.share(f.sales);
+        expect(await told(id)).toEqual(nothing);
+    }
+});
+
 it('never shows a sample of another dataset', async () => {
     const f = await world();
     await f.keep('2026-11-30', 450, f.ledger);

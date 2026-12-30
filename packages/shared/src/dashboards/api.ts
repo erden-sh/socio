@@ -261,9 +261,10 @@ export interface DashboardMetricInfo {
     version: number;
     label: string;
     meaning: string;
-    unit: MetricUnit;
+    /** Told only to who reads its data, as `archived` is. */
+    unit?: MetricUnit;
     ownerUserId: string;
-    /** Whether the person reads its data. Without that they get no figures. */
+    /** Whether the person reads its data. Without that they get no figures, and nothing of how they are worked out. */
     reads: boolean;
     archived?: true;
     /** Its columns no longer say `unit`: no figures until its owner confirms a new version. */

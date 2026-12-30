@@ -18,7 +18,7 @@ import { Audit, People } from '../workspace/contract.js';
 
 import { metricReads, type MetricReads } from './agent-read.js';
 import { metricWrites, type MetricWrites } from './agent-write.js';
-import { ColumnUses, MetricPins } from './contract.js';
+import { ColumnUses, MetricDashboards, MetricPins } from './contract.js';
 import { SqliteLostAccess } from './infra/sqlite/lost-access.js';
 import { SqliteMetrics } from './infra/sqlite/metrics.js';
 import { SqliteMetricSamples } from './infra/sqlite/samples.js';
@@ -41,6 +41,7 @@ export type MetricsNeeds =
     | DataSpecs
     | ErdenChecks
     | Flags
+    | MetricDashboards
     | MetricPins
     | OperationsConfig
     | People
@@ -62,6 +63,7 @@ export function metricsService({
             samples: new SqliteMetricSamples(sqliteData(db)),
             specs: services.get(DataSpecs),
             pinnedVersions: () => services.get(MetricPins).pinnedVersions(),
+            onDashboard: (reader, { versionId }) => services.get(MetricDashboards).shows(reader, versionId),
             isAdmin: (userId) =>
                 !people.isDeactivated(userId) &&
                 people.users().some((user) => user.id === userId && user.role === 'admin'),

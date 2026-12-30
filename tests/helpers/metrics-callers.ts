@@ -25,7 +25,7 @@ export async function expectMetricCaller(
     call: (tool: string, input: object) => Promise<unknown>,
     ...callers: object[]
 ) {
-    const taking = ['list', 'read', 'query', 'try', 'create', 'save', 'validate', 'discard'] as const;
+    const taking = ['list', 'read', 'open', 'query', 'try', 'create', 'save', 'validate', 'discard'] as const;
     // `used` and `kept` believe their caller that the reader may see a dashboard (`through: 'dashboard'`), and show
     // what they say of a metric without the data: only the dashboard's own code, which checked, may ask them.
     // `unrecorded` tells a person of their own metrics, never someone who acts for them.
