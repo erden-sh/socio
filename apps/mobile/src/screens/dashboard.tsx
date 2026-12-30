@@ -39,6 +39,7 @@ import { useOpenLink } from './open-link';
 import { useRouteSheet } from './route-sheet';
 import { StatusBanners, useRememberScreen } from './shell-parts';
 import { useCatchUp } from './use-catch-up';
+import { WithDashboards } from './with-dashboards';
 
 // One dashboard (CB-452): the `Dashboard` route at the web's
 // `/dashboards/:id`, pushed from the Dashboards list. Its blocks stacked in
@@ -59,7 +60,11 @@ type Params = { id: string };
 export function DashboardScreen({ route }: StaticScreenProps<Params>) {
     const { id } = route.params;
     // A link to another dashboard reuses this screen: keyed, so no sheet, question or answer of one is left over the next.
-    return useHasWorkspaceScope() ? <Dashboard key={id} id={id} /> : null;
+    return useHasWorkspaceScope() ? (
+        <WithDashboards route="Dashboard">
+            <Dashboard key={id} id={id} />
+        </WithDashboards>
+    ) : null;
 }
 
 const NOTHING: DashboardReadState = {

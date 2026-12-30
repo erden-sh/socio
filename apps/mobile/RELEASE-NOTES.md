@@ -44,6 +44,7 @@ A table on any dashboard
 Where the app opens again
 
 - Open a list from More, such as Memories or Media, close the app fully and open it again: the list is there with More chosen in the tab bar, and Back leads to More. Open Memories from its tile on Home instead and do the same: Home is chosen, and Back leads to Home.
+- If you can have an admin turn Dashboards off: do it while you have the Dashboards list open. Go to another app and back: the page says it isn't available. Close the app fully and open it again: it opens Home.
 
 Dashboard settings with two dates
 
