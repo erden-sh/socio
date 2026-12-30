@@ -7,6 +7,8 @@
  *
  * - `GET /metrics` (`listMetricsQuery`): the metrics the person sees, a page at a time.
  * - `GET /metrics/:name`, with `?version=`: one, with its versions.
+ * - `GET /metrics/:name/choices`, with `?version=`: how a dashboard may show one (`MetricChoicesResponse`).
+ * - `POST /metrics/:name/query` (`queryMetricBody`): one's figure over a range (`MetricFigure`).
  * - `POST /metrics/validate` (`createMetricBody`): a definition's problems, or its unit.
  * - `POST /metrics/try` (`tryMetricBody`): a definition's figures and a few of its rows, unsaved.
  * - `POST /metrics` (`createMetricBody`), `PUT /metrics/:name` (`saveMetricBody`),
@@ -23,6 +25,7 @@
  */
 import { z } from 'zod';
 
+import type { MetricChoices } from '../dashboards/metric-block.js';
 import type { EmptyReason, MissingAmounts, SpecColumn, SpecRow } from '../dataset-query/result.js';
 import { DATE_BUCKETS, queryWindow, type SpecProblem } from '../dataset-query/spec.js';
 import type { WriteVia } from '../dataspace/write-via.js';
@@ -50,6 +53,8 @@ export const METRIC_API_LIMITS = {
     listed: 100,
     /** Characters of the words a list is searched for. */
     words: 200,
+    /** The place in a list the next page starts after: a name, or with `pick` a label too. */
+    after: 300,
     /** The rows a try shows, newest first. */
     triedRows: 10,
     /** The wordings one version answers, newest first. */
@@ -180,16 +185,28 @@ export const listMetricsQuery = z
         /** `true`: the archived ones instead of the others. */
         archived: z.enum(['true', 'false']).optional(),
         limit: z.coerce.number().int().min(1).max(METRIC_API_LIMITS.listed).optional(),
+        /**
+         * To pick one for a dashboard with this status: by label, and those it
+         * can't take last, each with why (`cannotAdd`). A page's `next` is for the same `pick`.
+         */
+        pick: z.enum(['draft', 'published']).optional(),
         /** The answer before's `next`. */
-        after: z.string().max(METRIC_API_LIMITS.words).optional(),
+        after: z.string().max(METRIC_API_LIMITS.after).optional(),
     })
     .strict();
 export type ListMetricsQuery = z.infer<typeof listMetricsQuery>;
 
+export interface MetricListItem extends MetricSummary {
+    /**
+     * Asked for with `pick`: why a dashboard can't take the version described. It is
+     * a draft and the dashboard is published, or its columns no longer say its unit.
+     */
+    cannotAdd?: 'draft' | 'unit_changed';
+}
 export interface MetricListResponse {
     schema: typeof METRICS_SCHEMA;
-    /** By name, without their definitions. */
-    metrics: MetricSummary[];
+    /** By name, or with `pick` in its order; without their definitions. */
+    metrics: MetricListItem[];
     /** Set when there are more: ask again with it as `after`. */
     next?: string;
 }
@@ -305,7 +322,17 @@ export interface MetricRange {
 }
 
 /** What a saved metric is asked for, as `TryMetricBody` asks it of a definition. */
-export type QueryMetricBody = Pick<TryMetricBody, 'range' | 'bucket'> & { version?: number };
+export const queryMetricBody = tryMetricBody
+    .pick({ range: true, bucket: true })
+    .extend({ version: version.optional() })
+    .strict();
+export type QueryMetricBody = z.infer<typeof queryMetricBody>;
+
+/** How a dashboard may show a metric, for who reads its data. */
+export interface MetricChoicesResponse {
+    schema: typeof METRICS_SCHEMA;
+    choices: MetricChoices;
+}
 
 /** A saved metric's figure, with what a person needs to know what it is. */
 export interface MetricFigure extends Pick<

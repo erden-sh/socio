@@ -39,6 +39,7 @@ import {
 } from '@socio/shared/dashboards/explain';
 import {
     metricDashboardJsonSchema,
+    previewBlockBody,
     updateMetricDashboardBody,
     validateMetricDashboardBody,
 } from '@socio/shared/dashboards/metric-refs';
@@ -144,6 +145,16 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
             }
             const { definition, dashboard } = await body(c, validateMetricDashboardBody);
             return service.validate(userId, definition, dashboard);
+        }),
+    );
+    // One block at a time, as each answer checks every query of what is sent. Not there without metrics.
+    app.post(
+        '/dashboards/preview',
+        requireFlag(flags, 'metrics'),
+        limit,
+        answer(async (c, userId) => {
+            const { definition, params } = await body(c, previewBlockBody);
+            return service.preview(userId, definition, params, { drawn: true, signal: c.req.raw.signal });
         }),
     );
     app.post(
