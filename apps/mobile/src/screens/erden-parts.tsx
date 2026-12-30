@@ -1,12 +1,16 @@
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
+import { View } from 'react-native';
 
 import { useSay } from '../i18n/use-t';
-import { erden } from '../i18n/words';
-import { useBoundedState, useWorkspaceScope } from '../live';
-import { readLine } from '../shell/erden';
+import { erden, erdenPhone } from '../i18n/words';
+import { useBoundedState, useCollections, useLiveQuery, useWorkspaceScope } from '../live';
+import { useNativeBar } from '../navigation/native-bar';
+import { erdenOn, readLine } from '../shell/erden';
+import { shellQuery, shellRows } from '../shell/queries';
 import type { BoundedItem, BoundedItemState } from '../sync/bounded-kind';
 import type { ErdenProjectCopies } from '../sync/erden-projects';
-import { Banner, Text } from '../ui';
+import { Banner, Screen, Text } from '../ui';
+import { EmptyState, useWayBack } from '../ui/empty-state';
 import { useAnnouncement } from '../ui/use-announcement';
 
 import { useCatchUp } from './use-catch-up';
@@ -45,8 +49,8 @@ export interface Copy<T> extends BoundedItemState<T> {
 export function useErdenCopy<T>(name: string, pick: (copies: ErdenProjectCopies) => BoundedItem<T> | null): Copy<T> {
     const { erdenProjects } = useWorkspaceScope();
     const hold = () => ({ erdenProjects, name, item: pick(erdenProjects) ?? NOTHING });
-    // A copy the store dropped answers nothing more: reading again starts with a new one. Only then:
-    // a new one for each drop would ask for what is gone again and again.
+    // A copy the store dropped answers nothing more: reading again starts with the store's new one. Only
+    // then: a new one for each drop would ask for what is gone again and again.
     const [held, setHeld] = useState(hold);
     if (held.erdenProjects !== erdenProjects || held.name !== name) {
         setHeld(hold());
@@ -55,10 +59,11 @@ export function useErdenCopy<T>(name: string, pick: (copies: ErdenProjectCopies)
     useEffect(() => item.use(), [item]);
     const state = useBoundedState(item);
     const again = async () => {
-        if (item.state.gone) {
-            setHeld(hold());
-        } else {
+        const next = item.state.gone ? hold() : held;
+        if (next.item === item) {
             await item.refresh();
+        } else {
+            setHeld(next); // which reads it
         }
     };
     useCatchUp({
@@ -70,6 +75,55 @@ export function useErdenCopy<T>(name: string, pick: (copies: ErdenProjectCopies)
         },
     });
     return { ...state, again };
+}
+
+/**
+ * Two copies a screen shows as one: read when the older was, and not read while either isn't. `value`
+ * says only whether both are there: each has its own.
+ */
+export function together(one: Copy<unknown>, other: Copy<unknown>): Copy<true> {
+    const both = one.value !== null && other.value !== null;
+    return {
+        value: both ? true : null,
+        fetchedAt:
+            both && one.fetchedAt !== null && other.fetchedAt !== null
+                ? Math.min(one.fetchedAt, other.fetchedAt)
+                : null,
+        loaded: one.loaded && other.loaded,
+        settled: one.settled && other.settled,
+        refreshing: one.refreshing || other.refreshing,
+        failed: one.failed || other.failed,
+        gone: one.gone || other.gone,
+        again: async () => {
+            await Promise.all([one.again(), other.again()]);
+        },
+    };
+}
+
+/**
+ * Its content while the workspace has Erden projects. A link or a kept last screen reaches a screen with
+ * the flag off too: then nothing of them shows, what the phone kept included.
+ */
+export function WithErden({ route, children }: { route: 'Erden'; children: ReactNode }) {
+    const { data } = useLiveQuery({ query: shellQuery(useCollections()) });
+    const { workspace } = shellRows(data);
+    if (workspace === null) {
+        return null;
+    }
+    return erdenOn(workspace) ? children : <NotHere route={route} />;
+}
+
+function NotHere({ route }: { route: 'Erden' }) {
+    const say = useSay();
+    const back = useWayBack(route);
+    useNativeBar({ title: '' });
+    return (
+        <View testID="erden-off" className="flex-1 bg-screen" collapsable={false}>
+            <Screen edges={['right', 'bottom', 'left']}>
+                <EmptyState headline={say(erdenPhone('off'))} action={back} />
+            </Screen>
+        </View>
+    );
 }
 
 /** When a copy was read, or why there is none. `failed` is the line for a read that got no answer. */

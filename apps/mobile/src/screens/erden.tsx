@@ -12,7 +12,7 @@ import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import { GroupedCard, Screen, Text, usePullToRefresh } from '../ui';
 import { EmptyState } from '../ui/empty-state';
 
-import { CopyLine, useErdenCopy } from './erden-parts';
+import { CopyLine, together, useErdenCopy, WithErden } from './erden-parts';
 import { MODULE_ICONS } from './module-icons';
 import { ListRow, PageIntro, Section, StatusBanners, useRememberScreen } from './shell-parts';
 
@@ -24,7 +24,11 @@ import { ListRow, PageIntro, Section, StatusBanners, useRememberScreen } from '.
 const MODULE = moduleEntry(MODULE_IDS.erden);
 
 export function ErdenScreen() {
-    return useHasWorkspaceScope() ? <Projects /> : null;
+    return useHasWorkspaceScope() ? (
+        <WithErden route="Erden">
+            <Projects />
+        </WithErden>
+    ) : null;
 }
 
 function Projects() {
@@ -33,9 +37,8 @@ function Projects() {
     useNativeBar({ title: say(moduleTitleLine(MODULE)), tone: MODULE.tone });
     const current = useErdenCopy('list', (copies) => copies.list());
     const archived = useErdenCopy('archived', (copies) => copies.list(true));
-    const refreshControl = usePullToRefresh(async () => {
-        await Promise.all([current.again(), archived.again()]);
-    });
+    const both = together(current, archived);
+    const refreshControl = usePullToRefresh(both.again);
     const tile = { tone: MODULE.tone, icon: MODULE_ICONS[MODULE.icon] };
     const rows = (projects: readonly ErdenProjectSummary[]) =>
         projects.map((project, index) => {
@@ -58,8 +61,8 @@ function Projects() {
             <Screen edges={['right', 'bottom', 'left']} grouped refreshControl={refreshControl}>
                 <StatusBanners />
                 <PageIntro subtitle={say(erden('subtitle'))} subtitleLines={0} tile={tile} testID="erden-heading" />
-                <CopyLine copy={current} failed="list.failed" testID="erden" />
-                {current.value === null && !current.failed && !current.gone ? (
+                <CopyLine copy={both} failed="list.failed" testID="erden" />
+                {both.value === null && !both.failed && !both.gone ? (
                     <Text tone="muted" testID="erden-loading">
                         {say(erdenPhone('list.loading'))}
                     </Text>
