@@ -557,6 +557,29 @@ function DetailNote(props: { layout: TableLayout; scrolled: Animated.Value | nul
 /** A detail's names stand in from the row's (its box's `ml-5` and `pl-2`): their column gives that up, so its figures stand under the row's. */
 const DETAIL_INSET = 20 + 8;
 
+/** How long a row's detail may take before the row says what it waits for: without a connection it can be a minute. */
+const DETAIL_SLOW_MS = 3_000;
+
+/** A row's detail being read: a spinner, then with words. */
+function DetailWaits() {
+    const say = useSay();
+    const [slow, setSlow] = useState(false);
+    useEffect(() => {
+        const timer = setTimeout(() => setSlow(true), DETAIL_SLOW_MS);
+        return () => clearTimeout(timer);
+    }, []);
+    return (
+        <View className="flex-row items-center gap-2">
+            <ActivityIndicator size="small" />
+            {slow ? (
+                <Text variant="footnote" tone="muted" className="min-w-0 shrink">
+                    {say(dashboards('table.waiting'))}
+                </Text>
+            ) : null}
+        </View>
+    );
+}
+
 function Detail(props: {
     detail: DetailView;
     name: string;
@@ -570,7 +593,7 @@ function Detail(props: {
     if (detail.kind === 'loading') {
         return (
             <DetailNote layout={layout} scrolled={scrolled}>
-                <ActivityIndicator size="small" />
+                <DetailWaits />
             </DetailNote>
         );
     }
