@@ -35,6 +35,8 @@ let canEdit: boolean;
 let archivedAt: number | null;
 /** Runs as each save arrives, before it is looked at. */
 let arrives: () => void;
+/** Answers wait for it. */
+let held: Promise<void> | undefined;
 let host: HTMLDivElement;
 let root: Root;
 let router: ReturnType<typeof createMemoryRouter>;
@@ -69,7 +71,7 @@ beforeEach(async () => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     saves = [];
     store('Ada', { 'a.ttl': 'a', 'b.ttl': 'b', 'c.ttl': 'c' });
-    [sent, refuse, canEdit, archivedAt, arrives] = [[], undefined, true, null, () => {}];
+    [sent, refuse, canEdit, archivedAt, arrives, held] = [[], undefined, true, null, () => {}, undefined];
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = new URL(String(input), 'https://socio.example.com');
         if (url.pathname.endsWith('/saves')) {
@@ -91,7 +93,9 @@ beforeEach(async () => {
             }
             store('Alice', body.files ?? {});
         }
-        return Response.json(project(Number(url.searchParams.get('revision') ?? saves.length)));
+        const answer = Response.json(project(Number(url.searchParams.get('revision') ?? saves.length)));
+        await held;
+        return answer;
     });
     host = document.createElement('div');
     document.body.append(host);
@@ -203,6 +207,63 @@ it('keeps mine, also when somebody took the file out', async () => {
     expect(changes()).toEqual(['a.ttlNewUndo']);
     await press('Save');
     expect(saves.at(-1)!.files).toEqual({ 'a.ttl': 'mine', 'b.ttl': 'theirs', 'c.ttl': 'c' });
+});
+
+/** Holds every answer about the project until the function it returns is called. */
+const hold = () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    held = promise;
+    return () => {
+        held = undefined;
+        return act(async () => resolve());
+    };
+};
+
+it('shows somebody’s new text in a file that was opened while the save ran', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    await show();
+    await write('A');
+    store('Bob', { 'b.ttl': 'Bob’s' });
+    const release = hold();
+    await press('Save');
+    await press('b.ttl');
+    expect(text()).toBe('b');
+    await release();
+    // The code editor starts anew only with a new key: its text is what it was made with.
+    expect(text()).toBe('Bob’s');
+});
+
+it('keeps the editor and its text when an earlier look at the page is answered late', async () => {
+    await show('/erden/p1');
+    archivedAt = 5;
+    const release = hold();
+    await act(() => refreshShown());
+    await press('Edit');
+    await write('A');
+    await release();
+    expect(text()).toBe('A');
+});
+
+it('shows the newest once someone is done, whatever changed while they edited', async () => {
+    await show();
+    store('Bob', { 'a.ttl': 'Bob’s' });
+    await act(() => refreshShown());
+    expect(text()).toBe('a');
+    await press('Done');
+    expect(part('erden-file')).toContain('Bob’s');
+    // Theirs, taken: the same.
+    await press('Edit');
+    await write('mine');
+    store('Alice', { 'a.ttl': 'Alice’s' });
+    await press('Save');
+    store('Bob', { 'a.ttl': 'later' });
+    expect(button('See Alice’s')!.getAttribute('href')).toBe('/erden/p1?file=a.ttl&save=3');
+    await press('Take Alice’s');
+    const release = hold();
+    await press('Done');
+    expect(part('erden-file')).toContain('Alice’s');
+    await release();
+    expect(part('erden-file')).toContain('later');
 });
 
 it('keeps what was typed when a save is refused, and says where it can’t be read', async () => {

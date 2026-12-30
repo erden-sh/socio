@@ -48,12 +48,14 @@ export function ProjectPage({ id }: { id: string }) {
     /** Counts the readings: each more reads again, and leaves what is shown when that fails. */
     const [round, setRound] = useState(0);
     const again = () => setRound((before) => before + 1);
-    /** The revision this page saved last. */
+    /** The revision the editor knows of last. */
     const [savedAs, setSavedAs] = useState(0);
-    // Back in this tab: whatever changed meanwhile shows.
+    /** What someone who edits started from. */
+    const [started, setStarted] = useState<ErdenProject>();
+    const editing = !save && search.has('edit');
+    // Back in this tab: whatever changed meanwhile shows; to who edits, once they are done.
     useLiveTopic('erden', () => {
-        // Who edits keeps what they started from: saving says what changed meanwhile.
-        if (!search.has('edit')) {
+        if (!editing) {
             again();
         }
     });
@@ -67,7 +69,7 @@ export function ProjectPage({ id }: { id: string }) {
         return () => {
             current = false;
         };
-    }, [id, save, round]);
+    }, [id, save, round, editing]);
     useEffect(() => {
         let current = true;
         api<{ saves: ErdenProjectSave[] }>(`/erden/projects/${encodeURIComponent(id)}/saves`).then(
@@ -77,7 +79,7 @@ export function ProjectPage({ id }: { id: string }) {
         return () => {
             current = false;
         };
-    }, [id, round, savedAs]);
+    }, [id, round, savedAs, editing]);
 
     // The name stays while another save is read; its files don't.
     const known = shown?.project;
@@ -133,14 +135,18 @@ export function ProjectPage({ id }: { id: string }) {
         </span>
     );
     const editable = !save && project?.canEdit && project.archivedAt === null;
-    if (editable && search.has('edit')) {
+    // Whatever is read meanwhile, also that the project is archived, the editor stays with what is
+    // typed in it until they leave: saving says what changed.
+    if (editing ? !started && editable : started) {
+        setStarted(editing ? project : undefined);
+    }
+    if (editing && started) {
         return (
             <ProjectEditor
-                key={id}
-                project={project}
+                project={started}
                 title={title}
                 to={to}
-                onSaved={(now) => {
+                onNewest={(now) => {
                     setShown({ save, project: now });
                     setSavedAs(now.revision);
                 }}
