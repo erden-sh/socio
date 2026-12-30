@@ -17,7 +17,7 @@ import { DEFAULT_MOCK_USERS } from '../../src/server/auth/config.js';
 import { DataSpecs, type DataColumnInput, type DataWriter } from '../../src/server/dataspace/contract.js';
 import type { ErdenChecksShape } from '../../src/server/erden/contract.js';
 import { liveProblems } from '../../src/server/metrics/checks.js';
-import { MetricUses, type PublishPin } from '../../src/server/metrics/contract.js';
+import { MetricUses, type MetricDashboardsShape, type PublishPin } from '../../src/server/metrics/contract.js';
 import { formulaKey } from '../../src/server/metrics/formula.js';
 import { SqliteMetrics } from '../../src/server/metrics/infra/sqlite/metrics.js';
 import { SqliteMetricSamples } from '../../src/server/metrics/infra/sqlite/samples.js';
@@ -96,6 +96,8 @@ export async function metricsWorld(
     await share(sales);
     /** The versions a dashboard Bob can open uses (slice 9's port). */
     const onBobsDashboard: MetricPin[] = [];
+    /** What finds the draft dashboards that use a metric, once a test has dashboards. */
+    const draftDashboards: { of?: MetricDashboardsShape['drafts'] } = {};
     const repo = new SqliteMetrics(sqliteData(workspace.db));
     const live = Context.get(edge.services, DataSpecs);
     /** Who has left the workspace, and who is an admin of it. */
@@ -123,6 +125,7 @@ export async function metricsWorld(
                 return erden.metrics ? erden.metrics(drafts, parts) : { status: 'unavailable' };
             },
         },
+        draftDashboards: async (...asked) => (await draftDashboards.of?.(...asked)) ?? [],
         onDashboard: async (reader, pin) =>
             reader.userId === 'bob' &&
             onBobsDashboard.some((p) => p.metric === pin.metric && p.version === pin.version),
@@ -141,6 +144,7 @@ export async function metricsWorld(
         share,
         declare,
         onBobsDashboard,
+        draftDashboards,
         pinned,
         left,
         admins,

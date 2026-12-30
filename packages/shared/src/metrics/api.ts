@@ -16,7 +16,8 @@
  * - `POST /metrics/:name/take-over`: an admin's, for a metric whose owner has left.
  *
  * Who: a definition is read by whoever reads its data (a ratio's, by whoever
- * reads both its parts'). A draft is seen only by its owner, the person who
+ * reads both its parts'). Someone who only sees a published dashboard that uses
+ * a version gets its `MetricOutline`: what it means and whom to ask. A draft is seen only by its owner, the person who
  * made it or whom an agent made it for; only they change, publish and archive
  * the metric. A metric someone can't see is answered as one that isn't there.
  */
@@ -212,6 +213,26 @@ export interface MetricResponse {
     versions: MetricVersion[];
 }
 
+/** What a metric is called and means, and whose it is. */
+export interface MetricWords extends MetricPin {
+    label: string;
+    meaning: string;
+    ownerUserId: string;
+}
+
+/**
+ * A version as someone sees it who can't read its data but can open a published
+ * dashboard that uses it. The rest of a definition says things of the data: the
+ * names of its tables and columns, and the values it filters by.
+ */
+export interface MetricOutline {
+    schema: typeof METRICS_SCHEMA;
+    outline: MetricWords & {
+        /** What a ratio divides, and by what. */
+        parts?: [MetricWords, MetricWords];
+    };
+}
+
 /** A new metric. */
 export const createMetricBody = z.object({ definition: z.unknown() }).strict();
 export type CreateMetricBody = z.infer<typeof createMetricBody>;
@@ -240,6 +261,12 @@ export type PublishMetricBody = z.infer<typeof publishMetricBody>;
 export const discardMetricBody = publishMetricBody;
 export type DiscardMetricBody = z.infer<typeof discardMetricBody>;
 
+/** A dashboard that uses a metric. */
+export interface MetricDashboard {
+    id: string;
+    title: string;
+}
+
 export interface MetricDiscarded {
     schema: typeof METRICS_SCHEMA;
     discarded: MetricPin;
@@ -249,6 +276,11 @@ export interface MetricDiscarded {
     metric: MetricResponse['metric'] | null;
     /** The person's other draft metrics that use the version discarded, by name: it is gone from them until they are saved again. */
     usedBy: string[];
+    /**
+     * The person's draft dashboards that use it, themselves or through one of those, by title: what
+     * shows it there says it is gone, until the person chooses another and saves.
+     */
+    dashboards: MetricDashboard[];
 }
 
 export const archiveMetricBody = z.object({ baseRevision }).strict();

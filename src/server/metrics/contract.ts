@@ -6,7 +6,7 @@ import type { LevelSamples } from '@socio/shared/dashboards/level-results';
 import type { DashboardMetric } from '@socio/shared/dashboards/metric-refs';
 import type { ClosedRange } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecColumn } from '@socio/shared/dataset-query/result';
-import type { MetricPin, UnrecordedMetric } from '@socio/shared/metrics/api';
+import type { MetricDashboard, MetricPin, UnrecordedMetric } from '@socio/shared/metrics/api';
 import type { UnsampledSplit } from '@socio/shared/metrics/samples';
 
 import type { DataReader } from '../dataspace/contract.js';
@@ -138,6 +138,18 @@ export interface MetricPinsShape {
 }
 
 export class MetricPins extends Context.Service<MetricPins, MetricPinsShape>()('socio/metrics/MetricPins') {}
+
+/** Which dashboards use a metric's version: a port as `MetricPins` is, for the same reason. */
+export interface MetricDashboardsShape {
+    /** Whether the reader can open a published dashboard that uses it (`MetricStanding.versionId`). */
+    shows(reader: DataReader, versionId: string): Promise<boolean>;
+    /** The drafts the reader sees that use one of them, each once, by title. */
+    drafts(reader: DataReader, versionIds: readonly string[]): Promise<MetricDashboard[]>;
+}
+
+export class MetricDashboards extends Context.Service<MetricDashboards, MetricDashboardsShape>()(
+    'socio/metrics/MetricDashboards',
+) {}
 
 /** Which dashboards use a dataset's column: a port as `MetricPins` is, for the same reason. */
 export interface ColumnUsesShape {

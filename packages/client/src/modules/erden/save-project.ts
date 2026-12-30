@@ -12,9 +12,9 @@ import { postWrite } from '../../lib/change-channel';
 
 import { meanwhile, type Drafts } from './edits';
 
-/** Someone else's saves since ours began. */
+/** Others' saves since ours began. */
 export interface Theirs {
-    /** Who, when it was one person who is still here. */
+    /** Who, when all of them are by one person who is still here. */
     name?: string;
     /** Their newest. */
     revision: number;
@@ -54,8 +54,10 @@ async function whoSaved(id: string, after: number, revision: number): Promise<Om
     const since = saves.filter((save) => save.revision > after && save.revision <= revision);
     const names = new Set(since.map(({ savedByName }) => savedByName));
     const [name] = names;
+    // Only the newest saves are listed: one that is missing may be someone else's.
+    const whole = since.length === revision - after;
     const savedAt = since[0]?.savedAt;
-    return { revision, ...(names.size === 1 && name ? { name } : {}), ...(savedAt ? { savedAt } : {}) };
+    return { revision, ...(whole && names.size === 1 && name ? { name } : {}), ...(savedAt ? { savedAt } : {}) };
 }
 
 /**

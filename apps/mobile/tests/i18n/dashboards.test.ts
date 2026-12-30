@@ -112,7 +112,7 @@ describe('dashboards in another language', () => {
 
     it('says the lines with their values', () => {
         expect(say(en, dashboards('block.no-access', { source: 'payouts' }))).toBe(
-            'You can’t read payouts, so this block shows nothing.',
+            'You don’t have access to this data.',
         );
         expect(say(en, dashboards('pill.status', { context: 'fail', count: 2 }))).toBe('2 checks failing');
         expect(say(en, dashboards('checks.gap', { label: 'No date', count: 1 }))).toBe('No date: 1 row');

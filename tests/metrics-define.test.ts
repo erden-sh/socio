@@ -200,7 +200,7 @@ it('builds no ratio on a part the person sees only on a dashboard', async () => 
     const f = await fixture();
     await published(f, flow(f.ledger));
     f.onBobsDashboard.push({ metric: 'gross_sales', version: 1 });
-    expect((await f.service.read('bob', 'gross_sales')).metric.version).toBe(1);
+    expect(await f.service.open('bob', 'gross_sales')).toMatchObject({ outline: { version: 1 } });
     const over = await f.service.validate('bob', rate());
     expect(over.problems.map((p) => p.code)).toEqual(['no_metric', 'no_metric']);
 });

@@ -5,8 +5,9 @@ import { useTranslation } from '@socio/i18n/react';
 import { useRangeWords } from '@socio/plugin-ui/blocks';
 import { encodeWindow } from '@socio/shared/dashboards/params';
 import { rangeDays, sameDates, type RangeParam } from '@socio/shared/dashboards/range';
-import { daysText, rangeChoices, rangeName, rangeStillLine } from '@socio/shared/dashboards/range-lines';
+import { rangeChoices, rangeName, rangeStillLine } from '@socio/shared/dashboards/range-lines';
 import type { QueryWindow } from '@socio/shared/dataset-query/spec';
+import { daysText } from '@socio/shared/locale';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';

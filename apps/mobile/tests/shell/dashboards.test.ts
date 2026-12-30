@@ -430,9 +430,7 @@ describe('the blocks', () => {
             'This row isn’t in the latest figures. Pull to read them again.',
         );
         const noAccess = view({ status: 'ready', answer: { status: 'no_access', source: 'orders' } });
-        expect(noAccess?.kind === 'failed' && en(noAccess.line)).toBe(
-            'You can’t read orders, so this block shows nothing.',
-        );
+        expect(noAccess?.kind === 'failed' && en(noAccess.line)).toBe('You don’t have access to this data.');
     });
 
     it('draws the checks with Known gaps, and the status pill by the worst check', () => {
@@ -531,6 +529,7 @@ describe('the blocks', () => {
             name: 'map',
             title: 'Orders on a map',
             kept: null,
+            dates: null,
             description: null,
             kind: 'unsupported',
         });
@@ -549,7 +548,7 @@ describe('the blocks', () => {
         const bar = byName(views, 'by_month');
         expect(bar.kind === 'chart' && bar.state?.kind).toBe('no-access');
         expect(bar.kind === 'chart' && bar.state?.kind === 'no-access' && en(bar.state.line)).toBe(
-            'You can’t read payouts, so this block shows nothing.',
+            'You don’t have access to this data.',
         );
         const table = byName(views, 'by_region');
         expect(table.kind === 'table' && table.state?.kind === 'error' && en(table.state.line)).toBe(
