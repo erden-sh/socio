@@ -962,6 +962,9 @@ export class DashboardRuns {
                   compare,
                   resolved.sort,
                   step && steps && { bucket: step, steps },
+                  new Map(
+                      specSegments(spec).map(({ name, rules, other }) => [name, [...rules.map((r) => r.label), other]]),
+                  ),
               )
             : second
               ? mergeResults(first!, second, step)

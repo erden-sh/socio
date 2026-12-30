@@ -252,6 +252,85 @@ describe('a query over a table that compares', () => {
         expect(of('most', 'region')).toEqual([north, west, east]);
     });
 
+    it('keeps the order of a field’s choices and of a segment’s rules, whichever dates a group is of', async () => {
+        const ORDER = ['West', 'East', 'North'];
+        const f = await fixture([
+            payment('a', '2026-01-05', 40, 'East'),
+            payment('b', '2026-01-06', 5, 'Zed'),
+            payment('c', '2026-02-05', 10, 'West'),
+            payment('d', '2026-02-06', 30, 'North'),
+        ]);
+        const options = ORDER.map((id) => ({ id, label: id, color: 'gray' }));
+        await f.declare(f.sales, 'region', { kind: 'select', settings: { options } });
+        await published(f, flowMetric(f.sales, 'gross_sales', { dimensions: ['region', 'kind'] }));
+        const dates = { window: { between: ['2026-02-01', '2026-02-28'] }, compare: 'previous' };
+        const table = { ...f.plain('day'), time: { field: 'paid_on' }, ...dates, totals: true };
+        const rules = ORDER.map((label) => ({ label, when: { field: 'region', op: 'is', value: label } }));
+        const area = { segments: { name: 'area', rules, other: 'Elsewhere' }, groupBy: [{ segment: 'area' }] };
+        const metric = { metric: 'gross_sales', ...dates };
+        const of = (query: Json, split = 'region') => ({
+            ...{ ...byRegion(query), label: { column: split, label: 'Region' } },
+            columns: [{ column: query.metric ?? 'sum', label: 'Sum' }],
+        });
+        const back = (field: string) => ({ sort: [{ field, dir: 'desc' }] });
+        const both = [{ field: 'region' }, { field: 'kind' }];
+        const definition = f.definition(
+            {
+                table: of({ ...table, groupBy: [{ field: 'region' }] }),
+                table_back: of({ ...table, groupBy: [{ field: 'region' }], ...back('region') }),
+                table_both: of({ ...table, groupBy: both }),
+                metric: of({ ...metric, groupBy: ['region'] }),
+                metric_back: of({ ...metric, groupBy: ['region'], ...back('region') }),
+                metric_both: of({ ...metric, groupBy: ['region', 'kind'] }),
+                segment: of({ ...table, ...area }, 'area'),
+                segment_back: of({ ...table, ...area, ...back('area') }, 'area'),
+            },
+            { metrics: { gross_sales: { version: 1 } } },
+        );
+        const run = await f.dashboards.preview('alice', definition);
+        // A value that isn't a choice comes after those that are, and a segment's "other" after its rules.
+        const order = [...ORDER, 'Zed'];
+        for (const kind of ['table', 'metric']) {
+            expect(cells(resultOf(run, kind), 'region').flat(), kind).toEqual(order);
+            expect(cells(resultOf(run, `${kind}_back`), 'region').flat(), kind).toEqual([...order].reverse());
+            const result = resultOf(run, `${kind}_both`);
+            expect(result.subtotals!.region!.map(({ values }) => values.region)).toEqual(order);
+        }
+        expect(cells(resultOf(run, 'segment'), 'area').flat()).toEqual([...ORDER, 'Elsewhere']);
+        expect(cells(resultOf(run, 'segment_back'), 'area').flat()).toEqual(['Elsewhere', 'North', 'East', 'West']);
+    });
+
+    it('says a step still to come has no dates to compare with, not that its rows were cut short', async () => {
+        vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-02-07T14:00:00Z') });
+        const f = await fixture(
+            [
+                ...['Ash', 'Birch', 'Cedar', 'Dogwood', 'Elm', 'Fir'].map((region) =>
+                    payment(`then-${region}`, '2025-11-05', 5, region),
+                ),
+                payment('now', '2026-02-05', 10, 'Zed'),
+                payment('ahead', '2026-03-05', 10, 'Ash'),
+            ],
+            4,
+        );
+        const query = {
+            ...{ ...f.plain('month'), groupBy: [{ field: 'region' }], compare: 'previous', fill: false },
+            window: { between: ['2026-02-01', '2026-04-30'] },
+        };
+        const { rows, truncated } = resultOf(
+            await f.dashboards.preview('alice', f.definition({ one: f.chart(query) })),
+        );
+        expect(truncated).toBe(true);
+        const why = ({ values, empty }: (typeof rows)[number]) => [
+            ...[values.paid_on, values.region],
+            empty?.['sum:previous'],
+        ];
+        expect(rows.filter(({ values }) => values.sum !== null).map(why)).toEqual([
+            // One of those left out may be its.
+            ['2026-02-01', 'Zed', 'cut_short'],
+            ['2026-03-01', 'Ash', 'no_dates'],
+        ]);
+    });
+
     it('marks a comparison that counts unverified rows, on its own row or beside a verified figure', async () => {
         const f = await fixture([
             payment('a', '2026-01-05', 40, 'East'),

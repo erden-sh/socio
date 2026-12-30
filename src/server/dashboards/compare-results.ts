@@ -4,9 +4,9 @@
  * same answer a query over metrics gives (`mergeMetricResults`).
  */
 import { comparedLabel, type MetricComparison } from '@socio/shared/dashboards/metric-compare';
-import { type Part, mergeRows } from '@socio/shared/dashboards/metric-merge';
+import { choiceOrders, type Part, mergeRows } from '@socio/shared/dashboards/metric-merge';
 import { bucketCuts, bucketStart, type ClosedRange } from '@socio/shared/dataset-query/dates';
-import type { SpecCell, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
+import type { EmptyFigures, SpecCell, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import type { DateBucket, QuerySort } from '@socio/shared/dataset-query/spec';
 
 /** A result's columns that aren't figures, its step first: what a query orders its rows by where it isn't told. */
@@ -29,6 +29,8 @@ export function compareResults(
     compare: MetricComparison,
     sort: readonly QuerySort[] = [],
     time?: { bucket: DateBucket; steps: ReadonlyMap<string, string | null> },
+    /** The labels of the segments it is grouped by, in their rules' order. */
+    segments: ReadonlyMap<string, readonly string[]> = new Map(),
 ): SpecResult {
     const measures = now.columns.filter(({ role }) => role === 'measure');
     const step = now.columns.find(({ role }) => role === 'time')?.name;
@@ -40,6 +42,8 @@ export function compareResults(
     /** Each earlier step's, by the step it is compared with. */
     const nowAt = new Map([...(time?.steps ?? [])].flatMap(([one, other]) => (other === null ? [] : [[other, one]])));
     const running = time && bucketStart(now.today, time.bucket);
+
+    const orders = new Map([...choiceOrders(now.columns), ...segments]);
 
     const withCut = (row: SpecRow): SpecRow => {
         const start = step === undefined ? undefined : row.values[step];
@@ -76,21 +80,26 @@ export function compareResults(
                   : [{ at: [start, ...at.slice(1)], row: { ...row, ...(start === running ? { partial: true } : {}) } }];
         });
         const rows = mergeRows(
-            (_, [one, other]) => {
-                const cut = [
-                    ...(!one && now.truncated ? Object.keys(own(null)) : []),
-                    ...(!other && then?.result.truncated ? Object.keys(beside(null)) : []),
+            (at, [one, other]) => {
+                // A step no other is compared with, such as one still to come, has nothing to be cut short.
+                const compared = !!then && (!stepped || !!time?.steps.get(String(at[0])));
+                const whys = [
+                    ...(!one && now.truncated ? Object.keys(own(null)).map((name) => [name, 'cut_short']) : []),
+                    ...(!compared
+                        ? Object.keys(beside(null)).map((name) => [name, 'no_dates'])
+                        : !other && then.result.truncated
+                          ? Object.keys(beside(null)).map((name) => [name, 'cut_short'])
+                          : []),
                 ];
                 return {
                     values: { ...own(one?.values), ...beside(other?.values) },
-                    ...(cut.length
-                        ? { empty: Object.fromEntries(cut.map((name) => [name, 'cut_short' as const])) }
-                        : {}),
+                    ...(whys.length ? { empty: Object.fromEntries(whys) as EmptyFigures } : {}),
                 };
             },
             [parts(mine), earlier],
             by,
             order,
+            orders,
         );
         return stepped ? rows.map(withCut) : rows;
     };

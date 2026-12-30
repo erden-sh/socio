@@ -228,8 +228,25 @@ function weave(a: readonly SpecCell[], b: readonly SpecCell[]): SpecCell[] {
     return out;
 }
 
-/** Each value's place in the order of the split at `at`: read off the rows that share the splits before it. */
-function placesOf(lists: ReadonlyArray<readonly Part[]>, at: number): Map<SpecCell, number> {
+/** The orders that are known, by split: a field's choices, as its settings have them. */
+export const choiceOrders = (columns: readonly SpecColumn[]): Map<string, readonly SpecCell[]> =>
+    new Map(columns.flatMap(({ name, options }) => (options?.length ? [[name, options.map(({ id }) => id)]] : [])));
+
+/**
+ * Each value's place in the order of the split at `at`: its place in `known`, with values that
+ * aren't there after those, as a query orders them; else read off the rows that share the splits before it.
+ */
+function placesOf(
+    lists: ReadonlyArray<readonly Part[]>,
+    at: number,
+    known: readonly SpecCell[] | undefined,
+): Map<SpecCell, number> {
+    if (known) {
+        const listed = new Set(known);
+        const found = new Set(lists.flatMap((parts) => parts.map((part) => part.at[at]!)));
+        const rest = [...found].filter((value) => value !== null && !listed.has(value));
+        return new Map([...listed, ...rest.sort(compareCells)].map((value, i) => [value, i]));
+    }
     let order: SpecCell[] = [];
     for (const parts of lists) {
         const under = new Map<string, Set<SpecCell>>();
@@ -264,6 +281,8 @@ export function mergeRows(
     lists: ReadonlyArray<readonly Part[]>,
     dims: readonly string[],
     sort: readonly QuerySort[],
+    /** The order of a split's values, where it is known: rows alone don't show it for a value only one read has. */
+    orders: ReadonlyMap<string, readonly SpecCell[]>,
 ): SpecRow[] {
     const found = new Map<string, Array<Part | undefined>>();
     lists.forEach((parts, i) => {
@@ -290,7 +309,7 @@ export function mergeRows(
             ...(present.some(({ row }) => row.unverified) ? { unverified: true as const } : {}),
         };
     });
-    const places = new Map(dims.map((dim, i) => [dim, placesOf(lists, i)]));
+    const places = new Map(dims.map((dim, i) => [dim, placesOf(lists, i, orders.get(dim))]));
     const terms: QuerySort[] = [...sort, ...dims.map((field) => ({ field, dir: 'asc' as const }))];
     return rows.sort((a, b) => {
         for (const { field, dir, empty } of terms) {
@@ -373,6 +392,7 @@ export function mergeMetricResults(
         const says = then && Object.keys(row.recorded ?? {}).some((name) => name.endsWith(`:${compare}`));
         return says ? { ...row, earlierStep: then } : row;
     };
+    const orders = choiceOrders(splits);
     const merged = (
         rowsOf: (result: ReadResult, names: readonly string[]) => readonly ReadRow[],
         by: readonly string[],
@@ -402,6 +422,7 @@ export function mergeMetricResults(
             lists,
             by,
             sort,
+            orders,
         );
         return stepped
             ? rows.map((row) =>
