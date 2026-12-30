@@ -7,7 +7,7 @@ import type { ParamValue } from '@socio/shared/dashboards/resolve';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useSay } from '../i18n/use-t';
-import { dashboards, webDashboards } from '../i18n/words';
+import { dashboards, webBlocks, webDashboards } from '../i18n/words';
 import { useHasWorkspaceScope, useWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { useFirstFrameWithData } from '../platform/cold-start';
@@ -207,6 +207,8 @@ function Dashboard({ id }: { id: string }) {
                   now: Date.now(),
                   words: {
                       none: say(dashboards('value.none')),
+                      other: say(webBlocks('recorded.other-values')),
+                      total: say(dashboards('table.total')),
                       checked: say(dashboards('value.checked')),
                       unchecked: say(dashboards('value.unchecked')),
                       yes: say(dashboards('value.yes')),

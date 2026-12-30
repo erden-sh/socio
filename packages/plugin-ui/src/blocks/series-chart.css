@@ -79,6 +79,10 @@
     fill: var(--muted);
     opacity: 0.6;
 }
+/* A click goes to the bar the hatching is on. */
+.series-chart .marks path.partial {
+    pointer-events: none;
+}
 /* The comparison recedes: an outline over a light wash of the same gray. */
 .series-chart .marks path.comparison:not(.line),
 .series-swatch .comparison {
@@ -107,6 +111,10 @@
     outline: 2px solid var(--ring);
     outline-offset: -2px;
 }
+/* A finger sees what it tapped by the box. */
+.series-chart[data-variant='block'] svg[data-tapped] {
+    outline: none;
+}
 .series-chart-tip {
     position: absolute;
     z-index: 3;
@@ -120,6 +128,34 @@
     font-variant-numeric: tabular-nums;
     box-shadow: 0 6px 20px rgb(0 0 0 / 0.12);
     pointer-events: none;
+}
+.series-chart-tip .tip-hint {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+    color: var(--muted-foreground);
+}
+/* Held by a tap, until the next one elsewhere. */
+.series-chart-tip[data-held] {
+    pointer-events: auto;
+}
+.series-chart-tip button {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    margin-top: 6px;
+    padding: 0;
+    border: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 0;
+    background: none;
+    color: var(--foreground);
+    font-size: 13px;
+    font-weight: 500;
+    text-align: left;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
 }
 .series-chart-tip .tip-title {
     display: flex;

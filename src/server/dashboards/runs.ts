@@ -27,8 +27,14 @@ import { isNotNow } from '@socio/shared/dashboards/kept';
 import { withOthersTogether } from '@socio/shared/dashboards/level-results';
 import { comparedDates, comparedRange, comparedSteps, overlap } from '@socio/shared/dashboards/metric-compare';
 import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-expand';
-import { mergeMetricResults, type EarlierAnswers } from '@socio/shared/dashboards/metric-merge';
+import {
+    mergeMetricResults,
+    type EarlierAnswers,
+    type ReadResult,
+    type ReadRow,
+} from '@socio/shared/dashboards/metric-merge';
 import { METRIC_TIME_COLUMN, type MetricComparison } from '@socio/shared/dashboards/metric-refs';
+import { RANGE_PARAM, rangeParam } from '@socio/shared/dashboards/range';
 import {
     blockSource,
     checkQuery,
@@ -41,7 +47,15 @@ import {
     type ResolveContext,
     type SourceQuery,
 } from '@socio/shared/dashboards/resolve';
-import { bucketCuts, bucketEnd, bucketsOf, todayIn, type ClosedRange } from '@socio/shared/dataset-query/dates';
+import { autoStep, isAutoStep, MAX_POINTS } from '@socio/shared/dashboards/steps';
+import {
+    bucketCuts,
+    bucketEnd,
+    bucketsOf,
+    todayIn,
+    windowRange,
+    type ClosedRange,
+} from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import {
     specSegments,
@@ -53,6 +67,7 @@ import {
     type FigureMeasures,
     type QueryMeasure,
 } from '@socio/shared/dataset-query/spec';
+import { readFigure } from '@socio/shared/metrics/figure';
 import { behindFigure, ROWS_BEHIND_LIMIT, rowsBehind, type RowsBehind } from '@socio/shared/metrics/rows-behind';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
@@ -79,6 +94,8 @@ type Answer = Answered | NotRun;
 export interface RunHow {
     fresh: boolean;
     at: number;
+    /** What time it is, when `at` is an earlier one: the answer asked about was drawn then. */
+    now?: number;
     /** The request: when it is abandoned, its queries stop. */
     signal?: AbortSignal | undefined;
 }
@@ -288,6 +305,83 @@ function datesOf(
     return { window, timeZone: (timeZone && ianaTimeZone(timeZone)) || 'UTC' };
 }
 
+/** Why a block's named step has no answer over the range its reader chose: more points than it draws. */
+function tooManyPoints(
+    def: ReadDefinition,
+    window: unknown,
+    bucket: DateBucket,
+    range: ClosedRange,
+): NotRun | undefined {
+    const follows = (window as { $param?: unknown } | undefined)?.$param === RANGE_PARAM && rangeParam(def);
+    if (!follows) {
+        return undefined;
+    }
+    try {
+        bucketsOf(range, bucket, range.to, MAX_POINTS);
+        return undefined;
+    } catch {
+        const message = `Too many ${bucket}s for one block: at most ${MAX_POINTS}. Choose a shorter range.`;
+        return { status: 'error', code: DASHBOARD_RUN_CODES.tooManyBuckets, message, step: bucket };
+    }
+}
+
+/** `plan` by `step` in each of its reads, so that those over the dates it is compared with don't choose one by their own length. */
+const withStep = (plan: MetricRun, step: DateBucket): MetricRun => ({
+    ...plan,
+    bucket: step,
+    reads: plan.reads.map((read) => {
+        const { time } = read.query as SourceQuery & { time?: object };
+        return time ? { ...read, query: { ...read.query, time: { ...time, bucket: step } } } : read;
+    }),
+});
+
+/**
+ * The plans as they run over the dates `values` and `ctx` choose: an `auto` step is the one
+ * for those dates, and a named one that gives too many points over them doesn't run.
+ */
+export function steppedPlans(
+    def: ReadDefinition,
+    plans: MetricRuns | undefined,
+    values: ParamValues,
+    ctx: ResolveContext,
+): MetricRuns | undefined {
+    return (
+        plans &&
+        new Map(
+            [...plans].map(([name, plan]): [string, MetricRun | NotRun] => {
+                const dates = 'reads' in plan && plan.bucket ? datesOf(def, plan, values, ctx) : undefined;
+                // A row's detail has the row's days alone.
+                if (!('reads' in plan) || !plan.bucket || !dates || name.endsWith('.detail')) {
+                    return [name, plan];
+                }
+                const range = windowRange(dates.window, todayIn(dates.timeZone, ctx.at ?? Date.now()));
+                const window = plan.dated?.window ?? plan.reads[0]!.query.window;
+                return [
+                    name,
+                    plan.auto
+                        ? withStep(plan, autoStep(range))
+                        : (tooManyPoints(def, window, plan.bucket, range) ?? plan),
+                ];
+            }),
+        )
+    );
+}
+
+/**
+ * Whether the day has changed since the answer asked about was drawn, in the block's zone or in the
+ * one levels are recorded in: a level that was today's is then what was recorded, never its table's.
+ */
+const dayOver = ({ at, now }: Pick<RunHow, 'at' | 'now'>, ...zones: string[]) =>
+    now !== undefined && zones.some((zone) => todayIn(zone, at) !== todayIn(zone, now));
+
+/** `how` for one plan: a level in a query without dates is only ever what it is now, whenever its answer was drawn. */
+export const clockOf = ({ reads, dated }: MetricPlan, { now, ...how }: RunHow): RunHow =>
+    now === undefined
+        ? how
+        : !dated && reads.some(({ kind }) => kind === 'balance')
+          ? { ...how, at: now }
+          : { ...how, now };
+
 /** What `plan` is compared with; undefined for nothing, or for dates that haven't started. */
 function earlierOf({ compare, bucket }: MetricPlan, dates: BlockDates | undefined, at: number): Earlier | undefined {
     if (!compare || !dates) {
@@ -345,11 +439,18 @@ function mergedAnswer(
     return (
         why ?? {
             status: 'ok',
-            result: mergeMetricResults(
-                plan,
-                results.slice(0, plan.reads.length),
-                earlier && { range: earlier.range, steps: earlier.steps(), results: results.slice(plan.reads.length) },
-            ),
+            result: {
+                ...mergeMetricResults(
+                    plan,
+                    results.slice(0, plan.reads.length),
+                    earlier && {
+                        range: earlier.range,
+                        steps: earlier.steps(),
+                        results: results.slice(plan.reads.length),
+                    },
+                ),
+                ...(plan.auto && plan.bucket ? { step: plan.bucket } : {}),
+            },
         }
     );
 }
@@ -734,11 +835,12 @@ export interface RowPlace {
      * asked for it alone, a count would say 0 where the block says nothing.
      */
     absent: ReadonlyMap<number, { truncated: boolean }>;
+    /** Of the reads that are levels, by their place: the figure it is made of, with the sample that is of, if it is one's. */
+    levels: ReadonlyMap<number, ReadRow>;
     /** The days its figures are of, where its block has steps. */
     days?: ClosedRange;
-    /** The answer it is in, and itself. */
+    /** The answer it is in. */
     parent: SpecResult;
-    row: SpecRow;
 }
 
 export class DashboardRuns {
@@ -781,6 +883,15 @@ export class DashboardRuns {
             return { status: 'error', code: DASHBOARD_RUN_CODES.specProblems, message: resolved.problems[0]?.message };
         }
         const spec = scope.whole ? wholeWindow(resolved.spec) : resolved.spec;
+        const step = spec.time?.bucket;
+        // A row's detail has the row's days alone.
+        if (step && spec.window && !scope.exact) {
+            const zone = (spec.timeZone && ianaTimeZone(spec.timeZone)) || 'UTC';
+            const refused = tooManyPoints(def, query.window, step, windowRange(spec.window, todayIn(zone, how.at)));
+            if (refused) {
+                return refused;
+            }
+        }
         const results: SpecResult[] = [];
         for (const one of runSpecs(spec)) {
             try {
@@ -817,7 +928,8 @@ export class DashboardRuns {
             }
         }
         const [first, second] = results;
-        return { status: 'ok', result: second ? mergeResults(first!, second, spec.time?.bucket) : first! };
+        const result = second ? mergeResults(first!, second, step) : first!;
+        return { status: 'ok', result: step && isAutoStep(query) ? { ...result, step } : result };
     }
 
     /**
@@ -851,7 +963,7 @@ export class DashboardRuns {
         plan: MetricRun,
         values: ParamValues,
         ctx: ResolveContext,
-        how: RunHow,
+        run: RunHow,
         opened?: {
             earlier: Earlier | undefined;
             ranges: readonly ClosedRange[];
@@ -859,11 +971,15 @@ export class DashboardRuns {
             onDates: boolean;
         },
     ): { reads: Read[]; earlier: Earlier | undefined; choices: () => LevelBlock['choices'] } {
+        const how = clockOf(plan, run);
         const dates = datesOf(def, plan, values, ctx);
         const earlier = opened ? opened.earlier : earlierOf(plan, dates, how.at);
         const { levels } = this.ports;
-        const block =
-            dates && levels ? levelBlock(plan, dates, ctx.workspaceTimeZone, how.at, opened?.onDates) : undefined;
+        const drawn = !!dates && dayOver(how, dates.timeZone, ctx.workspaceTimeZone);
+        const onlyPast = opened?.onDates || drawn;
+        const past = dates && levels ? levelBlock(plan, dates, ctx.workspaceTimeZone, how.at, onlyPast) : undefined;
+        // For a row of certain dates its level wasn't shown then either.
+        const block = past && { ...past, drawn: drawn && !opened?.onDates };
         const asked = opened && plan.dated ? { ...plan, dated: { ...plan.dated, filtered: true as const } } : plan;
         const own = plan.reads.length;
         const reads = readsOf(plan, earlier, opened?.ranges).map(({ query, scope }, i): Read => {
@@ -882,8 +998,7 @@ export class DashboardRuns {
                 return now;
             }
             const one = { read, use: plan.uses[i % own]! };
-            return (free) =>
-                readLevel(levels!, who, asked, one, block, range, opened?.onDates ? undefined : () => now(free));
+            return (free) => readLevel(levels!, who, asked, one, block, range, onlyPast ? undefined : () => now(free));
         });
         return { reads, earlier, choices: () => block?.choices };
     }
@@ -899,7 +1014,7 @@ export class DashboardRuns {
         plan: MetricRun,
         values: ParamValues,
         ctx: ResolveContext,
-        at: number,
+        how: Pick<RunHow, 'at' | 'now'>,
         days?: ClosedRange,
     ): ReadonlyMap<number, Read> {
         const { bucket: _, compare: _c, ...rest } = plan;
@@ -907,7 +1022,9 @@ export class DashboardRuns {
         const { levels } = this.ports;
         const all = plan.dated && datesOf(def, plan, values, ctx);
         const dates = all && days ? { ...all, window: { between: [days.from, days.to] as [string, string] } } : all;
-        const block = dates && levels ? levelBlock(whole, dates, ctx.workspaceTimeZone, at) : undefined;
+        const over = !!dates && dayOver(how, dates.timeZone, ctx.workspaceTimeZone);
+        const past = dates && levels ? levelBlock(whole, dates, ctx.workspaceTimeZone, how.at, over) : undefined;
+        const block = past && { ...past, drawn: over };
         return new Map(
             plan.reads.flatMap((read, i): Array<[number, Read]> => {
                 const of = { read, use: plan.uses[i]! };
@@ -1128,7 +1245,9 @@ export class DashboardRuns {
             return answer;
         }
         const parent = answer.result;
-        const found = parent.rows.find((one) => tableRowKey(parent, one, label) === row);
+        const found =
+            parent.rows.find((one) => tableRowKey(parent, one, label) === row) ??
+            this.unrecordedRow(def, plan, { row, label }, parent, answers, values, ctx, how);
         if (!found) {
             return 'row_not_found';
         }
@@ -1150,29 +1269,83 @@ export class DashboardRuns {
                 ? overlap({ from: start, to: bucketEnd(start, bucket) }, parent.window ?? null)
                 : null;
         const places = parent.columns.filter(({ role }) => role !== 'measure');
-        const absent = new Map(
-            plan.reads.flatMap((_, i) => {
-                const own = answers[i]!;
-                if (own.status !== 'ok') {
-                    return [];
-                }
-                const { columns, rows, truncated } = own.result;
+        const absent = new Map<number, { truncated: boolean }>();
+        const levels = new Map<number, ReadRow>();
+        plan.reads.forEach((read, i) => {
+            const own = answers[i]!;
+            if (own.status === 'ok') {
+                const result: ReadResult = own.result;
+                const { columns, rows, truncated } = result;
                 // Each read names its step after its own date.
                 const names = places.map(({ name, role }) =>
                     role === 'time' ? columns.find((column) => column.role === 'time')?.name : name,
                 );
                 // The values that aren't choices, together, are as empty as the rows without one.
-                const has = rows.some(
+                const same = rows.find(
                     (one) =>
                         !one.other &&
                         places.every(
                             ({ name }, at) => (one.values[names[at] ?? ''] ?? null) === (found.values[name] ?? null),
                         ),
                 );
-                return has ? [] : [[i, { truncated }] as const];
-            }),
+                if (!same) {
+                    absent.set(i, { truncated });
+                }
+                if (read.kind === 'balance') {
+                    const at = typeof start === 'string' ? start : '';
+                    const shown = same ?? result.absent?.get(at);
+                    const sample =
+                        shown?.sample ??
+                        (shown?.note && 'notSampled' in shown.note ? undefined : result.groupsOf?.get(at));
+                    const figure = shown?.figure ?? readFigure(read.metric, read.kind, read, shown?.values, truncated);
+                    levels.set(i, { values: {}, ...shown, figure, ...(sample ? { sample } : {}) });
+                }
+            }
+        });
+        return { status: 'ok', place: { exact, absent, levels, ...(days ? { days } : {}), parent } };
+    }
+
+    /**
+     * The row with the key `row` that was on the screen when its levels were today's, and that nothing
+     * names now that the day is over: no record has its groups, which is what is said of it.
+     */
+    private unrecordedRow(
+        def: ReadDefinition,
+        plan: MetricRun,
+        { row, label }: { row: string; label: string },
+        parent: SpecResult,
+        answers: readonly Answer[],
+        values: ParamValues,
+        ctx: ResolveContext,
+        how: RunHow,
+    ): SpecRow | undefined {
+        const dates = datesOf(def, plan, values, ctx);
+        if (!dates || !dayOver(how, dates.timeZone, ctx.workspaceTimeZone)) {
+            return undefined;
+        }
+        let cells: unknown;
+        try {
+            cells = JSON.parse(row);
+        } catch {
+            return undefined;
+        }
+        const places = parent.columns.filter(({ role }) => role !== 'measure');
+        if (
+            !Array.isArray(cells) ||
+            cells.length !== places.length ||
+            cells.some((cell) => cell && typeof cell === 'object')
+        ) {
+            return undefined;
+        }
+        const found: SpecRow = {
+            values: Object.fromEntries(places.map(({ name }, i) => [name, cells[i] as SpecCell])),
+        };
+        const step = places.findIndex(({ role }) => role === 'time');
+        const at = step < 0 ? '' : String(cells[step]);
+        const unrecorded = answers.some(
+            (answer) => answer.status === 'ok' && !!(answer.result as ReadResult).absent?.has(at),
         );
-        return { status: 'ok', place: { exact, absent, ...(days ? { days } : {}), parent, row: found } };
+        return unrecorded && tableRowKey(parent, found, label) === row ? found : undefined;
     }
 
     /**
@@ -1205,13 +1378,17 @@ export class DashboardRuns {
         const { plan } = block.table;
         const table = plan && this.reading(who, def, plan, values, ctx, how);
         const before = table?.earlier;
+        const answers = plan ? await Promise.all(table!.reads.map((read) => read())) : [];
         const parent = plan
-            ? mergedAnswer(plan, await Promise.all(table!.reads.map((read) => read())), before, table!.choices())
+            ? mergedAnswer(plan, answers, before, table!.choices())
             : await this.query(who, def, block.table.query, values, ctx, how);
         if (parent.status !== 'ok') {
             return parent;
         }
-        const found = parent.result.rows.find((r) => tableRowKey(parent.result, r, block.label) === row);
+        const asked = { row, label: block.label };
+        const found =
+            parent.result.rows.find((r) => tableRowKey(parent.result, r, block.label) === row) ??
+            (plan && this.unrecordedRow(def, plan, asked, parent.result, answers, values, ctx, how));
         if (!found) {
             return 'row_not_found';
         }
@@ -1260,8 +1437,8 @@ export class DashboardRuns {
         const earlier = compared && ranges.length ? { ...compared, ...(same ? { range: ranges[0]! } : {}) } : undefined;
         const exact = [...places, ...beside.map((place) => place.exact)];
         const detail = this.reading(who, def, opened, values, ctx, how, { earlier, ranges, exact, onDates });
-        const answers = await Promise.all(detail.reads.map((read) => read()));
-        const answer = mergedAnswer(opened, answers, earlier, detail.choices());
+        const own = await Promise.all(detail.reads.map((read) => read()));
+        const answer = mergedAnswer(opened, own, earlier, detail.choices());
         const step = parent.result.columns.find(({ role }) => role === 'time');
         const start = step && found.values[step.name];
         const grouped = resolveBlockQuery(def as DashboardDefinition, shown, values, ctx);

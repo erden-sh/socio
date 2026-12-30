@@ -129,8 +129,9 @@ const FIXED_HEIGHTS: Record<string, readonly string[]> = {
     // at the font scale (codeBoxMetrics, never under the Field's 44 pt), the hidden field over it,
     // and the separator's 2 pt minus stroke.
     'ui/code-boxes.tsx': ['height', 'metrics.height', '2', 'metrics.height'],
-    // A dashboard's chart (CB-452): its SVG is drawn at one height, the width the row gives it.
-    'screens/dashboard-chart.tsx': ['DASHBOARD_CHART_HEIGHT'],
+    // A dashboard's chart (CB-452): its SVG is drawn at one height, the width the row gives it;
+    // and a series' mark in its legend, a picture too.
+    'screens/dashboard-chart.tsx': ['10', 'DASHBOARD_CHART_HEIGHT'],
     // A dataset table's rows (CB-469): its sticky column and the scrolled cells share one height,
     // scaled with the text size, one line a cell; and the calendar's time grid, an hour a band, an
     // entry as tall as its time (at least a line of its title, cut short).

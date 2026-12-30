@@ -336,6 +336,7 @@ export function useInviteSheet(
                               onSelect={setRole}
                               accessibilityLabel={say(INVITE_ROLE)}
                               testID="room-invite-role"
+                              stacks
                           />
                           <SearchField
                               label={say(INVITE_PERSON)}

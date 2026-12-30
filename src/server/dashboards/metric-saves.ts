@@ -27,7 +27,10 @@ import { columnProblems, type QueryAnswer } from './columns.js';
 import type { SavedMetric, StoredDashboard } from './domain/repositories.js';
 
 /** Metrics, for the people who have them. */
-export interface DashboardMetrics extends Pick<MetricUsesShape, 'used' | 'unrecorded' | 'kept' | 'publishWith'> {
+export interface DashboardMetrics extends Pick<
+    MetricUsesShape,
+    'used' | 'unrecorded' | 'kept' | 'publishWith' | 'publishProblems'
+> {
     /** Whether a person has the `metrics` flag. Without it a reference is refused like any field there isn't. */
     on(userId: string): boolean;
 }
@@ -36,15 +39,15 @@ export interface DashboardMetrics extends Pick<MetricUsesShape, 'used' | 'unreco
 export interface SaveOver {
     saved?: readonly SavedMetric[];
     repick?: readonly string[] | undefined;
-    /** Others see it at once: its metrics are published ones, and one that isn't among those it shows them now is a new use. */
+    /** Others see it at once: one that isn't among those it shows them now is a new use. */
     live?: GoesLive;
 }
 
 export interface GoesLive {
     /** What the dashboard shows others now; nothing for a draft. */
     shown: readonly SavedMetric[];
-    /** Whether a draft is published, or a published dashboard saved. */
-    by: 'publish' | 'save';
+    /** Whether drafts of metrics may go live with it: only where the person reviewed them (`Dashboards.publish`). */
+    drafts?: true;
 }
 
 /** Whether `one` is among `some`: the same version, not only its name and number. */
@@ -85,7 +88,7 @@ export function savedMetrics(d: Pick<StoredDashboard, 'definition' | 'metrics'>)
  *   archived. When it is gone, `repick` names it for the person to mean the
  *   version that has its name and number now, held to the rules of a new one.
  * - When others will see it (`live`), so is one they don't see on it now, and
- *   a draft is refused.
+ *   a draft is refused unless it goes live too.
  */
 export async function checkMetricSave(
     { used }: DashboardMetrics,
@@ -113,13 +116,12 @@ export async function checkMetricSave(
             const message = `"${metric}" is archived: use another metric.`;
             problems.push(coded(at, 'metric_archived', message, params(use)));
         } else if (fresh && is.unitChanged) {
-            const message = `The unit of "${metric}" changed since version ${version}: its owner has to confirm a new version.`;
+            const message = is.standing.published
+                ? `The unit of "${metric}" changed since version ${version}: its owner has to confirm a new version.`
+                : `The unit of "${metric}" changed since it was saved: save the draft again.`;
             problems.push(coded(at, 'metric_unit_changed', message, params(use)));
-        } else if (live && !is.standing.published) {
-            const message =
-                live.by === 'save'
-                    ? `"${metric}" is still a draft, and others see this dashboard. Publish the metric first, or return the dashboard to draft.`
-                    : `"${metric}" is still a draft. Publish the metric first, then the dashboard.`;
+        } else if (live && !live.drafts && !is.standing.published) {
+            const message = `"${metric}" is still a draft, and others see this dashboard. Publish the metric first, or return the dashboard to draft.`;
             problems.push(coded(at, 'metric_draft', message, params(use)));
         } else {
             found.set(metric, is);

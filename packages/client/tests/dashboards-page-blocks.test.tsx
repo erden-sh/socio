@@ -288,7 +288,7 @@ it('puts a button that asks how a figure is worked out on each card over a metri
     };
     const explain = { metrics, open: (one: ExplainAsked) => asked.push(one) };
     const view = render({ def: sales, run: salesRun, explain });
-    const buttons = () => [...view.querySelectorAll<HTMLButtonElement>('.block-explain')];
+    const buttons = () => [...view.querySelectorAll<HTMLButtonElement>('.block-explain:not(.row-explain *)')];
     const names = () => buttons().map((button) => button.getAttribute('aria-label'));
     expect(names()).toEqual(['How it’s worked out: Net sales', 'How it’s worked out: By region']);
     expect(buttons()[0]!.title).toBe('How it’s worked out');

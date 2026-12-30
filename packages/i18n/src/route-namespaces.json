@@ -93,6 +93,7 @@
     "dashboards:dashboard": ["dashboards", "blocks", "charts"],
     "dashboards:new": ["dashboards"],
     "dashboards:edit": ["dashboards"],
+    "dashboards:review": ["dashboards", "blocks"],
     "erden": ["erden"],
     "erden:project": ["erden"],
     "data:dataset": ["dataspace", "dataspace.dataset"],

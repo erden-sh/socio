@@ -9,7 +9,7 @@ import type { SampleNote } from '../metrics/samples.js';
 
 import type { DateRange } from './dates.js';
 import type { FieldKind } from './kinds.js';
-import { filterValue, SPEC_NAME } from './spec.js';
+import { type DateBucket, filterValue, SPEC_NAME } from './spec.js';
 
 /** One column of a result. */
 export interface SpecColumn {
@@ -136,6 +136,8 @@ export interface SpecWindow {
 
 export interface SpecResult {
     engine: 'sqlite' | 'duckdb';
+    /** The step the server chose for a query that says `"bucket": "auto"` (`dashboards/steps.ts`). */
+    step?: DateBucket;
     columns: SpecColumn[];
     rows: SpecRow[];
     /**

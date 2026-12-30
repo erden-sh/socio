@@ -289,6 +289,7 @@ function useInviteSheet(store: PeopleAdmin, open: boolean, close: () => void) {
                               selected={role}
                               onSelect={setRole}
                               testID="people-invite-role"
+                              stacks
                           />
                           <Button
                               label={say(INVITE.submit)}

@@ -12,7 +12,7 @@
  * It knows nothing of who asks: whoever reads the samples has to check that they
  * read the level's data now.
  */
-import { bucketsOf, containsDay, type ClosedRange } from '../dataset-query/dates.js';
+import { bucketsOf, containsDay, todayIn, type ClosedRange } from '../dataset-query/dates.js';
 import type { RecordedFigures, SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
 import type { DateBucket, QueryMeasure } from '../dataset-query/spec.js';
 import type { Figure } from '../metrics/figure.js';
@@ -25,7 +25,7 @@ import {
     type SampleNote,
 } from '../metrics/samples.js';
 
-import type { ReadResult, ReadRow } from './metric-merge.js';
+import type { ReadResult, ReadRow, SampleOf } from './metric-merge.js';
 
 /** One night of a level, whole (`figure`) or by one split (`groups`). */
 export interface LevelSample {
@@ -56,6 +56,8 @@ export interface LevelAsked {
     /** What the dates are called (`SpecWindow.label`). */
     label?: string;
     at: number;
+    /** Asked about an answer from before today, when the figure with that day in it was the level then. */
+    drawn?: boolean;
 }
 export interface LevelKnown {
     whole: LevelSamples;
@@ -74,6 +76,9 @@ type Period = ClosedRange & { end: string };
 const STEP = 'level:step';
 const missing = (note: SampleNote): ReadRow => ({ values: {}, figure: { value: null, why: 'not_sampled' }, note });
 
+const sampleOf = ({ day, takenAt, timeZone }: LevelSample): { sample?: SampleOf } =>
+    takenAt === undefined || timeZone === undefined ? {} : { sample: { day, takenAt, timeZone } };
+
 /** Whether the level now is among what is asked. */
 export const needsLive = ({ range, today }: Pick<LevelAsked, 'range' | 'today'>) => containsDay(range, today);
 
@@ -84,6 +89,8 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         return live;
     }
     const names = splits.map(({ name }) => name);
+    /** When asked about an answer from before today, the last night that isn't after it. */
+    const lastNight = asked.drawn ? todayIn(recordedZone, at) : undefined;
     /** Whether any figure is a sample's. */
     let some = false;
     /**
@@ -91,10 +98,16 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
      * whole step (`end`): "November" of a range that ends on the 15th is of the 15th.
      */
     const sampled = ({ samples, first }: LevelSamples, { end, ...period }: Period) => {
-        const { sample, note } = sampleAtEnd(samples, period, first);
+        // Of a period that wasn't over then, what a later night says is of days its figure doesn't count.
+        const until = lastNight !== undefined && period.to > lastNight ? { ...period, to: lastNight } : period;
+        const { sample, note } = sampleAtEnd(samples, until, first);
         some ||= !!sample;
         return { sample, ...('sampledOn' in note && note.sampledOn === end ? {} : { note }) };
     };
+    /** Of a period that had its day in it when drawn: what was shown was the level then, not a record. */
+    const wasLive = (period: Period) => !!asked.drawn && containsDay(period, today);
+    const drawnOf = (period: Period) => (wasLive(period) ? { drawn: true as const } : {});
+    const unsaid = (note: SampleNote, period: Period): ReadRow => ({ ...missing(note), ...drawnOf(period) });
     const wholeAt = (period: Period): ReadRow => {
         if (live && containsDay(period, today)) {
             return live.total ?? { values: live.totals ?? {} };
@@ -103,22 +116,22 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
             return { values: {}, figure: { value: null, why: 'no_dates' } };
         }
         if (never === 'filtered') {
-            return missing({ notSampled: { never } });
+            return unsaid({ notSampled: { never } }, period);
         }
         const { sample, note } = sampled(whole, period);
         if (!sample) {
-            return missing(note!);
+            return unsaid(note!, period);
         }
-        const { day, takenAt, timeZone } = sample;
         return {
             values: {},
             figure: sample.figure!,
+            ...drawnOf(period),
             ...(note ? { note } : {}),
-            ...(takenAt === undefined || timeZone === undefined ? {} : { sample: { day, takenAt, timeZone } }),
+            ...sampleOf(sample),
         };
     };
     /** A period's groups, or what stands for each of them. */
-    const groupsAt = (period: Period): { rows: ReadRow[] } | { absent: ReadRow } => {
+    const groupsAt = (period: Period): { rows: ReadRow[]; sample?: SampleOf } | { absent: ReadRow } => {
         if (live && containsDay(period, today)) {
             return { rows: live.rows };
         }
@@ -126,7 +139,7 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
             return { absent: wholeAt(period) };
         }
         if (never || !split) {
-            return { absent: missing({ notSampled: never ? { never } : {} }) };
+            return { absent: unsaid({ notSampled: never ? { never } : {} }, period) };
         }
         const { sample, note } = sampled(split, period);
         return sample
@@ -134,11 +147,13 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
                   rows: sample.groups!.map(({ group, other, ...figure }) => ({
                       values: { [names[0]!]: group },
                       figure,
+                      ...drawnOf(period),
                       ...(note ? { note } : {}),
                       ...(other ? { other } : {}),
                   })),
+                  ...sampleOf(sample),
               }
-            : { absent: missing(note!) };
+            : { absent: unsaid(note!, period) };
     };
 
     const all: Period = { ...range, end: range.to };
@@ -169,6 +184,7 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
     const steps = periods.map((one) => placed(wholeAt(one.period), one));
     let rows = steps;
     const absent = new Map<string, ReadRow>();
+    const groupsOf = new Map<string, SampleOf>();
     let ungroupedNote: SampleNote | undefined;
     const known = new Map<string, Pick<ReadRow, 'values' | 'other'>>();
     /** Of all the dates together. */
@@ -187,6 +203,13 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         }
         rows = found.flatMap(({ one, groups }) => {
             if ('rows' in groups) {
+                if (groups.sample) {
+                    groupsOf.set(one.step, groups.sample);
+                }
+                if (wasLive(one.period)) {
+                    // One on the screen may be gone by night: of that nothing was recorded, not that there was none.
+                    absent.set(one.step, unsaid({ notSampled: {} }, one.period));
+                }
                 return groups.rows.map((row) => placed(row, one));
             }
             absent.set(one.step, groups.absent);
@@ -215,6 +238,7 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         totals: total.values,
         total,
         ...(absent.size ? { absent } : {}),
+        ...(groupsOf.size ? { groupsOf } : {}),
         ...(ungroupedNote ? { ungroupedNote } : {}),
         ...(names.length + (bucket ? 1 : 0) > 1
             ? {

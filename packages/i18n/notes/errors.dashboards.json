@@ -5,6 +5,7 @@
     "conflict": "Dashboards: a person saved a dashboard someone else saved meanwhile. They choose to keep theirs, take the other person's, or save theirs as a new dashboard.",
     "draft_limit": "Dashboards: a connected agent or a socio tried to make a new draft dashboard for a person who already has the most agent-made drafts allowed. It must delete or publish some drafts first. Usually read by the agent. {{max}}: the most agent-made drafts a person may have.",
     "drafts_only": "Dashboards: a connected agent or a socio tried to change a published dashboard. Agents only change drafts, which the person then publishes; the agent can make a draft copy instead. Usually read by the agent, rarely by people.",
+    "drawn_too_long_ago": "Dashboards: on a page left open for more than a week, a person asked how a figure is worked out, or opened a table's row. It can only be answered for figures loaded since then.",
     "figure_changed": "Dashboards: shown in place of a block whose number was defined over amounts in one unit (such as US dollars) that are now recorded as another; the person who defined the number has to confirm it.",
     "figure_gone": "Dashboards: shown in place of a block when the number it shows was deleted by the person who defined it.",
     "forbidden": "Dashboards: a person tried to change, publish or delete a dashboard they can only view, or to add one to a Space they can't edit.",
@@ -18,5 +19,7 @@
     "row_not_found": "Dashboards: a person opened a table row's detail, but the row is no longer in the table (the data changed since the dashboard loaded).",
     "source_unavailable": "Dashboards: a block reads a plugin's data source, which this server version can't run yet; shown in place of the block.",
     "too_large": "Dashboards: a dashboard definition over the size limit (256 KB) was sent; usually made by an agent or an app.",
-    "unknown_block": "Dashboards: an app asked to run a block the dashboard doesn't have, usually because the dashboard changed since it was opened."
+    "unknown_block": "Dashboards: an app asked to run a block the dashboard doesn't have, usually because the dashboard changed since it was opened.",
+    "check_again": "Dashboards: a person pressed Publish, and the check of what goes live with the dashboard was too busy to run. Nothing was published; the same press may work in a moment.",
+    "review_changed": "Dashboards: a person pressed Publish on the review page, but something on that page was changed by someone else, or in another tab, since it was loaded. Nothing was published; the page shows it as it is now."
 }
