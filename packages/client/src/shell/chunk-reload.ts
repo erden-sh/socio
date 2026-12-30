@@ -16,33 +16,24 @@ export const CHUNK_RELOAD_WINDOW_MS = 30_000;
 /** Reloads the page once the server is up (`waitForServer`). */
 export const reloadWhenUp = () => void waitForServer().then(() => location.reload());
 
-/** What a tab reloads for: its `sessionStorage` key, and how long it doesn't again. */
-export interface ReloadReason {
-    readonly key: string;
-    readonly windowMs: number;
-}
-const FAILED_IMPORT: ReloadReason = { key: CHUNK_RELOAD_KEY, windowMs: CHUNK_RELOAD_WINDOW_MS };
-
 /**
- * Reloads (`go`) unless this tab already did for the same `reason` within
- * its window (a failed import: 30 s). Returns whether it reloaded. Without
- * storage (blocked), it never reloads: the guard against a reload loop
- * can't be kept.
+ * Reloads (`go`) unless this tab already did in the last 30 s. Returns
+ * whether it reloaded. Without storage (blocked), it never reloads: the
+ * guard against a reload loop can't be kept.
  */
 export function reloadOnce(
     go: () => void = reloadWhenUp,
     storage?: Pick<Storage, 'getItem' | 'setItem'>,
     now = Date.now(),
-    reason = FAILED_IMPORT,
 ): boolean {
     try {
         // Reading `sessionStorage` itself throws where storage is blocked.
         const store = storage ?? sessionStorage;
-        const last = Number(store.getItem(reason.key));
-        if (last && now - last >= 0 && now - last < reason.windowMs) {
+        const last = Number(store.getItem(CHUNK_RELOAD_KEY));
+        if (last && now - last >= 0 && now - last < CHUNK_RELOAD_WINDOW_MS) {
             return false;
         }
-        store.setItem(reason.key, String(now));
+        store.setItem(CHUNK_RELOAD_KEY, String(now));
     } catch {
         return false;
     }

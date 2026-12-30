@@ -96,7 +96,10 @@ export function App() {
     const [loaded, setLoaded] = useState(data);
     if (loaded !== data) {
         const next = fromLoader(data);
-        const other = !!workspace && !!next.workspace && next.workspace.user.id !== workspace.user.id;
+        // Another account's, or data that arrives while the tab is loading again for one.
+        const other =
+            gate === 'other-account' ||
+            (!!workspace && !!next.workspace && next.workspace.user.id !== workspace.user.id);
         setLoaded(data);
         setState(other ? undefined : next.state);
         setWorkspace(other ? undefined : next.workspace);
@@ -111,6 +114,8 @@ export function App() {
     const [methods, setMethods] = useState<SignInMethods>();
     const userId = workspace?.user.id;
     const signedOut = gate === 'sign-in';
+    // Nothing is asked for a shell that isn't there: signed out, or loading again for another account.
+    const quiet = gate !== undefined;
     useWorkspaceTheme(state, workspace, signedOut);
     // Counts sessions that ended here, so a poll that was in flight when
     // this tab signed out doesn't bring the old data back.
@@ -159,8 +164,10 @@ export function App() {
         }
         changing.current = true;
         dropSession();
-        setGate('other-account');
-        if (link || !loadForAccount()) {
+        if (!link && loadForAccount()) {
+            setGate('other-account');
+        } else {
+            setGate(undefined);
             void revalidate();
         }
     }, [gate, link, dropSession, revalidate]);
@@ -281,21 +288,21 @@ export function App() {
             resolve();
         }
     }, [commits]);
-    useLiveTopic(signedOut ? undefined : 'shell', async () => {
+    useLiveTopic(quiet ? undefined : 'shell', async () => {
         await refresh();
         await new Promise<void>((resolve) => {
             afterCommit.current.push(resolve);
             setCommits((count) => count + 1);
         });
     });
-    useTabRefresh(!signedOut);
+    useTabRefresh(!quiet);
     // Started from the loader's data, the first poll waits its 3 s. Signed
     // out, there is no poll. While the server is away, a tick waits out the
     // backoff (about 2 s, 4 s… up to 10 s, on the 3 s ticks) before it asks
     // again.
     const loadedFirst = useRef(data !== undefined);
     useEffect(() => {
-        if (signedOut) {
+        if (quiet) {
             return;
         }
         if (!loadedFirst.current) {
@@ -308,11 +315,11 @@ export function App() {
             }
         }, 3000);
         return () => clearInterval(timer);
-    }, [refresh, signedOut]);
+    }, [refresh, quiet]);
     // The browser went offline: say so at once, not that the server is
     // updating. Back online, ask at once instead of waiting out the backoff.
     useEffect(() => {
-        if (signedOut) {
+        if (quiet) {
             return;
         }
         const offline = () =>
@@ -333,7 +340,7 @@ export function App() {
             window.removeEventListener('offline', offline);
             window.removeEventListener('online', online);
         };
-    }, [refresh, signedOut]);
+    }, [refresh, quiet]);
     // A tab that loads signed in (a reload, a new tab, the way back from a
     // provider or a sign-in link) tells the signed-out tabs to ask again.
     const loadedSignedIn = useRef(data?.session === 'signed-in');
