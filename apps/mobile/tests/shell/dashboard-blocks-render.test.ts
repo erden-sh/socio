@@ -10,7 +10,7 @@ import type { ShownRun } from '@socio/shared/dashboards/kept';
 
 import { BUNDLED } from '../../src/i18n/bundled';
 import { createAppI18n } from '../../src/i18n/instance';
-import { say, type Words } from '../../src/i18n/words';
+import { dashboards, say, type Words } from '../../src/i18n/words';
 import { DashboardBlock } from '../../src/screens/dashboard-blocks';
 import { chartGeometry } from '../../src/shell/dashboard-chart';
 import {
@@ -269,6 +269,19 @@ describe('unverified figures, rendered', () => {
             tap(renderer, view, 4);
             expect(said(renderer)).toContain('chart.tap');
             expect(ids(renderer)).not.toContain('dashboard-chart-by_month-picked');
+        });
+
+        it('says of a month that isn’t over that it is partial, to sight and to screen readers', () => {
+            const view = chartOf('by_month');
+            const renderer = render(view);
+            layOut(renderer);
+            const last = view.chart!.columns.length - 1;
+            const partial = JSON.stringify(dashboards('table.partial-row', { label: 'Dec 2026' }));
+            tap(renderer, view, last - 1);
+            expect(said(renderer)).not.toContain('table.partial-row');
+            tap(renderer, view, last);
+            expect(said(renderer)).toContain(partial);
+            expect(boxOf(renderer).accessibilityValue.text).toContain(partial);
         });
 
         it('keeps the place with new figures, and lets it go when the columns are other ones', () => {

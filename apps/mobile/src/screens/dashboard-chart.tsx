@@ -5,7 +5,7 @@ import Svg, { Circle, Defs, G, Line, Path, Pattern, Rect, Text as SvgText } from
 import { spokenNote } from '@socio/shared/dashboards/blocks';
 
 import { useSay } from '../i18n/use-t';
-import { dashboards } from '../i18n/words';
+import { dashboards, type Line as Said } from '../i18n/words';
 import {
     CHART_COLORS,
     chartGeometry,
@@ -92,6 +92,10 @@ function Swatch({ slot, name, type }: { slot: number | 'comparison'; name: strin
     );
 }
 
+/** "Dec 2026, partial": a month that isn't over looks like a drop, so its name says it, as a table's row does. */
+const columnTitle = ({ title, partial }: ChartColumn): Said =>
+    partial ? dashboards('table.partial-row', { label: title }) : title;
+
 interface LegendProps {
     chart: ChartView;
     name: string;
@@ -111,14 +115,9 @@ function Legend(props: LegendProps & { column: ChartColumn | undefined | null })
                     </Text>
                 ) : (
                     <Text variant="footnote" weight="semibold">
-                        {column.title}
+                        {say(columnTitle(column))}
                     </Text>
                 )}
-                {column?.partial ? (
-                    <Text variant="footnote" tone="muted">
-                        {say(dashboards('block.partial'))}
-                    </Text>
-                ) : null}
                 {column?.unverified ? (
                     <Text variant="footnote" tone="muted">
                         {say(dashboards('block.unverified'))}
@@ -182,17 +181,13 @@ function Figures(props: LegendProps & { picked: ChartColumn | undefined }) {
 /** Over the one before it in a row. */
 const OVER = { marginLeft: '-100%' } as const;
 
-/** A column as a screen reader says it: "Nov 2026, Partial. Sales $71,970. Refunds $3,158". */
+/** A column as a screen reader says it: "Nov 2026, partial. Sales $71,970. Refunds $3,158". */
 function useSpoken() {
     const say = useSay();
-    return ({ title, partial, unverified, figures }: ChartColumn) =>
+    return (column: ChartColumn) =>
         [
-            [
-                title,
-                ...(partial ? [say(dashboards('block.partial'))] : []),
-                ...(unverified ? [say(dashboards('block.unverified'))] : []),
-            ].join(', '),
-            ...figures.map(({ label, value }) => `${say(label)} ${value}`),
+            [say(columnTitle(column)), ...(column.unverified ? [say(dashboards('block.unverified'))] : [])].join(', '),
+            ...column.figures.map(({ label, value }) => `${say(label)} ${value}`),
         ].join('. ');
 }
 
@@ -275,7 +270,10 @@ export function DashboardChart(props: { name: string; type: 'bar' | 'line'; char
                                     y={geometry.top}
                                     width={geometry.band}
                                     height={geometry.bottom - geometry.top}
-                                    fill={colors.muted}
+                                    {...(scheme === 'dark'
+                                        ? // `muted` is hardly told from a dark card.
+                                          { fill: colors['muted-foreground'], fillOpacity: 0.2 }
+                                        : { fill: colors.muted })}
                                 />
                             )}
                             <Defs>
