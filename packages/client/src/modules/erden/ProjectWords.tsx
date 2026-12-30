@@ -83,28 +83,43 @@ export function ProjectWords({
     return <WordList {...words} toFile={toFile} />;
 }
 
+/** Other words called the same that show under one. */
+const MOST_CALLED = 5;
+/** What someone reads as a word's name. */
+const calledOf = ({ label, name }: ErdenWord): ErdenText => label ?? { text: name };
+
+/** The places of the words that read the same, whatever their case, by how they read. */
+function byName(words: readonly ErdenWord[]) {
+    const places = new Map<string, number[]>();
+    for (const [i, word] of words.entries()) {
+        const key = keyOf(word);
+        places.set(key, [...(places.get(key) ?? []), i]);
+    }
+    return places;
+}
+/** An accent may be part of its letter or follow it, and reads the same. */
+const keyOf = (word: ErdenWord) => calledOf(word).text.trim().replace(/\s+/g, ' ').toLowerCase().normalize('NFC');
+
 function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFile: (file?: string) => To }) {
     const { t } = useTranslation(['erden']);
     const page = useId();
     const at = (word: number) => `${page}-${word}`;
-    /** Another word, which leads to where it is on the page. */
-    const ref = (to: ErdenWordRef) =>
-        to.word === undefined ? (
-            <Said of={to} />
-        ) : (
-            <a
-                href={`#${at(to.word)}`}
-                className={linkClass}
-                onClick={(event) => {
-                    event.preventDefault();
-                    const target = document.getElementById(at(to.word!));
-                    target?.scrollIntoView({ block: 'start' });
-                    target?.focus({ preventScroll: true });
-                }}
-            >
-                <Said of={to} />
-            </a>
-        );
+    /** Leads to where a word is on the page. */
+    const leadTo = (word: number, children: ReactNode) => (
+        <a
+            href={`#${at(word)}`}
+            className={linkClass}
+            onClick={(event) => {
+                event.preventDefault();
+                const target = document.getElementById(at(word));
+                target?.scrollIntoView({ block: 'start' });
+                target?.focus({ preventScroll: true });
+            }}
+        >
+            {children}
+        </a>
+    );
+    const ref = (to: ErdenWordRef) => (to.word === undefined ? <Said of={to} /> : leadTo(to.word, <Said of={to} />));
     const refs = (all: ErdenWordRef[]) => (
         <>
             {all.map((to, i) => (
@@ -117,6 +132,43 @@ function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFi
         </>
     );
 
+    const same = byName(words);
+    /** The others that are called the same, a line for each file they are in. */
+    const called = (word: ErdenWord, i: number) => {
+        const others = same.get(keyOf(word))!.filter((other) => other !== i);
+        const more = others.length - MOST_CALLED;
+        const shown = others.slice(0, MOST_CALLED);
+        const files = [...new Set(shown.map((other) => words[other]!.file))];
+        return files.map((file, n) => {
+            const those = shown.filter((other) => words[other]!.file === file);
+            const name = <Said of={calledOf(word)} />;
+            const names = refs(those.map((other) => ({ text: words[other]!.name, word: other })));
+            return (
+                <p key={file} data-slot="erden-called" className="text-sm text-muted-foreground">
+                    {file === word.file ? (
+                        <Trans
+                            t={t}
+                            i18nKey={those.length > 1 ? 'erden:words.others-here' : 'erden:words.another-here'}
+                            components={{ name, words: names }}
+                        />
+                    ) : those.length > 1 ? (
+                        <Trans
+                            t={t}
+                            i18nKey="erden:words.others"
+                            components={{ name, file: <>{file}</>, words: names }}
+                        />
+                    ) : (
+                        leadTo(
+                            those[0]!,
+                            <Trans t={t} i18nKey="erden:words.another" components={{ name, file: <>{file}</> }} />,
+                        )
+                    )}
+                    {more > 0 && n === files.length - 1 && ` ${t('erden:words.others-more', { count: more })}`}
+                </p>
+            );
+        });
+    };
+
     const entry = (word: ErdenWord, i: number) => (
         <li
             key={i}
@@ -128,6 +180,7 @@ function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFi
             <h3 className={word.label ? 'text-base font-medium' : 'text-base font-normal text-muted-foreground'}>
                 {word.label ? <Said of={word.label} /> : word.name}
             </h3>
+            {called(word, i)}
             {word.kindOf.length > 0 && (
                 <p className="text-sm text-muted-foreground">
                     <Trans t={t} i18nKey="erden:words.kind-of" components={{ words: refs(word.kindOf) }} />
