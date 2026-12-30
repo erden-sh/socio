@@ -740,6 +740,150 @@ it('chooses among the groups of every step, and counts the ones that only earlie
     ]);
 });
 
+/** By region: "-" is no region, "?" those that are no choice. */
+const night = (figures: Record<string, number | null>): SampleGroup[] =>
+    Object.entries(figures).map(([region, value]) => ({
+        ...{ group: ['-', '?'].includes(region) ? null : region, value },
+        ...(region === '?' ? { other: true as const } : {}),
+    }));
+const marked = (row: SpecResult['rows'][number]) => (row.other ? '?' : String(row.values.region ?? '-'));
+const TO_NOVEMBER = { between: ['2026-09-01', '2026-11-30'] };
+
+/**
+ * What each night has at the end of September, October and November (none: no record), and which regions come
+ * first, by the largest and by the smallest; `of`: among how many, those that are no choice being one.
+ */
+const NIGHTS: Array<{
+    name: string;
+    nights: Array<Record<string, number | null> | undefined>;
+    window?: Json;
+    largest: string;
+    smallest: string;
+    of: number;
+}> = [
+    {
+        ...{
+            name: 'every night recorded',
+            nights: [
+                { n: 1, s: 2, '-': 3 },
+                { n: 1, s: 2, '-': 3 },
+                { s: 20, '-': 10, n: 30 },
+            ],
+        },
+        ...{ largest: 'ns-', smallest: '-sn', of: 3 },
+    },
+    {
+        ...{ name: 'no record of the last', nights: [{ n: 1, s: 2, '-': 3 }, { '-': 50, s: 100, n: 300 }, undefined] },
+        ...{ largest: 'ns-', smallest: '-sn', of: 3 },
+    },
+    {
+        ...{
+            name: 'none of one in the middle',
+            nights: [{ n: 1, s: 2, '-': 3 }, undefined, { s: 20, '-': 10, n: 30 }],
+        },
+        ...{ largest: 'ns-', smallest: '-sn', of: 3 },
+    },
+    {
+        ...{ name: 'none of the first', nights: [undefined, { n: 1, s: 2, '-': 3 }, { s: 20, '-': 10, n: 30 }] },
+        ...{ largest: 'ns-', smallest: '-sn', of: 3 },
+    },
+    { ...{ name: 'none of any', nights: [undefined, undefined, undefined] }, ...{ largest: '', smallest: '', of: 0 } },
+    {
+        ...{ name: 'a last one without any group', nights: [{ n: 9 }, { '-': 50, s: 100, n: 300 }, {}] },
+        ...{ largest: 'ns-', smallest: '-sn', of: 3 },
+    },
+    {
+        // Those gone by the end come after, the ones there last first.
+        ...{ name: 'groups missing on some', nights: [{ '-': 99, n: 2 }, { n: 1, s: 9 }, { s: 5 }] },
+        ...{ largest: 'sn-', smallest: 'sn-', of: 3 },
+    },
+    {
+        ...{ name: 'a 0 at the end', nights: [{ s: 1 }, { '-': 99, n: 7 }, { n: 0, s: 5 }] },
+        ...{ largest: 'sn-', smallest: 'ns-', of: 3 },
+    },
+    {
+        ...{ name: 'a 0 on the last one recorded', nights: [{ '-': 1, n: 99 }, { n: 0, s: 5 }, undefined] },
+        ...{ largest: 'sn-', smallest: 'ns-', of: 3 },
+    },
+    {
+        ...{ name: 'a group without a figure at the end', nights: [{ n: 1 }, { '-': 3, n: 7 }, { n: null, s: 5 }] },
+        ...{ largest: 'sn-', smallest: 's-n', of: 3 },
+    },
+    {
+        // By the order of the choices, and no region last.
+        ...{ name: 'the same figures', nights: [undefined, undefined, { '-': 5, s: 5, n: 5 }] },
+        ...{ largest: 'ns-', smallest: 'ns-', of: 3 },
+    },
+    {
+        ...{ name: 'the same figures before the end', nights: [undefined, { '-': 5, s: 5, n: 5 }, undefined] },
+        ...{ largest: 'ns-', smallest: 'ns-', of: 3 },
+    },
+    {
+        ...{ name: 'some that are no choice', nights: [{ '-': 1 }, { n: 1, '?': 900 }, { s: 2, '?': 800, n: 3 }] },
+        ...{ largest: 'ns-', smallest: 'sn-', of: 4 },
+    },
+    {
+        ...{ name: 'only those that are no choice', nights: [undefined, { '?': 900 }, { '?': 800 }] },
+        ...{ largest: '', smallest: '', of: 1 },
+    },
+    {
+        // Now: 500 in "n", 200 without a region, and 40 in one that is no choice.
+        ...{ name: 'today at the end', nights: [{ s: 9 }, { s: 900, n: 1 }, undefined], window: OCTOBER_ON },
+        ...{ largest: 'n-s', smallest: '-ns', of: 4 },
+    },
+];
+
+it.each(NIGHTS)('chooses the first groups by month: $name', async ({ nights, window, of, ...orders }) => {
+    const f = await world();
+    for (const [i, figures] of nights.entries()) {
+        if (figures) {
+            await f.keep(['2026-09-30', '2026-10-31', '2026-11-30'][i]!, night(figures));
+        }
+    }
+    for (const [dir, order] of [
+        ['desc', orders.largest],
+        ['asc', orders.smallest],
+    ] as const) {
+        const sort = [{ field: 'time' }, { field: 'open_orders', dir }];
+        for (const others of [false, true]) {
+            for (const rows of [1, 2, 3]) {
+                const query = { ...open, window: window ?? TO_NOVEMBER, bucket: 'month', groupBy: ['region'], sort };
+                const result = await f.result(await f.make({ ...query, limit: { rows, others } }));
+                const shown = new Set(result.rows.map(marked));
+                const rest = shown.delete('?');
+                const first = order.slice(0, rows);
+                expect([[...shown].sort(), rest], `${dir} ${rows} ${others}`).toEqual([
+                    [...first].sort(),
+                    others && of > first.length,
+                ]);
+                // All of them are there when every group is, or the one of no choice beside them.
+                const all = others ? first.length === order.length : of === first.length;
+                expect(result.limited, `${dir} ${rows} ${others}`).toEqual(
+                    all ? undefined : { groups: first.length, of },
+                );
+            }
+        }
+    }
+});
+
+it('orders the groups of a missing last night by the figure asked for, also beside sales, and by name', async () => {
+    const f = await world();
+    await f.keep('2026-10-31', night({ '-': 100, s: 5, n: 50 }));
+    const first = async (query: Json, sort: Json) => {
+        const more = { window: TO_NOVEMBER, bucket: 'month', groupBy: ['region'], sort: [{ field: 'time' }, sort] };
+        const { rows } = await f.result(await f.make({ ...query, ...more, limit: { rows: 1 } }));
+        return [...new Set(rows.map(marked))];
+    };
+    const both = { metrics: ['open_orders', 'gross_sales'] };
+    // Sales of November, 500 in "n", 200 without a region, say nothing of the level's order.
+    expect(await first(both, { field: 'open_orders', dir: 'desc' })).toEqual(['-']);
+    expect(await first(both, { field: 'open_orders', dir: 'asc' })).toEqual(['s']);
+    expect(await first(both, { field: 'gross_sales', dir: 'desc' })).toEqual(['n']);
+    // By name it is the first of all there are, also of those gone by the end.
+    await f.keep('2026-11-30', night({ s: 5 }));
+    expect(await first(open, { field: 'region' })).toEqual(['n']);
+});
+
 it('says so where values that aren’t choices are left out, though there is room for more groups', async () => {
     const f = await world();
     await f.keep('2026-10-31', [{ group: 's', value: 100 }]);
@@ -967,6 +1111,22 @@ it('ranks a ratio over a level’s past, and divides the others’ own two parts
         ['others', 540 / 640],
     ]);
     expect(result.totals).toEqual({ sold_rate: 740 / 700 });
+});
+
+it('orders the groups of a ratio by its latest week with a record, when the last one has none', async () => {
+    const f = await ratioWorld();
+    // Sales of that week: 500 / 100 in "n", 200 / 10 without a region, 0 / 1,000 in "s".
+    await f.keep('2026-11-22', night({ n: 100, s: 1000, '-': 10 }));
+    const window = { between: ['2026-11-16', '2026-12-06'] };
+    const query = { metric: 'sold_rate', window, bucket: 'week', groupBy: ['region'] };
+    for (const [dir, first] of [
+        ['desc', '-'],
+        ['asc', 's'],
+    ]) {
+        const sort = [{ field: 'time' }, { field: 'sold_rate', dir }];
+        const { rows, limited } = await f.result(await f.make({ ...query, sort, limit: { rows: 1 } }));
+        expect([new Set(rows.map(marked)), limited]).toEqual([new Set([first]), { groups: 1, of: 4 }]);
+    }
 });
 
 it('explains a ratio over a past level in each region by that region’s own record', async () => {
