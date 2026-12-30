@@ -20,14 +20,20 @@ import type { CellValue, DatasetDetail, QueryResult } from '@socio/shared/data-t
 import { bucketCuts, containsDay, type ClosedRange, type WindowBucket } from '@socio/shared/dataset-query/dates';
 import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow, SpecRunBody } from '@socio/shared/dataset-query/result';
-import type { FilterValue, FirstGroups, SpecProblem, FigureMeasures } from '@socio/shared/dataset-query/spec';
+import type {
+    EveryGroup,
+    FigureMeasures,
+    FilterValue,
+    FirstGroups,
+    SpecProblem,
+} from '@socio/shared/dataset-query/spec';
 import { rowidKey, rowKey, type KeyValue } from '@socio/shared/dataset-views/schema';
 import { exactAmount } from '@socio/shared/metrics/rows-behind';
 import type { DataQueryOutcome, DataQueryRun } from '@socio/shared/operations/operations-data-sources';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
 import type { Turn } from '../analytics/line.js';
-import { readerOf, type DataReader, type PatientRead, type ScheduledReads } from '../contract.js';
+import { readerOf, type DataReader, type PatientRead, type ReadCaps, type ScheduledReads } from '../contract.js';
 
 import { checkSpec, parseSpec, specFields } from './check.js';
 import {
@@ -84,6 +90,8 @@ export interface SpecRunSources {
         maxRows?: number,
         /** Stops the query (and its wait for a runner) once nobody wants its answer. */
         signal?: AbortSignal,
+        /** The caps of a read the server makes for itself, instead of an answer's. */
+        caps?: ReadCaps,
     ): Promise<QueryResult & { datasetId: string }>;
     /**
      * A compiled spec's DuckDB statement on an analytical table, as the
@@ -104,6 +112,8 @@ export interface SpecRunSources {
         scheduled?: ScheduledReads,
         /** Its place in the engine's line. */
         turn?: Turn,
+        /** As `query`'s. */
+        caps?: ReadCaps,
     ): Promise<QueryResult & { datasetId: string }>;
 }
 
@@ -133,6 +143,9 @@ export interface SpecRunOptions {
 }
 
 /** A spec that didn't check: every problem, with its path. */
+/** What `EveryGroup` may read: its groups, and with two groupings each one's totals and the whole's. */
+const capsOf = ({ most }: EveryGroup): ReadCaps => ({ maxRows: 3 * most + 1, maxBytes: 8 * 1024 * 1024 });
+
 export interface SpecRunRefusal {
     ok: false;
     problems: SpecProblem[];
@@ -377,12 +390,14 @@ export class SpecRunner {
         figure?: FigureMeasures,
         /** One of many a person asked for by opening a dashboard. */
         patient?: PatientRead,
-        /** Only the first groups (`CompileInput.first`). */
-        first?: FirstGroups,
+        /** Only the first groups (`CompileInput.first`), or every one of them, for the server to choose from. */
+        groups?: FirstGroups | EveryGroup,
     ): Promise<SpecResult | SpecRunRefusal> {
         if (signal?.aborted) {
             throw stopped(signal);
         }
+        const first = groups && 'rows' in groups ? groups : undefined;
+        const caps = groups && 'most' in groups ? capsOf(groups) : undefined;
         const started = this.now();
         const reader = readerOf(who);
         const { userId } = reader;
@@ -489,6 +504,8 @@ export class SpecRunner {
             compiled.sql,
             compiled.params,
             compiled.plan,
+            // The same statement as an answer's, which may be cut short where this one isn't.
+            ...(caps ? [caps] : []),
         ]);
         const timing = (
             entry: { readMs: number; rows: number; bytes: number; truncated: boolean },
@@ -608,6 +625,7 @@ export class SpecRunner {
                       plugin,
                       scheduled || undefined,
                       turn,
+                      caps,
                   )
                 : this.sources.query(
                       reader.kind === 'dot'
@@ -623,6 +641,7 @@ export class SpecRunner {
                       compiled.params,
                       undefined,
                       abort.signal,
+                      caps,
                   );
         shared.run = read
             .then((raw): Entry => {

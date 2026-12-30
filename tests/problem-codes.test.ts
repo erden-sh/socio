@@ -103,12 +103,12 @@ function callsOf(text: string, names: readonly string[]): string[] {
     return calls;
 }
 
-/** Every code a rule file can send: the snake_case name in each producer call (`problem`, `coded`, `why`, `twice`), and the dynamic `cell_<what>_list`. */
+/** Every code a rule file can send: the snake_case name in each producer call (`problem`, `coded`, `why`, `twice`, `fits`, `noPast`), and the dynamic `cell_<what>_list`. */
 function codesIn(files: readonly string[]): Set<string> {
     const codes = new Set<string>();
     for (const file of files) {
         const text = read(file);
-        for (const call of callsOf(text, ['problem', 'coded', 'why', 'twice'])) {
+        for (const call of callsOf(text, ['problem', 'coded', 'why', 'twice', 'fits', 'noPast'])) {
             for (const literal of call.matchAll(/'([a-z]+(?:_[a-z]+)+)'/g)) {
                 codes.add(literal[1]!);
             }
@@ -123,7 +123,7 @@ function codesIn(files: readonly string[]): Set<string> {
 // Each namespace's producers: the rule files, and the shared zod producer (`zodProblem`), which every screen's schema issues go through.
 const ZOD = 'packages/shared/src/dataset-query/spec.ts';
 const PRODUCERS: Record<string, string[]> = {
-    dashboards: ['definition', 'resolve', 'row-limit']
+    dashboards: ['definition', 'resolve', 'row-limit', 'metric-refs']
         .map((one) => `packages/shared/src/dashboards/${one}.ts`)
         .concat(ZOD),
     'dataspace.views': [
