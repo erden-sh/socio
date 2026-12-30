@@ -558,11 +558,14 @@ export interface DashboardDetailResponse {
     answer: BlockAnswer;
 }
 
-/** By metric, the newer version a person was told of and doesn't move to now: they are told again of one after it. */
+/**
+ * By metric, the newer version a person was told of and doesn't move to now: they are told again of one after it.
+ * `null` takes that back.
+ */
 export const keepVersionsBody = z
     .object({
         keep: z
-            .record(dashboardName, z.number().int().min(1))
+            .record(dashboardName, z.number().int().min(1).nullable())
             .refine((o) => Object.keys(o).length <= 20, 'Too many metrics.'),
     })
     .strict();
