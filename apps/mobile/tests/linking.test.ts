@@ -62,6 +62,7 @@ const TAB_PATHS = {
                 // CB-452: the Dashboards list and one dashboard, at the web's paths.
                 Dashboards: { path: 'dashboards' },
                 Dashboard: { path: 'dashboards/:id' },
+                Erden: { path: 'erden' },
                 Approval: { path: 'approvals/:id' },
                 Settings: { path: 'settings' },
                 Notifications: { path: 'settings/notifications' },
@@ -241,12 +242,13 @@ describe('the route table as React Navigation reads it', () => {
             ['/runs', 'Runs'],
             ['/media', 'Media'],
             ['/dashboards', 'Dashboards'],
+            ['/erden', 'Erden'],
             ['/settings', 'Settings'],
         ] as const) {
             const state = getStateFromPath(path, pathConfig);
             // In its own tab's stack, over the tab's root.
             const tab =
-                page === 'Settings' || page === 'Media' || page === 'Dashboards'
+                page === 'Settings' || page === 'Media' || page === 'Dashboards' || page === 'Erden'
                     ? 'More'
                     : page === 'Spaces'
                       ? 'Spaces'

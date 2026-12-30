@@ -839,6 +839,21 @@ describe('where others see it', () => {
                 baseRevision: 1,
                 definition: { ...refunds(f.ledger), label: 'Money back' },
             });
+        it('has another revision for whatever changed, its calculation alone too', async () => {
+            const { f, review } = await drafted();
+            const revisions = async () => {
+                const [is] = (await review()).metrics!;
+                return [is!, ...is!.parts!].map(({ revision }) => revision);
+            };
+            const seen = await revisions();
+            expect(await revisions()).toEqual(seen);
+            const { exclude: _, ...counted } = refunds(f.ledger) as Json;
+            await f.service.save('alice', 'refunds', { version: 1, baseRevision: 1, definition: counted });
+            const now = await revisions();
+            expect([now[0], now[2]]).toEqual([seen[0], seen[2]]);
+            expect(now[1]).not.toBe(seen[1]);
+        });
+
         const euros = (f: World) =>
             f.declare(
                 f.ledger,

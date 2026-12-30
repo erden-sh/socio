@@ -206,6 +206,20 @@ export function webDashboards(key: string, values?: Words['values']): Words {
     return values === undefined ? { key: `${WEB_DASHBOARDS}:${key}` } : { key: `${WEB_DASHBOARDS}:${key}`, values };
 }
 
+/** The web's Erden namespace (`erden`): a project's words say what they do on the web. */
+export const WEB_ERDEN = 'erden';
+
+/** A web Erden line: `key` in WEB_ERDEN (`list.changed`, `words.properties`). */
+export function erden(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${WEB_ERDEN}:${key}` } : { key: `${WEB_ERDEN}:${key}`, values };
+}
+
+/** The app's own Erden namespace: what only the phone says of the projects (Edit on the web, Loading…). */
+export const ERDEN_PHONE = 'app.erden';
+
+/** A line only the phone's Erden screens say: `key` in ERDEN_PHONE. */
+export const erdenPhone = (key: string): Words => ({ key: `${ERDEN_PHONE}:${key}` });
+
 /**
  * The web's dashboard blocks' namespace (`blocks`): which day a balance's past figure was recorded on, or
  * why none was, and what the values that aren't among a field's choices are called.

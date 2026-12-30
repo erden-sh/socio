@@ -104,6 +104,8 @@ export const ROUTES = {
     // an inline title. A link to one names no Space; its stored copy is found through the stored list.
     Dashboards: { gates: ['shell'], linking: 'dashboards', preset: page({ header: 'large' }), tab: 'More' },
     Dashboard: { gates: ['shell'], linking: 'dashboards/:id', preset: page(), tab: 'More' },
+    // Erden projects, from More while the workspace has the `erden-projects` flag, at the web's path.
+    Erden: { gates: ['shell'], linking: 'erden', preset: page({ header: 'large' }), tab: 'More' },
     // A Space's library, pushed from the Spaces, Search and links at
     // the web's path. Its large title is its Space's name, with the Keep offline
     // toggle in the bar.

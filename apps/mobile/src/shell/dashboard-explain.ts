@@ -18,6 +18,7 @@ import {
     noFigureText,
     recordedPartText,
     recordedTexts,
+    recordedZoneText,
     sameFigure,
 } from '@socio/shared/dashboards/explain-words';
 import { tileRecorded } from '@socio/shared/dashboards/recorded-notes';
@@ -334,6 +335,7 @@ export function explainView(
     const value = figureOf(result.value);
     const text = formatFigure(value, unitColumn(unit));
     const { range, asOf } = result;
+    const zone = recordedZoneText(result);
     const changed = answer?.status === 'ready' && answer.changed;
     return {
         ...base,
@@ -351,6 +353,7 @@ export function explainView(
                   ]
                 : []),
             ...recordedTexts(result),
+            ...(zone ? [zone] : []),
             ...(value === null ? lackingTexts(result) : []),
         ],
         state: 'done',
