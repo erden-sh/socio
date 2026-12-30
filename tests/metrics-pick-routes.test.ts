@@ -355,3 +355,22 @@ it('says of the finished dashboard, before it is saved, what only the server kno
     const room = DASHBOARD_LIMITS.bytes - 400 - JSON.stringify(filled('')).length;
     expect(await told(filled('x'.repeat(Math.floor(room / notes.length))))).toEqual(['dashboard_too_large']);
 });
+
+it('keeps a dashboard’s metric versions for who may change it, only with metrics on', async () => {
+    const w = await world();
+    await w.publish(flow(w.id));
+    const added = addMetricBlock(empty(), await choicesOf(w, 'gross_sales'), 'figure', words, { timeZone: 'UTC' });
+    const definition = added.ok && added.definition;
+    const { dashboard } = await json<DashboardResponse>(w.alice('/dashboards', 'POST', { definition }), 201);
+    const at = `/dashboards/${dashboard.id}/newer`;
+    const answer = await json<DashboardResponse>(w.alice(at, 'PUT', { keep: { gross_sales: 2 } }));
+    // There is no such version, so nothing is kept, and the answer is the dashboard as it is read.
+    expect(answer).toEqual(await json(w.alice(`/dashboards/${dashboard.id}`)));
+    expect(answer.dashboard.metrics!.names.gross_sales).not.toHaveProperty('newer');
+    for (const body of [{}, { keep: { gross_sales: 0 } }, { keep: { gross_sales: 2 }, all: true }]) {
+        expect(await code(w.alice(at, 'PUT', body), 400)).toBe('dashboards.bad_request');
+    }
+    await json(w.bob(at, 'PUT', { keep: {} }), 404);
+    const off = await world({ metrics: false, dashboards: true });
+    expect(await code(off.alice(at, 'PUT', { keep: {} }), 404)).toBe('flags.unavailable');
+});

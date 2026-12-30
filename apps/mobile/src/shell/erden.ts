@@ -1,3 +1,4 @@
+import type { SpecProblem } from '@socio/shared/dataset-query/spec';
 import {
     ERDEN_SHAPES_SUFFIX,
     type ErdenProject,
@@ -14,8 +15,12 @@ import { codeLines } from '@socio/shared/text/code-lines';
 import type { JsonToken } from '@socio/shared/text/json-tokens';
 import { turtleTokens } from '@socio/shared/text/turtle-tokens';
 
+import { BUNDLED } from '../i18n/bundled';
 import { dashboards, erden, type Line, type Words } from '../i18n/words';
+import type { Asked } from '../sync/erden-check';
 import type { ShellWorkspace } from '../sync/shell';
+
+import { wordsWith } from './dataset-problems';
 
 // Erden projects on the phone, to read, under Node: whether the workspace has them, the list's rows,
 // and a project's words as the rows a screen draws. The words, their order and every line are the
@@ -192,3 +197,38 @@ export const lineRows = (text: string): LineRow[] =>
 /** What a file is for: rules about words, or the words themselves. */
 export const fileLine = (file: string): Words =>
     erden(file.endsWith(ERDEN_SHAPES_SUFFIX) ? 'file.rules' : 'file.words');
+
+/** What a check says first: that it runs, what came of it, or why there is no answer. */
+export function checkLine({ answer, refused }: Asked): Words {
+    if (refused !== undefined) {
+        return refused;
+    }
+    if (answer === undefined) {
+        return erden('check.busy');
+    }
+    return answer.status === 'failed'
+        ? erden('check.failed', { count: answer.problems.length })
+        : erden(`check.${answer.status}`);
+}
+
+/** The web's words for what Erden finds, by code (`erden:problems.<code>`). */
+const FOUND = (BUNDLED['en-US']?.erden as { problems?: Readonly<Record<string, unknown>> } | undefined)?.problems;
+
+export interface FoundRow {
+    readonly words: Words;
+    /** Where it is, if Erden said. */
+    readonly place: { readonly file: string; readonly line: number } | null;
+}
+
+/** What Erden found, in the web's words. One this build has none for says so, never the server's English. */
+export const foundRows = (found: readonly SpecProblem[]): FoundRow[] =>
+    found.map(({ code, params }) => {
+        const known = code !== undefined && code !== 'unknown' && FOUND !== undefined && Object.hasOwn(FOUND, code);
+        const { file, line } = params ?? {};
+        return {
+            words:
+                (known ? wordsWith(`erden:problems.${code}`, FOUND[code], params) : null) ??
+                erden('problems.check_failed'),
+            place: typeof file === 'string' && typeof line === 'number' ? { file, line } : null,
+        };
+    });
