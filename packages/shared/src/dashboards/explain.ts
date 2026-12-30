@@ -7,12 +7,13 @@
  */
 import { z } from 'zod';
 
-import type { EmptyReason, MissingAmounts, SpecCell, SpecResult } from '../dataset-query/result.js';
+import type { EmptyReason, MissingAmounts, SpecCell, SpecResult, SqlStepName } from '../dataset-query/result.js';
 import type { BaseMeasure, FilterNode, MeasureExpr } from '../dataset-query/spec.js';
 import type { FieldDisplay } from '../dataset-views/contract.js';
 import type { MetricRange } from '../metrics/api.js';
 import type { MetricDefinition, MetricKind } from '../metrics/definition.js';
 import type { RowBehind, RowsBehind } from '../metrics/rows-behind.js';
+import type { NotSampled } from '../metrics/samples.js';
 import type { AmountUnit, MetricUnit } from '../metrics/units.js';
 
 import type { BlockAnswer } from './api.js';
@@ -44,6 +45,9 @@ export interface ExplainedMetric {
     ownerUserId: string;
 }
 
+/** What a figure is called and means: its unit only for who reads its data. */
+export type ExplainedWords = Omit<ExplainedMetric, 'unit'> & Partial<Pick<ExplainedMetric, 'unit'>>;
+
 /** One of the sums or counts a figure is made of. */
 export interface ExplainedMeasure {
     name: string;
@@ -63,8 +67,19 @@ export interface ExplainedLeftOut {
     value: SpecCell;
 }
 
+/**
+ * The sample a level's past figure is: the day it is of, in the zone it was recorded in,
+ * and when it was taken; or why there is none.
+ */
+export type ExplainedRecorded = { day: string; takenAt: number; timeZone: string } | { notSampled: NotSampled };
+
 /** A figure that reads a table: the metric itself, or one of the two a ratio divides. */
 export interface ExplainedRead extends ExplainedMetric {
+    /**
+     * A level's past, recorded at the time with this `version`. The rows behind it weren't
+     * kept, so it can't be worked out again: `measures` and `leftOut` are empty.
+     */
+    recorded?: ExplainedRecorded;
     kind: Exclude<MetricKind, 'ratio'>;
     value: SpecCell;
     empty?: EmptyReason;
@@ -92,6 +107,8 @@ export interface ExplainedFigure {
     /** With a level in it: the day that is from. */
     asOf?: string;
     timeZone: string;
+    /** With a recorded level in it: the workspace's zone, whose days and times those are. */
+    recordedZone?: string;
     /** What the block narrows it to, its parameters filled in: part of the figure, not of what the metric means. */
     filter?: FilterNode;
     /** The metric itself, or the two parts a ratio divides, in that order. */
@@ -106,7 +123,7 @@ export interface DashboardExplainResponse {
     /** The dashboard's version that was read. */
     version: number;
     /** Null when the metric isn't there any more. */
-    metric: ExplainedMetric | null;
+    metric: ExplainedWords | null;
     /** The figure, or why there is none, as the block says it. */
     answer: ExplainedFigure | Exclude<BlockAnswer, { status: 'ok' }>;
 }
@@ -145,14 +162,40 @@ export interface ExplainedRows extends Pick<RowsBehind, 'truncated' | 'timeZone'
 }
 
 /** The answer to `POST /dashboards/:id/explain/rows`: one read, so one line of the audit, per list. */
+/**
+ * A level's past, recorded at the time: nothing it was worked out from was kept, neither its rows nor
+ * a query that would give them again. `ExplainedRead.recorded` says when, or why there is no figure.
+ */
+export interface ExplainedAsRecorded {
+    status: 'recorded';
+}
+
 export interface DashboardExplainRowsResponse {
     schema: typeof DASHBOARDS_SCHEMA;
     /** The dashboard's version that was read. */
     version: number;
-    answer: ExplainedRows | Exclude<BlockAnswer, { status: 'ok' }>;
+    answer: ExplainedRows | ExplainedAsRecorded | Exclude<BlockAnswer, { status: 'ok' }>;
 }
 
 export const EXPLAIN_LIMITS = {
     /** Exclusions counted: each is a query of its own. */
     leftOut: 5,
 } as const;
+
+/** Whose query: a ratio's divisor is 1, as for its rows. */
+export const dashboardExplainQueryBody = dashboardExplainRowsBody;
+export type DashboardExplainQueryBody = DashboardExplainRowsBody;
+
+/** The statement that worked out one read of a figure, its values filled in. */
+export interface ExplainedQuery {
+    status: 'ok';
+    engine: SpecResult['engine'];
+    /** Its parts in order. Joined by line breaks they are all of it, and run as it did. */
+    steps: Array<{ step: SqlStepName; sql: string }>;
+}
+
+export interface DashboardExplainQueryResponse {
+    schema: typeof DASHBOARDS_SCHEMA;
+    version: number;
+    answer: ExplainedQuery | ExplainedAsRecorded | Exclude<BlockAnswer, { status: 'ok' }>;
+}

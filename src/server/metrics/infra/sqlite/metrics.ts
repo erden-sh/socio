@@ -344,15 +344,14 @@ export class SqliteMetrics implements MetricRepository {
 
     async draftsUsing(ownerUserId: string, versionId: string) {
         const part = (side: string) => sql`json_extract(${r.parts}, ${`$.${side}`}) = ${versionId}`;
-        const rows = await this.db
-            .select({ name: m.name })
+        return this.db
+            .select({ name: m.name, id: v.id })
             .from(m)
             .innerJoin(v, and(eq(v.metric, m.name), isNull(v.publishedAt)))
             .innerJoin(r, and(eq(r.metric, v.metric), eq(r.version, v.version), newest))
             .where(and(eq(m.ownerUserId, ownerUserId), sql`(${part('numerator')} OR ${part('denominator')})`))
             .orderBy(m.name)
             .all();
-        return rows.map((row) => row.name);
     }
 
     archive(name: string, archived: boolean, by: string, at: number, baseRevision: number) {

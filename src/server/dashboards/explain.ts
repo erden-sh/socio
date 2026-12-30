@@ -5,15 +5,17 @@
  * query, and `mergeMetricResults` makes the figure as it makes the block's,
  * so they are the same number by the same rules.
  */
+import { DASHBOARD_RUN_CODES } from '@socio/shared/dashboards/api';
 import type { DashboardDefinition, ReadDefinition } from '@socio/shared/dashboards/definition';
 import {
     EXPLAIN_LIMITS,
     type ExplainedField,
     type ExplainedFigure,
     type ExplainedLeftOut,
-    type ExplainedMetric,
+    type ExplainedQuery,
     type ExplainedRead,
     type ExplainedRows,
+    type ExplainedWords,
 } from '@socio/shared/dashboards/explain';
 import { datedBy } from '@socio/shared/dashboards/explain-rows';
 import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-expand';
@@ -31,7 +33,7 @@ import { fitsQuery, readFigure } from '@socio/shared/metrics/figure';
 import type { RowsBehind } from '@socio/shared/metrics/rows-behind';
 import type { AmountUnit, ResolvedPart } from '@socio/shared/metrics/units';
 
-import type { DataReader, DataSpecsShape, DataTableViewsShape } from '../dataspace/contract.js';
+import type { DataReader, DataSpecsShape, DataTableViewsShape, RanStatement } from '../dataspace/contract.js';
 import type { MetricStanding, UsedMetric } from '../metrics/contract.js';
 
 import type { NotRun } from './metric-reads.js';
@@ -42,7 +44,7 @@ interface Explaining {
     values: ParamValues;
     ctx: ResolveContext;
     plan: MetricPlan;
-    /** Its levels whose figure is a past one, none of them this metric's own (`DashboardRuns.pastLevels`). */
+    /** Its levels whose figure is a past one (`DashboardRuns.pastLevels`). */
     past: ReturnType<DashboardRuns['pastLevels']>;
     /** One row of the block alone. */
     place?: RowPlace | undefined;
@@ -52,7 +54,7 @@ interface Explaining {
     used: UsedMetric;
 }
 
-export const explainedMetric = (standing: MetricStanding, { definition, unit }: ResolvedPart): ExplainedMetric => ({
+export const explainedMetric = (standing: MetricStanding, { definition, unit }: ResolvedPart) => ({
     metric: definition.metric,
     version: standing.version,
     label: definition.label,
@@ -60,6 +62,12 @@ export const explainedMetric = (standing: MetricStanding, { definition, unit }: 
     unit,
     ownerUserId: standing.ownerUserId,
 });
+
+/** `explainedMetric`, with its unit only for who reads its data. */
+export function explainedWords(standing: MetricStanding, metric: ResolvedPart, reads: boolean): ExplainedWords {
+    const { unit, ...words } = explainedMetric(standing, metric);
+    return reads ? { ...words, unit } : words;
+}
 
 /** What a measure's column holds, by its field's settings. */
 const unitOf = (column: SpecColumn | undefined): AmountUnit =>
@@ -103,6 +111,10 @@ function whole(read: MetricRead, measures: readonly BaseMeasure[], verified: Fil
         } as MetricRead,
     };
 }
+
+/** A source's own filter counts toward its queries' limits too. */
+const verifiedOf = (def: ReadDefinition, read: MetricRead) =>
+    (def as DashboardDefinition).sources[read.query.source]?.verified as FilterNode | undefined;
 
 /** The reads a figure of a block is made of: its own, or the two a ratio divides, in that order. */
 export const readsBehind = ({ figures, reads }: MetricPlan, metric: string): MetricRead[] => {
@@ -165,16 +177,35 @@ export function explainedRows(
     };
 }
 
-/**
- * What a row shows of a level's past, which nothing can read again: whether it has a
- * figure decides if one beside it is 0. A level its block only divides by isn't shown;
- * then the `asked` figure says it, which is only there if one of them has rows.
- */
-const shownIn = ({ parent, row }: RowPlace, { metric }: MetricRead, asked: string) => {
-    const total = { values: {}, figure: { value: row.values[metric] ?? row.values[asked] ?? null } };
-    return { status: 'ok' as const, result: { ...parent, columns: [], rows: [], totals: null, total } };
-};
+/** A row's own figure of a level's past, as its block read it: nothing can work it out again. */
+const levelIn = ({ parent, levels }: RowPlace, i: number) => ({
+    status: 'ok' as const,
+    result: { ...parent, columns: [], rows: [], totals: null, total: levels.get(i)! },
+});
 const daysIn = ({ from, to }: ClosedRange, today: string) => ({ from, to, partial: from <= today && today <= to });
+
+/** The statement one read of the figure is worked out by: `explainFigure`'s own, which this runs or finds kept. */
+export async function explainedQuery(
+    runs: Pick<DashboardRuns, 'query'>,
+    { def, values, ctx, plan, place, metric }: Pick<Explaining, 'def' | 'values' | 'ctx' | 'plan' | 'place' | 'metric'>,
+    { definition }: ResolvedPart,
+    at: 0 | 1,
+    who: DataReader,
+    how: RunHow,
+): Promise<ExplainedQuery | NotRun> {
+    const own = readsBehind(plan, metric)[at]!;
+    const { read } = whole(own, definition.measures ?? [], verifiedOf(def, own));
+    let ran: RanStatement | undefined;
+    const answer = await runs.query(who, def, read.query, values, ctx, how, {
+        figure: read.figure,
+        ...(place ? { exact: place.exact[plan.reads.indexOf(own)]! } : {}),
+        onStatement: (statement) => (ran = statement),
+    });
+    if (answer.status !== 'ok') {
+        return answer;
+    }
+    return ran ? { status: 'ok', ...ran } : { status: 'error', code: DASHBOARD_RUN_CODES.queryFailed };
+}
 
 export async function explainFigure(
     runs: Pick<DashboardRuns, 'query'>,
@@ -192,12 +223,9 @@ export async function explainFigure(
                   { place: figure.numerator, part: parts!.numerator, standing: used.parts[0]! },
                   { place: figure.denominator, part: parts!.denominator, standing: used.parts[1]! },
               ];
-    /** A source's own filter counts toward its queries' limits too. */
-    const verifiedOf = (read: MetricRead) =>
-        (def as DashboardDefinition).sources[read.query.source]?.verified as FilterNode | undefined;
     // The block's other metrics too: whether they have rows decides whether this one, without any, is 0.
     const wholes = plan.reads.map((read, i) =>
-        whole(read, mine.find(({ place }) => place === i)?.part.definition.measures ?? [], verifiedOf(read)),
+        whole(read, mine.find(({ place }) => place === i)?.part.definition.measures ?? [], verifiedOf(def, read)),
     );
     const ask = (read: MetricRead, i: number) =>
         runs.query(who, def, read.query, values, ctx, how, {
@@ -205,7 +233,7 @@ export async function explainFigure(
             ...(row ? { exact: row.exact[i]! } : {}),
         });
     const answers = await Promise.all(
-        wholes.map(({ read }, i) => (!past.has(i) ? ask(read, i) : row ? shownIn(row, read, metric) : past.get(i)!())),
+        wholes.map(({ read }, i) => (!past.has(i) ? ask(read, i) : row ? levelIn(row, i) : past.get(i)!())),
     );
     const refused = answers.filter((answer) => answer.status !== 'ok');
     if (refused.length) {
@@ -249,7 +277,11 @@ export async function explainFigure(
             }
             const counting: BaseMeasure[] = [...measures, { name, op: 'count' }];
             // More than one query may ask for, or too many exclusions to count each.
-            if (both.tooLong || i >= EXPLAIN_LIMITS.leftOut || !fitsQuery(counting, [both.filter, verifiedOf(read)])) {
+            if (
+                both.tooLong ||
+                i >= EXPLAIN_LIMITS.leftOut ||
+                !fitsQuery(counting, [both.filter, verifiedOf(def, read)])
+            ) {
                 out.push({ label, rows: null, value: null });
                 continue;
             }
@@ -269,23 +301,43 @@ export async function explainFigure(
     const reads: ExplainedRead[] = [];
     for (const { place, part, standing } of mine) {
         const { read, counted } = wholes[place]!;
-        const result = results[place]!;
+        const result: ReadResult = results[place]!;
+        const { source, time, measures = [] } = part.definition;
+        // A plugin's source has no metrics yet (`metricQuery`).
+        const { dataset, table } = source as { dataset: string; table: string };
+        const of = {
+            ...explainedMetric(standing, part),
+            kind: read.kind,
+            arithmetic: read.value,
+            data: { dataset, name: names.get(dataset) ?? dataset, table },
+            datedBy: time ? (typeof time.field === 'string' ? [time.field] : time.field.coalesce) : [],
+            definition: part.definition,
+        };
+        if (past.has(place)) {
+            // Its table says only what it is now: nothing of that is counted beside a figure from another day.
+            const { figure: kept, note, sample } = result.total!;
+            reads.push({
+                ...of,
+                recorded: sample ?? { notSampled: note && 'notSampled' in note ? note.notSampled : {} },
+                value: kept!.value,
+                ...(kept!.why ? { empty: kept!.why } : {}),
+                ...(kept!.missing ? { missing: kept!.missing } : {}),
+                measures: [],
+                leftOut: [],
+            });
+            continue;
+        }
         const leftOut = await leftOutOf(read, part, place);
         if (!Array.isArray(leftOut)) {
             return leftOut;
         }
         const row = wholeRow(result);
         const { value, why, missing } = figureIn(read, row, place);
-        const { source, time, measures = [] } = part.definition;
-        // A plugin's source has no metrics yet (`metricQuery`).
-        const { dataset, table } = source as { dataset: string; table: string };
         reads.push({
-            ...explainedMetric(standing, part),
-            kind: read.kind,
+            ...of,
             value,
             ...(why ? { empty: why } : {}),
             ...(missing ? { missing } : {}),
-            arithmetic: read.value,
             measures: measures.map(({ name, op }) => ({
                 name,
                 op,
@@ -293,10 +345,7 @@ export async function explainFigure(
                 unit: unitOf(result.columns.find((column) => column.name === name)),
                 rows: countIn(row, counted.get(name)),
             })),
-            data: { dataset, name: names.get(dataset) ?? dataset, table },
-            datedBy: time ? (typeof time.field === 'string' ? [time.field] : time.field.coalesce) : [],
             leftOut,
-            definition: part.definition,
         });
     }
 
@@ -324,8 +373,9 @@ export async function explainFigure(
         range: window
             ? { from: window.from, to: window.to, ...(window.partial ? { partial: true as const } : {}) }
             : null,
-        ...(reads.some(({ kind }) => kind === 'balance') ? { asOf: merged.today } : {}),
+        ...(reads.some(({ kind, recorded }) => kind === 'balance' && !recorded) ? { asOf: merged.today } : {}),
         timeZone: merged.timeZone,
+        ...(reads.some(({ recorded }) => recorded) ? { recordedZone: ctx.workspaceTimeZone } : {}),
         ...(narrowed?.ok && narrowed.spec.filter ? { filter: narrowed.spec.filter } : {}),
         reads,
         ...(definition.kind === 'ratio' ? { definition } : {}),

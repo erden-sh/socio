@@ -15,6 +15,7 @@
  *   (`publishDashboardBody`, or no body),
  *   `POST /dashboards/:id/draft` and `POST /dashboards/:id/unshare` (`moveDashboardBody`),
  *   `POST /dashboards/:id/share` into a Space (`shareDashboardBody`),
+ *   `GET /dashboards/:id/review` (`DashboardReview`: what to look at before publishing),
  *   `GET /dashboards/:id/audience` (`DashboardAudience`; `?space=<id>`: as if it were shared there;
  *   `?as=published`: as if it were published where it is),
  *   `DELETE /dashboards/:id`, `GET /dashboards/:id/versions`.
@@ -30,7 +31,7 @@
 import { z } from 'zod';
 
 import type { SpecResult } from '../dataset-query/result.js';
-import type { SpecProblem } from '../dataset-query/spec.js';
+import type { DateBucket, SpecProblem } from '../dataset-query/spec.js';
 import type { WriteVia } from '../dataspace/write-via.js';
 import type { UnrecordedMetric } from '../metrics/api.js';
 import type { MetricUnit } from '../metrics/units.js';
@@ -48,8 +49,9 @@ import type { ParamValues } from './resolve.js';
 export const DASHBOARD_EDIT_FORM = 'form=edit';
 
 /**
- * The query a client adds to a run and a row's detail when it says which day a level's figure is
- * from, and why one is empty (`SpecRow.recorded`). Without it a figure of
+ * The query a client adds to a run, a row's detail and an explanation when it says which day a level's
+ * figure is from, and why one is empty (`SpecRow.recorded`, `ExplainedRead.recorded`). Without it a
+ * past figure isn't explained (`dashboards.query_failed`), and one of
  * another day than its period's last comes empty: a client that can't say so
  * would show it as the last day's. An older server leaves it alone.
  */
@@ -78,8 +80,16 @@ export const DASHBOARD_ROUTE_CODES = {
      * published, or a published one isn't changed; `checks` has those checks' results.
      */
     checksFailing: 'dashboards.checks_failing',
-    /** 409: a save from a client that wasn't sent the checks whole; the person reloads and edits again. */
+    /**
+     * 409: a save from a client that wasn't sent the checks whole; the person reloads and edits again. Also a
+     * publish that has to be reviewed first, from a client that didn't (`reviewFirst`): an older one's words for
+     * this send the person to the web, or have them reload.
+     */
     reloadToEdit: 'dashboards.reload_to_edit',
+    /** 409: what the person reviewed isn't what would be published any more (`DashboardReview.review`): they look again. */
+    reviewChanged: 'dashboards.review_changed',
+    /** 409: what goes live couldn't be checked just now, so nothing did: the same request may pass in a moment. */
+    checkAgain: 'dashboards.check_again',
     /** 409: sharing a dashboard that is in another Space; its owner unshares it first. */
     inAnotherSpace: 'dashboards.in_another_space',
     /** 413: a body over the definition's size limit. */
@@ -141,6 +151,8 @@ export interface DashboardRefusal {
     problems?: SpecProblem[];
     /** With `dashboards.checks_failing`: the blocking checks that aren't passing, as the person asking read them. */
     checks?: DashboardCheckResult[];
+    /** With `dashboards.reload_to_edit`, to a publish: it has to be reviewed first (`GET /dashboards/:id/review`). */
+    reviewFirst?: true;
 }
 
 /**
@@ -237,9 +249,8 @@ export interface DashboardListItem extends DashboardSummary {
     outline?: DashboardOutlineRow[];
     /**
      * The datasets its sources read, by id, each once, at most
-     * `DASHBOARD_LIMITS.sources`. Only ids: a client names the ones the
-     * person reads from its own list of datasets, so a list never names a
-     * dataset the person can't read.
+     * `DASHBOARD_LIMITS.sources`: only those the person reads. Only ids: a
+     * client names them from its own list of datasets.
      */
     datasets?: string[];
 }
@@ -260,9 +271,10 @@ export interface DashboardMetricInfo {
     version: number;
     label: string;
     meaning: string;
-    unit: MetricUnit;
+    /** Told only to who reads its data, as `archived` is. */
+    unit?: MetricUnit;
     ownerUserId: string;
-    /** Whether the person reads its data. Without that they get no figures. */
+    /** Whether the person reads its data. Without that they get no figures, and nothing of how they are worked out. */
     reads: boolean;
     archived?: true;
     /** Its columns no longer say `unit`: no figures until its owner confirms a new version. */
@@ -286,9 +298,24 @@ export interface DashboardMetricsInfo {
 export interface DashboardResponse {
     schema: typeof DASHBOARDS_SCHEMA;
     /** The stored definition; read it with `readDashboardDefinition`. */
-    dashboard: DashboardSummary & { definition: unknown; metrics?: DashboardMetricsInfo };
+    dashboard: DashboardSummary & {
+        definition: unknown;
+        metrics?: DashboardMetricsInfo;
+        /**
+         * The blocks whose query stands in for one over data the person couldn't read
+         * when this was answered, and `<block>.detail` for a table whose rows alone open to
+         * some. A run that has figures for one (`unlockedSince`) means that has changed: read it again.
+         */
+        locked?: string[];
+    };
     state: DashboardState | null;
 }
+
+/** Whether a run has figures for a block the dashboard was answered without: its own query isn't here to draw them by. */
+export const unlockedSince = (
+    { locked = [] }: Pick<DashboardResponse['dashboard'], 'locked'>,
+    blocks: Readonly<Record<string, BlockAnswer>>,
+): boolean => locked.some((name) => Object.hasOwn(blocks, name) && blocks[name]!.status === 'ok');
 
 export const createDashboardBody = z
     .object({
@@ -307,7 +334,11 @@ export type UpdateDashboardBody = z.infer<typeof updateDashboardBody>;
  * `409 dashboards.conflict` with the dashboard now, and publishes nothing. Without
  * it, or with no body at all, the draft is published as it is saved now.
  */
-export const publishDashboardBody = z.object({ baseVersion: z.number().int().min(1).optional() });
+export const publishDashboardBody = z.object({
+    baseVersion: z.number().int().min(1).optional(),
+    /** What the person looked at (`DashboardReview.review`): needed when drafts of metrics go live with it. */
+    review: z.string().min(1).max(100).optional(),
+});
 export type PublishDashboardBody = z.infer<typeof publishDashboardBody>;
 
 /** Returning a dashboard to draft, or unsharing it: the version the person saw. */
@@ -337,6 +368,46 @@ export interface DashboardAudience {
     withoutData?: number;
     /** Why `withoutData` is left out. */
     unknown?: DashboardReachUnknown;
+}
+
+/** A metric as someone about to publish a dashboard looks at it. */
+export interface ReviewedPart {
+    metric: string;
+    version: number;
+    label: string;
+    meaning: string;
+    ownerUserId: string;
+    /** Told to who reads its data. */
+    unit?: MetricUnit;
+    /** It goes live with the dashboard; everyone who can read its data may use it from then on. */
+    draft?: true;
+}
+
+export interface ReviewedMetric extends ReviewedPart {
+    /** What a ratio divides, and by what. */
+    parts?: ReviewedPart[];
+    /** The newest version published since: the dashboard stays on its own. */
+    newer?: number;
+}
+
+/** `GET /dashboards/:id/review`: what the person who may publish a dashboard looks at first. */
+export interface DashboardReview {
+    schema: typeof DASHBOARDS_SCHEMA;
+    version: number;
+    /** Where it would be seen: that Space, or nobody else (null). */
+    spaceId: string | null;
+    /** Says what was looked at, for `publishDashboardBody`: the dashboard, its Space and its metrics, as they were. */
+    review: string;
+    /** The metrics it names; left out when it names none. */
+    metrics?: ReviewedMetric[];
+    /** Every check, run now as the person with the dashboard's own settings. */
+    checks: DashboardCheckResult[];
+    /** Those that have to pass before it is published, by name. */
+    mustPass: string[];
+    /** Who will see it once it is published. */
+    audience: DashboardAudience;
+    /** What else stops it now, as publishing would answer it. */
+    problems?: SpecProblem[];
 }
 
 /**
@@ -413,7 +484,13 @@ export type DashboardRunBody = z.infer<typeof dashboardRunBody>;
 export type BlockAnswer =
     | { status: 'ok'; result: SpecResult }
     | { status: 'no_access'; source: string }
-    | { status: 'error'; code: DashboardRunCode; message?: string };
+    | {
+          status: 'error';
+          code: DashboardRunCode;
+          message?: string;
+          /** With `tooManyBuckets`, over a range the reader chose: the step that gives too many points (`tooManyLine`). */
+          step?: DateBucket;
+      };
 
 export interface DashboardRunResponse {
     schema: typeof DASHBOARDS_SCHEMA;
@@ -422,6 +499,8 @@ export interface DashboardRunResponse {
     /** The values it ran with, after defaults and remembered state. */
     params: ParamValues;
     timeZone: string;
+    /** The named windows this server runs (`NAMED_WINDOWS`), for a client newer than it; an older server doesn't say. */
+    windows?: readonly string[];
     blocks: Record<string, BlockAnswer>;
     checks: DashboardCheckResult[];
     /** Those of its metrics that are still drafts, by name: their figures can change until they are published. */
@@ -430,7 +509,7 @@ export interface DashboardRunResponse {
 }
 
 /** What a definition that isn't saved answers when it is run. */
-export interface UnsavedRunResponse extends Omit<DashboardRunResponse, 'version'> {
+export interface UnsavedRunResponse extends Omit<DashboardRunResponse, 'version' | 'windows'> {
     /** To a plugin's page whose definition names metrics: that definition with them filled in, which is what its blocks draw. */
     definition?: unknown;
 }

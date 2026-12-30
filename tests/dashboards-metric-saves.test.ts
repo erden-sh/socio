@@ -17,9 +17,11 @@ import {
 import { usesMetrics } from '@socio/shared/dashboards/metric-refs';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 
+import { dataReads } from '../src/server/dashboards/agent-read.js';
 import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboards.js';
 import { Dashboards } from '../src/server/dashboards/service.js';
-import type { DataWriter } from '../src/server/dataspace/contract.js';
+import type { DataReader, DataWriter } from '../src/server/dataspace/contract.js';
+import type { MetricsAnswer } from '../src/server/erden/contract.js';
 
 import { V0_78_0 } from './helpers/dashboard-releases.js';
 import {
@@ -41,23 +43,33 @@ afterEach(async () => {
 
 async function fixture(rows: Json[] = []) {
     const f = await metricsWorld(cleanup, rows);
+    /** Who may change what is in the Space. */
+    const editors = new Set(['alice', 'bob']);
     /** Whether the server has metrics, and who doesn't. */
     const flag = { on: true, without: [] as string[] };
-    const service = new Dashboards({
+    /** What happens once a dashboard's checks passed, before it goes live. */
+    const meanwhile: { run?: () => Promise<unknown> } = {};
+    const service: Dashboards = new Dashboards({
         repo: new SqliteDashboards(sqliteData(f.db)),
-        spaces: { spaces: () => [], readsSpace: () => true, editsSpace: () => true },
+        spaces: { spaces: () => [], readsSpace: () => true, editsSpace: (userId) => editors.has(userId) },
         specs: f.specs,
         metrics: {
             on: (userId) => flag.on && !flag.without.includes(userId),
             used: (...asked) => f.service.used(...asked),
             unrecorded: (...asked) => f.service.unrecorded(...asked),
             kept: (...asked) => f.service.kept(...asked),
+            publishWith: async (...asked) => {
+                await meanwhile.run?.();
+                return f.service.publishWith(...asked);
+            },
+            publishProblems: (...asked) => f.service.publishProblems(...asked),
         },
         workspaceTimeZone: () => 'UTC',
     });
+    f.draftDashboards.of = (...asked) => service.draftsOver(...asked);
     /** What the server keeps beside a dashboard. */
     const ids = () => f.db.prepare('SELECT metric, version, versionId FROM dashboard_metrics ORDER BY metric').all();
-    return { ...f, dashboards: service, flag, ids };
+    return { ...f, dashboards: service, flag, editors, ids, meanwhile };
 }
 type World = Awaited<ReturnType<typeof fixture>>;
 
@@ -121,7 +133,7 @@ it('saves a reference as it is written, and which version it means beside it', a
     });
     const versionId = await f.service.versionId('alice', { metric: 'gross_sales', version: 1 });
     expect(f.ids()).toEqual([{ metric: 'gross_sales', version: 1, versionId }]);
-    // Nobody is told the id, not even by the conflict a stale save answers.
+    // Nobody is told the id, not even by the conflict a stale save f.dashboards.
     const again = await update(f, saved, { ...sales(), title: 'Acme, again' });
     const conflict = await update(f, saved, sales()).catch((e: unknown) => e);
     for (const answer of [saved, again, conflict]) {
@@ -571,17 +583,430 @@ it('never takes another metric for the one it was saved over', async () => {
     expect((await create(f, sales())).dashboard.version).toBe(1);
 });
 
-it('stays a draft: neither a publish nor a save of a published dashboard takes a metric live', async () => {
-    const f = await fixture();
-    await published(f, flow(f.sales));
-    const draft = await create(f, sales());
-    const live = await f.dashboards.publish('alice', (await create(f, plain(f.sales))).dashboard.id);
-    for (const work of [f.dashboards.publish('alice', draft.dashboard.id), update(f, live, sales())]) {
-        expect((await refused(work)).map(({ path }) => path)).toEqual(['$.metrics']);
-    }
-    expect((await f.dashboards.read('alice', live.dashboard.id)).answer.dashboard).toMatchObject({
-        status: 'published',
-        version: 2,
+describe('where others see it', () => {
+    const over = (metric: string, version = 1) =>
+        dashboard({ one: tiles({ ...month, metric }, metric) }, { metrics: { [metric]: { version } } });
+    const codes = async (work: Promise<unknown>) =>
+        ((await refused(work)) as Array<{ code?: string }>).map(({ code }) => code);
+    const now = async (f: World, { dashboard: { id } }: DashboardResponse) =>
+        (await f.dashboards.read('alice', id)).answer.dashboard;
+    /** Something else that happens once the checks passed, and once. */
+    const meanwhile = (f: World, work: () => Promise<unknown>) => {
+        f.meanwhile.run = async () => {
+            delete f.meanwhile.run;
+            await work();
+        };
+    };
+    /** A published dashboard in no Space, over a published metric. */
+    const live = async () => {
+        const f = await fixture();
+        await published(f, flow(f.sales));
+        const made = await f.dashboards.publish('alice', (await create(f, sales())).dashboard.id);
+        expect(made.dashboard).toMatchObject({ status: 'published', version: 2 });
+        return { f, made };
+    };
+
+    it('publishes, saves and shares one over published metrics, which others then read', async () => {
+        const { f, made } = await live();
+        const saved = await update(f, made, { ...sales(), title: 'Renamed' });
+        expect(saved.dashboard).toMatchObject({ title: 'Renamed', version: 3 });
+        const { id } = saved.dashboard;
+        await f.dashboards.share('alice', id, { baseVersion: 3, spaceId: 'team' });
+        expect((await f.dashboards.run('bob', id, {})).blocks.sales).toMatchObject({ status: 'ok' });
+        // Pressed again: as it is.
+        const again = await f.dashboards.publish('alice', id, { baseVersion: 1 });
+        expect(again.dashboard).toMatchObject({ status: 'published', version: 4 });
+    });
+
+    it('takes no quarter as a default and no automatic step yet, on any way of saving, though it runs them', async () => {
+        const f = await fixture();
+        await published(f, flow(f.sales));
+        const range = { name: 'range', label: 'Dates', kind: 'window', default: 'previous_quarter', remember: 'url' };
+        for (const usual of [sales(), plain(f.sales)]) {
+            const quarterly = { ...usual, parameters: [range] };
+            const no = ['window_not_saved'];
+            expect(await codes(create(f, quarterly))).toEqual(no);
+            expect((await f.dashboards.validate('alice', quarterly)).problems).toHaveLength(1);
+            const made = await create(f, usual);
+            const { id } = made.dashboard;
+            expect(await codes(update(f, made, quarterly))).toEqual(no);
+            // One is stored all the same, by a later release that saves them and was then taken back.
+            const store = (definition: Json) =>
+                f.db.prepare('UPDATE dashboards SET definition = ? WHERE id = ?').run(JSON.stringify(definition), id);
+            store(quarterly);
+            expect(await codes(f.dashboards.publish('alice', id))).toEqual(no);
+            store(usual);
+            const live = await f.dashboards.publish('alice', id);
+            expect(await codes(update(f, live, quarterly))).toEqual(no);
+            store(quarterly);
+            const to = { baseVersion: live.dashboard.version, spaceId: 'team' };
+            expect(await codes(f.dashboards.share('alice', id, to))).toEqual(no);
+            expect((await f.dashboards.run('alice', id, {})).params).toEqual({ range: 'previous_quarter' });
+            expect((await f.dashboards.preview('alice', quarterly)).params).toEqual({ range: 'previous_quarter' });
+        }
+        // With drafts that would go live with it: the review says so, and none of it does.
+        await make(f, refunds(f.ledger));
+        const { id } = (await create(f, over('refunds'))).dashboard;
+        const chart = {
+            type: 'bar',
+            title: 'Refunds',
+            xLabel: 'When',
+            series: [{ column: 'refunds', label: 'Refunds' }],
+        };
+        const automatic = { ...chart, query: { ...month, metric: 'refunds', bucket: 'auto' } };
+        const metrics = { refunds: { version: 1 } };
+        for (const [definition, code] of [
+            [{ ...over('refunds'), parameters: [range] }, 'window_not_saved'],
+            [dashboard({ one: automatic }, { metrics }), 'auto_step_not_saved'],
+        ] as const) {
+            expect(await codes(create(f, definition))).toEqual([code]);
+            f.db.prepare('UPDATE dashboards SET definition = ? WHERE id = ?').run(JSON.stringify(definition), id);
+            const { review, problems } = await f.dashboards.review('alice', id);
+            expect(problems).toMatchObject([{ code }]);
+            expect(await codes(f.dashboards.publish('alice', id, { review }))).toEqual([code]);
+            expect((await f.dashboards.read('alice', id)).answer.dashboard.status).toBe('draft');
+            expect((await f.service.read('alice', 'refunds')).metric.status).toBe('draft');
+        }
+    });
+
+    it('takes no draft live, and says which metric and what to do', async () => {
+        const { f, made } = await live();
+        await make(f, refunds(f.sales));
+        const draft = await create(f, over('refunds'));
+        await expect(f.dashboards.publish('alice', draft.dashboard.id)).rejects.toMatchObject({
+            code: 'dashboards.reload_to_edit',
+            extra: { reviewFirst: true },
+        });
+        const [saving] = await refused(update(f, made, over('refunds')));
+        expect(saving).toMatchObject({
+            code: 'metric_draft',
+            message: expect.stringMatching(/"refunds" .*Publish the metric first, or return the dashboard to draft\.$/),
+        });
+        expect(await now(f, draft)).toMatchObject({ status: 'draft', version: 1 });
+        expect(await now(f, made)).toMatchObject({ version: 2, definition: sales() });
+        expect((await f.service.read('alice', 'refunds')).metric.status).toBe('draft');
+        // Once that one is live, both go through.
+        await f.service.publish('alice', 'refunds', { version: 1, baseRevision: 1 });
+        await f.dashboards.publish('alice', draft.dashboard.id);
+        expect((await update(f, made, over('refunds'))).dashboard.version).toBe(3);
+    });
+
+    it('holds what others don’t see yet to a new use, and leaves what they do', async () => {
+        const { f, made } = await live();
+        const draft = await create(f, sales());
+        await f.service.archive('alice', 'gross_sales', { baseRevision: 2 });
+        // The draft was saved over it while it was in use; going live is what counts.
+        expect(await codes(f.dashboards.publish('alice', draft.dashboard.id))).toEqual(['metric_archived']);
+        const { id } = (await update(f, made, { ...sales(), title: 'Renamed' })).dashboard;
+        await f.dashboards.share('alice', id, { baseVersion: 3, spaceId: 'team' });
+        // Back to a draft, others don't see it any more: publishing it is a new use again.
+        await f.dashboards.returnToDraft('alice', id, { baseVersion: 4 });
+        expect(await codes(f.dashboards.publish('alice', id))).toEqual(['metric_archived']);
+    });
+
+    it('writes nothing when the metric changed after the checks', async () => {
+        const f = await fixture();
+        await published(f, flow(f.sales));
+        const other = await f.dashboards.publish('alice', (await create(f, plain(f.sales))).dashboard.id);
+        const draft = await create(f, sales());
+        const archive = () => f.service.archive('alice', 'gross_sales', { baseRevision: 2 });
+        meanwhile(f, archive);
+        expect(await codes(f.dashboards.publish('alice', draft.dashboard.id))).toEqual(['metric_archived']);
+        expect(await now(f, draft)).toMatchObject({ status: 'draft', version: 1 });
+        await f.service.archive('alice', 'gross_sales', { baseRevision: 3 }, false);
+        meanwhile(f, () => f.service.archive('alice', 'gross_sales', { baseRevision: 4 }));
+        expect(await codes(update(f, other, sales()))).toEqual(['metric_archived']);
+        expect(await now(f, other)).toMatchObject({ version: 2, definition: plain(f.sales) });
+    });
+
+    it('writes nothing when a unit changed after the checks, a ratio’s part’s too', async () => {
+        const f = await fixture();
+        await published(f, flow(f.sales));
+        await published(f, refunds(f.ledger));
+        await published(f, rate());
+        const other = await f.dashboards.publish('alice', (await create(f, plain(f.sales))).dashboard.id);
+        let changes = 0;
+        const declare = (currency: string) =>
+            f.declare(
+                f.ledger,
+                'amount_cents',
+                { kind: 'currency', settings: { currency, minorUnits: true } },
+                ++changes,
+            );
+        for (const metric of ['refunds', 'refund_rate']) {
+            const draft = await create(f, over(metric));
+            for (const work of [
+                () => f.dashboards.publish('alice', draft.dashboard.id),
+                () => update(f, other, over(metric)),
+            ]) {
+                meanwhile(f, () => declare('EUR'));
+                expect(await codes(work()), metric).toEqual(['metric_unit_changed']);
+                await declare('USD');
+            }
+            expect(await now(f, draft)).toMatchObject({ status: 'draft', version: 1 });
+        }
+        expect(await now(f, other)).toMatchObject({ version: 2, definition: plain(f.sales) });
+        // One that others see already stays as it is, and says so itself.
+        const seen = await f.dashboards.publish('alice', (await create(f, over('refunds'))).dashboard.id);
+        meanwhile(f, () => declare('EUR'));
+        expect((await update(f, seen, { ...over('refunds'), title: 'Renamed' })).dashboard.version).toBe(3);
+    });
+
+    it('answers a conflict when the dashboard was saved after the checks', async () => {
+        const f = await fixture();
+        await published(f, flow(f.sales));
+        const draft = await create(f, sales());
+        meanwhile(f, () => update(f, draft, { ...sales(), title: 'Theirs' }));
+        await expect(f.dashboards.publish('alice', draft.dashboard.id)).rejects.toMatchObject({
+            code: 'dashboards.conflict',
+            extra: { current: { title: 'Theirs', status: 'draft', version: 2 } },
+        });
+    });
+
+    describe('with drafts of metrics', () => {
+        /** A draft dashboard over a draft ratio, whose one part is a draft too and the other is published. */
+        const drafted = async () => {
+            const f = await fixture();
+            await published(f, flow(f.sales));
+            await make(f, refunds(f.ledger));
+            await make(f, rate());
+            const draft = await create(f, over('refund_rate'));
+            const { id } = draft.dashboard;
+            const review = () => f.dashboards.review('alice', id);
+            const publish = (reviewed: string) =>
+                f.dashboards.publish('alice', id, { baseVersion: 1, review: reviewed });
+            const statuses = async () => [
+                (await now(f, draft)).status,
+                ...(await Promise.all(
+                    ['refund_rate', 'refunds'].map(async (name) => (await f.service.read('alice', name)).metric.status),
+                )),
+            ];
+            return { f, draft, id, review, publish, statuses };
+        };
+        const all = (status: string) => [status, status, status];
+
+        it('shows what goes live, then publishes it all together, once', async () => {
+            const { f, id, review, publish, statuses } = await drafted();
+            const seen = await review();
+            const part = (metric: string, label: string, more: object = {}) =>
+                expect.objectContaining({
+                    metric,
+                    version: 1,
+                    label,
+                    meaning: expect.any(String),
+                    ownerUserId: 'alice',
+                    ...more,
+                });
+            expect(seen).toMatchObject({
+                ...{ version: 1, spaceId: null, checks: [], mustPass: [] },
+                audience: { people: 1 },
+                metrics: [
+                    {
+                        ...{ metric: 'refund_rate', draft: true, unit: { unit: 'percent' } },
+                        parts: [part('refunds', 'Refunds', { draft: true }), part('gross_sales', 'Gross sales')],
+                    },
+                ],
+            });
+            expect(seen).not.toHaveProperty('problems');
+            expect(seen.metrics![0]!.parts![1]).not.toHaveProperty('draft');
+            // Which version a name means is never told.
+            for (const { versionId } of f.ids() as Array<{ versionId: string }>) {
+                expect(JSON.stringify(seen)).not.toContain(versionId);
+            }
+            expect(await review()).toEqual({ ...seen, audience: expect.anything() });
+            const done = await publish(seen.review);
+            expect(done.dashboard).toMatchObject({ status: 'published', version: 2 });
+            expect(await statuses()).toEqual(all('published'));
+            // Pressed again, or without the answer to the first: as it is.
+            expect((await publish(seen.review)).dashboard).toMatchObject({ status: 'published', version: 2 });
+            expect((await f.dashboards.versions('alice', id)).versions).toHaveLength(2);
+        });
+
+        it('answers both of two presses at once as published', async () => {
+            const { review, publish, statuses } = await drafted();
+            const { review: seen } = await review();
+            const both = await Promise.all([publish(seen), publish(seen)]);
+            expect(both.map(({ dashboard: d }) => [d.status, d.version])).toEqual([
+                ['published', 2],
+                ['published', 2],
+            ]);
+            expect(await statuses()).toEqual(all('published'));
+        });
+
+        const reword = (f: World) =>
+            f.service.save('alice', 'refunds', {
+                version: 1,
+                baseRevision: 1,
+                definition: { ...refunds(f.ledger), label: 'Money back' },
+            });
+        const euros = (f: World) =>
+            f.declare(
+                f.ledger,
+                'amount_cents',
+                { kind: 'currency', settings: { currency: 'EUR', minorUnits: true } },
+                1,
+            );
+
+        it.each([
+            ['a draft', reword],
+            [
+                'the wording of a published part',
+                async (f: World) =>
+                    f.service.save('alice', 'gross_sales', {
+                        version: 1,
+                        baseRevision: 2,
+                        definition: { ...flow(f.sales), meaning: 'All that came in.' },
+                    }),
+            ],
+        ])('publishes nothing when %s changed since the review, before or after the checks', async (_, change) => {
+            for (const late of [false, true]) {
+                const { f, review, publish, statuses } = await drafted();
+                const seen = await review();
+                if (late) {
+                    meanwhile(f, () => change(f));
+                } else {
+                    await change(f);
+                }
+                await expect(publish(seen.review), String(late)).rejects.toMatchObject({
+                    status: 409,
+                    code: 'dashboards.review_changed',
+                });
+                expect(await statuses()).toEqual(all('draft'));
+                // Looked at again, it goes live as it is now.
+                const again = await review();
+                expect(again.review).not.toBe(seen.review);
+                await publish(again.review);
+                expect(await statuses()).toEqual(all('published'));
+            }
+        });
+
+        it('publishes nothing when a unit changed, and says so in the review', async () => {
+            for (const late of [false, true]) {
+                const { f, review, publish, statuses } = await drafted();
+                const seen = await review();
+                if (late) {
+                    meanwhile(f, () => euros(f));
+                } else {
+                    await euros(f);
+                }
+                await expect(publish(seen.review)).rejects.toMatchObject({
+                    code: expect.stringMatching(/^dashboards\./),
+                });
+                expect(await statuses()).toEqual(all('draft'));
+                expect((await review()).problems).toMatchObject([
+                    { code: expect.any(String), path: expect.stringMatching(/^\$\.metrics\.refund/) },
+                ]);
+            }
+        });
+
+        /** Something that happens while Erden checks, once, and what Erden then says. */
+        const whileChecked = (f: World, work: () => Promise<unknown>, answer: MetricsAnswer = { status: 'passed' }) => {
+            f.erden.metrics = async () => {
+                f.erden.metrics = async () => ({ status: 'passed' });
+                await work();
+                return answer;
+            };
+        };
+
+        it('publishes nothing for someone who lost the Space while Erden checked', async () => {
+            const f = await fixture();
+            await make(f, flow(f.sales));
+            const { dashboard: d } = await f.dashboards.create('alice', { definition: sales(), spaceId: 'team' });
+            const { review: seen } = await f.dashboards.review('alice', d.id);
+            whileChecked(f, async () => void f.editors.delete('alice'));
+            await expect(f.dashboards.publish('alice', d.id, { review: seen })).rejects.toMatchObject({
+                code: expect.stringMatching(/^dashboards\.(forbidden|not_found)$/),
+            });
+            f.editors.add('alice');
+            expect((await f.dashboards.read('alice', d.id)).answer.dashboard.status).toBe('draft');
+            expect((await f.service.read('alice', 'gross_sales')).metric.status).toBe('draft');
+        });
+
+        it('says that a draft changed while Erden checked it', async () => {
+            const { f, review, publish, statuses } = await drafted();
+            const seen = await review();
+            whileChecked(f, () => reword(f));
+            await expect(publish(seen.review)).rejects.toMatchObject({ code: 'dashboards.review_changed' });
+            expect(await statuses()).toEqual(all('draft'));
+        });
+
+        it('answers as published when another press got there first, whatever Erden says of this one', async () => {
+            for (const answer of [
+                { status: 'busy' },
+                { status: 'failed', problems: [{ metric: 'refunds', path: '$', code: 'erden_x', message: 'Not so.' }] },
+            ] as MetricsAnswer[]) {
+                const { f, review, publish, statuses } = await drafted();
+                const seen = await review();
+                whileChecked(f, () => publish(seen.review), answer);
+                expect((await publish(seen.review)).dashboard).toMatchObject({ status: 'published', version: 2 });
+                expect(await statuses()).toEqual(all('published'));
+            }
+        });
+
+        it('takes the metrics back when the dashboard can’t be written', async () => {
+            const { f, draft, review, publish, statuses } = await drafted();
+            const seen = await review();
+            meanwhile(f, () => update(f, draft, { ...over('refund_rate'), title: 'Theirs' }));
+            await expect(publish(seen.review)).rejects.toMatchObject({
+                code: 'dashboards.conflict',
+                extra: { current: { title: 'Theirs', status: 'draft' } },
+            });
+            expect(await statuses()).toEqual(all('draft'));
+            f.db.exec(
+                "CREATE TRIGGER broken BEFORE UPDATE ON dashboards BEGIN SELECT RAISE(ABORT, 'disk trouble'); END",
+            );
+            const now = await review();
+            await expect(f.dashboards.publish('alice', draft.dashboard.id, { review: now.review })).rejects.toThrow();
+            f.db.exec('DROP TRIGGER broken');
+            expect(await statuses()).toEqual(all('draft'));
+        });
+
+        it('publishes nothing that Erden refuses or is too busy to check', async () => {
+            const { f, review, publish, statuses } = await drafted();
+            const seen = await review();
+            f.erden.metrics = async () => ({ status: 'busy' });
+            await expect(publish(seen.review)).rejects.toMatchObject({ status: 409, code: 'dashboards.check_again' });
+            f.erden.metrics = async () => ({
+                status: 'failed',
+                problems: [{ metric: 'refunds', path: '$.value', code: 'erden_x', message: 'Not so.' }],
+            });
+            expect(await refused(publish(seen.review))).toMatchObject([
+                { path: '$.metrics.refunds', message: 'Not so.' },
+            ]);
+            expect(await statuses()).toEqual(all('draft'));
+            // Without Erden, Socio's own checks stand.
+            delete f.erden.metrics;
+            await publish(seen.review);
+            expect(await statuses()).toEqual(all('published'));
+        });
+
+        it('says which newer version there is, and what stops it', async () => {
+            const { f, made } = await live();
+            await f.service.save('alice', 'gross_sales', {
+                version: 1,
+                baseRevision: 2,
+                definition: flow(f.sales, 'gross_sales', { exclude: undefined }),
+            });
+            const draft = await create(f, sales());
+            const before = await f.dashboards.review('alice', draft.dashboard.id);
+            expect(before.metrics![0]).not.toHaveProperty('newer');
+            meanwhile(f, () => f.service.publish('alice', 'gross_sales', { version: 2, baseRevision: 3 }));
+            await expect(
+                f.dashboards.publish('alice', draft.dashboard.id, { review: before.review }),
+            ).rejects.toMatchObject({ code: 'dashboards.review_changed' });
+            const seen = await f.dashboards.review('alice', draft.dashboard.id);
+            expect(seen.metrics).toMatchObject([{ version: 1, newer: 2 }]);
+            expect(seen).not.toHaveProperty('problems');
+            await f.dashboards.publish('alice', draft.dashboard.id, { review: seen.review });
+            await f.service.archive('alice', 'gross_sales', { baseRevision: 4 });
+            const other = await now(f, made);
+            await f.dashboards.returnToDraft('alice', other.id, { baseVersion: other.version });
+            expect((await f.dashboards.review('alice', other.id)).problems).toMatchObject([
+                { code: 'metric_archived' },
+            ]);
+            f.editors.delete('bob');
+            await expect(f.dashboards.review('bob', other.id)).rejects.toMatchObject({ status: 404 });
+        });
     });
 });
 
@@ -773,7 +1198,7 @@ it('never lets the plain form of a level be saved as a count', async () => {
     expect((await refused(create(f, (await shown(f, saved)).definition))).length).toBeGreaterThan(0);
 });
 
-it('tells who can’t read a metric’s data which table that is, as for any block, and says what it means', async () => {
+it('draws the metrics whose data someone reads, and says what the others mean', async () => {
     const f = await fixture();
     await published(f, flow(f.ledger));
     await published(f, refunds(f.sales));
@@ -810,19 +1235,19 @@ it('tells who can’t read a metric’s data which table that is, as for any blo
         refunds: { reads: true },
         refund_rate: { reads: false },
     });
-    // The ledger's own name among the sources, though both datasets have a table called that.
+    // The table he reads is named; the other isn't.
     const { sources } = read.definition as { sources: Record<string, { dataset: string }> };
-    const [ledger] = Object.entries(sources).find(([, { dataset }]) => dataset === f.ledger)!;
+    expect(Object.values(sources).map(({ dataset }) => dataset)).toEqual([f.sales, 'hidden']);
     const { blocks } = await f.dashboards.run('bob', id, {});
     expect(blocks).toMatchObject({
-        theirs: { status: 'no_access', source: ledger },
-        rate: { status: 'no_access', source: ledger },
+        theirs: { status: 'no_access', source: 'Gross sales' },
+        rate: { status: 'no_access', source: 'Refund rate' },
         ours: { status: 'ok' },
         count: { status: 'ok' },
     });
 });
 
-it('names to a socio the table it doesn’t reach, though its person does', async () => {
+it('gives a socio no figure over a table it doesn’t reach, though its person does', async () => {
     const f = await fixture();
     await published(f, flow(f.ledger));
     await published(f, refunds(f.sales));
@@ -832,10 +1257,8 @@ it('names to a socio the table it doesn’t reach, though its person does', asyn
         { metrics: { refund_rate: { version: 1 } } },
     );
     const saved = await create(f, definition);
-    const { sources } = (await shown(f, saved)).definition as { sources: Record<string, { dataset: string }> };
-    const [ledger] = Object.entries(sources).find(([, { dataset }]) => dataset === f.ledger)!;
     const { blocks } = await f.dashboards.run(f.socio, saved.dashboard.id, {});
-    expect(blocks.rate).toEqual({ status: 'no_access', source: ledger });
+    expect(blocks.rate).toEqual({ status: 'no_access', source: 'Refund rate' });
 });
 
 it('still draws the rest when a metric is gone, and says which one', async () => {
@@ -922,6 +1345,10 @@ it('tells the owner and admins which of its metrics aren’t recorded any more, 
     expect(await bobs()).not.toHaveProperty('unrecorded');
     f.admins.add('bob');
     expect((await bobs()).unrecorded).toEqual(told);
+    // That it is a level, and why it stopped, says something of data an admin can't read.
+    await f.share(f.sales, false);
+    expect(await bobs()).not.toHaveProperty('unrecorded');
+    expect((await shown(f, saved)).metrics!.unrecorded).toEqual(told);
     f.flag.on = false;
     expect(await shown(f, saved)).not.toHaveProperty('metrics');
 });
@@ -1040,6 +1467,346 @@ it('keeps every period of what a row opens to when one of its metrics counts on 
             ]);
         }
     }
+});
+
+describe('someone who can open it but not read its metrics’ data', () => {
+    /** The words of the two metrics' definitions, and of the data under them. */
+    const secrets = (f: World) => [f.ledger, 'payments', 'amount_cents', 'is_test', 'paid_on', 'Test orders', 'USD'];
+    const both = dashboard(
+        {
+            refunds: tiles({ ...month, metric: 'refunds' }, 'refunds'),
+            rate: tiles({ ...month, metric: 'refund_rate' }, 'refund_rate'),
+        },
+        { metrics: { refunds: { version: 1 }, refund_rate: { version: 1 } } },
+    );
+    const world = async () => {
+        const f = await fixture();
+        await published(f, flow(f.sales));
+        await published(f, refunds(f.ledger));
+        await published(f, rate());
+        const saved = await create(f, both);
+        goLive(f, saved);
+        return { ...f, id: saved.dashboard.id };
+    };
+
+    it('gets none of the controls that only such blocks use, nor their values, and neither does an agent', async () => {
+        const f = await world();
+        const choice = (name: string) => ({
+            ...{ name, label: `The ${name}`, kind: 'choice', default: `${name}_code` },
+            choices: [
+                { value: `${name}_code`, label: 'West' },
+                { value: `${name}_code_2`, label: 'East' },
+            ],
+        });
+        const filter = (name: string) => ({ field: 'region', op: 'is', value: { $param: name } });
+        const window = { $param: 'dates' };
+        const definition = {
+            ...both,
+            parameters: [
+                choice('area'),
+                choice('unit'),
+                { name: 'dates', label: 'Dates', kind: 'window', default: 'previous_month' },
+                { name: 'between', label: 'Paid', kind: 'date_range', default: ['2025-01-01', '2025-01-31'] },
+            ],
+            blocks: {
+                refunds: tiles({ window, metric: 'refunds', filter: filter('area') }, 'refunds'),
+                trend: {
+                    ...{
+                        type: 'bar',
+                        title: 'Trend',
+                        x: 'date',
+                        xLabel: 'Day',
+                        series: [{ column: 'refunds', label: 'Refunds' }],
+                    },
+                    query: { window, metric: 'refunds', bucket: 'day', filter: filter('unit') },
+                },
+                rate: tiles(
+                    {
+                        ...{ window, metric: 'refund_rate' },
+                        filter: { field: 'paid_on', op: 'between', value: { $param: 'between' } },
+                    },
+                    'refund_rate',
+                ),
+            },
+            layout: { rows: [{ blocks: ['refunds', 'trend', 'rate'] }] },
+        };
+        f.db.prepare('UPDATE dashboards SET definition=? WHERE id=?').run(JSON.stringify(definition), f.id);
+        f.editors.delete('bob');
+        const names = (one: unknown) => (one as typeof definition).parameters.map(({ name }) => name);
+        const { answer } = await f.dashboards.read('bob', f.id);
+        const seen = await f.dashboards.shown('bob', answer.dashboard, false);
+        const whole = await f.dashboards.shown('bob', answer.dashboard, true);
+        const written = await f.dashboards.written('bob', answer.dashboard);
+        for (const form of [seen.definition, whole.definition, written]) {
+            expect(names(form)).toEqual(['dates', 'between']);
+        }
+        const drawn = readDashboardDefinition(seen.definition)!;
+        expect(Object.values(drawn.blocks).map(({ type }) => type)).toEqual(['tiles', 'bar', 'tiles']);
+        const run = await f.dashboards.run('bob', f.id, { params: { area: 'area_code' } });
+        expect(run.params).toEqual({ dates: 'previous_month', between: ['2025-01-01', '2025-01-31'] });
+        const state = await f.dashboards.saveState('bob', f.id, { params: { area: 'area_code' } });
+        expect(JSON.stringify([seen, whole, written, run, state])).not.toMatch(/_code|The (area|unit)|West/);
+        // Its author has them all.
+        const own = (await f.dashboards.read('alice', f.id)).answer.dashboard;
+        expect(names((await f.dashboards.shown('alice', own, false)).definition)).toHaveLength(4);
+        expect(Object.keys((await f.dashboards.run('alice', f.id, {})).params)).toHaveLength(4);
+    });
+
+    it('gets no more of it when this server can’t read its form, as after going back to an older one', async () => {
+        const f = await world();
+        f.editors.delete('bob');
+        const filter = { field: 'region', op: 'is', value: 'internal_west_code' };
+        const query = { window: { $param: 'dates' }, metric: 'refunds', filter, groupBy: ['region'] };
+        const stored = {
+            ...both,
+            more: { about: query },
+            parameters: [{ name: 'dates', label: 'Dates', kind: 'window', default: 'previous_month' }],
+            blocks: {
+                ...both.blocks,
+                refunds: { ...tiles(query, 'refunds'), newer: { than: 'this' } },
+                later: { type: 'later', title: 'Later', query },
+                nested: { type: 'later', title: 'Nested', parts: [{ of: query }] },
+            },
+        };
+        f.db.prepare('UPDATE dashboards SET definition=? WHERE id=?').run(JSON.stringify(stored), f.id);
+        const { dashboard: it } = (await f.dashboards.read('bob', f.id)).answer;
+        const told = [
+            await f.dashboards.shown('bob', it, false),
+            await f.dashboards.shown('bob', it, true),
+            await f.dashboards.written('bob', it),
+            await f.dashboards.run('bob', f.id, {}).catch((error: unknown) => String(error)),
+        ];
+        expect(JSON.stringify(told)).not.toMatch(/internal_west_code|region/);
+        const seen = told[0] as DashboardResponse['dashboard'];
+        expect(seen.locked).toEqual(['refunds', 'rate', 'later', 'nested']);
+        expect(Object.values(readDashboardDefinition(seen.definition)!.blocks).map(({ title }) => title)).toEqual([
+            ...['Sales', 'Sales', 'Later', 'Nested'],
+        ]);
+        expect(seen.definition).not.toHaveProperty('metrics');
+        // Its dates are the page's.
+        expect(seen.definition).toMatchObject({ parameters: [{ name: 'dates' }] });
+        expect(seen.definition).not.toHaveProperty('more');
+        // Its author gets it as it was saved.
+        const own = (await f.dashboards.read('alice', f.id)).answer.dashboard;
+        expect((await f.dashboards.shown('alice', own, true)).definition).toEqual(stored);
+    });
+
+    it('gets what each means, whose it is and which version, and nothing of how or over what it is worked out', async () => {
+        const f = await world();
+        const { answer } = await f.dashboards.read('bob', f.id);
+        const seen = await f.dashboards.shown('bob', answer.dashboard, false);
+        const words = { version: 1, meaning: 'Payments received.', ownerUserId: 'alice' };
+        expect(seen.metrics!.names).toEqual({
+            refunds: { ...words, label: 'Refunds', reads: false },
+            refund_rate: {
+                ...{ ...words, label: 'Refund rate', meaning: 'Refunds as a share of gross sales.', reads: false },
+                parts: [
+                    { ...words, metric: 'refunds', label: 'Refunds' },
+                    { ...words, metric: 'gross_sales', label: 'Gross sales' },
+                ],
+            },
+        });
+        // Every client still draws it: one table that says nothing, for them all.
+        const { sources } = readDashboardDefinition(seen.definition)!;
+        expect(Object.values(sources)).toEqual([{ dataset: 'hidden', table: 'hidden' }]);
+        const run = await f.dashboards.run('bob', f.id, {});
+        expect(run.blocks).toEqual({
+            refunds: { status: 'no_access', source: 'Refunds' },
+            rate: { status: 'no_access', source: 'Refund rate' },
+        });
+        const explained = [];
+        for (const [block, metric] of [
+            ['refunds', 'refunds'],
+            ['rate', 'refund_rate'],
+        ] as const) {
+            explained.push(await f.dashboards.explain('bob', f.id, { block, metric }));
+            explained.push(await f.dashboards.explainRows('bob', f.id, { block, metric }));
+        }
+        expect(explained[0]).toEqual({
+            ...{ schema: 1, version: 1, answer: { status: 'no_access', source: 'Refunds' } },
+            metric: { ...words, metric: 'refunds', label: 'Refunds' },
+        });
+        // The rows, asked for by themselves, of either part: the refusal and nothing else.
+        for (const read of [0, 1] as const) {
+            expect(await f.dashboards.explainRows('bob', f.id, { block: 'rate', metric: 'refund_rate', read })).toEqual(
+                { schema: 1, version: 1, answer: { status: 'no_access', source: 'Refund rate' } },
+            );
+        }
+        const told = JSON.stringify([seen, run, explained, await f.dashboards.versions('bob', f.id)]);
+        for (const word of secrets(f)) {
+            expect(told, word).not.toContain(word);
+        }
+        // Whoever reads the data still gets it all.
+        const alices = await f.dashboards.shown(
+            'alice',
+            (await f.dashboards.read('alice', f.id)).answer.dashboard,
+            false,
+        );
+        expect(alices.metrics!.names.refunds).toMatchObject({ reads: true, unit: { currency: 'USD' } });
+        expect(JSON.stringify(alices.definition)).toContain(f.ledger);
+    });
+
+    it('isn’t told how the dashboard narrows and splits such a metric either, unless they may change it', async () => {
+        const f = await world();
+        const west = { field: 'region', op: 'is', value: 'West' };
+        const table = (metric: string) => ({
+            type: 'table',
+            title: 'By place',
+            query: {
+                metric,
+                window: 'this_month',
+                groupBy: ['region'],
+                filter: west,
+                sort: [{ field: 'region', dir: 'asc' }],
+            },
+            label: { column: 'region', label: 'Place' },
+            columns: [{ column: metric }],
+            detail: {
+                query: { metric, window: 'this_month', groupBy: ['region'], filter: west },
+                label: { column: 'region', label: 'Place' },
+            },
+        });
+        const chart = {
+            ...{ type: 'bar', title: 'In a chart', x: 'region', xLabel: 'Place' },
+            query: { metric: 'refunds', window: 'this_month', groupBy: ['region'], filter: west },
+            series: [{ column: 'refunds' }],
+        };
+        const { query: _, detail: _d, ...borrowed } = table('refunds');
+        const saved = await create(
+            f,
+            dashboard(
+                {
+                    theirs: table('refunds'),
+                    chart,
+                    // Another block's figures, whose columns it names itself.
+                    same: { ...borrowed, query: { block: 'theirs' } },
+                    ours: table('gross_sales'),
+                },
+                { metrics: { refunds: { version: 1 }, gross_sales: { version: 1 } } },
+            ),
+        );
+        goLive(f, saved);
+        const { id } = saved.dashboard;
+        const seen = async (who: string, whole: boolean) => {
+            const { answer } = await f.dashboards.read(who, id);
+            const { definition } = await f.dashboards.shown(who, answer.dashboard, whole);
+            return (definition as { blocks: Record<string, unknown> }).blocks;
+        };
+        const agents = async (who: string) => {
+            const reads = dataReads({ specs: f.specs, dashboards: f.dashboards });
+            const answer = await reads.readDashboard({ kind: 'user', userId: who, agent: true }, id);
+            return (answer as { definition: { blocks: Record<string, unknown> } }).definition.blocks;
+        };
+        f.editors.delete('bob');
+        for (const blocks of [await seen('bob', false), await seen('bob', true), await agents('bob')]) {
+            const { ours, ...locked } = blocks;
+            expect(JSON.stringify(locked)).not.toMatch(/region|West/);
+            expect(locked).toMatchObject({
+                chart: { x: 'split_1', xLabel: 'Place' },
+                same: { label: { column: 'split_1', label: 'Place' } },
+            });
+            // Still a block every client can draw, with its author's own words.
+            expect(blocks.theirs).toMatchObject({
+                title: 'By place',
+                label: { column: 'split_1', label: 'Place' },
+                detail: { label: { column: 'split_1' } },
+            });
+            // What he reads the data of is as it was.
+            expect(ours).toMatchObject({ label: { column: 'region' }, query: { filter: west } });
+        }
+        expect(
+            readDashboardDefinition(
+                (await f.dashboards.shown('bob', (await f.dashboards.read('bob', id)).answer.dashboard, false))
+                    .definition,
+            )!.blocks.theirs,
+        ).toMatchObject({ type: 'table' });
+        // Whoever may change it gets it as it was saved: saving less would lose the rest.
+        f.editors.add('bob');
+        expect((await seen('bob', true)).theirs).toEqual(table('refunds'));
+        expect((await agents('bob')).theirs).toEqual(table('refunds'));
+        expect(JSON.stringify((await seen('bob', false)).theirs)).not.toMatch(/region|West/);
+    });
+
+    it('sees a metric through a dashboard only while it is published, there, and theirs to open', async () => {
+        const f = await world();
+        const { versionId } = (f.ids() as Array<{ metric: string; versionId: string }>).find(
+            ({ metric }) => metric === 'refunds',
+        )!;
+        const shows = (who: string | DataReader = 'bob') => f.dashboards.shows(who, versionId);
+        expect([await shows(), await shows('alice')]).toEqual([true, true]);
+        expect(await f.dashboards.shows('bob', 'another')).toBe(false);
+        // Without metrics the dashboard isn't there.
+        f.flag.without = ['bob'];
+        expect([await shows(), await shows('alice')]).toEqual([false, true]);
+        f.flag.without = [];
+        // A socio outside a chat reaches no Space's dashboards.
+        expect(await shows(f.socio as DataReader)).toBe(false);
+        const set = (column: string, value: unknown) =>
+            f.db.prepare(`UPDATE dashboards SET ${column} = ? WHERE id = ?`).run(value as string, f.id);
+        set('status', 'draft');
+        expect([await shows(), await shows('alice')]).toEqual([false, false]);
+        set('status', 'published');
+        set('deletedAt', 5);
+        expect(await shows('alice')).toBe(false);
+    });
+});
+
+it('finds the person’s draft dashboards a discarded metric was in, through a ratio too', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    await make(f, refunds(f.sales));
+    await make(f, rate());
+    const named = (title: string, metric: string) => ({
+        ...dashboard({ one: tiles({ ...month, metric }, metric) }, { metrics: { [metric]: { version: 1 } } }),
+        title,
+    });
+    const [ratio, direct, other] = [
+        await create(f, named('Rates', 'refund_rate')),
+        await create(f, named('Money back', 'refunds')),
+        await create(f, named('Sales', 'gross_sales')),
+    ].map(({ dashboard: d }) => d);
+    const gone = await f.service.discard('alice', 'refunds', { version: 1, baseRevision: 1 });
+    expect(gone).toMatchObject({
+        usedBy: ['refund_rate'],
+        dashboards: [
+            { id: direct!.id, title: 'Money back' },
+            { id: ratio!.id, title: 'Rates' },
+        ],
+    });
+    // They still open, and say it is gone; the other one is as it was.
+    const names = async (id: string) =>
+        (await f.dashboards.shown('alice', (await f.dashboards.read('alice', id)).answer.dashboard, false)).metrics!
+            .names;
+    expect(await names(direct!.id)).toEqual({ refunds: { version: 1, gone: true } });
+    expect(await names(ratio!.id)).toEqual({ refund_rate: { version: 1, gone: true } });
+    expect(await names(other!.id)).toMatchObject({ gross_sales: { reads: true } });
+    // Told only to who sees them, of drafts, and with metrics.
+    const ids = (f.ids() as Array<{ versionId: string }>).map(({ versionId }) => versionId);
+    expect(await f.dashboards.draftsOver('alice', ids)).toHaveLength(3);
+    expect(await f.dashboards.draftsOver('bob', ids)).toEqual([]);
+    goLive(f, { dashboard: other } as DashboardResponse);
+    expect((await f.dashboards.draftsOver('alice', ids)).map(({ title }) => title)).toEqual(['Money back', 'Rates']);
+    f.flag.without = ['alice'];
+    expect(await f.dashboards.draftsOver('alice', ids)).toEqual([]);
+});
+
+it('finds one over a ratio whose other part the person can’t read any more', async () => {
+    const f = await fixture();
+    await f.share(f.ledger);
+    await published(f, flow(f.sales));
+    await make(f, refunds(f.ledger), 'bob');
+    await make(f, rate(), 'bob');
+    const definition = dashboard(
+        { one: tiles({ ...month, metric: 'refund_rate' }, 'refund_rate') },
+        { metrics: { refund_rate: { version: 1 } } },
+    );
+    const { dashboard: mine } = await f.dashboards.create('bob', { definition });
+    await f.share(f.sales, false);
+    // The ratio isn't named, since he doesn't see it now; his dashboard he does.
+    expect(await f.service.discard('bob', 'refunds', { version: 1, baseRevision: 1 })).toMatchObject({
+        usedBy: [],
+        dashboards: [{ id: mine.id, title: 'Acme' }],
+    });
 });
 
 describe('who sees one', () => {

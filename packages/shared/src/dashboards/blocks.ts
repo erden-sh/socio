@@ -6,7 +6,7 @@ import type { BucketCut, SpecCell, SpecColumn, SpecResult, SpecRow } from '../da
  * changes, chart series and check states the same way.
  */
 import { isChecked } from '../dataset-views/format.js';
-import { dateTimeFormat, numberFormat } from '../locale.js';
+import { dateTimeFormat, numberFormat, daysText } from '../locale.js';
 
 import { recordedDay, sampledOn, usesDay } from './recorded-notes.js';
 
@@ -180,11 +180,7 @@ export function formatExact(value: SpecCell, column: FigureColumn | undefined): 
 }
 
 /** Days as text: "Sep 30 – Dec 28, 2026". */
-export const formatDays = (from: string, to: string) =>
-    dateTimeFormat({ dateStyle: 'medium', timeZone: 'UTC' }).formatRange(
-        Date.parse(`${from.slice(0, 10)}T00:00:00Z`),
-        Date.parse(`${to.slice(0, 10)}T00:00:00Z`),
-    );
+export const formatDays = daysText;
 
 /** A fresh check's date, or date and time, as text: the day and time written in it, whatever the reader's zone. */
 export function formatMoment(value: string) {

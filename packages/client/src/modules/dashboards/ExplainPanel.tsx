@@ -3,7 +3,11 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import { BlockState, type ExplainAsked } from '@socio/plugin-ui/blocks';
-import type { DashboardMetricInfo, DashboardMetricsInfo } from '@socio/shared/dashboards/api';
+import {
+    DASHBOARD_DATED_LEVELS,
+    type DashboardMetricInfo,
+    type DashboardMetricsInfo,
+} from '@socio/shared/dashboards/api';
 import {
     figure as figureOf,
     formatDays,
@@ -25,6 +29,7 @@ import { useInlinedOrOnDemand } from '../../i18n/on-demand';
 import { api, ApiError } from '../../lib/api';
 import { usePeopleNames } from '../dataspace/views/people';
 
+import { RecordedFigure, RecordedPart, useNotRecorded } from './ExplainRecorded';
 import { ExplainRows, isRowGone, type RowsAsked } from './ExplainRows';
 import './explain.css';
 
@@ -160,7 +165,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
             params: JSON.parse(settings) as ParamValues,
         };
         api<DashboardExplainResponse>(
-            `/dashboards/${encodeURIComponent(dashboardId)}/explain`,
+            `/dashboards/${encodeURIComponent(dashboardId)}/explain?${DASHBOARD_DATED_LEVELS}`,
             'POST',
             body,
             ended.signal,
@@ -204,7 +209,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
 
     // The page knows the words already: they are there while the figure is worked out.
     const known = props.info.names[metric];
-    const words: Pick<DashboardMetricInfo, 'label' | 'meaning' | 'unit' | 'ownerUserId'> | undefined =
+    const words: Pick<DashboardMetricInfo, 'version' | 'label' | 'meaning' | 'unit' | 'ownerUserId'> | undefined =
         (answer && 'response' in answer ? answer.response.metric : undefined) ??
         (known && !('gone' in known) ? known : undefined);
     const owner = words?.ownerUserId;
@@ -222,7 +227,8 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
             again();
         }
     };
-    const basis = words?.unit.unit === 'money' ? words.unit.basis : undefined;
+    const unit = words?.unit ?? { unit: 'number' as const };
+    const basis = unit.unit === 'money' ? unit.basis : undefined;
     return (
         <div className="explain">
             <SheetHeader className="p-0 pr-10">
@@ -283,28 +289,32 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                     <div className="explain-no-access">
                         <p>
                             <LockKeyhole aria-hidden="true" />
-                            {t('dashboards:explain.no-access', { source: result.source })}
+                            {ownerName
+                                ? t('dashboards:explain.no-data-owner', { name: ownerName })
+                                : t('dashboards:explain.no-data')}
                         </p>
-                        {ownerName && <p>{t('dashboards:explain.ask-owner', { name: ownerName })}</p>}
                     </div>
                 ) : (
                     result &&
                     words && (
                         <Figure
                             figure={result}
-                            unit={words.unit}
+                            unit={unit}
                             changed={answer.changed}
-                            shownToo={same(props.shown(block, metric, row), figureOf(result.value), words.unit)}
+                            shownToo={same(props.shown(block, metric, row), figureOf(result.value), unit)}
                         />
                     )
                 )}
             </div>
             {words?.meaning && <p>{words.meaning}</p>}
+            {result?.status === 'no_access' && words && (
+                <Outline version={words.version} parts={known && !('gone' in known) ? known.parts : undefined} />
+            )}
             {result?.status === 'ok' && words ? (
                 <Details
                     figure={result}
                     label={words.label}
-                    unit={words.unit}
+                    unit={unit}
                     owner={ownerName}
                     ownerUserId={words.ownerUserId}
                     asked={{
@@ -329,6 +339,33 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
     );
 }
 
+/** What someone who can't read the data sees of its definition: the version, and of a ratio what it divides. */
+function Outline({ version, parts = [] }: Pick<DashboardMetricInfo, 'version' | 'parts'>) {
+    const { t } = useTranslation(['dashboards']);
+    const people = usePeopleNames([...new Set(parts.map((part) => part.ownerUserId))], {});
+    return (
+        <>
+            <dl>
+                <Row label={t('dashboards:explain.version')}>{version}</Row>
+            </dl>
+            {parts.map((part, i) => {
+                const owner = people[part.ownerUserId]?.name;
+                return (
+                    // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
+                    <section key={i} aria-label={part.label}>
+                        <h3>{i ? t('dashboards:explain.divided-by', { label: part.label }) : part.label}</h3>
+                        {part.meaning && <p>{part.meaning}</p>}
+                        <dl>
+                            {owner && <Row label={t('dashboards:explain.owner')}>{owner}</Row>}
+                            <Row label={t('dashboards:explain.version')}>{part.version}</Row>
+                        </dl>
+                    </section>
+                );
+            })}
+        </>
+    );
+}
+
 /** The figure as its block shows it, the days it is of, and what it lacks. */
 function Figure({
     figure,
@@ -345,13 +382,14 @@ function Figure({
 }) {
     const { t } = useTranslation(['dashboards']);
     const { range, asOf, empty } = figure;
+    const notRecorded = useNotRecorded(figure);
     const value = numberOf(figure.value);
     const text = formatFigure(value, unitColumn(unit));
     const days = range && formatDays(range.from, range.to);
     return (
         <>
             {value === null ? (
-                <p className="explain-empty">{t(`dashboards:explain.empty.${empty ?? 'unknown'}`)}</p>
+                <p className="explain-empty">{notRecorded ?? t(`dashboards:explain.empty.${empty ?? 'unknown'}`)}</p>
             ) : (
                 <p className="explain-figure">{text}</p>
             )}
@@ -365,6 +403,7 @@ function Figure({
                         : t(shownToo ? 'dashboards:explain.now-shown' : 'dashboards:explain.now', { value: text })}
                 </p>
             )}
+            <RecordedFigure figure={figure} />
             {value === null && <Lacking figure={figure} />}
         </>
     );
@@ -473,6 +512,7 @@ function Details({
                 // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
                 <section key={i} aria-label={read.label}>
                     {ratio && <h3>{read.label}</h3>}
+                    {ratio && <RecordedPart figure={figure} read={read} />}
                     <Read
                         read={read}
                         part={ratio}
@@ -501,7 +541,17 @@ function Details({
                         // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
                         <section key={i}>
                             {ratio && <h3>{t('dashboards:explain.rows.of', { label: read.label })}</h3>}
-                            <ExplainRows asked={asked} read={read} at={i ? 1 : 0} ofTwo={ratio} />
+                            {read.recorded ? (
+                                <p className="explain-quiet">
+                                    {t(
+                                        'day' in read.recorded
+                                            ? 'dashboards:explain.recorded.no-rows'
+                                            : 'dashboards:explain.recorded.no-figure',
+                                    )}
+                                </p>
+                            ) : (
+                                <ExplainRows asked={asked} read={read} at={i ? 1 : 0} ofTwo={ratio} />
+                            )}
                         </section>
                     ))}
                 </TabsContent>
@@ -545,7 +595,7 @@ function Read({
     const { dataset: _, name, table } = read.data;
     return (
         <>
-            {read.value !== null && (!part || adds || formula) && (
+            {read.value !== null && !read.recorded && (!part || adds || formula) && (
                 <Lines
                     lines={lines}
                     {...(formula ? { formula } : {})}

@@ -32,11 +32,14 @@ import {
     DASHBOARDS_SCHEMA,
     dashboardDefinitionJsonSchema,
 } from '@socio/shared/dashboards/definition';
-import { dashboardExplainBody, dashboardExplainRowsBody } from '@socio/shared/dashboards/explain';
+import {
+    dashboardExplainBody,
+    dashboardExplainQueryBody,
+    dashboardExplainRowsBody,
+} from '@socio/shared/dashboards/explain';
 import {
     metricDashboardJsonSchema,
     updateMetricDashboardBody,
-    usesMetrics,
     validateMetricDashboardBody,
 } from '@socio/shared/dashboards/metric-refs';
 
@@ -155,15 +158,13 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
         answer(async (c, userId) => {
             const { answer: stored, etag: whole } = await service.read(userId, c.req.param('id')!);
             const read = await sentIn(c, stored);
-            const { definition, metrics } = read.dashboard;
+            const { definition, metrics, locked } = read.dashboard;
             // A copy kept with the whole definition's tag isn't this one. A metric changes without the dashboard:
-            // its words, its unit, whether it is still there.
-            const form = usesMetrics(stored.dashboard.definition)
-                ? createHash('sha256')
-                      .update(JSON.stringify([definition, metrics]))
-                      .digest('base64url')
-                      .slice(0, 16)
-                : 'read';
+            // its words, its unit, whether it is still there. So does what the person may read.
+            const form = createHash('sha256')
+                .update(JSON.stringify([definition, metrics, locked]))
+                .digest('base64url')
+                .slice(0, 16);
             const etag = read.dashboard === stored.dashboard ? whole : whole.replace(/"$/, `.${form}"`);
             c.header('ETag', etag);
             c.header('Cache-Control', 'private, no-cache');
@@ -223,6 +224,10 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
             sentIn(c, await service.share(userId, c.req.param('id')!, await body(c, shareDashboardBody))),
         ),
     );
+    app.get(
+        '/dashboards/:id/review',
+        answer((c, userId) => service.review(userId, c.req.param('id')!)),
+    );
     // `?space=<id>`: as if it were shared to that Space; `?as=published`: as if it were published where it is.
     app.get(
         '/dashboards/:id/audience',
@@ -259,7 +264,13 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
         requireFlag(flags, 'metrics'),
         limit,
         answer(async (c, userId) =>
-            service.explain(userId, c.req.param('id')!, await body(c, dashboardExplainBody), c.req.raw.signal),
+            service.explain(
+                userId,
+                c.req.param('id')!,
+                await body(c, dashboardExplainBody),
+                c.req.raw.signal,
+                dated(c),
+            ),
         ),
     );
     app.post(
@@ -268,6 +279,19 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
         limit,
         answer(async (c, userId) =>
             service.explainRows(userId, c.req.param('id')!, await body(c, dashboardExplainRowsBody), c.req.raw.signal),
+        ),
+    );
+    app.post(
+        '/dashboards/:id/explain/query',
+        requireFlag(flags, 'metrics'),
+        limit,
+        answer(async (c, userId) =>
+            service.explainQuery(
+                userId,
+                c.req.param('id')!,
+                await body(c, dashboardExplainQueryBody),
+                c.req.raw.signal,
+            ),
         ),
     );
     app.post(

@@ -87,8 +87,8 @@ it('gives every keyword and function a name both engines read as the column', as
 const PLAIN = ['pk', 'amount', 'kind', 'paid', 'place', 'labels', 'flag', 'seats'];
 const AWKWARD = [
     ['order', 'Value', 'type', 'paid_on', 'paid_on_day', 'id', 'q0', 'PAID_ON_MS'],
-    ['k0', 'sum', 'select', 'date', 'group', 'key', 'c_t', 'date_local_day'],
-    ['t', 'c_val0', 'f0', 'x', 'current_date', 'value', 'user', 'count'],
+    ['k0', 'sum', 'select', 'date', 'group', 'key', 'counted_on', 'date_local_day'],
+    ['t', 'c_val0', 'All_Rows', 'x', 'current_date', 'value', 'user', 'count'],
 ];
 const TYPES = ['INTEGER', 'INTEGER', 'TEXT', 'DATETIME', 'TEXT', 'JSON', 'BOOLEAN', 'REAL'] as const;
 const ROWS = [

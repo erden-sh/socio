@@ -6,7 +6,7 @@ import type { LevelSamples } from '@socio/shared/dashboards/level-results';
 import type { DashboardMetric } from '@socio/shared/dashboards/metric-refs';
 import type { ClosedRange } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecColumn } from '@socio/shared/dataset-query/result';
-import type { MetricPin, UnrecordedMetric } from '@socio/shared/metrics/api';
+import type { MetricDashboard, MetricPin, MetricProblem, UnrecordedMetric } from '@socio/shared/metrics/api';
 import type { UnsampledSplit } from '@socio/shared/metrics/samples';
 
 import type { DataReader } from '../dataspace/contract.js';
@@ -48,6 +48,8 @@ export interface UsedMetric {
     reads: boolean;
     /** Its columns no longer say the unit it was saved with, so its figures aren't to be shown. Told only to who reads its data. */
     unitChanged?: true;
+    /** The newest version published since this one. Told only to who reads its data. */
+    newer?: number;
 }
 
 /** A level's samples over some dates, whole and by a split. */
@@ -100,17 +102,21 @@ export interface MetricUsesShape {
      * vouches as for `used` through a dashboard.
      */
     kept(who: string | DataReader, asked: LevelAsk): Promise<LevelKept | undefined>;
+    /** What `publishWith` would refuse of these now, but for what Erden's check finds. */
+    publishProblems(userId: string, pins: readonly PublishPin[]): Promise<MetricProblem[]>;
     /**
      * The one way metrics go live: the drafts among `pins`, checked, then
      * published in one unit of work with whatever `write` does in it. Everything
      * is written or nothing is. The check runs Erden, for seconds, so it is
      * done before that unit of work: never call this inside one. `write` gets the
-     * drafts just published.
+     * drafts just published. `before` runs in that unit of work ahead of all
+     * else, while they are still drafts: what it throws refuses the whole.
      */
     publishWith<T>(
         userId: string,
         pins: readonly PublishPin[],
         write: (drafts: readonly MetricPin[]) => Promise<T>,
+        before?: () => Promise<unknown>,
     ): Promise<T>;
 }
 
@@ -138,6 +144,18 @@ export interface MetricPinsShape {
 }
 
 export class MetricPins extends Context.Service<MetricPins, MetricPinsShape>()('socio/metrics/MetricPins') {}
+
+/** Which dashboards use a metric's version: a port as `MetricPins` is, for the same reason. */
+export interface MetricDashboardsShape {
+    /** Whether the reader can open a published dashboard that uses it (`MetricStanding.versionId`). */
+    shows(reader: DataReader, versionId: string): Promise<boolean>;
+    /** The drafts the reader sees that use one of them, each once, by title. */
+    drafts(reader: DataReader, versionIds: readonly string[]): Promise<MetricDashboard[]>;
+}
+
+export class MetricDashboards extends Context.Service<MetricDashboards, MetricDashboardsShape>()(
+    'socio/metrics/MetricDashboards',
+) {}
 
 /** Which dashboards use a dataset's column: a port as `MetricPins` is, for the same reason. */
 export interface ColumnUsesShape {

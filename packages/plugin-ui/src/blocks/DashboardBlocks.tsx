@@ -14,7 +14,7 @@ import {
 } from '@socio/shared/dashboards/evaluate';
 import { isNotNow, keptNote, keptTime, type KeptNote, type ShownRun } from '@socio/shared/dashboards/kept';
 import { checksOtherDates } from '@socio/shared/dashboards/range';
-import { blockDatesLine, checkDatesLine } from '@socio/shared/dashboards/range-lines';
+import { blockDatesLine, checkDatesLine, tooManyLine } from '@socio/shared/dashboards/range-lines';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { dateTimeFormat } from '@socio/shared/locale';
 
@@ -80,6 +80,7 @@ const NAMED_VERSUS = new Set([
     'previous_year',
     'trailing_12_months',
     'this_month',
+    'this_quarter',
     'previous_month',
     'previous_quarter',
     'previous_period',
@@ -221,11 +222,13 @@ function OneBlock({
         : !props.run
           ? { status: 'loading' }
           : answer?.status === 'no_access'
-            ? { status: 'no-access', source: answer.source }
+            ? { status: 'no-access' }
             : answer?.status === 'error'
               ? {
                     status: 'error',
-                    message: (props.blockErrorText ?? englishOf)(answer.code, answer.message),
+                    message: answer.step
+                        ? saidRange(tooManyLine(answer.step, block.type))
+                        : (props.blockErrorText ?? englishOf)(answer.code, answer.message),
                     ...(isNotNow(answer.code) && props.onRetry ? { onRetry: props.onRetry } : {}),
                 }
               : undefined;

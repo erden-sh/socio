@@ -206,7 +206,7 @@ export function StatusPill({
 function reasonText(t: (key: string, options?: Record<string, unknown>) => string, check: CheckResult): string {
     switch (check.reasonCode) {
         case 'no_access':
-            return t('blocks:checks.reason_no_access', { source: check.reasonParams?.source ?? '' });
+            return t('blocks:checks.reason_no_access');
         case 'source_unavailable':
             return t('blocks:checks.reason_source_unavailable');
         case 'rate_limited':

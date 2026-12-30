@@ -49,6 +49,14 @@ export interface EarlierAnswers {
 export interface ReadRow extends SpecRow {
     figure?: Figure;
     note?: SampleNote;
+    /** The sample it is of. */
+    sample?: SampleOf;
+}
+/** A sample's day, in which zone, and when it was taken. */
+export interface SampleOf {
+    day: string;
+    takenAt: number;
+    timeZone: string;
 }
 /** What one read of a plan answered: a query, or a level's samples. */
 export interface ReadResult extends SpecResult {
@@ -58,6 +66,8 @@ export interface ReadResult extends SpecResult {
     total?: ReadRow;
     /** By step (`''` without steps): what stands for a group it has no row for, where that isn't told by there being none. */
     absent?: ReadonlyMap<string, ReadRow>;
+    /** By step, as `absent`: the sample its groups are of, those it doesn't have too. */
+    groupsOf?: ReadonlyMap<string, SampleOf>;
     /** Why it has no groups at all. */
     ungroupedNote?: SampleNote;
 }

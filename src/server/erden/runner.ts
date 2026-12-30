@@ -25,8 +25,9 @@ import { dirname, join } from 'node:path';
 
 import { confined, NO_PROGRAM, UNCONFINED } from './confine.js';
 import type { ErdenAnswer, ErdenProblem, Unavailable } from './contract.js';
-import { knownNames, lastName } from './names.js';
+import { lastName } from './names.js';
 import { metricsProject, type ProjectFiles } from './project.js';
+import { filesNames } from './reader.js';
 
 export interface RunnerOptions {
     /** The `erden` program; by default the installed package's. */
@@ -43,6 +44,8 @@ export interface RunnerOptions {
     waitMs?: number;
     /** Where the temporary folders go. */
     tmp?: string;
+    /** Which of some names a project's files know; nothing when nobody can say in time. */
+    names?: (files: ProjectFiles, names: readonly string[]) => Promise<ReadonlySet<string> | undefined>;
     /** For whoever runs the server: why checks can't run. */
     log?: (line: string) => void;
 }
@@ -85,6 +88,10 @@ interface Ran {
     stdout: string;
     stderr: string;
 }
+/** With what Erden said, for the notes. */
+type Answered = ErdenAnswer & { report?: Report };
+type Names = NonNullable<RunnerOptions['names']>;
+
 interface NoAnswer {
     status: 'none';
     problem?: ErdenProblem;
@@ -122,6 +129,17 @@ export class ErdenRunner {
         if (Object.values(files).reduce((sum, text) => sum + Buffer.byteLength(text), 0) > MAX_FILES_BYTES) {
             return UNFINISHED;
         }
+        const { report, ...answer } = await this.turn(files, urgent);
+        // The next check needn't wait for the notes: other readings may come before theirs.
+        if (!notes || !report || (answer.status !== 'passed' && answer.status !== 'failed')) {
+            return answer;
+        }
+        const names = this.options.names ?? filesNames;
+        const all = await notesOf(report, files, names, answer.status === 'failed' ? answer.problems : []);
+        return all.length ? { ...answer, notes: all } : answer;
+    }
+
+    private async turn(files: ProjectFiles, urgent: boolean): Promise<Answered> {
         if (!(await this.slot(urgent))) {
             return { status: 'busy' };
         }
@@ -140,9 +158,6 @@ export class ErdenRunner {
             }
             if (this.closed || answer.status === 'none') {
                 return { status: 'busy' };
-            }
-            if (!notes && (answer.status === 'passed' || answer.status === 'failed')) {
-                delete answer.notes;
             }
             return answer;
         } finally {
@@ -173,6 +188,7 @@ export class ErdenRunner {
                 missing: 'the erden program isn’t installed on this server',
                 unconfined: 'its network couldn’t be shut off on this server',
                 broken: 'erden doesn’t work on this server',
+                unknown: `erden’s report isn’t ${REPORT}, the one this server reads`,
             }[reason];
             this.options.log?.(`Erden checks can't run: ${why}.`);
         }
@@ -215,7 +231,7 @@ export class ErdenRunner {
     }
 
     /** One check in a folder of its own; `none` when Erden gave no answer, with what it couldn't read if it said. */
-    private async once(files: ProjectFiles, timeoutMs: number): Promise<ErdenAnswer | NoAnswer> {
+    private async once(files: ProjectFiles, timeoutMs: number): Promise<Answered | NoAnswer> {
         const bin = this.options.bin ?? erdenBin();
         if (!bin) {
             return this.unavailable('missing');
@@ -239,7 +255,11 @@ export class ErdenRunner {
             let ran = await run('install');
             if (ran.code === 0) {
                 ran = await run('check');
-                const answer = await answerOf(ran, files);
+                // Never taken for a fault in the files: a newer Erden may say it another way.
+                if (isUnknownReport(ran)) {
+                    return this.unavailable('unknown');
+                }
+                const answer = answerOf(ran);
                 if (answer) {
                     return answer;
                 }
@@ -353,7 +373,10 @@ interface Stage {
     status?: unknown;
     failureCodes?: unknown[];
 }
+/** The form of Erden's report that is read here. */
+const REPORT = 'erden.check-report/v1';
 interface Report {
+    schema?: unknown;
     outcome?: unknown;
     undeclaredAnnotationProperties?: Array<{ property?: unknown; firstUse?: { file?: unknown; line?: unknown } }>;
     stages?: Record<string, Stage> & {
@@ -366,7 +389,7 @@ interface Report {
         };
         core?: Stage & {
             borrowedTerms?: { missing?: unknown[]; declared?: unknown[] };
-            propertyDomainRange?: { findings?: Array<{ property?: unknown }> };
+            propertyDomainRange?: { findings?: Array<{ property?: unknown; missing?: unknown }> };
         };
     };
 }
@@ -375,6 +398,18 @@ const text = (key: 'about' | 'path' | 'rule', value: unknown) =>
     typeof value === 'string' ? { [key]: value.slice(0, 500) } : {};
 /** What Erden says of a broken rule that has no words of its own. */
 const NO_MESSAGE = 'the shape reported a result without a message';
+
+/** What a property doesn't say, of the two things each has to: Erden says `domain`, `range` or `domain+range`. */
+function lacking(missing: unknown): Pick<ErdenProblem, 'kind' | 'message'> {
+    const [domain, range] = ['what it’s said of (rdfs:domain)', 'what it holds (rdfs:range)'];
+    if (missing === 'domain') {
+        return { kind: 'property_no_domain', message: `This property doesn’t say ${domain}.` };
+    }
+    if (missing === 'range') {
+        return { kind: 'property_no_range', message: `This property doesn’t say ${range}.` };
+    }
+    return { kind: 'property_incomplete', message: `This property doesn’t say ${domain} or ${range}.` };
+}
 
 /** What each check that failed found, in words for whoever wrote the files. */
 function problemsOf(stages: NonNullable<Report['stages']>): ErdenProblem[] {
@@ -398,10 +433,9 @@ function problemsOf(stages: NonNullable<Report['stages']>): ErdenProblem[] {
                 })),
         ],
         core: [
-            ...(core?.propertyDomainRange?.findings ?? []).map(({ property }) => ({
-                kind: 'property_incomplete' as const,
+            ...(core?.propertyDomainRange?.findings ?? []).map(({ property, missing }) => ({
+                ...lacking(missing),
                 ...text('about', property),
-                message: 'Say what this property is said of (rdfs:domain) and what it holds (rdfs:range).',
             })),
             ...(core?.borrowedTerms?.missing ?? []).map((term) => ({
                 kind: 'term_unknown' as const,
@@ -429,7 +463,11 @@ function problemsOf(stages: NonNullable<Report['stages']>): ErdenProblem[] {
 }
 
 /** Rules that are about nothing: Erden passes them, and they checked nothing. */
-async function idleRules({ shacl, core }: NonNullable<Report['stages']>, files: ProjectFiles): Promise<ErdenProblem[]> {
+async function idleRules(
+    { shacl, core }: NonNullable<Report['stages']>,
+    files: ProjectFiles,
+    names: Names,
+): Promise<ErdenProblem[]> {
     const declared = new Set(core?.borrowedTerms?.declared);
     // It tells of one target for each rule, whatever others the rule has, and of a node or none as `none`.
     const idle = (shacl?.details?.shapes ?? []).filter((one) => one.targetCount === 0 && one.targetKind !== 'none');
@@ -440,8 +478,11 @@ async function idleRules({ shacl, core }: NonNullable<Report['stages']>, files: 
             !declared.has(targetTerm) &&
             !targetTerm.startsWith('http://www.w3.org/'),
     );
-    const known = await knownNames(files, new Set(undeclared.map(({ targetTerm }) => lastName(String(targetTerm)))));
-    const typos = undeclared.filter(({ targetTerm }) => !known.has(lastName(String(targetTerm))));
+    const wanted = [...new Set(undeclared.map(({ targetTerm }) => lastName(String(targetTerm))))];
+    const turtle = Object.fromEntries(Object.entries(files).filter(([name]) => name.endsWith('.ttl')));
+    const known = wanted.length ? await names(turtle, wanted) : undefined;
+    // When nobody can say, none is called a mistake.
+    const typos = known ? undeclared.filter(({ targetTerm }) => !known.has(lastName(String(targetTerm)))) : [];
     return [
         ...typos.map(({ shape, targetTerm }): ErdenProblem => ({
             kind: 'class_undeclared',
@@ -463,7 +504,7 @@ async function idleRules({ shacl, core }: NonNullable<Report['stages']>, files: 
 }
 
 /** What Erden passed over, but for what is a problem already. */
-async function notesOf(report: Report, files: ProjectFiles, problems: readonly ErdenProblem[] = []) {
+async function notesOf(report: Report, files: ProjectFiles, names: Names, problems: readonly ErdenProblem[]) {
     const undeclared = (report.undeclaredAnnotationProperties ?? [])
         .filter(({ property }) => !problems.some(({ about }) => about === property))
         .map(({ property, firstUse: { file, line } = {} }): ErdenProblem => ({
@@ -473,12 +514,23 @@ async function notesOf(report: Report, files: ProjectFiles, problems: readonly E
             message:
                 'Nothing here says what this property is, so what is said with it isn’t checked. Is it misspelled?',
         }));
-    const notes = [...(await idleRules(report.stages ?? {}, files)), ...undeclared].slice(0, MAX_PROBLEMS);
-    return notes.length ? { notes } : {};
+    return [...(await idleRules(report.stages ?? {}, files, names)), ...undeclared].slice(0, MAX_PROBLEMS);
+}
+
+/** Whether a check came to its end and its report is of another form. */
+function isUnknownReport({ code, stdout }: Ran) {
+    if (code !== 0 && code !== 1) {
+        return false;
+    }
+    try {
+        return (JSON.parse(stdout) as Report | null)?.schema !== REPORT;
+    } catch {
+        return false;
+    }
 }
 
 /** What a finished check says; undefined when it isn't Erden's report. */
-async function answerOf({ code, stdout }: Ran, files: ProjectFiles): Promise<ErdenAnswer | undefined> {
+function answerOf({ code, stdout }: Ran): Answered | undefined {
     let report: Report;
     try {
         report = JSON.parse(stdout) as Report;
@@ -486,13 +538,12 @@ async function answerOf({ code, stdout }: Ran, files: ProjectFiles): Promise<Erd
         return undefined;
     }
     if (code === 0 && report?.outcome === 'passed') {
-        return { status: 'passed', ...(await notesOf(report, files)) };
+        return { status: 'passed', report };
     }
     if (code !== 1 || report?.outcome !== 'failed') {
         return undefined;
     }
-    const problems = problemsOf(report.stages ?? {});
-    return { status: 'failed', problems, ...(await notesOf(report, files, problems)) };
+    return { status: 'failed', problems: problemsOf(report.stages ?? {}), report };
 }
 
 /** What Erden couldn't read, when it stopped for that and says so; anything else it stops for tells nothing of the files. */

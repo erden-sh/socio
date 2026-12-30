@@ -1,12 +1,14 @@
 import { expect, it } from 'vitest';
 
+import { NAMED_WINDOWS } from '@socio/shared/dataset-query/spec';
 import { rangeWindow } from '@socio/shared/metrics/range-text';
 
 it('reads every named period, and the everyday words for them', () => {
-    for (const name of ['ytd', 'previous_year', 'trailing_12_months', 'this_month', 'previous_month']) {
+    for (const name of NAMED_WINDOWS) {
         expect(rangeWindow(name)).toBe(name);
     }
     expect(rangeWindow('last_month')).toBe('previous_month');
+    expect(rangeWindow('last_quarter')).toBe('previous_quarter');
     expect(rangeWindow('last_year')).toBe('previous_year');
     expect(rangeWindow(' This_Year ')).toBe('ytd');
 });

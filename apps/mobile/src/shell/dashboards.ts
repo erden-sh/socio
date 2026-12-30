@@ -52,13 +52,31 @@ import {
     type DashboardFigures,
 } from '@socio/shared/dashboards/evaluate';
 import { keptFigures, keptNote, keptTime, type ShownRun } from '@socio/shared/dashboards/kept';
+import { acceptParam, encodeWindow, offeredWindows } from '@socio/shared/dashboards/params';
+import { checksOtherDates, RANGE_PARAM, rangeDays, rangeParam, sameDates } from '@socio/shared/dashboards/range';
+import {
+    blockDatesLine,
+    checkDatesLine,
+    rangeChoices,
+    rangeFailedLine,
+    rangeName,
+    rangeStillLine,
+    tooManyLine,
+} from '@socio/shared/dashboards/range-lines';
+import type { RecordedText } from '@socio/shared/dashboards/recorded-notes';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
-import { NAMED_WINDOWS, type QueryWindow, RELATIVE_UNITS, type RelativeUnit } from '@socio/shared/dataset-query/spec';
-import { dateTimeFormat, numberFormat } from '@socio/shared/locale';
+import {
+    NAMED_WINDOWS,
+    type QueryWindow,
+    RELATIVE_UNITS,
+    type RelativeUnit,
+    SAVED_WINDOWS,
+} from '@socio/shared/dataset-query/spec';
+import { daysText, dateTimeFormat, numberFormat } from '@socio/shared/locale';
 
-import { dashboards, type Line, webDashboards, type Words, type WordValue } from '../i18n/words';
-import type { RowDetail } from '../sync/dashboard-reader';
+import { dashboards, type Line, webBlocks, webDashboards, type Words, type WordValue } from '../i18n/words';
+import type { DashboardReadState, RangeFailed, RowDetail } from '../sync/dashboard-reader';
 import { detailKey } from '../sync/dashboard-reader';
 import type { DashboardSourceError } from '../sync/dashboard-source';
 import type { ShellWorkspace } from '../sync/shell';
@@ -92,6 +110,8 @@ export const ROUTE_COPY: Readonly<Record<DashboardRouteCode, Words>> = {
     [DASHBOARD_ROUTE_CODES.conflict]: dashboards('route.conflict'),
     [DASHBOARD_ROUTE_CODES.checksFailing]: dashboards('route.checks-failing'),
     [DASHBOARD_ROUTE_CODES.reloadToEdit]: dashboards('route.reload-to-edit'),
+    [DASHBOARD_ROUTE_CODES.reviewChanged]: dashboards('route.review-changed'),
+    [DASHBOARD_ROUTE_CODES.checkAgain]: dashboards('route.check-again'),
     [DASHBOARD_ROUTE_CODES.inAnotherSpace]: dashboards('route.in-another-space'),
     [DASHBOARD_ROUTE_CODES.tooLarge]: dashboards('route.too-large'),
     [DASHBOARD_ROUTE_CODES.unknownBlock]: dashboards('route.unknown-block'),
@@ -120,7 +140,12 @@ export const RUN_COPY: Readonly<Record<DashboardRunCode, Words>> = {
 export const runCodeLine = (code: unknown): Words => RUN_COPY[blockErrorCode(code)];
 
 /** Why a read or a run failed: the route's code, no answer, or anything else. */
-export function sourceErrorLine(error: Pick<DashboardSourceError, 'kind' | 'code' | 'status'> | null): Words {
+export function sourceErrorLine(
+    error: (Pick<DashboardSourceError, 'kind' | 'code' | 'status'> & { reviewFirst?: boolean }) | null,
+): Words {
+    if (error?.reviewFirst) {
+        return dashboards('route.review-first');
+    }
     if (error?.kind === 'refused' && error.code !== null) {
         return ROUTE_COPY[error.code];
     }
@@ -187,15 +212,21 @@ export interface RunLineState {
     readonly definition: ReadDefinition | null;
     readonly error: Pick<DashboardSourceError, 'kind' | 'code' | 'status'> | null;
     readonly running: boolean;
+    readonly rangeFailed?: RangeFailed | null;
     readonly now: number;
 }
+
+/** The date range that couldn't be loaded, once nothing else is asked for: then "Try again" stands beside the line. */
+export const rangeFailedOf = (state: Pick<RunLineState, 'run' | 'running' | 'rangeFailed'>): RangeFailed | null =>
+    state.run !== null && !state.running ? (state.rangeFailed ?? null) : null;
 
 /** What the page shows from before a refresh. */
 const olderOf = ({ definition, run }: RunLineState) => (definition === null ? undefined : keptFigures(definition, run));
 
 /**
  * The line under the title: when the run shown ran, whether it is an offline copy, and what of it is
- * from before a refresh that found the data busy (as the web's page says it).
+ * from before a refresh that found the data busy, or for which dates it is after another date range
+ * couldn't be loaded (as the web's page says it).
  */
 export function runLine(state: RunLineState): Words | null {
     const { run, error } = state;
@@ -203,6 +234,14 @@ export function runLine(state: RunLineState): Words | null {
         return null;
     }
     const older = olderOf(state);
+    const failed = rangeFailedOf(state);
+    if (failed !== null) {
+        return rangeFailedLine(
+            failed,
+            run.params[RANGE_PARAM] as QueryWindow,
+            keptTime(older?.since ?? run.at, state.now),
+        );
+    }
     if (error !== null && !state.running) {
         // With nothing of the run itself showing, its time would be that of a refresh that read nothing.
         const time = older && !older.updated ? older.since : run.at;
@@ -244,12 +283,18 @@ export function staleNotice(
     if (run === null) {
         return null;
     }
+    const failed = rangeFailedOf(state);
     const older = error === null ? olderOf(state) : undefined;
-    if (running || (error === null && (reading || older === undefined))) {
+    if (running || (error === null && failed === null && (reading || older === undefined))) {
         return running || reading ? held : null;
     }
     // By what is older, not by the words: "today" ending changes the line with nothing new to say.
-    const of = older === undefined ? `${run.at}` : `${run.at} ${older.updated} ${older.count} ${older.since} ${pulls}`;
+    const of =
+        failed !== null
+            ? `range ${failed.n}`
+            : older === undefined
+              ? `${run.at}`
+              : `${run.at} ${older.updated} ${older.count} ${older.since} ${pulls}`;
     const line = runLine(state);
     return line === null || held?.of === of ? held : { of, line, pulls };
 }
@@ -269,8 +314,11 @@ export type BlockState =
 
 const LOADING: BlockState = { kind: 'loading' };
 
+/** A block over data the person can't read: its title, above, says which. */
+const NO_ACCESS = dashboards('block.no-access');
+
 /** A block's state from its answer: none when it has figures. */
-export function answerState(answer: BlockAnswer | undefined, ran: boolean): BlockState | null {
+export function answerState(answer: BlockAnswer | undefined, ran: boolean, type = ''): BlockState | null {
     if (answer === undefined) {
         return ran ? { kind: 'error', line: RUN_COPY[DASHBOARD_RUN_CODES.queryFailed] } : LOADING;
     }
@@ -278,9 +326,9 @@ export function answerState(answer: BlockAnswer | undefined, ran: boolean): Bloc
         case 'ok':
             return null;
         case 'no_access':
-            return { kind: 'no-access', line: dashboards('block.no-access', { source: answer.source }) };
+            return { kind: 'no-access', line: NO_ACCESS };
         case 'error':
-            return { kind: 'error', line: runCodeLine(answer.code) };
+            return { kind: 'error', line: answer.step ? tooManyLine(answer.step, type) : runCodeLine(answer.code) };
     }
 }
 
@@ -318,7 +366,7 @@ export function labelText(
     const column = columnOf(result, name);
     const value = cellName(row.values[name] ?? null, column, result.users);
     if (value === null) {
-        return row.other ? '—' : words.none;
+        return row.other ? (words.other ?? '—') : words.none;
     }
     if (column?.kind === 'checkbox') {
         return rowLabel(result, row, { column: name }, 'full', words);
@@ -344,6 +392,7 @@ const VERSUS = [
     'ytd',
     'trailing_12_months',
     'this_month',
+    'this_quarter',
 ] as const;
 
 /** "vs previous year" for a comparison column (`net:previous_year`), from its window; none for another. */
@@ -520,6 +569,8 @@ export interface CheckView {
     readonly label: string;
     readonly status: CheckStatus;
     readonly line: Words;
+    /** The dates it covers, when they aren't the dashboard's date range. */
+    readonly dates: Words | null;
 }
 
 interface Base {
@@ -528,6 +579,8 @@ interface Base {
     readonly description: string | null;
     /** Its figures, or only its tiles' small lines, are from before a refresh that couldn't read them. */
     readonly kept: Words | null;
+    /** On a dashboard with a date range: the dates it covers when it has its own, or those its figures are checked for. */
+    readonly dates: Words | null;
 }
 
 export type BlockView =
@@ -654,13 +707,20 @@ export function checkLine(check: DashboardCheckResult): Words {
 }
 
 /** The pill's words: the worst state and how many are in it, or none yet. */
-export function pillLine(checks: readonly Pick<DashboardCheckResult, 'status'>[]): {
+export function pillLine(
+    checks: readonly Pick<DashboardCheckResult, 'status'>[],
+    /** One of them covers other dates than the date range: passing, they say nothing of it. */
+    otherDates = false,
+): {
     status: CheckStatus | null;
     pill: Words;
 } {
     const status = worstStatus(checks);
     if (status === null) {
         return { status, pill: dashboards('checks.none') };
+    }
+    if (status === 'pass' && otherDates) {
+        return { status, pill: dashboards('pill.own-dates') };
     }
     const count = checks.filter((check) => check.status === status).length;
     return { status, pill: dashboards('pill.status', { context: status, count }) };
@@ -704,15 +764,23 @@ function tilesView(
     });
 }
 
-/** A chart's note in the app's words, its parts too. */
-function noteWords({ key, values }: NoteText): Words {
-    const word = (value: string | NoteText) => (typeof value === 'object' ? noteWords(value) : value);
+/** A shared note as a line of the app's, its parts too. */
+function noteWords(
+    { key, values }: NoteText | RecordedText,
+    line: (key: string, values: Words['values']) => Words,
+): Words {
+    const word = <T extends string | number>(value: T | NoteText | RecordedText): T | Words =>
+        typeof value === 'object' ? noteWords(value, line) : value;
     const filled = Object.entries(values).map(([name, value]): [string, WordValue] => [
         name,
-        Array.isArray(value) ? value.map(word) : typeof value === 'number' ? value : word(value),
+        Array.isArray(value) ? value.map(word) : word(value),
     ]);
-    return dashboards(`chart.${key}`, Object.fromEntries(filled));
+    return line(key, Object.fromEntries(filled));
 }
+
+/** What is said of a balance's past figures (`recorded-notes.ts`), in the web's words. */
+export const recordedWords = (note: RecordedText): Words =>
+    noteWords(note, (key, values) => webBlocks(`recorded.${key}`, values));
 
 function chartView(
     block: Extract<DashboardBlock, { type: 'bar' | 'line' }>,
@@ -737,7 +805,7 @@ function chartView(
             ...block.series.map((series, slot) => ({ label: series.label, slot })),
             ...(block.comparison ? [{ label: block.comparison.label, slot: 'comparison' as const }] : []),
         ],
-        partialNote: note && noteWords(note),
+        partialNote: note && noteWords(note, (key, values) => dashboards(`chart.${key}`, values)),
         unverifiedNote: unverified.length === 0 ? null : dashboards('chart.unverified', { labels: unverified }),
         summary: dashboards('chart.summary', {
             title: block.title,
@@ -811,10 +879,7 @@ function detailView(block: TableBlock, detail: RowDetail | undefined, timeZone: 
     if (answer.status !== 'ok') {
         return {
             kind: 'failed',
-            line:
-                answer.status === 'no_access'
-                    ? dashboards('block.no-access', { source: answer.source })
-                    : runCodeLine(answer.code),
+            line: answer.status === 'no_access' ? NO_ACCESS : runCodeLine(answer.code),
         };
     }
     const result = answer.result;
@@ -892,6 +957,8 @@ export interface BlocksInput {
     readonly failed: Words | null;
     readonly open: Readonly<Record<string, readonly string[]>>;
     readonly details: Readonly<Record<string, RowDetail>>;
+    /** The metrics each block shows (`DashboardMetricsInfo.blocks`). */
+    readonly metrics?: Readonly<Record<string, readonly string[]>> | undefined;
     /** The device's clock, for "Checked 3 minutes ago". */
     readonly now: number;
     /** The words for values that have none of their own, in the app's language ("No value", "Yes"). */
@@ -935,6 +1002,9 @@ function blockView(
 ): BlockView | null {
     const { run } = input;
     const note = keptNote(name, block, run);
+    const def = input.definition;
+    // Only a dashboard with a date range has dates to tell apart.
+    const ranged = run !== null && rangeParam(def) !== undefined;
     const base = {
         name,
         title: block.title,
@@ -942,10 +1012,11 @@ function blockView(
         kept: note
             ? dashboards(note.of === 'line' ? 'block.line-from' : 'block.from', { time: keptTime(note.at, input.now) })
             : null,
+        dates: (ranged && blockDatesLine(def, name, run.params, figures, input.metrics)) || null,
     };
     const answer = run !== null && Object.hasOwn(run.blocks, name) ? run.blocks[name] : undefined;
     const failed: BlockState | null = input.failed !== null && !ran ? { kind: 'error', line: input.failed } : null;
-    const state = failed ?? answerState(answer, ran);
+    const state = failed ?? answerState(answer, ran, block.type);
     const result = answer?.status === 'ok' ? answer.result : undefined;
     const timeZone = run?.timeZone ?? 'UTC';
     switch (block.type) {
@@ -1003,12 +1074,16 @@ function blockView(
                     label: check.label,
                     status: check.status,
                     line: checkLine(check),
+                    dates: (ranged && checkDatesLine(def, check.name, run.params)) || null,
                 })),
                 gaps,
             };
         }
         case 'status': {
-            const { status, pill } = pillLine(checksOf(block.checks, figures.checks));
+            const { status, pill } = pillLine(
+                checksOf(block.checks, figures.checks),
+                ranged && checksOtherDates(def, block.checks, run.params),
+            );
             return { ...base, kind: 'status', state: failed ?? (ran ? null : LOADING), status, pill };
         }
         case 'text':
@@ -1128,6 +1203,63 @@ export function windowLine(window: QueryWindow | ParamValue | undefined): Line {
 /** A calendar date as the datetime formatter takes it: its midnight in UTC, said in UTC. */
 const dayValue = (iso: string) => Date.parse(`${iso}T12:00:00Z`);
 
+/** The dashboard's date range as its button and sheet show it. */
+export interface RangeView {
+    readonly label: string;
+    /** The range asked for, by name; its days, unless they are its name. */
+    readonly value: Words | string;
+    readonly days: string | null;
+    /** While it loads: which range the figures are still for. */
+    readonly still: Words | null;
+    readonly groups: readonly (readonly {
+        readonly key: string;
+        readonly label: Words | string;
+        readonly window: QueryWindow;
+        readonly checked: boolean;
+    }[])[];
+    /** The days its two date fields start with; null until the dashboard ran, whose time zone says which day it is. */
+    readonly from: string | null;
+    readonly to: string | null;
+}
+
+/** The dashboard's date range, or null for one without. */
+export function rangeView(
+    state: Pick<DashboardReadState, 'definition' | 'run' | 'params' | 'asked'>,
+    now: number,
+): RangeView | null {
+    const param = state.definition === null ? undefined : rangeParam(state.definition);
+    if (param === undefined) {
+        return null;
+    }
+    // A value the definition before a save took may not be one this takes.
+    const taken = (values: ParamValues | null) => acceptParam(param, values?.[RANGE_PARAM]) as QueryWindow | undefined;
+    const shown = taken(state.params) ?? param.default;
+    const value = taken(state.asked) ?? shown;
+    const own = typeof value === 'object' && 'between' in value;
+    const days = own
+        ? { from: value.between[0], to: value.between[1] }
+        : state.run === null
+          ? null
+          : rangeDays(value, state.run.timeZone, now);
+    return {
+        label: param.label,
+        value: rangeName(value),
+        days: own || days === null ? null : daysText(days.from, days.to),
+        still: state.run !== null && !sameDates(value, shown) ? rangeStillLine(shown) : null,
+        // Only what the server says it runs: it may be older than the app.
+        groups: rangeChoices(param, value, state.run?.windows ?? SAVED_WINDOWS).map((group) =>
+            group.map((window) => ({
+                key: encodeWindow(window),
+                label: rangeName(window),
+                window,
+                checked: sameDates(window, value),
+            })),
+        ),
+        from: days?.from ?? null,
+        to: days?.to ?? null,
+    };
+}
+
 /** The settings sheet's rows, one per parameter, with each value as it shows. */
 export function paramRows(parameters: readonly DashboardParam[], values: ParamValues): ParamRow[] {
     return parameters.map((param): ParamRow => {
@@ -1162,7 +1294,7 @@ export function paramRows(parameters: readonly DashboardParam[], values: ParamVa
         // Any window (no choices): the person may also set two dates, or the last few units.
         const anyWindow = !param.choices;
         const custom = anyWindow ? customWindow(value) : null;
-        const named = (param.choices ?? NAMED_WINDOWS).map((name) => ({
+        const named = offeredWindows(param, value).map((name) => ({
             value: name,
             label: dashboards(`window.${name}`),
             help: null,

@@ -195,10 +195,11 @@ export function periodRange(period: DatePeriod, today: string): ClosedRange {
 
 /**
  * A window, relative to today in the spec's zone. Windows to date
- * end today: `ytd`, `this_month`, `trailing_12_months` (the current
- * month, partial, and the 11 whole months before it) and `last_n` (the
- * last `count` units, today included). `previous_year` and
- * `previous_month` are whole periods; `between` is fixed.
+ * end today: `ytd`, `this_month`, `this_quarter`, `trailing_12_months` (the
+ * current month, partial, and the 11 whole months before it) and `last_n`
+ * (the last `count` units, today included). `previous_year`,
+ * `previous_quarter` and `previous_month` are whole periods, by the calendar
+ * year; `between` is fixed.
  */
 export function windowRange(window: QueryWindow, today: string): ClosedRange {
     if (typeof window === 'object') {
@@ -216,8 +217,11 @@ export function windowRange(window: QueryWindow, today: string): ClosedRange {
             return { from: addMonths(bucketStart(today, 'month'), -11), to: today };
         case 'this_month':
             return { from: bucketStart(today, 'month'), to: today };
+        case 'this_quarter':
+            return { from: bucketStart(today, 'quarter'), to: today };
         case 'previous_month':
-            return periodRange('previous_month', today);
+        case 'previous_quarter':
+            return periodRange(window, today);
     }
 }
 

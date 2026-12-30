@@ -275,11 +275,11 @@ async function makeWorld() {
         await dispose();
         rmSync(dir, { recursive: true, force: true });
     };
-    /** Published to the Space through the store: publishing a dashboard's metrics with it comes later. */
-    const goLive = (id: string) =>
-        workspace.db
-            .prepare("UPDATE dashboards SET status = 'published', spaceId = ? WHERE id = ?")
-            .run(dot.spaceId!, id);
+    /** Published, then shared to the Space, as Alice. */
+    const goLive = async (id: string) => {
+        const { dashboard } = await alice<DashboardResponse>(`/dashboards/${id}/publish`, {});
+        await alice(`/dashboards/${id}/share`, { baseVersion: dashboard.version, spaceId: dot.spaceId! });
+    };
     const metricsOff = () => {
         const flags = context.services.get(Flags);
         const enabled = flags.enabled.bind(flags);
@@ -551,8 +551,8 @@ describe('a row opened to its detail', () => {
                 { metrics: ['sales', 'refunds'], window: NOVEMBER, bucket: 'day' },
             ),
         });
-        f.goLive(id);
-        expect(await open(id, ['West'], f.bob)).toEqual({ status: 'no_access', source: 'refunds' });
+        await f.goLive(id);
+        expect(await open(id, ['West'], f.bob)).toEqual({ status: 'no_access', source: 'The refunds' });
     });
 });
 
@@ -562,10 +562,14 @@ it('gives who can’t read one of the metrics the blocks without it, and says wh
         sales: tiles({ metric: 'sales', window: NOVEMBER }),
         rate: tiles({ metric: 'refund_rate', window: NOVEMBER }),
     });
-    f.goLive(id);
+    await f.goLive(id);
     const { blocks } = await run(f.bob, id);
-    const refused = { status: 'no_access', source: 'refunds' };
-    expect(blocks).toMatchObject({ regions: refused, rate: refused, sales: { result: { totals: { sales: 2400 } } } });
+    const refused = (source: string) => ({ status: 'no_access', source });
+    expect(blocks).toMatchObject({
+        regions: refused('The refunds'),
+        rate: refused('Refund rate'),
+        sales: { result: { totals: { sales: 2400 } } },
+    });
     // Without the time it ran at, whose digits may be the same.
     const said = JSON.stringify(blocks, (key, value: unknown) => (key === 'at' ? undefined : value));
     expect(said).not.toMatch(/260|0\.125/);
@@ -1300,7 +1304,7 @@ it('drops the counts of missing amounts with the rows they are of, from a previe
 
 it('explains a figure over HTTP to who has metrics, and isn’t there for anyone else', async () => {
     const id = await f.make({ net: tiles({ metric: 'sales', window: NOVEMBER }) });
-    f.goLive(id);
+    await f.goLive(id);
     const body = { block: 'net', metric: 'sales' };
     const path = `/dashboards/${id}/explain`;
     expect(await f.alice<DashboardExplainResponse>(path, body)).toMatchObject({

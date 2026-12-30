@@ -11,6 +11,7 @@ import {
     type DashboardDetailResponse,
     type DashboardResponse,
     type DashboardRunResponse,
+    unlockedSince,
 } from '@socio/shared/dashboards/api';
 import { figure, tileFigure } from '@socio/shared/dashboards/blocks';
 import { readDashboardDefinition, type DashboardDefinition } from '@socio/shared/dashboards/definition';
@@ -155,8 +156,12 @@ function OpenDashboard({ id }: { id: string }) {
     const answeredBy = useRef(new Map<string, number>());
     /** The version of the definition on the page: a run of another is never shown under it. */
     const shownVersion = useRef<number | undefined>(undefined);
-    /** The run version the definition was last loaded again for: once, never in a loop. */
-    const reloadedFor = useRef<number | undefined>(undefined);
+    /** What of the definition on the page the person couldn't read the data of when it loaded. */
+    const shownLocked = useRef<Pick<DashboardResponse['dashboard'], 'locked'>>({});
+    /** What the definition was last loaded again for, a run's version or data the person may read by now: once, never in a loop. */
+    const reloadedFor = useRef<number | 'access' | undefined>(undefined);
+    /** The tables it was loaded again for because their rows open by now, each once until they do. */
+    const reloadedRows = useRef(new Set<string>());
     /** Settings already answered by the latest run, after dropping choices it didn't take: no rerun. */
     const answeredKey = useRef<string | undefined>(undefined);
     const personRef = useRef(person);
@@ -207,6 +212,7 @@ function OpenDashboard({ id }: { id: string }) {
                     noteOpened(askedBy, answer.dashboard.id);
                 }
                 shownVersion.current = answer.dashboard.version;
+                shownLocked.current = answer.dashboard;
                 setLoadError(undefined);
                 setLoaded(answer);
                 setOpen(answer.state?.open ?? {});
@@ -339,6 +345,9 @@ function OpenDashboard({ id }: { id: string }) {
             asking.current?.abort();
             const { signal } = (asking.current = new AbortController());
             setRunning(true);
+            if (fresh) {
+                reloadedRows.current.clear();
+            }
             api<DashboardRunResponse>(
                 `/dashboards/${encodeURIComponent(id)}/run?${DASHBOARD_DATED_LEVELS}`,
                 'POST',
@@ -350,10 +359,13 @@ function OpenDashboard({ id }: { id: string }) {
                         return;
                     }
                     awaitingRange.current = false;
-                    if (answer.version !== shownVersion.current) {
-                        if (reloadedFor.current !== answer.version) {
-                            // Someone saved the dashboard since it loaded: load it again, which runs it again.
-                            reloadedFor.current = answer.version;
+                    const newer = answer.version !== shownVersion.current;
+                    if (newer || unlockedSince(shownLocked.current, answer.blocks)) {
+                        const why = newer ? answer.version : 'access';
+                        if (reloadedFor.current !== why) {
+                            // Someone saved the dashboard since it loaded, or shared its data with the person:
+                            // load it again, which runs it again.
+                            reloadedFor.current = why;
                             load();
                         } else {
                             // Loading it again didn't bring the version the run used: say so, never loop.
@@ -361,6 +373,9 @@ function OpenDashboard({ id }: { id: string }) {
                             setRunning(false);
                         }
                         return;
+                    }
+                    if (reloadedFor.current === 'access') {
+                        reloadedFor.current = undefined;
                     }
                     // A choice the run didn't take (a newer definition dropped the option, and the
                     // server fell back to its default) leaves this visit's choices, so the
@@ -503,15 +518,23 @@ function OpenDashboard({ id }: { id: string }) {
             checkAccess(error);
             throw error;
         });
-        if (answer.version !== run.version) {
+        const opened = answer.answer.status === 'ok' && shownLocked.current.locked?.includes(`${block}.detail`);
+        if (answer.version !== run.version || opened) {
             // Someone saved the dashboard since its totals ran: load it again (which runs it
-            // again) rather than show another version's rows under them.
-            load();
+            // again) rather than show another version's rows under them. So too when the person
+            // may read what the row opens to by now, and what it loaded can't say how to draw it.
+            if (!opened || !reloadedRows.current.has(block)) {
+                if (opened) {
+                    reloadedRows.current.add(block);
+                }
+                load();
+            }
             throw new Error(t('dashboards:page.run-error'));
         }
         if (answer.answer.status !== 'ok') {
             throw new ApiError('', 200, answer.answer.status === 'error' ? answer.answer.code : undefined);
         }
+        reloadedRows.current.delete(block);
         return answer.answer.result;
     };
     /** Runs again the blocks that show one query's figures, and leaves the others as they are. */

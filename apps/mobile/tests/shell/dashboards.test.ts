@@ -56,7 +56,8 @@ import {
     windowPick,
 } from '../../src/shell/dashboards';
 import { detailKey } from '../../src/sync/dashboard-reader';
-import { DashboardSourceError } from '../../src/sync/dashboard-source';
+import { DashboardSourceError, sourceErrorOf } from '../../src/sync/dashboard-source';
+import { HttpError } from '../../src/sync/errors';
 
 // Every dashboard block's view model (CB-452) from shared's sales fixtures:
 // the layout's order, each block kind's lines, the conditions, the time
@@ -430,9 +431,7 @@ describe('the blocks', () => {
             'This row isn’t in the latest figures. Pull to read them again.',
         );
         const noAccess = view({ status: 'ready', answer: { status: 'no_access', source: 'orders' } });
-        expect(noAccess?.kind === 'failed' && en(noAccess.line)).toBe(
-            'You can’t read orders, so this block shows nothing.',
-        );
+        expect(noAccess?.kind === 'failed' && en(noAccess.line)).toBe('You don’t have access to this data.');
     });
 
     it('draws the checks with Known gaps, and the status pill by the worst check', () => {
@@ -531,6 +530,7 @@ describe('the blocks', () => {
             name: 'map',
             title: 'Orders on a map',
             kept: null,
+            dates: null,
             description: null,
             kind: 'unsupported',
         });
@@ -549,7 +549,7 @@ describe('the blocks', () => {
         const bar = byName(views, 'by_month');
         expect(bar.kind === 'chart' && bar.state?.kind).toBe('no-access');
         expect(bar.kind === 'chart' && bar.state?.kind === 'no-access' && en(bar.state.line)).toBe(
-            'You can’t read payouts, so this block shows nothing.',
+            'You don’t have access to this data.',
         );
         const table = byName(views, 'by_region');
         expect(table.kind === 'table' && table.state?.kind === 'error' && en(table.state.line)).toBe(
@@ -597,6 +597,14 @@ describe('words for codes', () => {
         expect(Object.keys(RUN_COPY).sort()).toEqual(Object.values(DASHBOARD_RUN_CODES).sort());
         // A code the list doesn't have reads as query_failed.
         expect(runCodeLine('something.new')).toEqual(RUN_COPY[DASHBOARD_RUN_CODES.queryFailed]);
+    });
+
+    it('sends the person to the web to publish what has to be looked over first', () => {
+        const refusal = (more: object) =>
+            sourceErrorOf(new HttpError('/x', 409, 'x', DASHBOARD_ROUTE_CODES.reloadToEdit, { error: 'x', ...more }));
+        expect(en(sourceErrorLine(refusal({ reviewFirst: true })))).toBe('Publish this one on the web.');
+        // What an app from before it says to the same answer.
+        expect(en(sourceErrorLine(refusal({})))).toBe('Open this dashboard on the web to edit it.');
     });
 
     it('says why a read failed: the route’s code, no answer, the rate limit, anything else', () => {

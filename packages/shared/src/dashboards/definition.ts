@@ -27,6 +27,7 @@ import {
     ISO_DATE,
     isCalendarDate,
     NAMED_WINDOWS,
+    SAVED_WINDOWS,
     queryWindow,
     RELATIVE_UNITS,
     SPEC_NAME,
@@ -39,12 +40,14 @@ import { ianaTimeZone } from '../time-zone.js';
 
 import {
     blockQueryProblems,
+    blockSource,
     checkQuery,
     checkSideNames,
     sharedBlock,
     uniqueProblems,
     type SourceQuery,
 } from './resolve.js';
+import { AUTO_STEP, isAutoStep } from './steps.js';
 
 /**
  * The definition's schema version. Additive changes (a new optional
@@ -637,7 +640,18 @@ export function dashboardDefinitionJsonSchema(
     definition: z.ZodType = dashboardDefinition,
     help: Record<string, string> = {},
 ): Record<string, unknown> {
-    const json = z.toJSONSchema(definition, { unrepresentable: 'any', io: 'input' }) as {
+    const json = z.toJSONSchema(definition, {
+        unrepresentable: 'any',
+        io: 'input',
+        // What a save accepts (`notSavedYet`), which is less than what is read.
+        override: ({ jsonSchema }) => {
+            if (jsonSchema.enum && NAMED_WINDOWS.every((name) => jsonSchema.enum!.includes(name))) {
+                jsonSchema.enum = [...SAVED_WINDOWS];
+            } else if (jsonSchema.enum?.includes(AUTO_STEP)) {
+                jsonSchema.enum = [...DATE_BUCKETS];
+            }
+        },
+    }) as {
         properties: Record<string, unknown>;
     };
     describeFields(json, { ...help, ...FIELD_HELP }, { ...help, ...INNER_FIELD_HELP });
@@ -710,6 +724,56 @@ export function checkDashboardDefinition(input: unknown): DefinitionCheck {
     return problems.length
         ? { ok: false, problems }
         : { ok: true, definition: withoutSchemaRef(parsed.data), problems: [] };
+}
+
+const NOT_SAVED: readonly unknown[] = NAMED_WINDOWS.filter(
+    (name) => !(SAVED_WINDOWS as readonly string[]).includes(name),
+);
+
+/**
+ * The windows and steps of a valid definition that are run but not saved yet: the release before, which a
+ * rollback brings back, couldn't read the dashboard. They can be saved once every release we can
+ * go back to reads them.
+ */
+export function notSavedYet({
+    parameters,
+    blocks,
+    checks,
+}: Pick<DashboardDefinition, 'parameters' | 'blocks' | 'checks'>): SpecProblem[] {
+    const problems: SpecProblem[] = [];
+    const check = (window: unknown, path: Array<string | number>) => {
+        if (NOT_SAVED.includes(window)) {
+            const name = String(window);
+            const message = `A dashboard can't be saved with "${name}" yet: a reader can choose it as the date range.`;
+            problems.push(coded(specPath(path), 'window_not_saved', message, { window: name }));
+        }
+    };
+    const walk = (node: unknown, path: Array<string | number>) => {
+        if (!node || typeof node !== 'object') {
+            return;
+        }
+        for (const [key, value] of Object.entries(node)) {
+            const at = [...path, Array.isArray(node) ? Number(key) : key];
+            if (key === 'window') {
+                check(value, at);
+            } else if (key === 'bucket' && value === AUTO_STEP) {
+                const message = 'A dashboard can\'t be saved with "auto" steps yet: name a step, such as "month".';
+                problems.push(coded(specPath(at), 'auto_step_not_saved', message));
+            } else if (key === 'windows' && Array.isArray(value)) {
+                value.forEach((one, i) => check(one, [...at, i]));
+            }
+            walk(value, at);
+        }
+    };
+    parameters?.forEach((param, i) => {
+        if (param.kind === 'window') {
+            check(param.default, ['parameters', i, 'default']);
+            param.choices?.forEach((one, j) => check(one, ['parameters', i, 'choices', j]));
+        }
+    });
+    walk(blocks, ['blocks']);
+    walk(checks, ['checks']);
+    return problems;
 }
 
 /** How deep a definition's JSON may nest: a filter's groups, a measure's arithmetic, with room to spare. */
@@ -974,6 +1038,18 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
             } else {
                 problems.push(...blockQueryProblems(def, query as SourceQuery, [...at, 'query']));
             }
+        }
+        /** The query whose answer it shows. */
+        const own = blockSource(def, name);
+        const axis =
+            'bucket' in block ? ['bucket'] : block.type === 'table' && block.label.bucket ? ['label', 'bucket'] : null;
+        if (axis && own && isAutoStep(own.query)) {
+            const message = 'Leave this out: the step of an "auto" bucket comes with the answer.';
+            problem([...at, ...axis], 'auto_step_axis', message);
+        }
+        if (block.type === 'table' && block.detail && isAutoStep(block.detail.query)) {
+            const message = 'Name a step here: "auto" is for the rows of the table itself.';
+            problem([...at, 'detail', 'query', 'time', 'bucket'], 'auto_step_detail', message);
         }
         switch (block.type) {
             case 'tiles':

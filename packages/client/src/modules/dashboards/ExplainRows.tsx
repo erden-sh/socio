@@ -116,6 +116,9 @@ export function ExplainRows({
     if ('status' in answer && answer.status === 'ok') {
         return <List read={read} answer={answer} first={ofTwo ? FIRST_OF_TWO : STEP} />;
     }
+    if ('status' in answer && answer.status === 'recorded') {
+        return <p className="explain-quiet">{t('dashboards:explain.recorded.no-rows')}</p>;
+    }
     const code = 'code' in answer ? answer.code : undefined;
     if (code === DASHBOARD_RUN_CODES.queryTimeout || code === DASHBOARD_RUN_CODES.analyticsTimeout) {
         // Asking again would take as long.

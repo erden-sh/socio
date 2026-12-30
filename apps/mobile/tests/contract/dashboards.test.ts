@@ -190,7 +190,7 @@ describe.skipIf(seeded === undefined)('dashboards against a seeded server', () =
         });
         await reader.open();
         const state = reader.state();
-        expect(state.run?.blocks.payouts).toEqual({ status: 'no_access', source: 'payouts' });
+        expect(state.run?.blocks.payouts).toEqual({ status: 'no_access', source: 'Payouts' });
         const views = dashboardBlocks({
             definition: state.definition!,
             run: state.run,

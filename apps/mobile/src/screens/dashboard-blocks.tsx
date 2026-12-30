@@ -51,6 +51,8 @@ export function Card(props: {
     badge?: string | null;
     /** Its figures are from before a refresh that couldn't read them, and when. */
     kept?: Words | null;
+    /** Which dates it covers, or is checked for, on a dashboard with a date range. */
+    dates?: Words | null;
     children: ReactNode;
 }) {
     const say = useSay();
@@ -79,6 +81,11 @@ export function Card(props: {
                 )}
             </View>
             {props.children}
+            {props.dates ? (
+                <Text variant="footnote" tone="muted" testID={`dashboard-block-${props.name}-dates`}>
+                    {say(props.dates)}
+                </Text>
+            ) : null}
             {props.kept ? (
                 <Text variant="footnote" tone="muted" testID={`dashboard-block-${props.name}-kept`}>
                     {say(props.kept)}
@@ -486,7 +493,17 @@ function StatusPill({ status, label, name }: { status: CheckStatus | null; label
     );
 }
 
-export function CheckRow({ status, label, line }: { status: CheckStatus; label: string; line: string }) {
+export function CheckRow({
+    status,
+    label,
+    line,
+    dates = null,
+}: {
+    status: CheckStatus;
+    label: string;
+    line: string;
+    dates?: string | null;
+}) {
     const say = useSay();
     const look = useStatusColors(status);
     return (
@@ -503,6 +520,11 @@ export function CheckRow({ status, label, line }: { status: CheckStatus; label: 
                 <Text variant="footnote" tone="muted">
                     {`${say(dashboards('checks.status', { context: status }))}. ${line}`}
                 </Text>
+                {dates === null ? null : (
+                    <Text variant="footnote" tone="muted">
+                        {dates}
+                    </Text>
+                )}
             </View>
         </View>
     );
@@ -514,7 +536,13 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
     switch (view.kind) {
         case 'tiles':
             return (
-                <Card name={view.name} title={view.title} description={view.description} kept={view.kept}>
+                <Card
+                    name={view.name}
+                    title={view.title}
+                    description={view.description}
+                    kept={view.kept}
+                    dates={view.dates}
+                >
                     {view.state !== null && view.state.kind !== 'empty' ? (
                         <StateLine state={view.state} name={view.name} />
                     ) : (
@@ -534,6 +562,7 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                     description={view.description}
                     badge={view.unverified ? say(dashboards('block.unverified')) : null}
                     kept={view.kept}
+                    dates={view.dates}
                 >
                     {view.state !== null ? <StateLine state={view.state} name={view.name} /> : null}
                     {view.chart === null ? null : (
@@ -554,6 +583,7 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                     description={view.description}
                     badge={view.unverified ? say(dashboards('block.unverified')) : null}
                     kept={view.kept}
+                    dates={view.dates}
                 >
                     {view.state !== null ? <StateLine state={view.state} name={view.name} /> : null}
                     {view.table === null ? null : <Table table={view.table} name={view.name} actions={actions} />}
@@ -561,7 +591,13 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
             );
         case 'checks':
             return (
-                <Card name={view.name} title={view.title} description={view.description} kept={view.kept}>
+                <Card
+                    name={view.name}
+                    title={view.title}
+                    description={view.description}
+                    kept={view.kept}
+                    dates={view.dates}
+                >
                     {view.state !== null ? <StateLine state={view.state} name={view.name} /> : null}
                     {view.checked === null ? null : (
                         <Text variant="footnote" tone="muted">
@@ -569,7 +605,13 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                         </Text>
                     )}
                     {view.checks.map((check) => (
-                        <CheckRow key={check.name} status={check.status} label={check.label} line={say(check.line)} />
+                        <CheckRow
+                            key={check.name}
+                            status={check.status}
+                            label={check.label}
+                            line={say(check.line)}
+                            dates={check.dates && say(check.dates)}
+                        />
                     ))}
                     {view.gaps.length === 0 ? null : (
                         <View className="gap-1" testID={`dashboard-gaps-${view.name}`}>
@@ -587,7 +629,13 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
             );
         case 'status':
             return (
-                <Card name={view.name} title={view.title} description={view.description} kept={view.kept}>
+                <Card
+                    name={view.name}
+                    title={view.title}
+                    description={view.description}
+                    kept={view.kept}
+                    dates={view.dates}
+                >
                     {view.state !== null ? (
                         <StateLine state={view.state} name={view.name} />
                     ) : (
@@ -598,7 +646,13 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
         case 'text':
         case 'notes':
             return (
-                <Card name={view.name} title={view.title} description={view.description} kept={view.kept}>
+                <Card
+                    name={view.name}
+                    title={view.title}
+                    description={view.description}
+                    kept={view.kept}
+                    dates={view.dates}
+                >
                     <MarkdownBlock markdown={view.markdown} prose="page" />
                 </Card>
             );
@@ -615,6 +669,11 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                         {`${say(dashboards('callout.tone', { context: view.tone }))}: ${view.lead}`}
                     </Text>
                     {view.markdown === null ? null : <MarkdownBlock markdown={view.markdown} prose="page" />}
+                    {view.dates === null ? null : (
+                        <Text variant="footnote" tone="muted" testID={`dashboard-block-${view.name}-dates`}>
+                            {say(view.dates)}
+                        </Text>
+                    )}
                     {view.kept === null ? null : (
                         <Text variant="footnote" tone="muted" testID={`dashboard-block-${view.name}-kept`}>
                             {say(view.kept)}

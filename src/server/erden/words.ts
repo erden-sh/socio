@@ -227,7 +227,7 @@ export function wordsOf(
     const read = shown.map(({ iri, thing, kind }): ErdenWord => {
         const label = chosen(thing.labels, languages);
         const meaning = chosen(thing.meanings, languages);
-        const file = (meaning ?? label)?.file ?? [...thing.files][0];
+        const file = (meaning ?? label)?.file ?? [...thing.files][0]!;
         const broader = [...thing.broader[kind]];
         rest ||= broader.length > most;
         const kept = new Map<number, string>();
@@ -247,6 +247,7 @@ export function wordsOf(
             name: shortName(iri),
             ...(label ? { label: textOf(label) } : {}),
             ...(meaning ? { meaning: textOf(meaning) } : {}),
+            file,
             also: [...thing.files]
                 .map((where) => ({
                     file: where,

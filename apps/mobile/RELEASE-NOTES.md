@@ -5,6 +5,27 @@ build's "What to Test" in TestFlight (AGENTS.md, Versions). An entry is `## <ver
 <YYYY-MM-DD>)`, or `(build pending)` until it is uploaded, then a short **What to test** list in plain
 words, grouped by screen.
 
+## 0.2.24 (unreleased)
+
+One date range over a whole dashboard, for dashboards that have one.
+
+**What to test**
+
+Dashboards with a date range (on a draft dashboard without one, ask a socio: "Give this dashboard a date range.")
+
+- Open it: a button over the figures names the range and its days, for example "Last 30 days, Nov 30 – Dec 29, 2026".
+- Tap it and choose Last 90 days: the sheet closes, and the line under the button says which dates the figures are still for until the new ones are there. Blocks with dates of their own say so under them.
+- On a server with the quarters, the list also has This quarter and Last quarter. Choose Last quarter: the days beside it are the whole calendar quarter before this one.
+- Choose your own dates with From after To: Apply is off, and a line says why. Put them right and tap Apply. Try it at the largest text size too: you can scroll to Apply.
+- On an iPhone, tap From, then To: each time the calendar comes into view under the sheet's title, with Cancel and Save. Scroll while it is open: it stays where you put it.
+- Turn on airplane mode and choose another range: the button goes back to the range before it, and Try again is there. Turn airplane mode off and tap it.
+- Open a dashboard without a date range: it looks as before.
+
+Dashboard settings with two dates
+
+- They are named From and To and read like "Nov 30, 2026", and there is no ✕ beside them any more (it did nothing). Pick a From after To: a line says why it isn't used, until you put it right.
+- At the largest text size, the sheet's title stays small enough to leave room for the settings under it. Other sheets with a title do the same.
+
 ## 0.2.23 (build pending)
 
 Publish, return to draft, unshare and share a dashboard from the phone, and sheets that open tall enough for what they hold.

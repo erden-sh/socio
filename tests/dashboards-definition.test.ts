@@ -10,6 +10,7 @@ import {
     dashboardDefinitionJsonSchema,
     withoutSchemaRef,
     checkDashboardDefinition,
+    notSavedYet,
     utf8Length,
     DASHBOARD_BLOCK_TYPES,
     readDashboardDefinition,
@@ -473,6 +474,46 @@ describe('hostile definitions', () => {
                 { name: 'range' },
             ),
         ]);
+    });
+
+    it('run by quarters, and are read with them, but not saved with them yet', () => {
+        const range = { name: 'range', label: 'Dates', kind: 'window', default: 'this_quarter', remember: 'url' };
+        const d = sales() as DashboardDefinition;
+        // The same words where they aren't a window: a filter's period, a setting's value.
+        const choices = ['previous_quarter', 'this_quarter'].map((value) => ({ value, label: value }));
+        d.parameters!.push({ name: 'which', label: 'Which', kind: 'choice', choices, default: 'this_quarter' });
+        d.sources.orders!.verified = {
+            field: 'placed_on',
+            op: 'within',
+            value: { period: 'previous_quarter' },
+        } as never;
+        expect(notSavedYet(d)).toEqual([]);
+
+        d.parameters!.push(
+            range as never,
+            { ...range, name: 'some', choices: ['ytd', 'previous_quarter'], default: 'ytd' } as never,
+        );
+        Object.assign((d.blocks.kpis as { query: object }).query, {
+            window: 'previous_quarter',
+            windows: ['ytd', 'this_quarter'],
+        });
+        d.checks = [
+            { name: 'c', label: 'C', share: { source: 'orders', where: {}, max: 0, window: 'this_quarter' } },
+        ] as never;
+        expect(notSavedYet(d).map(({ path, params }) => [path, params!.window])).toEqual([
+            ['$.parameters[4].default', 'this_quarter'],
+            ['$.parameters[5].choices[1]', 'previous_quarter'],
+            ['$.blocks.kpis.query.window', 'previous_quarter'],
+            ['$.blocks.kpis.query.windows[1]', 'this_quarter'],
+            ['$.checks[0].share.window', 'this_quarter'],
+        ]);
+        // The release after this one saves them: this one, brought back by a rollback, still reads them.
+        expect(readDashboardDefinition(d)!.parameters!.map(({ name }) => name)).toContain('range');
+        expect(resolveParams(d)).toMatchObject({ range: 'this_quarter' });
+        // An editor isn't told of them either.
+        const schema = JSON.stringify(dashboardDefinitionJsonSchema());
+        expect(schema).toContain('"trailing_12_months"');
+        expect(schema).not.toContain('"this_quarter","previous_quarter"');
     });
 
     it('run a window and its comparison windows as two specs', () => {
