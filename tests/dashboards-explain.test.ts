@@ -636,3 +636,37 @@ it('says that a row is gone only to who may read the figure', async () => {
         expect(await ask('bob', key)).toMatchObject([{ value: { answer: refused } }, { value: refused }]);
     }
 });
+
+it('says nothing of a group one of its reads has no rows of, as the block does, and never counts it as 0', async () => {
+    const f = await world([
+        row('n1', 'charge', 100, '2025-11-03'),
+        row('s1', 'charge', 100, '2024-11-03', { region: 'south' }),
+        row('w1', 'charge', 100, '2025-11-04', { region: 'west', is_test: true }),
+    ]);
+    const counted = (metric: string, op: 'count' | 'count_distinct', value: unknown, more: Json = {}) =>
+        flowMetric(f.sales, metric, {
+            basis: undefined,
+            measures: [op === 'count' ? { name: 'n', op } : { name: 'n', op, field: 'id' }] as never,
+            value: value as never,
+            exclude: undefined,
+            ...more,
+        });
+    const tests = [{ label: 'Test orders', when: { field: 'is_test', op: 'is', value: true } }];
+    await published(f, counted('orders', 'count', 'n'));
+    await published(f, counted('buyers', 'count_distinct', 'n'));
+    const charges = [{ name: 'n', op: 'count' as const }];
+    await published(f, counted('one_more', 'count', { add: ['n', 1] }, { measures: charges, exclude: tests }));
+    const year = { window: NOVEMBER, groupBy: ['region'], compare: 'previous_year' };
+    for (const metric of ['orders', 'buyers']) {
+        const id = await f.make([metric], { metric, ...year });
+        const south = (await byRow(f, id, metric)).find(({ key }) => key === '["south"]')!;
+        expect(south.figure).toMatchObject({ value: null, empty: 'no_rows', reads: [{ value: null }] });
+        expect(south.listed.rows).toEqual([]);
+    }
+    const both = await f.make(['one_more', 'orders'], {
+        metrics: ['one_more', 'orders'],
+        ...{ window: NOVEMBER, groupBy: ['region'] },
+    });
+    const west = (await byRow(f, both, 'one_more')).find(({ key }) => key === '["west"]')!;
+    expect(west.figure).toMatchObject({ value: 0, reads: [{ leftOut: [{ rows: 1 }] }] });
+});
