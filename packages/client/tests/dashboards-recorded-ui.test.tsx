@@ -548,3 +548,45 @@ it('dates a row’s detail as it does the table', async () => {
     await act(async () => view.querySelector<HTMLButtonElement>('.block-fold')!.click());
     expect(notes()).toEqual(['Recorded on November 28.', 'Not recorded for East: reading it took too long.']);
 });
+
+it('says under a table when its figures were recorded, by whose days, and that it has its own dates', () => {
+    const range = { last_n: { count: 30, unit: 'day' } };
+    const query = (window: object) => ({ metric: 'open', window, groupBy: ['region'] });
+    const table = (window: object) => ({
+        ...{ type: 'table', title: 'By region', query: query(window), label: { column: 'region', label: 'Region' } },
+        columns: [{ column: 'open', label: 'Open orders' }],
+    });
+    const def = {
+        ...{ schema: 1, title: 'Acme', sources: {}, metrics: { open: { version: 1 } } },
+        parameters: [{ name: 'range', label: 'Date range', kind: 'window', default: range, remember: 'url' }],
+        layout: { rows: [{ blocks: ['own'] }, { blocks: ['ranged'] }] },
+        blocks: { own: table({ between: ['2026-11-01', '2026-11-30'] }), ranged: table({ $param: 'range' }) },
+    } as unknown as ReadDefinition;
+    const rows = [{ values: { region: 'west', open: 50_000 }, recorded: on('2026-11-28') }];
+    const block = { status: 'ok', result: answer([REGION, OPEN], rows, { recordedZone: 'America/New_York' }) };
+    render(
+        <DashboardBlocks
+            def={def}
+            run={
+                {
+                    params: { range },
+                    timeZone: 'UTC',
+                    checks: [],
+                    at: 1,
+                    blocks: { own: block, ranged: block },
+                } as never
+            }
+            loadDetail={() => Promise.reject(new Error('none'))}
+            open={{}}
+            onOpen={() => undefined}
+            dates
+        />,
+    );
+    const under = (name: string) =>
+        [...host.querySelectorAll(`[data-block="${name}"] .block-note`)].map((note) => note.textContent);
+    const recorded = ['Recorded on November 28.', 'Days are in the workspace’s time zone, Eastern Time.'];
+    expect(under('own').slice(0, 2)).toEqual(recorded);
+    expect(under('own').slice(2)).toEqual([expect.stringMatching(/^Its own dates: /)]);
+    // One that follows the range has no dates of its own to say.
+    expect(under('ranged')).toEqual(recorded);
+});
