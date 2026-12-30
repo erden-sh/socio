@@ -383,23 +383,22 @@ function Line(props: {
     );
 }
 
-/** The shade over an edge of a table that goes on behind it, as on the web: what it covers is cut, not whole. */
-function EdgeShade({ side, name, at = 0 }: { side: 'left' | 'right'; name: string; at?: number }) {
+/** The shade over the right edge of a table that goes on behind it, as on the web: what it covers is cut, not whole. */
+function EdgeShade({ name }: { name: string }) {
     const { foreground } = useColors();
-    const id = `dashboard-table-${name}-${side}`;
-    const [from, to] = side === 'right' ? [0, 0.16] : [0.16, 0];
+    const id = `dashboard-table-${name}-shade`;
     return (
         <View
             pointerEvents="none"
-            className="absolute top-0 bottom-0"
-            style={{ [side]: at, width: TABLE_SHADE }}
-            testID={`${id}-shade`}
+            className="absolute top-0 right-0 bottom-0"
+            style={{ width: TABLE_SHADE }}
+            testID={id}
         >
             <Svg width="100%" height="100%">
                 <Defs>
                     <LinearGradient id={id} x1="0" y1="0" x2="1" y2="0">
-                        <Stop offset="0" stopColor={foreground} stopOpacity={from} />
-                        <Stop offset="1" stopColor={foreground} stopOpacity={to} />
+                        <Stop offset="0" stopColor={foreground} stopOpacity={0} />
+                        <Stop offset="1" stopColor={foreground} stopOpacity={0.16} />
                     </LinearGradient>
                 </Defs>
                 <Rect width="100%" height="100%" fill={`url(#${id})`} />
@@ -695,9 +694,7 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
                     >
                         {grid}
                     </Animated.ScrollView>
-                    {/* Not over names that stand above their figures: the right one says enough. */}
-                    {from > 1 && !stacked ? <EdgeShade side="left" name={name} at={layout.label + TABLE_GAP} /> : null}
-                    {available > 0 && from + available < width - 1 ? <EdgeShade side="right" name={name} /> : null}
+                    {available > 0 && from + available < width - 1 ? <EdgeShade name={name} /> : null}
                 </View>
             ) : (
                 grid

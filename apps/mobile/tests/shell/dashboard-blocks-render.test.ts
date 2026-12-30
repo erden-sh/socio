@@ -524,27 +524,21 @@ describe('figures at the reader’s text size', () => {
         const pressed = (renderer: ReactTestRenderer) =>
             String(hosts(renderer, 'dashboard-row-t-October 2026')[0]!.props.className).includes('active:bg-accent');
         const whole = tableOf(['Net sales']);
-        expect(hosts(whole, 'dashboard-table-t-right-shade')).toEqual([]);
+        expect(hosts(whole, 'dashboard-table-t-shade')).toEqual([]);
         expect(pressed(whole)).toBe(true);
         expect(pressed(tableOf(COLUMNS))).toBe(false);
     });
 
-    it.each([
-        [1, ['left']],
-        [3.1, []],
-    ])('shades the edge a table goes on behind, never the names, at %s times', (scale, left) => {
+    it.each([1, 3.1])('shades the edge while the table goes on behind it, at %s times', (scale) => {
         phone.fontScale = scale;
         const renderer = tableOf(COLUMNS);
-        const shades = () => ['left', 'right'].filter((side) => hosts(renderer, `dashboard-table-t-${side}-shade`)[0]);
         const scroll = hosts(renderer, 'dashboard-table-t-scroll')[0]!;
         const stops = scroll.props.snapToOffsets as number[];
-        const to = (x: number) =>
+        const shades = [0, stops[1]!, stops.at(-1)!].map((x) => {
             act(() => (scroll.props.onScroll as (event: object) => void)({ nativeEvent: { contentOffset: { x } } }));
-        expect(shades()).toEqual(['right']);
-        to(stops[1]!);
-        expect(shades()).toEqual([...left, 'right']);
-        to(stops.at(-1)!);
-        expect(shades()).toEqual(left);
+            return hosts(renderer, 'dashboard-table-t-shade').length;
+        });
+        expect(shades).toEqual([1, 1, 0]);
     });
 });
 
