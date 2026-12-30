@@ -70,6 +70,46 @@ it('adds no word twice, and gives another address when one is taken', () => {
     expect(add(files, 'order')).toMatchObject({ iri: `${NS}Order` });
 });
 
+it.each([
+    ['a class', ':Pen a owl:Class', true],
+    ['a property', ':Pen a owl:DatatypeProperty', true],
+    ['a kind of another', ':Pen rdfs:subClassOf :Tool', true],
+    ['a kind of something without a name', ':Pen rdfs:subClassOf [ a owl:Restriction ]', true],
+    ['a property under another', ':Pen rdfs:subPropertyOf :tool', true],
+    ['one thing of a kind', ':Pen a :Tool', false],
+    ['something that is only called so', ':Pen rdfs:seeAlso :Tool', false],
+    ['something without an address', '[] a owl:Class', false],
+    ['one of the web’s own', '<http://www.w3.org/2000/01/rdf-schema#Pen> a owl:Class', false],
+])('refuses the same name for what the page shows as a word, and only that: %s', (_, says, isWord) => {
+    const files = { 'a.ttl': `${HEAD}${says} ; rdfs:label "pen"@en .\n` };
+    const shown = wordsOf(files, ['en']).words.filter(({ label }) => label?.text === 'pen');
+    expect(shown).toHaveLength(isWord ? 1 : 0);
+    const added = add(files, 'Pen');
+    expect(added).toMatchObject(isWord ? { refused: 'taken', iri: `${NS}Pen` } : { files: expect.anything() });
+});
+
+it('speaks the language that most words have a name in, whatever else has one', () => {
+    const language = (text: string, ...reader: string[]) => {
+        const added = add({ 'a.ttl': HEAD + text }, 'new', 'Means this.', ...reader);
+        return 'files' in added && /"new"@?([\w-]*)/.exec(added.files['a.ttl']!)![1];
+    };
+    const [pen, ink] = [':Pen a owl:Class ; rdfs:label "pen"@en .', ':Ink a owl:Class ; rdfs:label "ink"@en .'];
+    // Three names of one word are one word.
+    expect(language(`${pen} ${ink} :Stift a owl:Class ; rdfs:label "a"@de, "b"@de, "c"@de .`, 'de')).toBe('en');
+    // What isn't a word has no say.
+    const others =
+        ':x a :Pen ; rdfs:label "a"@de, "b"@de . [] a owl:Class ; rdfs:label "c"@de . <> rdfs:label "d"@de .';
+    expect(language(`${pen} ${others}`, 'de')).toBe('en');
+    // As many in each: the one its reader gets.
+    const both = ':Pen a owl:Class ; rdfs:label "pen"@en, "Stift"@de .';
+    expect(language(both, 'de-AT', 'en')).toBe('de');
+    expect(language(both, 'en')).toBe('en');
+    expect(language(both, 'fr')).toBe('en');
+    // Most say none: neither does this one. Without any name, it is the reader's.
+    expect(language(':Pen a owl:Class ; rdfs:label "pen" .', 'de')).toBe('');
+    expect(language(`:Pen a owl:Class . ${others}`, 'de-AT')).toBe('de');
+});
+
 it('names a word with letters and digits of any script', () => {
     expect(['Café crème', 'e-mail (2nd)', '顧客', 'año', '3D print', '!?', ' x  y '].map(nameFor)).toEqual([
         'CafeCreme',
