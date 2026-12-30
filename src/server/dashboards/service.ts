@@ -86,7 +86,7 @@ import {
     readsOf,
     withoutEmptyMetrics,
 } from '@socio/shared/dashboards/metric-refs';
-import { rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
+import { acceptParam, rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
 import {
     blockSource,
     dashboardTimeZone,
@@ -687,12 +687,23 @@ export class Dashboards {
         d: StoredDashboard,
         { params, open }: DashboardState,
     ): Promise<DashboardState> {
-        return { params: withoutValues(params, await this.withheld(who, d)), open: await this.openTo(who, d, open) };
+        if (this.summary(who, d).canEdit) {
+            return { params, open };
+        }
+        const withheld = await this.withheld(who, d);
+        const controls = (readDashboardDefinition(d.definition)?.parameters ?? []).filter(
+            ({ name }) => !withheld.has(name),
+        );
+        // Nor a choice of a control that is gone, or that it doesn't have any more.
+        const chosen = Object.entries(params).filter(([name, value]) =>
+            controls.some((control) => control.name === name && acceptParam(control, value) !== undefined),
+        );
+        return { params: Object.fromEntries(chosen), open: await this.openTo(who, d, open) };
     }
 
     /**
-     * A person's open rows without those of tables they can't read now: a row's key
-     * is made of its table's values. They stay saved, for when they can again.
+     * A person's open rows, only of the tables that are there and that they can read
+     * now: a row's key is made of its table's values. The others stay saved.
      */
     private async openTo(who: string | DataReader, d: StoredDashboard, rows: Record<string, string[]>) {
         const { canEdit } = this.summary(who, d);
@@ -701,7 +712,9 @@ export class Dashboards {
         }
         const open = this.opened(readerOf(who), { canEdit, definition: d.definition });
         const locked = lockedOf(open, await this.reading(who, open.definition, d.metrics));
-        return Object.fromEntries(Object.entries(rows).filter(([name]) => !locked.includes(name)));
+        const { blocks } = d.definition as { blocks: Record<string, { type?: unknown }> };
+        const isTable = (name: string) => Object.hasOwn(blocks, name) && blocks[name]?.type === 'table';
+        return Object.fromEntries(Object.entries(rows).filter(([name]) => isTable(name) && !locked.includes(name)));
     }
 
     /** A definition's metrics for who may open its dashboard; undefined without any. */

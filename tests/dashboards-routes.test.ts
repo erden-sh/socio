@@ -1306,6 +1306,22 @@ it('sends none of the controls that only blocks and checks over such data use, n
         state: { params: { area: 'internal_west_code_2' } },
     });
     share(null);
+    // Nor is a choice sent of a control that is gone, or that has other choices by now, whoever reads the data.
+    const store = (parameters: unknown[]) =>
+        f.db
+            .prepare('UPDATE dashboards SET definition=? WHERE id=?')
+            .run(JSON.stringify({ ...definition, parameters, blocks: { own: definition.blocks.own }, checks: [] }), id);
+    const [, , , both, , ...dated] = definition.parameters;
+    for (const parameters of [
+        [both, ...dated],
+        [choice('area', 'other_code'), both, ...dated],
+    ]) {
+        store(parameters);
+        const { state } = await read(f.bob);
+        expect(Object.keys(state!.params)).toEqual(left);
+        expect(JSON.stringify(state)).not.toContain('internal_');
+    }
+    f.db.prepare('UPDATE dashboards SET definition=? WHERE id=?').run(JSON.stringify(definition), id);
     // Who may change the dashboard gets them all.
     await f.workspace.spaceAccess.setRole(f.spaceId, 'alice', 'bob', 'editor');
     expect(names(await read(f.bob))).toHaveLength(7);
@@ -1418,7 +1434,20 @@ it('keeps the rows someone had open in a table they canâ€™t read now, and doesnâ
     share(null);
     expect((await read())!.open).toEqual({});
     expect((await save({ params: { measure: 'id' } })).open).toEqual({});
-    share(f.spaceId);
+    // Nor once the table is gone, or something else has its name; it may be back.
+    const store = (definition: object) =>
+        f.db.prepare('UPDATE dashboards SET definition=? WHERE id=?').run(JSON.stringify(definition), id);
+    const whole = definitionOf(f.dataset.id);
+    const { by_kind: _, ...others } = whole.blocks;
+    const layout = { rows: [{ blocks: ['kpis'] }] };
+    for (const blocks of [others, { ...others, by_kind: { type: 'text', title: 'Kinds', markdown: 'None.' } }]) {
+        for (const space of [null, f.spaceId]) {
+            share(space);
+            store({ ...whole, layout, blocks });
+            expect((await read())!.open).toEqual({});
+        }
+    }
+    store(whole);
     expect((await read())!.open).toEqual({ by_kind: ['["card"]'] });
 });
 
