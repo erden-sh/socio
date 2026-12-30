@@ -9,11 +9,19 @@ import type { SaveErdenProjectBody } from '@socio/shared/erden/api';
 import { closeChangeChannel, refreshShown } from '../src/lib/change-channel';
 import { useDraftGuard } from '../src/modules/chat/use-draft-guard';
 import { ProjectPage } from '../src/modules/erden/ProjectPage';
+import type { TurtleEditorProps } from '../src/modules/erden/turtle-editor';
 import { ShellContext, type Shell } from '../src/shell/shell-context';
 
 // Changing a project's files: one save of them all, on top of what others saved,
 // and nothing typed is lost before someone leaves. jsdom has no room for Monaco:
-// the editor is the plain text box.
+// the editor is the plain text box, or a stand-in on a wide screen.
+const code = vi.hoisted(() => ({ problems: [] as unknown[] }));
+vi.mock('../src/modules/erden/TurtleEditor.client', () => ({
+    default: function CodeStandIn({ value, onChange, problems }: TurtleEditorProps) {
+        code.problems.push(problems);
+        return <textarea defaultValue={value} onChange={(event) => onChange(event.target.value)} />;
+    },
+}));
 
 declare global {
     var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -230,6 +238,19 @@ it('keeps what was typed when a save is refused, and says where it can’t be re
     await press('Save');
     expect(part('erden-refused')).toContain('Nothing was saved.');
     expect(changes()).toEqual(['a.ttlChangedUndo']);
+});
+
+it('gives the code editor one list of problems, however much is typed, so that its marks move along', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    await show();
+    await write('textarea', 'A');
+    const problem = { path: '$', message: 'x', code: 'turtle_syntax', params: { file: 'a.ttl', line: 7 } };
+    refuse = Response.json({ error: 'Problems.', code: 'erden.invalid', problems: [problem] }, { status: 400 });
+    await press('Save');
+    const placed = code.problems.at(-1);
+    expect(placed).toEqual([problem]);
+    await write('textarea', 'A, and more');
+    expect(code.problems.at(-1)).toBe(placed);
 });
 
 it('asks before someone leaves with changes, and not without', async () => {
