@@ -15,6 +15,7 @@
  *   (`publishDashboardBody`, or no body),
  *   `POST /dashboards/:id/draft` and `POST /dashboards/:id/unshare` (`moveDashboardBody`),
  *   `POST /dashboards/:id/share` into a Space (`shareDashboardBody`),
+ *   `GET /dashboards/:id/review` (`DashboardReview`: what to look at before publishing),
  *   `GET /dashboards/:id/audience` (`DashboardAudience`; `?space=<id>`: as if it were shared there;
  *   `?as=published`: as if it were published where it is),
  *   `DELETE /dashboards/:id`, `GET /dashboards/:id/versions`.
@@ -79,8 +80,16 @@ export const DASHBOARD_ROUTE_CODES = {
      * published, or a published one isn't changed; `checks` has those checks' results.
      */
     checksFailing: 'dashboards.checks_failing',
-    /** 409: a save from a client that wasn't sent the checks whole; the person reloads and edits again. */
+    /**
+     * 409: a save from a client that wasn't sent the checks whole; the person reloads and edits again. Also a
+     * publish that has to be reviewed first, from a client that didn't (`reviewFirst`): an older one's words for
+     * this send the person to the web, or have them reload.
+     */
     reloadToEdit: 'dashboards.reload_to_edit',
+    /** 409: what the person reviewed isn't what would be published any more (`DashboardReview.review`): they look again. */
+    reviewChanged: 'dashboards.review_changed',
+    /** 409: what goes live couldn't be checked just now, so nothing did: the same request may pass in a moment. */
+    checkAgain: 'dashboards.check_again',
     /** 409: sharing a dashboard that is in another Space; its owner unshares it first. */
     inAnotherSpace: 'dashboards.in_another_space',
     /** 413: a body over the definition's size limit. */
@@ -142,6 +151,8 @@ export interface DashboardRefusal {
     problems?: SpecProblem[];
     /** With `dashboards.checks_failing`: the blocking checks that aren't passing, as the person asking read them. */
     checks?: DashboardCheckResult[];
+    /** With `dashboards.reload_to_edit`, to a publish: it has to be reviewed first (`GET /dashboards/:id/review`). */
+    reviewFirst?: true;
 }
 
 /**
@@ -323,7 +334,11 @@ export type UpdateDashboardBody = z.infer<typeof updateDashboardBody>;
  * `409 dashboards.conflict` with the dashboard now, and publishes nothing. Without
  * it, or with no body at all, the draft is published as it is saved now.
  */
-export const publishDashboardBody = z.object({ baseVersion: z.number().int().min(1).optional() });
+export const publishDashboardBody = z.object({
+    baseVersion: z.number().int().min(1).optional(),
+    /** What the person looked at (`DashboardReview.review`): needed when drafts of metrics go live with it. */
+    review: z.string().min(1).max(100).optional(),
+});
 export type PublishDashboardBody = z.infer<typeof publishDashboardBody>;
 
 /** Returning a dashboard to draft, or unsharing it: the version the person saw. */
@@ -353,6 +368,46 @@ export interface DashboardAudience {
     withoutData?: number;
     /** Why `withoutData` is left out. */
     unknown?: DashboardReachUnknown;
+}
+
+/** A metric as someone about to publish a dashboard looks at it. */
+export interface ReviewedPart {
+    metric: string;
+    version: number;
+    label: string;
+    meaning: string;
+    ownerUserId: string;
+    /** Told to who reads its data. */
+    unit?: MetricUnit;
+    /** It goes live with the dashboard; everyone who can read its data may use it from then on. */
+    draft?: true;
+}
+
+export interface ReviewedMetric extends ReviewedPart {
+    /** What a ratio divides, and by what. */
+    parts?: ReviewedPart[];
+    /** The newest version published since: the dashboard stays on its own. */
+    newer?: number;
+}
+
+/** `GET /dashboards/:id/review`: what the person who may publish a dashboard looks at first. */
+export interface DashboardReview {
+    schema: typeof DASHBOARDS_SCHEMA;
+    version: number;
+    /** Where it would be seen: that Space, or nobody else (null). */
+    spaceId: string | null;
+    /** Says what was looked at, for `publishDashboardBody`: the dashboard, its Space and its metrics, as they were. */
+    review: string;
+    /** The metrics it names; left out when it names none. */
+    metrics?: ReviewedMetric[];
+    /** Every check, run now as the person with the dashboard's own settings. */
+    checks: DashboardCheckResult[];
+    /** Those that have to pass before it is published, by name. */
+    mustPass: string[];
+    /** Who will see it once it is published. */
+    audience: DashboardAudience;
+    /** What else stops it now, as publishing would answer it. */
+    problems?: SpecProblem[];
 }
 
 /**
