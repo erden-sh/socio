@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { getI18n } from 'react-i18next';
 import { expect, it, vi } from 'vitest';
 
 import type { VersionChange } from '@socio/shared/dashboards/newer-version';
@@ -89,11 +90,54 @@ it('says of other verified rows which they were, and when nothing changed', asyn
     expect(await linesOf([{ what: 'verified', from: NORTH, to: south }])).toEqual([
         'It now adds up only the rows where region is South. Before, it was those where region is North.',
     ]);
-    // A difference that has no words of its own.
-    const checked = { ...charges, verified: NORTH };
-    const figure = { value: 'charges', measures: [charges] };
-    expect(await linesOf([{ what: 'figure', from: figure, to: { ...figure, measures: [checked] } }])).toEqual([
-        'The way it’s worked out changed.',
+    // One measure's, beside another change of it or alone.
+    const figure = (measure: object) => ({ value: 'charges', measures: [{ ...charges, ...measure }] });
+    const from = figure({});
+    expect(
+        await linesOf([{ what: 'figure', from, to: figure({ field: 'net', where: south, verified: NORTH }) }]),
+    ).toEqual([
+        'It’s now worked out as Charges (Charges: sum of net, only where region is South and region is North). It was Charges (Charges: sum of amount).',
     ]);
+    expect((await linesOf([{ what: 'figure', from, to: figure({ verified: NORTH }) }]))[0]).toContain(
+        'sum of amount, only where region is North',
+    );
+    // The same rows, said another way: a difference without words of its own.
+    expect(
+        await linesOf([{ what: 'figure', from: figure({ where: NORTH }), to: figure({ verified: NORTH }) }]),
+    ).toEqual(['The way it’s worked out changed.']);
     expect(await linesOf([], 'p')).toEqual(['Nothing that changes how it’s counted.']);
+});
+
+it('never says that something is now what it was', async () => {
+    const sales = { metric: 'net_sales', label: 'Sales', version: 1 };
+    expect(await linesOf([{ what: 'part', place: 1, from: sales, to: { ...sales, metric: 'all_sales' } }])).toEqual([
+        'What it divides by is now version 1 of Sales (all_sales). It was version 1 of Sales (net_sales).',
+    ]);
+    expect(await linesOf([{ what: 'unit', from: USD, to: { ...USD, minorUnits: false } }])).toEqual([
+        'Its unit is still US dollars, collected, but its amounts are now read in another scale: in cents or in whole amounts.',
+    ]);
+});
+
+it('waits for its own words', async () => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    const i18n = getI18n();
+    const words = i18n.getResourceBundle('en-US', 'dashboards.newer') as Record<string, unknown>;
+    const arrive = () => i18n.addResourceBundle('en-US', 'dashboards.newer', words);
+    i18n.removeResourceBundle('en-US', 'dashboards.newer');
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    try {
+        act(() => root.render(<VersionChanges changes={[{ what: 'label', from: 'Sales', to: 'Net sales' }]} />));
+        expect(host.textContent).toBe('');
+        await act(async () => {
+            arrive();
+            i18n.emit('loaded', { 'en-US': ['dashboards.newer'] });
+        });
+        await act(() =>
+            vi.waitFor(() => expect(host.textContent).toBe('It’s now called “Net sales”. It was “Sales”.')),
+        );
+    } finally {
+        act(() => root.unmount());
+        arrive();
+    }
 });

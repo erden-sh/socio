@@ -19,25 +19,31 @@ export function useFilterWords(): ((filter: FilterNode) => string) | undefined {
 export function VersionChanges({ changes }: { changes: readonly VersionChange[] }) {
     const { t } = useTranslation(['dashboards.newer', 'dashboards']);
     const unit = useUnitWords();
+    const ready = useInlinedOrOnDemand(['dashboards.newer', 'dashboards']);
     const words = useFilterWords();
-    if (!words) {
+    if (!ready || !words) {
         return null;
     }
-    const part = ({ label, version }: ComparedPart) => t('dashboards.newer:changed.part-of', { label, version });
+    /** Two metrics may have one name: then each with the one it has in code. */
+    const parts = (from: ComparedPart, to: ComparedPart) => {
+        const alike = from.metric !== to.metric && from.label === to.label;
+        const said = ({ metric, label, version }: ComparedPart) =>
+            t('dashboards.newer:changed.part-of', { label: alike ? `${label} (${metric})` : label, version });
+        return { from: said(from), to: said(to) };
+    };
     const quoted = (name: string) => t('dashboards.newer:quoted', { name });
     const dated = (fields: string[]) =>
         fields.length ? t('dashboards.newer:changed.fields', { names: fields }) : t('dashboards.newer:changed.no-date');
     const counted = ({ value, measures }: Counted) =>
         t('dashboards.newer:changed.formula', {
             formula: formulaText(value),
-            measures: measures.map(({ name, op, field, where }) => {
+            measures: measures.map(({ name, op, field, where, verified }) => {
                 const what = field ? t(`dashboards.newer:op.${op}`, { field }) : t('dashboards.newer:op.rows');
                 const label = measureLabel(name);
-                return where
-                    ? t('dashboards.newer:changed.measure-where', {
-                          ...{ label, what },
-                          where: words(where),
-                      })
+                // Only rows that are both are counted.
+                const only = where && verified ? { all: [where, verified] } : (where ?? verified);
+                return only
+                    ? t('dashboards.newer:changed.measure-where', { ...{ label, what }, where: words(only) })
                     : t('dashboards.newer:changed.measure', { label, what });
             }),
         });
@@ -53,8 +59,11 @@ export function VersionChanges({ changes }: { changes: readonly VersionChange[] 
                         to: t(`dashboards.newer:kind.${change.to}`),
                     }),
                 ];
-            case 'unit':
-                return [t('dashboards.newer:changed.unit', { from: unit(change.from), to: unit(change.to) })];
+            case 'unit': {
+                const [from, to] = [unit(change.from), unit(change.to)];
+                // The same money, in cents or in whole dollars.
+                return [t(`dashboards.newer:changed.${from === to ? 'unit-scale' : 'unit'}`, { from, to })];
+            }
             case 'verified': {
                 const { from, to } = change;
                 return [
@@ -88,10 +97,10 @@ export function VersionChanges({ changes }: { changes: readonly VersionChange[] 
             }
             case 'part':
                 return [
-                    t(`dashboards.newer:changed.${change.place ? 'divides-by' : 'divided'}`, {
-                        from: part(change.from),
-                        to: part(change.to),
-                    }),
+                    t(
+                        `dashboards.newer:changed.${change.place ? 'divides-by' : 'divided'}`,
+                        parts(change.from, change.to),
+                    ),
                 ];
             case 'leaves_out':
                 return (['added', 'removed', 'changed'] as const).flatMap((how) =>
