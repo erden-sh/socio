@@ -46,7 +46,7 @@ interface Statement {
     /** The piece at which it was complete. */
     at: number;
 }
-interface Read {
+export interface Read {
     statements: Statement[];
     pieces: Piece[];
     prefixes: Map<string, string>;
@@ -55,7 +55,7 @@ interface Read {
 const BETWEEN = /(?:[ \t\r\n]|#[^\r\n]*)*/y;
 
 /** A file as the parser reads it, each statement with its place. It throws for what isn't Turtle. */
-function read(text: string): Read {
+export function read(text: string): Read {
     const pieces: Piece[] = [];
     const statements: Statement[] = [];
     const prefixes = new Map<string, string>();
@@ -118,7 +118,7 @@ function read(text: string): Read {
     return { statements, pieces, prefixes };
 }
 
-const keyOf = ({ subject, predicate, object }: Quad) => JSON.stringify([subject.id, predicate.id, object.id]);
+export const keyOf = ({ subject, predicate, object }: Quad) => JSON.stringify([subject.id, predicate.id, object.id]);
 
 /** Whether `after` says what `before` does, with this one statement in the place of `removed`, or new. */
 function onlyThat(before: Read, after: Read, wanted: Quad, removed: boolean) {
@@ -136,7 +136,7 @@ function onlyThat(before: Read, after: Read, wanted: Quad, removed: boolean) {
 }
 
 /** `text` as Turtle has it between these quotation marks. */
-function between(marks: string, text: string, eol: string) {
+export function between(marks: string, text: string, eol: string) {
     const mark = marks[0]!;
     const escaped = text.replaceAll('\\', '\\\\').replaceAll('\t', '\\t');
     if (marks.length === 1) {
@@ -273,7 +273,7 @@ function writeText(
     );
 }
 
-const eolOf = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n');
+export const eolOf = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n');
 
 /**
  * The files with this word changed. `languages`: those of whoever changes it,

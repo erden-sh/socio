@@ -293,7 +293,7 @@ it.each(NOTHING)('adds a %s only where, and as, the reader saw that there was no
         expect(after({ 'a.ttl': theirs }, { 'a.ttl': pen })).toEqual(changed);
     }
 
-    // Its other text, which says what language this one is in, is in another by now, or gone, or new.
+    // Its other text says what language this one is in. When that would be another by now, it is refused.
     const german = `${HEAD}:Pen a owl:Class ; ${beside} "x"@de .\n`;
     expect(after({ 'a.ttl': german }, { 'a.ttl': german })).toEqual({ files: { 'a.ttl': added(german, 'de') } });
     expect(after({ 'a.ttl': german }, { 'a.ttl': german.replace('"x"', '"y"') })).toEqual({
@@ -302,6 +302,10 @@ it.each(NOTHING)('adds a %s only where, and as, the reader saw that there was no
     expect(after({ 'a.ttl': german }, { 'a.ttl': german.replace('@de', '@fr') })).toEqual(changed);
     expect(after({ 'a.ttl': german }, { 'a.ttl': pen })).toEqual(changed);
     expect(after({ 'a.ttl': pen }, { 'a.ttl': german })).toEqual(changed);
+    // When it stays the same, whether the other text came or went doesn't matter: saving goes on.
+    const english = german.replace('@de', '@en');
+    expect(after({ 'a.ttl': english }, { 'a.ttl': pen })).toEqual({ files: { 'a.ttl': added(pen) } });
+    expect(after({ 'a.ttl': pen }, { 'a.ttl': english })).toEqual({ files: { 'a.ttl': added(english) } });
 });
 
 it.each(NOTHING)('adds a %s to the file the word is shown to be in', (_, part, says, beside) => {
