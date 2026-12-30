@@ -109,6 +109,8 @@ export const ROUTE_COPY: Readonly<Record<DashboardRouteCode, Words>> = {
     [DASHBOARD_ROUTE_CODES.conflict]: dashboards('route.conflict'),
     [DASHBOARD_ROUTE_CODES.checksFailing]: dashboards('route.checks-failing'),
     [DASHBOARD_ROUTE_CODES.reloadToEdit]: dashboards('route.reload-to-edit'),
+    [DASHBOARD_ROUTE_CODES.reviewChanged]: dashboards('route.review-changed'),
+    [DASHBOARD_ROUTE_CODES.checkAgain]: dashboards('route.check-again'),
     [DASHBOARD_ROUTE_CODES.inAnotherSpace]: dashboards('route.in-another-space'),
     [DASHBOARD_ROUTE_CODES.tooLarge]: dashboards('route.too-large'),
     [DASHBOARD_ROUTE_CODES.unknownBlock]: dashboards('route.unknown-block'),
@@ -138,7 +140,12 @@ export const RUN_COPY: Readonly<Record<DashboardRunCode, Words>> = {
 export const runCodeLine = (code: unknown): Words => RUN_COPY[blockErrorCode(code)];
 
 /** Why a read or a run failed: the route's code, no answer, or anything else. */
-export function sourceErrorLine(error: Pick<DashboardSourceError, 'kind' | 'code' | 'status'> | null): Words {
+export function sourceErrorLine(
+    error: (Pick<DashboardSourceError, 'kind' | 'code' | 'status'> & { reviewFirst?: boolean }) | null,
+): Words {
+    if (error?.reviewFirst) {
+        return dashboards('route.review-first');
+    }
     if (error?.kind === 'refused' && error.code !== null) {
         return ROUTE_COPY[error.code];
     }

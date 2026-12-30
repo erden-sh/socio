@@ -791,6 +791,18 @@ it('says when a level’s past figure was recorded, and that it can’t be worke
     expect([...panel()!.querySelectorAll('[role="tabpanel"] section')].at(-1)!.textContent).toBe(
         `Rows of Open orders${NO_FIGURE}`,
     );
+    await escape();
+    await until(() => !panel(), 'the panel closed');
+
+    // Nor a dash for one that was recorded empty.
+    const blank = { ...past(evening('2025-11-28'), null), label: 'Open orders', empty: 'no_level' as const };
+    server.explain = () =>
+        explained(figure({ value: null, empty: 'no_level', recordedZone: zone, timeZone: zone, reads: [base, blank] }));
+    await open();
+    await until(() => !!panel()?.querySelector('section[aria-label="Open orders"]'), 'its parts again');
+    expect(panel()!.querySelector('section[aria-label="Open orders"] p')!.textContent).toBe(
+        'No figure: nothing says how much there was.',
+    );
 });
 
 it('says that the rows weren’t kept when only their own answer says it was recorded', async () => {

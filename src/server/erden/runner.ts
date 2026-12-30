@@ -188,6 +188,7 @@ export class ErdenRunner {
                 missing: 'the erden program isn’t installed on this server',
                 unconfined: 'its network couldn’t be shut off on this server',
                 broken: 'erden doesn’t work on this server',
+                unknown: `erden’s report isn’t ${REPORT}, the one this server reads`,
             }[reason];
             this.options.log?.(`Erden checks can't run: ${why}.`);
         }
@@ -254,6 +255,10 @@ export class ErdenRunner {
             let ran = await run('install');
             if (ran.code === 0) {
                 ran = await run('check');
+                // Never taken for a fault in the files: a newer Erden may say it another way.
+                if (isUnknownReport(ran)) {
+                    return this.unavailable('unknown');
+                }
                 const answer = answerOf(ran);
                 if (answer) {
                     return answer;
@@ -368,7 +373,10 @@ interface Stage {
     status?: unknown;
     failureCodes?: unknown[];
 }
+/** The form of Erden's report that is read here. */
+const REPORT = 'erden.check-report/v1';
 interface Report {
+    schema?: unknown;
     outcome?: unknown;
     undeclaredAnnotationProperties?: Array<{ property?: unknown; firstUse?: { file?: unknown; line?: unknown } }>;
     stages?: Record<string, Stage> & {
@@ -381,7 +389,7 @@ interface Report {
         };
         core?: Stage & {
             borrowedTerms?: { missing?: unknown[]; declared?: unknown[] };
-            propertyDomainRange?: { findings?: Array<{ property?: unknown }> };
+            propertyDomainRange?: { findings?: Array<{ property?: unknown; missing?: unknown }> };
         };
     };
 }
@@ -390,6 +398,18 @@ const text = (key: 'about' | 'path' | 'rule', value: unknown) =>
     typeof value === 'string' ? { [key]: value.slice(0, 500) } : {};
 /** What Erden says of a broken rule that has no words of its own. */
 const NO_MESSAGE = 'the shape reported a result without a message';
+
+/** What a property doesn't say, of the two things each has to: Erden says `domain`, `range` or `domain+range`. */
+function lacking(missing: unknown): Pick<ErdenProblem, 'kind' | 'message'> {
+    const [domain, range] = ['what it’s said of (rdfs:domain)', 'what it holds (rdfs:range)'];
+    if (missing === 'domain') {
+        return { kind: 'property_no_domain', message: `This property doesn’t say ${domain}.` };
+    }
+    if (missing === 'range') {
+        return { kind: 'property_no_range', message: `This property doesn’t say ${range}.` };
+    }
+    return { kind: 'property_incomplete', message: `This property doesn’t say ${domain} or ${range}.` };
+}
 
 /** What each check that failed found, in words for whoever wrote the files. */
 function problemsOf(stages: NonNullable<Report['stages']>): ErdenProblem[] {
@@ -413,10 +433,9 @@ function problemsOf(stages: NonNullable<Report['stages']>): ErdenProblem[] {
                 })),
         ],
         core: [
-            ...(core?.propertyDomainRange?.findings ?? []).map(({ property }) => ({
-                kind: 'property_incomplete' as const,
+            ...(core?.propertyDomainRange?.findings ?? []).map(({ property, missing }) => ({
+                ...lacking(missing),
                 ...text('about', property),
-                message: 'Say what this property is said of (rdfs:domain) and what it holds (rdfs:range).',
             })),
             ...(core?.borrowedTerms?.missing ?? []).map((term) => ({
                 kind: 'term_unknown' as const,
@@ -496,6 +515,18 @@ async function notesOf(report: Report, files: ProjectFiles, names: Names, proble
                 'Nothing here says what this property is, so what is said with it isn’t checked. Is it misspelled?',
         }));
     return [...(await idleRules(report.stages ?? {}, files, names)), ...undeclared].slice(0, MAX_PROBLEMS);
+}
+
+/** Whether a check came to its end and its report is of another form. */
+function isUnknownReport({ code, stdout }: Ran) {
+    if (code !== 0 && code !== 1) {
+        return false;
+    }
+    try {
+        return (JSON.parse(stdout) as Report | null)?.schema !== REPORT;
+    } catch {
+        return false;
+    }
 }
 
 /** What a finished check says; undefined when it isn't Erden's report. */

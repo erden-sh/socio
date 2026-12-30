@@ -132,5 +132,8 @@
     "move.lose": "In the phone app's confirmation before a dashboard is unshared or becomes a draft again: how many people will no longer see it. {{space}} is the Space's (shared area's) name; \"you\" is its owner, reading this. Plain text: the system's dialog shows no bold.",
     "move.unshare-after": "Second sentence of the phone app's confirmation to take a dashboard out of its Space. Keep it short: it is in the system's dialog.",
     "move.offline": "Shown in the phone app when publishing a dashboard, returning it to draft or unsharing it got no answer from the server: the phone is offline, or the server is down.",
-    "share.gain": "In the phone app's sheet for sharing a dashboard to a Space (a shared area of the workspace): how many people will see it. {{space}} is the Space's name. Plain text, with no bold."
+    "share.gain": "In the phone app's sheet for sharing a dashboard to a Space (a shared area of the workspace): how many people will see it. {{space}} is the Space's name. Plain text, with no bold.",
+    "route.review-changed": "After pressing Publish on the phone: the dashboard isn't what the person looked at any more. Nothing was published.",
+    "route.check-again": "After pressing Publish on the phone: the server was too busy to check what goes live. Nothing was published.",
+    "route.review-first": "After pressing Publish on the phone, for a dashboard with something new to look over first. Only the web has the page for that, so the person publishes it there."
 }

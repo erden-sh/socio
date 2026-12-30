@@ -162,7 +162,7 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
         unfinished: true,
         problems: [{ message: 'Erden couldn’t finish checking this project.' }],
     };
-    const PASS = `echo '{"outcome":"passed"}'`;
+    const PASS = `echo '{"schema":"erden.check-report/v1","outcome":"passed"}'`;
     const runner = (options: RunnerOptions = {}) => new ErdenRunner({ tmp: join(dir, 'tmp'), ...options });
     const marked = (): ProjectFiles => ({ ...good(), 'mark.ttl': '' });
     const left = () => readdirSync(join(dir, 'tmp'));
@@ -253,10 +253,30 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
                 },
             ],
             [
-                'a property without its kind',
+                'a property that says neither what it is said of nor what it holds',
                 ':color a owl:DatatypeProperty .',
                 '',
                 { kind: 'property_incomplete', about: `${NS}color` },
+            ],
+            [
+                'a property that doesn’t say what it is said of',
+                ':color a owl:DatatypeProperty ; rdfs:range <http://www.w3.org/2001/XMLSchema#string> .',
+                '',
+                {
+                    kind: 'property_no_domain',
+                    about: `${NS}color`,
+                    message: 'This property doesn’t say what it’s said of (rdfs:domain).',
+                },
+            ],
+            [
+                'a property that doesn’t say what it holds',
+                ':color a owl:DatatypeProperty ; rdfs:domain :Product .',
+                '',
+                {
+                    kind: 'property_no_range',
+                    about: `${NS}color`,
+                    message: 'This property doesn’t say what it holds (rdfs:range).',
+                },
             ],
             [
                 'somebody else’s word',
@@ -384,9 +404,30 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
         expect(left()).toEqual([]);
     });
 
+    it.each([
+        ['passed', 0, { schema: 'erden.check-report/v2', outcome: 'passed' }],
+        ['failed', 1, { schema: 'erden.check-report/v2', outcome: 'failed', stages: {} }],
+        ['failed', 1, { outcome: 'failed', stages: {} }],
+    ])(
+        'takes a report of a form it doesn’t know for no answer, and never for a fault: %s, exit %i',
+        async (_, code, report) => {
+            const lines: string[] = [];
+            const bin = program(`echo '${JSON.stringify(report)}'; exit ${code}`);
+            const one = runner({ bin, log: (line) => void lines.push(line) });
+            expect(await one.check(good())).toEqual({ status: 'unavailable', reason: 'unknown' });
+            expect(lines).toEqual([
+                "Erden checks can't run: erden’s report isn’t erden.check-report/v1, the one this server reads.",
+            ]);
+        },
+    );
+
     it('calls no name a mistake that nobody could look for in time, and lets the next check go meanwhile', async () => {
         const shape = { targetCount: 0, targetKind: 'targetClass', targetTerm: 'https://example.com/w#Produkt' };
-        const report = { outcome: 'passed', stages: { shacl: { details: { shapes: [shape] } } } };
+        const report = {
+            schema: 'erden.check-report/v1',
+            outcome: 'passed',
+            stages: { shacl: { details: { shapes: [shape] } } },
+        };
         const asked: (readonly string[])[] = [];
         const answers: ((known?: ReadonlySet<string>) => void)[] = [];
         const one = runner({

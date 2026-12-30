@@ -38,6 +38,7 @@ import {
     type DashboardListResponse,
     type DashboardOutlineRow,
     type DashboardResponse,
+    type DashboardReview,
     type DashboardAgentCode,
     type DashboardRouteCode,
     type DashboardRunBody,
@@ -112,7 +113,7 @@ import {
     type SpecProblem,
     type SpecValidation,
 } from '@socio/shared/dataset-query/spec';
-import { METRIC_ROUTE_CODES } from '@socio/shared/metrics/api';
+import { METRIC_ROUTE_CODES, type MetricProblem } from '@socio/shared/metrics/api';
 
 import {
     draftsOnly,
@@ -150,9 +151,11 @@ import {
     sameMetrics,
     savedMetrics,
     metricsOnPage,
+    type GoesLive,
     type SaveOver,
     type DashboardMetrics,
 } from './metric-saves.js';
+import { fingerprint, goingLive, onDashboard, reviewed } from './review.js';
 import { DashboardRuns, detailProbes, detailProblems, tableFor, untold, type RunHow, steppedPlans } from './runs.js';
 
 /** The other values' name for clients from before they had one of their own. */
@@ -207,6 +210,22 @@ const toldOf = (open: LockedForm, reading: MetricReading | undefined) =>
 const lockedOf = (open: LockedForm, reading: MetricReading | undefined) => [...open.locked, ...(reading?.locked ?? [])];
 const controlsOf = (definition: unknown, open: LockedForm, reading: MetricReading | undefined) =>
     lockedControls(definition, toldOf(open, reading), lockedOf(open, reading));
+
+const reviewFirst = () =>
+    new DashboardError(
+        'Look at what this dashboard publishes before you publish it, on the web.',
+        409,
+        DASHBOARD_ROUTE_CODES.reloadToEdit,
+        { reviewFirst: true },
+    );
+const reviewChanged = () =>
+    new DashboardError(
+        'What this dashboard publishes changed since you looked at it. Look again, then publish.',
+        409,
+        DASHBOARD_ROUTE_CODES.reviewChanged,
+    );
+/** A write that found the dashboard changed, thrown to take back what was written with it. */
+class NotWritten extends Error {}
 
 /** Why a person may not move a dashboard. */
 const MOVE_REFUSED: Record<DashboardMove, string> = {
@@ -288,9 +307,22 @@ export interface DashboardsPorts {
 }
 
 /** Whether metrics refused what was asked of them, as their own routes answer it. */
-const isMetricRefusal = (error: unknown): boolean =>
+const isMetricRefusal = (error: unknown): error is Error & { code: string; extra?: { problems?: MetricProblem[] } } =>
     error instanceof Error &&
     (Object.values(METRIC_ROUTE_CODES) as unknown[]).includes((error as { code?: unknown }).code);
+
+/** The versions a dashboard over `used` is published with. */
+const pinsFor = (used: readonly UsedMetric[]): SavedMetric[] => {
+    const own = used.map(({ standing: { metric, version, versionId } }) => ({ metric, version, versionId }));
+    return [...own, ...goingLive(used).filter((one) => !isAmong(own, one))];
+};
+/** What was checked, or `400 dashboards.invalid`. */
+function passed(checked: (Savable & { ok: true }) | { ok: false; problems: SpecProblem[] }): Savable {
+    if (!checked.ok) {
+        throw invalid(checked.problems);
+    }
+    return checked;
+}
 
 /** A definition that saves, and the metrics it names. */
 interface Savable {
@@ -848,52 +880,101 @@ export class Dashboards {
 
     /** One that runs for this reader now, or `400 dashboards.invalid`: it may hold what isn't saved yet (`notSavedYet`). */
     private async runnableParts(who: string | DataReader, input: unknown): Promise<Savable> {
-        const checked = await this.checkedParts(who, input);
-        if (!checked.ok) {
-            throw invalid(checked.problems);
-        }
-        return checked;
+        return passed(await this.checkedParts(who, input));
     }
 
     /** A definition that saves for this reader now, or `400 dashboards.invalid`. */
     private async valid(who: string | DataReader, input: unknown, over?: SaveOver): Promise<Savable> {
-        const checked = await this.checked(who, input, over);
-        if (!checked.ok) {
-            throw invalid(checked.problems);
-        }
-        return checked;
+        return passed(await this.checked(who, input, over));
     }
 
-    /** A stored definition as more people may see it now, for the person who decides so; `shown`: its metrics that others see on it already. */
-    private goesLive(userId: string, d: StoredDashboard, shown: readonly SavedMetric[]) {
-        return this.valid(userId, d.definition, { saved: savedMetrics(d), live: { shown, by: 'publish' } });
+    /** A stored definition as more people may see it now, for the person who decides so. */
+    private goesLive(userId: string, d: StoredDashboard, live: GoesLive) {
+        return this.checked(userId, d.definition, { saved: savedMetrics(d), live });
+    }
+
+    /** What each of these metrics is now to someone who may change the dashboard that names them. */
+    private async usedNow(userId: string, metrics: readonly SavedMetric[] = []) {
+        const used = metrics.length ? await this.ports.metrics!.used(userId, metrics, 'dashboard') : [];
+        return used.flatMap((is) => (is ? [is] : []));
     }
 
     /**
-     * Writes what others see from then on, with the published `metrics` it uses, in
+     * `GET /dashboards/:id/review`: what the person who may publish it looks at
+     * first. Its checks run now, as they do again when it is published.
+     */
+    async review(userId: string, id: string): Promise<DashboardReview> {
+        const d = await this.editable(userId, id);
+        const used = await this.usedNow(userId, savedMetrics(d));
+        const checked = await this.goesLive(userId, d, { shown: [], drafts: true });
+        const problems = !checked.ok
+            ? checked.problems
+            : used.length
+              ? onDashboard(await this.ports.metrics!.publishProblems(userId, pinsFor(used)))
+              : [];
+        const { def } = await this.readable(userId, d);
+        if (!def) {
+            throw notFound();
+        }
+        return {
+            schema: DASHBOARDS_SCHEMA,
+            version: d.version,
+            spaceId: d.spaceId,
+            review: fingerprint(d, used),
+            ...(used.length ? { metrics: reviewed(used) } : {}),
+            checks: await this.checksNow(userId, def, def.checks ?? []),
+            mustPass: blockingChecks(def).map(({ name }) => name),
+            audience: await this.audience(userId, id, { published: d.status === 'draft' }),
+            ...(problems.length ? { problems } : {}),
+        };
+    }
+
+    /** These checks of a definition past the cache, with the dashboard's defaults rather than what the person last chose. */
+    private async checksNow(who: string | DataReader, def: ReadDefinition, checks: ReadDefinition['checks'] & object) {
+        if (!checks.length) {
+            return [];
+        }
+        const only = { ...def, blocks: {}, checks };
+        // One time for the dates and what is read over them, as the dashboard's own run has.
+        const at = this.now();
+        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone(), at };
+        return (await this.runs.run(who, only, defaultParams(def), ctx, { fresh: true, at })).checks;
+    }
+
+    /**
+     * Writes what others see from then on, with the `metrics` it uses (and what goes live with them), in
      * one unit of work that looks at them once more: archived meanwhile, in another
      * unit, or their data no longer the person's to read, a new use (not among
      * `shown`) is refused.
-     * Such a refusal is then a problem of the definition, which `check` says.
+     * Such a refusal is then a problem of the definition, which `check` says; undefined
+     * for one that isn't any more. What `before` and `write` throw takes everything back.
      */
     private async withMetrics<T>(
         userId: string,
         metrics: readonly SavedMetric[] = [],
         shown: readonly SavedMetric[],
-        { write, check, conflict }: { write(): Promise<T>; check(): Promise<unknown>; conflict(): Promise<Error> },
-    ): Promise<T> {
+        { write, check, before }: { write(): Promise<T>; check(): Promise<unknown>; before?: () => Promise<unknown> },
+    ): Promise<T | undefined> {
         if (!metrics.length) {
+            await before?.();
             return write();
         }
         const pins = metrics.map((one) => ({ ...one, inUse: isAmong(shown, one) }));
         try {
-            return await this.ports.metrics!.publishWith(userId, pins, write);
+            return await this.ports.metrics!.publishWith(userId, pins, write, before);
         } catch (error) {
             if (!isMetricRefusal(error)) {
                 throw error;
             }
+            if (error.code === METRIC_ROUTE_CODES.checkAgain) {
+                throw new DashboardError(error.message, 409, DASHBOARD_ROUTE_CODES.checkAgain);
+            }
             await check();
-            throw await conflict();
+            const problems = error.extra?.problems;
+            if (problems?.length) {
+                throw invalid(onDashboard(problems));
+            }
+            return undefined;
         }
     }
 
@@ -911,13 +992,7 @@ export class Dashboards {
         if (!blocking.length) {
             return;
         }
-        const { checks } = await this.runs.run(
-            who,
-            { ...def, blocks: {}, checks: blocking },
-            defaultParams(def),
-            { workspaceTimeZone: this.ports.workspaceTimeZone() },
-            { fresh: true, at: this.now() },
-        );
+        const checks = await this.checksNow(who, def, blocking);
         const failing = checks.filter((check) => check.status !== 'pass');
         if (failing.length) {
             const labels = failing.map((check) => check.label).join('; ');
@@ -1293,7 +1368,7 @@ export class Dashboards {
             this.valid(reader, body.definition, {
                 saved: before,
                 repick: body.repick,
-                ...(live ? { live: { shown: before, by: 'save' } } : {}),
+                ...(live ? { live: { shown: before } } : {}),
             });
         const { definition, metrics } = await check();
         // Nothing changed, a `$schema` sent with it aside: no checks and no new version. Another version of a
@@ -1317,13 +1392,7 @@ export class Dashboards {
                 { draftOnly: agent, unchanged },
             );
         const saved =
-            live && !unchanged
-                ? await this.withMetrics(userId, metrics, before, {
-                      write,
-                      check,
-                      conflict: async () => conflict(await this.visible(reader, id)),
-                  })
-                : await write();
+            live && !unchanged ? await this.withMetrics(userId, metrics, before, { write, check }) : await write();
         if (!saved) {
             const now = await this.ports.repo.get(id);
             if (!now || !this.sees(reader, now)) {
@@ -1343,8 +1412,14 @@ export class Dashboards {
      * `POST /dashboards/:id/publish`: the person it is for makes a draft
      * visible to the Space, once its blocking checks pass (`mustPass`). With
      * `baseVersion`, only while it is still that version: what they looked at.
+     * Drafts of metrics it uses go live with it, or none of it does, and only as
+     * the person reviewed them (`review`).
      */
-    async publish(userId: string, id: string, { baseVersion }: PublishDashboardBody = {}): Promise<DashboardResponse> {
+    async publish(
+        userId: string,
+        id: string,
+        { baseVersion, review }: PublishDashboardBody = {},
+    ): Promise<DashboardResponse> {
         const d = await this.editable(userId, id);
         if (d.status === 'draft') {
             const conflict = async () =>
@@ -1358,11 +1433,42 @@ export class Dashboards {
                 throw await conflict();
             }
             // The same checks as a save, for this person now: a source may have changed since the draft was made.
-            const check = () => this.goesLive(userId, d, []);
+            const check = async () => passed(await this.goesLive(userId, d, { shown: [], drafts: true }));
             const { definition, metrics } = await check();
+            const drafts = goingLive(await this.usedNow(userId, metrics));
+            if (drafts.length && review === undefined) {
+                throw reviewFirst();
+            }
+            const asReviewed = async () => {
+                if (review !== undefined && review !== fingerprint(d, await this.usedNow(userId, metrics))) {
+                    throw reviewChanged();
+                }
+            };
+            await asReviewed();
             await this.mustPass(userId, id, definition as DashboardDefinition);
-            const write = () => this.ports.repo.publish(id, userId, this.now(), d.version);
-            if (!(await this.withMetrics(userId, metrics, [], { write, check, conflict }))) {
+            /** Once more, now that nothing else can change: Erden's check may have taken seconds. */
+            const before = async () => {
+                await this.editable(userId, id);
+                await asReviewed();
+            };
+            const write = async () => {
+                if (!(await this.ports.repo.publish(id, userId, this.now(), d.version))) {
+                    throw new NotWritten();
+                }
+                return true;
+            };
+            const parts = drafts.filter((one) => !isAmong(metrics ?? [], one));
+            const all = metrics && [...metrics, ...parts];
+            const written = await this.withMetrics(userId, all, [], { write, check, before }).catch(
+                async (error: unknown) => {
+                    // Another press may have published it meanwhile, whatever stopped this one: that is the answer.
+                    if (error instanceof NotWritten || (await this.ports.repo.get(id))?.status === 'published') {
+                        return false;
+                    }
+                    throw error;
+                },
+            );
+            if (!written) {
                 const now = await this.ports.repo.get(id);
                 if (!now || !this.sees(userId, now)) {
                     throw notFound();
@@ -1442,12 +1548,12 @@ export class Dashboards {
                     throw await conflict();
                 }
                 const shown = savedMetrics(d);
-                const check = () => this.goesLive(userId, d, shown);
+                const check = async () => passed(await this.goesLive(userId, d, { shown }));
                 const { definition, metrics } = await check();
                 await this.mustPass(userId, id, definition as DashboardDefinition);
                 // They take a while: the person may no longer edit the Space.
                 allowed(d);
-                done = await this.withMetrics(userId, metrics, shown, { write, check, conflict });
+                done = !!(await this.withMetrics(userId, metrics, shown, { write, check }));
             } else {
                 done = await write();
             }
@@ -1924,8 +2030,7 @@ export class Dashboards {
         }
         const place = found?.place;
         const past = this.runs.pastLevels(who, def, run, values, ctx, how, place?.days);
-        // Of one row of the block, what was recorded isn't looked up yet.
-        if ((!recorded || place) && readsBehind(run, body.metric).some((read) => past.has(run.reads.indexOf(read)))) {
+        if (!recorded && readsBehind(run, body.metric).some((read) => past.has(run.reads.indexOf(read)))) {
             // Worked out from the table it would be today's figure, over today's rows, not the one shown.
             return refused({ status: 'error', code: DASHBOARD_RUN_CODES.queryFailed });
         }

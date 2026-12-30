@@ -32,6 +32,7 @@ export async function expectMetricCaller(
     const personal = [
         'publish',
         'publishWith',
+        'publishProblems',
         'archive',
         'takeOver',
         'versionId',
