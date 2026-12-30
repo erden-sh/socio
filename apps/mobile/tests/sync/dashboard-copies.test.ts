@@ -147,6 +147,45 @@ describe('dashboard copies on disk', () => {
         expect(await cold.load('other')).toBeNull();
     });
 
+    it('keeps one with a figure of another day where an app that can’t say the day doesn’t find it', async () => {
+        const s = await setup();
+        const first = s.makeStore();
+        const [name, answer] = Object.entries(salesRun.blocks).find(
+            ([, one]) => one.status === 'ok' && one.result.rows[0],
+        )!;
+        const result = answer.status === 'ok' ? answer.result : undefined;
+        const withNote = (note: object) => {
+            const [row, ...rows] = result!.rows;
+            const noted = { ...result!, rows: [{ ...row!, recorded: { net: note } }, ...rows] };
+            return {
+                ...salesRun,
+                blocks: { ...salesRun.blocks, [name]: { status: 'ok', result: noted } },
+            } as DashboardRunResponse;
+        };
+        const runs = {
+            plain: salesRun,
+            none: withNote({ notSampled: {} }),
+            other: withNote({ sampledOn: '2026-11-28' }),
+        };
+        for (const [id, run] of Object.entries(runs)) {
+            const copy = stored(id, null, run);
+            first.dashboards.hearDashboard(copy, first.dashboards.ask());
+            first.dashboards.keep(copy, 'ran');
+        }
+        await first.dashboards.flush();
+        const rows = await s.db.all<{ key: string; json: string }>('SELECT key, json FROM rows WHERE collection = ?', [
+            DASHBOARD_COPIES_KIND,
+        ]);
+        // Builds before this one take only a copy whose `v` is 1.
+        const versions = rows.flatMap(({ key, json }) => (key === 'list' ? [] : [[key, JSON.parse(json).v]]));
+        expect(Object.fromEntries(versions)).toEqual({ 'p/plain/': 1, 'p/none/': 1, 'p/other/': 2 });
+        // This one reads all of them back, offline.
+        const second = s.makeStore();
+        for (const [id, run] of Object.entries(runs)) {
+            expect((await second.dashboards.load(id))?.run).toEqual(run);
+        }
+    });
+
     it('leaves no copy where a dashboard was once it moved, though the app restarted meanwhile', async () => {
         const s = await setup();
         const before = s.makeStore().dashboards;
