@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 
 import type { SqliteData } from '@socio/data/open';
 import { DASHBOARD_EVENTS, type DashboardEvent, type DashboardState } from '@socio/shared/dashboards/api';
@@ -295,6 +295,20 @@ export class SqliteDashboards implements DashboardRepository {
         });
     }
 
+    async metricVersions(id: string, metric: string, until: number) {
+        // A metric's name has no quotes (`metricName`).
+        const path = `$.metrics."${metric}".version`;
+        return this.db
+            .select({
+                savedAt: dashboardVersions.savedAt,
+                uses: sql<number | null>`json_extract(${dashboardVersions.definition}, ${path})`,
+            })
+            .from(dashboardVersions)
+            .where(and(eq(dashboardVersions.dashboardId, id), lte(dashboardVersions.version, until)))
+            .orderBy(desc(dashboardVersions.version))
+            .all();
+    }
+
     async state(id: string, userId: string) {
         const row = await this.db
             .select()
@@ -330,15 +344,15 @@ export class SqliteDashboards implements DashboardRepository {
         return row?.keptFrom ?? {};
     }
 
-    keepFrom(id: string, userId: string, versions: Readonly<Record<string, number>>, at: number) {
+    keepFrom(id: string, userId: string, versions: Readonly<Record<string, number | null>>, at: number) {
         return this.write('keep a dashboard’s metric versions', async () => {
             const before = await this.keptFrom(id, userId);
             // A late request for an older one takes nothing back.
-            const later = Object.entries(versions).map(([metric, version]) => [
-                metric,
-                Math.max(version, before[metric] ?? 0),
-            ]);
-            const keptFrom = { ...before, ...(Object.fromEntries(later) as Record<string, number>) };
+            const later = Object.entries(versions).flatMap(([metric, version]) =>
+                version === null ? [] : [[metric, Math.max(version, before[metric] ?? 0)] as const],
+            );
+            const others = Object.entries(before).filter(([metric]) => versions[metric] === undefined);
+            const keptFrom = Object.fromEntries([...others, ...later]);
             await this.db
                 .insert(dashboardState)
                 .values({ dashboardId: id, userId, parameters: {}, open: {}, updatedAt: at, keptFrom })

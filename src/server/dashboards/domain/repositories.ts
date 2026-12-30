@@ -114,6 +114,8 @@ export interface DashboardRepository {
     /** The live dashboards that were last saved over a metric's version, drafts too. */
     savedOver(versionId: string): Promise<StoredDashboardSummary[]>;
     versions(id: string): Promise<DashboardVersion[]>;
+    /** The version of `metric` in each save up to the dashboard's version `until`, newest first; null where it didn't name it. */
+    metricVersions(id: string, metric: string, until: number): Promise<Array<{ savedAt: number; uses: number | null }>>;
     state(id: string, userId: string): Promise<(DashboardState & { updatedAt: number }) | undefined>;
     /** The person's state as `merge` makes it from the one before, read and written as one unit. */
     updateState(
@@ -124,6 +126,6 @@ export interface DashboardRepository {
     ): Promise<DashboardState>;
     /** By metric, the newest version the person chose not to move the dashboard to. */
     keptFrom(id: string, userId: string): Promise<Record<string, number>>;
-    /** Adds `versions` to those. */
-    keepFrom(id: string, userId: string, versions: Readonly<Record<string, number>>, at: number): Promise<void>;
+    /** Adds `versions` to those, and takes out the ones that are null. */
+    keepFrom(id: string, userId: string, versions: Readonly<Record<string, number | null>>, at: number): Promise<void>;
 }

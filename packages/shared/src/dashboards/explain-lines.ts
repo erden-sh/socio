@@ -54,7 +54,7 @@ export function terms(expr: MeasureExpr, sign: 1 | -1 = 1): Array<{ name: string
 }
 
 /** Arithmetic as text, with brackets where one operation is inside another. */
-function formulaText(expr: MeasureExpr, inside = false): string {
+export function formulaText(expr: MeasureExpr, inside = false): string {
     if (typeof expr === 'string') {
         return measureLabel(expr);
     }

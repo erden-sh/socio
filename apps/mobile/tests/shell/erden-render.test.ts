@@ -690,6 +690,11 @@ describe('a project', () => {
             openProject();
             expect(menu().actions.map(({ name }: { name: string }) => name)).toEqual(['edit']);
             expect(byId('erden-check-nowhere')).toHaveLength(1);
+            act(() => renderer!.unmount());
+            // Nor is there anything to check in a project without a file.
+            copies = { ...copies, project: () => read(project({ canEdit: true, canCheck: true, files: {} })) };
+            openProject();
+            expect(menu().actions.map(({ name }: { name: string }) => name)).toEqual(['edit']);
         });
 
         it('shows that it runs at the top, then what Erden found, each with a link to its line', async () => {
