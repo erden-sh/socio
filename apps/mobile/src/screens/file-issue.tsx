@@ -1,7 +1,7 @@
 import { StackActions, type StaticScreenProps, useNavigation, usePreventRemove } from '@react-navigation/native';
 import { TextInputWrapper } from 'expo-paste-input';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, type TextInputInstance, View } from 'react-native';
+import { Platform, ScrollView, type TextInputInstance, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MODULE_IDS } from '@socio/shared/modules';
@@ -56,7 +56,7 @@ import {
 } from '../sync/issue-attachments';
 import { highestIssue, ISSUE_DRAFT, IssueDraftError, type IssueFields } from '../sync/issue-create';
 import { Button, Field, keyboardScroll, Text, ToneTile } from '../ui';
-import { cx } from '../ui/cx';
+import { ChoicePill } from '../ui/choice-pill';
 import { KeyboardAvoidingScreen } from '../ui/keyboard-avoiding';
 
 import { useActionMenu } from './action-menu';
@@ -490,33 +490,17 @@ function Choices<T extends string | null>(props: {
                 {props.label}
             </Text>
             <View className="flex-row flex-wrap gap-2">
-                {props.choices.map((choice) => {
-                    const on = choice.value === props.value;
-                    return (
-                        <Pressable
-                            key={choice.testID}
-                            testID={choice.testID}
-                            accessibilityRole="radio"
-                            accessibilityLabel={choice.label}
-                            accessibilityState={{ checked: on, disabled: props.disabled }}
-                            disabled={props.disabled}
-                            onPress={() => props.onChoose(choice.value)}
-                            className={cx(
-                                'min-h-11 flex-row items-center rounded-full border px-4',
-                                on ? 'border-primary bg-primary/10' : 'border-border active:bg-accent/50',
-                                props.disabled && 'opacity-50',
-                            )}
-                        >
-                            <Text
-                                variant="subheadline"
-                                weight={on ? 'medium' : 'normal'}
-                                tone={on ? 'default' : 'muted'}
-                            >
-                                {choice.label}
-                            </Text>
-                        </Pressable>
-                    );
-                })}
+                {props.choices.map((choice) => (
+                    <ChoicePill
+                        key={choice.testID}
+                        role="radio"
+                        label={choice.label}
+                        on={choice.value === props.value}
+                        disabled={props.disabled}
+                        onPress={() => props.onChoose(choice.value)}
+                        testID={choice.testID}
+                    />
+                ))}
             </View>
         </View>
     );
