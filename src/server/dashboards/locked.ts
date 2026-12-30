@@ -23,8 +23,8 @@ function unnamed(value: unknown, names = new Map<string, string>()): unknown {
     }
     return Object.fromEntries(
         Object.entries(value).map(([key, inner]) => {
-            if (key === 'warnWhen') {
-                // It names a figure by its block, which `unmet` has seen to.
+            if (key === 'visibleWhen' || key === 'spark') {
+                // Another block's figure, which `quiet` has seen to.
                 return [key, inner];
             }
             if (!COLUMN_KEYS.has(key) || typeof inner !== 'string') {
@@ -33,6 +33,70 @@ function unnamed(value: unknown, names = new Map<string, string>()): unknown {
             const name = names.get(inner) ?? `c${names.size + 1}`;
             names.set(inner, name);
             return [key, name];
+        }),
+    );
+}
+
+/** The figure a Markdown shows of a block: `{{ tile.<block>.<column> }}`. */
+const FIGURE = /(\{\{\s*tile\.)([^.\s}]+)\.([^\s}]+)/g;
+
+/**
+ * `blocks` without what they say of the figures of a locked one: the numbers a
+ * condition compares them with, and what `called` calls them otherwise. No such
+ * condition holds for this person. A locked tile has no warnings of its own.
+ */
+export function quiet(
+    blocks: Readonly<Record<string, unknown>>,
+    isLocked: (block: string) => boolean,
+    called: (figure: string) => string,
+): Record<string, unknown> {
+    const unmet = (value: unknown): unknown => {
+        if (Array.isArray(value)) {
+            return value.map(unmet);
+        }
+        if (!isObject(value)) {
+            return value;
+        }
+        const [of = '', ...figure] = typeof value.measure === 'string' ? value.measure.split('.') : [];
+        return figure.length && isLocked(of)
+            ? { measure: `${of}.${called(figure.join('.'))}`, eq: 0 }
+            : Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, unmet(inner)]));
+    };
+    const quietTile = (tile: unknown, own: boolean) => {
+        if (!isObject(tile)) {
+            return tile;
+        }
+        const { warnWhen, spark, ...rest } = tile;
+        const from = isObject(spark) && typeof spark.block === 'string' && isLocked(spark.block);
+        return {
+            ...rest,
+            ...(spark === undefined
+                ? {}
+                : { spark: from ? { ...spark, measure: called(String(spark.measure)) } : spark }),
+            ...(warnWhen === undefined || own ? {} : { warnWhen: unmet(warnWhen) }),
+        };
+    };
+    return Object.fromEntries(
+        Object.entries(blocks).map(([name, block]) => {
+            if (!isObject(block)) {
+                return [name, block];
+            }
+            const { tiles, visibleWhen, markdown } = block;
+            return [
+                name,
+                {
+                    ...block,
+                    ...(visibleWhen === undefined ? {} : { visibleWhen: unmet(visibleWhen) }),
+                    ...(Array.isArray(tiles) ? { tiles: tiles.map((tile) => quietTile(tile, isLocked(name))) } : {}),
+                    ...(typeof markdown === 'string'
+                        ? {
+                              markdown: markdown.replace(FIGURE, (written, start: string, of: string, figure: string) =>
+                                  isLocked(of) ? `${start}${of}.${called(figure)}` : written,
+                              ),
+                          }
+                        : {}),
+                },
+            ];
         }),
     );
 }
@@ -91,49 +155,23 @@ export function lockedForm(definition: unknown, reads: (dataset: string) => bool
                     : { block },
         };
     };
-    /** Conditions on a locked block's figures, which never hold for this person, without the numbers they compare. */
-    const unmet = (value: unknown): unknown => {
-        if (Array.isArray(value)) {
-            return value.map(unmet);
-        }
-        if (!isObject(value)) {
-            return value;
-        }
-        const of = typeof value.measure === 'string' ? value.measure.split('.')[0]! : undefined;
-        return of !== undefined && value.block === undefined && isLocked(of)
-            ? { measure: `${of}.c1`, eq: 0 }
-            : Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, unmet(inner)]));
-    };
     const locked: string[] = [];
-    const shown = Object.entries(blocks).map(([name, block]) => {
+    const shown = Object.entries(quiet(blocks, isLocked, () => 'c1')).map(([name, block]) => {
         if (!isObject(block)) {
             return [name, block];
         }
-        const { tiles, visibleWhen, detail, ...rest } = block;
-        const conditioned = {
-            ...rest,
-            ...(visibleWhen === undefined ? {} : { visibleWhen: unmet(visibleWhen) }),
-            ...(Array.isArray(tiles)
-                ? {
-                      tiles: tiles.map((tile: unknown) =>
-                          isObject(tile) && tile.warnWhen !== undefined
-                              ? { ...tile, warnWhen: unmet(tile.warnWhen) }
-                              : tile,
-                      ),
-                  }
-                : {}),
-        };
+        const { detail, ...own } = block;
         const closedRows = isObject(detail) && over(detail.query);
         const rows = detail === undefined ? {} : { detail: closedRows ? lock(detail) : detail };
         if (isLocked(name)) {
             locked.push(name);
             // Nobody opens the rows of a table without any.
-            return [name, { ...lock(conditioned), ...(isObject(detail) ? { detail: lock(detail) } : {}) }];
+            return [name, { ...lock(own), ...(isObject(detail) ? { detail: lock(detail) } : {}) }];
         }
         if (closedRows) {
             locked.push(`${name}.detail`);
         }
-        return [name, { ...conditioned, ...rows }];
+        return [name, { ...own, ...rows }];
     });
     /** A check's name and label: its result, which the run answers, says it couldn't be made. */
     const checks = Array.isArray(definition.checks)

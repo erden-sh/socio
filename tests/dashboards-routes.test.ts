@@ -37,7 +37,7 @@ import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboar
 import { dashboardTables } from '../src/server/dashboards/infra/sqlite/schema.js';
 import { DashboardRuns } from '../src/server/dashboards/runs.js';
 
-import { V0_78_0 } from './helpers/dashboard-releases.js';
+import { unreadIn0780, V0_78_0 } from './helpers/dashboard-releases.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
 
 const cleanup: Array<() => unknown> = [];
@@ -988,7 +988,7 @@ it('sends someone who can’t read the data none of how its blocks are worked ou
             rows: [
                 { blocks: ['kinds', 'chart'] },
                 { blocks: ['again', 'total', 'low', 'text'] },
-                { blocks: ['checks'] },
+                { blocks: ['checks', 'mine'] },
             ],
         },
         checks: [
@@ -1033,6 +1033,7 @@ it('sends someone who can’t read the data none of how its blocks are worked ou
                             ],
                         },
                     },
+                    { measure: 'share', label: 'Beside his', warnWhen: { measure: 'mine.n', gt: 55555 } },
                 ],
             },
             low: {
@@ -1042,8 +1043,29 @@ it('sends someone who can’t read the data none of how its blocks are worked ou
                 lead: 'This is low.',
                 visibleWhen: { measure: 'total.amount', lt: 98765 },
             },
-            text: { type: 'text', title: 'About', markdown: 'Checked every Monday.' },
+            text: {
+                type: 'text',
+                title: 'About',
+                markdown: 'Checked every Monday: {{ tile.total.amount }}, {{ tile.mine.n }}.',
+            },
             checks: { type: 'checks', title: 'Checks', checks: ['match', 'few'] },
+            // One he reads, with a line and a warning from ones he can't, and a warning of its own.
+            mine: {
+                type: 'tiles',
+                title: 'His own',
+                query: { source: 'notes', measures: [{ name: 'n', op: 'count' }] },
+                tiles: [
+                    {
+                        ...{ measure: 'n', label: 'Notes', spark: { block: 'chart', measure: 'amount' } },
+                        warnWhen: {
+                            any: [
+                                { measure: 'total.amount', gt: 98765 },
+                                { measure: 'mine.n', gt: 3 },
+                            ],
+                        },
+                    },
+                ],
+            },
         },
     };
     const saved = JSON.parse(JSON.stringify(definition)) as typeof definition;
@@ -1076,6 +1098,8 @@ it('sends someone who can’t read the data none of how its blocks are worked ou
         'card',
         '12345',
         '98765',
+        '55555',
+        'total.amount',
         'booked_on',
         '0.25',
     ]) {
@@ -1085,7 +1109,18 @@ it('sends someone who can’t read the data none of how its blocks are worked ou
     const shown = bobs.dashboard.definition as typeof definition;
     expect(shown.layout).toEqual(saved.layout);
     expect(shown.sources).toEqual({ notes: saved.sources.notes, hidden: { dataset: 'hidden', table: 'hidden' } });
-    expect(shown.blocks.text).toEqual(saved.blocks.text);
+    expect(shown.blocks.text.markdown).toBe('Checked every Monday: {{ tile.total.c1 }}, {{ tile.mine.n }}.');
+    const [his] = saved.blocks.mine.tiles;
+    expect(shown.blocks.mine).toEqual({
+        ...saved.blocks.mine,
+        tiles: [
+            {
+                ...his,
+                spark: { block: 'chart', measure: 'c1' },
+                warnWhen: { any: [{ measure: 'total.c1', eq: 0 }, his!.warnWhen.any[1]] },
+            },
+        ],
+    });
     expect(shown.blocks.kinds).toMatchObject({
         ...{ type: 'table', title: 'By kind of payment', description: 'What came in.' },
         label: { label: 'Kind' },
@@ -1101,6 +1136,7 @@ it('sends someone who can’t read the data none of how its blocks are worked ou
         'callout',
         'text',
         'checks',
+        'tiles',
     ]);
     expect(drawn.checks?.map(({ name, label }) => [name, label])).toEqual([
         ['match', 'Both sides match'],
@@ -1108,6 +1144,7 @@ it('sends someone who can’t read the data none of how its blocks are worked ou
     ]);
     expect(dashboardDefinition.safeParse(shown).error?.issues).toBeUndefined();
     expect(V0_78_0.safeParse(shown).success).toBe(true);
+    expect(unreadIn0780(shown)).toEqual([]);
 
     // Once she shares the data, he gets it all, whatever his browser kept.
     const tag = (await f.bob(`/dashboards/${id}`)).headers.get('etag')!;
@@ -1133,16 +1170,60 @@ it('sends someone who can’t read the data none of how its blocks are worked ou
 it('says nothing of the side of a check someone reads when they can’t read the other', async () => {
     const f = await fixture();
     await f.seed(PAYMENTS);
-    const id = await shared(f, runnable(f.dataset.id));
-    const { checks } = await json<Run>(f.alice(`/dashboards/${id}/run`, 'POST', {}));
-    expect(checks[0]).toHaveProperty('left', expect.any(Number));
-    const run = await json<Run>(f.bob(`/dashboards/${id}/run`, 'POST', {}));
-    for (const check of run.checks) {
-        expect(Object.entries(check).filter(([, value]) => typeof value === 'number' && value !== check.at)).toEqual(
-            [],
-        );
-        expect(check).not.toHaveProperty('format');
+    const other = (await json<DatasetView>(f.alice('/data/datasets', 'POST', { name: 'Hers' }), 201)).id;
+    f.db.prepare('UPDATE data_datasets SET sharedSpaceId=? WHERE id=?').run(f.spaceId, f.dataset.id);
+    const side = (source: string) => ({ source, measure: { op: 'sum', field: 'amount' } });
+    const definition = {
+        ...definitionOf(f.dataset.id),
+        sources: {
+            payments: { dataset: f.dataset.id, table: 'payments' },
+            closed: { dataset: other, table: 'payments' },
+        },
+        checks: [
+            ['open', 'payments', 'payments'],
+            ['right', 'payments', 'closed'],
+            ['left', 'closed', 'payments'],
+        ].map(([name, left, right]) => ({
+            ...{ name, label: `Sums match, ${name}` },
+            compare: { left: side(left!), right: side(right!), tolerance: { abs: 1 } },
+        })),
+    };
+    const id = await shared(f);
+    f.db.prepare('UPDATE dashboards SET definition=? WHERE id=?').run(JSON.stringify(definition), id);
+    const { checks } = await json<Run>(f.bob(`/dashboards/${id}/run`, 'POST', {}));
+    const [open, ...closed] = checks;
+    expect(closed).toHaveLength(2);
+    // He reads that side: its figure is there when nothing else is in the check.
+    expect(open).toMatchObject({ status: 'pass', left: expect.any(Number) });
+    for (const check of closed) {
+        expect(check).toEqual({
+            ...{ name: check.name, label: check.label, at: expect.any(Number) },
+            ...{ status: 'unknown', left: null, right: null },
+            reason: 'You don’t have access to the data this check reads.',
+            reasonCode: 'no_access',
+            reasonParams: { source: check.label },
+        });
     }
+});
+
+it('sends a check’s own form again once someone may read its data, whatever copy they kept', async () => {
+    const f = await fixture();
+    await f.seed(PAYMENTS);
+    const few = { source: 'payments', of: { op: 'count' }, where: { field: 'kind', op: 'is_empty' }, max: 0.25 };
+    const id = await shared(f);
+    // Only a check reads the data: no block is locked.
+    const definition = {
+        ...{ schema: 1, title: 'Checks', sources: { payments: { dataset: f.dataset.id, table: 'payments' } } },
+        layout: { rows: [{ blocks: ['checks'] }] },
+        checks: [{ name: 'few', label: 'Few without a kind', share: few }],
+        blocks: { checks: { type: 'checks', title: 'Checks', checks: ['few'] } },
+    };
+    f.db.prepare('UPDATE dashboards SET definition=? WHERE id=?').run(JSON.stringify(definition), id);
+    const kept = (await f.bob(`/dashboards/${id}`)).headers.get('etag')!;
+    const again = () => f.bob(`/dashboards/${id}`, 'GET', undefined, { 'If-None-Match': kept });
+    expect((await again()).status).toBe(304);
+    f.db.prepare('UPDATE data_datasets SET sharedSpaceId=? WHERE id=?').run(f.spaceId, f.dataset.id);
+    expect((await again()).status).toBe(200);
 });
 
 it('runs a window with its comparison windows as two specs, merged into one result', async () => {

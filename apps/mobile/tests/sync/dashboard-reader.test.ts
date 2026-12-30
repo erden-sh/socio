@@ -1068,6 +1068,43 @@ describe('review fixes (CB-452)', () => {
         reader.close();
     });
 
+    it('reads again once for each table whose rows open by now, and no more while they stay locked', async () => {
+        const fake = fakeSource();
+        const { read } = fake.source;
+        let locked = ['by_region.detail', 'other.detail'];
+        Object.assign(fake.source, {
+            read: async (...asked: Parameters<typeof read>) => {
+                const answer = await read(asked[0], null);
+                if (answer.status !== 'fresh') {
+                    return answer;
+                }
+                const { response } = answer;
+                const dashboard = { ...response.dashboard, locked };
+                return { status: 'fresh', tag: JSON.stringify(locked), response: { ...response, dashboard } };
+            },
+        });
+        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1' });
+        const status = (block: string) => reader.state().details[detailKey(block, 'West')]?.status;
+        await reader.open();
+        const reads = fake.calls.read.length;
+        // The first one is readable by now; the other one follows, with no save between them.
+        locked = ['other.detail'];
+        reader.toggleRow('by_region', 'West');
+        await vi.waitFor(() => expect(status('by_region')).toBe('ready'));
+        expect(fake.calls.read).toHaveLength(reads + 1);
+        reader.toggleRow('other', 'West');
+        await vi.waitFor(() => expect(fake.calls.read).toHaveLength(reads + 2));
+        // One that stays locked, whatever its rows answer, settles with a failure.
+        locked = ['by_region.detail'];
+        await reader.refresh();
+        await vi.waitFor(() => expect(status('by_region')).toBe('failed'));
+        const settled = fake.calls.read.length;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(fake.calls.read).toHaveLength(settled);
+        expect(settled).toBe(reads + 4);
+        reader.close();
+    });
+
     it('keeps the shown run’s settings on its figures while a choice runs, then shows the choice with its run', async () => {
         const fake = fakeSource();
         const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1' });

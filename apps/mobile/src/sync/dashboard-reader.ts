@@ -367,8 +367,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     const valuesFor = (def: ReadDefinition | null, dashboard: DashboardResponse | null) =>
         def === null ? {} : resolveParams(def, dashboard?.state?.params, chosen);
 
-    /** Versions a detail answered that the definition was read again for. */
-    const refreshedFor = new Set<number>();
+    /** Versions a detail answered, and tables whose rows opened, that the definition was read again for. */
+    const refreshedFor = new Set<number | string>();
 
     const versionKnown = () => copies.known().dashboards.get(id)?.row.version;
     /** Whether the server has answered for the dashboard since the app started, after `asked`. */
@@ -815,11 +815,13 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             const opened =
                 answer.answer.status === 'ok' &&
                 state.dashboard?.dashboard.locked?.includes(`${block}.detail`) === true;
+            // What it is read again for, once: another version, or a table whose rows open by now, until they do.
+            const why = opened && answer.version === shown ? block : answer.version;
             if (opened || answer.version !== shown || answer.version !== state.run?.version) {
-                // Saved since the shown run: its breakdown may not fit these headings. Read and run again, once per version.
+                // Saved since the shown run: its breakdown may not fit these headings. Read and run again.
                 detailReads.delete(key);
                 const { [key]: _stale, ...details } = state.details;
-                if (refreshedFor.has(answer.version)) {
+                if (refreshedFor.has(why)) {
                     set({
                         details: {
                             ...details,
@@ -831,7 +833,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                     });
                     return;
                 }
-                refreshedFor.add(answer.version);
+                refreshedFor.add(why);
                 set({ details });
                 // The settings shown, taken before the read: the run again keeps them, as a refresh does.
                 const shown = state.run !== null ? state.params : null;
@@ -858,6 +860,9 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                     });
                 }
                 return;
+            }
+            if (answer.answer.status === 'ok') {
+                refreshedFor.delete(block);
             }
             settle({ status: 'ready', answer: answer.answer });
         } catch (error) {

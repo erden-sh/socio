@@ -160,6 +160,8 @@ function OpenDashboard({ id }: { id: string }) {
     const shownLocked = useRef<Pick<DashboardResponse['dashboard'], 'locked'>>({});
     /** What the definition was last loaded again for, a run's version or data the person may read by now: once, never in a loop. */
     const reloadedFor = useRef<number | 'access' | undefined>(undefined);
+    /** The tables it was loaded again for because their rows open by now, each once until they do. */
+    const reloadedRows = useRef(new Set<string>());
     /** Settings already answered by the latest run, after dropping choices it didn't take: no rerun. */
     const answeredKey = useRef<string | undefined>(undefined);
     const personRef = useRef(person);
@@ -343,6 +345,9 @@ function OpenDashboard({ id }: { id: string }) {
             asking.current?.abort();
             const { signal } = (asking.current = new AbortController());
             setRunning(true);
+            if (fresh) {
+                reloadedRows.current.clear();
+            }
             api<DashboardRunResponse>(
                 `/dashboards/${encodeURIComponent(id)}/run?${DASHBOARD_DATED_LEVELS}`,
                 'POST',
@@ -518,12 +523,18 @@ function OpenDashboard({ id }: { id: string }) {
             // Someone saved the dashboard since its totals ran: load it again (which runs it
             // again) rather than show another version's rows under them. So too when the person
             // may read what the row opens to by now, and what it loaded can't say how to draw it.
-            load();
+            if (!opened || !reloadedRows.current.has(block)) {
+                if (opened) {
+                    reloadedRows.current.add(block);
+                }
+                load();
+            }
             throw new Error(t('dashboards:page.run-error'));
         }
         if (answer.answer.status !== 'ok') {
             throw new ApiError('', 200, answer.answer.status === 'error' ? answer.answer.code : undefined);
         }
+        reloadedRows.current.delete(block);
         return answer.answer.result;
     };
     /** Runs again the blocks that show one query's figures, and leaves the others as they are. */
