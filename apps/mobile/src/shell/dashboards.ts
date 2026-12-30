@@ -63,7 +63,16 @@ import {
     rangeStillLine,
     tooManyLine,
 } from '@socio/shared/dashboards/range-lines';
-import type { RecordedText } from '@socio/shared/dashboards/recorded-notes';
+import {
+    recordedDay,
+    recordedNotes,
+    type RecordedNotes,
+    type RecordedText,
+    sampledOn,
+    tileRecorded,
+    usesDay,
+    zoneName,
+} from '@socio/shared/dashboards/recorded-notes';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import {
@@ -303,7 +312,8 @@ export type BlockState =
     | { readonly kind: 'loading' }
     | { readonly kind: 'no-access'; readonly line: Words }
     | { readonly kind: 'error'; readonly line: Words }
-    | { readonly kind: 'empty'; readonly line: Words };
+    /** `more`: further reasons, said after it. */
+    | { readonly kind: 'empty'; readonly line: Words; readonly more?: readonly Words[] };
 
 const LOADING: BlockState = { kind: 'loading' };
 
@@ -458,6 +468,10 @@ export interface TileView {
     readonly value: string;
     /** No figure in the period. */
     readonly empty: boolean;
+    /** Why there is none, for a balance's past; null for any other reason. */
+    readonly none: Words | null;
+    /** The day its figure is from, and that of the one it is compared with, where that isn't its period's last. */
+    readonly recorded: readonly Words[];
     readonly change: ChangeView | null;
     readonly versus: Line | null;
     /** The previous figure, after the change ("($1,305,910)"). */
@@ -479,6 +493,8 @@ export interface ChartView {
     readonly partialNote: Words | null;
     /** The buckets holding figures not checked yet (`model.unverified`), each marked under the chart; null with none. */
     readonly unverifiedNote: Words | null;
+    /** From which days a balance's past figures are, and why some are missing. */
+    readonly recorded: readonly Words[];
     /** What a screen reader says for the chart. */
     readonly summary: Words;
 }
@@ -488,6 +504,8 @@ export interface CellView {
     readonly tone?: ChangeView['tone'];
     /** A share's part of the whole, 0 to 1, for its bar. */
     readonly share?: number;
+    /** The day a balance's past figure was recorded, where that isn't its period's last. */
+    readonly day?: Line;
 }
 
 export interface TableRowView {
@@ -501,8 +519,14 @@ export interface TableRowView {
 export type DetailView =
     | { readonly kind: 'loading' }
     | { readonly kind: 'failed'; readonly line: Words }
-    | { readonly kind: 'empty' }
-    | { readonly kind: 'rows'; readonly rows: readonly TableRowView[]; readonly truncated: Words | null };
+    /** `lines`: why, for a balance's past; empty for no other reason than that there are no rows. */
+    | { readonly kind: 'empty'; readonly lines: readonly Words[] }
+    | {
+          readonly kind: 'rows';
+          readonly rows: readonly TableRowView[];
+          readonly truncated: Words | null;
+          readonly recorded: readonly Words[];
+      };
 
 export interface TableView {
     readonly label: string;
@@ -512,6 +536,8 @@ export interface TableView {
     /** Unverified figures left out of the total, as their own row (`showExcluded`). */
     readonly excluded: readonly CellView[] | null;
     readonly truncated: Words | null;
+    /** As a chart's. */
+    readonly recorded: readonly Words[];
     /** Rows open to their detail. */
     readonly opens: boolean;
 }
@@ -574,6 +600,13 @@ interface Base {
     readonly kept: Words | null;
     /** On a dashboard with a date range: the dates it covers when it has its own, or those its figures are checked for. */
     readonly dates: Words | null;
+    /** Whose days its balances are recorded by, where they aren't the dashboard's. */
+    readonly zone: Words | null;
+}
+
+/** The words a block's figures need as text: those for values that have none of their own, and the total row's name. */
+export interface BlockWords extends ValueWords {
+    readonly total?: string;
 }
 
 export type BlockView =
@@ -730,6 +763,7 @@ function tilesView(
         const column = result ? columnOf(result, tile.measure) : undefined;
         const value = result ? tileFigure(result, tile.measure) : null;
         const previous = result && tile.comparison ? tileFigure(result, tile.comparison) : null;
+        const said = result ? tileRecorded(result, tile.measure, tile.comparison) : {};
         const sparkResult =
             tile.spark && Object.hasOwn(figures.results, tile.spark.block)
                 ? figures.results[tile.spark.block]
@@ -738,6 +772,9 @@ function tilesView(
             label: tile.label,
             value: figureText(value, column),
             empty: value === null,
+            none: value === null && said.none ? recordedWords(said.none) : null,
+            recorded:
+                value === null ? [] : [said.on, said.against].flatMap((note) => (note ? [recordedWords(note)] : [])),
             change: tileChange(value, previous, column, tile.better),
             versus: tile.comparisonLabel ?? versusLine(result, tile.comparison),
             previous:
@@ -775,11 +812,26 @@ function noteWords(
 export const recordedWords = (note: RecordedText): Words =>
     noteWords(note, (key, values) => webBlocks(`recorded.${key}`, values));
 
-function chartView(
-    block: Extract<DashboardBlock, { type: 'bar' | 'line' }>,
-    result: SpecResult,
-    words: ValueWords,
-): ChartView {
+/** A chart or table without any row: why, where a balance's past has none, else that there is nothing. */
+function emptyState(reasons: readonly RecordedText[]): BlockState {
+    const [line, ...more] = reasons.map(recordedWords);
+    return { kind: 'empty', line: line ?? dashboards('block.empty'), ...(more.length ? { more } : {}) };
+}
+
+type ChartBlock = Extract<DashboardBlock, { type: 'bar' | 'line' }>;
+
+/** A chart's notes on its balances' past figures. It shows no total, and says each other day in a note. */
+function chartNotes(block: ChartBlock, result: SpecResult, titles: readonly string[]) {
+    const x = columnOrTime(result, block.x).name;
+    return recordedNotes(result, {
+        columns: [...block.series, ...(block.comparison ? [block.comparison] : [])],
+        rowName: (_, i) => titles[i] ?? '',
+        ...(block.bucket ? { bucket: block.bucket } : {}),
+        ...(columnOf(result, x)?.role === 'group' ? { split: block.xLabel } : {}),
+    });
+}
+
+function chartView(block: ChartBlock, result: SpecResult, words: ValueWords): ChartView {
     const x = columnOrTime(result, block.x).name;
     const input = {
         x,
@@ -800,6 +852,7 @@ function chartView(
         ],
         partialNote: note && noteWords(note, (key, values) => dashboards(`chart.${key}`, values)),
         unverifiedNote: unverified.length === 0 ? null : dashboards('chart.unverified', { labels: unverified }),
+        recorded: chartNotes(block, result, model.titles).notes.map(recordedWords),
         summary: dashboards('chart.summary', {
             title: block.title,
             series: block.series.map((series) => series.label),
@@ -810,13 +863,42 @@ function chartView(
 }
 
 type TableBlock = Extract<DashboardBlock, { type: 'table' }>;
+interface LabelColumn {
+    column: string;
+    bucket: Bucket | undefined;
+    /** What it is called, for a note that names it. */
+    label?: string | undefined;
+}
+
+/** A table's notes on its balances' past figures, or those of a row's detail, which shows its rows alone. */
+function tableNotes(
+    block: TableBlock,
+    result: SpecResult,
+    label: LabelColumn,
+    timeZone: string,
+    words: BlockWords,
+    detail = false,
+): RecordedNotes {
+    return recordedNotes(result, {
+        columns: block.columns.flatMap(({ column, label, show, comparison }) => [
+            { column, label, dated: show !== 'change' && show !== 'share' },
+            ...(show === 'change' && comparison ? [{ column: comparison, label, dated: false }] : []),
+        ]),
+        rowName: (row) => labelText(result, row, label, timeZone, words),
+        ...(label.bucket ? { bucket: label.bucket } : {}),
+        ...(label.label && columnOf(result, label.column)?.role === 'group' ? { split: label.label } : {}),
+        ...(detail && result.rows.length ? {} : { total: words.total ?? '—' }),
+    });
+}
 
 function cellsOf(
-    source: Pick<SpecResult, 'columns' | 'totals' | 'users'>,
-    values: SpecRow['values'],
+    source: Pick<SpecResult, 'columns' | 'totals' | 'users' | 'today'>,
+    { values, recorded }: Pick<SpecRow, 'values' | 'recorded'>,
     columns: TableBlock['columns'],
     total: boolean,
     words: ValueWords,
+    /** The days differ: each figure says its own, where that isn't its period's last. */
+    dated: boolean,
 ): CellView[] {
     return columns.map((column) => {
         const spec = columnOf(source, column.column);
@@ -838,7 +920,12 @@ function cellsOf(
                 share: Math.min(1, Math.abs(share)),
             };
         }
-        return { text: cellText(source, values[column.column], column.column, words) };
+        const on = dated && value !== null ? sampledOn(recorded, column.column) : undefined;
+        const day = on && recordedDay(on, source.today, 'short');
+        return {
+            text: cellText(source, values[column.column], column.column, words),
+            ...(day ? { day: usesDay(recorded, column.column) ? webBlocks('recorded.uses-day', { day }) : day } : {}),
+        };
     });
 }
 
@@ -848,20 +935,21 @@ const truncatedLine = (result: Pick<SpecResult, 'truncated' | 'rows'>) =>
 function rowsOf(
     result: SpecResult,
     block: TableBlock,
-    label: { column: string; bucket: Bucket | undefined },
+    label: LabelColumn,
     timeZone: string,
     words: ValueWords,
+    dated: boolean,
 ): TableRowView[] {
     return result.rows.map((row) => ({
         key: tableRowKey(result, row, block.label.column),
         label: labelText(result, row, label, timeZone, words),
         partial: rowPartial(row),
         unverified: row.unverified === true,
-        cells: cellsOf(result, row.values, block.columns, false, words),
+        cells: cellsOf(result, row, block.columns, false, words, dated),
     }));
 }
 
-function detailView(block: TableBlock, detail: RowDetail | undefined, timeZone: string, words: ValueWords): DetailView {
+function detailView(block: TableBlock, detail: RowDetail | undefined, timeZone: string, words: BlockWords): DetailView {
     if (detail === undefined || detail.status === 'loading') {
         return { kind: 'loading' };
     }
@@ -876,39 +964,46 @@ function detailView(block: TableBlock, detail: RowDetail | undefined, timeZone: 
         };
     }
     const result = answer.result;
-    if (result.rows.length === 0) {
-        return { kind: 'empty' };
-    }
     // Labeled by the detail's own label, else its first column that isn't a figure.
     const named =
         block.detail?.label?.column ??
         result.columns.find((column) => column.role !== 'measure')?.name ??
         block.label.column;
     const column = columnOrTime(result, named);
+    const label = {
+        column: column.name,
+        bucket: column.fellBack ? ('day' as const) : undefined,
+        label: block.detail?.label?.label,
+    };
+    const { notes, reasons, oneDay } = tableNotes(block, result, label, timeZone, words, true);
+    if (result.rows.length === 0) {
+        return { kind: 'empty', lines: reasons.map(recordedWords) };
+    }
     return {
         kind: 'rows',
-        rows: rowsOf(
-            result,
-            block,
-            { column: column.name, bucket: column.fellBack ? 'day' : undefined },
-            timeZone,
-            words,
-        ),
+        rows: rowsOf(result, block, label, timeZone, words, !oneDay),
         truncated: truncatedLine(result),
+        recorded: notes.map(recordedWords),
     };
+}
+
+/** The column a table's rows are named by. */
+function tableLabel(block: TableBlock, result: SpecResult): LabelColumn {
+    const { name, fellBack } = columnOrTime(result, block.label.column);
+    return { column: name, bucket: block.label.bucket ?? (fellBack ? 'day' : undefined), label: block.label.label };
 }
 
 function tableView(
     block: TableBlock,
     result: SpecResult,
     timeZone: string,
-    words: ValueWords,
+    words: BlockWords,
     open: readonly string[],
     details: Readonly<Record<string, RowDetail>>,
     name: string,
 ): TableView {
-    const label = columnOrTime(result, block.label.column);
-    const bucket = block.label.bucket ?? (label.fellBack ? 'day' : undefined);
+    const label = tableLabel(block, result);
+    const { notes, oneDay } = tableNotes(block, result, label, timeZone, words);
     const opens = block.detail !== undefined;
     const excluded =
         block.showExcluded === true && result.excluded && result.excluded.rows > 0
@@ -923,7 +1018,7 @@ function tableView(
     return {
         label: block.label.label,
         columns: block.columns.map((column) => column.label),
-        rows: rowsOf(result, block, { column: label.name, bucket }, timeZone, words).map((row) => {
+        rows: rowsOf(result, block, label, timeZone, words, !oneDay).map((row) => {
             const isOpen = opens && open.includes(row.key);
             return {
                 ...row,
@@ -931,9 +1026,19 @@ function tableView(
                 detail: isOpen ? detailView(block, details[detailKey(name, row.key)], timeZone, words) : null,
             };
         }),
-        total: result.totals ? cellsOf(result, result.totals, block.columns, true, words) : null,
+        total: result.totals
+            ? cellsOf(
+                  result,
+                  { values: result.totals, ...(result.totalsRecorded ? { recorded: result.totalsRecorded } : {}) },
+                  block.columns,
+                  true,
+                  words,
+                  !oneDay,
+              )
+            : null,
         excluded,
         truncated: truncatedLine(result),
+        recorded: notes.map(recordedWords),
         opens,
     };
 }
@@ -955,7 +1060,7 @@ export interface BlocksInput {
     /** The device's clock, for "Checked 3 minutes ago". */
     readonly now: number;
     /** The words for values that have none of their own, in the app's language ("No value", "Yes"). */
-    readonly words?: ValueWords;
+    readonly words?: BlockWords;
 }
 
 /**
@@ -991,13 +1096,15 @@ function blockView(
     input: BlocksInput,
     figures: DashboardFigures,
     ran: boolean,
-    words: ValueWords,
+    words: BlockWords,
 ): BlockView | null {
     const { run } = input;
     const note = keptNote(name, block, run);
     const def = input.definition;
     // Only a dashboard with a date range has dates to tell apart.
     const ranged = run !== null && rangeParam(def) !== undefined;
+    const answer = run !== null && Object.hasOwn(run.blocks, name) ? run.blocks[name] : undefined;
+    const result = answer?.status === 'ok' ? answer.result : undefined;
     const base = {
         name,
         title: block.title,
@@ -1006,11 +1113,12 @@ function blockView(
             ? dashboards(note.of === 'line' ? 'block.line-from' : 'block.from', { time: keptTime(note.at, input.now) })
             : null,
         dates: (ranged && blockDatesLine(def, name, run.params, figures, input.metrics)) || null,
+        zone: result?.recordedZone
+            ? webBlocks('recorded.zone', { zone: zoneName(result.recordedZone, result.today) })
+            : null,
     };
-    const answer = run !== null && Object.hasOwn(run.blocks, name) ? run.blocks[name] : undefined;
     const failed: BlockState | null = input.failed !== null && !ran ? { kind: 'error', line: input.failed } : null;
     const state = failed ?? answerState(answer, ran, block.type);
-    const result = answer?.status === 'ok' ? answer.result : undefined;
     const timeZone = run?.timeZone ?? 'UTC';
     switch (block.type) {
         case 'tiles':
@@ -1023,7 +1131,7 @@ function blockView(
                 type: block.type,
                 state:
                     state ??
-                    (result && result.rows.length === 0 ? { kind: 'empty', line: dashboards('block.empty') } : null),
+                    (result && result.rows.length === 0 ? emptyState(chartNotes(block, result, []).reasons) : null),
                 chart: result && result.rows.length > 0 ? chartView(block, result, words) : null,
                 unverified: blockUnverified(block, figures),
             };
@@ -1033,7 +1141,9 @@ function blockView(
                 kind: 'table',
                 state:
                     state ??
-                    (result && result.rows.length === 0 ? { kind: 'empty', line: dashboards('block.empty') } : null),
+                    (result && result.rows.length === 0
+                        ? emptyState(tableNotes(block, result, tableLabel(block, result), timeZone, words).reasons)
+                        : null),
                 table:
                     result && result.rows.length > 0
                         ? tableView(block, result, timeZone, words, input.open[name] ?? [], input.details, name)

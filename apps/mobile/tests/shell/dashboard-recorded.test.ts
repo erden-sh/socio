@@ -1,0 +1,226 @@
+import { createElement as h, type ReactNode } from 'react';
+import { act, create, type ReactTestInstance } from 'react-test-renderer';
+import { expect, it, vi } from 'vitest';
+
+import type { DashboardRunResponse } from '@socio/shared/dashboards/api';
+import { readDashboardDefinition, type ReadDefinition } from '@socio/shared/dashboards/definition';
+import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
+
+import { BUNDLED } from '../../src/i18n/bundled';
+import { createAppI18n } from '../../src/i18n/instance';
+import { type Line, say, type Translate } from '../../src/i18n/words';
+import { DashboardBlock } from '../../src/screens/dashboard-blocks';
+import { type BlockView, dashboardBlocks } from '../../src/shell/dashboards';
+import { detailKey } from '../../src/sync/dashboard-reader';
+import { createLiveDashboardSource } from '../../src/sync/dashboard-source';
+
+// A balance's past figures on the phone (open quotes at the end of November): each says its day where
+// that isn't its period's last, and an empty one why. What is asserted is the text a person reads, in order.
+
+vi.mock('react-native', () => {
+    const host =
+        (name: string) =>
+        (props: Record<string, unknown>): ReactNode =>
+            h(name, props);
+    return Object.fromEntries(['View', 'Pressable', 'ActivityIndicator', 'ScrollView'].map((n) => [n, host(n)]));
+});
+vi.mock('../../src/ui', () => {
+    const host =
+        (name: string) =>
+        (props: Record<string, unknown>): ReactNode =>
+            h(name, props);
+    return { AppSymbol: host('AppSymbol'), Button: host('Button'), Text: host('Text') };
+});
+vi.mock('../../src/theme/scheme', () => ({
+    useScheme: () => 'light',
+    useColors: () => new Proxy({}, { get: () => '#000' }),
+}));
+vi.mock('../../src/i18n/use-t', () => ({ useSay: () => en }));
+vi.mock('../../src/screens/chat-markdown', () => ({ MarkdownBlock: () => null }));
+vi.mock('../../src/screens/dashboard-chart', () => ({ DashboardChart: () => null, Sparkline: () => null }));
+
+const { i18n } = createAppI18n('en-US', BUNDLED);
+const t: Translate = (key, options) => i18n.t(key, options as never) as unknown as string;
+function en(line: Line) {
+    return typeof line === 'string' ? line : say(t, line);
+}
+
+const NOVEMBER = { label: 'november', from: '2026-11-01', to: '2026-11-30', partial: false };
+const OCTOBER = { label: 'previous_period', from: '2026-10-01', to: '2026-10-31', partial: false };
+const REGION: SpecColumn = { name: 'region', role: 'group', kind: 'text' };
+const MONTH: SpecColumn = { name: 'month', role: 'time', kind: 'date' };
+const OPEN: SpecColumn = { name: 'open', role: 'measure', kind: 'number' };
+const BEFORE: SpecColumn = { ...OPEN, name: 'open:previous', window: 'previous_period' };
+const RATE: SpecColumn = { ...OPEN, name: 'rate' };
+const answer = (columns: SpecColumn[], rows: SpecRow[], more: Partial<SpecResult> = {}): SpecResult => ({
+    ...{ engine: 'sqlite', columns, rows, totals: null, truncated: false, timeZone: 'UTC', today: '2026-12-10' },
+    ...{ window: NOVEMBER, windows: [OCTOBER], sourceRange: { from: null, to: null }, at: 1, cached: false },
+    ...more,
+});
+const on = (sampledOn: string) => ({ sampledOn });
+
+const query = { source: 's', measures: [{ name: 'open', op: 'count' }] };
+const columns = [
+    { column: 'open', label: 'Open' },
+    { column: 'rate', label: 'Sold' },
+];
+const BLOCKS = {
+    tile: {
+        type: 'tiles',
+        title: 'Open',
+        query,
+        tiles: [{ measure: 'open', label: 'Open', comparison: 'open:previous' }],
+    },
+    line: {
+        ...{ type: 'line', title: 'By month', query, x: 'month', xLabel: 'Month', bucket: 'month' },
+        series: [{ column: 'open', label: 'Open' }],
+    },
+    table: {
+        ...{ type: 'table', title: 'By region', query, label: { column: 'region', label: 'Region' }, columns },
+        detail: { query, label: { column: 'region', label: 'Region' } },
+    },
+};
+const definition = readDashboardDefinition({
+    ...{ schema: 1, title: 'Acme', sources: { s: { dataset: 'd1', table: 'orders' } } },
+    layout: { rows: Object.keys(BLOCKS).map((name) => ({ blocks: [name] })) },
+    blocks: BLOCKS,
+}) as ReadDefinition;
+
+/** What a person reads on one block, from top to bottom. */
+function read(name: keyof typeof BLOCKS, result: SpecResult, detail?: { row: string; result: SpecResult }) {
+    const run = {
+        ...{ schema: 1, version: 1, params: {}, timeZone: 'UTC', checks: [], at: 1 },
+        blocks: { [name]: { status: 'ok', result } },
+    } as unknown as DashboardRunResponse;
+    const words = { none: 'No value', other: 'Other values', total: 'Total' };
+    const view = dashboardBlocks({
+        ...{ definition, run, failed: null, now: 1 },
+        open: detail ? { [name]: [detail.row] } : {},
+        details: detail
+            ? { [detailKey(name, detail.row)]: { status: 'ready', answer: { status: 'ok', result: detail.result } } }
+            : {},
+        words: { ...words, checked: 'Checked', unchecked: 'Not checked', yes: 'Yes', no: 'No' },
+    }).find((one) => one.name === name) as BlockView;
+    let renderer!: ReturnType<typeof create>;
+    const actions = { toggleRow: () => {}, retryRow: () => {}, openWeb: () => {} };
+    act(() => {
+        renderer = create(h(DashboardBlock, { view, actions }));
+    });
+    const texts = renderer.root
+        .findAll((node: ReactTestInstance) => (node.type as unknown) === 'Text')
+        .map((node) => [node.props.children].flat().join(''));
+    act(() => renderer.unmount());
+    return texts.slice(1);
+}
+
+it('says a tile’s day and that of what it is compared with, or why there is no figure', () => {
+    const row = { values: { open: 40, 'open:previous': 32 } };
+    expect(
+        read(
+            'tile',
+            answer(
+                [OPEN, BEFORE],
+                [{ ...row, recorded: { open: on('2026-11-28'), 'open:previous': on('2026-10-30') } }],
+            ),
+        ),
+    ).toEqual([
+        ...['Open', '40', '25.0%', 'vs previous period'],
+        ...['Recorded on November 28.', 'Compared with the figure recorded on October 30.'],
+    ]);
+    const none = { values: { open: null }, recorded: { open: { notSampled: { last: '2026-11-03' } } } };
+    expect(read('tile', answer([OPEN], [none]))).toEqual([
+        ...['Open', '—', 'Not recorded at the end of November. Last recorded November 3.'],
+    ]);
+    // Of its last day, or no balance at all: as ever.
+    expect(read('tile', answer([OPEN], [{ values: { open: 40 } }]))).toEqual(['Open', '40']);
+    expect(read('tile', answer([OPEN], [{ values: { open: null } }]))).toEqual([
+        'Open',
+        '—',
+        'No figures in this period',
+    ]);
+});
+
+it('lists the days of a chart’s points and the months without one, and says why where there is none', () => {
+    const month = (start: string, open: number | null, recorded?: SpecRow['recorded']) => ({
+        values: { month: start, open },
+        ...(recorded ? { recorded } : {}),
+    });
+    const late = { open: { notSampled: { why: 'timed_out' as const } } };
+    const rows = [
+        month('2026-09-01', null, late),
+        month('2026-10-01', 32),
+        month('2026-11-01', 40, { open: on('2026-11-28') }),
+    ];
+    const window = { ...NOVEMBER, from: '2026-09-01' };
+    expect(read('line', answer([MONTH, OPEN], rows, { window, recordedZone: 'America/New_York' }))).toEqual([
+        'Recorded before the period’s last day: Nov 2026 (November 28).',
+        'Not recorded in September 2026: reading it took too long.',
+        'Days are in the workspace’s time zone, Eastern Time.',
+    ]);
+    const ungrouped = { open: { notSampled: { never: 'not_a_choice' as const } } };
+    expect(read('line', answer([MONTH, OPEN], [], { ungrouped }))).toEqual([
+        'Not recorded by this field: only fields with a list of choices are.',
+    ]);
+});
+
+it('puts the day under a table’s figures where they differ, with what the small dates are', () => {
+    const rows: SpecRow[] = [
+        {
+            values: { region: 'North', open: 40, rate: 2 },
+            recorded: { open: on('2026-11-28'), rate: { ...on('2026-11-28'), ofPart: true } },
+        },
+        { values: { region: 'South', open: 30, rate: 3 } },
+        { values: { region: null, open: 5, rate: null }, other: true },
+    ];
+    const totals = { open: 80, rate: 2.5 };
+    const totalsRecorded = { open: on('2026-11-29') };
+    expect(read('table', answer([REGION, OPEN, RATE], rows, { totals, totalsRecorded }))).toEqual([
+        ...['Region', 'Open', 'Sold'],
+        ...['North', '40', 'Nov 28', '2', 'uses Nov 28'],
+        ...['South', '30', '3'],
+        ...['Other values', '5', '—'],
+        ...['Total', '80', 'Nov 29', '2.5'],
+        'A small date is the day a figure was recorded, when that isn’t its period’s last day.',
+        '“Uses” and a date: worked out with a figure recorded on that day, not on its period’s last day.',
+    ]);
+    // One day for all is said once, under the table.
+    const same = rows
+        .slice(0, 1)
+        .map(({ values }) => ({ values: { ...values, rate: null }, recorded: { open: on('2026-11-28') } }));
+    const one = answer([REGION, OPEN], same, { totals: { open: 40 }, totalsRecorded: { open: on('2026-11-28') } });
+    expect(read('table', one).at(-1)).toBe('Recorded on November 28.');
+    expect(read('table', one)).not.toContain('Nov 28');
+});
+
+it('says the days of an opened row’s figures too, or why it has none', () => {
+    const table = answer([REGION, OPEN], [{ values: { region: 'North', open: 40 } }]);
+    const row = '["North"]';
+    const inside = answer(
+        [REGION, OPEN],
+        [
+            { values: { region: 'Alice', open: 25 }, recorded: { open: on('2026-11-28') } },
+            { values: { region: 'Bob', open: 15 }, recorded: { open: on('2026-11-29') } },
+        ],
+    );
+    expect(read('table', table, { row, result: inside })).toEqual([
+        ...['Region', 'Open', 'Sold', 'North', '40', '—'],
+        ...['Alice', '25', 'Nov 28', '—', 'Bob', '15', 'Nov 29', '—'],
+        'A small date is the day a figure was recorded, when that isn’t its period’s last day.',
+    ]);
+    const ungrouped = { open: { notSampled: { never: 'filtered' as const } } };
+    expect(read('table', table, { row, result: answer([REGION, OPEN], [], { ungrouped }) }).at(-1)).toBe(
+        'Not recorded for a part of the rows: only for all of them.',
+    );
+});
+
+it('asks for past figures with their days, for the blocks and for an opened row', async () => {
+    const asked: string[] = [];
+    const fetch = (path: string) => {
+        asked.push(path);
+        return Promise.reject(new Error('offline'));
+    };
+    const source = createLiveDashboardSource({ fetch: fetch as never });
+    await source.run('db 1', {}).catch(() => {});
+    await source.detail('db 1', { block: 'b', row: '["North"]' }).catch(() => {});
+    expect(asked).toEqual(['/api/dashboards/db%201/run?levels=dated', '/api/dashboards/db%201/detail?levels=dated']);
+});
