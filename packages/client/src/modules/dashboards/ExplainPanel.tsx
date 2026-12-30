@@ -29,8 +29,8 @@ import { useInlinedOrOnDemand } from '../../i18n/on-demand';
 import { api, ApiError } from '../../lib/api';
 import { usePeopleNames } from '../dataspace/views/people';
 
-import { RecordedFigure, RecordedPart, useNotRecorded } from './ExplainRecorded';
-import { ExplainRows, type RowsAsked } from './ExplainRows';
+import { hasRecorded, RecordedFigure, RecordedPart, useNotRecorded } from './ExplainRecorded';
+import { ExplainRows, isRowGone, type RowsAsked } from './ExplainRows';
 import './explain.css';
 
 import { Badge } from '@/components/ui/badge';
@@ -48,8 +48,8 @@ export interface ExplainPanelProps {
     params: ParamValues;
     /** The page is waiting for its own figures: what to ask about isn't settled yet. */
     waiting: boolean;
-    /** The figure the page shows, or undefined when it shows none to compare with. */
-    shown: (block: string, metric: string) => number | null | undefined;
+    /** The figure the page shows, in the row with this key if there is one, or undefined when it shows none to compare with. */
+    shown: (block: string, metric: string, row?: string) => number | null | undefined;
     /** The block's figure has changed since. */
     onChanged: (block: string) => void;
     /** Someone saved the dashboard since. */
@@ -116,7 +116,15 @@ export function ExplainPanel(props: ExplainPanelProps) {
                     last.current?.from.focus();
                 }}
             >
-                {last.current && <Explained {...props} asked={last.current} open={!!asked} />}
+                {last.current && (
+                    <Explained
+                        // Another figure starts afresh, even while the last one slides away.
+                        key={JSON.stringify([last.current.block, last.current.metric, last.current.row?.key])}
+                        {...props}
+                        asked={last.current}
+                        open={!!asked}
+                    />
+                )}
             </SheetContent>
         </Sheet>
     );
@@ -127,7 +135,7 @@ type Answer = { response: DashboardExplainResponse; changed: boolean } | { failu
 function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: ExplainAsked; open: boolean }) {
     const { t } = useTranslation(['dashboards']);
     const errorText = useErrorText(['dashboards', 'dataspace']);
-    const [chosen, setMetric] = useState(asked.metrics[0]!);
+    const [chosen, setMetric] = useState(asked.metric ?? asked.metrics[0]!);
     const metric = asked.metrics.includes(chosen) ? chosen : asked.metrics[0]!;
     const [answer, setAnswer] = useState<Answer>();
     const [tries, setTries] = useState(0);
@@ -138,6 +146,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
     /** The newer version the page was asked to load: once, never in a loop. */
     const loadedFor = useRef<number>(undefined);
     const { block } = asked;
+    const row = asked.row?.key;
     useEffect(() => {
         if (!open) {
             return;
@@ -149,7 +158,12 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
         // Closing the panel, leaving the page or choosing another figure ends the request.
         const ended = new AbortController();
         const { shown, onChanged, onNewer } = page.current;
-        const body = { block, metric, params: JSON.parse(settings) as ParamValues };
+        const body = {
+            block,
+            metric,
+            ...(row === undefined ? {} : { row }),
+            params: JSON.parse(settings) as ParamValues,
+        };
         api<DashboardExplainResponse>(
             `/dashboards/${encodeURIComponent(dashboardId)}/explain?${DASHBOARD_DATED_LEVELS}`,
             'POST',
@@ -160,7 +174,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 if (ended.signal.aborted) {
                     return;
                 }
-                const before = shown(block, metric);
+                const before = shown(block, metric, row);
                 // As the page reads its own, so that the two compare.
                 const figure = response.answer.status === 'ok' ? figureOf(response.answer.value) : undefined;
                 const unit = response.metric?.unit ?? { unit: 'number' as const };
@@ -178,14 +192,20 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 }
             },
             (failure: unknown) => {
-                if (!ended.signal.aborted) {
-                    setAnswer({ failure });
+                if (ended.signal.aborted) {
+                    return;
+                }
+                setAnswer({ failure });
+                if (isRowGone(failure)) {
+                    // The page still shows it. Nothing else is gone.
+                    onChanged(block);
+                } else {
                     page.current.onRefused(failure);
                 }
             },
         );
         return () => ended.abort();
-    }, [open, dashboardId, block, metric, tries, version, settings, waiting]);
+    }, [open, dashboardId, block, metric, row, tries, version, settings, waiting]);
 
     // The page knows the words already: they are there while the figure is worked out.
     const known = props.info.names[metric];
@@ -213,7 +233,9 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
         <div className="explain">
             <SheetHeader className="p-0 pr-10">
                 <SheetTitle className="flex flex-wrap items-center gap-2 text-lg">
-                    {words?.label ?? metric}
+                    {asked.row
+                        ? t('dashboards:explain.title-of', { label: words?.label ?? metric, row: asked.row.title })
+                        : (words?.label ?? metric)}
                     {basis && <Badge variant="secondary">{t(`dashboards:explain.basis.${basis}`)}</Badge>}
                 </SheetTitle>
                 <SheetDescription className="sr-only">{t('dashboards:explain.how')}</SheetDescription>
@@ -243,6 +265,8 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                         <i />
                         <i />
                     </div>
+                ) : 'failure' in answer && asked.row && isRowGone(answer.failure) ? (
+                    <p className="explain-empty">{t('dashboards:explain.row-gone', { row: asked.row.title })}</p>
                 ) : 'failure' in answer ? (
                     <BlockState
                         compact
@@ -276,8 +300,9 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                         <Figure
                             figure={result}
                             unit={unit}
+                            split={asked.row?.split}
                             changed={answer.changed}
-                            shownToo={same(props.shown(block, metric), figureOf(result.value), unit)}
+                            shownToo={same(props.shown(block, metric, row), figureOf(result.value), unit)}
                         />
                     )
                 )}
@@ -291,12 +316,13 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                     figure={result}
                     label={words.label}
                     unit={unit}
+                    split={asked.row?.split}
                     owner={ownerName}
                     ownerUserId={words.ownerUserId}
                     asked={{
                         dashboardId,
                         open,
-                        body: { block, metric, params: props.params },
+                        body: { block, metric, ...(row === undefined ? {} : { row }), params: props.params },
                         version: (answer as { response: DashboardExplainResponse }).response.version,
                         onStale,
                         onRefused: props.onRefused,
@@ -346,11 +372,14 @@ function Outline({ version, parts = [] }: Pick<DashboardMetricInfo, 'version' | 
 function Figure({
     figure,
     unit,
+    split,
     changed,
     shownToo,
 }: {
     figure: ExplainedFigure;
     unit: MetricUnit;
+    /** What the block calls the one field it is split by, of one of its rows. */
+    split: string | undefined;
     /** It isn't the one the person clicked. */
     changed: boolean;
     /** The page behind shows it by now; its refresh may take a while, or fail. */
@@ -358,7 +387,7 @@ function Figure({
 }) {
     const { t } = useTranslation(['dashboards']);
     const { range, asOf, empty } = figure;
-    const notRecorded = useNotRecorded(figure);
+    const notRecorded = useNotRecorded(figure, split);
     const value = numberOf(figure.value);
     const text = formatFigure(value, unitColumn(unit));
     const days = range && formatDays(range.from, range.to);
@@ -437,6 +466,7 @@ function Details({
     figure,
     label,
     unit,
+    split,
     owner,
     ownerUserId,
     asked,
@@ -444,6 +474,7 @@ function Details({
     figure: ExplainedFigure;
     label: string;
     unit: MetricUnit;
+    split: string | undefined;
     owner: string | undefined;
     ownerUserId: string;
     asked: RowsAsked;
@@ -488,7 +519,7 @@ function Details({
                 // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
                 <section key={i} aria-label={read.label}>
                     {ratio && <h3>{read.label}</h3>}
-                    {ratio && <RecordedPart figure={figure} read={read} />}
+                    {ratio && <RecordedPart figure={figure} read={read} split={split} />}
                     <Read
                         read={read}
                         part={ratio}
@@ -520,7 +551,7 @@ function Details({
                             {read.recorded ? (
                                 <p className="explain-quiet">
                                     {t(
-                                        'day' in read.recorded
+                                        hasRecorded(read)
                                             ? 'dashboards:explain.recorded.no-rows'
                                             : 'dashboards:explain.recorded.no-figure',
                                     )}

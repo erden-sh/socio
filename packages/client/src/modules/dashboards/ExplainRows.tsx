@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import { BlockState } from '@socio/plugin-ui/blocks';
-import { DASHBOARD_RUN_CODES } from '@socio/shared/dashboards/api';
+import { DASHBOARD_ROUTE_CODES, DASHBOARD_RUN_CODES } from '@socio/shared/dashboards/api';
 import { formatExact } from '@socio/shared/dashboards/blocks';
 import type {
     DashboardExplainRowsBody,
@@ -22,6 +22,10 @@ import { useInlinedOrOnDemand } from '../../i18n/on-demand';
 import { api, ApiError } from '../../lib/api';
 import { useCellText } from '../dataspace/views/ViewTable';
 
+/** The one row of a block that was asked about isn't in it any more. */
+export const isRowGone = (failure: unknown) =>
+    failure instanceof ApiError && failure.code === DASHBOARD_ROUTE_CODES.rowNotFound;
+
 /** The rows shown at first, and with each "Show more": they are all read at once. */
 const STEP = 50;
 /** Shown at first of each of a ratio's two lists, so that the second is near. */
@@ -30,7 +34,7 @@ const FIRST_OF_TWO = 10;
 /** What to ask for rows with: what the figure above them was asked with. */
 export interface RowsAsked {
     dashboardId: string;
-    body: Pick<DashboardExplainRowsBody, 'block' | 'metric'> & { params: ParamValues };
+    body: Pick<DashboardExplainRowsBody, 'block' | 'metric' | 'row'> & { params: ParamValues };
     /** The panel is open; while it slides away its rows stay, and nothing is asked for. */
     open: boolean;
     /** The dashboard's version the figure is of. */
@@ -88,7 +92,11 @@ export function ExplainRows({
             (failure: unknown) => {
                 if (!ended.signal.aborted) {
                     setAnswer({ failure });
-                    latest.current.onRefused(failure);
+                    if (isRowGone(failure)) {
+                        latest.current.onStale();
+                    } else {
+                        latest.current.onRefused(failure);
+                    }
                 }
             },
         );

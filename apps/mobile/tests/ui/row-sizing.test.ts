@@ -228,13 +228,13 @@ describe('ListRow', () => {
         expect(listRow).not.toMatch(/\b(py|pt|pb)-/);
     });
 
-    it('caps its title at one line and its subtitle at the lines it’s given, one by default', () => {
+    it('caps its title and its subtitle at the lines they’re given, one by default', () => {
         const texts = [...listRow.matchAll(/<Text\b[^>]*>/g)].map((match) => match[0]);
         expect(texts.length).toBeGreaterThanOrEqual(2);
         for (const text of texts) {
             expect(text, text).toMatch(/numberOfLines=/);
         }
-        expect(texts[0]).toMatch(/numberOfLines=\{1\}/);
+        expect(texts[0]).toMatch(/numberOfLines=\{props\.titleLines \?\? 1\}/);
         expect(listRow).toMatch(/numberOfLines=\{props\.subtitleLines \?\? 1\}/);
     });
 

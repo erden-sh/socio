@@ -364,6 +364,14 @@
 /* Tables */
 .block-scroll {
     overflow-x: auto;
+    /*
+     * A shade at the right edge while there is more: the card's color, at the table's own end, covers it.
+     * The shade is a little shorter, or a part of a pixel of it stays uncovered at the top or the bottom.
+     */
+    background:
+        linear-gradient(to left, var(--card) 40%, transparent) right / 40px 100% no-repeat local,
+        linear-gradient(to left, color-mix(in srgb, var(--foreground) 16%, transparent), transparent) right / 14px
+            calc(100% - 2px) no-repeat scroll;
 }
 .block-table {
     width: 100%;
@@ -394,6 +402,24 @@
     position: sticky;
     left: 0;
     background: var(--card);
+}
+.block-table .row-explain {
+    width: 24px;
+    padding: 0 6px 0 0;
+}
+/* Each row's own, not all of them while the pointer is on the card. */
+@media (hover: hover) {
+    .data-block:hover tr:not(:hover) .row-explain .block-explain:not(:focus-visible) {
+        opacity: 0;
+    }
+}
+/* Rows as high as a finger needs, so that no target covers the next row's. */
+@media (hover: none), (pointer: coarse) {
+    .block-table td.row-explain {
+        width: 44px;
+        height: 44px;
+        padding: 0 10px;
+    }
 }
 .block-table tr[data-total] > * {
     border-top: 1px solid var(--foreground);
@@ -515,6 +541,10 @@
     margin: 2px 0 0;
     color: var(--muted-foreground);
     font-size: 12px;
+}
+.block-checks .check-note {
+    margin: 4px 0 0;
+    font-weight: 500;
 }
 .block-checks .check-figures b {
     color: var(--foreground);

@@ -334,7 +334,11 @@
         "count_one": "{{count, number}} other person in {{space}} will see it.",
         "count_other": "{{count, number}} other people in {{space}} will see it.",
         "without-data_one": "{{count, number}} of them can’t read all of its data.",
-        "without-data_other": "{{count, number}} of them can’t read all of its data."
+        "without-data_other": "{{count, number}} of them can’t read all of its data.",
+        "description": "It goes live as it is now. You can return it to draft later.",
+        "nobody": "Nobody else is in {{space}} yet. Anyone who joins it will see this dashboard.",
+        "error": "Couldn’t load who will see it.",
+        "one-without-data": "They can’t read all of its data, so they see no figures in those parts."
     },
     "reach": {
         "no-access": "You can’t see all its data yourself, so we can’t say who else can.",
@@ -342,6 +346,8 @@
     },
     "explain": {
         "how": "How it’s worked out",
+        "title-of": "{{label}}, {{row}}",
+        "row-gone": "{{row}} isn’t shown here any more.",
         "metric": "Figure",
         "loading": "Working it out…",
         "error": "Couldn’t work this out.",
@@ -431,5 +437,57 @@
             "first-of_one": "The first of {{total, number}} rows.",
             "first-of_other": "The first {{count, number}} of {{total, number}} rows."
         }
+    },
+    "review": {
+        "title": "Review and publish",
+        "description": "Look over what goes live with “{{title}}”, then publish it.",
+        "error": "Couldn’t load what to look over before publishing.",
+        "refused": {
+            "checks": "Nothing was published. A check that has to pass doesn’t any more.",
+            "changed": "Nothing was published. Something changed since you looked at it. This is how it is now, with the changes marked.",
+            "problems": "Nothing was published. Something on this dashboard has to be fixed first.",
+            "newer": "Something changed since you opened this page. This is how it is now, with the changes marked."
+        },
+        "edited": "The dashboard itself was edited. Look at it again before you publish.",
+        "gone": "No longer on it: {{names, list}}.",
+        "changed": "Changed",
+        "problems": "To fix first",
+        "checks": "Checks",
+        "only-mark_one": "The check that fails doesn’t stop publishing. People see its result for their own settings and the data they can read.",
+        "only-mark_other": "{{count, number}} checks that fail don’t stop publishing. People see their results for their own settings and the data they can read.",
+        "new": "Metrics that go live with it",
+        "stays": "From then on, everyone who can read their data can use these metrics, on other dashboards too. That stays so if you return this dashboard to draft.",
+        "live": "Metrics already published",
+        "newer": "Version {{newer, number}} has been published since. This dashboard stays on version {{version, number}}.",
+        "is-new": "Goes live too",
+        "how-of": "How {{label}} is worked out",
+        "unit": {
+            "label": "Unit",
+            "count": "count",
+            "percent": "percent",
+            "number": "number"
+        },
+        "audience": "Who will see it",
+        "all-read": "Everyone who sees it can read what its metrics mean.",
+        "all-choices": "People who see it may also see the choices in its menus, even if they can’t read all of its data.",
+        "cant": "Can’t publish yet",
+        "cant-failing_one": "Can’t publish: {{count, number}} check is failing",
+        "cant-failing_other": "Can’t publish: {{count, number}} checks are failing",
+        "cant-passing_one": "Can’t publish: {{count, number}} check has to pass first",
+        "cant-passing_other": "Can’t publish: {{count, number}} checks have to pass first",
+        "again": "Check again",
+        "back": "Back to the dashboard",
+        "all-both": "Everyone who sees it can read what its metrics mean. They may also see the choices in its menus, even if they can’t read all of its data.",
+        "has-to-pass": "This has to pass before you can publish.",
+        "money": {
+            "run_rate": "{{currency}}, run rate",
+            "pipeline": "{{currency}}, pipeline",
+            "booked": "{{currency}}, booked",
+            "billed": "{{currency}}, billed",
+            "collected": "{{currency}}, collected"
+        },
+        "changed-how": "How it’s worked out changed.",
+        "only-in-rows": "It shows only in the rows of a table that opens, so how it’s worked out can’t be shown here.",
+        "ready": "Nothing stops it any more. You can publish."
     }
 }
