@@ -5,16 +5,18 @@
  * figures a text binds. Pure functions over the run's answers.
  */
 import { addUnits, offsetAt, todayIn, wallInstant } from '../dataset-query/dates.js';
-import type { SpecResult } from '../dataset-query/result.js';
+import type { SpecCell, SpecResult } from '../dataset-query/result.js';
 import { numberFormat } from '../locale.js';
 
 import {
+    besideLimit,
     columnOf,
     formatFigure,
     formatLimit,
     formatMoment,
     formatShare,
     overLimit,
+    tileCell,
     tileFigure,
     type CheckResult,
     type CheckStatus,
@@ -234,6 +236,8 @@ export function figureOf(
     ref: string,
 ): {
     value: number | null;
+    /** The same as the result gives it: a whole number past 2^53 as its digits. */
+    cell?: SpecCell | undefined;
     column?: FigureColumn;
     /** The day a level's past figure is from, when that isn't the last of its dates. */
     day?: string;
@@ -251,6 +255,7 @@ export function figureOf(
     );
     return {
         value: tileFigure(result, column),
+        cell: tileCell(result, column),
         column: columnOf(result, column),
         ...(day ? { day: recordedDay(day, result.today ?? day, 'short') } : {}),
     };
@@ -274,18 +279,22 @@ export function conditionHolds(condition: BlockCondition, answers: DashboardFigu
         // A check that hasn't run yet is unknown.
         return (checkOf(answers, condition.check)?.status ?? 'unknown') === condition.is;
     }
-    const { value } = figureOf(answers, condition.measure);
+    const { value, cell } = figureOf(answers, condition.measure);
     if (value === null) {
         return false;
     }
-    const tests: Array<[number | undefined, (n: number) => boolean]> = [
-        [condition.lt, (n) => value < n],
-        [condition.lte, (n) => value <= n],
-        [condition.gt, (n) => value > n],
-        [condition.gte, (n) => value >= n],
-        [condition.eq, (n) => value === n],
+    const tests: Array<[number | undefined, (side: number) => boolean]> = [
+        [condition.lt, (side) => side < 0],
+        [condition.lte, (side) => side <= 0],
+        [condition.gt, (side) => side > 0],
+        [condition.gte, (side) => side >= 0],
+        [condition.eq, (side) => side === 0],
     ];
-    return tests.every(([n, test]) => n === undefined || test(n));
+    return tests.every(([limit, test]) => {
+        const side = limit === undefined ? undefined : besideLimit(cell, limit);
+        // Beside a limit it can't be told from, a rounded figure doesn't hold.
+        return side === undefined || (side !== null && test(side));
+    });
 }
 
 /** Whether a block takes its place in a run's answers: a callout only while its condition holds. */
