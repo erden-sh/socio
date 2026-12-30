@@ -9,6 +9,7 @@ import {
     explainPeople,
     type ExplainSection,
     explainView,
+    isDenied,
 } from '../shell/dashboard-explain';
 import type { DashboardExplained, DashboardReader, DashboardReadState } from '../sync/dashboard-reader';
 import { AppSymbol, Button, Text } from '../ui';
@@ -64,8 +65,16 @@ function useExplained(reader: DashboardReader, state: DashboardReadState, { bloc
     const [tries, setTries] = useState(0);
     const [got, setGot] = useState<{ key: string; answer: DashboardExplained } | null>(null);
     const { run } = state;
-    /** What is asked; null while the dashboard has no figures to ask about. */
-    const key = run === null ? null : JSON.stringify([block, metric, run.version, run.params, tries]);
+    const denied = isDenied(state, { block, metric });
+    /** What is asked; null while the dashboard has no figures to ask about. An answer from before access changed is no answer. */
+    const key = run === null ? null : JSON.stringify([block, metric, run.version, run.params, denied, tries]);
+    const again = () => {
+        setTries((n) => n + 1);
+        if (run === null) {
+            // The dashboard's own figures first: once they are there, the question is asked.
+            void reader.refresh();
+        }
+    };
     useEffect(() => {
         if (key === null) {
             return;
@@ -78,23 +87,24 @@ function useExplained(reader: DashboardReader, state: DashboardReadState, { bloc
         });
         return () => ended.abort();
     }, [reader, block, metric, key]);
-    return { answer: got !== null && got.key === key ? got.answer : null, again: () => setTries((n) => n + 1) };
+    return { answer: got !== null && got.key === key ? got.answer : null, again, question: `${key} ${tries}` };
 }
 
-function useNames(reader: DashboardReader, ids: readonly string[]) {
+/** Names by id, asked for again with each `question`: the reader sends only for those it has no answer about. */
+function useNames(reader: DashboardReader, ids: readonly string[], question: string) {
     const [names, setNames] = useState<Readonly<Record<string, string>>>({});
     const key = JSON.stringify(ids);
     useEffect(() => {
         let ended = false;
         void reader.names(JSON.parse(key) as string[]).then((known) => {
             if (!ended) {
-                setNames({ ...known });
+                setNames((before) => ({ ...before, ...known }));
             }
         });
         return () => {
             ended = true;
         };
-    }, [reader, key]);
+    }, [reader, key, question]);
     return names;
 }
 
@@ -106,8 +116,8 @@ export function Explained(props: {
 }) {
     const say = useSay();
     const { reader, state, asked } = props;
-    const { answer, again } = useExplained(reader, state, asked);
-    const names = useNames(reader, explainPeople(state.dashboard?.dashboard.metrics, asked.metric));
+    const { answer, again, question } = useExplained(reader, state, asked);
+    const names = useNames(reader, explainPeople(state.dashboard?.dashboard.metrics, asked.metric), question);
     const view = explainView(state, asked, answer, names, say);
     const failed = view !== null && typeof view.state === 'object' ? view.state.failed : null;
     useAnnouncement(failed === null ? undefined : say(failed), { onAppear: true });

@@ -191,7 +191,7 @@ it('gives someone without access the name, meaning, owner and version alone, bef
     // Someone who lost access since sees no figure either, whatever the phone still has.
     const lost = shows(net, { totals: { net: 1 } });
     expect(read(lost, 'net', ready({ status: 'no_access', source: 'd1' }), {})).toEqual([
-        ...['Net sales', 'Collected'],
+        'Net sales',
         'You don’t have access to the data behind this figure, so the figure and its formula aren’t shown.',
         ...['What Net sales means.', 'Version: 2'],
     ]);
