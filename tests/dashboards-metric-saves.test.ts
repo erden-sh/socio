@@ -1369,6 +1369,25 @@ it('finds the person’s draft dashboards a discarded metric was in, through a r
     expect(await f.dashboards.draftsOver('alice', ids)).toEqual([]);
 });
 
+it('finds one over a ratio whose other part the person can’t read any more', async () => {
+    const f = await fixture();
+    await f.share(f.ledger);
+    await published(f, flow(f.sales));
+    await make(f, refunds(f.ledger), 'bob');
+    await make(f, rate(), 'bob');
+    const definition = dashboard(
+        { one: tiles({ ...month, metric: 'refund_rate' }, 'refund_rate') },
+        { metrics: { refund_rate: { version: 1 } } },
+    );
+    const { dashboard: mine } = await f.dashboards.create('bob', { definition });
+    await f.share(f.sales, false);
+    // The ratio isn't named, since he doesn't see it now; his dashboard he does.
+    expect(await f.service.discard('bob', 'refunds', { version: 1, baseRevision: 1 })).toMatchObject({
+        usedBy: [],
+        dashboards: [{ id: mine.id, title: 'Acme' }],
+    });
+});
+
 describe('who sees one', () => {
     const counted = (people: number, withoutData: number) => ({ schema: 1, people, withoutData });
     const unknown = { schema: 1, people: 2, unknown: 'no_access' };

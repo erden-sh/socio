@@ -1428,18 +1428,17 @@ export class Metrics implements MetricUsesShape {
               ];
     }
 
-    /** The person's draft ratios saved over a version, those whose draft this reader sees: the names and the drafts' ids. */
-    private async draftsOver(access: Access, versionId: string) {
-        const seen: Array<{ name: string; id: string | null }> = [];
-        for (const name of await this.ports.repo.draftsUsing(access.reader.userId, versionId)) {
+    /** Of a person's drafts, by name, those this reader sees. */
+    private async seenDrafts(access: Access, names: readonly string[]) {
+        const seen: string[] = [];
+        for (const name of names) {
             // Its draft, not only a version of it: that is what names the part.
             const versions = await this.visible(access, name).then(
                 (metric) => metric.versions,
                 () => [],
             );
-            const draft = versions.find((version) => !isPublished(version));
-            if (draft) {
-                seen.push({ name, id: draft.id });
+            if (versions.some((version) => !isPublished(version))) {
+                seen.push(name);
             }
         }
         return seen;
@@ -1864,7 +1863,8 @@ export class Metrics implements MetricUsesShape {
                 return { gone: what, id };
             },
         );
-        const over = id ? await this.draftsOver(this.access(reader), id) : [];
+        const over = id ? await this.ports.repo.draftsUsing(reader.userId, id) : [];
+        // A dashboard is seen without its metrics' data: one over a ratio this reader can't read is lost to it too.
         const lost = [id, ...over.map((draft) => draft.id)].filter((one) => typeof one === 'string');
         const freed = gone === 'metric';
         const pin = { metric: name, version: body.version };
@@ -1874,7 +1874,10 @@ export class Metrics implements MetricUsesShape {
             freed,
             // Whoever has a freed name since, it isn't what is left of this one.
             metric: freed ? null : await this.stillReads(reader, name),
-            usedBy: over.map(({ name: ratio }) => ratio),
+            usedBy: await this.seenDrafts(
+                this.access(reader),
+                over.map((draft) => draft.name),
+            ),
             dashboards: (await this.ports.draftDashboards?.(reader, lost)) ?? [],
         };
     }
