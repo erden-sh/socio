@@ -65,9 +65,18 @@ export interface ExplainAsked {
     /** The metrics to choose from, the first one shown unless `metric` says which. */
     metrics: string[];
     metric?: string;
-    /** One of its rows, by its key (`tableRowKey`) and as the block calls it: "Nov 2026". */
-    row?: { key: string; title: string };
+    /**
+     * One of its rows, by its key (`tableRowKey`) and as the block calls it: "Nov 2026".
+     * `split`: what the block calls the one field it is split by.
+     */
+    row?: { key: string; title: string; split?: string };
     from: HTMLElement | SVGElement;
+}
+
+/** A column as its block calls it. */
+interface Named {
+    column: string;
+    label?: string | undefined;
 }
 
 const englishOf: BlockErrorText = (_code, message) => message || undefined;
@@ -273,17 +282,27 @@ function OneBlock({
             : {};
     };
     /** What asks about one of the block's rows, which `label` names; none without metrics. */
-    const rows = (label: string, columns: readonly string[]): { onExplainRow?: ExplainRow } => {
-        const metrics = explained(columns);
-        return explain && metrics.length && result
-            ? {
-                  onExplainRow: (row, title, from, column) => {
-                      const metric = metrics.find((one) => one === column?.split(':')[0]);
-                      const key = tableRowKey(result, row, label);
-                      explain.open({ block: name, metrics, ...(metric ? { metric } : {}), row: { key, title }, from });
-                  },
-              }
-            : {};
+    const rows = (label: Named, columns: readonly Named[]): { onExplainRow?: ExplainRow } => {
+        const metrics = explained(columns.map(({ column }) => column));
+        if (!explain || !metrics.length || !result) {
+            return {};
+        }
+        const groups = result.columns.filter(({ role }) => role === 'group');
+        const split =
+            groups.length === 1
+                ? [label, ...columns].find(({ column }) => column === groups[0]!.name)?.label
+                : undefined;
+        return {
+            onExplainRow: (row, title, from, column) => {
+                const metric = metrics.find((one) => one === column?.split(':')[0]);
+                const key = tableRowKey(result, row, label.column);
+                explain.open({
+                    ...{ block: name, metrics, from },
+                    ...(metric ? { metric } : {}),
+                    row: { key, title, ...(split ? { split } : {}) },
+                });
+            },
+        };
     };
     const bindings = (markdown: string) => bindingsFor(markdown, figures);
     const versus = (column?: string) =>
@@ -343,10 +362,7 @@ function OneBlock({
                             block.title,
                             block.series.map(({ column }) => column),
                         )}
-                        {...rows(
-                            xOf(result, block.x),
-                            block.series.map(({ column }) => column),
-                        )}
+                        {...rows({ column: xOf(result, block.x), label: block.xLabel }, block.series)}
                         {...(block.type === 'bar' && block.stacked !== undefined ? { stacked: block.stacked } : {})}
                         {...(state ? { state } : {})}
                     />
@@ -378,10 +394,7 @@ function OneBlock({
                             block.title,
                             block.columns.map(({ column }) => column),
                         )}
-                        {...rows(
-                            block.label.column,
-                            block.columns.map(({ column }) => column),
-                        )}
+                        {...rows(block.label, block.columns)}
                         {...(detail
                             ? {
                                   loadDetail: async (row: SpecRow) =>

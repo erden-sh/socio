@@ -1066,7 +1066,7 @@ it('works the figure out again, once, when its rows can’t be read any more', a
 });
 
 /** The table with a region per row, the figures of which aren't the block's total. */
-const byRegion = (north: number, regions = ['North', 'South']) => {
+const byRegion = (north: number | null, regions = ['North', 'South']) => {
     const whole = run(125_050);
     const { result: of } = whole.blocks.regions as unknown as { result: ReturnType<typeof result> };
     const regionColumn = { name: 'region', role: 'group', kind: 'text', field: 'region' };
@@ -1138,4 +1138,61 @@ it('says that a row is gone when it goes between its figure and its rows', async
     expect([explains().length, lists().length]).toEqual([2, 1]);
     // The dashboard itself isn't asked about: only the row is gone.
     expect(asked.filter(({ path }) => path === '/api/dashboards/db1')).toHaveLength(1);
+});
+
+it('explains one row of a level’s past by its own record, or says why it has none', async () => {
+    const zone = 'America/New_York';
+    const base = figure().reads[0]!;
+    /** What the panel says of North, and in place of its rows. */
+    const said = async (
+        value: number | null,
+        recorded: ExplainedRecorded,
+        empty?: 'not_sampled' | 'no_level',
+        ratio = false,
+    ) => {
+        const none = empty ? { empty } : {};
+        const level = { ...base, version: 2, kind: 'balance' as const, measures: [], leftOut: [] };
+        const read = { ...level, label: 'Open orders', value, recorded, ...none };
+        const more = { at: Date.parse('2025-12-10T12:00:00Z'), timeZone: zone, recordedZone: zone };
+        const reads = ratio ? [base, read] : [read];
+        server.run = byRegion(value);
+        server.explain = () => explained(figure({ value, ...none, ...more, reads }));
+        await page();
+        await openRow(0);
+        await until(() => !!panel()!.querySelector('[role="tabpanel"]'), 'the figure');
+        const words = [...panel()!.querySelectorAll('.explain [aria-live] p')].map((p) => p.textContent);
+        const rows = panel()!.querySelector('[role="tabpanel"] section:last-child')!.textContent;
+        const part = panel()!.querySelector('section[aria-label="Open orders"] p')?.textContent;
+        expect(words.join()).not.toMatch(/This (?:is now|has changed)/);
+        await escape();
+        await until(() => !panel(), 'the panel closed');
+        // The next page starts with its own figures.
+        act(() => root.render(null));
+        return { words, rows, part };
+    };
+    const DAYS = formatDays('2025-11-01', '2025-11-30');
+    const NO_FIGURE = 'There are no rows to show, since no figure was recorded.';
+    const night = { day: '2025-11-28', takenAt: Date.parse('2025-11-28T23:12:00-05:00'), timeZone: zone };
+    const RECORDED = 'Recorded on November 28 at 11:12 PM, with version 2 of this metric.';
+
+    expect(await said(70_000, night)).toMatchObject({
+        words: ['$700', DAYS, RECORDED, 'November 29 and 30 weren’t recorded, so this is the last figure before them.'],
+        rows: 'The rows behind this figure weren’t kept, so it can’t be worked out again.',
+    });
+    expect(explains()[0]!.body).toMatchObject({ block: 'regions', metric: 'net', row: '["North"]' });
+    expect(addresses.findLast((url) => url.includes('/explain'))).toMatch(/\/explain\?levels=dated$/);
+
+    // Never recorded by the table's field, which is named as the table names it.
+    const never = { notSampled: { never: 'not_a_choice' as const } };
+    const BY_REGION = 'Not recorded by Region: only fields with a list of choices are.';
+    expect(await said(null, never, 'not_sampled')).toMatchObject({ words: [BY_REGION, DAYS], rows: NO_FIGURE });
+    expect(await said(null, never, 'not_sampled', true)).toMatchObject({ words: [BY_REGION, DAYS], part: BY_REGION });
+
+    // That night was recorded, and North wasn't in it: there is no last figure, and none whose rows weren't kept.
+    const NOTHING = 'No figure: nothing says how much there was.';
+    expect(await said(null, night, 'no_level')).toMatchObject({ words: [NOTHING, DAYS, RECORDED], rows: NO_FIGURE });
+    const inRatio = await said(null, night, 'no_level', true);
+    expect([inRatio.part, inRatio.rows]).toEqual([NOTHING, `Rows of Open orders${NO_FIGURE}`]);
+    // Only a ratio's other part, worked out as always, has rows to ask for.
+    expect(lists().every(({ body }) => body.read === 0)).toBe(true);
 });

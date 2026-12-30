@@ -29,7 +29,7 @@ import { useInlinedOrOnDemand } from '../../i18n/on-demand';
 import { api, ApiError } from '../../lib/api';
 import { usePeopleNames } from '../dataspace/views/people';
 
-import { RecordedFigure, RecordedPart, useNotRecorded } from './ExplainRecorded';
+import { hasRecorded, RecordedFigure, RecordedPart, useNotRecorded } from './ExplainRecorded';
 import { ExplainRows, isRowGone, type RowsAsked } from './ExplainRows';
 import './explain.css';
 
@@ -300,6 +300,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                         <Figure
                             figure={result}
                             unit={unit}
+                            split={asked.row?.split}
                             changed={answer.changed}
                             shownToo={same(props.shown(block, metric, row), figureOf(result.value), unit)}
                         />
@@ -315,6 +316,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                     figure={result}
                     label={words.label}
                     unit={unit}
+                    split={asked.row?.split}
                     owner={ownerName}
                     ownerUserId={words.ownerUserId}
                     asked={{
@@ -370,11 +372,14 @@ function Outline({ version, parts = [] }: Pick<DashboardMetricInfo, 'version' | 
 function Figure({
     figure,
     unit,
+    split,
     changed,
     shownToo,
 }: {
     figure: ExplainedFigure;
     unit: MetricUnit;
+    /** What the block calls the one field it is split by, of one of its rows. */
+    split: string | undefined;
     /** It isn't the one the person clicked. */
     changed: boolean;
     /** The page behind shows it by now; its refresh may take a while, or fail. */
@@ -382,7 +387,7 @@ function Figure({
 }) {
     const { t } = useTranslation(['dashboards']);
     const { range, asOf, empty } = figure;
-    const notRecorded = useNotRecorded(figure);
+    const notRecorded = useNotRecorded(figure, split);
     const value = numberOf(figure.value);
     const text = formatFigure(value, unitColumn(unit));
     const days = range && formatDays(range.from, range.to);
@@ -461,6 +466,7 @@ function Details({
     figure,
     label,
     unit,
+    split,
     owner,
     ownerUserId,
     asked,
@@ -468,6 +474,7 @@ function Details({
     figure: ExplainedFigure;
     label: string;
     unit: MetricUnit;
+    split: string | undefined;
     owner: string | undefined;
     ownerUserId: string;
     asked: RowsAsked;
@@ -512,7 +519,7 @@ function Details({
                 // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
                 <section key={i} aria-label={read.label}>
                     {ratio && <h3>{read.label}</h3>}
-                    {ratio && <RecordedPart figure={figure} read={read} />}
+                    {ratio && <RecordedPart figure={figure} read={read} split={split} />}
                     <Read
                         read={read}
                         part={ratio}
@@ -544,7 +551,7 @@ function Details({
                             {read.recorded ? (
                                 <p className="explain-quiet">
                                     {t(
-                                        'day' in read.recorded
+                                        hasRecorded(read)
                                             ? 'dashboards:explain.recorded.no-rows'
                                             : 'dashboards:explain.recorded.no-figure',
                                     )}
