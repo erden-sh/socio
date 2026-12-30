@@ -14,6 +14,8 @@ import type { MetricSummary } from '@socio/shared/metrics/api';
 
 import { ShowMetric } from '../../packages/client/src/modules/dashboards/ShowMetric.js';
 import { metricReads } from '../../src/server/metrics/agent-read.js';
+// The words of the page as people read them.
+import '../../packages/client/tests/setup/en-us-i18n.js';
 
 declare global {
     var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -107,7 +109,7 @@ it('gives an agent the block a person adds, for every kind of metric and way to 
         const shows = ['figure', ...(choices.overTime ? ['time'] : []), 'region'];
         for (const [opensOn, extra] of [
             [undefined, {}],
-            ['last 12 months', year],
+            ['trailing_12_months', year],
         ] as const) {
             const empty: WrittenDashboard = {
                 ...{ schema: 1, title: 'Acme', sources: {}, layout: { rows: [] }, blocks: {}, ...extra },

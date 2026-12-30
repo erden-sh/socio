@@ -112,7 +112,7 @@ export const METRIC_TOOLS = {
                 .describe('Also write its dashboard block: "figure", "time", or a field to split it by.'),
             opensOn: range
                 .optional()
-                .describe('With block: the default of the dashboard’s "range" parameter, such as "last 90 days".'),
+                .describe('With block: the default of the dashboard’s "range" parameter, such as last_90_days.'),
         },
     },
     query_metric: {

@@ -235,7 +235,7 @@ it('writes a metric’s block for a dashboard, and says what it can’t be shown
     const reads = metricReads(f.service);
     const block = async (input: { block: string; opensOn?: string }, who = ALICE) =>
         (await reads.read(who, { metric: 'gross_sales', ...input })) as Record<string, unknown>;
-    expect((await block({ block: 'time', opensOn: 'last 7 days' })).dashboardBlock).toMatchObject({
+    expect((await block({ block: 'time', opensOn: 'last_7_days' })).dashboardBlock).toMatchObject({
         metrics: { gross_sales: { version: 1 } },
         parameters: [{ name: 'range', default: { last_n: { count: 7, unit: 'day' } } }],
         blocks: { gross_sales: { type: 'bar', query: { window: { $param: 'range' }, bucket: 'day' } } },
