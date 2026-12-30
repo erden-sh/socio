@@ -24,10 +24,12 @@ import {
 } from '@socio/shared/dashboards/definition';
 import { evaluateCheck, type CheckFigures, type DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
 import { isNotNow } from '@socio/shared/dashboards/kept';
-import { withOthersTogether } from '@socio/shared/dashboards/level-results';
+import { firstOfLevel, withOthersTogether } from '@socio/shared/dashboards/level-results';
 import { comparedDates, comparedRange, comparedSteps, overlap } from '@socio/shared/dashboards/metric-compare';
 import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-expand';
 import {
+    addsUp,
+    compareFigures,
     cutBeforeSort,
     mergeMetricResults,
     type EarlierAnswers,
@@ -526,32 +528,132 @@ function everyGroup({ bucket: _, auto: _auto, limit, ...plan }: MetricPlan): Met
     };
 }
 
+const isCut = (answer: Answer) => answer.status === 'ok' && !!answer.result.truncated;
+const TOO_MANY_TO_SORT: NotRun = { status: 'error', code: DASHBOARD_RUN_CODES.tooManyToSort };
+
+/** What tells a block's groups apart: those that aren't among a split's choices are one. */
+const keyOf = ({ values, other }: Pick<SpecRow, 'values' | 'other'>, splits: readonly string[]) =>
+    JSON.stringify(other ?? splits.map((name) => values[name] ?? null));
+
+/** `answers` of a block over all its dates, with a row for each group its levels have in `steps` alone: at the end it has no figure. */
+function withGroupsOfSteps(every: MetricPlan, answers: readonly Answer[], steps: readonly SpecRow[]): Answer[] {
+    const level = every.reads.findIndex(({ kind }) => kind === 'balance');
+    return answers.map((answer, i) => {
+        if (i !== level || answer.status !== 'ok') {
+            return answer;
+        }
+        const result: ReadResult = answer.result;
+        const has = new Set(result.rows.map((row) => keyOf(row, every.splits)));
+        const gone = new Map(steps.map((row) => [keyOf(row, every.splits), row]));
+        const rows = [...gone].flatMap(([key, { values, other }]): ReadResult['rows'] => {
+            const at = Object.fromEntries(every.splits.map((name) => [name, values[name] ?? null]));
+            return has.has(key) ? [] : [{ ...result.absent?.get(''), values: at, ...(other ? { other } : {}) }];
+        });
+        return { ...answer, result: { ...result, rows: [...result.rows, ...rows] } };
+    });
+}
+
 /**
- * The first groups of `every` by the figures its reads make together, as the block shows them; or the
- * refusal, when a read has none or there are too many to rank.
+ * `rows`, in the order of `every`, those without the figure it goes by first put in order by the latest of `steps`
+ * that has one for them: a night that wasn't recorded, or a group gone by the end, says nothing of which is larger.
+ */
+function inOrderOfSteps({ sort: [by], splits }: MetricPlan, rows: SpecRow[], steps: readonly SpecRow[]): SpecRow[] {
+    if (!by || splits.includes(by.field)) {
+        return rows;
+    }
+    const figureOf = ({ values }: SpecRow) => values[by.field] ?? null;
+    const latest = new Map<string, { step: string; figure: SpecCell }>();
+    for (const row of steps) {
+        const [key, step] = [keyOf(row, splits), String(row.values[METRIC_TIME_COLUMN])];
+        if (figureOf(row) !== null && step > (latest.get(key)?.step ?? '')) {
+            latest.set(key, { step, figure: figureOf(row) });
+        }
+    }
+    const last = rows.filter((row) => figureOf(row) === null);
+    last.sort((a, b) => {
+        const [x, y] = [latest.get(keyOf(a, splits)), latest.get(keyOf(b, splits))];
+        if (!x || !y) {
+            return Number(!x) - Number(!y);
+        }
+        return x.step === y.step
+            ? compareFigures(x.figure, y.figure) * (by.dir === 'desc' ? -1 : 1)
+            : x.step < y.step
+              ? 1
+              : -1;
+    });
+    return [...rows.filter((row) => figureOf(row) !== null), ...last];
+}
+
+/**
+ * The first groups of `every` by the figures its reads make together, as the block shows them; `all` when there
+ * are no more, or none; or the refusal, when a read has one or there are too many to rank. Values that aren't
+ * among a split's choices are one group together, which is never among the first: it belongs with the others.
+ * `steps`: the block's rows by step, when it has levels: those are ranked by their last night, which may not have
+ * been recorded, or lack a group that an earlier step has.
  */
 function chooseGroups(
     every: MetricPlan,
     answers: Answer[],
     earlier: Earlier | undefined,
     limit: RowLimit,
-): Answer[] | FirstGroups {
+    choices: LevelBlock['choices'],
+    steps: readonly SpecRow[],
+): Answer[] | FirstGroups | 'all' {
     if (refusalOf(answers)) {
         return answers;
     }
-    const merged = mergedAnswer(every, answers, earlier && { ...earlier, steps: () => new Map() }, undefined);
+    const all = steps.length ? withGroupsOfSteps(every, answers, steps) : answers;
+    const merged = mergedAnswer(every, all, earlier && { ...earlier, steps: () => new Map() }, choices);
     if (merged.status !== 'ok') {
         return [merged];
     }
-    const { rows } = merged.result;
-    const cut = answers.some((answer) => answer.status === 'ok' && answer.result.truncated);
-    if (cut || rows.length > RANKED_GROUPS_MAX) {
-        return [{ status: 'error', code: DASHBOARD_RUN_CODES.tooManyToSort }];
+    const rows = inOrderOfSteps(every, merged.result.rows, steps);
+    if (answers.some(isCut) || rows.length > RANKED_GROUPS_MAX) {
+        return [TOO_MANY_TO_SORT];
     }
-    const groups = rows.slice(0, limit.rows).map(({ values }) => every.splits.map((name) => values[name] ?? null));
+    const known = rows.filter((row) => !row.other);
+    if (known.length <= limit.rows && (limit.others || known.length === rows.length)) {
+        return 'all';
+    }
+    const groups = known.slice(0, limit.rows).map(({ values }) => every.splits.map((name) => values[name] ?? null));
     return {
-        ...{ rows: limit.rows, others: limit.others ?? false, sort: [] },
+        ...{ rows: groups.length, others: limit.others ?? false, sort: [] },
         chosen: { groups, of: rows.length },
+    };
+}
+
+/**
+ * The reads whose steps say which groups a block has and how large they were: its levels; and with an order by a
+ * ratio over one, all of them. A metric counted over the dates has all its groups there without steps.
+ */
+function readsBySteps({ reads, figures, sort: order }: MetricPlan, compare: string | undefined): boolean[] {
+    const by = order.map(({ field }) => (compare ? field.replace(`:${compare}`, '') : field));
+    const ratio = figures.some((of) => !('read' in of) && by.includes(of.metric));
+    return reads.map(({ kind }) => ratio || kind === 'balance');
+}
+
+/** `result` with its totals alone, saying that none of its groups is shown. */
+const withoutGroups = ({ subtotals: _, ...result }: SpecResult, of: number): SpecResult => ({
+    ...result,
+    rows: [],
+    limited: { groups: 0, of },
+});
+
+/** What is asked of a block's levels, over all its dates together. */
+function withoutSteps<Asked extends { bucket?: unknown }>({ bucket: _, ...asked }: Asked) {
+    return asked;
+}
+
+/** `levels`, each of whose nights are read once. */
+function keptOnce(levels: LevelSource): LevelSource {
+    const read = new Map<string, ReturnType<LevelSource['kept']>>();
+    return {
+        kept: (who, asked) => {
+            const key = JSON.stringify([asked.use, asked.range, asked.splits]);
+            const kept = read.get(key) ?? levels.kept(who, asked);
+            read.set(key, kept);
+            return kept;
+        },
     };
 }
 
@@ -1162,7 +1264,9 @@ export class DashboardRuns {
         const how = clockOf(plan, run);
         const dates = datesOf(def, plan, values, ctx);
         const earlier = opened ? opened.earlier : earlierOf(plan, dates, how.at);
-        const { levels } = this.ports;
+        const limit = opened ? undefined : plan.limit;
+        // Chosen from the same nights as are shown.
+        const levels = this.ports.levels && (limit ? keptOnce(this.ports.levels) : this.ports.levels);
         const drawn = !!dates && dayOver(how, dates.timeZone, ctx.workspaceTimeZone);
         const onlyPast = opened?.onDates || drawn;
         const past = dates && levels ? levelBlock(plan, dates, ctx.workspaceTimeZone, how.at, onlyPast) : undefined;
@@ -1170,24 +1274,25 @@ export class DashboardRuns {
         const block = past && { ...past, drawn: drawn && !opened?.onDates };
         const asked = opened && plan.dated ? { ...plan, dated: { ...plan.dated, filtered: true as const } } : plan;
         const own = plan.reads.length;
-        const limit = opened ? undefined : plan.limit;
-        if (limit && block) {
-            const message = 'A limit over a balance’s past can’t be read yet.';
-            const refused: Read = async () => ({ status: 'error', code: DASHBOARD_RUN_CODES.specProblems, message });
-            return { reads: [refused], earlier, choices: () => undefined };
-        }
         const range = dates && windowRange(dates.window, todayIn(dates.timeZone, how.at));
-        /** Each read, of all its groups or of `first`. */
-        const readsWith = (of: MetricPlan, first?: FirstGroups | EveryGroup) =>
+        /** Each read, of all its groups or of `first`; `past`: what is asked of its levels' past. */
+        const readsWith = (of: MetricPlan, first?: FirstGroups | EveryGroup, past = block) =>
             readsOf(of, earlier, opened?.ranges).map(({ query, scope }, i): Read => {
                 const read = plan.reads[i % own]!;
                 const exact = opened?.exact[i];
-                const now: Read = (free) =>
-                    this.query(
+                const few = first && 'rows' in first ? first : undefined;
+                // With values that aren't choices alone, and no row for them, there is nothing to choose or to show.
+                const none = few?.chosen && !few.chosen.groups.length ? few.chosen : undefined;
+                const now: Read = async (free) => {
+                    const answer = await this.query(
                         ...([who, def, query, values, ctx, how] as const),
-                        { ...scope, ...(exact ? { exact } : {}), ...(first ? { first } : {}) },
+                        { ...scope, ...(exact ? { exact } : {}), ...(first && !none ? { first } : {}) },
                         free,
                     );
+                    return none && answer.status === 'ok'
+                        ? { ...answer, result: withoutGroups(answer.result, none.of) }
+                        : answer;
+                };
                 if (!plan.dated || read.kind !== 'balance') {
                     return now;
                 }
@@ -1195,12 +1300,17 @@ export class DashboardRuns {
                     return async () => ({ status: 'error', code: DASHBOARD_RUN_CODES.specProblems });
                 }
                 const range = i < own ? undefined : (opened?.ranges[i - own] ?? earlier!.range);
-                if (!block) {
+                if (!past) {
                     return now;
                 }
                 const one = { read, use: plan.uses[i % own]! };
-                return (free) =>
-                    readLevel(levels!, who, asked, one, block, range, onlyPast ? undefined : () => now(free));
+                return async (free) => {
+                    const live = onlyPast ? undefined : () => now(free);
+                    const answer = await readLevel(levels!, who, asked, one, past, range, live);
+                    return few && answer.status === 'ok' && plan.splits.length === 1
+                        ? { ...answer, result: firstOfLevel(answer.result, plan.splits[0]!, few, addsUp(read)) }
+                        : answer;
+                };
             });
         const choices = () => block?.choices;
         if (!limit) {
@@ -1209,11 +1319,34 @@ export class DashboardRuns {
         // The database ranks by a figure of one read; by one made of several, or beside others, that is done here.
         // A balance as it is now is read without dates, whatever its block's are.
         const over = plan.dated ? undefined : (range ?? undefined);
-        const first = own === 1 ? firstOf(limit, over, earlier?.range) : undefined;
+        const first = own === 1 && !block ? firstOf(limit, over, earlier?.range) : undefined;
         const reads = readsWith(plan, first);
         if (first && reads.length < 2) {
             return { reads, earlier, choices };
         }
+        /** The block's rows by step, of every group; or why not. What isn't read for them has none. */
+        const stepRows = async (one: (read: Read, next: () => void) => Promise<Answer>) => {
+            const needed = readsBySteps(plan, plan.compare);
+            const asked = readsWith(plan, { most: RANKED_GROUPS_MAX });
+            const found = await pooled(
+                asked.filter((_, i) => needed[i % own]),
+                one,
+            );
+            const refused = refusalOf(found) ?? (found.some(isCut) ? TOO_MANY_TO_SORT : undefined);
+            if (refused) {
+                return refused;
+            }
+            const like = found.find((answer) => answer.status === 'ok')!;
+            const { absent: _, groupsOf: _of, total: _total, ...empty }: ReadResult = like.result;
+            const none: Answer = { ...like, result: { ...empty, rows: [], totals: null, subtotals: {} } };
+            const merged = mergedAnswer(
+                { ...plan, sort: [] },
+                asked.map((_, i) => (needed[i % own] ? found.shift()! : none)),
+                earlier,
+                block?.choices,
+            );
+            return merged.status === 'ok' ? merged.result.rows : merged;
+        };
         const read = async (free?: () => void): Promise<Answer[]> => {
             if (first) {
                 return inTurn(reads, free);
@@ -1225,16 +1358,21 @@ export class DashboardRuns {
                     free?.();
                 });
             const every = everyGroup(plan);
-            const all = await pooled(readsWith(every, { most: RANKED_GROUPS_MAX }), both);
-            const chosen = chooseGroups(every, all, earlier, limit);
-            // With no more groups than it shows, and no steps, what was read to choose from is the answer.
+            // Over all its dates together; without steps that is what the block asks already.
+            const whole = block && plan.bucket ? withoutSteps(block) : block;
+            const all = await pooled(readsWith(every, { most: RANKED_GROUPS_MAX }, whole), both);
+            const steps = block && plan.bucket && plan.splits.length === 1 ? await stepRows(both) : [];
+            if (!Array.isArray(steps)) {
+                return [steps];
+            }
+            const chosen = chooseGroups(every, all, earlier, limit, whole?.choices, steps);
             if (Array.isArray(chosen)) {
                 return chosen;
             }
-            const { groups, of } = chosen.chosen!;
-            return !plan.bucket && of <= limit.rows
+            // With no more groups than it shows, and no steps, what was read to choose from is the answer.
+            return chosen === 'all' && !plan.bucket
                 ? all
-                : pooled(readsWith(plan, groups.length ? chosen : undefined), both);
+                : pooled(readsWith(plan, chosen === 'all' ? undefined : chosen), both);
         };
         const sources = plan.reads.map(({ query }) => query.source);
         let together: Promise<Answer[]> | undefined;
