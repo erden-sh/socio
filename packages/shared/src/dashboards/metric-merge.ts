@@ -93,8 +93,13 @@ function figuresOf(
         }
         return dividedFigure(found[of.numerator]!, found[of.denominator]!, reads[of.numerator]!.kind);
     };
-    const note = (of: MetricFigure) =>
-        'read' in of ? rows[of.read]?.note : noteOfBoth(rows[of.numerator]?.note, rows[of.denominator]?.note);
+    const note = (of: MetricFigure): SampleNote | undefined => {
+        if ('read' in of) {
+            return rows[of.read]?.note;
+        }
+        const both = noteOfBoth(rows[of.numerator]?.note, rows[of.denominator]?.note);
+        return both && 'sampledOn' in both ? { ...both, ofPart: true } : both;
+    };
     return figures.map((of) => [of.metric, figure(of), note(of)] as const);
 }
 
@@ -406,6 +411,7 @@ export function mergeMetricResults(
         ...(totals.recorded ? { totalsRecorded: totals.recorded } : {}),
         ...(ungrouped.length ? { ungrouped: Object.fromEntries(ungrouped) } : {}),
         ...(zone ? { recordedZone: zone } : {}),
+        ...(every.some(({ sampled }) => sampled) ? { sampled: true as const } : {}),
         ...(unchecked.length ? { amountsUnchecked: unchecked.map(({ metric }) => metric) } : {}),
         ...(subtotals.length ? { subtotals: Object.fromEntries(subtotals) as SpecResult['subtotals'] } : {}),
         ...(excluded.length
