@@ -36,7 +36,11 @@ const open = { metric: 'open_orders' };
 
 async function world(
     workspaceTimeZone = 'UTC',
-    { counted = false, regions = ['n', null, 'elsewhere'] }: { counted?: boolean; regions?: Array<string | null> } = {},
+    {
+        counted = false,
+        averaged = false,
+        regions = ['n', null, 'elsewhere'],
+    }: { counted?: boolean; averaged?: boolean; regions?: Array<string | null> } = {},
 ) {
     const paid = (id: string, amount_cents: number, region: string | null) => ({
         id,
@@ -61,7 +65,7 @@ async function world(
     const { time: _, exclude: _e, ...rest } = flowMetric(f.sales, 'open_orders', { kind: 'balance', dimensions });
     const measure = counted
         ? { name: 'open', op: 'count' as const }
-        : { name: 'open', op: 'sum' as const, field: 'amount_cents' };
+        : { name: 'open', op: averaged ? ('avg' as const) : ('sum' as const), field: 'amount_cents' };
     await published(f, { ...rest, ...(counted ? { basis: undefined } : {}), measures: [measure], value: 'open' });
     await published(f, flowMetric(f.sales, 'gross_sales', { dimensions }));
     const versionId = await f.service.versionId('alice', { metric: 'open_orders', version: 1 });
@@ -753,6 +757,29 @@ it('ranks a level’s past beside a metric counted over the same dates by whiche
     expect(await ranked('gross_sales')).toEqual([
         ['n', 200, 500],
         ['others', 500, 240],
+    ]);
+});
+
+it('gives the others of an average no figure, and never what their averages add up to', async () => {
+    const f = await world('UTC', { averaged: true });
+    const averages = [
+        { group: 'n', value: 200 },
+        { group: 's', value: 400 },
+        { group: null, value: 60 },
+    ];
+    await f.keep('2026-11-30', averages);
+    await f.keep('2026-11-30', 230);
+    const { rows, totals } = await f.result(await f.make({ ...open, window: NOVEMBER, ...LARGEST_AND_REST }));
+    expect(rows.map((row) => [regionOf(row), row.values.open_orders])).toEqual([
+        ['s', 400],
+        ['others', null],
+    ]);
+    expect(totals).toEqual({ open_orders: 230 });
+    // Read from the table, they are worked out from their own rows: 200 and 40.
+    const now = await f.result(await f.make({ ...open, window: OCTOBER_ON, ...LARGEST_AND_REST }));
+    expect(now.rows.map((row) => [regionOf(row), row.values.open_orders])).toEqual([
+        ['n', 500],
+        ['others', 120],
     ]);
 });
 
