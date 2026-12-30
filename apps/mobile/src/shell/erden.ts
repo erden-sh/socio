@@ -1,15 +1,19 @@
-import type {
-    ErdenProject,
-    ErdenProjectSummary,
-    ErdenText,
-    ErdenWord,
-    ErdenWordRef,
-    ErdenWords,
+import {
+    ERDEN_SHAPES_SUFFIX,
+    type ErdenProject,
+    type ErdenProjectSummary,
+    type ErdenText,
+    type ErdenWord,
+    type ErdenWordRef,
+    type ErdenWords,
 } from '@socio/shared/erden/api';
 import { calledOf, calledTheSame } from '@socio/shared/erden/called';
 import { dateTimeFormat } from '@socio/shared/locale';
+import { codeLines } from '@socio/shared/text/code-lines';
+import type { JsonToken } from '@socio/shared/text/json-tokens';
+import { turtleTokens } from '@socio/shared/text/turtle-tokens';
 
-import { dashboards, erden, erdenPhone, type Line, type Words } from '../i18n/words';
+import { dashboards, erden, type Line, type Words } from '../i18n/words';
 import type { ShellWorkspace } from '../sync/shell';
 
 // Erden projects on the phone, to read, under Node: whether the workspace has them, the list's rows,
@@ -97,11 +101,21 @@ export interface WordRow {
     /** What it is a kind of, and which others are called the same. */
     readonly others: readonly (readonly Piece[])[];
     /** Where else it is defined, and as what. */
-    readonly also: readonly { readonly line: string; readonly texts: readonly ErdenText[] }[];
+    readonly also: readonly { readonly file: string; readonly line: string; readonly texts: readonly ErdenText[] }[];
     /** "2 more rules are in the files." */
     readonly more: string | null;
 }
-export type WordsRow = WordRow | { readonly kind: 'heading' | 'note'; readonly key: string; readonly text: string };
+/** A line of a file: its number, from 1, and its pieces. */
+export interface LineRow {
+    readonly kind: 'line';
+    readonly key: string;
+    readonly number: number;
+    readonly pieces: readonly JsonToken[];
+}
+export type WordsRow =
+    | WordRow
+    /** `files`: it leads to the project's files. */
+    | { readonly kind: 'heading' | 'note' | 'files'; readonly key: string; readonly text: string };
 
 const link = ({ word, ...said }: ErdenWordRef): Piece => (word === undefined ? said : { ...said, word });
 const listed = (refs: readonly ErdenWordRef[]) =>
@@ -142,6 +156,7 @@ export function wordsRows(say: Say, { words, rules, moreWords, rest }: ErdenWord
                 ...called,
             ],
             also: word.also.map(({ file, labels, meanings }) => ({
+                file,
                 line: plain(filled(say(erden('words.also')), { file: [{ text: file }] })),
                 texts: [...labels, ...meanings],
             })),
@@ -159,9 +174,16 @@ export function wordsRows(say: Say, { words, rules, moreWords, rest }: ErdenWord
             ? [{ kind: 'heading' as const, key: 'properties', text: say(erden('words.properties')) }, ...properties]
             : []),
         ...(moreWords > 0 ? [note('more', say(erden('words.more', { count: moreWords })))] : []),
-        ...(rest ? [note('rest', say(erdenPhone('project.rest')))] : []),
+        ...(rest
+            ? [{ kind: 'files' as const, key: 'rest', text: say(erden('words.rest')).replaceAll(/<\/?files>/g, '') }]
+            : []),
     ];
 }
 
-/** What a screen shows when there are no words: they take too long to put together. */
-export const TOO_LONG = erdenPhone('project.too-long');
+/** A file as the web shows it: the lines numbered, in the same colors. */
+export const lineRows = (text: string): LineRow[] =>
+    codeLines(text, turtleTokens).map((pieces, i) => ({ kind: 'line', key: `line-${i + 1}`, number: i + 1, pieces }));
+
+/** What a file is for: rules about words, or the words themselves. */
+export const fileLine = (file: string): Words =>
+    erden(file.endsWith(ERDEN_SHAPES_SUFFIX) ? 'file.rules' : 'file.words');

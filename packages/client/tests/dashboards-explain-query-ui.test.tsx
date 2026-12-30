@@ -53,7 +53,15 @@ const show = async (read: Partial<ExplainedRead> = {}) => {
     act(() =>
         root.render(
             <ExplainQuery
-                asked={{ dashboardId: 'db1', open: true, body, version: 3, onStale: stale, onRefused: refused }}
+                asked={{
+                    dashboardId: 'db1',
+                    open: true,
+                    body,
+                    version: 3,
+                    onStale: stale,
+                    onTooLongAgo: () => {},
+                    onRefused: refused,
+                }}
                 read={{ value: 5, ...read } as ExplainedRead}
                 at={1}
             />,

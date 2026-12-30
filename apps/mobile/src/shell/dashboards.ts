@@ -3,6 +3,7 @@ import {
     DASHBOARD_ROUTE_CODES,
     DASHBOARD_RUN_CODES,
     type BlockAnswer,
+    type DashboardMetricsInfo,
     type DashboardRouteCode,
     type DashboardRunCode,
     type DashboardRunResponse,
@@ -473,6 +474,8 @@ export function cellChange(
 }
 
 export interface TileView {
+    /** The metric it shows, when it can say how the figure is worked out. */
+    readonly explain: string | null;
     readonly label: string;
     readonly value: string;
     /** No figure in the period. */
@@ -670,6 +673,8 @@ interface Base {
     readonly dates: Words | null;
     /** Whose days its balances are recorded by, where they aren't the dashboard's. */
     readonly zone: Words | null;
+    /** The metrics it shows that can say how they are worked out, to those who can't read their data too. */
+    readonly explains: readonly string[];
 }
 
 /** The words a block's figures need as text: those for values that have none of their own, and the total row's name. */
@@ -825,6 +830,7 @@ function tilesView(
     result: SpecResult | undefined,
     figures: DashboardFigures,
     ran: boolean,
+    explains: readonly string[],
 ): TileView[] {
     const unverified = blockUnverified(block, figures);
     return block.tiles.map((tile) => {
@@ -837,6 +843,7 @@ function tilesView(
                 ? figures.results[tile.spark.block]
                 : undefined;
         return {
+            explain: explains.includes(tile.measure) ? tile.measure : null,
             label: tile.label,
             value: figureText(value, column),
             empty: value === null,
@@ -1227,7 +1234,7 @@ export interface BlocksInput {
     readonly open: Readonly<Record<string, readonly string[]>>;
     readonly details: Readonly<Record<string, RowDetail>>;
     /** The metrics each block shows (`DashboardMetricsInfo.blocks`). */
-    readonly metrics?: Readonly<Record<string, readonly string[]>> | undefined;
+    readonly metrics?: DashboardMetricsInfo | undefined;
     /** The device's clock, for "Checked 3 minutes ago". */
     readonly now: number;
     /** The words for values that have none of their own, in the app's language ("No value", "Yes"). */
@@ -1261,6 +1268,18 @@ export function dashboardBlocks(input: BlocksInput): BlockView[] {
     return views;
 }
 
+/**
+ * A block's metrics that are still there: each can say how it is worked out, or who to ask for access.
+ * Not those only its opened rows show: the block's own figures say nothing of them.
+ */
+export const explainable = (metrics: DashboardMetricsInfo | undefined, block: string): string[] => {
+    const inRows = metrics?.details && Object.hasOwn(metrics.details, block) ? metrics.details[block]! : [];
+    return (metrics && Object.hasOwn(metrics.blocks, block) ? metrics.blocks[block]! : []).filter((name) => {
+        const is = metrics?.names[name];
+        return is !== undefined && !('gone' in is) && !inRows.includes(name);
+    });
+};
+
 function blockView(
     name: string,
     block: DashboardBlock | UnsupportedBlock,
@@ -1283,7 +1302,8 @@ function blockView(
         kept: note
             ? dashboards(note.of === 'line' ? 'block.line-from' : 'block.from', { time: keptTime(note.at, input.now) })
             : null,
-        dates: (ranged && blockDatesLine(def, name, run.params, figures, input.metrics)) || null,
+        dates: (ranged && blockDatesLine(def, name, run.params, figures, input.metrics?.blocks)) || null,
+        explains: explainable(input.metrics, name),
         zone: result?.recordedZone
             ? webBlocks('recorded.zone', { zone: zoneName(result.recordedZone, result.today) })
             : null,
@@ -1293,7 +1313,7 @@ function blockView(
     const timeZone = run?.timeZone ?? 'UTC';
     switch (block.type) {
         case 'tiles':
-            return { ...base, kind: 'tiles', state, tiles: tilesView(block, result, figures, ran) };
+            return { ...base, kind: 'tiles', state, tiles: tilesView(block, result, figures, ran, base.explains) };
         case 'bar':
         case 'line':
             return {

@@ -567,6 +567,7 @@ describe('the blocks', () => {
             kept: null,
             dates: null,
             zone: null,
+            explains: [],
             description: null,
             kind: 'unsupported',
         });

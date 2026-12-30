@@ -64,7 +64,8 @@ function infoOf({ standing, metric, parts, archived, reads, unitChanged }: UsedM
         label,
         meaning,
     });
-    const divided = metric.parts ? [metric.parts.numerator, metric.parts.denominator] : [];
+    // What it divides is how it is worked out.
+    const divided = reads && metric.parts ? [metric.parts.numerator, metric.parts.denominator] : [];
     return {
         version: standing.version,
         ...words(metric),
