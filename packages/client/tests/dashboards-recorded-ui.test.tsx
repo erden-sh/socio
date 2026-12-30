@@ -333,3 +333,189 @@ it('says whose days they are only where the dashboard has another zone, and bind
         'Days are in the workspace’s time zone, UTC.',
     );
 });
+
+// What a reason or a day is of -----------------------------------------------
+
+const OCTOBER = { label: 'previous_month', from: '2026-10-01', to: '2026-10-31', partial: false };
+const SALES: SpecColumn = { ...OPEN, name: 'sales', measure: 'sales' };
+const late: NotSampled = { why: 'timed_out' };
+const recordedAs = (notes: Record<string, object>) => ({ recorded: notes }) as Pick<SpecRow, 'recorded'>;
+
+it('dates a chart’s totals in its table, and says why one is missing', () => {
+    const rows = [{ values: { region: 'west', open: 50_000 }, recorded: on('2026-11-28') }];
+    const draw = (more: Partial<SpecResult>, series = chart.series) =>
+        render(
+            <BarChart
+                title="By region"
+                x="region"
+                xLabel="Region"
+                series={series}
+                result={answer([REGION, OPEN, SALES], rows, more)}
+                view="table"
+            />,
+        );
+    draw({ totals: { open: 81_200 }, totalsRecorded: on('2026-11-29') });
+    expect(cells()).toEqual([
+        ['West', '$50,000 Nov 28'],
+        ['Total', '$81,200 Nov 29'],
+    ]);
+    expect(notes()).toEqual(['A small date is the day a figure was recorded, when that isn’t its period’s last day.']);
+    draw({ totals: { open: null, sales: 9000 }, totalsRecorded: none(late) }, [
+        ...chart.series,
+        { column: 'sales', label: 'Sales' },
+    ]);
+    expect(notes().at(-1)).toBe('Not recorded for Open and Total: reading it took too long.');
+});
+
+it('names the earlier period a missing comparison is of, whole, by group and by step', () => {
+    const before = { column: 'open:previous_month', label: 'Before' };
+    const table = (rows: SpecRow[], more: Partial<SpecResult> = {}, label = { column: 'region', label: 'Region' }) =>
+        render(
+            <DataTable
+                title="Before"
+                label={label}
+                columns={[before]}
+                result={answer([label.column === 'month' ? MONTH : REGION, OPEN, BEFORE], rows, {
+                    windows: [OCTOBER],
+                    ...more,
+                })}
+            />,
+        );
+    const gone = recordedAs({ 'open:previous_month': { notSampled: {} } });
+    const west = { values: { region: 'west', open: 5, 'open:previous_month': null }, ...gone };
+    table([west]);
+    expect(notes()).toEqual(['Not recorded at the end of October 2026.']);
+    table([west, { values: { region: 'East', open: 5, 'open:previous_month': 4 } }]);
+    expect(notes()).toEqual(['Not recorded for West at the end of October 2026.']);
+    const month = { column: 'month', label: 'Month', bucket: 'month' as const };
+    const values = { open: 5, 'open:previous_month': null };
+    const steps = [
+        { values: { month: '2026-10-01', ...values }, earlierStep: '2026-08-01', ...gone },
+        { values: { month: '2026-11-01', ...values, 'open:previous_month': 3 } },
+    ];
+    const windows = [{ ...OCTOBER, from: '2026-08-01', to: '2026-09-30' }];
+    table(steps, { window: { ...NOVEMBER, from: '2026-10-01' }, windows }, month);
+    expect(notes()).toEqual(['Not recorded at the end of August 2026.']);
+    // Without the step's own dates, none is claimed.
+    table([{ values: steps[0]!.values, ...gone }], { windows }, month);
+    expect(notes()).toEqual(['Not recorded at the end of the earlier period.']);
+});
+
+it('keeps each reason and last day with the figures they are of', () => {
+    const columns = [
+        { column: 'open', label: 'Open' },
+        { column: 'sales', label: 'Sales' },
+    ];
+    const table = (rows: SpecRow[]) =>
+        render(
+            <DataTable
+                title="Both"
+                label={{ column: 'month', label: 'Month', bucket: 'month' }}
+                columns={columns}
+                result={answer([MONTH, OPEN, SALES], rows, { window: { ...FALL, from: '2026-10-01' } })}
+            />,
+        );
+    const missing = (last?: string) => ({ notSampled: last ? { last } : {} });
+    const row = (month: string, recorded: Record<string, object>) => ({
+        values: { month, open: 'open' in recorded ? null : 1, sales: 'sales' in recorded ? null : 1 },
+        ...recordedAs(recorded),
+    });
+    table([row('2026-11-01', { open: missing('2026-11-01'), sales: missing('2026-11-20') })]);
+    expect(notes()).toEqual(['Not recorded at the end of November.']);
+    table([row('2026-11-01', { open: missing('2026-11-01'), sales: missing('2026-11-01') })]);
+    expect(notes()).toEqual(['Not recorded at the end of November. Last recorded November 1.']);
+    // Crossed: not “Open and Sales in October and November”.
+    table([row('2026-10-01', { open: missing() }), row('2026-11-01', { sales: missing() })]);
+    expect(notes()).toEqual([
+        'Not recorded for Open at the end of October 2026.',
+        'Not recorded for Sales at the end of November 2026.',
+    ]);
+});
+
+it('says every reason where there is no row, and nothing of a total that isn’t shown', () => {
+    const ungrouped = {
+        ...none({ never: 'not_a_choice' }),
+        sales: { notSampled: { why: 'too_many_groups' as const } },
+    };
+    const more = { ungrouped, totals: { open: 81_200, sales: 5 }, totalsRecorded: on('2026-11-28') };
+    const all =
+        'Not recorded by Region: only fields with a list of choices are. Not recorded for Sales: more than 50 groups.';
+    const series = [
+        { column: 'open', label: 'Open' },
+        { column: 'sales', label: 'Sales' },
+    ];
+    const result = answer([REGION, OPEN, SALES], [], more);
+    render(<DataTable title="A" label={{ column: 'region', label: 'Region' }} columns={series} result={result} />);
+    expect(host.querySelector('[data-state="empty"]')!.textContent).toBe(all);
+    render(<BarChart title="A" x="region" xLabel="Region" series={series} result={result} />);
+    expect(host.querySelector('[data-state="empty"]')!.textContent).toBe(all);
+});
+
+it('says of a ratio among other days that it uses a figure of its day', () => {
+    const uses = { open: { sampledOn: '2026-11-28', ofPart: true as const } };
+    byRegion([
+        { values: { region: 'west', open: 50_000 }, recorded: uses },
+        { values: { region: 'East', open: 31_200 } },
+    ]);
+    expect(cells().map(([, open]) => open)).toEqual(['$50,000 uses Nov 28', '$31,200']);
+    expect(notes()).toEqual([
+        '“Uses” with a date: the figure is worked out with one recorded that day, which isn’t its period’s last day.',
+    ]);
+});
+
+it('says which of a row’s figures a listed day is of', () => {
+    const change = (column: string, label: string) => ({
+        ...{ column, label, show: 'change' as const, comparison: 'before' },
+    });
+    const days = recordedAs({ open: { sampledOn: '2026-11-28' }, sales: { sampledOn: '2026-11-27' } });
+    render(
+        <DataTable
+            title="Changes"
+            label={{ column: 'region', label: 'Region' }}
+            columns={[change('open', 'Open'), change('sales', 'Sales')]}
+            result={answer(
+                [REGION, OPEN, SALES],
+                [{ values: { region: 'west', open: 4, sales: 5, before: 2 }, ...days }],
+            )}
+        />,
+    );
+    expect(notes()).toEqual([
+        'Recorded before the period’s last day: Open, West (November 28) and Sales, West (November 27).',
+    ]);
+});
+
+it('doesn’t call a row’s detail by the table’s own field', async () => {
+    const detail = answer([REGION, OPEN], [], { ungrouped: none({ never: 'not_a_choice' }) });
+    const view = render(
+        <DataTable
+            title="By month"
+            label={{ column: 'month', label: 'Month', bucket: 'month' }}
+            columns={[{ column: 'open', label: 'Open' }]}
+            result={answer([MONTH, OPEN], [months[0]!])}
+            loadDetail={async () => detail}
+        />,
+    );
+    await act(async () => view.querySelector<HTMLButtonElement>('.block-fold')!.click());
+    expect(view.querySelector('[data-detail] [data-state="empty"]')!.textContent).toBe(
+        'Not recorded by this field: only fields with a list of choices are.',
+    );
+});
+
+it('dates a row’s detail as it does the table', async () => {
+    const rows = [
+        { values: { region: 'west', open: 50_000 }, recorded: on('2026-11-28') },
+        { values: { region: 'East', open: null }, recorded: none(late) },
+    ];
+    const view = render(
+        <DataTable
+            title="By month"
+            label={{ column: 'month', label: 'Month', bucket: 'month' }}
+            columns={[{ column: 'open', label: 'Open' }]}
+            result={answer([MONTH, OPEN], [months[0]!])}
+            detailLabel={{ column: 'region', label: 'Region' }}
+            loadDetail={async () => answer([REGION, OPEN], rows)}
+        />,
+    );
+    await act(async () => view.querySelector<HTMLButtonElement>('.block-fold')!.click());
+    expect(notes()).toEqual(['Recorded on November 28.', 'Not recorded for East: reading it took too long.']);
+});
