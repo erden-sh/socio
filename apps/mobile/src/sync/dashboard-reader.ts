@@ -969,8 +969,9 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 answer.status === 'ok' &&
                 !sameFigure(before, figure(answer.value), words?.unit ?? { unit: 'number' });
             // Figures never outlive the person's access either.
-            if ((changed || (before !== undefined && answer.status === 'no_access')) && !state.running) {
-                void run(true, false, state.params);
+            if (changed || (before !== undefined && answer.status === 'no_access')) {
+                // In place of a run that is out, with its settings: it may have been answered before the change.
+                void run(true, false, state.asked ?? state.params);
             }
             return { status: 'ready', response, changed };
         } catch (error) {
@@ -987,12 +988,19 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     }
 
     const known: Record<string, string> = {};
+    /** Each person's lookup, out or answered: one the server knows no name of isn't asked for again either. */
+    const lookups = new Map<string, Promise<void>>();
     async function names(ids: readonly string[]) {
-        const missing = [...new Set(ids)].filter((one) => !Object.hasOwn(known, one));
+        const missing = [...new Set(ids)].filter((one) => !lookups.has(one));
         if (missing.length > 0) {
-            // A name is a help: without an answer the sheet goes without it, and asks again next time.
-            Object.assign(known, await source.names(missing).catch(() => ({})));
+            const lookup = source.names(missing).then(
+                (found) => void Object.assign(known, found),
+                // A name is a help: without an answer the sheet goes without it, and asks again next time.
+                () => missing.forEach((one) => lookups.delete(one)),
+            );
+            missing.forEach((one) => lookups.set(one, lookup));
         }
+        await Promise.all(ids.map((one) => lookups.get(one)));
         return known;
     }
 

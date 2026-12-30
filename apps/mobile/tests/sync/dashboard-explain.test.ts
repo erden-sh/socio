@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import {
     DASHBOARD_ROUTE_CODES,
@@ -46,6 +46,10 @@ async function world(shown: number | null = 412) {
         access: true,
         refuse: null as DashboardSourceError | null,
         gone: null as DashboardSourceError | null,
+        /** What the next run's answer, as the server had it when asked, waits for. */
+        hold: null as Promise<void> | null,
+        /** Whether names can be asked for. */
+        named: true,
     };
     const calls = {
         read: 0,
@@ -74,10 +78,14 @@ async function world(shown: number | null = 412) {
                 totals: { open: now.value },
             };
             const kpis = now.access ? { status: 'ok', result } : { status: 'no_access', source: 's' };
-            return {
+            const answer = {
                 ...{ schema: 1, version: now.version, params: body.params, timeZone: 'UTC', checks: [], at: 1 },
                 blocks: { kpis: kpis as unknown as BlockAnswer },
             } as unknown as DashboardRunResponse;
+            const { hold } = now;
+            now.hold = null;
+            await hold;
+            return answer;
         },
         explain: async (_id: string, body: DashboardExplainBody) => {
             calls.explain.push(body);
@@ -89,7 +97,10 @@ async function world(shown: number | null = 412) {
         },
         names: async (ids: string[]) => {
             calls.names.push(ids);
-            return { ada: 'Ada' };
+            if (!now.named) {
+                throw new DashboardSourceError('offline', 'x');
+            }
+            return ids.includes('ada') ? { ada: 'Ada' } : {};
         },
         saveState: async () => {},
     } as unknown as DashboardSource;
@@ -130,6 +141,27 @@ it('takes a figure off the screen once its data isn’t the person’s any more'
     expect(reader.state().run!.blocks.kpis).toMatchObject({ status: 'no_access' });
 });
 
+it.each([
+    ['another figure', { value: 415 }, { result: { totals: { open: 415 } } }],
+    ['no access', { access: false }, { status: 'no_access' }],
+])('replaces a run that was answered before the change: %s', async (_, change, kpis) => {
+    const { now, calls, reader, settled } = await world();
+    let release = () => {};
+    now.hold = new Promise((done) => (release = done));
+    // The person's choice is out, its answer from before the change still on its way.
+    reader.choose('basis', 'paid');
+    await vi.waitFor(() => expect(calls.run).toHaveLength(2));
+    Object.assign(now, change);
+    await reader.explain('kpis', 'open', signal());
+    release();
+    await settled();
+    expect(calls.run.slice(1)).toMatchObject([
+        { params: { basis: 'paid' } },
+        { params: { basis: 'paid' }, fresh: true },
+    ]);
+    expect(reader.state()).toMatchObject({ running: false, params: { basis: 'paid' }, run: { blocks: { kpis } } });
+});
+
 it('loads a version saved since, once', async () => {
     const { now, calls, reader, settled } = await world();
     now.version = 2;
@@ -165,10 +197,19 @@ it('drops an answer to a sheet that closed', async () => {
 });
 
 it('asks for each name once', async () => {
-    const { calls, reader } = await world();
-    expect(await reader.names(['ada', 'ada', 'gone'])).toEqual({ ada: 'Ada' });
-    await reader.names(['ada']);
-    expect(calls.names).toEqual([['ada', 'gone']]);
+    const { now, calls, reader } = await world();
+    // Two at once share what both ask for, and each gets every name of its own.
+    const both = Promise.all([reader.names(['ada', 'ada', 'gone']), reader.names(['gone', 'bob', 'ada'])]);
+    expect(await both).toEqual([{ ada: 'Ada' }, { ada: 'Ada' }]);
+    // One the server knows no name of isn't asked for again.
+    await reader.names(['ada', 'gone']);
+    expect(calls.names).toEqual([['ada', 'gone'], ['bob']]);
+    // One that got no answer is.
+    now.named = false;
+    await reader.names(['eve']);
+    now.named = true;
+    await reader.names(['eve']);
+    expect(calls.names.slice(2)).toEqual([['eve'], ['eve']]);
 });
 
 it('asks the server for a balance’s past figures with their days, and for people by id', async () => {
