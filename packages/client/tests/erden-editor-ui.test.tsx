@@ -471,6 +471,19 @@ it('writes over nobody’s save when it brings one back, and is for whoever may 
     }
 });
 
+it('offers no check of a project without a file', async () => {
+    store('Ada', { 'a.ttl': null, 'b.ttl': null, 'c.ttl': null });
+    await show('/erden/p1');
+    expect(host.textContent).toContain('This project has no files yet.');
+    expect(button('Check')).toBeUndefined();
+    await press('Edit');
+    expect(button('Check')).toBeUndefined();
+    await press('Add file');
+    await write('input', 'words');
+    await press('Add');
+    expect(button('Save and check')).toBeDefined();
+});
+
 it('says once where nothing can be checked, and only to those who could', async () => {
     finds = undefined;
     await show('/erden/p1');

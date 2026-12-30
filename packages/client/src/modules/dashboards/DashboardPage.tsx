@@ -1,4 +1,4 @@
-import { Pencil, RefreshCw } from 'lucide-react';
+import { Pencil, Plus, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
@@ -39,9 +39,11 @@ import { postWrite } from '../../lib/change-channel';
 import { LocalTime } from '../../lib/local-time';
 import { forgetOnSignOut } from '../../shell/auth-channel';
 import { useCrumbTitle } from '../../shell/crumb-title';
+import { useFlag } from '../../shell/flags';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
+import { AddBlock } from './AddBlock';
 import { DashboardBlocks } from './DashboardBlocks';
 import { DashboardMenu } from './DashboardMenu';
 import { DateRange } from './DateRange';
@@ -144,6 +146,11 @@ function OpenDashboard({ id }: { id: string }) {
     /** The figure whose working is open beside the page. */
     const [asked, setAsked] = useState<ExplainAsked>();
     const closeExplain = useCallback(() => setAsked(undefined), []);
+    const metrics = useFlag('metrics');
+    const [adding, setAdding] = useState(false);
+    const addButton = useRef<HTMLButtonElement>(null);
+    /** The block just added, until the page shows it. */
+    const [addedBlock, setAddedBlock] = useState<string>();
     /** The checks that stopped the last publish or share. */
     const [failing, setFailing] = useState<{ action: 'publish' | 'share'; checks: DashboardCheckResult[] }>();
     /**
@@ -269,6 +276,14 @@ function OpenDashboard({ id }: { id: string }) {
         );
         return { ...defaults, ...paramsFromQuery(def, Object.fromEntries(search.entries())) };
     }, [def, search]);
+    /** The dates in the link: none while the dashboard's own are shown. */
+    const linkedRange = useMemo(
+        () =>
+            def
+                ? (paramsFromQuery(def, Object.fromEntries(search.entries()))[RANGE_PARAM] as QueryWindow | undefined)
+                : undefined,
+        [def, search],
+    );
     // A parameter the definition keeps in the link takes no local choice, even one made
     // before a newer definition moved it there.
     const own = useMemo(
@@ -295,6 +310,25 @@ function OpenDashboard({ id }: { id: string }) {
     const loadingRange =
         !!range && !!known && !runError && onlyRangeDiffers(JSON.parse(known.asked) as ParamValues, params);
     const run = known && (known.asked === paramsKey || loadingRange) ? known.answer : undefined;
+    // A block just added is at the end of the page: the person is taken to it, and again once
+    // its figures are there, since the charts above it get their height with theirs.
+    useEffect(() => {
+        const block = addedBlock && def?.blocks[addedBlock] && document.getElementById(`block-${addedBlock}`);
+        if (!block) {
+            return;
+        }
+        if (!block.hasAttribute('tabindex')) {
+            block.tabIndex = -1;
+            block.focus({ preventScroll: true });
+        }
+        // Not once they have gone somewhere else.
+        if (document.activeElement === block) {
+            block.scrollIntoView({ block: 'center' });
+        }
+        if (run?.blocks[addedBlock] || runError) {
+            setAddedBlock(undefined);
+        }
+    }, [addedBlock, def, run, runError]);
 
     const lastShown = useRef(lastRun);
     lastShown.current = lastRun;
@@ -749,6 +783,11 @@ function OpenDashboard({ id }: { id: string }) {
                     >
                         <RefreshCw className={running ? 'animate-spin' : undefined} /> {t('dashboards:page.refresh')}
                     </Button>
+                    {dashboard.canEdit && metrics && (
+                        <Button ref={addButton} variant="outline" onClick={() => setAdding(true)}>
+                            <Plus /> {t('dashboards:page.add')}
+                        </Button>
+                    )}
                     {dashboard.canEdit && (
                         <Button variant="outline" asChild>
                             <Link to={`/dashboards/${encodeURIComponent(id)}/edit`}>
@@ -825,6 +864,23 @@ function OpenDashboard({ id }: { id: string }) {
                 dates={!!range}
                 {...(dashboard.metrics ? { explain: { metrics: dashboard.metrics, open: setAsked } } : {})}
             />
+            {dashboard.canEdit && metrics && (
+                <DialogReturnFocus value={addButton.current}>
+                    <AddBlock
+                        dashboardId={id}
+                        open={adding}
+                        chosenRange={linkedRange}
+                        timeZone={run?.timeZone}
+                        onClose={() => setAdding(false)}
+                        onAdded={(block) => {
+                            setAdding(false);
+                            setAddedBlock(block);
+                            toast.success(t('dashboards:page.added'));
+                            load();
+                        }}
+                    />
+                </DialogReturnFocus>
+            )}
             {dashboard.metrics && (
                 <ExplainPanel
                     dashboardId={id}
