@@ -221,7 +221,7 @@ describe('the blocks', () => {
 
     it('keeps room for every column’s name and figures but those only their digits tell apart', () => {
         const figures = (...values: string[]) => values.map((value, slot) => ({ slot, label: `s${slot}`, value }));
-        const column = { partial: false, unverified: false, reasons: [] };
+        const column = { partial: false, unverified: false, reasons: [], asks: null };
         const jan = { ...column, title: 'Jan 2026', figures: figures('$1', '$2,222') };
         // As many letters as January's, but wider: only the phone can tell.
         const may = { ...column, title: 'May 2026', figures: figures('$1.10', '—') };

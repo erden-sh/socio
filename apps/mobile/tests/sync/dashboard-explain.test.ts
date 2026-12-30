@@ -50,6 +50,8 @@ async function world(shown: number | null = 412) {
         hold: null as Promise<void> | null,
         /** Whether names can be asked for. */
         named: true,
+        /** What else a figure's answer says. */
+        more: {} as object,
     };
     const calls = {
         read: 0,
@@ -73,8 +75,15 @@ async function world(shown: number | null = 412) {
         run: async (_id: string, body: { fresh?: boolean; params: object }) => {
             calls.run.push(body);
             const result = {
-                columns: [{ name: 'open', kind: 'number', role: 'measure' }],
-                rows: [],
+                columns: [
+                    { name: 'region', kind: 'text', role: 'group' },
+                    { name: 'open', kind: 'number', role: 'measure' },
+                ],
+                rows: [
+                    { values: { region: 'East', open: 12 } },
+                    { values: { region: 'West', open: 400 } },
+                    { values: { region: null, open: 0 }, other: true },
+                ],
                 totals: { open: now.value },
             };
             const kpis = now.access ? { status: 'ok', result } : { status: 'no_access', source: 's' };
@@ -92,7 +101,9 @@ async function world(shown: number | null = 412) {
             if (now.refuse) {
                 throw now.refuse;
             }
-            const answer = now.access ? { status: 'ok', value: now.value } : { status: 'no_access', source: 's' };
+            const answer = now.access
+                ? { status: 'ok', value: now.value, reads: [], ...now.more }
+                : { status: 'no_access', source: 's' };
             return { schema: 1, version: now.version, metric: { unit }, answer } as unknown as DashboardExplainResponse;
         },
         names: async (ids: string[]) => {
@@ -120,7 +131,7 @@ it('asks with the settings that show, and leaves the dashboard alone while the f
     const answer = await reader.explain('kpis', 'open', signal());
     await settled();
     expect(answer).toMatchObject({ status: 'ready', changed: false });
-    expect(calls.explain).toEqual([{ block: 'kpis', metric: 'open', params: { basis: 'due' } }]);
+    expect(calls.explain).toEqual([{ block: 'kpis', metric: 'open', params: { basis: 'due' }, at: 1 }]);
     expect([calls.read, calls.run.length]).toEqual([1, 1]);
 });
 
@@ -131,6 +142,23 @@ it('reads the figures again, past the server’s cache, when that figure is anot
     await settled();
     expect(calls.run).toMatchObject([{}, { fresh: true, params: { basis: 'due' } }]);
     expect(reader.state().run!.blocks.kpis).toMatchObject({ result: { totals: { open: 415 } } });
+});
+
+it('asks about one row, compares it with that row’s own figure, and reads the figures again once it is gone', async () => {
+    const { now, calls, reader, settled } = await world();
+    const west = { key: '["West"]', column: 'region' };
+    now.value = 400;
+    expect(await reader.explain('kpis', 'open', signal(), west)).toMatchObject({ status: 'ready', changed: false });
+    expect(calls.explain).toMatchObject([{ block: 'kpis', metric: 'open', row: '["West"]' }]);
+    now.value = 401;
+    expect(await reader.explain('kpis', 'open', signal(), west)).toMatchObject({ status: 'ready', changed: true });
+    await settled();
+    expect([calls.read, calls.run.length]).toEqual([1, 2]);
+    now.refuse = new DashboardSourceError('refused', 'gone', 404, DASHBOARD_ROUTE_CODES.rowNotFound);
+    expect(await reader.explain('kpis', 'open', signal(), west)).toMatchObject({ status: 'failed' });
+    await settled();
+    expect([calls.read, calls.run.length]).toEqual([1, 3]);
+    expect(reader.state().refused).toBeNull();
 });
 
 it('takes a figure off the screen once its data isn’t the person’s any more', async () => {
@@ -228,4 +256,51 @@ it('asks the server for a balance’s past figures with their days, and for peop
         ['/api/dashboards/db%201/explain?levels=dated', { block: 'b', metric: 'open' }],
         ['/api/people/lookup', { schema: expect.any(Number), ids: ['ada'] }],
     ]);
+});
+
+it.each(['explain', 'detail'] as const)(
+    'asks an older server, which refuses `at`, once more without it (%s)',
+    async (what) => {
+        const asked: { at?: number }[] = [];
+        let refuse: { status: number; code: string } | null = { status: 400, code: DASHBOARD_ROUTE_CODES.badRequest };
+        const fetch = async (_path: string, init: { json: { at?: number } }) => {
+            asked.push(init.json);
+            const refused = refuse !== null && init.json.at !== undefined;
+            const body = refused
+                ? { error: 'x', code: refuse!.code }
+                : { schema: 1, version: 1, metric: null, answer: { status: 'no_access', source: 's' } };
+            const headers = { 'content-type': 'application/json' };
+            return new Response(JSON.stringify(body), { status: refused ? refuse!.status : 200, headers });
+        };
+        const source = createLiveDashboardSource({ fetch: fetch as never });
+        const ask = () =>
+            what === 'explain'
+                ? source.explain('db1', { block: 'b', metric: 'open', at: 5 })
+                : source.detail('db1', { block: 'b', row: 'West', at: 5 });
+        expect(await ask()).toMatchObject({ version: 1 });
+        expect(asked.map(({ at }) => at)).toEqual([5, undefined]);
+        // Any other refusal stands: figures of now would pass for those on the screen.
+        refuse = { status: 409, code: DASHBOARD_ROUTE_CODES.drawnTooLongAgo };
+        await expect(ask()).rejects.toMatchObject({ code: DASHBOARD_ROUTE_CODES.drawnTooLongAgo });
+        expect(asked).toHaveLength(3);
+    },
+);
+
+it('leaves the dashboard as it is for a balance recorded that night, and for figures too old to say', async () => {
+    const { now, calls, reader, settled } = await world();
+    const recorded = { day: '2026-12-29', takenAt: 1, timeZone: 'UTC' };
+    const range = { from: '2026-12-01', to: '2026-12-29', partial: true };
+    now.more = { range, reads: [{ recorded, value: 415 }] };
+    now.value = 415;
+    expect(await reader.explain('kpis', 'open', signal())).toMatchObject({ status: 'ready', changed: true });
+    await settled();
+    now.refuse = new DashboardSourceError('refused', 'old', 409, DASHBOARD_ROUTE_CODES.drawnTooLongAgo);
+    expect(await reader.explain('kpis', 'open', signal())).toMatchObject({ status: 'failed', at: 1 });
+    await settled();
+    expect([calls.read, calls.run.length]).toEqual([1, 1]);
+    // The dates are over: its record changed, and the dashboard would show it.
+    Object.assign(now, { refuse: null, more: { ...now.more, range: { ...range, partial: false } } });
+    await reader.explain('kpis', 'open', signal());
+    await settled();
+    expect([calls.read, calls.run.length]).toEqual([1, 2]);
 });
