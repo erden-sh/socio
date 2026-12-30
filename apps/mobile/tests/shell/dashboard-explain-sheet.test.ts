@@ -136,8 +136,10 @@ let people: Record<string, string>;
 let refreshes: number;
 const settle = (with_: DashboardExplained) => act(async () => settleLast(with_));
 
+let explainNow: ReturnType<typeof useExplainSheet>;
 function Page(): ReactNode {
     const explain = useExplainSheet(reader, state);
+    explainNow = explain;
     const views = dashboardBlocks({
         definition: state.definition!,
         run: state.run,
@@ -238,6 +240,25 @@ it('opens from a tile, which is a button that says what a tap does, and asks onl
     await settle(ready('net', figure([readOf()])));
     expect(read()).toEqual(WORKED_OUT);
     expect(asked).toEqual(['kpis.net']);
+});
+
+it('says a row’s name whole, however long, which its table may cut', async () => {
+    const who = 'Acme Distribution of Garden Goods, East and the Islands beyond it';
+    show(['net'], {
+        columns: [
+            { name: 'who', role: 'group', kind: 'text' },
+            { name: 'net', role: 'measure', kind: 'currency', currency: 'USD', minorUnits: true },
+        ],
+        rows: [{ values: { who, net: 125_050 } }],
+    });
+    await open();
+    await act(async () => explainNow('kpis', 'net', { key: JSON.stringify([who]), column: 'who', title: who }));
+    expect(asked).toEqual(['kpis.net']);
+    const [heading] = page.root
+        .findByType(Sheet)
+        .findAll((node) => (node.type as unknown) === 'Text' && node.props.accessibilityRole === 'header');
+    expect([heading!.props.children].flat().join('')).toContain(who);
+    expect(heading!.props.numberOfLines).toBeUndefined();
 });
 
 it('takes its question back when it is swiped down', async () => {
