@@ -41,13 +41,14 @@ afterEach(async () => {
 
 async function fixture(rows: Json[] = []) {
     const f = await metricsWorld(cleanup, rows);
-    const flag = { on: true };
+    /** Whether the server has metrics, and who doesn't. */
+    const flag = { on: true, without: [] as string[] };
     const service = new Dashboards({
         repo: new SqliteDashboards(sqliteData(f.db)),
         spaces: { spaces: () => [], readsSpace: () => true, editsSpace: () => true },
         specs: f.specs,
         metrics: {
-            on: () => flag.on,
+            on: (userId) => flag.on && !flag.without.includes(userId),
             used: (...asked) => f.service.used(...asked),
             unrecorded: (...asked) => f.service.unrecorded(...asked),
             kept: (...asked) => f.service.kept(...asked),
@@ -830,4 +831,49 @@ it('keeps every period of what a row opens to when one of its metrics counts on 
             ]);
         }
     }
+});
+
+describe('who sees one', () => {
+    const counted = (people: number, withoutData: number) => ({ schema: 1, people, withoutData });
+    const unknown = { schema: 1, people: 2, unknown: 'no_access' };
+
+    it('counts the data its metrics read, a ratio’s two tables too', async () => {
+        const f = await fixture();
+        await published(f, flow(f.sales));
+        await published(f, refunds(f.ledger));
+        await published(f, rate());
+        const named = (metric: string) =>
+            dashboard({ one: tiles({ ...month, metric }, metric) }, { metrics: { [metric]: { version: 1 } } });
+        const ask = async (definition: unknown, who = 'alice') => {
+            const saved = await create(f, definition);
+            goLive(f, saved);
+            return f.dashboards.audience(who, saved.dashboard.id);
+        };
+        // Bob reads the sales, and not the ledger the refunds are in.
+        expect(await ask(sales())).toEqual(counted(2, 0));
+        expect(await ask(named('refunds'))).toEqual(counted(2, 1));
+        expect(await ask(named('refund_rate'))).toEqual(counted(2, 1));
+        // He isn't told who reads what he can't.
+        expect(await ask(sales(), 'bob')).toEqual(counted(2, 0));
+        expect(await ask(named('refunds'), 'bob')).toEqual(unknown);
+        expect(await ask(named('refund_rate'), 'bob')).toEqual(unknown);
+        // Beside a plain table: either is enough.
+        const both = { ...sales(), sources: { pay: { dataset: f.ledger, table: 'payments' } } };
+        expect(await ask(both)).toEqual(counted(2, 1));
+        await f.share(f.sales, false);
+        expect(await ask(sales())).toEqual(counted(2, 1));
+    });
+
+    it('counts nobody who doesn’t have metrics, for whom it isn’t there', async () => {
+        const f = await fixture();
+        await published(f, flow(f.sales));
+        const [metrics, without] = [await create(f, sales()), await create(f, plain(f.sales))];
+        goLive(f, metrics);
+        goLive(f, without);
+        const ask = (saved: DashboardResponse) => f.dashboards.audience('alice', saved.dashboard.id);
+        expect([await ask(metrics), await ask(without)]).toEqual([counted(2, 0), counted(2, 0)]);
+        f.flag.without = ['bob'];
+        await expect(f.dashboards.read('bob', metrics.dashboard.id)).rejects.toMatchObject({ status: 404 });
+        expect([await ask(metrics), await ask(without)]).toEqual([counted(1, 0), counted(2, 0)]);
+    });
 });
