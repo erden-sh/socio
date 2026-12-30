@@ -158,7 +158,9 @@ export function BlockState({ state, compact = false }: { state: BlockStatus; com
                 <div className="block-state" data-state="no-access">
                     <p>
                         <LockKeyhole aria-hidden="true" />
-                        {t('blocks:state.no-access', { source: state.source })}
+                        {state.source.trim()
+                            ? t('blocks:state.no-access', { source: state.source })
+                            : t('blocks:state.no-access-data')}
                     </p>
                     {state.hint && <p className="block-state-detail">{state.hint}</p>}
                 </div>

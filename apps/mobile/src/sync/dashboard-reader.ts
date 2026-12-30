@@ -9,6 +9,7 @@ import {
     type DashboardState,
     type DashboardSummary,
     reachOf,
+    unlockedSince,
 } from '@socio/shared/dashboards/api';
 import { tableRowKey } from '@socio/shared/dashboards/blocks';
 import { readDashboardDefinition, type DashboardParam, type ReadDefinition } from '@socio/shared/dashboards/definition';
@@ -681,8 +682,10 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 return;
             }
             const answer = keepFigures(state.run, ran);
-            if (answer.version !== state.dashboard?.dashboard.version) {
-                // Saved since the definition was read: read it again, once, then show the run if they agree.
+            const read = state.dashboard?.dashboard;
+            if (answer.version !== read?.version || unlockedSince(read, answer.blocks)) {
+                // Saved since the definition was read, or its data shared with the person since: read it again,
+                // once, then show the run if they agree.
                 if (!retried && (await readWhole(true)) === 'changed') {
                     return run(fresh, true, shown ?? (fresh ? params : null));
                 }
@@ -808,7 +811,11 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             if (!answered(asked) || closed || detailReads.get(key) !== n) {
                 return;
             }
-            if (answer.version !== shown || answer.version !== state.run?.version) {
+            // The person may read what the row opens to by now, and the definition doesn't say how to draw it.
+            const opened =
+                answer.answer.status === 'ok' &&
+                state.dashboard?.dashboard.locked?.includes(`${block}.detail`) === true;
+            if (opened || answer.version !== shown || answer.version !== state.run?.version) {
                 // Saved since the shown run: its breakdown may not fit these headings. Read and run again, once per version.
                 detailReads.delete(key);
                 const { [key]: _stale, ...details } = state.details;

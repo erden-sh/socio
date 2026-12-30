@@ -47,6 +47,8 @@ export interface MetricReading {
     expanded: ExpandedDashboard;
     /** What its author wrote, without how the blocks over data the reader can't read narrow and split it. */
     told: MetricDashboard;
+    /** Those blocks, as `LockedForm.locked` names them. */
+    locked: string[];
     /** `told` to draw, without the tables of those metrics. */
     drawn: DashboardDefinition;
     info: DashboardMetricsInfo;
@@ -136,7 +138,8 @@ function unsplit<T extends { query: unknown }>(shown: T, of: MetricQueryForm): T
  * the values their blocks narrow by say something of it. A block none of whose
  * figures they get needs neither to be drawn.
  */
-function veiled(def: MetricDashboard, unread: ReadonlySet<string>): MetricDashboard {
+function veiled(def: MetricDashboard, unread: ReadonlySet<string>): { told: MetricDashboard; locked: string[] } {
+    const locked: string[] = [];
     /** The query over such metrics that a block's figures are from, its own or another block's. */
     const hidden = (query: unknown): MetricQueryForm | undefined => {
         const other = (query as { block?: unknown } | null)?.block;
@@ -150,6 +153,9 @@ function veiled(def: MetricDashboard, unread: ReadonlySet<string>): MetricDashbo
         const { detail, ...own } = block as typeof block & { detail?: { query: unknown } };
         const from = hidden(own.query);
         const inside = detail && hidden(detail.query);
+        if (from || inside) {
+            locked.push(from ? name : `${name}.detail`);
+        }
         return [
             name,
             {
@@ -158,7 +164,7 @@ function veiled(def: MetricDashboard, unread: ReadonlySet<string>): MetricDashbo
             },
         ];
     });
-    return { ...def, blocks: Object.fromEntries(blocks) as MetricDashboard['blocks'] };
+    return { told: { ...def, blocks: Object.fromEntries(blocks) as MetricDashboard['blocks'] }, locked };
 }
 
 const failed = (code: DashboardRunCode, message?: string): NotRun => ({
@@ -232,11 +238,12 @@ export async function readMetrics(
         return [detail ? `${block}.detail` : block, runOf(queryMetrics(query), plan)] as const;
     });
     const unread = new Set(found.flatMap(([name, use]) => (use.reads ? [] : [name])));
-    const told = unread.size ? veiled(def, unread) : def;
+    const { told, locked } = unread.size ? veiled(def, unread) : { told: def, locked: [] };
     const unnamedOnes = () => new Map(found.map(([name, use]) => [name, use.reads ? use.metric : unnamed(use)]));
     return {
         expanded,
         told,
+        locked,
         drawn: unread.size ? expandMetricDashboard(told, unnamedOnes()).definition : expanded.definition,
         runs: new Map(runs),
         used: metrics,

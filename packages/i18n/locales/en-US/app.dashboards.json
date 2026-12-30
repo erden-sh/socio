@@ -59,6 +59,7 @@
     "block": {
         "loading": "Loading…",
         "no-access": "You can’t read {{source}}, so this block shows nothing.",
+        "no-access-data": "You can’t read this data, so this block shows nothing.",
         "empty": "Nothing to show for this period.",
         "from": "From {{time}}",
         "line-from": "Small line from {{time}}",

@@ -23,6 +23,8 @@ import type {
 } from '@socio/shared/dashboards/api';
 import {
     compareCheck,
+    dashboardDefinition,
+    readDashboardDefinition,
     countCheck,
     DASHBOARD_LIMITS,
     DASHBOARD_SCHEMA_PATH as SCHEMA_PATH,
@@ -938,15 +940,209 @@ it('answers no_access for a source the viewer can’t read, and leaves its check
     await json(f.alice(`/dashboards/${id}/publish`, 'POST'));
     // Bob reads the Space but not Alice's scratch: seeing the dashboard never grants its data.
     const run = await json<Run>(f.bob(`/dashboards/${id}/run`, 'POST', {}));
-    expect(run.blocks.kpis).toEqual({ status: 'no_access', source: 'payments' });
-    expect(run.blocks.by_kind).toEqual({ status: 'no_access', source: 'payments' });
+    expect(run.blocks.kpis).toEqual({ status: 'no_access', source: 'Totals' });
+    expect(run.blocks.by_kind).toEqual({ status: 'no_access', source: 'By kind' });
     expect(run.checks.map((c) => [c.name, c.status])).toEqual([
         ['sums_match', 'unknown'],
         ['every_kind', 'unknown'],
     ]);
-    expect(run.checks[0]!.reason).toContain('payments');
+    expect(run.checks[0]!.reason).toBe('You don’t have access to the data this check reads.');
+    expect(JSON.stringify(run)).not.toContain('payments');
     const detail = await json<Detail>(f.bob(`/dashboards/${id}/detail`, 'POST', { block: 'by_kind', row: '["card"]' }));
-    expect(detail.answer).toEqual({ status: 'no_access', source: 'payments' });
+    expect(detail.answer).toEqual({ status: 'no_access', source: 'By kind' });
+});
+
+it('sends someone who can’t read the data none of how its blocks are worked out, and lets who may change it save it whole', async () => {
+    const f = await fixture();
+    await f.seed(PAYMENTS);
+    const own = f.workspace.db
+        .prepare("SELECT id FROM data_datasets WHERE ownerUserId = 'bob' AND deletedAt IS NULL")
+        .get() as { id: string } | undefined;
+    const theirs = own?.id ?? (await json<DatasetView>(f.bob('/data/datasets', 'POST', { name: 'Bob’s' }), 201)).id;
+    const kind = { field: 'kind', op: 'is', value: 'card' };
+    const query = {
+        source: 'payments',
+        measures: [
+            { name: 'amount', op: 'sum', field: 'amount', where: kind },
+            { name: 'share', op: 'count' },
+        ],
+        groupBy: [{ field: 'kind' }],
+        filter: { all: [kind, { field: 'amount', op: 'gt', value: 12345 }] },
+        sort: [{ field: 'amount', dir: 'desc' }],
+        limit: 7,
+    };
+    const table = {
+        ...{ type: 'table', title: 'By kind of payment', description: 'What came in.', query },
+        label: { column: 'kind', label: 'Kind' },
+        columns: [{ column: 'amount', label: 'Received', show: 'share' }],
+        detail: {
+            query: { ...query, groupBy: [{ field: 'booked_on' }] },
+            label: { column: 'booked_on', label: 'Day' },
+        },
+    };
+    const definition = {
+        schema: 1,
+        title: 'Payments',
+        sources: { payments: { dataset: f.dataset.id, table: 'payments' }, notes: { dataset: theirs, table: 'notes' } },
+        layout: {
+            rows: [
+                { blocks: ['kinds', 'chart'] },
+                { blocks: ['again', 'total', 'low', 'text'] },
+                { blocks: ['checks'] },
+            ],
+        },
+        checks: [
+            {
+                name: 'match',
+                label: 'Both sides match',
+                onFail: 'mark',
+                compare: {
+                    left: { source: 'payments', measure: { op: 'sum', field: 'amount' }, filter: kind },
+                    right: { source: 'payments', measure: { op: 'count' } },
+                },
+            },
+            {
+                name: 'few',
+                label: 'Few without a day',
+                share: { source: 'payments', of: { op: 'count' }, where: kind, max: 0.25 },
+            },
+        ],
+        blocks: {
+            kinds: table,
+            chart: {
+                type: 'bar',
+                title: 'In a chart',
+                xLabel: 'Kind',
+                x: 'kind',
+                query,
+                series: [{ column: 'amount', label: 'Received' }],
+            },
+            again: { ...table, title: 'The same again', query: { block: 'kinds' }, detail: undefined },
+            total: {
+                type: 'tiles',
+                title: 'Total',
+                query: { ...query, groupBy: undefined, sort: undefined, limit: undefined },
+                tiles: [
+                    {
+                        measure: 'amount',
+                        label: 'All of it',
+                        warnWhen: {
+                            any: [
+                                { measure: 'total.amount', lt: 98765 },
+                                { check: 'match', is: 'fail' },
+                            ],
+                        },
+                    },
+                ],
+            },
+            low: {
+                type: 'callout',
+                title: 'Low',
+                tone: 'warning',
+                lead: 'This is low.',
+                visibleWhen: { measure: 'total.amount', lt: 98765 },
+            },
+            text: { type: 'text', title: 'About', markdown: 'Checked every Monday.' },
+            checks: { type: 'checks', title: 'Checks', checks: ['match', 'few'] },
+        },
+    };
+    const saved = JSON.parse(JSON.stringify(definition)) as typeof definition;
+    // Placed in the store: what a save checks isn't what this is about.
+    const id = await shared(f);
+    f.db.prepare('UPDATE dashboards SET definition=? WHERE id=?').run(JSON.stringify(saved), id);
+
+    const read = (who: typeof f.bob, form = '') => json<DashboardResponse>(who(`/dashboards/${id}${form}`));
+    const alices = await read(f.alice);
+    expect(alices.dashboard.definition).toMatchObject({ sources: saved.sources, blocks: saved.blocks });
+    expect(alices.dashboard).not.toHaveProperty('locked');
+
+    const bobs = await read(f.bob);
+    expect(bobs.dashboard.locked).toEqual(['kinds', 'chart', 'again', 'total']);
+    const run = await json<Run>(f.bob(`/dashboards/${id}/run`, 'POST', {}));
+    const list = await json<DashboardListResponse>(f.bob('/dashboards'));
+    expect(list.dashboards.find((d) => d.id === id)?.datasets).toEqual([theirs]);
+    const told = JSON.stringify([
+        bobs,
+        await read(f.bob, '?form=edit'),
+        run,
+        list,
+        await json(f.bob(`/dashboards/${id}/versions`)),
+    ]);
+    for (const word of [
+        f.dataset.id,
+        '"payments"',
+        '"kind"',
+        '"amount"',
+        'card',
+        '12345',
+        '98765',
+        'booked_on',
+        '0.25',
+    ]) {
+        expect(told, word).not.toContain(word);
+    }
+    // Its author's words, its layout and what it holds of data he reads are as they were.
+    const shown = bobs.dashboard.definition as typeof definition;
+    expect(shown.layout).toEqual(saved.layout);
+    expect(shown.sources).toEqual({ notes: saved.sources.notes, hidden: { dataset: 'hidden', table: 'hidden' } });
+    expect(shown.blocks.text).toEqual(saved.blocks.text);
+    expect(shown.blocks.kinds).toMatchObject({
+        ...{ type: 'table', title: 'By kind of payment', description: 'What came in.' },
+        label: { label: 'Kind' },
+        columns: [{ label: 'Received' }],
+    });
+    // Every client reads it: whole by today's rules for a block and a check, and by an older release's.
+    const drawn = readDashboardDefinition(shown)!;
+    expect(Object.values(drawn.blocks).map(({ type }) => type)).toEqual([
+        'table',
+        'bar',
+        'table',
+        'tiles',
+        'callout',
+        'text',
+        'checks',
+    ]);
+    expect(drawn.checks?.map(({ name, label }) => [name, label])).toEqual([
+        ['match', 'Both sides match'],
+        ['few', 'Few without a day'],
+    ]);
+    expect(dashboardDefinition.safeParse(shown).error?.issues).toBeUndefined();
+    expect(V0_78_0.safeParse(shown).success).toBe(true);
+
+    // Once she shares the data, he gets it all, whatever his browser kept.
+    const tag = (await f.bob(`/dashboards/${id}`)).headers.get('etag')!;
+    expect((await f.bob(`/dashboards/${id}`, 'GET', undefined, { 'If-None-Match': tag })).status).toBe(304);
+    f.db.prepare('UPDATE data_datasets SET sharedSpaceId=? WHERE id=?').run(f.spaceId, f.dataset.id);
+    const after = await f.bob(`/dashboards/${id}`, 'GET', undefined, { 'If-None-Match': tag });
+    expect((await json<DashboardResponse>(after)).dashboard.definition).toMatchObject({ blocks: saved.blocks });
+    f.db.prepare('UPDATE data_datasets SET sharedSpaceId=NULL WHERE id=?').run(f.dataset.id);
+
+    // Someone who may change it gets it whole, in both forms: a save of anything less would lose the rest.
+    await f.workspace.spaceAccess.setRole(f.spaceId, 'alice', 'bob', 'editor');
+    for (const form of ['', '?form=edit']) {
+        const { dashboard } = await read(f.bob, form);
+        expect(dashboard.definition).toMatchObject({ sources: saved.sources, blocks: saved.blocks });
+        expect(dashboard).not.toHaveProperty('locked');
+    }
+    // And what others get can't be saved over it.
+    const save = (form: string) => f.bob(`/dashboards/${id}${form}`, 'PUT', { baseVersion: 2, definition: shown });
+    expect(await codeOf(save('?form=edit'), 400)).toBe('dashboards.invalid');
+    expect(await codeOf(save(''), 409)).toBe('dashboards.reload_to_edit');
+});
+
+it('says nothing of the side of a check someone reads when they can’t read the other', async () => {
+    const f = await fixture();
+    await f.seed(PAYMENTS);
+    const id = await shared(f, runnable(f.dataset.id));
+    const { checks } = await json<Run>(f.alice(`/dashboards/${id}/run`, 'POST', {}));
+    expect(checks[0]).toHaveProperty('left', expect.any(Number));
+    const run = await json<Run>(f.bob(`/dashboards/${id}/run`, 'POST', {}));
+    for (const check of run.checks) {
+        expect(Object.entries(check).filter(([, value]) => typeof value === 'number' && value !== check.at)).toEqual(
+            [],
+        );
+        expect(check).not.toHaveProperty('format');
+    }
 });
 
 it('runs a window with its comparison windows as two specs, merged into one result', async () => {

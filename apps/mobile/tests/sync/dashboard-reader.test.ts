@@ -495,6 +495,40 @@ describe('refreshing and choosing', () => {
         again.close();
     });
 
+    it('reads the dashboard again, once, when the person may read a block’s data by now', async () => {
+        for (const opens of [true, false]) {
+            const fake = fakeSource();
+            const { copies } = memoryCopies();
+            const [name] = Object.keys(salesRun.blocks);
+            let reads = 0;
+            const { read } = fake.source;
+            Object.assign(fake.source, {
+                // Locked as it was when it was read; in one case still so when it is read again.
+                read: async (...asked: Parameters<typeof read>) => {
+                    reads += 1;
+                    const answer = await read(asked[0], null);
+                    if (answer.status !== 'fresh' || (opens && reads > 1)) {
+                        return answer;
+                    }
+                    const { response } = answer;
+                    return {
+                        status: 'fresh' as const,
+                        tag: `locked-${reads}`,
+                        response: { ...response, dashboard: { ...response.dashboard, locked: [name!] } },
+                    };
+                },
+            });
+            const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
+            await reader.open();
+            expect(reads).toBe(2);
+            expect(fake.calls.run).toHaveLength(2);
+            expect(reader.state().running).toBe(false);
+            // Figures never show under headings that say nothing of them.
+            expect(reader.state().run === null).toBe(!opens);
+            reader.close();
+        }
+    });
+
     it('never leaves a figure under another setting, nor under another version, when the answer is busy', async () => {
         const fake = fakeSource();
         const { copies } = memoryCopies();

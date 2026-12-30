@@ -14,6 +14,7 @@
         "kept": "From {{time}}",
         "kept-line": "Small line from {{time}}",
         "no-access": "You don’t have access to {{source}}",
+        "no-access-data": "You don’t have access to this data",
         "empty": "Nothing to show for this period",
         "truncated_one": "Showing the first {{count, number}} row. Totals count every row.",
         "truncated_other": "Showing the first {{count, number}} rows. Totals count every row."
@@ -131,7 +132,7 @@
         "status_fail": "Failed:",
         "status_unknown": "Can’t run:",
         "cant-run": "This check couldn’t run.",
-        "reason_no_access": "You can’t read the source “{{source}}”.",
+        "reason_no_access": "You don’t have access to the data this check reads.",
         "reason_source_unavailable": "Plugin data sources aren’t available yet.",
         "reason_rate_limited": "Too many queries just now. Wait a minute, then try again.",
         "reason_busy": "Too much is being asked for at once. Try again in a moment.",

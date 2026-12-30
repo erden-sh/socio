@@ -127,6 +127,7 @@ import {
     type StoredDashboardSummary,
 } from './domain/repositories.js';
 import { explainedWords, explainedRows, explainFigure, readsBehind } from './explain.js';
+import { lockedForm, type LockedForm } from './locked.js';
 import { readMetrics, type MetricReading, type MetricRun, type MetricRuns, type NotRun } from './metric-reads.js';
 import {
     authored,
@@ -139,7 +140,7 @@ import {
     type SaveOver,
     type DashboardMetrics,
 } from './metric-saves.js';
-import { DashboardRuns, detailProbes, detailProblems, tableFor } from './runs.js';
+import { DashboardRuns, detailProbes, detailProblems, tableFor, untold } from './runs.js';
 
 /** The other values' name for clients from before they had one of their own. */
 const OTHER_VALUES = 'Other values';
@@ -169,12 +170,12 @@ const forbidden = (message: string) => new DashboardError(message, 403, DASHBOAR
 const invalid = (problems: SpecProblem[]) =>
     new DashboardError('This dashboard has problems.', 400, DASHBOARD_ROUTE_CODES.invalid, { problems });
 
-/**
- * The saved definition: whole to who may change it, since a save of anything less
- * would lose the rest; to others without what they may not know (`MetricReading.told`).
- */
-const asWritten = ({ canEdit, definition }: DashboardResponse['dashboard'], reading: MetricReading | undefined) =>
-    canEdit || !reading || [...reading.used.values()].every(({ reads }) => reads) ? definition : reading.told;
+/** The saved definition to who may change it, since a save of anything less would lose the rest; to others as they may know it. */
+const asWritten = (
+    { canEdit, definition }: DashboardResponse['dashboard'],
+    open: LockedForm,
+    reading: MetricReading | undefined,
+) => (canEdit ? definition : reading?.locked.length ? reading.told : open.definition);
 
 /** Why a person may not move a dashboard. */
 const MOVE_REFUSED: Record<DashboardMove, string> = {
@@ -483,12 +484,14 @@ export class Dashboards {
 
     async list(who: string | DataReader, space?: string): Promise<DashboardListResponse> {
         const reader = readerOf(who);
+        const reads = this.datasetsOf(reader);
         return {
             schema: DASHBOARDS_SCHEMA,
-            dashboards: (await this.listedFor(reader, space)).map((d): DashboardListItem => ({
-                ...this.summary(reader, d),
-                ...listedOutline(d.outline),
-            })),
+            dashboards: (await this.listedFor(reader, space)).map((d): DashboardListItem => {
+                const { datasets, ...outline } = listedOutline(d.outline);
+                const theirs = datasets?.filter(reads);
+                return { ...this.summary(reader, d), ...outline, ...(theirs?.length ? { datasets: theirs } : {}) };
+            }),
         };
     }
 
@@ -588,7 +591,9 @@ export class Dashboards {
         whole: boolean,
     ): Promise<DashboardResponse['dashboard']> {
         const { definition } = dashboard;
-        const reading = await this.reading(userId, definition, this.answered.get(dashboard));
+        const open = this.opened(readerOf(userId), dashboard);
+        const reading = await this.reading(userId, open.definition, this.answered.get(dashboard));
+        const locked = whole && dashboard.canEdit ? [] : [...open.locked, ...(reading?.locked ?? [])];
         const unrecorded =
             reading && this.hasMetrics(userId)
                 ? await this.ports.metrics!.unrecorded(
@@ -599,12 +604,13 @@ export class Dashboards {
                       ),
                   )
                 : [];
-        const shown = whole ? asWritten(dashboard, reading) : readerForm(reading?.drawn ?? definition);
+        const shown = whole ? asWritten(dashboard, open, reading) : readerForm(reading?.drawn ?? open.definition);
         return shown === definition && !reading
             ? dashboard
             : {
                   ...dashboard,
                   definition: shown,
+                  ...(locked.length ? { locked } : {}),
                   ...(reading && this.hasMetrics(userId)
                       ? { metrics: { ...reading.info, ...(unrecorded.length ? { unrecorded } : {}) } }
                       : {}),
@@ -613,7 +619,28 @@ export class Dashboards {
 
     /** An answered dashboard's definition as its author wrote it, as far as the reader may know it: an agent's. */
     async written(who: string | DataReader, dashboard: DashboardResponse['dashboard']) {
-        return asWritten(dashboard, await this.reading(who, dashboard.definition, this.answered.get(dashboard)));
+        const open = this.opened(readerOf(who), dashboard);
+        return asWritten(dashboard, open, await this.reading(who, open.definition, this.answered.get(dashboard)));
+    }
+
+    /** Whether a reader reads a dataset, each asked once: a socio or a plugin may reach less than its person. */
+    private datasetsOf(reader: DataReader) {
+        const { specs } = this.ports;
+        if (reader.kind !== 'user' || reader.plugin !== undefined) {
+            const reached = new Set(specs.sources(reader).map(({ id }) => id));
+            return (id: string) => reached.has(id);
+        }
+        const known = new Map<string, boolean>();
+        return (id: string) => {
+            const reads = known.get(id) ?? specs.readsDataset(reader.userId, id);
+            known.set(id, reads);
+            return reads;
+        };
+    }
+
+    /** An answered dashboard's definition without how it reads data the reader can't (`lockedForm`): whole to who may change it. */
+    private opened(reader: DataReader, { canEdit, definition }: DashboardResponse['dashboard']): LockedForm {
+        return canEdit ? { definition, locked: [] } : lockedForm(definition, this.datasetsOf(reader));
     }
 
     /** A definition's metrics for who may open its dashboard; undefined without any. */
@@ -1786,7 +1813,7 @@ export class Dashboards {
                 return run;
             }
         }
-        return this.runs.detail(
+        const answer = await this.runs.detail(
             who,
             def,
             {
@@ -1799,5 +1826,6 @@ export class Dashboards {
             ctx,
             { fresh: body.fresh ?? false, at: this.now(), signal },
         );
+        return typeof answer === 'string' ? answer : untold(answer, block.title);
     }
 }
