@@ -259,7 +259,17 @@
         {
             "from": "errors",
             "prefix": "workspace-secrets.",
-            "to": "errors.workspace-secrets"
+            "to": "errors.workspace-vault"
+        },
+        {
+            "from": "errors.workspace-secrets",
+            "prefix": "",
+            "to": "errors.workspace-vault"
+        },
+        {
+            "from": "settings.secrets",
+            "prefix": "",
+            "to": "settings.vault"
         }
     ]
 }
