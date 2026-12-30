@@ -15,11 +15,11 @@ const HEAD = `@prefix : <https://example.com/words#> .
 const PEN = 'https://example.com/words#Pen';
 const en = (text: string) => ({ text, lang: 'en' });
 type Change = Parameters<typeof writeWord>[1];
-const write = (files: Record<string, string>, change: Omit<Change, 'iri'>, iri = PEN) =>
-    writeWord(files, { iri, ...change }, ['de-AT', 'en']);
+const write = (files: Record<string, string>, change: Omit<Change, 'iri'>, languages = ['en']) =>
+    writeWord(files, { iri: PEN, ...change }, languages);
 /** One file with this after its prefixes, changed. */
-const inFile = (text: string, change: Omit<Change, 'iri'>) => {
-    const written = write({ 'a.ttl': HEAD + text }, change);
+const inFile = (text: string, change: Omit<Change, 'iri'>, languages?: string[]) => {
+    const written = write({ 'a.ttl': HEAD + text }, change, languages);
     if ('files' in written) {
         const now = written.files['a.ttl'] ?? HEAD + text;
         expect(now.startsWith(HEAD)).toBe(true);
@@ -55,7 +55,7 @@ it('keeps comments, spacing and other languages, wherever the text stands', () =
     expect(inFile(text, { meaning: { was: en('Writes.'), now: 'Writes well.' } })).toBe(
         `${text.slice(0, at)}"Writes well."${text.slice(at + '"Writes."'.length)}`,
     );
-    expect(inFile(text, { label: { was: { text: 'Stift', lang: 'de' }, now: 'Füller' } })).toBe(
+    expect(inFile(text, { label: { was: { text: 'Stift', lang: 'de' }, now: 'Füller' } }, ['de-AT', 'en'])).toBe(
         text.replace('Stift', 'Füller'),
     );
 });
@@ -153,9 +153,11 @@ it('adds a text where there was none, in the language of the other one', () => {
     expect(inFile(':Pen a owl:Class ; rdfs:label "pen" ; # last\n.', meaning)).toBe(
         ':Pen a owl:Class ; rdfs:label "pen" ;\n    rdfs:comment "Writes." # last\n.',
     );
-    expect(inFile(':Pen a owl:Class.', meaning)).toBe(':Pen a owl:Class ;\n    rdfs:comment "Writes."@de.');
+    expect(inFile(':Pen a owl:Class.', meaning, ['de-AT', 'en'])).toBe(
+        ':Pen a owl:Class ;\n    rdfs:comment "Writes."@de.',
+    );
     const own = '@prefix : <https://example.com/words#> .\r\n:Pen a [ :b 1.5 ], 2. .\r\n';
-    expect(write({ 'a.ttl': own.replace('2. ', '2 ') }, meaning)).toEqual({
+    expect(write({ 'a.ttl': own.replace('2. ', '2 ') }, meaning, ['de'])).toEqual({
         files: {
             'a.ttl':
                 '@prefix : <https://example.com/words#> .\r\n:Pen a [ :b 1.5 ], 2 ;\r\n    <http://www.w3.org/2000/01/rdf-schema#comment> "Writes."@de .\r\n',
@@ -163,7 +165,9 @@ it('adds a text where there was none, in the language of the other one', () => {
     });
     // Both at once, each beside the other.
     expect(
-        inFile(':Pen a owl:Class .', { label: { was: null, now: 'pen' }, meaning: { was: null, now: 'Writes.' } }),
+        inFile(':Pen a owl:Class .', { label: { was: null, now: 'pen' }, meaning: { was: null, now: 'Writes.' } }, [
+            'de',
+        ]),
     ).toBe(':Pen a owl:Class ;\n    rdfs:label "pen"@de ;\n    rdfs:comment "Writes."@de .');
 });
 
@@ -175,4 +179,35 @@ it('takes what a person can type, and nothing that can’t be seen', () => {
         expect(now(text)).toBeUndefined();
     }
     expect(writeErdenWordBody.safeParse({ iri: PEN, label: { was: null, now: 'two\nlines' } }).success).toBe(false);
+});
+
+it.each(['label', 'meaning'] as const)('never changes another file’s copy of a %s that has changed', (part) => {
+    const says = part === 'label' ? 'rdfs:label' : 'rdfs:comment';
+    const copy = `${HEAD}:Pen a owl:Class ; ${says} "Writes."@en .`;
+    const change = { [part]: { was: en('Writes.'), now: 'Writes well.' } };
+    // Whoever changed the one that shows left the other as it was.
+    expect(write({ 'a.ttl': copy.replace('Writes', 'Draws'), 'b.ttl': copy }, change)).toEqual({ refused: 'changed' });
+    expect(write({ 'a.ttl': copy.replace('"@en', '"@de'), 'b.ttl': copy }, change, ['de'])).toEqual({
+        refused: 'changed',
+    });
+    // Which file shows is up to the reader's language.
+    expect(write({ 'a.ttl': copy.replace('"@en', '"@de'), 'b.ttl': copy }, change)).toEqual({
+        files: { 'b.ttl': copy.replace('Writes', 'Writes well') },
+    });
+});
+
+it.each([
+    ['label', 'rdfs:label', 'meaning', 'rdfs:comment'],
+    ['meaning', 'rdfs:comment', 'label', 'rdfs:label'],
+] as const)('gives a new text the language of the %s its reader sees', (_, there, part, says) => {
+    const text = `:Pen ${there} "Stift"@de, "pen"@en, "x"@fr .`;
+    for (const [languages, tag] of [
+        [['en-US'], 'en'],
+        [['de-AT', 'en'], 'de'],
+        [['ja'], 'en'],
+    ] as const) {
+        expect(inFile(text, { [part]: { was: null, now: 'New.' } }, [...languages])).toBe(
+            `:Pen ${there} "Stift"@de, "pen"@en, "x"@fr ;\n    ${says} "New."@${tag} .`,
+        );
+    }
 });
