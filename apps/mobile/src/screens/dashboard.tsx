@@ -203,7 +203,7 @@ function Dashboard({ id }: { id: string }) {
                   failed,
                   open: state.open,
                   details: state.details,
-                  metrics: state.dashboard?.dashboard.metrics?.blocks,
+                  metrics: state.dashboard?.dashboard.metrics,
                   now: Date.now(),
                   words: {
                       none: say(dashboards('value.none')),
