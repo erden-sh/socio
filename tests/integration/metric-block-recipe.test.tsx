@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { DashboardResponse } from '@socio/shared/dashboards/api';
 import type { AddedBlock, MetricChoices, WrittenDashboard } from '@socio/shared/dashboards/metric-block';
+import type { ReadMetricInput } from '@socio/shared/metrics/agent-tools';
 import type { MetricSummary } from '@socio/shared/metrics/api';
 
 import { ShowMetric } from '../../packages/client/src/modules/dashboards/ShowMetric.js';
@@ -35,7 +36,11 @@ const sales: MetricChoices = {
         overTime: true,
         addsUp: true,
     },
-    splits: [{ field: 'region', label: 'Sales region' }],
+    splits: [
+        { field: 'region', label: 'Sales region' },
+        // A split all the same, though a way to show it is called that.
+        { field: 'figure', label: 'Figure' },
+    ],
 };
 const KINDS: MetricChoices[] = [
     sales,
@@ -114,7 +119,11 @@ it('gives an agent the block a person adds, for every kind of metric and way to 
     const reads = metricReads(service as unknown as Parameters<typeof metricReads>[0]);
     let compared = 0;
     for (choices of KINDS) {
-        const shows = ['figure', ...(choices.overTime ? ['time'] : []), 'region'];
+        const shows: Array<Pick<ReadMetricInput, 'block' | 'splitBy'>> = [
+            { block: 'figure' },
+            ...(choices.overTime ? [{ block: 'time' as const }] : []),
+            ...choices.splits.map(({ field }) => ({ block: 'split' as const, splitBy: field })),
+        ];
         for (const [opensOn, extra] of [
             [undefined, {}],
             ['trailing_12_months', year],
@@ -122,15 +131,15 @@ it('gives an agent the block a person adds, for every kind of metric and way to 
             const empty: WrittenDashboard = {
                 ...{ schema: 1, title: 'Acme', sources: {}, layout: { rows: [] }, blocks: {}, ...extra },
             };
-            for (const [place, block] of shows.entries()) {
+            for (const [place, how] of shows.entries()) {
                 const answer = await reads.read(
                     { kind: 'user', userId: 'alice', agent: true },
-                    { metric: 'net_sales', block, ...(opensOn ? { opensOn } : {}) },
+                    { metric: 'net_sales', ...how, ...(opensOn ? { opensOn } : {}) },
                 );
                 const page = await onPage(empty, place);
                 const { dashboardBlock } = answer as { dashboardBlock?: Partial<WrittenDashboard> };
                 const { metrics, parameters, blocks } = page!;
-                expect(dashboardBlock, `${choices.kind} ${block}`).toEqual({
+                expect(dashboardBlock, `${choices.kind} ${JSON.stringify(how)}`).toEqual({
                     metrics,
                     ...(parameters ? { parameters } : {}),
                     blocks,
@@ -139,5 +148,5 @@ it('gives an agent the block a person adds, for every kind of metric and way to 
             }
         }
     }
-    expect(compared).toBe(26);
+    expect(compared).toBe(36);
 });

@@ -49,7 +49,11 @@ export interface ExplainedMetric {
 }
 
 /** What a figure is called and means: its unit only for who reads its data. */
-export type ExplainedWords = Omit<ExplainedMetric, 'unit'> & Partial<Pick<ExplainedMetric, 'unit'>>;
+export type ExplainedWords = Omit<ExplainedMetric, 'unit'> &
+    Partial<Pick<ExplainedMetric, 'unit'>> & {
+        /** The day since which the dashboard uses this version, when it used another one before. */
+        since?: string;
+    };
 
 /** One of the sums or counts a figure is made of. */
 export interface ExplainedMeasure {
@@ -61,7 +65,10 @@ export interface ExplainedMeasure {
     rows: number | null;
 }
 
-/** Rows an exclusion leaves out. One that two exclusions leave out is in both. */
+/**
+ * Rows an exclusion leaves out that none before it does, in the definition's order: each row is in one of them,
+ * so that they add up to all that is missing.
+ */
 export interface ExplainedLeftOut {
     label: string;
     /** Null when they weren't counted: past `EXPLAIN_LIMITS.leftOut`, or more than one query may ask for. */

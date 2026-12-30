@@ -294,6 +294,16 @@ const or = (parts: string[]) => (parts.length ? `(${parts.join(' OR ')})` : '0')
 /** What else a column is read as, and how that is named: `paid_on_day`. */
 type ReadAs = 'number' | 'day' | 'ms' | 'checked' | 'local_day';
 
+/** One field's part of the layers: its columns in `q0`, the names of what is made of them, and its local day. */
+interface FieldLayers {
+    name: string;
+    alias: string;
+    names: string[];
+    /** What is made of it, from the column alone. */
+    late: string[];
+    day?: { name: string; sql: string };
+}
+
 /**
  * The columns a spec reads, each named once in `q0` and read as the
  * kinds need in `q1` and `q2`.
@@ -343,17 +353,24 @@ class FieldRefs {
     /** A `datetime` field's calendar day in the spec's zone (or a `date` field's day). */
     localDay = (name: string) =>
         this.fields.get(name)?.kind === 'datetime' ? this.need(name, 'local_day') : this.need(name, 'day');
-    /** `q0`'s, `q1`'s and `q2`'s columns. */
+    /** `q0`'s, `q1`'s and `q2`'s columns, and of each field what they are, by name. */
     layers(zoneOffset: (ms: string) => string) {
         const q0: string[] = [];
         const q1: string[] = [];
         const q2: string[] = [];
+        const each: FieldLayers[] = [];
         const d = this.d;
         for (const [name, { alias, needs }] of this.used) {
             const type = this.typeOf(name);
             const cast = this.castOf(name);
             const column = `t.${identifier(name, 'column')}`;
             q0.push(`${cast ? `CAST(${column} AS ${cast})` : column} AS ${alias}`);
+            const late: string[] = [];
+            let day: FieldLayers['day'];
+            const make = (sql: string, later = sql) => {
+                q1.push(sql);
+                late.push(later);
+            };
             const ms = needs.get('ms');
             if (ms) {
                 const trimmed = d.instantText?.(`t.${identifier(name, 'column')}`);
@@ -361,28 +378,32 @@ class FieldRefs {
                 if (trimmed) {
                     q0.push(`${trimmed} AS ${text}`);
                 }
-                q1.push(`${d.instantOf(alias, text, type)} AS ${ms}`);
+                const parsed = (from: string) => `${d.instantOf(alias, from, type)} AS ${ms}`;
+                make(parsed(text), parsed(d.instantText?.(alias) ?? alias));
             }
             const number = needs.get('number');
             if (number) {
-                q1.push(`${d.numberOf(alias, type)} AS ${number}`);
+                make(`${d.numberOf(alias, type)} AS ${number}`);
             }
-            const day = needs.get('day');
-            if (day) {
-                q1.push(`${d.dayOf(alias, type)} AS ${day}`);
+            const plainDay = needs.get('day');
+            if (plainDay) {
+                make(`${d.dayOf(alias, type)} AS ${plainDay}`);
             }
             const checked = needs.get('checked');
             if (checked) {
-                q1.push(`${d.checkedOf(alias, type)} AS ${checked}`);
+                make(`${d.checkedOf(alias, type)} AS ${checked}`);
             }
             const localDay = needs.get('local_day');
             if (localDay) {
-                q2.push(
-                    `CASE WHEN ${ms} IS NOT NULL THEN ${d.localDay(`${ms} + ${zoneOffset(ms!)}`)} END AS ${localDay}`,
-                );
+                day = {
+                    name: localDay,
+                    sql: `CASE WHEN ${ms} IS NOT NULL THEN ${d.localDay(`${ms} + ${zoneOffset(ms!)}`)} END AS ${localDay}`,
+                };
+                q2.push(day.sql);
             }
+            each.push({ name, alias, late, names: [...needs.values()], ...(day ? { day } : {}) });
         }
-        return { q0, q1, q2 };
+        return { q0, q1, q2, each };
     }
 }
 
@@ -790,19 +811,27 @@ class Compiler {
             if (value === null) {
                 return `(${key} IS NULL)`;
             }
-            if (NUMBER_KINDS.includes(this.kindOf(field))) {
-                // An integer past 2^53 comes back as its exact text: compared as that integer, not a float or text.
-                const bound =
-                    typeof value === 'string' && /^-?\d{1,40}$/.test(value)
-                        ? `CAST(${this.b.bind(value)} AS HUGEINT)`
-                        : typeof value === 'number' && Number.isFinite(value)
-                          ? this.b.bind(value)
-                          : null;
-                return bound === null ? '0' : `coalesce(${key} = ${bound}, 0)`;
+            const bound = this.groupBound(field, value);
+            if (bound === null) {
+                return '0';
             }
-            const bound = this.b.bind(typeof value === 'boolean' ? (value ? 1 : 0) : value);
-            return `coalesce(${this.d.binary(key)} = ${this.d.binary(bound)}, 0)`;
+            return NUMBER_KINDS.includes(this.kindOf(field))
+                ? `coalesce(${key} = ${bound}, 0)`
+                : `coalesce(${this.d.binary(key)} = ${this.d.binary(bound)}, 0)`;
         });
+    }
+
+    /** A group's value as an answer has it, to compare with `groupValue`; null for a number that is none. */
+    private groupBound(field: string, value: string | number | boolean): string | null {
+        if (!NUMBER_KINDS.includes(this.kindOf(field))) {
+            return this.b.bind(typeof value === 'boolean' ? (value ? 1 : 0) : value);
+        }
+        // An integer past 2^53 comes back as its exact text: compared as that integer, not a float or text.
+        return typeof value === 'string' && /^-?\d{1,40}$/.test(value)
+            ? `CAST(${this.b.bind(value)} AS HUGEINT)`
+            : typeof value === 'number' && Number.isFinite(value)
+              ? this.b.bind(value)
+              : null;
     }
 
     private groupKey(
@@ -925,8 +954,8 @@ class Compiler {
         }
     }
 
-    /** `keyed`: with each row's key. */
-    private head(where: string, keyed = true) {
+    /** `keyed`: with each row's key. `once`: the fields whose dates every row's figures need (`readOfEveryRow`). */
+    private head(where: string, { keyed = true, once }: { keyed?: boolean; once?: ReadonlySet<string> } = {}) {
         const t = identifier(this.input.table.name, 'table');
         const keys = this.keyColumns();
         const rowid = this.input.page?.rowid;
@@ -939,16 +968,65 @@ class Compiler {
         if (keys.length && rowid) {
             keyCols.push(`t.${identifier(rowid, 'column')} AS k_r`);
         }
-        const { q0, q1, q2 } = this.refs.layers((ms) => this.zoneOffset(ms));
-        return [
-            `q0 AS (SELECT ${[...keyCols, ...q0].join(', ')} FROM ${t} AS t${this.near ? ` WHERE ${this.near}` : ''})`,
+        const { q0, q1, q2, each } = this.refs.layers((ms) => this.zoneOffset(ms));
+        const from = `${t} AS t${this.near ? ` WHERE ${this.near}` : ''}`;
+        const head = [
+            `q0 AS (SELECT ${[...keyCols, ...q0].join(', ')} FROM ${from})`,
             `q1 AS (SELECT ${['*', ...q1].join(', ')} FROM q0)`,
-            `q2 AS (SELECT ${['*', ...q2].join(', ')} FROM q1 WHERE ${where})`,
-            `q3 AS (SELECT ${['*', ...this.q3].join(', ')} FROM q2)`,
-            ...(this.each
-                ? [`qe AS (${this.d.eachElement('q3', this.each.raw, this.each.type, this.each.alias)})`]
-                : []),
         ];
+        const elements = this.each
+            ? [`qe AS (${this.d.eachElement('q3', this.each.raw, this.each.type, this.each.alias)})`]
+            : [];
+        if (!once || !this.d.once) {
+            return [
+                ...head,
+                `q2 AS (SELECT ${['*', ...q2].join(', ')} FROM q1 WHERE ${where})`,
+                `q3 AS (SELECT ${['*', ...this.q3].join(', ')} FROM q2)`,
+                ...elements,
+            ];
+        }
+        // What is worked out once is so for every row the filter keeps, read or not: the rest is made after that
+        // step, where it is named, so that a figure of few rows makes it of those alone.
+        const kept = keyCols.map((column) => column.slice(column.lastIndexOf(' ') + 1));
+        const made: string[] = [];
+        const days: string[] = [];
+        for (const field of each) {
+            // The filter names a day only of the step it is in.
+            const named = !!field.day && where.includes(field.day.name);
+            const early = named || once.has(field.name);
+            kept.push(field.alias);
+            if (early) {
+                kept.push(...field.names.filter((name) => name !== field.day?.name));
+            } else {
+                made.push(...field.late);
+            }
+            if (field.day) {
+                (named ? kept : days).push(field.day.sql);
+            }
+        }
+        const after = (columns: string[], step: string) =>
+            columns.length ? `(SELECT ${['*', ...columns].join(', ')} FROM ${step})` : step;
+        return [
+            ...head,
+            this.d.once('q2', `SELECT ${kept.join(', ') || '1'} FROM q1 WHERE ${where}`),
+            `q3 AS (SELECT ${['*', ...this.q3].join(', ')} FROM ${after(days, after(made, 'q2'))})`,
+            ...elements,
+        ];
+    }
+
+    /**
+     * The fields whose dates are worth working out before anything reads them: each row's figures need them, most of
+     * them several times. A date and time to group by isn't one where a range of plain dates, quick to read, may
+     * leave nearly every row out.
+     */
+    private readOfEveryRow(ranged: boolean, counted: boolean): ReadonlySet<string> {
+        const times = counted ? this.timeFields() : [];
+        const slow = (name: string) => this.field(name).kind === 'datetime';
+        const groups = (this.spec.groupBy ?? []).flatMap((g) =>
+            'field' in g && DATE_KINDS.includes(this.kindOf(g.field)) ? [g.field] : [],
+        );
+        // A time's fields are all dates, or all dates and times.
+        return new Set([...times, ...groups.filter((name) => !ranged || !slow(name) || times.some(slow))]);
     }
 
     /** A `datetime` grouping other than the time: its days may lie outside the rows' dates. */
@@ -1145,7 +1223,7 @@ class Compiler {
             ]),
             ...(apart ? ['c_n', 'c_c'] : []),
         ];
-        const head = this.head(where, !!key.length);
+        const head = this.head(where, { keyed: !!key.length });
         const from = apart
             ? 'q4, (SELECT count(*) AS c_n, count(CASE WHEN c_has THEN 1 END) AS c_c FROM q4) AS n'
             : 'q4';
@@ -1525,6 +1603,19 @@ class Compiler {
         const { over = shown, beside } = first;
         const [ranked, chosen] = [this.stepName('ranked'), this.stepName('chosen')];
         const keys = groups.map((_, i) => `c_key${i}`);
+        const same = keys.map((key) => this.d.same(`q3.${key}`, `r.${key}`)).join(' AND ');
+        const mine = keys.map((key, i) => `CASE WHEN r.c_in IS NOT NULL THEN q3.${key} END AS c_g${i}`);
+        const qo = `${this.stepName('qo')} AS (SELECT q3.*, ${mine.join(', ')}, CASE WHEN r.c_in IS NULL THEN 1 ELSE 0 END AS c_o FROM q3 LEFT JOIN ${chosen} r ON ${same})`;
+        if (first.chosen) {
+            const rows = first.chosen.groups.map((group) => {
+                const cells = keys.map((key, i) => {
+                    const [by, value] = [this.spec.groupBy![i]!, group[i] ?? null];
+                    return `${(value !== null && 'field' in by && this.groupBound(by.field, value)) || 'NULL'} AS ${key}`;
+                });
+                return `SELECT ${[...cells, '1 AS c_in'].join(', ')}`;
+            });
+            return [`${chosen} AS MATERIALIZED (${rows.join(' UNION ALL ')})`, qo];
+        }
         const dated = this.inRange(over);
         const near = beside ? or([dated, this.inRange(beside)]) : dated;
         const figure = (name: string) => {
@@ -1544,12 +1635,10 @@ class Compiler {
         const place = ['(c_in = 0)', ...order, ...groups.flatMap((group, i) => group.order(keys[i]!, ''))];
         const figures = [...this.baseAggregates(dated, false), `count(CASE WHEN ${dated} THEN 1 END) AS c_in`];
         const added = `SELECT ${[...keys, ...figures, `count(*) AS ${this.allRows}`].join(', ')} FROM q3 WHERE ${near} GROUP BY ${keys.join(', ')}`;
-        const same = keys.map((key) => this.d.same(`q3.${key}`, `r.${key}`)).join(' AND ');
-        const mine = keys.map((key, i) => `CASE WHEN r.c_in IS NOT NULL THEN q3.${key} END AS c_g${i}`);
         return [
             `${ranked} AS MATERIALIZED (SELECT * FROM ${this.layered(`(${added})`, { base: 'all' })})`,
             `${chosen} AS MATERIALIZED (SELECT ${[...keys, 'c_in'].join(', ')} FROM ${ranked} ORDER BY ${place.map(this.d.orderTerm).join(', ')} LIMIT ${this.b.bind(first.rows)})`,
-            `${this.stepName('qo')} AS (SELECT q3.*, ${mine.join(', ')}, CASE WHEN r.c_in IS NULL THEN 1 ELSE 0 END AS c_o FROM q3 LEFT JOIN ${chosen} r ON ${same})`,
+            qo,
         ];
     }
 
@@ -1639,7 +1728,10 @@ class Compiler {
         if (first) {
             this.firstGroups(first, groups, windows[0]!.range).forEach((sql) => add('group', sql));
         }
-        if (first && (!groups.length || comparison || runnings.length || this.each)) {
+        if (
+            first &&
+            (!groups.length || comparison || runnings.length || this.each || first.chosen?.groups.length === 0)
+        ) {
             // A row with several values would count once for each in the rest; the others have no such rest.
             throw new Error(
                 'The first groups are of one window, without running values or a field with several values.',
@@ -1800,7 +1892,13 @@ class Compiler {
                                   c_none: 'z.c_none',
                               }
                             : {}),
-                        ...(kind === 0 && first ? { c_of: `(SELECT count(*) FROM ${this.stepName('ranked')})` } : {}),
+                        ...(kind === 0 && first
+                            ? {
+                                  c_of: first.chosen
+                                      ? this.b.bind(first.chosen.of)
+                                      : `(SELECT count(*) FROM ${this.stepName('ranked')})`,
+                              }
+                            : {}),
                     };
                     const kept = by.includes('c_o') && left.length ? ` WHERE ${left.join(' AND ')}` : '';
                     selects.unshift(
@@ -1854,7 +1952,13 @@ class Compiler {
               })
             : [];
         const union = selects.join('\nUNION ALL\n');
-        const parts = [...this.head(where).map((sql, i) => ({ step: HEAD_STEPS[i]!, sql })), ...blocks];
+        // No range and no steps: nothing reads the time.
+        const counted = blocks.some(({ sql }) => sql.includes(this.countedOn));
+        const once = this.readOfEveryRow(
+            windows.some(({ range }) => !!range),
+            counted,
+        );
+        const parts = [...this.head(where, { once }).map((sql, i) => ({ step: HEAD_STEPS[i]!, sql })), ...blocks];
         const result = `SELECT ${columns().join(', ')} FROM (SELECT *${sortMeasures.map((s) => `, ${s}`).join('')} FROM (${union})) ORDER BY ${order.map(this.d.orderTerm).join(', ')}`;
         const timeNames = this.timeFields();
         return {

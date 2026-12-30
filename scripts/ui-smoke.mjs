@@ -2873,14 +2873,12 @@ try {
                 .fill('Please keep some smoke data for me: three fruit prices.');
             await page.getByLabel('Start conversation').click();
             await waitForText(/Saved 3 prices in smoke_prices/);
-            const own = (await api('/data')).datasets.filter((one) => one.access === 'owner');
-            for (const { id } of own) {
-                createdDatasets.push([admin, id]);
-            }
-            const dataset = own.find((one) => one.kind === 'scratch')?.id;
+            // Only what this run's own socio keeps: whatever else she has is left alone, and isn't cleaned up.
+            const dataset = (await api('/data')).datasets.find((one) => one.scratchForDotId === socio.id)?.id;
             if (!dataset) {
                 throw new Error('No scratch dataset after the turn');
             }
+            createdDatasets.push([admin, dataset]);
             await api(`/data/datasets/${dataset}/tables/smoke_prices/fields/price`, 'PUT', {
                 ...{ schema: 1, kind: 'currency', settings: { currency: 'USD' }, baseVersion: 0 },
             });
@@ -2930,7 +2928,16 @@ try {
                 if (args.shots) {
                     const { mkdirSync } = await import('node:fs');
                     mkdirSync(args.shots, { recursive: true });
-                    await page.screenshot({ path: `${args.shots}/add-block-light.png` });
+                    for (const theme of ['light', 'dark']) {
+                        await page.evaluate(
+                            (dark) => document.documentElement.classList.toggle('dark', dark),
+                            theme === 'dark',
+                        );
+                        // Colors fade from one theme to the other.
+                        await page.waitForTimeout(500);
+                        await page.screenshot({ path: `${args.shots}/add-block-${theme}.png` });
+                    }
+                    await page.evaluate(() => document.documentElement.classList.remove('dark'));
                 }
                 await sheet.getByRole('button', { name: 'Add to dashboard' }).press('Enter');
                 await sheet.waitFor({ state: 'detached' });
