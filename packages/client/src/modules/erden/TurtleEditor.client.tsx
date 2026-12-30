@@ -31,7 +31,8 @@ languages.setMonarchTokensProvider('turtle', {
     tokenizer: {
         root: [
             [/\s+/, ''],
-            [/#.*/, MARK],
+            // Colored as a mark, but a comment to Monaco, which closes no quotes in one.
+            [/#.*/, `${MARK}.comment`],
             [/"""/, STRING, '@long'],
             [/'''/, STRING, '@longSingle'],
             [/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/, STRING],
