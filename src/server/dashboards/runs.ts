@@ -467,13 +467,20 @@ function tableOf({ reads, bucket }: MetricPlan): SourceQuery {
 }
 const undatedTable = ({ time }: SourceQuery) => (time as { field?: unknown } | undefined)?.field === METRIC_TIME_COLUMN;
 
-/** A result without the steps that have no day in `dates`: a query fills all of its own dates, a row's are fewer. */
+/**
+ * A result without the steps that have no day in `dates`: a query fills all of
+ * its own dates, a row's are fewer. With several windows a step has a date in
+ * each, and stays for any of them.
+ */
 function stepsWithin(result: SpecResult, bucket: DateBucket, dates: ClosedRange): SpecResult {
-    const step = result.columns.find(({ role }) => role === 'time');
+    const steps = result.columns.filter(({ role }) => role === 'time');
     const inside = (rows: SpecRow[]) =>
         rows.filter(({ values }) => {
-            const start = step && values[step.name];
-            return typeof start !== 'string' || !!overlap({ from: start, to: bucketEnd(start, bucket) }, dates);
+            const starts = steps.map(({ name }) => values[name]).filter((start) => typeof start === 'string');
+            return (
+                !starts.length ||
+                starts.some((start) => overlap({ from: start, to: bucketEnd(start, bucket) }, dates) !== null)
+            );
         });
     const { subtotals } = result;
     return {
@@ -1144,12 +1151,17 @@ export class DashboardRuns {
         const start = step && found.values[step.name];
         const grouped = resolveBlockQuery(def as DashboardDefinition, shown, values, ctx);
         const bucket = grouped.ok ? grouped.spec.time?.bucket : undefined;
+        // Placed by a date field, the row is certain days only for what counts on that date: one of them that counts on another has figures in any period.
+        const byField = places.flatMap((place, i) => {
+            const time = timeFieldsOf(opened.reads[i]!.query as RowSpec);
+            return time ? [daysOf(place, time)] : [];
+        });
         const days =
             typeof start === 'string' && bucket
                 ? { from: start, to: bucketEnd(start, bucket) }
-                : places
-                      .map((place, i) => daysOf(place, timeFieldsOf(opened.reads[i]!.query as RowSpec)))
-                      .find((one) => one !== undefined);
+                : byField.every((one) => one !== undefined)
+                  ? byField[0]
+                  : undefined;
         return answer.status === 'ok' && opened.bucket && days
             ? { status: 'ok', result: stepsWithin(answer.result, opened.bucket, days) }
             : answer;

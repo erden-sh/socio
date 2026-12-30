@@ -529,6 +529,19 @@ describe('a row opened to its detail', () => {
         // Days without a payment are in the month too, and stay.
         const days = await opened(by('month'), by('day'));
         expect([days.length, days[0]]).toEqual([30, { day: '2025-11-01', total: 0 }]);
+        // Beside other windows a row stands for a month of each: November stays, whichever of them has it.
+        const { window: _, ...whole } = by('month');
+        const [october, november] = [{ between: ['2025-10-01', '2025-10-31'] }, NOVEMBER];
+        for (const windows of [
+            { windows: [october, november] },
+            { windows: [november, october] },
+            { window: october, windows: [november] },
+            { window: november, windows: [october] },
+        ]) {
+            const [row, ...others] = await opened(by('month'), { ...whole, ...windows });
+            expect(others).toEqual([]);
+            expect(Object.values(row!)).toEqual(expect.arrayContaining(['2025-11-01', 5]));
+        }
     });
 
     it('gives none of it to who can’t read one of them', async () => {
