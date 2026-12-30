@@ -67,7 +67,8 @@ primitives. It will replace the PWA on phones.
   `tsconfig.json` and `vitest.config.mts`. Only React Native-safe code belongs there.
 - **Hermes** lacks some APIs Node and browsers have (`toSorted`, `Intl.Segmenter`, `crypto.randomUUID`,
   `structuredClone`, ...). The root lint's `socio/hermes` rule (`scripts/lint/socio-rules.mjs`) flags
-  them, here and in `packages/shared/src`. A call behind a `typeof` check takes an
+  them, here and in `packages/shared/src`, and the tests run without most of them
+  (`tests/helpers/hermes.ts`). A call behind a `typeof` check takes an
   `oxlint-disable-next-line socio/hermes` comment.
 - **One fetch.** In `src/`, only `src/platform/fetch.ts` may use the global `fetch` or import
   `expo/fetch`; everything else gets that wrapper (the root lint). Code that takes the

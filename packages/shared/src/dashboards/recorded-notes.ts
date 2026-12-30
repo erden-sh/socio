@@ -5,7 +5,7 @@
  */
 import { bucketEnd, bucketStart, type ClosedRange } from '../dataset-query/dates.js';
 import type { RecordedFigures, SpecResult, SpecRow } from '../dataset-query/result.js';
-import { dateTimeFormat, listFormat } from '../locale.js';
+import { dateTimeFormat, daysText, listFormat } from '../locale.js';
 import { METRIC_SAMPLE_LIMITS, type NotSampled, type SampleNote } from '../metrics/samples.js';
 
 import type { Bucket } from './blocks.js';
@@ -34,27 +34,36 @@ export const recordedDay = (day: string, today: string, month: 'long' | 'short' 
         ...(day.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' }),
     }).format(utc(day));
 
-/** The days from `first` to `last` as text: "November 30", "November 29 and 30", "November 27 – 30". */
+/**
+ * The days from the first to the last as text: "November 30", "November 29 and 30", "November 27 – 30".
+ * Put together from each date's own parts, since Hermes, which runs the phone app, has no `formatRange`.
+ */
 export function daysBetween({ from, to }: ClosedRange, today: string): { days: string; count: number } {
     const count = Math.round((utc(to) - utc(from)) / 86_400_000) + 1;
     if (count < 2) {
         return { days: recordedDay(to, today), count: 1 };
     }
-    const parts = dateTimeFormat({
+    const thisYear = [from, to].every((day) => day.slice(0, 4) === today.slice(0, 4));
+    const format = dateTimeFormat({
         timeZone: 'UTC',
         month: 'long',
         day: 'numeric',
-        ...(from.slice(0, 4) === today.slice(0, 4) && to.slice(0, 4) === from.slice(0, 4) ? {} : { year: 'numeric' }),
-    }).formatRangeToParts(utc(from), utc(to));
-    if (count > 2) {
-        return { days: parts.map(({ value }) => value).join(''), count };
+        ...(thisYear ? {} : { year: 'numeric' }),
+    });
+    const partsOf = (day: string) => format.formatToParts(utc(day)).map(({ value }) => value);
+    const [first, last] = [partsOf(from), partsOf(to)];
+    // What both begin or end with, such as their month, is said once.
+    let [before, after] = [0, 0];
+    while (before < first.length && first[before] === last[before]) {
+        before += 1;
     }
-    // Two days are named, in the language's order: its range, joined by its "and" instead of the dash.
-    const and = listFormat({ type: 'conjunction' })
-        .formatToParts(['1', '2'])
-        .find(({ type }) => type === 'literal')!.value;
-    const dash = parts.findIndex(({ source, value }) => source === 'shared' && /[–—-]/.test(value));
-    return { days: parts.map(({ value }, i) => (i === dash ? and : value)).join(''), count };
+    while (after < first.length - before && first.at(-1 - after) === last.at(-1 - after)) {
+        after += 1;
+    }
+    const own = [first, last].map((parts) => parts.slice(before, parts.length - after).join(''));
+    const both = count === 2 ? listFormat({ type: 'conjunction' }).format(own) : own.join('\u2009–\u2009');
+    const shared = (parts: readonly string[]) => parts.join('');
+    return { days: `${shared(first.slice(0, before))}${both}${shared(first.slice(first.length - after))}`, count };
 }
 
 /** The day a column's figure is from, when that isn't the last of its dates. */
@@ -93,8 +102,7 @@ function periodName({ from, to }: ClosedRange, today?: string): string | undefin
         : undefined;
 }
 
-const daysText = ({ from, to }: ClosedRange) =>
-    dateTimeFormat({ dateStyle: 'medium', timeZone: 'UTC' }).formatRange(utc(from), utc(to));
+const rangeText = ({ from, to }: ClosedRange) => daysText(from, to);
 
 /** What is known of the dates a figure is of, and what it is split by. */
 export interface RecordedOf {
@@ -252,7 +260,8 @@ export function recordedNotes(
         const before = result.columns.find(({ name }) => name === column)?.window;
         const window = before === undefined ? result.window : result.windows?.find((one) => one.label === before);
         const all = window && { from: window.from, to: window.to };
-        const named = (dates: ClosedRange) => periodName(dates) ?? (before === undefined ? undefined : daysText(dates));
+        const named = (dates: ClosedRange) =>
+            periodName(dates) ?? (before === undefined ? undefined : rangeText(dates));
         const row = rows[line];
         if (!row || !bucket || time === undefined) {
             return {

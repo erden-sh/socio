@@ -113,6 +113,7 @@
     "checks.none": "Shown in a dashboard's status pill or checks block before any check has run.",
     "checks.status": "Status of one check on a dashboard: passed, failed, or couldn't run.",
     "pill.status": "Short status pill on a dashboard summing up its checks: all pass, or how many fail or can't run.",
+    "pill.own-dates": "The same pill, on a dashboard with a date range, when every check passes but at least one covers other dates than the ones shown.",
     "callout.tone": "What a screen reader says before a highlighted note box on a dashboard: a note, a warning, or that something is done.",
     "window.ytd": "Choice of period in a dashboard's settings: from January 1 until today.",
     "window.previous_year": "Choice of period in a dashboard's settings: last calendar year.",
