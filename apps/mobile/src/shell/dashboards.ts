@@ -89,7 +89,7 @@ import {
 import { daysText, dateTimeFormat, numberFormat } from '@socio/shared/locale';
 
 import { dashboards, type Line, webBlocks, webDashboards, type Words, type WordValue } from '../i18n/words';
-import type { DashboardReadState, RangeFailed, RowDetail } from '../sync/dashboard-reader';
+import type { DashboardReadState, RangeFailed, RowDetail, ShownRow } from '../sync/dashboard-reader';
 import { detailKey } from '../sync/dashboard-reader';
 import type { DashboardSourceError } from '../sync/dashboard-source';
 import type { ShellWorkspace } from '../sync/shell';
@@ -503,6 +503,13 @@ export interface TileView {
 /** What a legend entry stands for: a series, the comparison, or the series added up. */
 export type ChartSlot = number | 'comparison' | 'total';
 
+/** One of the block's rows or columns, as the block calls it: "Nov 2026". */
+export interface ExplainRow extends ShownRow {
+    readonly title: string;
+    /** What the block calls the one field it is split by. */
+    readonly split?: string;
+}
+
 /** One column's figures, which a tap on it shows. */
 export interface ChartColumn {
     /** "Nov 2026". */
@@ -518,6 +525,8 @@ export interface ChartColumn {
     }[];
     /** Why a figure is missing. */
     readonly reasons: readonly Words[];
+    /** What asks how its figures are worked out; null for several values together. */
+    readonly asks: ExplainRow | null;
 }
 
 export interface ChartView {
@@ -553,6 +562,8 @@ export interface TableRowView {
     readonly partial: boolean;
     readonly unverified: boolean;
     readonly cells: readonly CellView[];
+    /** As a chart column's; null in a row's detail too, whose rows aren't the block's. */
+    readonly asks: ExplainRow | null;
 }
 
 export type DetailView =
@@ -876,7 +887,27 @@ function tilesView(
 }
 
 /** Each column's figures, as the web's tooltip has them: with several series, what they add up to as well. */
-function chartColumns(model: ChartModel, reasons: (i: number) => readonly Words[]): ChartColumn[] {
+/** What asks about one of a block's rows, which `label` names. Several values together are no one row. */
+function asksOf(
+    result: SpecResult,
+    row: SpecRow,
+    title: string,
+    column: string,
+    named: readonly { readonly column: string; readonly label?: string | undefined }[],
+): ExplainRow | null {
+    if (row.other) {
+        return null;
+    }
+    const groups = result.columns.filter(({ role }) => role === 'group');
+    const split = groups.length === 1 ? named.find((one) => one.column === groups[0]!.name)?.label : undefined;
+    return { key: tableRowKey(result, row, column), column, title, ...(split ? { split } : {}) };
+}
+
+function chartColumns(
+    model: ChartModel,
+    reasons: (i: number) => readonly Words[],
+    asks: (i: number) => ExplainRow | null,
+): ChartColumn[] {
     const text = (value: number) => formatFigure(value, model.column);
     return model.titles.map((title, i) => {
         const shown = ({ values, days, uses }: ChartModel['series'][number]) => {
@@ -893,6 +924,7 @@ function chartColumns(model: ChartModel, reasons: (i: number) => readonly Words[
             partial: model.partial[i] === true,
             unverified: model.unverified[i] === true,
             reasons: reasons(i),
+            asks: asks(i),
             figures: [
                 ...model.series.map((series, slot) => ({ slot, label: series.label, ...shown(series) })),
                 ...(model.comparison
@@ -1022,7 +1054,12 @@ function chartView(block: ChartBlock, result: SpecResult, words: ValueWords): Ch
     const model = chartModel(result, input);
     const note = chartNote(result, input, model);
     const unverified = model.titles.filter((_, i) => model.unverified[i] === true);
-    const columns = chartColumns(model, (i) => columnReasons(block, result, model.titles[i]!, i, words));
+    const named = [{ column: x, label: block.xLabel }, ...block.series];
+    const columns = chartColumns(
+        model,
+        (i) => columnReasons(block, result, model.titles[i]!, i, words),
+        (i) => asksOf(result, result.rows[i]!, model.titles[i]!, x, named),
+    );
     return {
         model,
         columns,
@@ -1124,14 +1161,24 @@ function rowsOf(
     timeZone: string,
     words: ValueWords,
     dated: boolean,
+    detail = false,
 ): TableRowView[] {
-    return result.rows.map((row) => ({
-        key: tableRowKey(result, row, block.label.column),
-        label: labelText(result, row, label, timeZone, words),
-        partial: rowPartial(row),
-        unverified: row.unverified === true,
-        cells: cellsOf(result, row, block.columns, false, words, dated),
-    }));
+    /** What else tells its rows apart, beside their name. */
+    const others = result.columns.filter(({ name, role }) => role !== 'measure' && name !== label.column);
+    return result.rows.map((row) => {
+        const named = labelText(result, row, label, timeZone, words);
+        const title = [named, ...others.map(({ name }) => rowLabel(result, row, { column: name }, 'full', words))];
+        return {
+            key: tableRowKey(result, row, block.label.column),
+            label: named,
+            partial: rowPartial(row),
+            unverified: row.unverified === true,
+            cells: cellsOf(result, row, block.columns, false, words, dated),
+            asks: detail
+                ? null
+                : asksOf(result, row, title.join(', '), block.label.column, [block.label, ...block.columns]),
+        };
+    });
 }
 
 function detailView(block: TableBlock, detail: RowDetail | undefined, timeZone: string, words: BlockWords): DetailView {
@@ -1166,7 +1213,7 @@ function detailView(block: TableBlock, detail: RowDetail | undefined, timeZone: 
     }
     return {
         kind: 'rows',
-        rows: rowsOf(result, block, label, timeZone, words, !oneDay),
+        rows: rowsOf(result, block, label, timeZone, words, !oneDay, true),
         truncated: truncatedLine(result),
         recorded: notes.map(recordedWords),
     };

@@ -40,6 +40,7 @@ import {
     type MetricQueryForm,
 } from './metric-refs.js';
 import type { SourceQuery } from './resolve.js';
+import { limitOrder, type LimitOrder, type RowLimit } from './row-limit.js';
 import { AUTO_STEP } from './steps.js';
 
 /** One query of a plan: a metric that reads a table, at one version. */
@@ -72,6 +73,8 @@ export interface MetricPlan {
     auto?: true;
     sort: QuerySort[];
     compare?: MetricComparison;
+    /** Only its first groups by `sort`. */
+    limit?: RowLimit & { by: LimitOrder };
     /** With a level among its reads, whose query has no dates: the block's own, and whether it filters rows. */
     dated?: { window: NonNullable<MetricQueryForm['window']>; filtered?: true };
 }
@@ -176,7 +179,9 @@ function planOf(
             ? { metric, unit, numerator: place(parts.numerator), denominator: place(parts.denominator) }
             : { metric, unit, read: place(found) };
     });
-    const { groupBy: splits = [], bucket, sort = [], compare, window, filter } = query;
+    const { groupBy: splits = [], bucket, sort = [], compare, limit, window, filter } = query;
+    const times = bucket ? [METRIC_TIME_COLUMN] : [];
+    const by = limit && limitOrder({ limit, groups: splits.length, sort, times, figures: names, compare });
     const dated = window !== undefined && reads.some(({ kind }) => kind === 'balance');
     return {
         reads,
@@ -185,6 +190,7 @@ function planOf(
         sort,
         ...(bucket === AUTO_STEP ? { bucket: 'month' as const, auto: true as const } : bucket ? { bucket } : {}),
         ...(compare ? { compare } : {}),
+        ...(limit && by && 'sort' in by ? { limit: { ...limit, by } } : {}),
         ...(dated ? { dated: { window, ...(filter ? { filtered: true } : {}) } } : {}),
     };
 }
