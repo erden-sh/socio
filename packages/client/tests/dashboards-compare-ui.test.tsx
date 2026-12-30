@@ -243,6 +243,18 @@ it('keeps a version for the person, and tries a failed comparison again', async 
     expect(posted('PUT /db1/newer')).toEqual([{ keep: { net: 3 } }, { keep: { net: null } }]);
 });
 
+it('keeps two versions pressed at once', async () => {
+    server.names.orders = info('Orders');
+    await open();
+    await until(() => host.querySelectorAll('table').length === 2, 'both');
+    act(() => {
+        button('Keep version 2 of Net sales').click();
+        button('Keep version 2 of Orders').click();
+    });
+    await until(() => text().split('You’re keeping version 2.').length === 3, 'both kept');
+    expect(posted('PUT /db1/newer')).toEqual([{ keep: { net: 3 } }, { keep: { orders: 3 } }]);
+});
+
 it('shows the dashboard as it is when a second try finds another one, and gives up when it never holds still', async () => {
     server.compare = () => comparisonOf('net', 'Net sales', { unsteady: true });
     await open('The data changed while');
