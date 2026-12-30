@@ -104,13 +104,6 @@ export function Say({
     const [thread, setThread] = useState<Conversation>();
     const [steps, setSteps] = useState<TraceStep[]>([]);
     const traced = useOnDemand(['chat', 'chat.trace', 'chat.tools']);
-    /** While it works, the newest step is the one to see. */
-    const trace = useRef<HTMLDivElement>(null);
-    useEffect(() => {
-        if (busy && trace.current) {
-            trace.current.scrollTop = trace.current.scrollHeight;
-        }
-    }, [busy, steps]);
     /** Done takes the box away: an answer still on its way then changes nothing. */
     const here = useRef(true);
     useEffect(() => {
@@ -219,10 +212,14 @@ export function Say({
                     >
                         {/* What it thinks and does, as in a chat. */}
                         {traced && !!steps.length && (
+                            // While it works the newest step is the one to see: a reversed
+                            // column stays at its end however late its content arrives.
                             <div
-                                ref={trace}
                                 data-slot="home-say-trace"
-                                className="flex max-h-60 min-h-0 flex-col overflow-y-auto [&>*]:shrink-0"
+                                className={cn(
+                                    'flex max-h-60 min-h-0 overflow-y-auto [&>*]:shrink-0',
+                                    busy ? 'flex-col-reverse' : 'flex-col',
+                                )}
                             >
                                 <Suspense>
                                     <TurnTrace steps={steps} live={busy} />
