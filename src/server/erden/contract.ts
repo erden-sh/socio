@@ -15,7 +15,9 @@ export type ProblemKind =
     /** A rule, or a file, isn't one Erden can read. */
     | 'rule_invalid'
     | 'not_turtle'
-    /** A property doesn't say what it is said of, or what it holds. */
+    /** A property doesn't say what it is said of, what it holds, or either. */
+    | 'property_no_domain'
+    | 'property_no_range'
     | 'property_incomplete'
     /** A word of somebody else's, which nothing here declares. */
     | 'term_unknown'

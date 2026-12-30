@@ -253,10 +253,30 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
                 },
             ],
             [
-                'a property without its kind',
+                'a property that says neither what it is said of nor what it holds',
                 ':color a owl:DatatypeProperty .',
                 '',
                 { kind: 'property_incomplete', about: `${NS}color` },
+            ],
+            [
+                'a property that doesn’t say what it is said of',
+                ':color a owl:DatatypeProperty ; rdfs:range <http://www.w3.org/2001/XMLSchema#string> .',
+                '',
+                {
+                    kind: 'property_no_domain',
+                    about: `${NS}color`,
+                    message: 'This property doesn’t say what it’s said of (rdfs:domain).',
+                },
+            ],
+            [
+                'a property that doesn’t say what it holds',
+                ':color a owl:DatatypeProperty ; rdfs:domain :Product .',
+                '',
+                {
+                    kind: 'property_no_range',
+                    about: `${NS}color`,
+                    message: 'This property doesn’t say what it holds (rdfs:range).',
+                },
             ],
             [
                 'somebody else’s word',
