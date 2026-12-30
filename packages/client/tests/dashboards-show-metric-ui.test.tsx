@@ -31,12 +31,17 @@ let rows: number;
 /** What the next preview answers instead. */
 let failing: Response | undefined;
 let added: AddedBlock[];
+/** How another metric may be shown, once its answer comes. */
+let others: Promise<object>;
 
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     [previews, added, offered, rows, failing] = [[], [], choices, 2, undefined];
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+        if (url.startsWith('/api/metrics/orders/choices')) {
+            return Response.json({ schema: 1, choices: await others });
+        }
         if (url.startsWith('/api/metrics/net/choices')) {
             expect(url).toContain('version=3');
             return Response.json({ schema: 1, choices: offered });
@@ -77,11 +82,15 @@ const choose = (label: string) =>
             .click(),
     );
 async function show(definition = written(range), status: 'draft' | 'published' = 'draft') {
+    draw(net, definition, status);
+    await until(() => text().includes('Preview ready.'), 'the preview');
+}
+const draw = (metric = net, definition = written(range), status = 'draft') =>
     act(() =>
         root.render(
             <ShowMetric
                 dashboard={{ status, definition } as unknown as DashboardResponse['dashboard']}
-                metric={net}
+                metric={metric}
                 version={3}
                 range="previous_month"
                 timeZone="UTC"
@@ -91,8 +100,6 @@ async function show(definition = written(range), status: 'draft' | 'published' =
             />,
         ),
     );
-    await until(() => text().includes('Preview ready.'), 'the preview');
-}
 
 it('previews each choice alone over the page’s dates, once, and gives the one chosen', async () => {
     await show();
@@ -157,6 +164,39 @@ it('says when a preview fails, tries again, and lets the block be added all the 
     expect(added).toHaveLength(1);
     act(() => button('Try again')!.click());
     await until(() => text().includes('$123'), 'the figure');
+});
+
+it('starts anew for another metric: nothing chosen for one is added of another', async () => {
+    let answer!: (choices: object) => void;
+    others = new Promise((resolve) => (answer = resolve));
+    await show();
+    choose('Split by Region');
+    await until(() => text().includes('Region 1'), 'the table');
+    draw({ ...net, metric: 'orders', label: 'Orders' });
+    // How this one may be shown isn't known yet, so there is nothing to choose or to add.
+    expect(labels()).toEqual([]);
+    expect(button('Add to dashboard')).toBeUndefined();
+    await act(async () => answer({ ...choices, metric: 'orders', label: 'Orders', splits: [] }));
+    await until(() => text().includes('Preview ready.'), 'its preview');
+    expect(labels()).toEqual(['One figure', 'Over time']);
+    expect(host.querySelector<HTMLInputElement>('input:checked')!.closest('label')!.textContent).toBe('One figure');
+    act(() => button('Add to dashboard')!.click());
+    expect(added.map((one) => one.ok && one.block)).toEqual(['orders']);
+});
+
+it('tries a block again whose data couldn’t be read just now', async () => {
+    const busy = { status: 'error', code: 'dataspace.analytics_busy', message: 'Busy.' };
+    const blocks = { net: { type: 'tiles', title: 'Net sales', query: {}, tiles: [{ measure: 'net' }] } };
+    failing = Response.json({
+        ...run(written(range)),
+        definition: drawn(written({ ...range, layout: { rows: [{ blocks: ['net'] }] }, blocks })),
+        blocks: { net: busy },
+    });
+    await show();
+    expect(text()).not.toContain('$123');
+    act(() => button('Try again')!.click());
+    await until(() => text().includes('$123'), 'the figure');
+    expect(previews).toHaveLength(2);
 });
 
 it('says when the dashboard has no room', async () => {

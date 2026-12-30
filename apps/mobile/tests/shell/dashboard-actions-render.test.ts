@@ -54,6 +54,13 @@ vi.mock('react-native', () => {
         useWindowDimensions: () => ({ width: 400, height: 800, fontScale: 1, scale: 2 }),
     };
 });
+vi.mock('react-native-svg', () => ({
+    default: 'Svg',
+    Defs: 'Defs',
+    LinearGradient: 'LinearGradient',
+    Rect: 'Rect',
+    Stop: 'Stop',
+}));
 vi.mock('@react-native-menu/menu', () => ({ MenuView: 'MenuView' }));
 vi.mock('react-native-safe-area-context', () => ({
     useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
