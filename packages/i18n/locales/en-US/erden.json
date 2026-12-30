@@ -93,8 +93,33 @@
         "more-rules_one": "{{count, number}} more rule is in the files.",
         "more-rules_other": "{{count, number}} more rules are in the files."
     },
+    "write": {
+        "change": "Change “{{word}}”",
+        "word": "Word",
+        "meaning": "Meaning",
+        "rules_one": "Its rule stays as it is. Rules are changed in Files.",
+        "rules_other": "Its rules stay as they are. Rules are changed in Files.",
+        "also": "{{files}} has this word too. Only the text you change here is replaced.",
+        "empty": "A text can’t be empty here. Take it out in Files.",
+        "theirs": "{{name}} changed this in the meantime. It says now:",
+        "someones": "Someone changed this in the meantime. It says now:",
+        "said": "“{{text}}”",
+        "none": "Nothing: the text was taken out.",
+        "keep": "Keep {{name}}’s",
+        "keep-theirs": "Keep theirs",
+        "save-mine": "Save mine",
+        "gone": "Someone took this word out of the project in the meantime. What you typed is still here.",
+        "in-file": "This can only be changed in <file/>. What you typed is still here.",
+        "long-word": "A word can have up to {{max, number}} characters here. Write a longer one in Files.",
+        "too-long": "This text is too long to change here. Change it in <file/>.",
+        "wait": "That was a lot of saves in a minute. What you typed is still here, and you can save again in a moment.",
+        "save-in_one": "Save in {{count, number}} second",
+        "save-in_other": "Save in {{count, number}} seconds",
+        "failed": "This couldn’t be saved. Try again in a moment."
+    },
     "edit": {
         "edit": "Edit",
+        "edit-files": "Edit files",
         "save": "Save",
         "cancel": "Cancel",
         "done": "Done",
@@ -156,6 +181,7 @@
     "leave": {
         "title": "Leave without saving?",
         "line": "Your changes to {{files}} will be lost.",
+        "word": "What you typed will be lost.",
         "leave": "Leave without saving",
         "stay": "Keep editing"
     },

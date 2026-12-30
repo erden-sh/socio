@@ -42,7 +42,7 @@ export const METRIC_UNTRUSTED = 'Labels, meanings and other text are written by 
 
 /** Part of a connection's instructions, and of what the `capabilities` tool says. */
 export const METRIC_GUIDE =
-    'Metrics are the workspace’s own definitions of its numbers, such as net sales. For a question about a business figure, look for a metric with list_metrics first, then ask query_metric for its figure. If two fit, ask which one the person means. If none fits, say so: a figure you work out yourself is your own calculation, not a metric.';
+    'Metrics are the workspace’s own definitions of its numbers, such as net sales. For a question about a business figure, look for a metric with list_metrics first, then ask query_metric for its figure. If two fit, ask which one the person means. If none fits, say so: a figure you work out yourself is your own calculation, not a metric. On a dashboard, use the block read_metric writes (block), never a query of your own.';
 
 /**
  * How a definition is written: what `try_metric` answers without one, so that
@@ -104,6 +104,14 @@ export const METRIC_TOOLS = {
         input: {
             metric: metricName.describe('Its name, from list_metrics.'),
             version: z.number().int().min(1).optional().describe('The published one when absent.'),
+            block: z
+                .enum(['figure', 'time', 'split'])
+                .optional()
+                .describe('Also write its dashboard block: one figure, over time, or split by the field in splitBy.'),
+            splitBy: z.string().min(1).max(128).optional().describe('With block "split": one of its dimensions.'),
+            opensOn: range
+                .optional()
+                .describe('With block: the default of the dashboard’s "range" parameter, such as last_90_days.'),
         },
     },
     query_metric: {

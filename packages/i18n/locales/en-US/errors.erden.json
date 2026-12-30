@@ -12,5 +12,7 @@
     "project_limit": "The workspace already has {{max, number}} projects.",
     "save_limit": "Too many saves: at most {{max, number}} a minute. Wait a minute, then try again.",
     "too_large": "A project has up to {{files, number}} files, each up to {{fileKb, number}} KB and {{kb, number}} KB together.",
+    "word_changed": "Someone changed this word in the meantime. Nothing was saved.",
+    "word_in_files": "This can only be changed in {{file}}. Nothing was saved.",
     "words_busy": "Other projects are being read. Try again in a moment."
 }
