@@ -1,11 +1,12 @@
-import type { StaticScreenProps } from '@react-navigation/native';
+import { type StaticScreenProps, useNavigation } from '@react-navigation/native';
 import * as Clipboard from 'expo-clipboard';
-import { type ComponentRef, useRef, useState } from 'react';
+import { type ComponentRef, type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, View } from 'react-native';
 
 import { erdenFilesInOrder, type ErdenProject, type ErdenProjectSave } from '@socio/shared/erden/api';
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { NEEDS_CONNECTION } from '../chat/approval-card';
 import { useLanguage, useSay } from '../i18n/use-t';
 import { erden, erdenPhone } from '../i18n/words';
 import { useHasWorkspaceScope } from '../live';
@@ -13,6 +14,7 @@ import { useBarInset } from '../navigation/bar-inset';
 import { useNativeBar } from '../navigation/native-bar';
 import { useFirstFrameWithData } from '../platform/cold-start';
 import {
+    checkLine,
     editHref,
     editsOnWeb,
     type LineRow,
@@ -25,11 +27,14 @@ import {
 import { erdenScreen } from '../shell/last-screen';
 import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import { MENU_TAKES_TAP } from '../shell/native-menu';
+import type { Asked } from '../sync/erden-check';
 import { Button, SegmentedControl, Text, usePullToRefresh } from '../ui';
 import { announce } from '../ui/announce';
 import { EmptyState, useWayBack } from '../ui/empty-state';
 import { useAnnouncement } from '../ui/use-announcement';
 
+import { UndoToast } from './action-menu';
+import { CheckCard, useCheck } from './erden-check';
 import { CodeLine, FilePicker } from './erden-file';
 import { type Copy, CopyLine, together, useErdenCopy, WithErden } from './erden-parts';
 import { WordsRowView } from './erden-words';
@@ -40,13 +45,18 @@ import { ListRow, StatusBanners, useRememberScreen } from './shell-parts';
 // One Erden project, the `ErdenProject` route at the web's `/erden/:id`: what its files say in words,
 // all of it, nothing folded, and the files themselves, one at a time. A tap on another word scrolls to
 // it, and a screen reader goes with it. A tap on a save shows both as that save left them. What the phone holds shows at once and offline. To read only:
-// whoever may change it has Edit on the web in the bar's menu, beside Copy file.
+// whoever may change it has Check and Edit on the web in the bar's menu, beside Copy file.
 
 const MODULE = moduleEntry(MODULE_IDS.erden);
 
 const PARTS = ['words', 'files', 'saves'] as const;
 type Part = (typeof PARTS)[number];
 const PART_NAMES = { words: 'project.words', files: 'project.files', saves: 'saves.title' } as const;
+
+interface Place {
+    readonly file: string;
+    readonly line: number;
+}
 
 type SaveRow = ErdenProjectSave & {
     readonly kind: 'save';
@@ -73,13 +83,19 @@ function useWords(id: string, revision: number | undefined, of: number | 'newest
     );
     // The last words stay up while a newer save's are read, so the page keeps its place, with when they
     // were read themselves. Words of one save are never shown for another someone chose.
-    const [kept, setKept] = useState({ of, read });
+    const [kept, setKept] = useState({ of, read, revision });
     const moved = read.value !== kept.read.value || read.fetchedAt !== kept.read.fetchedAt;
     if (kept.of !== of || (read.value !== null && moved)) {
-        setKept({ of, read });
+        setKept({ of, read, revision });
     }
     const last = kept.of === of ? kept.read : read;
-    return { read, last, shown: read.value ?? last.value };
+    return {
+        read,
+        last,
+        shown: read.value ?? last.value,
+        /** Whether they are still an older save's than the files'. */
+        behind: read.value === null && last.value !== null && kept.revision !== revision,
+    };
 }
 
 function Project({ id }: { id: string }) {
@@ -128,7 +144,70 @@ function Project({ id }: { id: string }) {
         );
     };
     const edits = !isEarlier && project.value !== null && !project.gone && editsOnWeb(project.value);
+    const checking = useCheck(id);
+    const list = useRef<JumpListRef>(null);
+    // The save that shows, which all of a check is about: the question, its answer, what is said of it and
+    // the line it leads to. None while the words are still an older save's than the files.
+    const revision = part === 'words' && words.behind ? undefined : (save?.revision ?? project.value?.revision);
+    /** What an answer finds once it comes: the save that shows by then, none once the page is gone. */
+    const now = useRef<{ revision: number | undefined; cardEnd: number }>({ revision: undefined, cardEnd: 0 });
+    useEffect(() => {
+        const { current } = now;
+        current.revision = revision;
+        return () => {
+            current.revision = undefined;
+        };
+    }, [revision]);
+    const navigation = useNavigation();
+    const [toast, setToast] = useState<{ revision: number; text: string; leads: boolean } | null>(null);
+    /** The line a problem's link led to. */
+    const [sought, setSought] = useState<(Place & { revision: number | undefined }) | null>(null);
+    const check = async () => {
+        if (revision === undefined) {
+            return;
+        }
+        /** Whether the person still has this save before them, after each wait. */
+        const isHere = () => now.current.revision === revision && navigation.isFocused();
+        setToast(null);
+        const asked = await checking.run(revision, () => {
+            if (!isHere()) {
+                return false;
+            }
+            list.current?.toTop();
+            announce(say(erden('check.busy')));
+            return true;
+        });
+        if (asked === null || !isHere()) {
+            return;
+        }
+        if (asked === 'offline') {
+            setToast({ revision, text: say(NEEDS_CONNECTION), leads: false });
+        } else {
+            // The page stays where it is: whoever scrolled past the card hears of it there.
+            const text = say(checkLine(asked));
+            if ((list.current?.scrolledBy() ?? 0) > now.current.cardEnd) {
+                setToast({ revision, text, leads: true });
+            } else {
+                announce(text);
+            }
+        }
+    };
+    const menu: Readonly<Record<string, () => void>> = {
+        check: () => void check(),
+        copy: copyFile,
+        edit: () => openLink(editHref(id), { web: true }),
+    };
     const actions = [
+        ...(project.value?.canCheck
+            ? [
+                  {
+                      name: 'check',
+                      label: say(erden('check.check')),
+                      icon: 'checkmark.circle',
+                      disabled: checking.busy || revision === undefined,
+                  },
+              ]
+            : []),
         ...(text !== undefined ? [{ name: 'copy', label: say(erdenPhone('file.copy')) }] : []),
         ...(edits ? [{ name: 'edit', label: say(erdenPhone('project.edit')), icon: 'safari' }] : []),
     ];
@@ -147,12 +226,13 @@ function Project({ id }: { id: string }) {
                       onPress: MENU_TAKES_TAP,
                       menu: {
                           actions,
-                          onAction: (name) => (name === 'copy' ? copyFile() : openLink(editHref(id), { web: true })),
+                          onAction: (name) => menu[name]?.(),
                       },
                   },
               ]
             : [],
     });
+    const hideToast = useCallback(() => setToast(null), []);
     const back = useWayBack('ErdenProject');
     if (project.value !== null) {
         return (
@@ -173,16 +253,51 @@ function Project({ id }: { id: string }) {
                         void project.again();
                     }
                     setPart('words');
+                    setSought(null);
+                    setToast(null);
                 }}
                 words={words}
                 part={part}
-                setPart={setPart}
+                setPart={(next) => {
+                    setPart(next);
+                    setSought(null);
+                }}
                 files={files}
                 reading={reading}
                 openFile={(name) => {
                     setChosen(name ?? files[0] ?? '');
                     setPart('files');
+                    setSought(null);
                 }}
+                list={list}
+                asked={checking.of(revision)}
+                check={() => void check()}
+                checkedAt={(cardEnd) => {
+                    now.current.cardEnd = cardEnd;
+                }}
+                sought={sought?.revision === revision ? sought : null}
+                toLine={(place) => {
+                    setChosen(place.file);
+                    setPart('files');
+                    setSought({ ...place, revision });
+                }}
+                toast={
+                    toast === null || toast.revision !== revision ? null : (
+                        <UndoToast
+                            text={toast.text}
+                            {...(toast.leads
+                                ? {
+                                      action: say(erdenPhone('check.show')),
+                                      onAction: () => {
+                                          setToast(null);
+                                          list.current?.toTop();
+                                      },
+                                  }
+                                : {})}
+                            onHide={hideToast}
+                        />
+                    )
+                }
             />
         );
     }
@@ -290,8 +405,17 @@ function Reading(props: {
     /** The file that shows; none: the words do. */
     reading: string | undefined;
     openFile: (file?: string) => void;
+    list: RefObject<JumpListRef | null>;
+    /** The check of the save that shows, if there was one. */
+    asked: Asked | null;
+    check: () => void;
+    /** Told where the check's card ends on the page. */
+    checkedAt: (end: number) => void;
+    sought: Place | null;
+    toLine: (place: Place) => void;
+    toast: ReactNode;
 }) {
-    const { project, copy, save, source, saves, part, files, reading, openFile } = props;
+    const { project, copy, save, source, saves, part, files, reading, openFile, list, asked, sought } = props;
     const { read, last, shown } = props.words;
     const say = useSay();
     // What is said about how fresh it is goes for what shows; until that is there, for the project.
@@ -309,7 +433,6 @@ function Reading(props: {
         // Without a chosen save, the project is the source too.
         await Promise.all([...new Set<Copy<unknown>>([copy, source, read, saves])].map((one) => one.again()));
     });
-    const list = useRef<JumpListRef>(null);
     const names = useRef(new Map<number, ComponentRef<typeof View>>());
     const [reached, setReached] = useState<number | null>(null);
     const words = shown?.words;
@@ -335,6 +458,18 @@ function Reading(props: {
             AccessibilityInfo.sendAccessibilityEvent(name, 'focus');
         }
     };
+    // A link to a line: its file may only just have opened.
+    const line = useRef<ComponentRef<typeof View>>(null);
+    const count = lines.length;
+    useEffect(() => {
+        if (sought !== null && sought.file === reading) {
+            void list.current?.jump(Math.min(sought.line, count) - 1).then((arrived) => {
+                if (arrived && line.current !== null) {
+                    AccessibilityInfo.sendAccessibilityEvent(line.current, 'focus');
+                }
+            });
+        }
+    }, [list, sought, reading, count]);
     return (
         <View testID="erden-project-screen" className="flex-1 bg-screen" collapsable={false}>
             <JumpList
@@ -343,7 +478,7 @@ function Reading(props: {
                 ref={list}
                 data={rows}
                 keyExtractor={(row) => row.key}
-                extraData={reached}
+                extraData={sought ?? reached}
                 recycleItems={false}
                 estimatedItemSize={reading === undefined ? 160 : 20}
                 refreshControl={refreshControl}
@@ -358,6 +493,19 @@ function Reading(props: {
                         )}
                         {save === null || !props.isEarlier ? null : (
                             <EarlierSave save={save} back={() => props.openSave(null)} />
+                        )}
+                        {project.canCheck === false ? (
+                            <Text variant="footnote" tone="muted" testID="erden-check-nowhere">
+                                {say(erden('check.nowhere'))}
+                            </Text>
+                        ) : null}
+                        {asked === null ? null : (
+                            <CheckCard
+                                asked={asked}
+                                again={props.check}
+                                toLine={(file, at) => props.toLine({ file, line: at })}
+                                onLayout={({ nativeEvent: { layout } }) => props.checkedAt(layout.y + layout.height)}
+                            />
                         )}
                         <SegmentedControl
                             options={PARTS.map((value) => ({ value, label: say(erden(PART_NAMES[value])) }))}
@@ -405,7 +553,12 @@ function Reading(props: {
                     item.kind === 'save' ? (
                         <SaveLine row={item} open={() => props.openSave(item)} />
                     ) : item.kind === 'line' ? (
-                        <CodeLine row={item} digits={String(lines.length).length} />
+                        <CodeLine
+                            row={item}
+                            digits={String(lines.length).length}
+                            sought={item.number === sought?.line}
+                            rowRef={item.number === sought?.line ? line : null}
+                        />
                     ) : (
                         <WordsRowView
                             row={item}
@@ -427,6 +580,7 @@ function Reading(props: {
                 }
                 testID="erden-reading"
             />
+            {props.toast}
         </View>
     );
 }

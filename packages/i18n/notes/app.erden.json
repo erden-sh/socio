@@ -6,5 +6,6 @@
     "project.edit": "Menu item for admins on a project's page in the phone app, where projects can only be read. It opens the project's editor on the website.",
     "project.go-to": "Read aloud after a link in a project's words, such as “A kind of customer”: a tap scrolls the page to that word.",
     "file.copy": "Menu item on a project's page in the phone app, while a file of the project shows: copies all of its text.",
-    "file.open": "Read aloud after a link to a file, such as “Also defined in shops.ttl”: a tap opens that file."
+    "file.open": "Read aloud after a link to a file, such as “Also defined in shops.ttl”: a tap opens that file.",
+    "check.show": "Button on the short notice that says what a check found, shown while the reader has scrolled away: goes to the top of the page, where all of it is."
 }

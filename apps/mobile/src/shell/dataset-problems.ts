@@ -19,6 +19,30 @@ const PROBLEM_WORDS = (BUNDLED['en-US']?.['dataspace.views'] as { problems?: Rec
 export const PROBLEM_UNKNOWN: Words = datasets('problems.unknown');
 
 /**
+ * The words at `key`, whose en-US text is `template`, with a server's params; null when this build has
+ * no such words, or the params lack something they name.
+ */
+export function wordsWith(key: string, template: unknown, given: unknown): Words | null {
+    if (typeof template !== 'string') {
+        return null;
+    }
+    const values: Record<string, string | number> = {};
+    const params =
+        given !== null && typeof given === 'object' && !Array.isArray(given) ? (given as Record<string, unknown>) : {};
+    for (const [name, value] of Object.entries(params)) {
+        if (typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value))) {
+            values[name] = value;
+        }
+    }
+    for (const [, name] of template.matchAll(/\{\{\s*([A-Za-z0-9_]+)/g)) {
+        if (name !== undefined && !(name in values)) {
+            return null;
+        }
+    }
+    return Object.keys(values).length === 0 ? { key } : { key, values };
+}
+
+/**
  * A problem in the reader's words, as the web says it: `dataspace.views:problems.<code>` with its
  * params. A problem with no code, a code this build doesn't know, or params missing what its words
  * name says only that the value can't be saved (`PROBLEM_UNKNOWN`), never the server's English.
@@ -39,23 +63,7 @@ export function problemWords(problem: { readonly code?: unknown; readonly params
     ) {
         return PROBLEM_UNKNOWN;
     }
-    const values: Record<string, string | number> = {};
-    const params =
-        problem.params !== null && typeof problem.params === 'object' && !Array.isArray(problem.params)
-            ? (problem.params as Record<string, unknown>)
-            : {};
-    for (const [name, value] of Object.entries(params)) {
-        if (typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value))) {
-            values[name] = value;
-        }
-    }
-    for (const [, name] of template.matchAll(/\{\{\s*([A-Za-z0-9_]+)/g)) {
-        if (name !== undefined && !(name in values)) {
-            return PROBLEM_UNKNOWN;
-        }
-    }
-    const key = `dataspace.views:problems.${code}`;
-    return Object.keys(values).length === 0 ? { key } : { key, values };
+    return wordsWith(`dataspace.views:problems.${code}`, template, problem.params) ?? PROBLEM_UNKNOWN;
 }
 
 /** A 400's first problem in words (a refused cell edit); null when it sent none. */
