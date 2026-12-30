@@ -575,6 +575,11 @@ it('refuses a new use of a metric whose columns say another unit', async () => {
     const saved = await create(f, sales());
     await f.declare(f.sales, 'amount_cents', { kind: 'currency', settings: { currency: 'EUR', minorUnits: true } }, 1);
     expect(await codes(create(f, sales()))).toEqual(['$.metrics.gross_sales metric_unit_changed']);
+    // The owner of a draft has only to save it again: there is no version to confirm.
+    const g = await fixture();
+    await make(g, flow(g.sales));
+    await g.declare(g.sales, 'amount_cents', { kind: 'currency', settings: { currency: 'EUR', minorUnits: true } }, 1);
+    expect(await codes(create(g, sales()))).toEqual(['$.metrics.gross_sales metric_draft_unit_changed']);
     // Another block of a dashboard that has it already can still be changed.
     expect((await update(f, saved, { ...sales(), title: 'Changed' })).dashboard.version).toBe(2);
 });

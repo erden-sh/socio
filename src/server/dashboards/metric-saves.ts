@@ -116,11 +116,12 @@ export async function checkMetricSave(
         if (fresh && is.archived) {
             const message = `"${metric}" is archived: use another metric.`;
             problems.push(coded(at, 'metric_archived', message, named));
-        } else if (fresh && is.unitChanged) {
-            const message = is.standing.published
-                ? `The unit of "${metric}" changed since version ${version}: its owner has to confirm a new version.`
-                : `The unit of "${metric}" changed since it was saved: save the draft again.`;
+        } else if (fresh && is.unitChanged && is.standing.published) {
+            const message = `The unit of "${metric}" changed since version ${version}: its owner has to confirm a new version.`;
             problems.push(coded(at, 'metric_unit_changed', message, named));
+        } else if (fresh && is.unitChanged) {
+            const message = `The unit of "${metric}" changed since it was saved: save the draft again.`;
+            problems.push(coded(at, 'metric_draft_unit_changed', message, named));
         } else if (live && !live.drafts && !is.standing.published) {
             const message = `"${metric}" is still a draft, and others see this dashboard. Publish the metric first, or return the dashboard to draft.`;
             problems.push(coded(at, 'metric_draft', message, named));
