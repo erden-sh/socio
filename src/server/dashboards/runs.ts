@@ -317,6 +317,16 @@ function tooManyPoints(
     }
 }
 
+/** `plan` by `step` in each of its reads, so that those over the dates it is compared with don't choose one by their own length. */
+const withStep = (plan: MetricRun, step: DateBucket): MetricRun => ({
+    ...plan,
+    bucket: step,
+    reads: plan.reads.map((read) => {
+        const { time } = read.query as SourceQuery & { time?: object };
+        return time ? { ...read, query: { ...read.query, time: { ...time, bucket: step } } } : read;
+    }),
+});
+
 /**
  * The plans as they run over the dates `values` and `ctx` choose: an `auto` step is the one
  * for those dates, and a named one that gives too many points over them doesn't run.
@@ -341,7 +351,7 @@ export function steppedPlans(
                 return [
                     name,
                     plan.auto
-                        ? { ...plan, bucket: autoStep(range) }
+                        ? withStep(plan, ctx.step ?? autoStep(range))
                         : (tooManyPoints(def, window, plan.bucket, range) ?? plan),
                 ];
             }),

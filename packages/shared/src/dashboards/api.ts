@@ -30,7 +30,7 @@
 import { z } from 'zod';
 
 import type { SpecResult } from '../dataset-query/result.js';
-import type { DateBucket, SpecProblem } from '../dataset-query/spec.js';
+import { DATE_BUCKETS, type DateBucket, type SpecProblem } from '../dataset-query/spec.js';
 import type { WriteVia } from '../dataspace/write-via.js';
 import type { UnrecordedMetric } from '../metrics/api.js';
 import type { MetricUnit } from '../metrics/units.js';
@@ -464,6 +464,8 @@ export const dashboardDetailBody = z
         block: dashboardName,
         /** The opened row's key (`tableRowKey`), which the server finds in the block's result. */
         row: z.string().min(1).max(4_096),
+        /** Of a block that says `auto`: the step its answer named (`SpecResult.step`), by which the row was drawn. */
+        step: z.enum(DATE_BUCKETS).optional(),
         params: paramValues.optional(),
         fresh: z.boolean().optional(),
     })
