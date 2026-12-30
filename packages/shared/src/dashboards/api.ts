@@ -429,6 +429,12 @@ export interface DashboardRunResponse {
     at: number;
 }
 
+/** What a definition that isn't saved answers when it is run. */
+export interface UnsavedRunResponse extends Omit<DashboardRunResponse, 'version'> {
+    /** To a plugin's page whose definition names metrics: that definition with them filled in, which is what its blocks draw. */
+    definition?: unknown;
+}
+
 export const dashboardDetailBody = z
     .object({
         block: dashboardName,
