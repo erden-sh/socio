@@ -15,6 +15,7 @@
     "changed.meaning": "A change: what the metric means, in its author's sentences, which end with their own period.",
     "changed.kind": "A change: what sort of number it is, each one of kind.*.",
     "changed.unit": "A change: such as “US dollars, booked”.",
+    "changed.unit-scale": "A change: the same money, but the data's numbers count cents now and whole dollars before, or the other way round. {{to}} is a unit such as “US dollars, booked”.",
     "changed.table": "A change: where the rows come from, each as “Acme sales, table payments”.",
     "changed.date": "A change: the columns that say which day a row counts on.",
     "changed.fields": "Column names, inside changed.date.",
